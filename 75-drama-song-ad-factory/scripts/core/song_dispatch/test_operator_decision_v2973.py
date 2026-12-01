@@ -320,8 +320,8 @@ def main():
           and r5["reason_code"] == "SONG_FAILURE_AWAITING_CLIENT"
           and (r5["row"] or {}).get("state") == "WAITING_APPROVAL", r5)
     check("the wait carries the one fork question",
-          "redo all of them" in (r5["detail"] or "")
-          and "generate three new options" in (r5["detail"] or ""), r5.get("detail"))
+          "keep one of these" in (r5["detail"] or "")
+          and "make new ones" in (r5["detail"] or ""), r5.get("detail"))
     from song_choices import song_choices as SC      # noqa: E402,PLC0415
     check("no fork decision is recorded yet", SC.fork_decision(run5) is None)
     # the client's answer is authoritative: a recorded redo reopens the music

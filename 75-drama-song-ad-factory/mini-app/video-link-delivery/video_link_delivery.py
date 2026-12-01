@@ -671,6 +671,14 @@ def _cmd_deliver(args) -> int:
             _redact(f"delivery failed unexpectedly ({type(exc).__name__})", secrets),
         ))
 
+    chat = None
+    if getattr(args, "run_dir", None):
+        # U2: the verified link goes INTO the client's own chat as a tap-to-watch
+        # link. Nothing is recorded as delivered unless that message went out.
+        chat, failure = _send_into_chat(args, record, secrets)
+        if failure is not None:
+            return failure
+
     if args.out:
         try:
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -707,9 +715,32 @@ def _cmd_deliver(args) -> int:
     return _emit(_envelope(
         "deliver", "ok", "delivered",
         next_action,
-        data={"delivery": record},
+        data=({"delivery": record, "chat": chat} if chat else {"delivery": record}),
         evidence=evidence,
     ))
+
+
+def _send_into_chat(args, record: dict, secrets: list[str]):
+    """(chat result, None) when the link went into the client's chat, else
+    (None, an emitted failure code). Imports final_delivery_chat from the
+    skill's scripts/core, so this module stays stdlib-only and importable alone."""
+    core = Path(__file__).resolve().parents[2] / "scripts" / "core"
+    try:
+        sys.path.insert(0, str(core))
+        import final_delivery_chat as _fdc  # noqa: PLC0415
+        out = _fdc.send_final_video(args.run_dir, {"delivery": record},
+                                    target=getattr(args, "target", None) or None)
+        return {"delivered": True, "message": out["message"]}, None
+    except Exception as exc:  # noqa: BLE001 - a refusal or a dead chat is loud, never a false delivered
+        code = getattr(exc, "code", None) or "FINAL_SEND_FAILED"
+        return None, _emit(_envelope(
+            "deliver", "rejected", str(code),
+            "do not tell the client the video is delivered: the watch link did not "
+            "reach their chat (" + _redact(str(exc)[:160], secrets) + ")",
+        ))
+    finally:
+        if str(core) in sys.path:
+            sys.path.remove(str(core))
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -719,6 +750,9 @@ def _build_parser() -> argparse.ArgumentParser:
     d.add_argument("--request", required=True, help="path to the delivery request JSON")
     d.add_argument("--out", default=None, help="optional path to write the delivered record JSON")
     d.add_argument("--timeout", type=int, default=30, help="HTTP timeout seconds")
+    d.add_argument("--run-dir", default=None,
+                   help="the run folder: after the link is verified, send it into the client's own chat")
+    d.add_argument("--target", default=None, help="the client's chat id when the run has no recorded chat")
     d.set_defaults(func=_cmd_deliver)
     return p
 

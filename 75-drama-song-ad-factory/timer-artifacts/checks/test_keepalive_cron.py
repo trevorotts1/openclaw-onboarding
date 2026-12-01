@@ -85,7 +85,7 @@ exit 0
 
 def check(name, cond, detail=""):
     print("%s %s%s" % ("ok" if cond else "FAIL", name,
-                       (" (%s)" % detail) if detail and not cond else ""))
+                       (" (%s)" % (detail,)) if detail and not cond else ""))
     if not cond:
         FS.append(name)
 
@@ -177,6 +177,11 @@ def make_stage_run(runs_dir, name, stamp, stage="research", state="RUNNING",
     if channel:
         origin["channel"] = channel
     write_json(run / "control" / "origin.json", origin)
+    if state == "WAITING_APPROVAL" and stage == "storyboard":
+        # an approval ask always carries the thing being approved
+        (run / "storyboard").mkdir()
+        (run / "storyboard" / "s1.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        write_json(run / "storyboard" / "stills.json", {"1": "storyboard/s1.png"})
     if authorized:
         write_json(run / "control" / "recovery-authorization.json",
                    {"authorized": True, "scope": ["resume"], "by": "operator",
@@ -272,7 +277,10 @@ def rewind_gate(runs, rid):
 
 
 def sent_messages(box):
-    return [c for c in box.calls() if c.startswith("message send")]
+    # the attachment goes as its own send (--media, no text); the client
+    # message is the one that carries the words
+    return [c for c in box.calls()
+            if c.startswith("message send") and " --media " not in c]
 
 
 def main():
@@ -546,6 +554,12 @@ def main():
                 (int(base + 540), "run-change"))
     con.commit()
     con.close()
+    # the song pick carries its songs, so the ask has something to attach
+    (run / "song-choices").mkdir()
+    (run / "song-choices" / "v1.mp3").write_bytes(b"ID3")
+    write_json(run / "song-choices" / "state.json",
+               {"offered": {"1": {"label": "Version 1",
+                                  "file": str(run / "song-choices" / "v1.mp3")}}})
     run_core(box, skill, runs, flog, now=base + 600)
     check("I (b): a stage change sends at once, ten minutes after the first",
           len(sent_messages(box)) == 2, box.calls())

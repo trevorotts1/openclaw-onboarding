@@ -1862,7 +1862,7 @@ def channel_send_argv(channel, target, text, media=(), account=None, thread_id=N
 
 
 def openclaw_send_argv(target, text, media=(), channel=None, account=None,
-                       thread_id=None, run_dir=None):
+                       thread_id=None, run_dir=None, strict=False):
     """Backward-compatible entry for legacy callers that pass a bare chat id.
 
     Resolution order: an explicit ``channel``; else the run's canonical origin
@@ -1878,7 +1878,17 @@ def openclaw_send_argv(target, text, media=(), channel=None, account=None,
         account = account or (rec or {}).get("account_id") or None
         thread_id = thread_id or (rec or {}).get("thread_id") or None
     if channel is None:
-        channel = "telegram"     # deprecated legacy default (caller-explicit)
+        if strict:
+            # An APPROVAL send never guesses a channel: a client on WhatsApp,
+            # Slack or the app must not be answered on Telegram by accident.
+            raise ValueError("NO_CHAT_TARGET: no channel is recorded for this run, so the "
+                             "approval was not sent; record the client's chat first "
+                             "(approval_send.send_approval_request resolves it)")
+        # Legacy bare-chat-id callers only (the intake card itself). Loud, not silent.
+        sys.stderr.write("WARNING: no channel recorded for this send; falling back to "
+                         "telegram for the legacy caller. Approval asks go through "
+                         "approval_send and never reach this fallback.\n")
+        channel = "telegram"
     return channel_send_argv(channel, target, text, media=media,
                              account=account, thread_id=thread_id)
 

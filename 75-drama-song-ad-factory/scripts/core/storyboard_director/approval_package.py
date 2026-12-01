@@ -51,7 +51,8 @@ import scene_match.scene_match as SM   # noqa: E402
 
 STILL_MISSING = "STORYBOARD_STILL_MISSING"
 CARD_INCOMPLETE = SM.CARD_INCOMPLETE
-FOOTER = "Reply GO to approve, or 'shot 2: change ...' to fix one shot."
+FOOTER = ('Say GO if you like them, or tell me which shot to change, '
+          'like "shot 2: make her smile".')
 #: Numbered contact sheets / card pages kick in for large plans: more than
 #: this many shots, or a message past PAGE_LIMIT characters (the channel cap
 #: margin the sender also uses). A small plan stays one message, unchanged.
@@ -119,14 +120,23 @@ def _entry(n, shot, contract, still):
 
 
 def _text(e):
+    """One plain shot card. The picture itself is sent as an image beside the
+    card, so no file path ever appears in the text (client words only)."""
     head = "".join("\n%s: %s" % (label, e[key]) for key, label in _CARD_LINES if e.get(key))
-    return ("Shot %d - Timing: %s%s\nLine: \"%s\"\nEmotional purpose: %s\n"
-            "Action: %s\nCharacter: %s\n"
-            "Viewer must understand: %s\n"
-            "Place and action: %s\nFace: %s\nPicture: %s"
-            % (e["n"], e["time"], head, e["line"], e["emotional_purpose"],
-               e["action"], e["character"], e["meaning"], e["where_action"],
-               e["face_emotion"], e["still"]))
+    lines = ["Shot %d (%s)" % (e["n"], e["time"]) + head]
+    story = e.get("action") or e.get("where_action")
+    if story:
+        lines.append(story)
+    feeling = e.get("emotional_purpose") or e.get("face_emotion")
+    if feeling:
+        lines.append("How it feels: %s" % feeling)
+    if e.get("character"):
+        lines.append("Who: %s" % e["character"])
+    if e.get("meaning"):
+        lines.append("What you will take from it: %s" % e["meaning"])
+    if e.get("line"):
+        lines.append('Words: "%s"' % e["line"])
+    return "\n".join(lines)
 
 
 def contact_sheets(items, per_sheet=SHEET_MAX):
@@ -170,7 +180,7 @@ def card_pages(items, footer=FOOTER, limit=PAGE_LIMIT, per_page=PAGE_MAX_CARDS):
     flush()
     out = []
     for k, p in enumerate(pages, 1):
-        head = "Storyboard cards %d/%d (shots %d-%d)" \
+        head = "Your shot cards, part %d of %d (shots %d-%d)" \
                % (k, len(pages), p["first"], p["last"])
         tail = footer if k == len(pages) else "(continued in part %d)" % (k + 1)
         out.append({"n": k, "of": len(pages), "shots": p["shots"],
@@ -211,7 +221,7 @@ def build(shots, contracts, stills, method=False, lock_token=None,
         raise ApprovalError(STILL_MISSING, "no still image for: " + ", ".join(gone))
     items = [_entry(i, s, contracts.get(s["shot_id"]), stills[s["shot_id"]])
              for i, s in enumerate(ordered, 1)]
-    message = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s"
+    message = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
                % (len(items), "\n\n".join(_text(e) for e in items), FOOTER))
     sheets = contact_sheets(items)
     pages = card_pages(items)

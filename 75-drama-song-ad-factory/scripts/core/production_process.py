@@ -303,7 +303,8 @@ def _script_proof(run_dir, run_id, *, required=True):
                 not ev.get("event_id") or not ev.get("timestamp") or not ev.get("reply_text_sha") or
                 (ev.get("run_id") and str(ev["run_id"]) != run_id) or
                 (rec.get("maker") and ev.get("approved_by") and
-                 str(rec["maker"]).strip().lower() == str(ev["approved_by"]).strip().lower()) or
+                 str(rec["maker"]).strip().lower() == str(ev["approved_by"]).strip().lower() and
+                 not approval._is_client_identity(rec, ev.get("approved_by"))) or
                 (origin and ev.get("conversation_id") != origin) or
                 not any(kind in ask.get("kinds", []) and
                         (ask.get("revisions") or {}).get(kind) == art.get("revision")

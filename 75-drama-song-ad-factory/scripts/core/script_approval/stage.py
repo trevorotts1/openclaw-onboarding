@@ -120,30 +120,101 @@ def _studio_order(run_dir):
     return d if isinstance(d, dict) and d.get("order_id") else None
 
 
-def _send(run_dir, deliver, msgs, studio_publish=None):
-    # ST11A: a studio-configured run must publish the presentation to the
-    # Studio sink and keep the receipt BEFORE sent is marked. Chat/text
-    # delivery alone never counts as Studio-sent; a refused Studio publish
-    # raises so the failure stays recoverable (no false sent).
-    receipt = None
-    if _studio_order(run_dir) is not None:
-        if studio_publish is None:
-            studio_publish = _default_studio_publish
-        receipt = studio_publish(run_dir, list(msgs))
-        if receipt is None:
-            raise RuntimeError("studio publication refused: script not sent")
-    for m in msgs:
+def script_media(run_dir, msgs):
+    """The script as a FILE the client can open in the chat. A real script PDF
+    wins; otherwise the words are written to a plain text file. The text also
+    stays in the message, so the client can read it without opening anything."""
+    for name in ("script.pdf", "script-for-approval.pdf"):
+        pdf = os.path.join(run_dir, "creative", name)
+        if os.path.isfile(pdf):
+            return [pdf]
+    path = os.path.join(run_dir, "creative", "script-for-approval.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n\n".join(str(m) for m in msgs) + "\n")
+    os.replace(tmp, path)
+    return [path]
+
+
+def _has_origin(run_dir):
+    """True when the run knows the client's own chat (so the file can ride
+    in the same chat message). The studio page does not count as a chat."""
+    try:
+        from choice_card.intake_card import delivery_outbox as DO  # noqa: PLC0415
+        origin = DO.resolve_origin(run_dir)
+        # A studio order's "channel" is the optional studio page, not a chat.
+        return bool(origin) and str(origin.get("channel") or "") != "studio"
+    except Exception:  # noqa: BLE001 - no outbox on this box: plain delivery
+        return False
+
+
+def _default_media_sender(run_dir, kind, text, media):
+    import sys as _sys
+    core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if core not in _sys.path:
+        _sys.path.insert(0, core)
+    import approval_ask  # noqa: PLC0415
+    return approval_ask.send_ask(run_dir, kind, text, media)
+
+
+def _send(run_dir, deliver, msgs, studio_publish=None, media_sender=None):
+    """Chat first. The script goes to the client's own chat with the script
+    file attached (``approval_send`` through ``approval_ask``). The studio page
+    is an OPTIONAL mirror: it is tried after the chat send and its failure
+    never stops, undoes or hides the chat copy. ``sent`` is marked only when
+    the chat send itself worked; a chat failure raises and leaves it unsent."""
+    msgs = list(msgs)
+    sender = media_sender
+    # A deliverer that already goes through the approval sender (it carries the
+    # ``no_chat_target`` flag the factory sets) attaches the script itself; any
+    # other plain-text sink would send the script with nothing attached, so on a
+    # run with a recorded chat the stage attaches the file itself.
+    aware = getattr(deliver, "no_chat_target", None) is not None
+    if sender is None and msgs and not aware and _has_origin(run_dir):
+        sender = _default_media_sender
+    if sender is not None and msgs:
+        # Same chat message: the first part of the script and the file.
+        sender(run_dir, "script", msgs[0], script_media(run_dir, msgs))
+        rest = msgs[1:]
+    else:
+        rest = msgs
+    for m in rest:
         deliver(m)
     SA.mark_sent(run_dir)
+    receipt = None
+    if _studio_order(run_dir) is not None:
+        try:
+            publish = studio_publish or _default_studio_publish
+            receipt = publish(run_dir, msgs)
+            if receipt is None:
+                raise RuntimeError("studio publication returned nothing")
+        except Exception as e:  # noqa: BLE001 - the mirror never blocks the chat copy
+            receipt = None
+            _note_mirror_failure(run_dir, e)
     if receipt is not None:
+        os.makedirs(os.path.join(run_dir, "control"), exist_ok=True)
         with open(os.path.join(run_dir, "control", "studio-script-receipt.json"),
                   "w", encoding="utf-8") as f:
             json.dump(receipt, f, indent=2, sort_keys=True)
     return receipt
 
 
+def _note_mirror_failure(run_dir, exc):
+    """Record that the optional studio mirror did not take the script. The
+    client is never told to go to the studio page."""
+    try:
+        os.makedirs(os.path.join(run_dir, "control"), exist_ok=True)
+        with open(os.path.join(run_dir, "control", "studio-mirror-error.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"code": "studio-publish-failed",
+                       "detail": str(exc)[:300]}, f, indent=2)
+    except OSError:
+        pass
+
+
 def _default_studio_publish(run_dir, msgs):
-    """No Studio sink wired for this caller: refuse rather than fake success."""
+    """No studio sink wired for this caller: the mirror is simply skipped."""
     raise RuntimeError("studio sink not wired for script presentation")
 
 
@@ -211,7 +282,7 @@ def _recover_answer(reply):
 
 
 def run_stage(run_dir, deliver, reply=None, apply_edit=None, checks=None,
-              context=None, studio_publish=None):
+              context=None, studio_publish=None, media_sender=None):
     st = card_answers.load(run_dir)
     dec = card_answers.decision(st, SA.QUESTION_ID)
     if dec["state"] == card_answers.UNKNOWN:
@@ -244,14 +315,14 @@ def run_stage(run_dir, deliver, reply=None, apply_edit=None, checks=None,
             return _blocked(problems)
         msgs = SA.request_approval(run_dir, title, story, sheet, lyrics,
                                    context=context, elements=elements)
-        _send(run_dir, deliver, msgs, studio_publish)
+        _send(run_dir, deliver, msgs, studio_publish, media_sender)
         return {"outcome": "waiting", "reason": "script-sent", "messages": msgs}
     if reply is None:                                     # resume: stay paused; re-send only if never delivered
         if not rec.get("sent"):
             msgs = SA.request_approval(run_dir, title, story, sheet, lyrics,
                                        maker=rec.get("maker"), context=context,
                                        elements=elements)
-            _send(run_dir, deliver, msgs, studio_publish)
+            _send(run_dir, deliver, msgs, studio_publish, media_sender)
             return {"outcome": "waiting", "reason": "script-sent", "messages": msgs}
         return {"outcome": "waiting", "reason": "awaiting-client-reply", "messages": []}
     r = SA.handle_reply(run_dir, reply, title, story, sheet, lyrics,
@@ -268,7 +339,7 @@ def run_stage(run_dir, deliver, reply=None, apply_edit=None, checks=None,
         d.update(story=[list(a) for a in r["story"]], sheet=r["sheet"], lyrics=r["lyrics"])
         with open(os.path.join(run_dir, SCRIPT), "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2)
-        _send(run_dir, deliver, r["messages"], studio_publish)
+        _send(run_dir, deliver, r["messages"], studio_publish, media_sender)
         return {"outcome": "waiting", "reason": "edit-resent", "messages": r["messages"]}
     msgs = r["messages"]                   # one concrete question, or an acknowledgement
     for m in msgs:

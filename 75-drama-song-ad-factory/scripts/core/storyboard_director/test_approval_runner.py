@@ -253,17 +253,31 @@ def test_card_answer_reaches_runner():
 
 
 def test_default_sender_uses_openclaw_message_send():
-    run, calls = make_run("yes"), []
-    real = AR.subprocess.run
-    AR.subprocess.run = lambda argv, **k: calls.append(argv)
+    """The stills ride in ONE ask through approval_send (U2: images inline in
+    the same chat message, on the run's own channel)."""
+    import approval_test_support as ATS
+
+    class _MP:
+        def __init__(self):
+            self.saved = []
+
+        def setattr(self, obj, name, val):
+            self.saved.append((obj, name, getattr(obj, name)))
+            setattr(obj, name, val)
+    mp = _MP()
+    run = make_run("yes")
+    ATS.set_origin(run, "telegram", "123")
+    sent = ATS.capture(mp)
     try:
         AR.run(run, AR.openclaw_sender("123"))
     finally:
-        AR.subprocess.run = real
-    check("argv: 1 text send then 3 --media sends, shell-free lists",
-          len(calls) == 4 and all(c[:5] == ["openclaw", "message", "send", "--channel", "telegram"] for c in calls)
-          and "--media" not in calls[0] and [c[c.index("--media") + 1] for c in calls[1:]]
-          == [os.path.join(run, "storyboard", "s%d.png" % i) for i in (1, 2, 3)], calls)
+        for obj, name, old in reversed(mp.saved):
+            setattr(obj, name, old)
+    check("one message carries the card and all three stills",
+          len(sent) == 1 and [os.path.basename(m) for m in ATS.media(sent[0])] ==
+          ["s1.png", "s2.png", "s3.png"], sent)
+    check("no file path in the text", os.path.join(run, "storyboard") not in ATS.text(sent[0]),
+          ATS.text(sent[0]))
 
 
 if __name__ == "__main__":
