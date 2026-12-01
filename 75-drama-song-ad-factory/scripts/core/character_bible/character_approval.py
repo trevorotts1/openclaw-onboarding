@@ -589,6 +589,16 @@ def present(run_dir, send=None, run_id=""):
         for card in cards:
             send(card["text"], list(card["images"]))
         sent = True
+        if DO is not None and envelope is not None:
+            # The cards just went out directly. Mark their queued pieces SENT so
+            # a later outbox resume never delivers the same cards a second time.
+            try:
+                box = DO.Outbox(run_dir)
+                for piece in list(box.pending()):
+                    box.mark(piece["piece_id"], DO.SENT,
+                             receipt={"ok": True, "via": "direct-chat-send"})
+            except Exception:  # noqa: BLE001 - bookkeeping never hides a delivered send
+                pass
     rec = _save_presentation(run_dir, doc, cards, attachments, envelope, sent)
     return {"outcome": "waiting", "reason": "character-cards-presented",
             "messages": [c["text"] for c in cards],
@@ -1030,6 +1040,16 @@ def main(argv=None):
                                   else "nothing is queued", data=r))
     except ApprovalError as e:
         return _emit(envelope(a.cmd, sid, "error", e.reason_code, str(e)))
+    except Exception as e:  # noqa: BLE001 - a refused or failed send is an envelope, never a traceback
+        code = getattr(e, "code", None)
+        if a.cmd == "present" and (code or e.__class__.__name__ in ("ApprovalAskRefused", "ApprovalSendError")):
+            return _emit(envelope(a.cmd, sid, "error", str(code or "SEND_FAILED"),
+                                  "Nothing was sent to the client. %s" % str(e)[:200]))
+        if a.cmd == "present":
+            return _emit(envelope(a.cmd, sid, "error", "SEND_FAILED",
+                                  "The pictures did not reach the client chat, so "
+                                  "nothing is marked as sent: %s" % str(e)[:200]))
+        raise
     ap.print_help()
     return 2
 

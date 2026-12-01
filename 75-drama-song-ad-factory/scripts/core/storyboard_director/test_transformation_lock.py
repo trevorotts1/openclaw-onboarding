@@ -176,7 +176,7 @@ def test_non_method_package_is_pinned_to_the_shot_card_contract():
         if not s.get("character_ids"):
             cards[-1] = cards[-1].replace("Who: \n", "")
         assert stills[s["shot_id"]] not in cards[-1]
-    expected = ("Here are your %d pictures (attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
+    expected = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
                 % (len(cards), "\n\n".join(cards), AP.FOOTER))
     assert pkg["message"] == expected, pkg["message"]
     today_keys = {"n", "shot_id", "time", "line", "meaning",

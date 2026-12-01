@@ -41,15 +41,15 @@ to send an ask without its item (`scripts/core/approval_ask.py`).
 | A reminder | the same item again | "Just a reminder (attached again)." |
 
 **Rule:** always show the client the sentence below, never the code. The code
-is for logs and receipts only. $X means the actual dollar shortfall from the
-envelope; fill it in before sending. When the work STOPS, send the full
+is for logs and receipts only. X means the actual number of credits the account is short, from the
+envelope (it is credits, never dollars); fill it in before sending. When the work STOPS, send the full
 message from "Every stop explained" further down (the one-sentence table
 stays as the short form). Write for a fifth grader: short words, short
 sentences, no code names, no file names, no jargon.
 
 | reason_code | Client sentence |
 |---|---|
-| `preflight-shortfall` | Your video account needs about $X more to finish this. Add money at kie.ai, then tell me go. |
+| `preflight-shortfall` | Your video account needs about X more credits to finish this. Add credits at kie.ai, then tell me go. |
 | `REPAIR_CAP_EXHAUSTED` | One shot did not work out twice. I paused the ad so you are not charged more. |
 | `approval-missing` | I need your OK before I start. Say yes, or tell me what to change. |
 | `preflight-pass` | Everything checked out, so I am starting your video now. |
@@ -155,7 +155,7 @@ split with `<br>`.
 | `VIDEO_MODEL_MISMATCH` | This clip asked for a different video style than the one you picked. I stopped. Nothing new was charged. | I never switch your style behind your back. | I can keep your style, or you can pick a new one. | Keep my style and go on.<br>Switch styles and show me the price first. |
 | `VIDEO_MODEL_DOWN` | The video style you picked did not take the job, so nothing was made. | I never switch to a different paid style without your yes. | Pick the next style, or wait and try the same one later. | Show me the next style and its price.<br>Wait a while and try the same style.<br>Wait here until I decide. |
 | `kie-rate-limited-not-submitted` | The video service was too busy and did not take the job. Nothing was made. | The job is not waiting in line. It has to be sent again. | I wait a moment and send it again. | Send it again in a moment.<br>Wait here until I decide. |
-| `preflight-shortfall` | Your video account needs about ${shortfall:a little} more to finish this. Nothing new was charged. | I check your balance first so you never pay for a stuck job. | Add money at kie.ai, then tell me go. | I added money. Go.<br>Find a cheaper way and show me the price.<br>Wait here until I decide. |
+| `preflight-shortfall` | Your video account needs about {shortfall:a few} more credits to finish this. Nothing new was charged. | I check your balance first so you never pay for a stuck job. | Add credits at kie.ai, then tell me go. | I added credits. Go.<br>Find a cheaper way and show me the price.<br>Wait here until I decide. |
 | `preflight-failed` | A check on your video account did not work, so I stopped. Nothing new was charged. | I look at your account before each paid step so no money is wasted. | I look at what the check said and fix it. | Look into it and tell me.<br>Wait here until I decide. |
 | `preflight-unreadable` | Your account balance came back in a way I could not read, so I stopped. Nothing new was charged. | I only spend when I can read your balance. | I check your balance again. | Check again and tell me.<br>Wait here until I decide. |
 | `adapter-not-found` | A tool that sends jobs to the video service is missing, so I stopped. Nothing new was charged. | This is a small snag on my side. You do not need to do anything. | I get the tool set up. | I fix it now. You do not need to do anything.<br>Tell me to wait, and I wait. |

@@ -26,8 +26,12 @@ named anywhere.
   ask with nothing attached, or one that points to the Command Center, the studio
   page or a file path, is a defect. The studio page and Command Center are
   optional mirrors. New `scripts/core/approval_ask.py` refuses such an ask before
-  anything is sent; the script, storyboard and character senders, the keepalive
-  reminders and the new `scripts/core/final_delivery_chat.py` go through it.
+  anything is sent and then hands it to the one channel-resolving sender
+  `scripts/core/approval_send.py` (unit U1's module, carried here byte for byte so
+  this unit stands on its own; the channel, account and thread always come from
+  the run's recorded chat, never a default). The script, storyboard and
+  character senders and the new `scripts/core/final_delivery_chat.py` go through
+  it, and the keepalive attaches the same files to every approval reminder.
 - **Senders.** `script_approval/stage.py` sends to the chat first with the script
   attached; a studio publish that returns nothing or raises is best-effort and
   never stops the chat copy (`sent` is false only when the chat send fails).
@@ -35,9 +39,17 @@ named anywhere.
   message on the run's own channel, large plans send their contact sheets, and
   the storyboard card text drops the file path and jargon labels.
   `character_approval.py present` takes `--target`, sends every view inline and
-  refuses with no pictures or no chat to send to. `heartbeat/run_watch.py`
+  refuses with no pictures or no chat to send to, answers a refused or failed
+  send with a plain envelope (never a traceback) and marks its queued outbox
+  pieces sent so a later resume cannot send the cards twice. `heartbeat/run_watch.py`
   reports the media each reminder must carry and finishes with "Your video is
-  done! Tap here to watch it: (link)".
+  done! Tap here to watch it: (link)"; `heartbeat/keepalive_core.py` attaches
+  that media (`--media`) to every approval reminder and sends no approval
+  reminder bare. A large storyboard plan puts its question on the last contact
+  sheet, so the question and the pictures are one chat message. The finished
+  video link goes into the chat from `mini-app/video-link-delivery`
+  (`deliver --run-dir`), and the video is marked delivered only after that
+  message went out. A short-balance message counts credits, never dollars.
 - **Plain English.** `references/client-messages.md` is rewritten at a fifth-grade
   level, with new rows for SCRIPT_NOT_APPROVED, SCRIPT_PDF_NOT_APPROVED,
   LOCAL_MODEL_LOAD_REFUSED, ACCEPTANCE_RECORD_MISSING, MANUAL_RELABEL,

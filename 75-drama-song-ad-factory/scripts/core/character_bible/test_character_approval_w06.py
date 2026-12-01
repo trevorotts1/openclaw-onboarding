@@ -145,7 +145,9 @@ class ApprovalBoundary(unittest.TestCase):
         self.assertTrue(pieces)
         kinds = {p_["kind"] for p_ in pieces}
         self.assertEqual(kinds, {"text", "attachment"})
-        self.assertTrue(all(p_["state"] == DO.QUEUED for p_ in pieces))
+        # U2: the cards were sent directly, so every queued piece is marked SENT
+        # (an outbox resume can never deliver the same cards a second time)
+        self.assertTrue(all(p_["state"] == DO.SENT for p_ in pieces))
         self.assertTrue(all(p_["payload_sha256"] for p_ in pieces))
 
     def test_images_travel_with_their_own_card(self):

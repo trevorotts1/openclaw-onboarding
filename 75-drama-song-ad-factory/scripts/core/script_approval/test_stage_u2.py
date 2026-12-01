@@ -20,7 +20,7 @@ from test_stage_purpose import BEATS, run_dir, story      # noqa: E402
 
 
 def _studio_run():
-    run = run_dir(story(), None)
+    run = ATS.set_origin(run_dir(story(), None))
     with open(os.path.join(run, "control", "studio-order.json"), "w") as f:
         json.dump({"order_id": "o-1"}, f)
     return run
@@ -28,33 +28,41 @@ def _studio_run():
 
 def test_studio_publish_returning_none_still_sends_the_chat_copy(monkeypatch):
     run = _studio_run()
-    calls = ATS.install_fake(monkeypatch)
+    calls = ATS.capture(monkeypatch)
     chat = []
     env = stage.run_stage(run, chat.append, studio_publish=lambda r, m: None)
     assert env["outcome"] == "waiting" and env["reason"] == "script-sent"
-    assert calls or chat, "the client got the script in the chat"
+    assert len(calls) == 1 and ATS.media(calls[0]), "the script file rode in the chat"
     assert SA.record_for(run).get("sent") is True
     assert os.path.isfile(os.path.join(run, "control", "studio-mirror-error.json"))
 
 
 def test_studio_publish_raising_still_sends_the_chat_copy(monkeypatch):
     run = _studio_run()
-    calls = ATS.install_fake(monkeypatch)
+    calls = ATS.capture(monkeypatch)
     chat = []
 
     def boom(r, m):
         raise RuntimeError("studio is down")
     env = stage.run_stage(run, chat.append, studio_publish=boom)
-    assert env["reason"] == "script-sent" and (calls or chat)
+    assert env["reason"] == "script-sent" and len(calls) == 1 and ATS.media(calls[0])
     assert SA.record_for(run).get("sent") is True
 
 
 def test_no_studio_sink_wired_never_blocks_the_chat(monkeypatch):
     run = _studio_run()
-    calls = ATS.install_fake(monkeypatch)
+    calls = ATS.capture(monkeypatch)
     chat = []
     env = stage.run_stage(run, chat.append)           # no studio_publish at all
-    assert env["reason"] == "script-sent" and (calls or chat)
+    assert env["reason"] == "script-sent" and len(calls) == 1 and ATS.media(calls[0])
+
+
+def test_a_failed_chat_send_with_the_file_leaves_the_script_unsent(monkeypatch):
+    run = ATS.set_origin(run_dir(story(), None))
+    ATS.capture(monkeypatch, fail=RuntimeError("chat is down"))
+    with pytest.raises(RuntimeError):
+        stage.run_stage(run, lambda t: None, studio_publish=lambda r, m: {"ok": 1})
+    assert not (SA.record_for(run) or {}).get("sent")
 
 
 def test_a_failed_chat_send_leaves_the_script_unsent(monkeypatch):
@@ -68,19 +76,34 @@ def test_a_failed_chat_send_leaves_the_script_unsent(monkeypatch):
     assert not (rec or {}).get("sent")
 
 
-def test_the_script_rides_in_the_chat_as_an_attached_file(monkeypatch):
-    run = run_dir(story(), None)
-    calls = ATS.install_fake(monkeypatch)
+def test_the_script_rides_in_the_chat_as_an_attached_file_on_the_clients_channel(monkeypatch):
+    run = ATS.set_origin(run_dir(story(), None), channel="whatsapp", conv="c-77")
+    calls = ATS.capture(monkeypatch)
     chat = []
-    env = stage.run_stage(run, chat.append, media_sender=lambda r, k, t, m: calls.append(
-        {"run_dir": r, "kind": k, "text": t, "media": list(m)}))
+    env = stage.run_stage(run, chat.append)           # a plain text sink, no media_sender
     assert env["reason"] == "script-sent"
-    assert len(calls) == 1 and calls[0]["kind"] == "script"
-    media = calls[0]["media"]
-    assert len(media) == 1 and os.path.isfile(media[0])
-    assert "One closed door." in open(media[0], encoding="utf-8").read()
-    assert run not in calls[0]["text"]
+    assert len(calls) == 1
+    argv = calls[0]
+    assert ATS.val(argv, "--channel") == "whatsapp" and ATS.val(argv, "--target") == "c-77"
+    files = ATS.media(argv)
+    assert len(files) == 1 and os.path.isfile(files[0])
+    assert "One closed door." in open(files[0], encoding="utf-8").read()
+    assert run not in ATS.text(argv)
     assert chat == []                                  # one message, with the file
+
+
+def test_an_approval_aware_deliverer_is_not_sent_to_twice(monkeypatch):
+    """The factory's deliverer already uses the approval sender; the stage
+    hands it the text and does not also send a second copy."""
+    run = ATS.set_origin(run_dir(story(), None))
+    calls = ATS.capture(monkeypatch)
+    got = []
+
+    def deliver(text):
+        got.append(text)
+    deliver.no_chat_target = False
+    stage.run_stage(run, deliver)
+    assert got and calls == []
 
 
 def test_script_media_refuses_an_empty_ask():

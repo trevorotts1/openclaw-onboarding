@@ -217,22 +217,25 @@ def openclaw_sender(target, run_dir=None, channel=None):
     ``run()`` binds the run folder (``send.bind_run``) when the caller did not
     pass one, so the origin channel resolves for every existing caller.
     ``images`` is [(shot number, file path)] in shot order."""
-    from choice_card.intake_card import intake_card as IC
     import approval_ask as AA                           # noqa: PLC0415
+    import approval_send as AS                          # noqa: PLC0415
     state = {"run_dir": run_dir}
 
     def send(message, images):
         rd = state["run_dir"] or _CURRENT_RUN[0]
-        chunks = _chunks(message)
+        chunks = _chunks(message) or [""]
         pics = [img for _n, img in images]
-        if pics:
-            # First part of the message and ALL its pictures: one chat message.
-            AA.send_ask(rd, "storyboard", chunks[0] if chunks else "", pics,
-                        target=target, channel=channel)
-            chunks = chunks[1:]
-        for m in chunks:
-            subprocess.run(IC.openclaw_send_argv(target, m, channel=channel,
-                                                 run_dir=rd), check=True)
+        if not pics:
+            # plain text part: same channel as the pictures, never a path
+            for m in chunks:
+                AS.send_text_part(rd, m, target=target)
+            return
+        # Earlier parts are plain text. The LAST part carries ALL the pictures,
+        # so the question at the end of the message and the pictures are ONE
+        # chat message.
+        for m in chunks[:-1]:
+            AS.send_text_part(rd, m, target=target)
+        AA.send_ask(rd, "storyboard", chunks[-1], pics, target=target, channel=channel)
 
     send.bind_run = lambda rd: state.update(run_dir=rd)
     return send
@@ -353,10 +356,16 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     entries = AP.approval_entries(shots, contracts, stills)
     pkg = AP.build(shots, contracts, stills)
     if pkg["large"]:
+        # The cards go first as plain text and say the pictures come next; the
+        # question rides on the LAST contact sheet, so the question and the
+        # pictures are one chat message.
         for page in pkg["pages"]:
-            send(page["text"], [])
-        for sheet in pkg["sheets"]:
-            send(sheet["caption"], sheet["images"])
+            send(page["text"].replace(AP.FOOTER, "The pictures come next."), [])
+        for k, sheet in enumerate(pkg["sheets"]):
+            cap = sheet["caption"]
+            if k == len(pkg["sheets"]) - 1:
+                cap = "%s\n\n%s" % (cap, AP.FOOTER)
+            send(cap, sheet["images"])
     else:
         send(pkg["message"], [(e["n"], e["still"]) for e in pkg["items"]])
     pending = dict(st or {})

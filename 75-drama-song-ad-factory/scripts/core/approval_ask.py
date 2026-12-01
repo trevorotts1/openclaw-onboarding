@@ -94,17 +94,40 @@ def _sender():
     return _AS.send_approval_request
 
 
-def send_ask(run_dir, kind, text, media, target=None, channel=None, sender=None):
-    """Check, then send one approval ask into the client's own chat channel.
-    Returns the sender's result (a dict with ``sent``)."""
+def send_ask(run_dir, kind, text, media, target=None, channel=None, sender=None,
+             runner=None):
+    """Check, then send one approval ask into the client's own chat channel
+    through ``approval_send.send_approval_request`` (which resolves the channel,
+    account and thread from the run's recorded origin; ``channel`` is accepted
+    only so older callers keep working and is never used to override it).
+
+    Returns the sender's result with a ``sent`` key (True when the chat send
+    went out). Raises ApprovalAskRefused when the ask is defective or when the
+    sender refuses it (the sender's own refusal code is kept), so every caller
+    has ONE exception to handle and nothing is sent on a refusal."""
     items = check_ask(kind, text, media)
+    kind = str(kind).strip().lower()
+    send_kind = "song" if kind == "audio" else kind
     fn = sender or _sender()
-    kw = {"target": target, "channel": channel}
+    kw = {"target": target, "runner": runner}
+    if kind in LINK_KINDS:
+        kw["video_url"] = items[0]
+        items = []
     try:
-        accepted = set(inspect.signature(fn).parameters)
-        has_var = any(p.kind is p.VAR_KEYWORD
-                      for p in inspect.signature(fn).parameters.values())
+        params = inspect.signature(fn).parameters
+        has_var = any(p.kind is p.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
-        accepted, has_var = set(), False
-    extra = {k: v for k, v in kw.items() if v and (has_var or k in accepted)}
-    return fn(run_dir, kind, text, items, **extra)
+        params, has_var = {}, False
+    extra = {k: v for k, v in kw.items() if v and (has_var or k in params)}
+    try:
+        res = fn(run_dir, send_kind, text, items, **extra)
+    except ApprovalAskRefused:
+        raise
+    except Exception as exc:                       # noqa: BLE001
+        code = getattr(exc, "code", None)
+        if code:
+            raise ApprovalAskRefused(code, getattr(exc, "detail", str(exc)))
+        raise
+    res = dict(res or {})
+    res.setdefault("sent", bool(res.get("ok", True)))
+    return res

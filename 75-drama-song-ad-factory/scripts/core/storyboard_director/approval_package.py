@@ -221,7 +221,7 @@ def build(shots, contracts, stills, method=False, lock_token=None,
         raise ApprovalError(STILL_MISSING, "no still image for: " + ", ".join(gone))
     items = [_entry(i, s, contracts.get(s["shot_id"]), stills[s["shot_id"]])
              for i, s in enumerate(ordered, 1)]
-    message = ("Here are your %d pictures (attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
+    message = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
                % (len(items), "\n\n".join(_text(e) for e in items), FOOTER))
     sheets = contact_sheets(items)
     pages = card_pages(items)

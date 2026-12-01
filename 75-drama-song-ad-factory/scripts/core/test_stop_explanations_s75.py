@@ -333,7 +333,11 @@ def test_placeholders_fill_with_real_numbers():
     card = LF.explain_stop("CARD_UNANSWERED", None, {"missing": ["video_model", "length"]})
     assert "video model, length" in card["what_happened"], card
     short = LF.explain_stop("preflight-shortfall", {"shortfall": 412})
-    assert "$412" in short["what_happened"] and "kie.ai" in short["fix"], short
+    # KIE reports CREDITS, not dollars: a client short 412 credits must never be
+    # told they need $412
+    assert "412 more credits" in short["what_happened"], short
+    assert "$" not in short["what_happened"] + short["fix"], short
+    assert "kie.ai" in short["fix"], short
     sl = LF.explain_stop("SONG_LENGTH_NOT_SUPPORTED", None, {"detail":
          "the ad asks for a 600-second song and the song provider makes one take "
          "of at most 360 seconds; choose 360 seconds or less."})

@@ -9,6 +9,9 @@ went out. No verified link means nothing is sent and nothing is marked
 delivered. The studio page and the Command Center are optional mirrors and
 are never needed.
 
+The same step runs from ``video_link_delivery.py deliver --run-dir RUN``, right
+after the link is verified, so the pipeline never ends at "the link exists".
+
 Usage:
   python3 final_delivery_chat.py send --run-dir RUN --record DELIVERED.json
          [--target CHAT_ID] [--channel CHANNEL]
@@ -29,6 +32,7 @@ if _HERE not in sys.path:
 import approval_ask as AA  # noqa: E402
 
 LINK_NOT_VERIFIED = "FINAL_LINK_NOT_VERIFIED"
+CHAT_SEND_FAILED = "FINAL_SEND_FAILED"
 DELIVERED_FILE = os.path.join("control", "final-video-delivered.json")
 
 
@@ -65,8 +69,11 @@ def send_final_video(run_dir, record, target=None, channel=None, sender=None):
     link is not verified; a failed chat send raises and records nothing."""
     url = verified_url(record)
     text = message_for(url)
-    AA.send_ask(run_dir, "video", text, [url], target=target, channel=channel,
-                sender=sender)
+    res = AA.send_ask(run_dir, "video", text, [url], target=target, channel=channel,
+                      sender=sender)
+    if not (res or {}).get("sent"):
+        raise FinalDeliveryRefused(CHAT_SEND_FAILED, "the watch link did not reach the "
+                                   "client chat, so the video is not marked delivered")
     rec = record.get("delivery") if isinstance(record.get("delivery"), dict) else record
     out = {"delivered": True, "url": url, "message": text,
            "verified_http": int(rec.get("verified_http") or 0),

@@ -166,7 +166,12 @@ def _send(run_dir, deliver, msgs, studio_publish=None, media_sender=None):
     the chat send itself worked; a chat failure raises and leaves it unsent."""
     msgs = list(msgs)
     sender = media_sender
-    if sender is None and msgs and _has_origin(run_dir):
+    # A deliverer that already goes through the approval sender (it carries the
+    # ``no_chat_target`` flag the factory sets) attaches the script itself; any
+    # other plain-text sink would send the script with nothing attached, so on a
+    # run with a recorded chat the stage attaches the file itself.
+    aware = getattr(deliver, "no_chat_target", None) is not None
+    if sender is None and msgs and not aware and _has_origin(run_dir):
         sender = _default_media_sender
     if sender is not None and msgs:
         # Same chat message: the first part of the script and the file.

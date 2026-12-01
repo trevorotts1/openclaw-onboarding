@@ -74,6 +74,11 @@ def test_client_guide_carries_no_maintainer_words():
     assert os.path.isfile(os.path.join(SKILL, "scripts", "core", "style_defaults", "README.md"))
 
 
+def test_the_stage_3_stop_rule_sentences_are_separate():
+    for rel in ("SKILL.md", "INSTRUCTIONS.md"):
+        assert "traps the client Never" not in read(rel), rel
+
+
 def test_version_files_agree():
     ver = read("skill-version.txt").strip()
     front = re.search(r"^version:\s*(\S+)", read("SKILL.md"), re.M).group(1)
@@ -81,6 +86,40 @@ def test_version_files_agree():
     assert "## v2.9.210" in read("CHANGELOG.md")
 
 
+# The guard must not carry the names it guards against, so it keeps only the
+# SHA-256 of each forbidden phrase (lowercase, letters and digits, single
+# spaces) and tests every one-to-three word window of the rules against them.
+_FORBIDDEN_NAME_HASHES = frozenset((
+    "4ccbb8172248c35a47fe4a2e4999760879bf7498464c25865cdea15bf95bcebe",
+    "c92ab4c8c13605ba87387878b01d99020f98fa74643a3f194bf4517f991eaa95",
+    "0569639396f96493125b531d6d004e927898963d81f2e0f04e7c6c8d6cf1ae47",
+))
+
+
+def _names_found(text):
+    import hashlib
+    words = re.sub(r"[^a-z0-9]+", " ", text.lower()).split()
+    hits = []
+    for n in (1, 2, 3):
+        for i in range(len(words) - n + 1):
+            phrase = " ".join(words[i:i + n])
+            if hashlib.sha256(phrase.encode()).hexdigest() in _FORBIDDEN_NAME_HASHES:
+                hits.append(i)
+    return hits
+
+
+def test_the_name_guard_itself_works():
+    assert _names_found("a run for Voyage-To  Virtue today")
+    assert not _names_found("a run for a client today")
+
+
 def test_no_client_is_named_in_the_rules():
-    for rel in ("SKILL.md", "INSTRUCTIONS.md", "references/client-messages.md"):
-        assert "Voyage To Virtue" not in read(rel), rel
+    for rel in DOCS + ("CHANGELOG.md",):
+        text = read(rel)
+        if rel == "CHANGELOG.md":
+            # older releases (before this one) predate the rule; only this
+            # release's entry is held to it
+            start = text.index("## v2.9.210")
+            nxt = text.find("\n## v", start + 5)
+            text = text[start:nxt if nxt > 0 else len(text)]
+        assert not _names_found(text), rel
