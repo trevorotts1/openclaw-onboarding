@@ -25,6 +25,7 @@ def _rec(**over):
         "action": ACTION, "object_key": OBJ, "plan_sha256": PLAN, "approver": "owner@client",
         "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
         "revoked": False, "verification_class": "authenticated_platform_record",
+        "source_message_ref": "telegram:1234567890:1",
     }
     rec.update(over)
     return rec
@@ -80,11 +81,28 @@ class TestWriteNeedsRecord(_Base):
         for field, bad in (
             ("plan_sha256", "b" * 64), ("action", "products.create"), ("approver", ""),
             ("location_id", "OTHERLOC"), ("object_key", "Other Promo"), ("kind", "publish"),
-            ("revoked", True), ("verification_class", "recorded_consent_not_cryptographically_sealed"),
+            ("revoked", True), ("verification_class", "local_test_record"), ("source_message_ref", ""),
             ("expires_at", (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()),
         ):
             with self.subTest(field=field), self.assertRaises(self.sg.SafetyRefused):
                 self.write(_rec(**{field: bad}))
+
+    def test_chat_consent_record_from_any_channel_passes(self):
+        for ref in ("telegram:1234567890:77", "webchat:sess1:9", "whatsapp:+15551230000:abc", "sms:+15551230000:12"):
+            with self.subTest(ref=ref):
+                self.write(_rec(verification_class="recorded_consent_not_cryptographically_sealed",
+                                source_message_ref=ref))
+
+    def test_chat_consent_free_text_scope_is_filled_from_the_request_row(self):
+        rec = _rec(verification_class="recorded_consent_not_cryptographically_sealed",
+                    scope="post it now please")
+        for k in ("location_id", "action", "object_key"):
+            del rec[k]
+        rec["request"] = {"location_id": LOC, "action": ACTION, "object_key": OBJ}
+        self.write(rec)
+        rec["request"]["object_key"] = "Other Promo"
+        with self.assertRaises(self.sg.SafetyRefused):
+            self.write(rec)
 
     def test_missing_field_refused(self):
         rec = _rec()

@@ -361,3 +361,44 @@ def test_an_unknown_kind_is_still_refused(cc):
     with pytest.raises(ar.ApprovalRefused) as e:
         call(cc, kind="not_a_real_kind", scope=["not_a_real_kind"])
     assert e.value.code == "APPROVAL-KIND-UNKNOWN"
+
+
+# ---- client approvals are valid from any channel (operator directive 2026-12-01) ----------------
+
+@pytest.mark.parametrize("ref", ["telegram:1234567890:77", "webchat:sess1:9", "whatsapp:+15551230000:abc",
+                                 "sms:+15551230000:12"])
+def test_chat_consent_record_from_any_channel_is_accepted_and_reported(cc, ref):
+    mutated(cc, verification_class="recorded_consent_not_cryptographically_sealed", source_message_ref=ref)
+    out = call(cc)
+    assert out["ok"] is True
+    assert out["verification_class"] == "recorded_consent_not_cryptographically_sealed"
+    assert out["source_message_ref"] == ref          # audit trail: names the inbound message
+    assert out["authority"] == "command-center"
+
+
+def test_chat_consent_record_must_still_name_the_inbound_message(cc):
+    for ref in ("", None, "   "):
+        mutated(cc, verification_class="recorded_consent_not_cryptographically_sealed", source_message_ref=ref)
+        with pytest.raises(ar.ApprovalRefused):
+            call(cc)
+
+
+def test_chat_consent_record_keeps_every_other_check(cc):
+    base = dict(verification_class="recorded_consent_not_cryptographically_sealed", source_message_ref="telegram:1:2")
+    for extra in ({"plan_hash": "f" * 64}, {"revoked": True}, {"expires_at": "2000-01-01T00:00:00+00:00"},
+                  {"client_identity": "someone-else"}):
+        mutated(cc, **base, **extra)
+        with pytest.raises(ar.ApprovalRefused):
+            call(cc)
+
+
+def test_a_command_center_record_still_cannot_declare_a_local_test_class(cc):
+    mutated(cc, verification_class="local_test_record")
+    with pytest.raises(ar.ApprovalRefused):
+        call(cc)
+
+
+def test_authenticated_record_reports_its_class_and_message_ref(cc):
+    out = call(cc)
+    assert out["verification_class"] == "authenticated_platform_record"
+    assert out["source_message_ref"] == "ghl:msg-1"

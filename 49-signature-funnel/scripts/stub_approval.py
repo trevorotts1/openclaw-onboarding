@@ -3,7 +3,7 @@
 """stub_approval.py - the owner's permission to run PLACEHOLDER wireframes, verified (issue 38).
 
 A stub run draws placeholder PNGs instead of the client's real images. It may exist only when the owner
-approved it, and "approved" is a record the Command Center minted from the owner's own reply, never a
+approved it, and "approved" is a recorded approval (Command Center is the store) of the owner's own reply, given in any channel, never a
 string the run wrote about itself (`--stub-approved-by "owner said yes"` certified placeholders before).
 
     verify_for_ledger(approval_id, ledger_path) -> {"approval_id", "kind", "plan_hash", "verified": True}
@@ -55,7 +55,7 @@ def verify_for_ledger(approval_id: Any, ledger_path: Any) -> Dict[str, Any]:
         out = ver.verify(approval_id.strip(), KIND, plan_hash, [KIND], test_only=False)
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
         raise StubApprovalRefused(
-            f"{approval_id!r} is not a verified stub_render approval from Command Center ({exc}); "
+            f"{approval_id!r} is not a verified stub_render approval on record ({exc}); the owner can approve by replying in the same chat; "
             "a free-text reference, a file or an unreachable Command Center never counts")
     return {"approval_id": out["approval_id"], "kind": KIND, "plan_hash": out["plan_hash"], "verified": True}
 

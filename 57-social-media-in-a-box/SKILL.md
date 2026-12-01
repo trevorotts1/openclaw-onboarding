@@ -72,9 +72,8 @@ Publisher sub-mode `twitter` (C1) posts X through the client's own GHL channel. 
 
 ## Owner approval of the week (BINDING)
 
-Before anything is scheduled or published the owner approves the week through a record Command Center mints.
-**She approves in the chat she already uses (Telegram or the OpenClaw chat app), by a Telegram button, or in
-Command Center. Any one works.** Use the shared flow in `shared-utils/owner_approval/README.md` (the same helper
+Before anything is scheduled or published the owner approves the week through a recorded approval.
+**She approves in any channel she uses (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, a button, Command Center). A yes given anywhere is valid; never send her to Command Center to approve.** Use the shared flow in `shared-utils/owner_approval/README.md` (the same helper
 Skills 35, 49 and 83 use): `owner_approval.py request --kind automation_write --action social_publish
 --object-key weekly-<monday> --valid-until <end of week> --preview-file <posts as text> --view-url "Your content
 calendar=<the client's Google Sheet URL>" --deliver telegram --target <owner chat id>`. EVERY approval message and

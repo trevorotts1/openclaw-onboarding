@@ -842,9 +842,9 @@ class S9Assembly:
 
     # -- decision 1: the ready-to-assemble trigger (gate s9_ready) -----------
     def fire_ready(self, producer_id, confirm_name, door="dashboard",
-                   notes=None, approval_id=None):
+                   notes=None, approval_id=None, source_message_ref=None):
         """The producer 'I'm ready to assemble' trigger. Both doors (Assembly
-        card / nudge deep link) call THIS with door in {dashboard, nudge_link}.
+        card / nudge deep link) call THIS with door in {dashboard, nudge_link, chat} (chat needs source_message_ref).
         All six PRD 3.11 guards are revalidated by the writer; we return (rc,
         parsed, outcome_label). The rc is the writer's own exit code so the
         caller propagates the exact guard meaning (5 mismatch/non-producer, 2
@@ -858,6 +858,8 @@ class S9Assembly:
             args += ["--notes", notes]
         if approval_id:
             args += ["--approval-id", approval_id]
+        if source_message_ref:
+            args += ["--source-message-ref", source_message_ref]
         rc, parsed, err = self._state(args)
         outcome = classify_fire_outcome(rc, parsed)
         report = dict(parsed or {})
@@ -1362,7 +1364,8 @@ def main(argv=None):
     f = sub.add_parser("fire", help="fire the s9_ready trigger (both doors)")
     f.add_argument("--producer-id", required=True)
     f.add_argument("--confirm-name", dest="confirm_name")
-    f.add_argument("--door", default="dashboard", choices=["dashboard", "nudge_link"])
+    f.add_argument("--door", default="dashboard", choices=["dashboard", "nudge_link", "chat"])
+    f.add_argument("--source-message-ref", dest="source_message_ref")
     f.add_argument("--notes")
 
     sub.add_parser("curate", help="ae-01 order curation + cockpit view (chapters JSON on stdin)")
@@ -1420,7 +1423,8 @@ def main(argv=None):
             return EX_OK
         if args.cmd == "fire":
             rc, report, outcome = eng.fire_ready(args.producer_id, args.confirm_name,
-                                                 door=args.door, notes=args.notes)
+                                                 door=args.door, notes=args.notes,
+                                                 source_message_ref=args.source_message_ref)
             _print(report, args.json)
             # propagate the WRITER's exit meaning (5 mismatch/non-producer, 2 not-ready)
             return rc if rc in (W_OK, W_ILLEGAL, W_VALIDATION, W_UNKNOWN,

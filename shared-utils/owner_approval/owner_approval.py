@@ -2,9 +2,10 @@
 """Owner approval requests: the ONE path every approval kind goes through.
 
 Why this exists: a write gate (Skill 44 safety_gate.py) needs CAF_APPROVAL_ID, the id of an
-approval record that only Command Center can mint. The owner can say yes in THREE places and
-any one of them works: (1) a reply in the chat they are already using (Telegram or the OpenClaw
-chat app), (2) a button in Telegram, (3) the one-tap link to Command Center. The agent delivers
+approval record that only Command Center can mint. The owner can say yes anywhere and
+any one of them works: (1) a reply in the chat they are already using (Telegram, the OpenClaw Mac
+or web chat, SMS, WhatsApp or any other channel), (2) a button in Telegram, (3) the optional link
+to Command Center. The agent never sends the owner back to Command Center to approve. The agent delivers
 the review material INTO the chat (the copy text inline, wireframe / mockup images or a PDF
 attached) so the owner never has to leave the conversation to see what they are approving.
 
@@ -16,9 +17,10 @@ attached) so the owner never has to leave the conversation to see what they are 
     wait           poll status until approved / changes requested / expired / timeout
     pending        list the requests still waiting on the owner (local state, no network)
 
-THE AGENT NEVER MINTS APPROVAL. A chat reply becomes a record only because `chat-decision` gives
-Command Center the reference of the real inbound message; Command Center checks that the message
-really came from the owner and mints the record itself. This script cannot create an approval and
+THE AGENT NEVER MINTS APPROVAL. A chat reply becomes a record because `chat-decision` gives
+Command Center the reference of the real inbound message plus the relayed consent (verbatim text,
+sender, time); Command Center stores it (class recorded_consent_not_cryptographically_sealed) with
+approver, channel and timestamp for the audit trail, and does not reject a non-Command-Center source. This script cannot create an approval and
 the agent's own text is never one. The approval id it hands back is looked up from Command Center
 (and re-read with a GET after a chat decision); the write gate still fetches and verifies the
 record itself, so a made-up id approves nothing. Something already approved is never asked again.
@@ -33,7 +35,7 @@ Gateway send command: `openclaw` (override OWNER_APPROVAL_SEND_CMD); Telegram ta
 
 Exit codes: 0 ok / approved, 2 usage or configuration, 3 pending (status/wait), 4 changes
 requested, 5 expired or revoked, 6 Command Center unreachable or refused (fail closed),
-7 Command Center refused a chat decision with a reason (relay it plainly, re-send the link).
+7 Command Center refused a chat decision with a reason (relay it plainly and ask again in the same chat; the link is optional).
 """
 from __future__ import annotations
 
@@ -71,12 +73,24 @@ EXIT_REFUSED = 7
 #: Every approval kind Command Center mints. Each one travels the same request / deliver /
 #: chat-decision / wait path; none implies another.
 KINDS = ("plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
-         "pin_rotation", "stub_render")
+         "pin_rotation", "stub_render", "email_deploy", "qc_session")
+#: Channels the helper itself can DELIVER a request into (it has a send command or posts in place).
 CHANNELS = ("telegram", "webchat")
+#: Any channel the owner may answer in (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, ...).
+#: Approval from any channel is valid; the channel is recorded for the audit trail, never rejected.
+_CHANNEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 DECISIONS = ("approve", "changes")
 _TEXT_SUFFIXES = (".txt", ".md", ".markdown", ".json", ".csv", ".html", ".htm")
 _MEDIA_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf")
-_REF_RE = re.compile(r"^(telegram|webchat):[^:\s]{1,128}:[^:\s]{1,128}$")
+_REF_RE = re.compile(r"^([a-z0-9_-]{1,32}):[^:\s]{1,128}:[^:\s]{1,128}$")
+
+
+def _channel_slug(value: str) -> str:
+    """argparse type: any lowercase channel slug is accepted (audit record, not a gate)."""
+    v = str(value or "").strip().lower()
+    if not _CHANNEL_RE.fullmatch(v):
+        raise argparse.ArgumentTypeError("channel must be a short lowercase name such as telegram, webchat, sms, whatsapp.")
+    return v
 PREVIEW_INLINE_LIMIT = 6000
 
 _STATUS_MAP = {
@@ -331,17 +345,20 @@ def _absorb(rec: dict, request_id: str, resp: dict) -> dict:
 
 
 def chat_decision(request_id: str, *, decision: str, channel: str, source_message_ref: str,
-                  note: str = "") -> dict:
-    """The owner answered in chat. Give Command Center the inbound message reference; it verifies
-    the real owner message itself and mints (or refuses) the record. The agent supplies no approval.
+                  note: str = "", verbatim_text: str = "", sender_ref: str = "",
+                  received_at: str = "") -> dict:
+    """The owner answered in chat, on any channel. Give Command Center the inbound message reference
+    plus the relayed consent (verbatim text, sender, time); Command Center stores it as an audit
+    record (approver, channel, timestamp). The agent's own sentence is never the approval.
 
     source_message_ref is "<channel>:<chat_or_session_id>:<message_id>" of the INBOUND message.
-    Raises ApprovalHTTPError on a refusal (403 / 409) so the caller can relay the reason.
+    Raises ApprovalHTTPError on a refusal so the caller can ask again in the same chat.
     """
     if decision not in DECISIONS:
         raise ApprovalError(f"decision must be one of {', '.join(DECISIONS)}.")
-    if channel not in CHANNELS:
-        raise ApprovalError(f"channel must be one of {', '.join(CHANNELS)}.")
+    channel = str(channel or "").strip().lower()
+    if not _CHANNEL_RE.fullmatch(channel):
+        raise ApprovalError("channel must be a short lowercase name such as telegram, webchat, sms, whatsapp.")
     m = _REF_RE.match(source_message_ref or "")
     if not m or m.group(1) != channel:
         raise ApprovalError("source message reference must look like <channel>:<chat_or_session_id>:<message_id> "
@@ -350,7 +367,13 @@ def chat_decision(request_id: str, *, decision: str, channel: str, source_messag
     if rec.get("status") == "approved" and rec.get("approval_id"):
         rec["already_approved"] = True            # never ask, or record, something already approved
         return rec
-    body = {"decision": decision, "channel": channel, "source_message_ref": source_message_ref}
+    body = {"decision": decision, "channel": channel, "source_message_ref": source_message_ref,
+            "verification_class": "recorded_consent_not_cryptographically_sealed",
+            "received_at": received_at or _now()}
+    if verbatim_text:
+        body["verbatim_text"] = verbatim_text[:2000]
+    if sender_ref:
+        body["sender_ref"] = sender_ref[:128]
     if note:
         body["note"] = note[:2000]
     resp = _call("POST", CHAT_DECISION_PATH.format(request_id=urllib.parse.quote(request_id, safe="")), body)
@@ -374,10 +397,10 @@ def _ways_to_approve(rec: dict) -> list:
     code = rec.get("short_code") or short_code(rec.get("request_id", ""))
     link = rec.get("approval_url") or "(link missing: re-run `request`)"
     return [
-        "Three ways to answer. Any one of them works:",
+        "Answer wherever you are. Any one of these works (a reply in this chat counts):",
         f'1. Reply right here: "approve" (or "yes"), or "changes: <what to change>".',
         "2. Tap the Approve or Ask for changes button under this message (Telegram).",
-        f"3. Open Command Center: {link}",
+        f"3. Optional: open Command Center: {link}",
         "",
         f"Code: {code}",
     ]
@@ -389,10 +412,11 @@ def owner_message(rec: dict, *, reminder: bool = False, chat_said_approved: bool
     lines = []
     if refusal:
         lines.append("I could not record your reply yet. " + refusal.strip())
-        lines.append("You can still answer with the button or the link below, or reply again.")
+        lines.append("Please reply right here with 'approve <code>' (or 'changes: ...') and I will record it. "
+                     "The button or link below is an optional extra.")
     elif chat_said_approved:
-        lines.append("Thank you. I need Command Center to confirm your reply first. "
-                     "Please use the button or the link below and it takes a few seconds.")
+        lines.append("Got it, I recorded your approval (Code " +
+                     (rec.get("short_code") or short_code(rec.get("request_id", ""))) + ").")
     elif reminder:
         lines.append("A quick reminder: this is still waiting for your OK.")
     else:
@@ -549,7 +573,11 @@ def main(argv=None) -> int:
             p.add_argument("--dry-run", action="store_true", help="build the send but do not deliver")
         elif name == "chat-decision":
             p.add_argument("--decision", choices=DECISIONS, required=True)
-            p.add_argument("--channel", choices=CHANNELS, required=True)
+            p.add_argument("--channel", type=_channel_slug, required=True,
+                           help="any channel the owner answered in: telegram, webchat, sms, whatsapp, imessage, slack, ...")
+            p.add_argument("--verbatim-text", default="", help="the owner's reply, word for word (audit record)")
+            p.add_argument("--sender-ref", default="", help="who sent it, as the channel names them (audit record)")
+            p.add_argument("--received-at", default="", help="when the reply arrived, ISO time (audit record)")
             p.add_argument("--source-message-ref", required=True,
                            help="<channel>:<chat_or_session_id>:<message_id> of the owner's inbound message")
             p.add_argument("--note", default="", help="what the owner wants changed, in their words")
@@ -606,7 +634,9 @@ def main(argv=None) -> int:
         if a.cmd == "chat-decision":
             try:
                 rec = chat_decision(a.request_id, decision=a.decision, channel=a.channel,
-                                    source_message_ref=a.source_message_ref, note=a.note)
+                                    source_message_ref=a.source_message_ref, note=a.note,
+                                    verbatim_text=a.verbatim_text, sender_ref=a.sender_ref,
+                                    received_at=a.received_at)
             except ApprovalHTTPError as exc:
                 if exc.code in (403, 409):
                     saved = _load(a.request_id)

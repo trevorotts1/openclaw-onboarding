@@ -600,8 +600,8 @@ unchanged; a worker cannot approve its own plan, and a plan changed after approv
 `gate:intake_design_style` closes only on a recorded style (`client_choice` or `recommended_accepted`); a
 defaulted style stays a proposal until the client confirms it. (3) The design board and the final mockups
 are recorded `awaiting_client_approval` until the client approves them. The client sees each one in chat (the board and
-mockup images or the review PDF attached, the copy inline) and may approve there, by button or in Command Center; the
-board approval is recorded from the Command Center `design_board` record with
+mockup images or the review PDF attached, the copy inline) and may approve there on any channel, by button or in Command Center; the
+board approval is recorded from the stored `design_board` approval with
 `design_board.py approve --approval-id <id>` (Skill 71).
 
 **Final mockups.** A delivered launch holds, for every page, desktop and mobile wireframes and mockups,

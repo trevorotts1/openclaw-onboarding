@@ -162,8 +162,9 @@ REQUIRED = (
 )
 
 #: ``local_test_record`` is assigned by THIS verifier to a test-only local
-#: read; a record fetched live from Command Center is always
-#: ``authenticated_platform_record``.
+#: read; a record fetched live from Command Center is
+#: ``authenticated_platform_record`` or, for a client reply given on any chat
+#: channel, ``recorded_consent_not_cryptographically_sealed``.
 VERIFICATION_CLASSES = (
     "authenticated_platform_record",
     "recorded_consent_not_cryptographically_sealed",
@@ -386,10 +387,13 @@ def normalize_record(rec, *, authority: str) -> dict:
     if declared_class is not None and declared_class not in VERIFICATION_CLASSES:
         _refuse("APPROVAL-NOT-FROM-AUTHORITY", "record verification_class is not recognized")
     if authority == "command-center":
-        if declared_class not in (None, "authenticated_platform_record"):
+        # A client reply on any channel (Telegram, Mac app chat, SMS, WhatsApp, Command Center)
+        # is stored as recorded consent; it must still name the inbound message (_check).
+        if declared_class not in (None, "authenticated_platform_record",
+                                  "recorded_consent_not_cryptographically_sealed"):
             _refuse("APPROVAL-NOT-FROM-AUTHORITY",
                     "a Command Center record cannot declare %r" % (declared_class,))
-        verification_class = "authenticated_platform_record"
+        verification_class = declared_class or "authenticated_platform_record"
     else:
         verification_class = "local_test_record"
 
@@ -557,6 +561,7 @@ def verify(approval_id, kind, plan_hash, scope, *, client_identity=None, cap=Non
         "cap": rec["cap"],
         "expires_at": rec["expires_at"],
         "verification_class": rec["verification_class"],
+        "source_message_ref": rec["source_message_ref"],
         "authority": authority,
         "test_only": test_only,
     }

@@ -74,6 +74,7 @@ def _approve(location_id, object_key, kind="automation_write", action="workflows
         "object_key": object_key, "plan_sha256": _PLAN, "approver": "owner@client",
         "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
         "revoked": False, "verification_class": "authenticated_platform_record",
+        "source_message_ref": "telegram:1234567890:1",
     }
 
 

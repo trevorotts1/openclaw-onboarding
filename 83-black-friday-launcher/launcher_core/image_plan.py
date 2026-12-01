@@ -200,7 +200,7 @@ def _brand_record() -> Any:
 
 
 def _approval_verify() -> Callable[..., Dict[str, Any]]:
-    """The one approval verifier (U-approval-02): trusts only a Command Center record. Fail closed when
+    """The one approval verifier (U-approval-02): trusts only a recorded approval (Command Center is the store; the owner may answer in any channel). Fail closed when
     it is not installed. Tests patch this function; nothing in a payload can replace it."""
     path = Path(__file__).resolve().parents[2] / "shared-utils" / "signature_launch_contract" / "approval_record.py"
     spec = importlib.util.spec_from_file_location("launcher_approval_record", path) if path.is_file() else None
@@ -237,8 +237,8 @@ def _verify_paid_budget(approval_id: str, plan_hash: Optional[str], cap_minor: i
             and got.get("authority") == "command-center" and got.get("approval_id") == approval_id):
         raise ImagePlanError(
             "AF-LAUNCH-IMAGE-PLAN-APPROVAL", "image_plan.paid_render_approval_ref",
-            "That is not a budget approval recorded in Command Center. Nothing has been sent and nothing "
-            "has been spent.")
+            "That is not a recorded budget approval. Nothing has been sent and nothing has been spent. "
+            "Reply \"approve\" with the plan code right here in this chat and it will be recorded.")
 
 
 def _check_palette(brand: Dict[str, Any]) -> None:

@@ -2,9 +2,7 @@
 
 Use this whenever a skill needs the owner's yes before something is built, spent, written or goes out:
 the launch plan, copy, the Design Board, wireframes and mockups, a paid image budget, a Skill 44
-automation write, a publish. **The owner can approve right inside the conversation they are already in
-(Telegram or the OpenClaw chat app), by a Telegram button, or in Command Center. Any of the three
-works and none is required.** The review material goes to the owner in the chat, not behind a link.
+automation write, a publish. **The owner can approve in any channel the owner uses (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, Command Center, a button). A yes given anywhere is valid. Never send the owner to Command Center to approve: ask in the same chat they are using and record their reply there. The Command Center link is an optional extra.** The review material goes to the owner in the chat, not behind a link.
 
 The helper is `shared-utils/owner_approval/owner_approval.py`. It is the ONLY place the Command
 Center path lives. It needs `MISSION_CONTROL_URL` and `MC_API_TOKEN` (already on the box).
@@ -21,6 +19,8 @@ Installed path: `~/.openclaw/skills/shared-utils/owner_approval/owner_approval.p
 | `publish` | going live (Skill 44 draft-off) | the final page or post |
 | `stub_render` | placeholder wireframes (Skill 49) | what the placeholders are |
 | `pin_rotation` | a key or pin rotation | what changes |
+| `email_deploy` | an email sequence deploy (Skill 50) | the emails and where they go |
+| `qc_session` | a QC session sign-off | what was checked |
 
 ## The steps
 
@@ -56,10 +56,9 @@ Installed path: `~/.openclaw/skills/shared-utils/owner_approval/owner_approval.p
    - *In chat.* Their reply ("approve", "yes", "looks good", or "changes: make the headline shorter"). The agent
      does NOT treat it as approval. It runs
      `owner_approval.py chat-decision --request-id RID --decision approve|changes --channel telegram|webchat --source-message-ref <channel>:<chat_or_session_id>:<message_id> [--note "..."]`
-     with the reference of the owner's REAL inbound message. Command Center verifies that message really came from
-     the owner and mints the record. Exit 0 and the printed id (or `--shell` exports) means approved; exit 4 means
-     changes were recorded (read `note`, revise, register a NEW request); exit 7 means Command Center refused with a
-     reason: relay the reason in plain words and re-send the link (the output carries a ready `owner_message`).
+     with the reference of the owner's REAL inbound message (`--channel` is any channel slug: telegram, webchat, sms, whatsapp, imessage, slack, ...; add `--verbatim-text "<their words>" --sender-ref <sender> --received-at <time>` so the audit record names who said what and when). Command Center stores it as an owner approval (class `recorded_consent_not_cryptographically_sealed`) with approver, channel and timestamp; a non-Command-Center source is never rejected. After exit 0 reply once in the same chat: "Got it, recorded your approval (Code X)". Exit 0 and the printed id (or `--shell` exports) means approved; exit 4 means
+     changes were recorded (read `note`, revise, register a NEW request); exit 7 means the record was not accepted:
+     relay the reason in plain words and ask again in the same chat ("Reply 'approve <code>' here"); the link is only an optional extra (the output carries a ready `owner_message`).
    - *By button.* A Telegram button tap arrives as the same kind of inbound owner message ("approve ABC123"): handle it
      exactly like a typed reply.
    - *In Command Center.* The owner taps the link. Nothing for the agent to do but wait.
@@ -84,16 +83,17 @@ use `--kind publish` only for the Skill 44 draft-off (go live) approval.
   reads the answer. The write gate (`safety_gate.py`) still fetches the record from Command Center and
   checks kind, location, action, object key, plan hash, approver, expiry and revocation. An invented
   id fails. A plan that changed after the owner tapped Approve is refused.
-- An env token, a `ZHC-` name, a file the agent wrote, or the agent's own sentence is not approval. The owner's chat
-  message becomes approval only when Command Center verifies that real inbound message through `chat-decision` and
-  mints the record. The agent only relays what the owner said and which message said it; it never decides for the owner, and a reply Command Center cannot match to the owner is refused.
+- An env token, a `ZHC-` name, a file the agent wrote, or the agent's own sentence is not approval. The owner's reply
+  on any channel becomes approval when the agent relays it through `chat-decision` with the real inbound message
+  reference (`source_message_ref` is required: it is the audit rule). The agent only relays what the owner said and which
+  message said it; it never decides for the owner. Plan hash, location, action, expiry, revocation and identity are still checked.
 - If the preview source (for example the Google Sheet) cannot be read, say so in plain words
   ("I could not open your Google Sheet because my Google sign-in expired") and put the preview
   inline in the message. The approval link is sent either way.
 
 ## Contract (Command Center `/api/approval-requests`, snake_case)
 
-`POST /api/approval-requests` (Bearer `MC_API_TOKEN`): `{kind: plan_build|paid_asset_budget|publish|automation_write|design_board|pin_rotation|stub_render,
+`POST /api/approval-requests` (Bearer `MC_API_TOKEN`): `{kind: plan_build|paid_asset_budget|publish|automation_write|design_board|pin_rotation|stub_render|email_deploy|qc_session,
 location_id, action, object_key, plan_sha256, title, summary, preview?: {text, links:[{label,url}], images:[https urls]},
 requested_by?, expires_at? (how long the owner has to answer, default 7d), valid_until? (end of the window being approved)}`
 returns `{request_id, status:"pending", path:"/approvals/<id>", approval_url (absolute, or null: path is used)}`.
