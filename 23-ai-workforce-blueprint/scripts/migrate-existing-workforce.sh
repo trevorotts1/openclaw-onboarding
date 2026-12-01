@@ -216,7 +216,7 @@ try:
     from detect_platform import get_openclaw_paths
     paths = get_openclaw_paths()
     # get_openclaw_paths() exposes company_dir (the resolved company) and
-    # company_root; the old keys active_zhc_company / zhc_company_root never
+    # company_root; the older key names used here never
     # existed, so this step always logged company_dir=NOT_FOUND.
     print(paths.get("company_dir") or "")
 except Exception as e:
