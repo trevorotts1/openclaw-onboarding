@@ -1,3 +1,7 @@
+## v2.2.15 - 2026-12-01 - Embedded KIE prompt enforcer regenerated (no behaviour change beyond the omnihuman-2-0 limit)
+
+- `scripts/_kie_prompt_enforcer_embedded.py` regenerated from `shared-utils/kie_prompt_enforcer.py` so the embedded-copy lock test passes.
+
 ## v2.2.13 - 2026-11-09 - GPT-Image 2.6 is the default; 2.5 is the retained legacy route
 
 - `SKILL.md` model routing now presents GPT-Image 2.6 as default general-purpose since #2860 and GPT-Image 2.5 as the retained legacy route by operator ruling 2026-09-09. The 2.5 "Default general-purpose" claim is removed. Text only, no behaviour change.
