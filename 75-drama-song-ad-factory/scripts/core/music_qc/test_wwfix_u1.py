@@ -1074,9 +1074,11 @@ def test_ww21_the_block_reaches_offer_pick_and_purchase():
         SC.deliver_choices(_three_results(tmp), os.path.join(tmp, "D"), run,
                            runner=lambda argv: None, send=sent.append)
         st0 = SC._state(run) or {}
+        # No chat is recorded for this run, so nothing is guessed onto Telegram:
+        # the message waits in send_pending with every song attached.
         check("1" not in (st0.get("offered") or {}) and len(st0.get("presented") or []) >= 1
-              and len(sent) == 1,
-              "WW-21 (U1): the offer goes out; the unaccepted take is for listening, not offered")
+              and sent == [] and bool((st0.get("send_pending") or {}).get("attach")),
+              "WW-21 (U1): the offer is built; the unaccepted take is for listening, not offered")
         # PURCHASE (the kie_dispatch seam: every non-music paid job) -- still
         # refused until the client has picked
         SC.init(run, True)
