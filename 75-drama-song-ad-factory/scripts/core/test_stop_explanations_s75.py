@@ -106,6 +106,16 @@ INVENTORY = {
     # song CLI: bare ChoiceError fallback (conflicting roots / transport /
     # hook / approval paths all explain; this is the catch-all)
     "CHOICE_REFUSED": "song_choices.main ChoiceError fallback",
+    # U2 (client's word is final): stops the client can meet in a chat
+    "SCRIPT_NOT_APPROVED": "script gate: the client has not said yes to the script yet",
+    "SCRIPT_PDF_NOT_APPROVED": "script file gate: the client has not said yes to the file",
+    "LOCAL_MODEL_LOAD_REFUSED": "singing_detector: not enough free memory (never blocks)",
+    "ACCEPTANCE_RECORD_MISSING": "song_choices pick: no check record (the client's pick still stands)",
+    "MANUAL_RELABEL": "song_dispatch: hand relabel refused (the client's pick still stands)",
+    "studio-publish-failed": "studio mirror publish failed (the chat copy still goes)",
+    "HEARTBEAT_STALLED": "heartbeat/run_watch stall",
+    "HEARTBEAT_EXPIRED": "heartbeat/run_watch cap",
+    "APPROVAL_MEDIA_MISSING": "approval_ask: an ask with nothing attached is refused",
 }
 
 # Codes the scanned modules raise that are operator/plumbing faults, not a
@@ -164,6 +174,15 @@ def _assert_plain(text, where):
     assert "{" not in text and "}" not in text, (where, text)
 
 
+def _assert_reading_level(text, where):
+    """U2: a message a client reads has no system words, short sentences and
+    no long words."""
+    bad = LF.jargon_in(text)
+    assert not bad, (where, "jargon", bad, text)
+    probs = LF.reading_level_problems(text)
+    assert not probs, (where, probs, text)
+
+
 def _assert_four(parts, where):
     for k in LF.PARTS + ("message",):
         assert parts.get(k), (where, k, parts)
@@ -172,6 +191,10 @@ def _assert_four(parts, where):
         _assert_plain(parts[k], "%s/%s" % (where, k))
     for c in parts["choices"]:
         _assert_plain(c, "%s/choice" % where)
+    for k in ("what_happened", "why", "fix", "message"):
+        _assert_reading_level(parts[k], "%s/%s" % (where, k))
+    for c in parts["choices"]:
+        _assert_reading_level(c, "%s/choice" % where)
 
 
 def test_every_table_row_has_four_parts_and_two_choices():
@@ -248,7 +271,7 @@ def test_lyric_word_budget_names_the_length_that_fits():
     assert "make the song longer" not in joined, joined
     assert "shorten the spoken opening" in joined, joined
     assert "trim the words" in joined and "show you" in joined, joined
-    assert "Keep your words as they are and I check again" in joined, joined
+    assert "Use my words just as they are" in joined, joined
 
 
 def test_lyric_longer_song_choice_clears_both_word_checks():
@@ -310,7 +333,7 @@ def test_placeholders_fill_with_real_numbers():
     card = LF.explain_stop("CARD_UNANSWERED", None, {"missing": ["video_model", "length"]})
     assert "video model, length" in card["what_happened"], card
     short = LF.explain_stop("preflight-shortfall", {"shortfall": 412})
-    assert "412 credits" in short["what_happened"], short
+    assert "$412" in short["what_happened"] and "kie.ai" in short["fix"], short
     sl = LF.explain_stop("SONG_LENGTH_NOT_SUPPORTED", None, {"detail":
          "the ad asks for a 600-second song and the song provider makes one take "
          "of at most 360 seconds; choose 360 seconds or less."})
@@ -319,10 +342,12 @@ def test_placeholders_fill_with_real_numbers():
 
 def test_required_codes_carry_their_choices():
     auth = LF.explain_stop("MISSING_AUTH_REF")
-    assert any("record your OK" in c for c in auth["choices"]), auth
+    assert any("Yes, make the new version" in c for c in auth["choices"]), auth
+    assert "not on record" not in auth["message"], auth
     fork = LF.explain_stop("SONG_FAILURE_AWAITING_CLIENT")
     assert [c.split(" (")[0].rstrip(".") for c in fork["choices"][:3]] == \
-        ["Redo all of them", "Keep one of these three", "Generate three new options"], fork
+        ["Keep one of these three", "Make three new songs", "Redo all of them"], fork
+    assert "you decide" in fork["what_happened"], fork
 
 
 def test_wired_envelopes_carry_the_explanation_and_keep_their_fields():

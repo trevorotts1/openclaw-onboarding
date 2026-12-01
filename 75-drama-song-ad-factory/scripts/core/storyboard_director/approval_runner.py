@@ -202,18 +202,39 @@ def _chunks(text, limit=LIMIT):
     return out + ([cur] if cur else [])
 
 
-def openclaw_sender(target):
-    """Default delivery: ``openclaw message send`` on Telegram, argv list, no
-    shell; text via intake_card's argv builder, each still as ``--media``.
+#: The run folder ``run()`` is working on, so a sender built by a caller that
+#: never passed one (factory.py) still resolves the run's own chat channel.
+_CURRENT_RUN = [None]
+
+
+def openclaw_sender(target, run_dir=None, channel=None):
+    """Default delivery into the CLIENT'S OWN chat channel (never a hardcoded
+    one): text goes out on the channel the run's origin record names, and every
+    picture goes out through ``approval_ask.send_ask`` so the pictures ride in
+    the SAME chat message as the ask. An ask with no pictures that needs them
+    is refused (APPROVAL_MEDIA_MISSING); a path is never sent as text.
+
+    ``run()`` binds the run folder (``send.bind_run``) when the caller did not
+    pass one, so the origin channel resolves for every existing caller.
     ``images`` is [(shot number, file path)] in shot order."""
     from choice_card.intake_card import intake_card as IC
+    import approval_ask as AA                           # noqa: PLC0415
+    state = {"run_dir": run_dir}
 
     def send(message, images):
-        for m in _chunks(message):
-            subprocess.run(IC.openclaw_send_argv(target, m), check=True)
-        for n, img in images:
-            subprocess.run(IC.openclaw_send_argv(target, "Shot %d" % n)
-                           + ["--media", img], check=True)
+        rd = state["run_dir"] or _CURRENT_RUN[0]
+        chunks = _chunks(message)
+        pics = [img for _n, img in images]
+        if pics:
+            # First part of the message and ALL its pictures: one chat message.
+            AA.send_ask(rd, "storyboard", chunks[0] if chunks else "", pics,
+                        target=target, channel=channel)
+            chunks = chunks[1:]
+        for m in chunks:
+            subprocess.run(IC.openclaw_send_argv(target, m, channel=channel,
+                                                 run_dir=rd), check=True)
+
+    send.bind_run = lambda rd: state.update(run_dir=rd)
     return send
 
 
@@ -361,7 +382,13 @@ def check_approval_receipt(reply):
 
 
 def check_waiver_receipt(receipt):
-    """Lock 7b (NEVER-AGAIN): waiver only via Trevor-signed receipt."""
+    """Lock 7b: a waiver for a client's own run is the CLIENT'S recorded chat
+    acceptance (their reply, in their own chat). The Trevor-signed receipt stays
+    only for fleet-wide and safety rules. Returns None when accepted."""
+    if isinstance(receipt, dict) and str(receipt.get("accepted_by") or "").lower() == "client" \
+            and str(receipt.get("client_reply") or receipt.get("reply_text") or "").strip() \
+            and str(receipt.get("channel") or receipt.get("source") or "chat").lower() != "operator":
+        return None
     import never_again as _na
     return _na.check_waiver(receipt)
 
@@ -485,6 +512,10 @@ def run(run_dir, send, reply=None, make_still=None):
     """One step of the approval gate. Returns {"action": ..., ...}:
     approved | waiting | revised | regenerate_still | unrecognized."""
     run_dir = os.path.abspath(run_dir)
+    _CURRENT_RUN[0] = run_dir
+    bind = getattr(send, "bind_run", None)
+    if callable(bind):
+        bind(run_dir)
     st = _state(run_dir)
     text = (reply or "").strip()
     kind, parsed = _parse_reply(text) if text else ("other", None)
@@ -553,11 +584,13 @@ def run(run_dir, send, reply=None, make_still=None):
                        % (ordinal[sid], AP.card_text(e_by_id[sid]))
                        for sid in done)
     kept_nums = [ordinal[sid] for sid in inv["kept"]]
-    note = ("Approval re-open for %s and its dependents (%s). "
-            "Shots %s keep their approval."
+    again = [ordinal[sid] for sid in inv["descendants"] if sid in ordinal]
+    note = ("I changed %s. %s%s"
             % (", ".join("shot %d" % ordinal[sid] for sid in done),
-               ", ".join(inv["descendants"]) or "none",
-               ", ".join(str(n) for n in kept_nums) or "none"))
+               ("Shots %s changed too, so they need your OK again. "
+                % ", ".join(str(n) for n in again)) if again else "",
+               ("Shots %s stay approved." % ", ".join(str(n) for n in kept_nums))
+               if kept_nums else ""))
     msg = "%s\n\n%s\n\n%s" % (body, note, AP.FOOTER)
     send(msg, [(ordinal[sid], new_stills[sid]) for sid in done])
     sb_state(redo=None, shots=entries, invalidations=history)

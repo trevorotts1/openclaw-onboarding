@@ -221,9 +221,9 @@ ACTIVE_STATES = frozenset({"NOT_STARTED", "READY", "RUNNING", "WAITING_PROVIDER"
                            "FAILED_BLOCKED", "PARKED", "STALE"})
 
 APPROVAL_QUESTIONS = {
-    "script-lyrics": ("Your script is ready. Do you approve it, or would you like "
-                      "a change?", ["Approve it", "Ask for a change"]),
-    "storyboard": ("Your storyboard pictures are ready. Do you approve them, or "
+    "script-lyrics": ("Your script is ready (attached). Do you approve it, or would "
+                      "you like a change?", ["Approve it", "Ask for a change"]),
+    "storyboard": ("Your pictures are ready (attached). Do you approve them, or "
                    "would you like one shot changed?",
                    ["Approve them", "Change one shot"]),
 }
@@ -461,7 +461,7 @@ def approval_decisions(run_dir, stages):
             if not offered:
                 offered = ["Use this song", "Ask for another one"]
             out.append({"kind": "approval", "id": "song-pick",
-                        "question": "Your song is ready. Which version do you want?",
+                        "question": "Your songs are ready (attached). Which one do you want?",
                         "options": offered})
             continue
         question, options = APPROVAL_QUESTIONS.get(
@@ -472,6 +472,65 @@ def approval_decisions(run_dir, stages):
         out.append({"kind": "approval", "id": stage, "question": question,
                     "options": list(options)})
     return out
+
+
+
+# --- the thing being approved, attached again with every reminder -------------
+SCRIPT_FILES = (("creative", "script.pdf"), ("script", "script.pdf"),
+                ("creative", "script-for-approval.pdf"),
+                ("creative", "script-for-approval.txt"))
+
+
+def _rel(run_dir, *parts):
+    return os.path.join(str(run_dir), *parts)
+
+
+def approval_media(run_dir, decisions):
+    """(media, missing): the files an approval reminder must carry again, in
+    the order the client should look at them, and the approval ids that have
+    nothing to attach. The script is a file, the songs are their audio files,
+    the storyboard is its pictures. A reminder with nothing attached is a
+    defect, so a non-empty ``missing`` blocks the send (send_blocked)."""
+    media, missing = [], []
+    for d in decisions or []:
+        if d.get("kind") != "approval":
+            continue
+        did, found = d.get("id"), []
+        if did == "song-pick":
+            doc = _json(Path(run_dir) / "song-choices" / "state.json")
+            offered = (doc or {}).get("offered") if isinstance(doc, dict) else None
+            for n in sorted(offered or {}, key=str):
+                f = (offered[n] or {}).get("file")
+                if f and os.path.isfile(f):
+                    found.append(f)
+        elif did == "script-lyrics":
+            for parts in SCRIPT_FILES:
+                f = _rel(run_dir, *parts)
+                if os.path.isfile(f):
+                    found.append(f)
+                    break
+        elif did == "storyboard":
+            stills = _json(Path(run_dir) / "storyboard" / "stills.json")
+            for _k, v in (stills.items() if isinstance(stills, dict) else []):
+                f = v if os.path.isabs(str(v)) else _rel(run_dir, str(v))
+                if os.path.isfile(f):
+                    found.append(f)
+        (media.extend(found) if found else missing.append(did))
+    return media, missing
+
+
+def verified_video_link(run_dir):
+    """The verified watch link recorded for a finished video, or "". Only a
+    link whose delivery record says it resolved (HTTP 200) counts."""
+    for name in ("final-video-delivered.json", "video-delivery.json"):
+        doc = _json(Path(run_dir) / "control" / name)
+        if not isinstance(doc, dict):
+            continue
+        rec = doc.get("delivery") if isinstance(doc.get("delivery"), dict) else doc
+        url = str(rec.get("url") or "")
+        if url.startswith("https://") and int(rec.get("verified_http") or 0) == 200:
+            return url
+    return ""
 
 
 def fork_decisions(run_dir):
@@ -985,7 +1044,8 @@ def progress_message(row, done, total):
 
 def client_message(run_id, row, decisions, stalled, client_reason, expired,
                    complete, elapsed_minutes, done, total, max_hours,
-                   canceled=False, recovery=None, reminder_number=None):
+                   canceled=False, recovery=None, reminder_number=None,
+                   video_link=""):
     """Plain, warm, direct. No internal codes, no jargon, never a false 'done'.
 
     No clock stamp either: no elapsed figure, no time of day, no UTC mark. The
@@ -1007,9 +1067,10 @@ def client_message(run_id, row, decisions, stalled, client_reason, expired,
                 % question)
     phrase = STAGE_PHRASES.get(row["stage"], "your video is moving through the process")
     if complete:
-        return ("Your video is finished. All %d steps are done, and the finished "
-                "file is in your delivery folder. Thank you for your patience."
-                % total)
+        if video_link:
+            return "Your video is done! Tap here to watch it: %s" % video_link
+        return ("Your video is done! I am getting your watch link ready and I "
+                "will send it right here.")
     if canceled:
         return ("You asked us to stop this run, so I've stopped it exactly where "
                 "it was: %d of %d steps are finished, and I was working on %s. "
@@ -1186,8 +1247,15 @@ def build(run_dir, max_hours=None, now=None,
         "message_for_client": client_message(
             state["run_id"], row, decisions, stalled, client_reason, expired,
             complete, elapsed_minutes, done, total, max_hours,
-            canceled=canceled, recovery=recovery),
+            canceled=canceled, recovery=recovery,
+            video_link=verified_video_link(run_dir) if complete else ""),
     }
+    media, missing = approval_media(run_dir, decisions)
+    # Every approval reminder carries the thing being approved again.
+    env["media_for_client"] = media
+    env["media_missing_for"] = missing
+    env["send_blocked"] = "APPROVAL_MEDIA_MISSING" if missing else ""
+    env["video_link"] = verified_video_link(run_dir) if complete else ""
     return env
 
 

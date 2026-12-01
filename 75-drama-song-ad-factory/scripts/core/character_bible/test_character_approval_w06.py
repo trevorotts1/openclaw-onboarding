@@ -113,10 +113,10 @@ class ApprovalBoundary(unittest.TestCase):
     def test_card_shows_all_fields_and_actual_images(self):
         p = self._present()
         card = p["messages"][0]
-        for label in ("Name: Sample Character", "Role: protagonist",
+        for label in ("Meet Sample Character (pictures attached)", "Role: protagonist",
                       "Background: Grew up in a small coastal town",
-                      "Appearance: Medium-brown skin",
-                      "Voice / performance notes: Low, unhurried, warm"):
+                      "How they look: Medium-brown skin",
+                      "How they sound: Low, unhurried, warm"):
             self.assertIn(label, card)
         # the ACTUAL generated or selected reference images, each hashed
         self.assertEqual(len(p["attachments"]), 8)      # 2 characters x 4 views

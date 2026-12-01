@@ -367,7 +367,8 @@ def main():
           env["expired"] is False and env["stage_state"] == "COMPLETE", str(env))
     check("4b: no failure code on a finished run", env["loud"] == [], env["loud"])
     check("4b: the client is told it is finished",
-          "Your video is finished" in env["message_for_client"],
+          env["message_for_client"].startswith("Your video is done!")
+          and "delivery folder" not in env["message_for_client"],
           env["message_for_client"])
     check("4b: only verified completion stops the loop",
           env["loop_should_stop"] is True and env["supervising"] is False)

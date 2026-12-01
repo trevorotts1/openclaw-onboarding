@@ -162,7 +162,7 @@ def test_numbered_contact_sheets_and_pages_for_large_plans():
     seen = []
     for p in pages:
         check("page %d header names its shot range" % p["n"],
-              p["text"].startswith("Storyboard cards %d/%d (shots %d-%d)"
+              p["text"].startswith("Your shot cards, part %d of %d (shots %d-%d)"
                                    % (p["n"], p["of"], p["first"], p["last"])),
               p["text"][:80])
         seen += [e["shot_id"] for e in pkg["items"]
