@@ -11,7 +11,9 @@
 #
 # It starts the agent with the command OpenClaw already documents for this —
 # `openclaw agent --message` ("Run an agent turn via the Gateway"; see
-# `openclaw agent --help`) — and passes `--deliver`, so the agent's reply goes
+# `openclaw agent --help`) — and passes `--deliver` with `--reply-to <chat>`
+# and `--reply-channel` (`--deliver` alone cannot find a chat on a session with no
+# stored route), so the agent's reply goes
 # back to the client's channel instead of stopping in the gateway
 # (`--deliver` defaults to false). The message leads with the client's own
 # words — the video has started, the approvals arrive here and on the studio
@@ -42,15 +44,18 @@
 # as an UNNAMED DEFAULT AGENT (SPEC 9.4: never). DS_AGENT_ID always wins.
 #
 # EXIT (the timer propagates a wake failure separately from the poll's own):
-#   0   the agent turn was accepted AND the reply path is supported
+#   0   the agent turn was accepted AND the reply path is supported AND the
+#       runtime did not report the delivery as failed
 #   64  usage · 65 bad poll line · 69 python3 missing
 #   70  the wake did not happen (no OpenClaw, ambiguous/missing agent binding)
-#   71  the turn ran but the client cannot be told (no --deliver on this
-#       runtime) — work continues, the gap is named, not hidden
+#   71  the turn ran but the client cannot be told (no --deliver/--reply-to on
+#       this runtime, no reply target resolvable, or a reported delivery failure) — work continues, the gap is named, not hidden
 #   else  the agent turn's own exit code (turn failed; wake stays queued)
 #
 # OPENCLAW_BIN overrides the binary (tests point it at a recording stub).
 # DS_CHANNEL overrides the channel (default: telegram, the skill's own).
+# DS_REPLY_TO / DS_REPLY_ACCOUNT name the chat/account explicitly; otherwise the
+# poll line's reply_to, then the bound agent's peer id on that channel.
 set -u
 
 BIN="${OPENCLAW_BIN:-openclaw}"
@@ -144,7 +149,12 @@ FAIL_AND_EXIT() {  # <ledger reason> <exit code> <message>
 command -v "$BIN" >/dev/null 2>&1 || FAIL_AND_EXIT NO_CLI "$EXIT_NO_WAKE" \
   "$BIN not on PATH; the agent cannot start and the client is not told (wake stays queued)"
 
-if "$BIN" agent --help 2>&1 | grep -q -- '--deliver'; then
+AGENT_HELP="$("$BIN" agent --help 2>&1 || true)"
+# --deliver alone cannot work out a chat id on a runtime whose main session has
+# no stored delivery route: it fails with "Delivering to <channel> requires
+# target <chatId>" while the run still exits 0. So delivery needs BOTH flags.
+if printf '%s' "$AGENT_HELP" | grep -q -- '--deliver' \
+   && printf '%s' "$AGENT_HELP" | grep -q -- '--reply-to'; then
   DELIVER_FLAG="--deliver"
 else
   DELIVER_FLAG=""
@@ -197,6 +207,56 @@ else:
   esac
 fi
 
+# Where the reply goes: the chat the channel is bound to, resolved from the
+# poll line (reply_to), DS_REPLY_TO, or the binding's own peer id for the bound
+# agent. Never guessed. No target means no delivery: the turn still runs, the
+# gap is named (exit 71) and nothing is acknowledged as delivered.
+TARGET="${DS_REPLY_TO:-}"
+ACCOUNT="${DS_REPLY_ACCOUNT:-}"
+if [ -z "$TARGET" ]; then
+  TARGET="$(printf '%s' "$1" | "$PYTHON" -c '
+import json, sys
+print(str(json.load(sys.stdin).get("reply_to") or "").strip())
+' 2>/dev/null || true)"
+fi
+if [ -z "$TARGET" ] && [ -n "${DELIVER_FLAG:-}" ]; then
+  BINDINGS_FOR_TARGET="${BINDINGS:-}"
+  [ -n "$BINDINGS_FOR_TARGET" ] || BINDINGS_FOR_TARGET="$("$BIN" agents bindings --json 2>/dev/null || true)"
+  TA="$(printf '%s' "$BINDINGS_FOR_TARGET" | "$PYTHON" -c '
+import json, sys
+raw = sys.stdin.read().strip()
+try:
+    rows = json.loads(raw) if raw else []
+except Exception:
+    rows = []
+chan, agent = sys.argv[1], sys.argv[2]
+found = set()
+for r in rows:
+    m = r.get("match") or {}
+    if str(m.get("channel") or "") != chan:
+        continue
+    if agent and str(r.get("agentId") or "") != agent:
+        continue
+    peer = m.get("peer")
+    pid = peer.get("id") if isinstance(peer, dict) else peer
+    pid = str(pid or "").strip()
+    if pid:
+        acct = str(m.get("accountId") or "")
+        found.add((pid, "" if acct == "*" else acct))
+if len(found) == 1:
+    pid, acct = next(iter(found))
+    print(pid + "\t" + acct)
+' "$CHANNEL" "${BOUND:-}" 2>/dev/null || true)"
+  if [ -n "$TA" ]; then
+    TARGET="${TA%%$(printf '\t')*}"
+    [ -n "$ACCOUNT" ] || ACCOUNT="${TA#*$(printf '\t')}"
+  fi
+fi
+if [ -z "$TARGET" ] && [ -n "${DELIVER_FLAG:-}" ]; then
+  DELIVER_FLAG=""
+  NO_DELIVERY=1
+fi
+
 # The client's personal studio link, through the bridge's own `link`: a stored
 # link prints without asking the server, and a box with no key answers NO_KEY
 # with an empty stdout. One line, or nothing. Never a diagnostic line.
@@ -226,11 +286,30 @@ print("Your video has started. I am working on order %s now and I will bring "
 # One argv, one invocation: the resolved agent id, --deliver only when offered.
 set -- agent
 [ -n "${BOUND:-}" ] && set -- "$@" --agent "$BOUND"
-[ -z "${DELIVER_FLAG:-}" ] || set -- "$@" "$DELIVER_FLAG"
+if [ -n "${DELIVER_FLAG:-}" ]; then
+  set -- "$@" "$DELIVER_FLAG" --reply-channel "$CHANNEL" --reply-to "$TARGET"
+  [ -z "$ACCOUNT" ] || set -- "$@" --reply-account "$ACCOUNT"
+fi
 set -- "$@" --channel "$CHANNEL" --message "$MSG"
 
-"$BIN" "$@"
-RC=$?
+# Exit 0 alone proves nothing: with best-effort delivery a failed send still
+# exits 0. Keep the runtime's own words and read them for a delivery failure.
+OUT_FILE="$(mktemp "${TMPDIR:-/tmp}/wake-agent.XXXXXX")" || OUT_FILE=""
+if [ -n "$OUT_FILE" ]; then
+  "$BIN" "$@" 2>&1 | tee "$OUT_FILE"
+  RC=${PIPESTATUS[0]}
+else
+  "$BIN" "$@"
+  RC=$?
+fi
+if [ "$RC" -eq 0 ] && [ -n "${DELIVER_FLAG:-}" ] && [ -n "$OUT_FILE" ] \
+   && grep -Eqi 'requires target|delivery target missing|delivery failed' "$OUT_FILE"; then
+  rm -f "$OUT_FILE"
+  WAKE_LEDGER --fail --reason DELIVERY_FAILED >/dev/null 2>&1 || true
+  echo "wake_agent: the agent turn ran but the runtime reported the reply was NOT delivered (wake stays queued)" >&2
+  exit "$EXIT_NO_DELIVERY"
+fi
+[ -z "$OUT_FILE" ] || rm -f "$OUT_FILE"
 
 if [ "$RC" -eq 0 ]; then
   # The supported runtime acknowledged the turn: execution-accepted, and the

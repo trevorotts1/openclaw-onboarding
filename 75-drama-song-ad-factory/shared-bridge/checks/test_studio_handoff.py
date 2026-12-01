@@ -66,7 +66,8 @@ MACHINE_KEY = "machine-" + "c" * 40
 STUDIO = {"line": None, "order": {}, "seen": []}
 
 BINDINGS = [
-    {"agentId": "drama", "match": {"channel": "telegram", "accountId": "*"}},
+    {"agentId": "drama", "match": {"channel": "telegram", "accountId": "*",
+                                   "peer": {"kind": "direct", "id": "1000001"}}},
     {"agentId": "ops", "match": {"channel": "telegram", "accountId": "ops-acct"}},
     {"agentId": "ops", "match": {"channel": "slack", "accountId": "*"}},
 ]
@@ -134,6 +135,8 @@ if argv[:2] == ['agents', 'bindings']:
     sys.exit(0)
 with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:
     fh.write(json.dumps(argv) + '\\n')
+if os.environ.get('STUB_AGENT_SAY'):
+    sys.stdout.write(os.environ['STUB_AGENT_SAY'] + '\\n')
 sys.exit(int(os.environ.get('STUB_AGENT_EXIT', '0')))
 """
 
@@ -145,7 +148,7 @@ sys.exit(int(os.environ.get('STUB_AGENT_EXIT', '0')))
         self.deliver = deliver
         path.write_text(self.SCRIPT.format(
             python="!" + PY,
-            deliver_help=("'  --deliver  Send the reply back (default: false)\\n'"
+            deliver_help=("'  --deliver  Send the reply back (default: false)\\n  --reply-to <target>  chat id\\n'"
                           if self.deliver
                           else "'  (this build cannot hand a reply back)\\n'")),
             encoding="utf-8")
@@ -230,8 +233,8 @@ class HandoffTests(unittest.TestCase):
         # a HOME of its own: the bridge's last key rung is ~/.drama-studio, and
         # this test must never reach the operator box's real pairing
         over.setdefault("HOME", str(self.tmp / "home"))
-        p = subprocess.run([WAKE, line], capture_output=True, text=True,
-                           env=rec.env(**over))
+        p = subprocess.run([getattr(self, 'wake_script', WAKE), line],
+                           capture_output=True, text=True, env=rec.env(**over))
         argvs = []
         if log.is_file():
             argvs = [json.loads(l) for l in
@@ -351,6 +354,9 @@ class HandoffTests(unittest.TestCase):
         argv = argvs[0]
         self.assertEqual(argv[0], "agent")
         self.assertIn("--deliver", argv)                # the reply reaches the client
+        # --deliver alone cannot find a chat: the target is always named
+        self.assertEqual(argv[argv.index("--reply-to") + 1], "1000001")
+        self.assertEqual(argv[argv.index("--reply-channel") + 1], "telegram")
         self.assertEqual(argv[argv.index("--channel") + 1], "telegram")
         # the agent the gateway binds that channel to (the catch-all binding)
         self.assertEqual(argv[argv.index("--agent") + 1], "drama")
@@ -398,6 +404,54 @@ class HandoffTests(unittest.TestCase):
         # DS_AGENT_ID always wins, over the binding and over any ambiguity
         _, forced = self.wake(json.dumps(out), DS_AGENT_ID="ops")
         self.assertEqual(forced[0][forced[0].index("--agent") + 1], "ops")
+
+    def synthetic_line(self):
+        """A poll line for the delivery-target tests, with the claim ledger
+        replaced by an inert stand-in: only the argv the script builds and the
+        exit code it returns are under test here, so they must not depend on a
+        claimed order (the claim path has its own tests above)."""
+        sandbox = self.tmp / "wake-sandbox"
+        sandbox.mkdir(parents=True, exist_ok=True)
+        shutil.copy(WAKE, sandbox / "wake_agent.sh")
+        (sandbox / "studio_bridge.py").write_text(
+            "import sys\nsys.exit(0)\n", encoding="utf-8")
+        self.wake_script = str(sandbox / "wake_agent.sh")
+        return json.dumps({"order_id": "r_synth01",
+                           "run_dir": str(self.tmp / "r_synth01"), "next": "true"})
+
+    def test_wake_names_the_reply_target_from_the_binding_peer(self):
+        p, argvs = self.wake(self.synthetic_line())
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        argv = argvs[0]
+        self.assertIn("--deliver", argv)
+        self.assertEqual(argv[argv.index("--reply-to") + 1], "1000001")
+        self.assertEqual(argv[argv.index("--reply-channel") + 1], "telegram")
+
+    def test_wake_with_no_resolvable_target_never_delivers_blind(self):
+        """Negative control: no peer on the binding, no DS_REPLY_TO -> the turn
+        runs WITHOUT --deliver, exit 71 names the gap, never a silent 0."""
+        line = self.synthetic_line()
+        nopeer = [{"agentId": "drama",
+                   "match": {"channel": "telegram", "accountId": "*"}}]
+        p, argvs = self.wake(line, bindings=nopeer)
+        self.assertEqual(p.returncode, 71, p.stdout + p.stderr)
+        self.assertNotIn("--deliver", argvs[0])
+        # and an explicit DS_REPLY_TO resolves it
+        p2, argvs2 = self.wake(line, bindings=nopeer,
+                               DS_REPLY_TO="2000002")
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        self.assertEqual(argvs2[0][argvs2[0].index("--reply-to") + 1], "2000002")
+
+    def test_wake_exit_zero_with_a_reported_delivery_failure_is_not_success(self):
+        """best-effort delivery exits 0 even when the send failed; the wake
+        must read the runtime's words and refuse to call that delivered."""
+        line = self.synthetic_line()
+        p, argvs = self.wake(line, STUB_AGENT_SAY=(
+            "agent delivery target missing (bestEffortDeliver): "
+            "Delivering to Telegram requires target <chatId>"))
+        self.assertEqual(p.returncode, 71, p.stdout + p.stderr)
+        self.assertIn("NOT delivered", p.stderr)
+        self.assertEqual(len(argvs), 1, argvs)
 
     def test_wake_is_one_turn_never_a_retry_loop(self):
         _, out = self.claim_order()
