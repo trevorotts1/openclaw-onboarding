@@ -4,14 +4,6 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.210 - 2026-12-01 - test: 999 install fixture matches the current 999-setup layout
-
-Test-fixture only; no runtime code changes. The n999 supported-install fixture
-now requires the files and shape the 999-setup Skill 75 tree actually ships
-(no VERSION file, no adapters/ or assets/, shared-bridge is a real directory
-holding studio_bridge.py). The shared-bridge negative control breaks the
-directory shape when the flavor has no symlink, so it still discriminates.
-
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.
