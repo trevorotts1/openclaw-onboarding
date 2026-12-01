@@ -2632,7 +2632,10 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
     """Two jobs per segment, start and end, skipping a picture already made."""
     jobs = []
     prepared = {}
+    af = _approved_frames()
     for n in range(1, int(total) + 1):
+        if af is not None:
+            af.adopt(run_dir, n)      # the approved pictures ARE the clip's pictures
         for role in AGNES_FRAME_ROLES:
             path = _agnes_frame_path(run_dir, n, role)
             try:
@@ -2671,6 +2674,18 @@ def _agnes_prepare_still_files(run_dir, n, total, delivered_s=None):
     return None
 
 
+def _approved_frames():
+    """frame_support.approved_frames, or None when the box does not carry it."""
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        from frame_support import approved_frames
+        return approved_frames
+    except Exception:                               # noqa: BLE001
+        return None
+
+
 def _agnes_frame_status(run_dir, n):
     """``(ready, reason, urls)`` for segment ``n``'s two pictures.
 
@@ -2679,6 +2694,9 @@ def _agnes_frame_status(run_dir, n):
     picture with no web link: Agnes takes links only, never a local path) hold
     the segment back; a segment is never handed out with one picture.
     """
+    af = _approved_frames()
+    if af is not None:
+        af.adopt(run_dir, n)          # an empty slot takes the picture the client approved
     made = {}
     for role in AGNES_FRAME_ROLES:
         path = _agnes_frame_path(run_dir, n, role)
@@ -2690,6 +2708,8 @@ def _agnes_frame_status(run_dir, n):
         return False, "agnes-keyframes-missing", {}
     if not made["end"]:
         return False, "agnes-end-still-missing", {}
+    if af is not None and af.refusal(run_dir, n):
+        return False, af.REFUSAL, {}
     book = _read_json(Path(run_dir) / "control" / AGNES_FRAME_URLS, {}) or {}
     urls = {}
     for role in AGNES_FRAME_ROLES:

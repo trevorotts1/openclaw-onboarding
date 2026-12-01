@@ -37,16 +37,16 @@ def test_keyframes_stage_hands_out_two_jobs_per_clip():
 
 
 def test_a_clip_with_no_end_picture_is_held_back_by_name():
+    # With an approved storyboard an empty slot fills from the approved END
+    # picture; with no approval on record nothing can fill it and the clip
+    # is held by name, never sent with one picture.
+    from intake_preflight import factory
     with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
-        run = make_run(Path(tmp), "video-generation", agnes="yes", method=method(),
-                       storyboard="approved",
-                       progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
-                                 "waiting_reason": None})
-        for end in (run / "generation" / "segments").glob("segment-*/keyframe-seg-*-end.png"):
-            end.unlink()
-        proc, doc = next_env(run)
-        assert doc["outcome"] == "waiting", doc
-        assert doc["reason_code"] == "agnes-end-still-missing", doc
+        start = Path(tmp) / "generation/segments/segment-1/keyframe-seg-1-start.png"
+        start.parent.mkdir(parents=True)
+        start.write_bytes(b"start picture")
+        ready, why, _ = factory._agnes_frame_status(tmp, 1)
+        assert (ready, why) == (False, "agnes-end-still-missing")
 
 
 def test_a_picture_with_no_web_link_is_held_back_by_name():
@@ -76,3 +76,52 @@ def test_the_segment_request_carries_first_frame_and_last_frame():
         assert req["frame_bindings"]["first_frame"]["role"] == "start"
         assert req["frame_bindings"]["last_frame"]["role"] == "end"
         assert len(req["frame_bindings"]["last_frame"]["sha256"]) == 64
+
+
+def _approved_two_picture_run(tmp):
+    return make_run(Path(tmp), "video-generation", agnes="yes", method=method(),
+                    storyboard="approved",
+                    progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
+                              "waiting_reason": None})
+
+
+def test_the_pictures_sent_are_the_pictures_the_client_approved():
+    import hashlib
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "ok", doc
+        sb = run / "storyboard"
+        stills = json.loads((sb / "stills.json").read_text())
+        ends = json.loads((sb / "end-stills.json").read_text())
+        req = json.loads(Path(doc["data"]["agnes"]["segment_jobs"][1]["request"]).read_text())
+        sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()  # noqa: E731
+        assert req["frame_bindings"]["first_frame"]["sha256"] == sha(stills["s2"])
+        assert req["frame_bindings"]["last_frame"]["sha256"] == sha(ends["s2"])
+
+
+def test_changing_an_approved_start_or_end_picture_after_approval_refuses_dispatch():
+    for role in ("start", "end"):
+        with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+            run = _approved_two_picture_run(tmp)
+            pic = run / "generation/segments/segment-2" / ("keyframe-seg-2-%s.png" % role)
+            pic.write_bytes(pic.read_bytes() + b" swapped after approval")
+            proc, doc = next_env(run)
+            held = {h["segment"]: h["reason_code"]
+                    for h in doc["data"]["agnes"]["segments_held"]}
+            assert held == {2: "AGNES_PICTURE_NOT_APPROVED"}, doc
+            assert 2 not in [j["segment"] for j in doc["data"]["agnes"]["segment_jobs"]]
+            from agnes_dispatch import agnes_dispatch as AD
+            out = AD.publish_frame_urls(run, 2, uploader=lambda p: "https://x.invalid/a.png")
+            assert out["reason_code"] == "AGNES_PICTURE_NOT_APPROVED" and role in out["detail"], out
+            assert not (run / "control" / "agnes-frame-urls.json").read_text().count("_sha256")
+
+
+def test_changing_the_approved_storyboard_picture_itself_refuses_dispatch():
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        ends = json.loads((run / "storyboard" / "end-stills.json").read_text())
+        Path(ends["s1"]).write_bytes(b"a different end picture")
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "waiting", doc
+        assert doc["reason_code"] == "storyboard-approval-required", doc

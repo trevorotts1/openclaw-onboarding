@@ -240,15 +240,19 @@ def make_run(tmp, stage, method=None, agnes=None, progress=None,
 
 def seed_agnes_pictures(run, segments=10, with_end=True):
     """Both approved pictures and their links for every Agnes segment."""
+    from frame_support import approved_frames as AF
     urls = {}
     for n in range(1, segments + 1):
+        if with_end:
+            AF.adopt(run, n)       # the client-approved pictures are the clip's pictures
         for role in ("start", "end"):
             if role == "end" and not with_end:
                 continue
             path = Path(run) / "generation/segments" / ("segment-%d" % n) / (
                 "keyframe-seg-%d-%s.png" % (n, role))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"synthetic agnes picture %d %s" % (n, role.encode()))
+            if not path.is_file():
+                path.write_bytes(b"synthetic agnes picture %d %s" % (n, role.encode()))
             urls["keyframe-seg-%d-%s" % (n, role)] = (
                 "https://cdn.example.invalid/seg-%d-%s.png" % (n, role))
     (Path(run) / "control" / "agnes-frame-urls.json").write_text(

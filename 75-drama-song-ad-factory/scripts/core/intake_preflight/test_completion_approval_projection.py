@@ -65,17 +65,20 @@ class CompletionApprovalProjection(unittest.TestCase):
 
     def test_changed_artifacts_pick_go_context_and_foreign_decisions_stay_refused(self):
         script = self.run / "creative" / "script.json"
-        still = next((self.run / "storyboard").glob("s*.png"))
+        sb = self.run / "storyboard"
+        still = Path(next(iter(json.loads((sb / "stills.json").read_text()).values())))
+        end_still = Path(next(iter(json.loads((sb / "end-stills.json").read_text()).values())))
+        self.assertNotEqual(still, end_still)
         pick = self.run / "song-choices" / "pick.json"
         go = self.run / "control" / "production-go.json"
         record = self.run / "creative" / "script-approval.json"
-        cases = ((script, "script"), (still, "still"), (pick, "pick"), (go, "go"),
+        cases = ((script, "script"), (still, "still"), (end_still, "end-still"), (pick, "pick"), (go, "go"),
                  (record, "context"), (record, "foreign"))
         for path, kind in cases:
             with self.subTest(kind=kind):
                 original = path.read_bytes()
                 try:
-                    if kind == "still":
+                    if kind in ("still", "end-still"):
                         path.write_bytes(original + b" changed")
                     else:
                         doc = json.loads(original)

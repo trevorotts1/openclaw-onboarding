@@ -1132,10 +1132,15 @@ def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
                     "detail": "segment %d has no %s picture at %s; nothing uploaded"
                               % (n, role, path)}
         files[role] = path
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from frame_support import approved_frames as AF
+    bound = AF.refusal(root, n)
+    if bound:                         # the client approved exactly these pictures
+        return {"outcome": "rejected", "reason_code": bound["reason_code"],
+                "detail": bound["detail"]}
     if uploader is None:
-        core = str(Path(__file__).resolve().parent.parent)
-        if core not in sys.path:
-            sys.path.insert(0, core)
         from lip_sync.lip_gate import picture_gate as PG
         uploader = PG.adapter_uploader(adapter_path=adapter_path)
     book_path = root / "control" / FRAME_URLS_FILE
