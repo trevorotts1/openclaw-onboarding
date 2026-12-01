@@ -152,6 +152,8 @@ mk openclaw 'case "$1 ${2:-}" in
        # transient SQLite failure: $MOCK_T/flaky holds "<n>|<message>"; the next n calls fail with it
        if [ -f "$MOCK_T/flaky" ]; then n="$(cut -d"|" -f1 "$MOCK_T/flaky")"; msg="$(cut -d"|" -f2- "$MOCK_T/flaky")"
          if [ "$n" -gt 0 ]; then echo "$((n-1))|$msg" > "$MOCK_T/flaky"; echo "$msg" >&2; exit 1; fi; fi
+       # 2026.11.x: the offline memory CLI is refused while a gateway owns the state root
+       if [ -f "$MOCK_T/exclusive" ]; then echo "Cannot admit memory.cli for memory stores in state root /x/.openclaw: This operation requires exclusive offline state ownership. No local mutation was attempted." >&2; exit 1; fi
        # the real defect: an agent that inherits the local text embedder with multimodal on cannot index
        agent="${@: -1}"
        python3 "$MOCK_T/mmcheck.py" "$HOME/.openclaw/openclaw.json" "$agent" || exit 1
@@ -231,7 +233,7 @@ wire() {
     MOCK_UNAME="${MOCK_UNAME:-Darwin}" LOCAL_EMBEDDER_VPS_ROOT="${VPS_ROOT_T:-$T/no-such-data-dir}" \
     MOCK_DAEMON_PID="${MOCK_DAEMON_PID:-$DAEMON_DUMMY}" MOCK_APP_PID="${MOCK_APP_PID:-}" MOCK_APP_DIR="$T/Applications/Ollama.app" \
     MOCK_DOWNLOAD="${MOCK_DOWNLOAD:-good}" REAL_CURL="$REAL_CURL" TGZ_PIN="$TGZ_PIN" ZIP_PIN="$ZIP_PIN" \
-    LOCAL_EMBEDDER_REINDEX_TIMEOUT="${REINDEX_T:-900}" LOCAL_EMBEDDER_APP_STOP_WAIT=2 LOCAL_EMBEDDER_REINDEX_BACKOFF=0 \
+    LOCAL_EMBEDDER_REINDEX_TIMEOUT="${REINDEX_T:-900}" LOCAL_EMBEDDER_APP_STOP_WAIT=2 LOCAL_EMBEDDER_REINDEX_BACKOFF=0 LOCAL_EMBEDDER_GATEWAY_HEALTH_URL="${GW_URL:-http://127.0.0.1:1/healthz}" \
     DATABASE_PATH="${SOP_DB:-}" LOCAL_EMBEDDER_CC_DIR="${SOP_CC:-}" CC_NODE="${SOP_NODE:-}" LOCAL_EMBEDDER_SOPFB_TIMEOUT="${SOPFB_T:-600}" \
     LOCAL_EMBEDDER_APPS_DIR="$T/no-apps" LOCAL_EMBEDDER_IDLE_WAIT=0 "${WIRE_BASH:-bash}" "${WIRE_OVERRIDE:-$WIRE}" "$@" 2>&1
 }
@@ -585,6 +587,18 @@ _lcc="$(grep -n 'Command Center app refreshed, current on origin' "$UPD" | head 
 _lw="$(grep -n 'Running installer: ' "$UPD" | head -n1 | cut -d: -f1)"
 check "T22d update-skills.sh runs 5c-only AFTER the CC refresh, which is after the skill wiring loop" '[ -n "$_l76" ] && [ -n "$_lcc" ] && [ -n "$_lw" ] && [ "$_lw" -lt "$_lcc" ] && [ "$_lcc" -lt "$_l76" ]'
 rm -f "$T/cc.db"; SOP_CC=""; SOP_DB=""; SOP_NODE=""
+echo "--- T23: re-index refused while the gateway is live is DEFERRED, not a failure ---"
+GWD="$T/gw"; mkdir -p "$GWD"; echo ok > "$GWD/healthz"
+python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])' > "$T/gwport"
+( cd "$GWD" && exec python3 -m http.server "$(cat "$T/gwport")" --bind 127.0.0.1 >/dev/null 2>&1 ) & GW_PID=$!
+sleep 1
+new_box 0.40.0; touch "$T/exclusive"; GW_URL="http://127.0.0.1:$(cat "$T/gwport")/healthz"
+OUT="$(wire)"; rc=$?
+check "T23a gateway live + exclusive-ownership refusal: exit 0, deferred receipt, no per-agent marker, memory.search still written" '[ $rc = 0 ] && printf "%s" "$OUT" | grep -q "reindex deferred: gateway live" && [ ! -e "$H/.openclaw/local-embedder/reindexed/main" ] && [ -s "$H/.openclaw/local-embedder/reindex-deferred-gateway-live" ] && ! printf "%s" "$OUT" | grep -q "re-index not finished"'
+new_box 0.40.0; touch "$T/exclusive"; GW_URL=""
+OUT="$(wire)"; rc=$?
+check "T23b MUTATION guard: same refusal with NO live gateway is still a failure (exit 1)" '[ $rc = 1 ] && printf "%s" "$OUT" | grep -q "re-index not finished"'
+kill "$GW_PID" 2>/dev/null; rm -f "$T/exclusive"; unset GW_URL
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]
