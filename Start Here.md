@@ -2311,8 +2311,14 @@ report_progress() {
   local message="$2"
   echo "[Wave $wave/5] $message"
   
-  # Also send to messaging channel if available
-  openclaw agent --message "Onboarding progress: Wave $wave/5 - $message" --deliver 2>/dev/null || true
+  # Also send to the messaging channel, but only when the chat is known:
+  # --deliver with no --reply-to cannot find a chat and fails silently.
+  if [ -n "${REPLY_CHANNEL:-}" ] && [ -n "${REPLY_TO:-}" ]; then
+    openclaw agent --message "Onboarding progress: Wave $wave/5 - $message" \
+      --deliver --reply-channel "$REPLY_CHANNEL" --reply-to "$REPLY_TO" 2>/dev/null || true
+  else
+    openclaw agent --message "Onboarding progress: Wave $wave/5 - $message" 2>/dev/null || true
+  fi
 }
 ```
 

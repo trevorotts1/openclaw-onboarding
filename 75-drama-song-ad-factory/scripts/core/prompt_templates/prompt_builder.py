@@ -58,10 +58,10 @@ import prompt_templates as PT  # noqa: E402
 FIXED_BLOCK_ORDER = ("look", "identity", "place", "wardrobe", "expression",
                      "text_rules", "negatives")
 
-#: Fallbacks only when the manifest carries no ``picture_prompt_band``: the
-#: provider floor and cap from Trevor's skill 66 rule (plan 3H).
-DEFAULT_FLOOR = 19000
-DEFAULT_CAP = 20000
+#: The picture model whose band governs when the manifest carries no
+#: ``picture_prompt_band`` is the one the run targets: the model the look lock
+#: records, else the storyboard step's model in the dispatcher's own table. The
+#: numbers come from the shared enforcer (rule 12), never from a constant here.
 
 
 #: Trevor 2026-12-01 (binding): Agnes stills use the Agnes Image house band
@@ -129,9 +129,55 @@ def _padded(text):
     return LPP._padding_detected(text)
 
 
-def _band(floor=None, cap=None, root=None, provider=None):
+def _step_picture_model():
+    """The model the governed dispatcher runs the storyboard picture step on.
+
+    dispatch_gates.STEP_MODEL is the one table the dispatcher refuses against
+    (WRONG_CALL_FOR_STEP), so a storyboard prompt is held to the band of the
+    model it will actually be sent to. None when the table cannot be read.
+    """
+    core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        from kie_dispatch import dispatch_gates
+        return dispatch_gates.STEP_MODEL.get("storyboard_picture")
+    except Exception:  # noqa: BLE001 - unreadable table: the caller fails closed
+        return None
+
+
+def _picture_model(*records):
+    """The picture model one prompt targets: the model the run recorded on the
+    prompt (or its look lock) when it names one, else the storyboard step's model."""
+    for rec in records:
+        if isinstance(rec, dict):
+            for key in ("image_model", "model"):
+                if isinstance(rec.get(key), str) and rec[key].strip():
+                    return rec[key].strip()
+    return _step_picture_model()
+
+
+def _load_enforcer():
+    """Find shared-utils/kie_prompt_enforcer.py (repo checkout or installed skills tree)."""
+    from pathlib import Path
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
+    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    if envd:
+        dirs.append(Path(envd) / "shared-utils")
+    dirs += [Path.home() / ".openclaw" / "skills" / "shared-utils",
+             Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_prompt_enforcer.py").is_file():
+            if str(d) not in sys.path:
+                sys.path.insert(0, str(d))
+            import kie_prompt_enforcer
+            return kie_prompt_enforcer
+    return None
+
+
+def _band(floor=None, cap=None, root=None, lock=None, provider=None):
     """``(floor, cap, target, source)``: explicit args, then the provider's own
-    house band (Agnes Image), then the manifest, then the defaults."""
+    house band (Agnes Image), then the manifest, then the shared enforcer."""
     if provider == AGNES_IMAGE and floor is None and cap is None:
         lo, target, hi, src = agnes_image_band()
         return lo, hi, target, src
@@ -144,8 +190,19 @@ def _band(floor=None, cap=None, root=None, provider=None):
             b = (PT.load("manifest", root=root).get("picture_prompt_band") or {})
         except PT.PromptTemplateError:
             b = {}
-        lo = b.get("floor", DEFAULT_FLOOR) if lo is None else lo
-        hi = b.get("cap", DEFAULT_CAP) if hi is None else hi
+        lo = b.get("floor") if lo is None else lo
+        hi = b.get("cap") if hi is None else hi
+    if lo is None or hi is None:
+        KPE = _load_enforcer()
+        model = _picture_model(lock)
+        got = KPE.budget_for(model) if KPE is not None and model else None
+        if not got:
+            raise PT.PromptTemplateError(
+                "PICTURE_BAND_UNKNOWN",
+                "no picture band: the manifest has none and the shared prompt "
+                "enforcer could not answer for %s; refusing to guess" % (model or "an unrecorded model"))
+        lo = got["target_min"] if lo is None else lo
+        hi = got["max"] if hi is None else hi
     return int(lo), int(hi), None, "manifest picture_prompt_band"
 
 
@@ -197,7 +254,7 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None,
     Raises ``PT.PromptTemplateError`` with one of the refusal codes above.
     Nothing is ever padded: a short prompt is refused, not filled.
     """
-    lo, hi, target, band_source = _band(floor, cap, root, provider)
+    lo, hi, target, band_source = _band(floor, cap, root, lock, provider)
     if frame_role is None and shot.get("frames_per_clip") == 2:
         raise PT.PromptTemplateError(
             "FRAME_ROLE_MISSING",

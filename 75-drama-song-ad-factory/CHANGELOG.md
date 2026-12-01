@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.214 - 2026-12-01 - Agnes picture prompts: per-clip writers, band 5,000-19,000, place from the world
+## v2.9.216 - 2026-12-01 - Agnes picture prompts: per-clip writers, band 5,000-19,000, place from the world
 
 - **Prompt writers fan out.** New `keyframes/still_writer.py`: one writer per clip (its start and end picture), a 90-second ad is 9 writers at once, each one dispatch on the run's BUILD binding with a receipt; the joiner writes `storyboard/still-parts.json`. A part is checked in code before it is kept (locked World Bible place, camera facts through `camera_shot_rules`, no look-banned word, no repeated filler). Missing parts hold the clip `STILL_PARTS_MISSING`.
 - **Fixed picture lock.** New `keyframes/picture_lock.py` and `keyframes/still_text.py`: look, identity, wardrobe, expression, no-text rules and negatives are copied from approved records only; the per-shot place comes from the still's own place block.
@@ -15,7 +15,7 @@ frontmatter `version:` field).
 - **Card picks reach the Agnes door.** A run's four picks may sit in `control/card-receipt-block.json` while `control/card-receipt.json` holds only the Agnes answer and the storyboard approval; the Agnes request files and the dispatch card check read only the second and refused `CARD_UNANSWERED`. New `card_gate.fill_from_run` / `load_run_card` (read-only, never invents a record, recorded answers carried exactly, video model never compared to Agnes). `agnes_plan` still-files, the clip request writer and the pricing reader use it, and `agnes_dispatch.gate_chain` completes a thin card from the run folder before the card check. Tests added in `style_defaults` and `agnes_dispatch`.
 - **Band loader finds the 999 layout.** `prompt_builder._agnes_skill_dir` also looks in `installer-registration/helpers/` so `63-agnes-image/models.json` resolves in the 999-setup tree (fixes `PICTURE_BAND_UNRESOLVED`). Test: `prompt_templates/test_agnes_band_layout.py`.
 
-## v2.9.213 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+## v2.9.215 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
 
 Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
 
@@ -61,6 +61,27 @@ Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
   which picture (`picture`, `pictures`) is wanted.
 - `agnes_transitions` is again documented as inert until wired (nothing calls it yet).
 - **Merged with the client-final change (v2.9.211).** The storyboard message and the sender follow the client-final rules: pictures ride in the same chat message as the ask, no file path is ever shown, the client's approval is final. The two-picture clip keeps its start and end pictures in that same message (the sender accepts `(shot, path, "start"|"end")` entries and attaches every one), and the clip-pair lines still name exactly the pictures shown.
+
+## v2.9.214 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
+
+- `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.
+
+## v2.9.212 - 2026-12-01 - preflight and picture Prompt Builder use the shared KIE prompt enforcer
+
+- `run_preflight/preflight_run.py` no longer holds `PROMPT_FLOOR_CHARS`; check 17
+  judges each storyboard prompt through the shared enforcer
+  (`shared-utils/kie_prompt_enforcer.py`, `KPE.check`). The model is the one the
+  run recorded on the prompt (or the prompts file), else the storyboard step's
+  model in the dispatcher's own table (`dispatch_gates.STEP_MODEL`); an unknown
+  model or a missing enforcer fails closed.
+- `prompt_templates/prompt_builder.py` no longer holds `DEFAULT_FLOOR` or
+  `DEFAULT_CAP`. The manifest's `picture_prompt_band` (19,000 to 20,000, the KIE
+  picture band) still governs first; when it is absent the band comes from
+  `KPE.budget_for` for the lock's or step's model, and no band refuses
+  (`PICTURE_BAND_UNKNOWN`). Nothing is padded.
+- Both modules are declared in `shared-utils/kie_prompt_gates.json` `gate_modules`
+  (no exemptions). New test `run_preflight/test_preflight_picture_model.py`.
+- Agnes stills are untouched (separate change).
 
 ## v2.9.211 - 2026-12-01 - the client's word is final, approvals carry their item in the chat, plain-English messages
 
