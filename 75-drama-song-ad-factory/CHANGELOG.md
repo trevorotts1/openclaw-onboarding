@@ -4,6 +4,22 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.210 - 2026-12-01 - test: the supported-install fixture follows the 999-setup twin
+
+The 999-setup twin of this skill (999-setup main b73f65d16) now ships the same tree
+as this repository: `shared-bridge` is a real directory containing `studio_bridge.py`,
+and there is no `VERSION`, `adapters/` or `assets/`. `tests/install_fixtures/flavor-n999.json`
+still described the older layout, so the self-check failed against a fresh 999-setup
+checkout and then crashed in the symlink control.
+
+- `flavor-n999.json` now describes what 999-setup ships: no `VERSION` file or marker,
+  no `adapters/` or `assets/`, `shared-bridge` a real directory with `studio_bridge.py`,
+  and `drama-studio` is no longer co-installed.
+- The dereferenced-symlink control no longer depends on a flavor that ships a symlink.
+  It demands a symlink shape of the installed copy and must see a real directory fail,
+  and it must see an intact, resolving symlink pass. The symlink detector keeps its
+  proof; every other check and control is unchanged.
+
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.
