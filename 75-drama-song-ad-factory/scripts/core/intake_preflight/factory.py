@@ -2658,6 +2658,8 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
             err = prepared[n]
             if err:
                 job["held"] = err      # do not run: the prompt files are not on disk
+            if af is None:             # no binding module: refuse by name, never skip
+                job["held"] = AGNES_FRAME_BINDING_UNAVAILABLE
             jobs.append(job)
     return jobs
 
@@ -2674,8 +2676,13 @@ def _agnes_prepare_still_files(run_dir, n, total, delivered_s=None):
     return None
 
 
+AGNES_FRAME_BINDING_UNAVAILABLE = "AGNES_FRAME_BINDING_UNAVAILABLE"
+
+
 def _approved_frames():
-    """frame_support.approved_frames, or None when the box does not carry it."""
+    """frame_support.approved_frames, or None when it cannot be imported.
+
+    None is never a pass: callers refuse with AGNES_FRAME_BINDING_UNAVAILABLE."""
     core = str(Path(__file__).resolve().parent.parent)
     if core not in sys.path:
         sys.path.insert(0, core)
@@ -2695,8 +2702,9 @@ def _agnes_frame_status(run_dir, n):
     the segment back; a segment is never handed out with one picture.
     """
     af = _approved_frames()
-    if af is not None:
-        af.adopt(run_dir, n)          # an empty slot takes the picture the client approved
+    if af is None:
+        return False, AGNES_FRAME_BINDING_UNAVAILABLE, {}
+    af.adopt(run_dir, n)              # an empty slot takes the picture the client approved
     made = {}
     for role in AGNES_FRAME_ROLES:
         path = _agnes_frame_path(run_dir, n, role)
@@ -2708,8 +2716,9 @@ def _agnes_frame_status(run_dir, n):
         return False, "agnes-keyframes-missing", {}
     if not made["end"]:
         return False, "agnes-end-still-missing", {}
-    if af is not None and af.refusal(run_dir, n):
-        return False, af.REFUSAL, {}
+    bound = af.refusal(run_dir, n)
+    if bound:
+        return False, bound["reason_code"], {}
     book = _read_json(Path(run_dir) / "control" / AGNES_FRAME_URLS, {}) or {}
     urls = {}
     for role in AGNES_FRAME_ROLES:

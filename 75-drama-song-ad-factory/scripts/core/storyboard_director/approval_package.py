@@ -200,6 +200,33 @@ def card_pages(items, footer=FOOTER, limit=PAGE_LIMIT, per_page=PAGE_MAX_CARDS):
     return out
 
 
+def clip_pairs(ordered, start_only=()):
+    """One line per 10-second clip naming the exact pair that will be sent.
+
+    Built from ``approved_frames.clip_pair``, the same function dispatch uses,
+    so the chat names what is sent. Every picture named is one the message
+    shows (a lip-sync shot shows only its start picture, and a clip that
+    closes inside it sends that one)."""
+    from frame_support import approved_frames as AF   # noqa: PLC0415
+    num = {s["shot_id"]: i for i, s in enumerate(ordered, 1)}
+    rows = []
+    for n in range(1, AF.clip_count(ordered) + 1):
+        pair = AF.clip_pair(ordered, start_only, n)
+        rows.append({"clip": n,
+                     "start": {"shot": num[pair["start"][0]], "role": pair["start"][1]},
+                     "end": {"shot": num[pair["end"][0]], "role": pair["end"][1]}})
+    return rows
+
+
+def _pairs_text(rows):
+    lines = ["Clips sent to the video model (each takes one start and one end picture, "
+             "all shown above):"]
+    for r in rows:
+        lines.append("Clip %d: start = shot %d start picture; end = shot %d %s picture"
+                     % (r["clip"], r["start"]["shot"], r["end"]["shot"], r["end"]["role"]))
+    return "\n".join(lines)
+
+
 def build(shots, contracts, stills, method=False, lock_token=None,
           breakthrough_s=None, platform_row=None, end_stills=None,
           start_only_shots=()):
@@ -249,17 +276,24 @@ def build(shots, contracts, stills, method=False, lock_token=None,
                     if end_stills is not None and s["shot_id"] not in start_only
                     else None)
              for i, s in enumerate(ordered, 1)]
-    message = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s"
-               % (len(items), "\n\n".join(_text(e) for e in items), FOOTER))
+    pairs = clip_pairs(ordered, start_only) if end_stills is not None else []
+    ptext = _pairs_text(pairs) if pairs else ""
+    message = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s%s"
+               % (len(items), "\n\n".join(_text(e) for e in items),
+                  (ptext + "\n\n") if ptext else "", FOOTER))
     sheets = contact_sheets(items)
     pages = card_pages(items)
+    if ptext and pages:
+        last = pages[-1]
+        last["text"] = last["text"].replace("\n\n" + FOOTER, "\n\n" + ptext + "\n\n" + FOOTER) \
+            if FOOTER in last["text"] else last["text"] + "\n\n" + ptext
     large = len(items) > PAGE_MAX_CARDS or len(message) > PAGE_LIMIT
     return {"items": items,
             "images": [p for e in items
                        for p in ([e["still"], e["end_still"]] if e.get("end_still")
                                  else [e["still"]])],
             "message": message, "sheets": sheets, "pages": pages,
-            "large": large}
+            "clip_pairs": pairs, "large": large}
 
 
 def shot_dependencies(shots, contracts):
@@ -352,7 +386,8 @@ def shot_revision(shot, contract, still_path, end_still_path=None):
     return h.hexdigest()
 
 
-def approval_entries(shots, contracts, stills, at=None, end_stills=None):
+def approval_entries(shots, contracts, stills, at=None, end_stills=None,
+                     start_only_shots=()):
     """Per-shot approval records: {shot_id: {status, revision, still_sha256}}.
     A clip with an end picture adds ``end_still_sha256``.
 
@@ -362,12 +397,18 @@ def approval_entries(shots, contracts, stills, at=None, end_stills=None):
     for s in sorted(shots or [], key=lambda x: (x["song_start"], x["song_end"])):
         sid = s["shot_id"]
         still = (stills or {}).get(sid) or ""
-        end = (end_stills or {}).get(sid) if end_stills is not None else None
+        only = sid in set(start_only_shots or ())
+        end = ((end_stills or {}).get(sid)
+               if end_stills is not None and not only else None)
         out[sid] = {"status": "pending",
                     "revision": shot_revision(s, (contracts or {}).get(sid), still, end),
                     "still_sha256": _file_sha(still)}
         if end:
             out[sid]["end_still_sha256"] = _file_sha(end)
+        if only and end_stills is not None:
+            # a lip-sync shot keeps one picture: no end receipt is stamped, and
+            # a clip that closes inside it sends this shot's START picture
+            out[sid]["start_only"] = True
     return out
 
 

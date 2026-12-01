@@ -93,6 +93,24 @@ def test_keyframe_jobs_prepare_files_and_hold_a_thin_spec():
         assert all(j.get("held") == "PICTURE_PROMPT_BELOW_FLOOR" for j in held)
 
 
+def _approve_one_clip(run, start_bytes, end_bytes):
+    """An approved one-shot storyboard whose pictures are these bytes (the
+    binding refuses a run with no approval on record)."""
+    import hashlib
+    sb = run / "storyboard"
+    sb.mkdir(parents=True, exist_ok=True)
+    (sb / "s1.png").write_bytes(start_bytes)
+    (sb / "s1-end.png").write_bytes(end_bytes)
+    (sb / "shot-list.json").write_text(json.dumps({"shots": [
+        {"shot_id": "s1", "song_start": 0, "song_end": 10}]}))
+    (sb / "stills.json").write_text(json.dumps({"s1": str(sb / "s1.png")}))
+    (sb / "end-stills.json").write_text(json.dumps({"s1": str(sb / "s1-end.png")}))
+    (sb / "approval.json").write_text(json.dumps({"state": "approved", "shots": {"s1": {
+        "status": "approved",
+        "still_sha256": hashlib.sha256(start_bytes).hexdigest(),
+        "end_still_sha256": hashlib.sha256(end_bytes).hexdigest()}}}))
+
+
 def test_frame_urls_upload_both_pictures_and_record_links():
     with tempfile.TemporaryDirectory(prefix="s75-wire-") as tmp:
         run = Path(tmp) / "run"
@@ -100,6 +118,7 @@ def test_frame_urls_upload_both_pictures_and_record_links():
         seg.mkdir(parents=True)
         (seg / "keyframe-seg-1-start.png").write_bytes(b"a")
         (run / "control").mkdir()
+        _approve_one_clip(run, b"a", b"b")
         calls = []
         up = lambda f: (calls.append(f), "https://files.example/%d.png" % len(calls))[1]
         out = AD.publish_frame_urls(run, 1, uploader=up)
@@ -124,6 +143,7 @@ def test_frame_urls_refuse_a_non_https_link():
         seg.mkdir(parents=True)
         for role in ("start", "end"):
             (seg / ("keyframe-seg-1-%s.png" % role)).write_bytes(b"x")
+        _approve_one_clip(run, b"x", b"x")
         out = AD.publish_frame_urls(run, 1, uploader=lambda f: "/local/path.png")
         assert out["reason_code"] == "AGNES_FRAME_URL_MISSING"
 

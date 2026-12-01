@@ -222,7 +222,8 @@ def gate_open(run_dir):
     try:
         shots, contracts, stills = _load(run_dir)
         end, _so = _end_args(run_dir, shots, contracts)
-        current = AP.approval_entries(shots, contracts, stills, end_stills=end)
+        current = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                      start_only_shots=_so)
         return (_same_revisions(st.get("shots"), current) and
                 all(row.get("status") == "approved" for row in st["shots"].values()))
     except Exception:                              # noqa: BLE001
@@ -424,7 +425,8 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     # Snapshot BEFORE the sender can read or change mutable asset paths.
     # A later GO must match this snapshot, never a digest computed after send.
     end, start_only = _end_args(run_dir, shots, contracts)
-    entries = AP.approval_entries(shots, contracts, stills, end_stills=end)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                  start_only_shots=start_only)
     pkg = AP.build(shots, contracts, stills, end_stills=end, start_only_shots=start_only)
     if pkg["large"]:
         for page in pkg["pages"]:
@@ -466,7 +468,8 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
     # proof that the client saw these current revisions.
     st = _state(run_dir)
     end, start_only = _end_args(run_dir, shots, contracts)
-    entries = AP.approval_entries(shots, contracts, stills, end_stills=end)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                  start_only_shots=start_only)
     if choice == "yes":
         if _parse_reply(reply)[0] != "approve":
             return {"action": "waiting", "message_sent": False,
@@ -593,12 +596,14 @@ def _resolve_names(names, shots):
     return uniq
 
 
-def _invalidate(st, shots, contracts, stills, targets, change, end_stills=None):
+def _invalidate(st, shots, contracts, stills, targets, change, end_stills=None,
+                start_only=()):
     """Scoped invalidation: revised shots + descendants drop their approval
     records; every unaffected shot keeps its record untouched."""
     affected, kept = AP.affected_by_revision(shots, contracts, targets)
     desc = [sid for sid in affected if sid not in targets]
-    entries = AP.approval_entries(shots, contracts, stills, end_stills=end_stills)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end_stills,
+                                  start_only_shots=start_only)
     prev = (st or {}).get("shots") if isinstance(st, dict) else None
     prev = prev if isinstance(prev, dict) else {}
     now = time.time()
@@ -647,7 +652,8 @@ def run(run_dir, send, reply=None, make_still=None):
         redo = [redo]
     if not redo:
         reason = _presentation_refusal(
-            st, AP.approval_entries(shots, contracts, stills, end_stills=end))
+            st, AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                    start_only_shots=start_only))
         if reason:
             return _present(run_dir, shots, contracts, stills, send, st, reason)
     if not text and not redo:
@@ -710,7 +716,8 @@ def run(run_dir, send, reply=None, make_still=None):
         _write(_p(run_dir, "storyboard", "end-stills.json"), new_end)
     _clear_consumed(run_dir, done)
     entries, history, inv = _invalidate(st, shots, new_contracts, new_stills,
-                                        done, change, end_stills=new_end)
+                                        done, change, end_stills=new_end,
+                                        start_only=start_only)
     pkg = AP.build(shots, new_contracts, new_stills, end_stills=new_end,
                    start_only_shots=start_only)
     e_by_id = {e["shot_id"]: e for e in pkg["items"]}

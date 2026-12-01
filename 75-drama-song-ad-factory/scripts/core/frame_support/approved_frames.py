@@ -23,6 +23,9 @@ import shutil
 
 SEGMENT_S = 10
 REFUSAL = "AGNES_PICTURE_NOT_APPROVED"
+#: The binding cannot be read at all (module missing, no approval record, no
+#: readable shot timeline). Refused by name, never skipped.
+UNAVAILABLE = "AGNES_FRAME_BINDING_UNAVAILABLE"
 
 
 def _read(path):
@@ -65,6 +68,30 @@ def _shot_at(shots, t):
     return shots[-1] if t >= shots[-1]["song_end"] else shots[0]
 
 
+def clip_count(shots):
+    """How many 10-second clips the shot timeline spans."""
+    end = max(float(s["song_end"]) for s in shots)
+    return max(1, int(-(-end // SEGMENT_S)))
+
+
+def clip_pair(shots, start_only, n):
+    """Which picture clip ``n`` sends, as ``{"start": (shot_id, role), "end": (shot_id, role)}``.
+
+    The START picture is the start picture of the shot on screen when the
+    window opens; the END picture is the end picture of the shot on screen
+    when it closes. A lip-sync shot keeps one picture, so a window that closes
+    inside one sends that shot's START picture (the client was shown it) as its
+    end. The approval message and dispatch both read this one function, so what
+    the client sees in chat is what is sent.
+    """
+    start_only = set(start_only or ())
+    t0 = (int(n) - 1) * SEGMENT_S
+    t1 = int(n) * SEGMENT_S - 0.001
+    a = _shot_at(shots, t0)["shot_id"]
+    b = _shot_at(shots, t1)["shot_id"]
+    return {"start": (a, "start"), "end": (b, "start" if b in start_only else "end")}
+
+
 def approved_state(run_dir):
     """The approval record when the client approved, else None."""
     st = _read(os.path.join(str(run_dir), "storyboard", "approval.json"))
@@ -76,21 +103,22 @@ def approved_state(run_dir):
 def expected(run_dir, n):
     """``{"start": {shot_id, sha256, source}, "end": {...}}`` for clip ``n``.
 
-    None when there is no approved storyboard to bind to (the approval gate
-    refuses that on its own) or the shot timeline is unreadable.
+    None when the binding cannot be read (no approved storyboard, or an
+    unreadable shot timeline); ``refusal`` turns that into a named refusal.
     """
     st = approved_state(run_dir)
     shots = _shots(run_dir)
     if st is None or not shots:
         return None
     sb = os.path.join(str(run_dir), "storyboard")
-    t0 = (int(n) - 1) * SEGMENT_S
-    t1 = int(n) * SEGMENT_S - 0.001
+    start_only = [sid for sid, e in st["shots"].items()
+                  if isinstance(e, dict) and e.get("start_only")]
+    pair = clip_pair(shots, start_only, n)
     out = {}
-    for role, t, key, src in (("start", t0, "still_sha256", "stills.json"),
-                              ("end", t1, "end_still_sha256", "end-stills.json")):
-        shot = _shot_at(shots, t)
-        sid = shot["shot_id"]
+    for role in ("start", "end"):
+        sid, which = pair[role]
+        key, src = (("still_sha256", "stills.json") if which == "start"
+                    else ("end_still_sha256", "end-stills.json"))
         receipt = (st["shots"].get(sid) or {}).get(key)
         listing = _read(os.path.join(sb, src)) or {}
         out[role] = {"shot_id": sid, "sha256": receipt or "",
@@ -118,7 +146,11 @@ def refusal(run_dir, n):
     """None when both of clip ``n``'s pictures are the approved ones, else a refusal dict."""
     want = expected(run_dir, n)
     if want is None:
-        return None
+        return {"reason_code": UNAVAILABLE, "role": "both", "segment": int(n),
+                "detail": "the approved start and end pictures for clip %d cannot be "
+                          "read (no approved storyboard on record, or the shot "
+                          "timeline in storyboard/shot-list.json is unreadable); "
+                          "nothing is sent." % int(n)}
     for role in ("start", "end"):
         row = want[role]
         got = _sha(segment_path(run_dir, n, role))

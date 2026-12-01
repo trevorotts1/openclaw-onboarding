@@ -1135,8 +1135,13 @@ def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
     core = str(Path(__file__).resolve().parent.parent)
     if core not in sys.path:
         sys.path.insert(0, core)
-    from frame_support import approved_frames as AF
-    bound = AF.refusal(root, n)
+    try:
+        from frame_support import approved_frames as AF
+        bound = AF.refusal(root, n)
+    except Exception as exc:          # noqa: BLE001  never skip the binding
+        return {"outcome": "rejected", "reason_code": "AGNES_FRAME_BINDING_UNAVAILABLE",
+                "detail": "the approved-picture binding could not be loaded (%s); "
+                          "nothing uploaded" % type(exc).__name__}
     if bound:                         # the client approved exactly these pictures
         return {"outcome": "rejected", "reason_code": bound["reason_code"],
                 "detail": bound["detail"]}
