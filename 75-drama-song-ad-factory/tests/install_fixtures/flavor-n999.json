@@ -3,7 +3,7 @@
   "flavor": "999",
   "flavor_key": "N999",
   "candidate_repo": "trevorotts1/999-setup",
-  "candidate_commit_recorded": "b73f65d16",
+  "candidate_commit_recorded": "6e9d69def",
   "candidate_env": "DSAF_N999_CANDIDATE",
   "install_contract": {
     "source_rel": ".claude/skills/drama-song-ad-factory",
