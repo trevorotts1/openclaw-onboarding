@@ -3,7 +3,7 @@
   "flavor": "999",
   "flavor_key": "N999",
   "candidate_repo": "trevorotts1/999-setup",
-  "candidate_commit_recorded": "b73f65d1",
+  "candidate_commit_recorded": "6e9d69def",
   "candidate_env": "DSAF_N999_CANDIDATE",
   "install_contract": {
     "source_rel": ".claude/skills/drama-song-ad-factory",
@@ -15,7 +15,7 @@
       {
         "source_rel": ".claude/skills/drama-studio",
         "dest_name": "drama-studio",
-        "why": "sibling studio skill installed beside the factory (no longer the shared-bridge target; shared-bridge is a real directory since 999-setup #469)"
+        "why": "shared-bridge symlink target"
       },
       {
         "source_rel": "installer-registration/helpers/74-kie-live-adapter",

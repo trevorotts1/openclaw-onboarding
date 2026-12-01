@@ -84,7 +84,7 @@ def ensure_company_slug(app, check_only=False):
     os.replace(tmp, envf)
     if read_env(envf).get("COMPANY_SLUG") != owner:
         return 3, "wrote but verification FAILED"
-    return 0, "COMPANY_SLUG written for the company owning the most workspaces (%d companies); verified (restart Command Center to load it)" % len(companies)
+    return 0, "COMPANY_SLUG written for the company owning the most workspaces (%d companies); verified (load it with scripts/atomic-deploy.sh, not a bare pm2 restart)" % len(companies)
 
 
 def registry_access_gaps(env):
