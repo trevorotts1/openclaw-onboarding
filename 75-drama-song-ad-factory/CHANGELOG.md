@@ -4,10 +4,6 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.210 - 2026-12-01 - tests: supported-install fixtures follow the 999 twin's tree
-
-- The 999-setup twin now mirrors the onboarding tree (999-setup `5c7e2c57`): no `VERSION`, `adapters/` or `assets/`, and `shared-bridge` is a real directory containing `studio_bridge.py`. `flavor-n999.json` now says so, so the "Skill 75 supported-install fixtures" check passes against a fresh 999-setup checkout again. No check was weakened: the N999 shared-bridge shape is still enforced, and its negative control now removes `studio_bridge.py` and must go red. No runtime or skill behaviour changes.
-
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.
