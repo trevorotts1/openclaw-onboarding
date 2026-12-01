@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.214 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
+
+- `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.
+
 ## v2.9.212 - 2026-12-01 - preflight and picture Prompt Builder use the shared KIE prompt enforcer
 
 - `run_preflight/preflight_run.py` no longer holds `PROMPT_FLOOR_CHARS`; check 17

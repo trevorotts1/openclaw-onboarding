@@ -450,7 +450,7 @@ class U3Tests(unittest.TestCase):
             "import json, os, sys\n"
             "argv = sys.argv[1:]\n"
             "if argv[:2] == ['agent', '--help']:\n"
-            "    sys.stdout.write('  --agent <id>\\n  --deliver  reply back\\n')\n"
+            "    sys.stdout.write('  --agent <id>\\n  --deliver  reply back\\n  --reply-to <t>\\n')\n"
             "    sys.exit(0)\n"
             "if argv[:2] == ['agents', 'bindings']:\n"
             "    sys.stdout.write(os.environ['STUB_BINDINGS'])\n"
@@ -481,7 +481,9 @@ class U3Tests(unittest.TestCase):
                            "title": "Spring Sale", "replies": replies}
         bindings = json.dumps(
             [{"agentId": "drama", "match": {"channel": "telegram",
-                                            "accountId": "*"}}])
+                                            "accountId": "*",
+                                            "peer": {"kind": "direct",
+                                                     "id": "1000001"}}}])
 
         def run_timer(openclaw, agent_exit):
             stub = self._stub_openclaw(openclaw, agent_exit)
