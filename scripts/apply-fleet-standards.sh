@@ -871,6 +871,51 @@ _healed_keys = _heal_peragent_routing_keys(cfg)
 if _healed_keys:
     print("[apply-fleet-standards] v16.1.3 self-heal: removed schema-invalid per-agent routing keys + ensured on ROOT tools: " + ", ".join(_healed_keys))
 
+# TELEGRAM IPv4-FIRST (E4): on a dual-stack host whose IPv6 egress is broken,
+# api.telegram.org resolves to an unreachable AAAA address and OpenClaw's address
+# racing makes sendMessage fail intermittently. OpenClaw's documented fix is
+# channels.telegram.network.dnsResultOrder = "ipv4first". Applied ONLY when
+# Telegram is configured, IPv6 egress to api.telegram.org is proven broken, and
+# the client has not authored a value. FLEET_TELEGRAM_IPV6_BROKEN=1|0 overrides
+# the live probe (used by tests); anything else probes.
+def _telegram_ipv6_broken():
+    _forced = os.environ.get("FLEET_TELEGRAM_IPV6_BROKEN", "")
+    if _forced in ("1", "0"):
+        return _forced == "1"
+    import socket
+    try:
+        _ai = socket.getaddrinfo("api.telegram.org", 443, socket.AF_INET6, socket.SOCK_STREAM)
+    except Exception:
+        return False  # no AAAA record or no DNS: nothing to race, change nothing
+    if not _ai:
+        return False
+    try:
+        _s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        _s.settimeout(6)
+        _s.connect(_ai[0][4])
+        _s.close()
+        return False
+    except Exception:
+        return True
+
+def _apply_telegram_ipv4first(_cfg):
+    _ch = _cfg.get("channels")
+    _tg = _ch.get("telegram") if isinstance(_ch, dict) else None
+    if not isinstance(_tg, dict):
+        return False
+    _net = _tg.get("network")
+    if _net is not None and not isinstance(_net, dict):
+        return False
+    if isinstance(_net, dict) and "dnsResultOrder" in _net:
+        return False  # authored value wins
+    if not _telegram_ipv6_broken():
+        return False
+    _tg.setdefault("network", {})["dnsResultOrder"] = "ipv4first"
+    return True
+
+if _apply_telegram_ipv4first(cfg):
+    print("[apply-fleet-standards] telegram: IPv6 egress broken -> channels.telegram.network.dnsResultOrder=ipv4first")
+
 
 after_json = json.dumps(cfg, sort_keys=True, indent=2)
 
