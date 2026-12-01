@@ -242,11 +242,13 @@ OVERRIDE_FILE = "owner-override.json"
 OVERRIDE_SITES = ("lipsync_evidence", "dup_frames")
 
 def owner_override(run_dir):
-    """The Trevor-signed owner override for ONE run, or None (fail closed).
+    """The signed owner override, or the client's own recorded chat acceptance,
+    for ONE run, or None (fail closed).
 
     Reads ``<run_dir>/control/owner-override.json``. Only a record that
-    never_again.check_waiver accepts (signed_by == "Trevor" and a non-empty
-    signature), with non-empty who / at strings and a non-empty sites list
+    never_again.check_waiver_for_run accepts (signed_by == "Trevor" and a
+    non-empty signature, or the client's acceptance quoting a message really
+    recorded from the run's own chat), with non-empty who / at strings and a non-empty sites list
     of strings, counts. Site names outside OVERRIDE_SITES are dropped.
     """
     if not run_dir:
@@ -263,7 +265,7 @@ def owner_override(run_dir):
         import never_again as _na
     except ImportError:
         return None
-    if _na.check_waiver(rec) is not None:
+    if _na.check_waiver_for_run(rec, run_dir) is not None:
         return None
     who, at, sites = rec.get("who"), rec.get("at"), rec.get("sites")
     if not (isinstance(who, str) and who.strip()

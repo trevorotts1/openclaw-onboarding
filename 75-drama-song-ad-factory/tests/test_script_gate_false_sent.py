@@ -6,9 +6,11 @@ gate marked the run sent with zero Studio publication calls -- chat/text
 delivery alone counted as Studio-sent.
 
 Pin, driven exactly like the E05 repro (factory._script_gate with a stubbed
-studio seam): (a) when the studio publish is refused, sent stays False and
-nothing is recorded as delivered; (b) when the publish succeeds, sent is
-True and control/studio-script-receipt.json exists.
+studio seam): (a) U2: when the studio publish is refused the chat copy still
+goes out and sent is True (the studio page is an optional mirror, never a
+gate), with no studio receipt; (b) when the publish succeeds, sent is True and
+control/studio-script-receipt.json exists. A false sent (marked sent while the
+CHAT send failed) is pinned in scripts/core/script_approval/test_stage_u2.py.
 
 Run: python3 tests/test_script_gate_false_sent.py
 """
@@ -45,13 +47,17 @@ def drive(publish_result):
     return r, SA.record_for(run), pubs, run
 
 
-def test_refused_studio_publish_keeps_sent_false_and_delivers_nothing():
+def test_refused_studio_publish_never_blocks_the_chat_copy():
+    """U2 (the client's chat comes first): the studio page is an optional
+    mirror. A refused publish is still attempted, but the chat copy goes out
+    and the run is marked sent; no studio receipt is written."""
     r, rec, pubs, run = drive(None)
-    assert r["outcome"] == "error", r
+    assert r["outcome"] == "waiting", r
     assert len(pubs) == 1, pubs                       # the gate attempted the Studio publish
-    assert rec is not None and rec.get("sent") is False, rec
-    assert r.get("delivered", []) == [] and r.get("messages", []) == [], r
+    assert rec is not None and rec.get("sent") is True, rec
+    assert len(r["delivered"]) == 1 and "THE SONG LYRICS" in r["delivered"][0], r
     assert not os.path.exists(os.path.join(run, "control", "studio-script-receipt.json"))
+    assert os.path.exists(os.path.join(run, "control", "studio-mirror-error.json"))
 
 
 def test_successful_studio_publish_marks_sent_and_writes_receipt():
@@ -66,8 +72,8 @@ def test_successful_studio_publish_marks_sent_and_writes_receipt():
 
 
 if __name__ == "__main__":
-    test_refused_studio_publish_keeps_sent_false_and_delivers_nothing()
-    print("PASS test_refused_studio_publish_keeps_sent_false_and_delivers_nothing")
+    test_refused_studio_publish_never_blocks_the_chat_copy()
+    print("PASS test_refused_studio_publish_never_blocks_the_chat_copy")
     test_successful_studio_publish_marks_sent_and_writes_receipt()
     print("PASS test_successful_studio_publish_marks_sent_and_writes_receipt")
     print("ALL PASS")

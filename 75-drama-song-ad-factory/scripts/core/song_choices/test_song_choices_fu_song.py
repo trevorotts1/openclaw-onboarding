@@ -225,7 +225,7 @@ def test_yes_path_three_labelled_files_titles_readme_and_parallel():
         readme = open(os.path.join(folder, "README.txt")).read().splitlines()
         assert len(readme) == 3 and readme[0].startswith("1 - POLISHED MODERN - 1:28 - ")
         assert "1. POLISHED MODERN" in msg and "2. WARM LIVE BAND" in msg and "3. CINEMATIC STRINGS" in msg
-        assert "Reply 1, 2 or 3 to pick your song." in msg
+        assert "Tell me 1, 2 or 3 to pick your song" in msg
 
 
 def test_failed_version_is_presented_and_never_regenerated():
@@ -248,15 +248,15 @@ def test_failed_version_is_presented_and_never_regenerated():
         msg = SC.deliver_choices(res, os.path.join(tmp, "D"), os.path.join(tmp, "run"))
         assert "Let me" not in msg and "second try" not in msg
         assert SC.FAILURE_FORK in msg
-        assert "You can still keep one of them if it sounds right to you." in msg
+        assert "You can still pick it - your choice is final." in msg
         assert "you may listen and decide one of them is exactly what you want" not in msg
         files = sorted(f for f in os.listdir(os.path.join(tmp, "D", "SONG-CHOICES")) if f.endswith(".mp3"))
         listen = sorted(f for f in os.listdir(os.path.join(tmp, "D", "SONG-CHOICES", SC.FOR_LISTENING))
                         if f.endswith(".mp3"))
         # the offer surface carries accepted takes only; failed ones are in
-        # their own listening folder, labelled NOT PASSED.
+        # their own listening folder (U1: never stamped NOT PASSED).
         assert len(files) == 1 and "NOT PASSED" not in files[0], files
-        assert len(listen) == 2 and all("NOT PASSED" in f for f in listen), listen
+        assert len(listen) == 2 and all("NOT PASSED" not in f for f in listen), listen
         st = SC._state(os.path.join(tmp, "run"))
         assert list(st["offered"]) == ["1"], st["offered"]  # only the passing take is offerable
         assert st["failure_fork"] is True
@@ -280,12 +280,12 @@ def test_all_failed_versions_are_presented_with_the_one_fork():
         res, calls, _ = _pipeline(tmp, bad_always=("polished-modern", "warm-live-band", "cinematic-strings"))
         assert sorted(calls.values()) == [1, 1, 1], calls
         msg = SC.deliver_choices(res, os.path.join(tmp, "D"), os.path.join(tmp, "run"))
-        assert SC.FAILURE_FORK in msg and "Version" in msg
+        assert SC.FAILURE_FORK in msg and "Song " in msg
         files = sorted(f for f in os.listdir(os.path.join(tmp, "D", "SONG-CHOICES")) if f.endswith(".mp3"))
         listen = sorted(f for f in os.listdir(os.path.join(tmp, "D", "SONG-CHOICES", SC.FOR_LISTENING))
                         if f.endswith(".mp3"))
         assert files == [] and len(listen) == 3, (files, listen)
-        assert all("NOT PASSED" in f for f in listen), listen
+        assert all("NOT PASSED" not in f for f in listen), listen
         st = SC._state(os.path.join(tmp, "run"))
         assert st["offered"] == {}          # nothing is offered for a pick
         # every later stage stays held until the client answers

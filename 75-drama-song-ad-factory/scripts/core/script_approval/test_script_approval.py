@@ -76,7 +76,7 @@ def test_recap_and_change_by_number():
 
 def test_script_message_shape():
     m = SA.render_script(TITLE, STORY, SHEET)
-    assert m.index("THE STORY") < m.index("THE SONG LYRICS") < m.index('Reply "approve"')
+    assert m.index("THE STORY") < m.index("THE SONG LYRICS") < m.index('Say "approve"')
     assert "THE WORLD\nShe runs a small shop." in m and "[Hook 1]\nI am not sma-a-all" in m
     assert "[End]" not in m and "*" not in m and "#" not in m
 

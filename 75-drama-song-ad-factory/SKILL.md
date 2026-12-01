@@ -1,10 +1,58 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.211
+version: v2.9.213
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
+
+## The client's word is final (binding for every client, read this first)
+
+The agent works for the client. It is never in the client's way, and it adds no
+extra steps. These rules beat every other line in this file:
+
+1. **A recorded client approval or keep completes the stage.** When the client
+   approves, keeps or picks anything, in any clear words ("approved", "yes",
+   "keep it", "number 2", "I love 3", "that one"), record it and carry on. For
+   a song: `python3 scripts/core/song_choices/song_choices.py keep --run-dir
+   "$RUN" --variant N --reply "<their exact words>" --who <client chat id>`
+   (or `pick`); the client-kept record is written for you.
+2. **A failed check never blocks the client.** Show it ONCE, in plain words
+   ("My song check had a few notes. You decide."), then do what the client
+   said. A check that cannot run (the computer is busy, no memory to spare)
+   never stops a paid song from reaching the client.
+3. **Never override or refuse the client's word, and never force a redo.**
+   A redo or a new set happens only when the client asks for it. The client's
+   own request is the OK to spend; do not ask for a second one.
+4. **No hoops.** No operator step, no Command Center, no studio page, no file
+   the client must hand over. The operator-decision route is only for an
+   operator-run session with no client, and it is never mentioned to a client.
+5. **Only a spending limit, a missing balance or a missing file truly stops
+   the work.** Everything else is shown once and goes on.
+
+These rules are the same for every client. A client's name never appears in a
+rule, a file or a message.
+
+## MEDIA IN THE CHAT (binding)
+
+Every time this skill asks for ANY approval, it sends the thing being approved
+in the SAME chat message, in whatever channel the client talks to the agent
+(Telegram, WhatsApp, Slack, iMessage, web chat):
+
+- **Images** (characters, storyboard, a still) are put directly in the chat as
+  images, attached. Never only a link, never a file path.
+- **Videos** go as a link the client can tap and watch right there.
+- **Audio** (the songs) and **documents** (the script, a PDF) are attached as
+  files. The words of a script also stay in the message.
+
+An approval ask with nothing attached is a defect. So is one that points to the
+Command Center, the studio page or a file path. The studio page and the Command
+Center are optional mirrors; every approval works in the chat. Code enforces
+this: `scripts/core/approval_ask.py` refuses (`APPROVAL_MEDIA_MISSING`) before
+anything is sent, and `scripts/core/approval_send.py` resolves the client's own
+channel. A reminder attaches the same item again. The finished video goes into
+the chat as "Your video is done! Tap here to watch it: (link)" after the link
+is checked (`scripts/core/final_delivery_chat.py`).
 
 
 ## Two-strike gate (DEL-17)
@@ -195,7 +243,7 @@ silently.
   receipt's `warnings` list. Code: `scripts/core/loud_failure.py`; proof:
   `tests/test_loud_failure.py`.
 
-**Stage 3 stop rule (script-lyrics, v2.9.70).** Run the lyric validator (`lyric_writer.py`), the hook/recipe check (`suno_recipe.check_lyric_sheet`) and the words-fit check (`words_fit.preflight`) at most **3 rounds**. If a gate still fails after round 3, STOP: report the exact gate, its reason code and the failing lines, and ask the client ONE question with the concrete choices, numbered, in one message (in a Claude Code session use the AskUserQuestion tool; on an OpenClaw box send it on the client's own channel with `openclaw message send` and wait for the reply) (for example: use these client words as written, pick a longer length, cut the named lines). Never grid-search word counts or rewrites, never spend more than about 10 minutes on this stage, and never edit, bypass or monkey-patch a validator during a run -- a gate that contradicts another gate is a skill defect to report, not a puzzle to solve.
+**Stage 3 stop rule (script-lyrics, v2.9.70).** Run the lyric validator (`lyric_writer.py`), the hook/recipe check (`suno_recipe.check_lyric_sheet`) and the words-fit check (`words_fit.preflight`) at most **3 rounds**. If a gate still fails after round 3, STOP. Put the gate and its reason code in the receipt only. Send the client the plain message from `loud_failure.explain_stop` (what happened, what it means for you, the fix and 2-4 choices), numbered, in one message on the client's own channel, for example: "Your song has too many words for a 60-second song. 1. I make the song longer. 2. I cut some words and show you. 3. Use your words as they are." Choice 3 (use as written) really goes ahead. A gate that cannot be met never traps the client. Never grid-search word counts or rewrites, never spend more than about 10 minutes on this stage, and never edit, bypass or monkey-patch a validator during a run -- a gate that contradicts another gate is a skill defect to report, not a puzzle to solve.
 
 ## When something stops the work (binding, owner order 2026-11-20)
 
@@ -205,15 +253,13 @@ parts, in fifth-grade words:
 
 1. **What happened** - the exact problem, with the real numbers ("Your song
    has 135 words. A 90-second song only has room for about 95.").
-2. **Why this rule exists** - one or two sentences on what the rule or gate
-   protects the client from (never invented: each reason is taken from the
-   code, this file or the CHANGELOG).
+2. **What this means for you** - one short, optional line on what it means for
+   the client (never a lecture about the system's rules, never invented).
 3. **What will fix it** - the specific fix ("a 2-minute song fits these
    words").
 4. **Your choices** - 2 to 4 numbered things you can do right now, always
    including one where you do the work ("1. I make the song longer, up to 2
-   minutes. 2. I trim the words and show you. 3. Keep your words and I check
-   again.").
+   minutes. 2. I trim the words and show you. 3. Use your words as they are.").
 
 Never show the client a reason code, a file path or an error trace; codes stay
 in logs and receipts. Say "nothing new was charged" only when the stop came
@@ -241,7 +287,7 @@ length clears both checks, and the client gets:
 > At this length the song can only start with about 3 spoken words before the
 > music begins. I stopped before making the song, so nothing new was charged.
 >
-> Why this rule is here: A singer can only sing so many words a second ...
+> What this means for you: The singer would have to rush, and it might sound crammed.
 >
 > What will fix it: No offered length fits a 62-word opening, so shorten the
 > spoken opening first (keep about 3 words up front), or trim the words to
@@ -249,17 +295,22 @@ length clears both checks, and the client gets:
 >
 > 1. I shorten the spoken opening and show you first, no offered length fits it.
 > 2. I trim the words to about 95 and show you before I make anything.
-> 3. Keep your words as they are and I check again.
+> 3. Use my words just as they are.
 > 4. I move the rest of your opening to a spoken part later in the song and show you.
 
-The explanation never changes a gate: the same stop, the same reason code and
-the same exit code; only the client's words are added.
+The explanation never traps the client. **Rule 5:** if the client says go ahead,
+keep it or approved, record it and continue. A failed check is shown to the
+client once in plain words and never blocks them. Only money limits (spending
+cap, balance) and missing files truly stop the work. The same stop keeps its
+reason code in the receipt; only the client's words are added.
 
 **Maintainer rule.** Every new client-facing stop ships with its row in
 `references/client-messages.md` ("Every stop explained") and its entry in the
 `INVENTORY` of `scripts/core/test_stop_explanations_s75.py`. That test fails
 when a scanned module grows a stop code with no row, when a row has fewer than
-two choices, or when a rendered message shows a code, a path or a trace.
+two choices, when a rendered message shows a code, a path or a trace, and when a
+message uses a system word (gate, receipt, folder and the like), averages more
+than 15 words a sentence, or has a word over four syllables.
 
 ## Run keepalive: the client hears from us every 10 minutes (v2.9.77)
 
@@ -375,10 +426,11 @@ answers creative and business questions only. The decision menu belongs to an
 explicit operator path - a named flag or an operator-run sync outside a client
 session - where it stays available and unchanged.
 
-## Hand over the personal studio page (first drama order, and on request)
+## Hand over the personal studio page (optional, on request)
 
-On the FIRST drama order for a client - and whenever the client asks - send
-them their personal studio page link in their own chat. **You run the
+The studio page is OPTIONAL. Every approval works in the chat, and nothing here
+is ever needed to approve. When the client asks for it - or on the first drama
+order, as a bonus - send them their personal studio page link in their own chat. **You run the
 command; the client runs nothing and never types python.** The commands are
 the bridge's own:
 
@@ -389,8 +441,10 @@ openclaw message send --channel telegram --target <chat id> --message "<link>"
 ```
 
 If the bridge answers `NO_KEY`, this computer is not enrolled with the
-studio yet: say so plainly to the client ("the studio is not set up on this
-computer yet"), then continue the drama work through the chat intake. A
+studio yet: say nothing unless the client asked for the page (then: "the
+studio page is not ready on this computer yet, and you do not need it - we can
+do everything right here in the chat"), and continue the drama work through the
+chat. A
 missing studio key never blocks an order, and no key is ever printed,
 invented or handed to the client.
 
@@ -627,15 +681,25 @@ field from the style's own `style_parts`, and `suno_recipe.music_block` / `suno_
 `references/prompt-templates/music/<style>.json` and `references/prompt-templates/models/suno-v6.json`, so the style text,
 the delivery cues, the negative tags and the caps are data and not constants; the caps are
 measured on the FINAL payload, after `ending_qc`, and a style text over the 1000-character
-cap refuses `STYLE_TOO_LONG` rather than dropping a clause. See "Prompt templates" above.
+cap is shortened by the agent itself with no question to the client (it never
+drops a required clause and never changes the style the client chose); the
+code name `STYLE_TOO_LONG` stays in logs only. If the client must hear
+anything: "I made the music description a bit shorter so the song maker can use
+it. Your song style did not change." See "Prompt templates" above.
 
 ## Story-first audio acceptance
 
 R&B Flow reserves at least max(8 seconds, 10% of the delivered runtime) of measured rhythmic rap before any intro/outro allocation, and each rap verse on the sheet must itself reach a real budget: at least 8 seconds and at least ceil(8 seconds × the style's rap rate) words. Story-bearing lexical content starts within 5 seconds, and no opening wordless span may exceed 3 seconds. Real lexical word timing covers at least 70% of the delivered runtime; vocalise and music-only time never count. Every approved plot beat must be heard, in order, and each take is bound to the exact approved sheet revision it was generated from. Two pace changes are ordered, each separately bound to its own story beat and never merged into one. The first, the problem shift, belongs to the beat where the story hits the problem: it must be written into the submitted music style and must then pass a measured onset and energy drop check. The second, the rise shift, belongs to the beat where the story reaches the solution, the rise: it must be written into the submitted music style and must then pass its own measured rise check. Each pace change must additionally pass an independent smooth-transition review. Required rap evidence that is unmeasured, unavailable or unknown cannot pass; only an independent timed listening review or a calibrated classifier may grant it. These are new acceptance rules; the owner's existing spoken/sung 5/10 band is unchanged. The recommended SONG APPROVAL answer is Yes and an explicit No stays one song, but no assistant may answer a card question on the client's behalf: an answer with no recorded author and no recorded authority is treated as unspecified and routes to the recommended Yes.
 
-**Reconciled music direction (WW-29).** Do not mandate wordless held-note openings or a premature hook; the vocalise is an OPTIONAL one-note lead-in, never a forced opening, and the hook-placement rule above — the hook is the payoff, measured at or after `true_at_beat` — is what the gate measures. R&B Flow consistently directs rhythmic speech-rhythm RAP verses contrasted with a fully sung melodic R&B hook (its own data: `references/prompt-templates/music/rnb-flow.json`, verses tagged rap, hook sung). Cast, pace, hook, ending and the exclusions (`negative_tags`) all survive into the exact serialized request — the createTask envelope's nested `input` — and are checked there by `song_dispatch.validate_request` from every entry path; a style text over the 1000-character cap REFUSES with `STYLE_TOO_LONG` rather than dropping a clause, and no required clause is ever trimmed to fit. Planning timestamps, stretched voice time and text labels never become measured audio. Delivered-audio acceptance has FIVE gates only (WW-21, `song_dispatch.accept_audio_results`): real rap, story start, both pace changes, three audibly different versions including an upbeat option, and multiple character voices — never a sixth. Preserve rejected paid files, there is no automatic paid retry, and nothing regenerates until Trevor approves. Evidence confidence: the adopted techniques are classed in the round-3 plan's citation map as DOCUMENTED (Suno/KIE docs), CONSISTENT (repeated measured runs) or LORE (experience only); no LORE technique grants a PASS without its named measured gate, and the newest individual V6 variant stays UNDETERMINED.
+**Reconciled music direction (WW-29).** Do not mandate wordless held-note openings or a premature hook; the vocalise is an OPTIONAL one-note lead-in, never a forced opening, and the hook-placement rule above — the hook is the payoff, measured at or after `true_at_beat` — is what the gate measures. R&B Flow consistently directs rhythmic speech-rhythm RAP verses contrasted with a fully sung melodic R&B hook (its own data: `references/prompt-templates/music/rnb-flow.json`, verses tagged rap, hook sung). Cast, pace, hook, ending and the exclusions (`negative_tags`) all survive into the exact serialized request — the createTask envelope's nested `input` — and are checked there by `song_dispatch.validate_request` from every entry path; a style text over the 1000-character cap is shortened by the agent itself (no client question, `STYLE_TOO_LONG` in logs only), and no required clause is ever trimmed to change the client's chosen style. Planning timestamps, stretched voice time and text labels never become measured audio. Delivered-audio acceptance has FIVE gates only (WW-21, `song_dispatch.accept_audio_results`): real rap, story start, both pace changes, three audibly different versions including an upbeat option, and multiple character voices — never a sixth. Preserve rejected paid files, there is no automatic paid retry, and nothing regenerates until the client asks for it (their recorded answer funds the redo). Evidence confidence: the adopted techniques are classed in the round-3 plan's citation map as DOCUMENTED (Suno/KIE docs), CONSISTENT (repeated measured runs) or LORE (experience only); no LORE technique grants a PASS without its named measured gate, and the newest individual V6 variant stays UNDETERMINED.
 
-### WW-21: the operator decision is recorded, never a PASS
+### WW-21: the operator decision is recorded, never a PASS (operator-run sessions only)
+
+**The client decides.** If the client keeps or approves a song, record it with
+`song_choices.py keep` (`record_client_kept`) and carry on. The route below is
+only for operator-run sessions with no client, and it is never mentioned to a
+client. `MANUAL_RELABEL` and the WW-21 wording stay in logs, never in a client
+message.
 
 The delivered-audio boundary (WW-21) is crossed only by a recorded human
 decision, and the order is fixed: `song_dispatch.record_acceptance` (the
@@ -1196,9 +1260,15 @@ not in prose.
    `retake_manager.plan` drip branch).
 6. **Crop lock.** Any zoom or crop to hide letters refuses with
    `CROP_REPAIR_REFUSED`; remake instead (`assembler.check_crop_repair`).
-7. **Approval plus waiver receipts.** Approval only via `approve()` with the
-   recorded client reply; waiver only via a Trevor-signed receipt
-   (`approval_runner.check_approval_receipt`, `check_waiver_receipt`).
+7. **Approval plus waiver receipts.** Approval comes from the client's own reply
+   in chat (`approval_runner.check_approval_receipt`). For a client's own run,
+   the client's recorded chat acceptance is the waiver
+   (`never_again.check_waiver_for_run`, used by `approval_runner.check_waiver_receipt`,
+   the assembler override and the motion-gate waiver). It counts only when the
+   client's words were recorded from the run's own chat first
+   (`python3 scripts/core/client_acceptance.py record --run-dir "$RUN" --text "<their words>"`)
+   and the receipt names that chat. Operator waivers are for operator
+   sessions and fleet-wide safety rules only, and are never mentioned to a client.
 
 ## Model and agent choice: the user's choice wins
 
@@ -1343,17 +1413,17 @@ versions of the same lyric sheet in parallel, each a different arrangement of
 the client's music style (the variant table is `scripts/core/song_choices/
 variants.json`). Each version passes the same song checks as a single song
 (`song_dispatch`: lyrics, hook placement, voice rules); a version the judge
-FAILS is never regenerated by the factory. It keeps the judge's named
-concerns, is presented for listening only
-(`SONG-CHOICES/FOR-LISTENING/`), and the client answers ONE fork
+FAILS is never regenerated by the factory. Its notes are shown to the client once
+in plain words, and the client answers ONE fork
 (`song_choices.FAILURE_FORK`, recorded in
 `song-choices/fork-decision.json`): `redo_all` / `new_three` reopen the music
-row for a round the client asked for, and `keep_one` never writes a PASS -
-only the client's recorded answer authorises a new paid round. They land in
-`SONG-CHOICES/` in the
-delivery folder as `1 - <LABEL> (<description>).mp3` (title tag = the same
-label) with a `README.txt`, and the client message ends "Reply 1, 2 or 3 to
-pick your song." No picture timing, image, video or lip-sync spend happens
+row for a round the client asked for, and `keep_one` is the client's final
+word: the run goes on with that song, with no operator step and no new paid
+round. Any clear client wording counts ("approved", "number 2", "that one"). The three songs are always
+attached in the chat message itself, never pointed to by a folder, and the
+client message ends "Say 1, 2 or 3 to pick your song." The songs are also copied to
+`SONG-CHOICES/` in the delivery folder as `1 - <LABEL> (<description>).mp3` (title tag = the same
+label) with a `README.txt`. No picture timing, image, video or lip-sync spend happens
 until the pick is recorded (`song_choices.py pick`); `factory.py next` and
 `kie_dispatch` refuse with `SONG_PICK_MISSING` until then and never default.
 On No nothing changes: one song, no wait. The card price adds the two extra

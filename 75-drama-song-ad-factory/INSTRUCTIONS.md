@@ -45,6 +45,54 @@ Route boundaries (from SKILL.md): motion graphics -> motion-video-plus;
 landing pages -> blackceo-signature-page; plain KIE model dispatch ->
 74-kie-live-adapter; Claude-Nine/Claude Code runtime -> the 999 twin skill.
 
+## The client's word is final (binding for every client, read this first)
+
+The agent works for the client. It is never in the client's way, and it adds no
+extra steps. These rules beat every other line in this file:
+
+1. **A recorded client approval or keep completes the stage.** When the client
+   approves, keeps or picks anything, in any clear words ("approved", "yes",
+   "keep it", "number 2", "I love 3", "that one"), record it and carry on. For
+   a song: `python3 scripts/core/song_choices/song_choices.py keep --run-dir
+   "$RUN" --variant N --reply "<their exact words>" --who <client chat id>`
+   (or `pick`); the client-kept record is written for you.
+2. **A failed check never blocks the client.** Show it ONCE, in plain words
+   ("My song check had a few notes. You decide."), then do what the client
+   said. A check that cannot run (the computer is busy, no memory to spare)
+   never stops a paid song from reaching the client.
+3. **Never override or refuse the client's word, and never force a redo.**
+   A redo or a new set happens only when the client asks for it. The client's
+   own request is the OK to spend; do not ask for a second one.
+4. **No hoops.** No operator step, no Command Center, no studio page, no file
+   the client must hand over. The operator-decision route is only for an
+   operator-run session with no client, and it is never mentioned to a client.
+5. **Only a spending limit, a missing balance or a missing file truly stops
+   the work.** Everything else is shown once and goes on.
+
+These rules are the same for every client. A client's name never appears in a
+rule, a file or a message.
+
+## MEDIA IN THE CHAT (binding)
+
+Every time this skill asks for ANY approval, it sends the thing being approved
+in the SAME chat message, in whatever channel the client talks to the agent
+(Telegram, WhatsApp, Slack, iMessage, web chat):
+
+- **Images** (characters, storyboard, a still) are put directly in the chat as
+  images, attached. Never only a link, never a file path.
+- **Videos** go as a link the client can tap and watch right there.
+- **Audio** (the songs) and **documents** (the script, a PDF) are attached as
+  files. The words of a script also stay in the message.
+
+An approval ask with nothing attached is a defect. So is one that points to the
+Command Center, the studio page or a file path. The studio page and the Command
+Center are optional mirrors; every approval works in the chat. Code enforces
+this: `scripts/core/approval_ask.py` refuses (`APPROVAL_MEDIA_MISSING`) before
+anything is sent, and `scripts/core/approval_send.py` resolves the client's own
+channel. A reminder attaches the same item again. The finished video goes into
+the chat as "Your video is done! Tap here to watch it: (link)" after the link
+is checked (`scripts/core/final_delivery_chat.py`).
+
 ## RELEASE v2.9.103 - WHAT CHANGED IN BEHAVIOUR
 
 Plain-language list of what a run does differently. No command or exit code
@@ -189,9 +237,9 @@ guard that already failed.
    **Story-first audio acceptance (every worker above, on every run).** R&B Flow reserves at least max(8 seconds, 10% of the delivered runtime) of measured rhythmic rap before any intro/outro allocation, and each rap verse on the sheet must itself reach a real budget: at least 8 seconds and at least ceil(8 seconds × the style's rap rate) words. Story-bearing lexical content starts within 5 seconds, and no opening wordless span may exceed 3 seconds. Real lexical word timing covers at least 70% of the delivered runtime; vocalise and music-only time never count. Every approved plot beat must be heard, in order, and each take is bound to the exact approved sheet revision it was generated from. Two pace changes are ordered, each separately bound to its own story beat and never merged into one. The first, the problem shift, belongs to the beat where the story hits the problem: it must be written into the submitted music style and must then pass a measured onset and energy drop check. The second, the rise shift, belongs to the beat where the story reaches the solution, the rise: it must be written into the submitted music style and must then pass its own measured rise check. Each pace change must additionally pass an independent smooth-transition review. Required rap evidence that is unmeasured, unavailable or unknown cannot pass; only an independent timed listening review or a calibrated classifier may grant it. These are new acceptance rules; the owner's existing spoken/sung 5/10 band is unchanged. The recommended SONG APPROVAL answer is Yes and an explicit No stays one song, but no assistant may answer a card question on the client's behalf: an answer with no recorded author and no recorded authority is treated as unspecified and routes to the recommended Yes.
    The three-version SONG APPROVAL rule is separate from the under-120-second minute-lane rule, which applies to visuals and never to song-choice fan-out.
 
-   **Reconciled music direction (WW-29).** Do not mandate wordless held-note openings or a premature hook; the vocalise is an OPTIONAL one-note lead-in, never a forced opening, and the hook is the payoff — the sheet's own hook plan places it at or after `true_at_beat`, and the gate measures it. R&B Flow consistently directs rhythmic speech-rhythm RAP verses contrasted with a fully sung melodic R&B hook (`references/prompt-templates/music/rnb-flow.json`). Cast, pace, hook, ending and the exclusions (`negative_tags`) survive into the exact serialized createTask request (the envelope's nested `input`) and are checked there by `song_dispatch.validate_request` on every entry path; a style text over its 1000-character cap refuses `STYLE_TOO_LONG` rather than dropping a required clause. Delivered-audio acceptance has FIVE gates only (WW-21, `song_dispatch.accept_audio_results`) — real rap, story start, both pace changes, three audibly different versions including an upbeat option, and multiple character voices — never a sixth. Rejected paid files are preserved, there is no automatic paid retry, and nothing regenerates until Trevor approves.
+   **Reconciled music direction (WW-29).** Do not mandate wordless held-note openings or a premature hook; the vocalise is an OPTIONAL one-note lead-in, never a forced opening, and the hook is the payoff — the sheet's own hook plan places it at or after `true_at_beat`, and the gate measures it. R&B Flow consistently directs rhythmic speech-rhythm RAP verses contrasted with a fully sung melodic R&B hook (`references/prompt-templates/music/rnb-flow.json`). Cast, pace, hook, ending and the exclusions (`negative_tags`) survive into the exact serialized createTask request (the envelope's nested `input`) and are checked there by `song_dispatch.validate_request` on every entry path; a style text over its 1000-character cap is shortened by the agent itself (no client question; `STYLE_TOO_LONG` in logs only) and never drops a required clause or changes the chosen style. Delivered-audio acceptance has FIVE gates only (WW-21, `song_dispatch.accept_audio_results`) — real rap, story start, both pace changes, three audibly different versions including an upbeat option, and multiple character voices — never a sixth. Rejected paid files are preserved, there is no automatic paid retry, and nothing regenerates until the client asks for it (their recorded answer funds the redo).
 
-   **The song-failure verdict belongs to the client.** When the song judge fails a take, nothing regenerates and nothing loops: `song_choices.one_variant` makes ONE generation per variant, keeps the paid take, records the judge's named concerns, and presents every take — the passing ones to pick, the failed ones in `SONG-CHOICES/FOR-LISTENING/` to listen to — with ONE question: "Want me to redo all of them, keep one of these three, or generate three new options?" The client's answer is authoritative and recorded in `$RUN/song-choices/fork-decision.json` (`song_choices.py fork`, or `pick --reply` with words): `redo_all` / `new_three` reopen the music row for a round the client asked for, and `keep_one` is recorded but never writes a PASS — the WW-18/WW-21 measured gates still hold, so a kept take whose required gates failed needs the documented `--operator-decision` route. Two rules bind this fork: the first singing is judged by the words' own timings on the returned take (word timing, never a "spoken" tag - install the whisper small model), and a first sung word before the apex minus 1.5 s is a FAIL however the sheet labels it. The documented decision route is the sequence in `SKILL.md` "WW-21": `record_acceptance`, then `sha256_evidence_records({vid: measure_evidence_digest})`, then `record_operator_decision`, then `factory.py music --operator-decision`; a FAIL stays recorded as FAIL and the decision never writes PASS. Say the concerns plainly and say the client may decide a take is fine. `song_choices.py offer --run-dir "$RUN"` rebuilds the offer from the run's own saved takes, and a failed version blocks only itself — the passing versions stay offered and pickable.
+   **The song verdict belongs to the client, and the client's word is final.** When the song judge flags a take, nothing regenerates and nothing loops: `song_choices.one_variant` makes ONE generation per variant, keeps the paid take, records the judge's notes, and presents every take, attached in the chat, with ONE plain question: "Here are your 3 songs (attached). I have a few notes, but you decide. Which one do you want, or should I make new ones?" When the client keeps or approves a song, that is final. Run `python3 scripts/core/song_choices/song_choices.py keep --run-dir "$RUN" --variant N --reply "<their exact words>" --who <client chat id>` (`record_client_kept`; `fork --reply ... --variant N` does the same). The run goes on with that song. Never ask the client for anything else, never send them to an operator step, never offer a redo they did not ask for. The check notes are shown once, in plain words, and never block. `redo_all` / `new_three` reopen the music row only because the client asked for it. The operator-decision route (`record_acceptance`, `record_operator_decision`, `factory.py music --operator-decision`) is for operator-run sessions with no client and is never mentioned to a client. Two measured rules stay as information for the notes: the first singing is judged by the words' own timings on the returned take, and a first sung word before the apex minus 1.5 s is noted however the sheet labels it. `song_choices.py offer --run-dir "$RUN"` rebuilds the offer from the run's own saved takes, and a flagged version never blocks the others.
 
    **QC duration overshoot is a flag, not a stop.** One rule (`master_length.judge_duration`) governs the song length gate (`song_dispatch.judge_take`, target = delivered seconds) and the video master check (`master_length.check_master`, target = chosen length − 2 s; the client-facing line names the chosen length). At or under the target passes clean. An overshoot of up to 10 seconds PASSES and records the named warning `QC_DURATION_OVERSHOOT` ("62s of 60s — within the 10-second allowance") on the receipt through `loud_failure.warn`; an overshoot past 10 seconds ALSO passes and records `QC_DURATION_OVERSHOOT_SEVERE` with the exact seconds over. Neither ever stops the run: whether a long master is redone belongs to the client. An undershoot is unchanged — the song gate keeps the 5/10 band (past 10 points is still FAIL) and the video master stays free on the short side.
 
@@ -202,7 +250,7 @@ guard that already failed.
    creative beats and twelve production stages stay separate contracts
    (section 14).
 
-   **Stage 3 stop rule (script-lyrics, v2.9.70).** Read the stage's required list IN FULL first, never grepped - `SKILL.md` ("Writing the lyrics"), `INSTRUCTIONS.md`, `QC.md`, `EXAMPLES.md`, `references/drama-to-demand-method.md` (Steps 1 and 6-12, sections 6 and 7), `references/sensational-openings.md`, and the card's own `references/prompt-templates/music/<style>.json` - then write the sheet into the run's checklist. Run the lyric validator (`lyric_writer.py`), the hook/recipe check (`suno_recipe.check_lyric_sheet`), the words-fit check (`words_fit.preflight`) and the pre-ERM opening check (`check_pre_erm_opening`; `PRE_ERM_SPOKEN_SHORT` / `PRE_ERM_SPOKEN_LONG`) at most **3 rounds**. If a gate still fails after round 3, STOP: report the exact gate, its reason code and the failing lines, and ask the client ONE question with the concrete choices, numbered, in one message (in a Claude Code session use the AskUserQuestion tool; on an OpenClaw box send it on the client's own channel with `openclaw message send` and wait for the reply) (for example: use these client words as written, pick a longer length, cut the named lines). Never grid-search word counts or rewrites, never spend more than about 10 minutes on this stage, and never edit, bypass or monkey-patch a validator during a run -- a gate that contradicts another gate is a skill defect to report, not a puzzle to solve.
+   **Stage 3 stop rule (script-lyrics, v2.9.70).** Read the stage's required list IN FULL first, never grepped - `SKILL.md` ("Writing the lyrics"), `INSTRUCTIONS.md`, `QC.md`, `EXAMPLES.md`, `references/drama-to-demand-method.md` (Steps 1 and 6-12, sections 6 and 7), `references/sensational-openings.md`, and the card's own `references/prompt-templates/music/<style>.json` - then write the sheet into the run's checklist. Run the lyric validator (`lyric_writer.py`), the hook/recipe check (`suno_recipe.check_lyric_sheet`), the words-fit check (`words_fit.preflight`) and the pre-ERM opening check (`check_pre_erm_opening`; `PRE_ERM_SPOKEN_SHORT` / `PRE_ERM_SPOKEN_LONG`) at most **3 rounds**. If a gate still fails after round 3, STOP. Put the gate and its reason code in the receipt only. Send the client the plain message from `loud_failure.explain_stop` (what happened, what it means for you, the fix and 2-4 choices), numbered, in one message on the client's own channel, for example: "Your song has too many words for a 60-second song. 1. I make the song longer. 2. I cut some words and show you. 3. Use your words as they are." Choice 3 (use as written) really goes ahead. A gate that cannot be met never traps the client. Never grid-search word counts or rewrites, never spend more than about 10 minutes on this stage, and never edit, bypass or monkey-patch a validator during a run -- a gate that contradicts another gate is a skill defect to report, not a puzzle to solve.
 
 9. **Persist every provider task and result (step 9).** Every paid call
    reserves through `scripts/core/spend_ledger.py` with a recorded
@@ -271,9 +319,9 @@ turn, one delivery:
 #      `studio_bridge.py link`), then run skill 75 from `<next command>` to the first approval stop."
 ```
 
-The message leads with the client's own words — the video has started, the
-approvals land here in the chat and on the studio page, with that page's URL
-when the box holds one — and only then the instruction for the agent.
+The message leads with the client's own words — the video has started and
+every approval lands here in the chat — and only then the instruction for the
+agent.
 `--deliver` sends the agent's reply back to the client's channel (it defaults to
 false, so without it the client never hears anything), and `--agent` names the
 agent the gateway binds that channel to (`openclaw agents bindings`; one agent
@@ -300,19 +348,20 @@ python3 scripts/core/intake_preflight/factory.py next --run-dir "$RUN"
 # exit 0 = next stage handed out; 2 = waiting on the client's answer
 ```
 
-**5. Approvals publish to the studio page too.** The script, song pick and
-storyboard approvals are sent on the `studio` channel (the run's
-`control/studio-order.json` names the order and base URL) as well as on the
-client's normal chat; both stay open and the first answer wins. Read the answer
-on the next `factory.py next`, or directly:
+**5. Approvals go to the chat first.** The script, song pick and storyboard
+approvals are sent in the client's own chat with the item attached (see MEDIA
+IN THE CHAT). The studio page (the run's `control/studio-order.json` names the
+order and base URL) is an OPTIONAL mirror, tried after the chat copy; if it
+fails, the chat copy still stands and nothing is lost. The client never needs the
+page. Read the answer on the next `factory.py next`, or, for a mirrored answer:
 
 ```bash
 python3 shared-bridge/studio_bridge.py approval-answer --order "$ORDER" --stage script --version 1
 # prints the answer value; exit 3 = not answered yet
 ```
 
-**6. Send the personal link.** **WHEN:** on the first drama order for this
-client, and whenever the client asks for their studio page. **WHO:** the agent
+**6. Send the personal link (optional).** **WHEN:** whenever the client asks for
+their studio page, or as a bonus on the first drama order. **WHO:** the agent
 runs these commands and sends the result in the client's own chat - the client
 runs nothing and never types python:
 
@@ -323,14 +372,24 @@ openclaw message send --channel telegram --target <chat id> --message "<the link
 ```
 
 **Not enrolled:** when the bridge answers `NO_KEY` ("no machine key; run
-enroll first"), say plainly to the client that the studio is not set up on this
-computer yet and carry on with the normal chat intake and choice card. The
+enroll first"), say nothing unless the client asked for the page, and carry on
+with the normal chat intake and choice card. The
 drama order never waits on the studio, and no key, secret or enroll command is
 ever printed, invented or sent to the client.
 
-**7. Delivery goes to the page.** When `delivery/05 - Video Captioned.mp4`
-exists, record the deliverable and post the event with its link (GHL library
-link first, the R2 copy as fallback):
+**7. Delivery goes to the chat.** When `delivery/05 - Video Captioned.mp4`
+exists and its watch link is verified (GHL library link first, the R2 copy as
+fallback), send the link into the client's own chat and only then mark the video
+delivered:
+
+```bash
+python3 scripts/core/final_delivery_chat.py send --run-dir "$RUN" --record <delivered.json>
+# sends "Your video is done! Tap here to watch it: <link>"; exit 4 = link not verified, nothing sent
+```
+
+Never call a video delivered without a verified link in that chat message. The
+studio page and the board are optional mirrors: after the chat message, record
+the link there too when they are configured:
 
 ```bash
 python3 shared-bridge/studio_bridge.py status --base-url "$DS_BASE_URL" \

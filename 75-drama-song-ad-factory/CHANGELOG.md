@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.211 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+## v2.9.213 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
 
 Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
 
@@ -49,6 +49,67 @@ Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
   it already took, so it makes exactly 2 pictures, not 3; the pending envelope names
   which picture (`picture`, `pictures`) is wanted.
 - `agnes_transitions` is again documented as inert until wired (nothing calls it yet).
+- **Merged with the client-final change (v2.9.211).** The storyboard message and the sender follow the client-final rules: pictures ride in the same chat message as the ask, no file path is ever shown, the client's approval is final. The two-picture clip keeps its start and end pictures in that same message (the sender accepts `(shot, path, "start"|"end")` entries and attaches every one), and the clip-pair lines still name exactly the pictures shown.
+
+## v2.9.211 - 2026-12-01 - the client's word is final, approvals carry their item in the chat, plain-English messages
+
+Docs, client messages and the approval senders (unit U2; the code that records
+the client's word lives in unit U1). Written for every client; no client is
+named anywhere.
+
+- **The client's word is final.** SKILL.md, INSTRUCTIONS.md and QC.md now open
+  with the binding rule: a recorded client approval or keep completes the stage,
+  a failed check is shown once in plain words and never blocks, no extra hoops.
+  The docs no longer say a client keep "never writes a PASS" or send the agent to
+  the operator-decision route; they point to `song_choices.py keep`
+  (`record_client_kept`). "Until Trevor approves" and the Trevor-signed waiver
+  are gone from client-path rules: regeneration waits until the client asks, and
+  the client's recorded chat acceptance is the waiver for their own run
+  (`never_again.check_waiver_for_run`, now used by the real assembler override and
+  motion-gate waiver as well as `approval_runner.check_waiver_receipt`; the words
+  must first be recorded from the run's own chat with `client_acceptance.py`, and
+  a bare "accepted_by client" note is never believed). A new QC line checks that a recorded
+  client approval was never refused or overridden.
+- **MEDIA IN THE CHAT (binding).** Every approval ask carries the thing being
+  approved in the same chat message, in the client's own channel: images inline,
+  videos as a tap-to-watch link, audio and PDF or script as attached files. An
+  ask with nothing attached, or one that points to the Command Center, the studio
+  page or a file path, is a defect. The studio page and Command Center are
+  optional mirrors. New `scripts/core/approval_ask.py` refuses such an ask before
+  anything is sent and then hands it to the one channel-resolving sender
+  `scripts/core/approval_send.py` (unit U1's module, carried here byte for byte so
+  this unit stands on its own; the channel, account and thread always come from
+  the run's recorded chat, never a default). The script, storyboard and
+  character senders and the new `scripts/core/final_delivery_chat.py` go through
+  it, and the keepalive attaches the same files to every approval reminder.
+- **Senders.** `script_approval/stage.py` sends to the chat first with the script
+  attached; a studio publish that returns nothing or raises is best-effort and
+  never stops the chat copy (`sent` is false only when the chat send fails).
+  `storyboard_director/approval_runner.py` sends each picture set in one chat
+  message on the run's own channel, large plans send their contact sheets, and
+  the storyboard card text drops the file path and jargon labels.
+  `character_approval.py present` takes `--target`, sends every view inline and
+  refuses with no pictures or no chat to send to, answers a refused or failed
+  send with a plain envelope (never a traceback) and marks its queued outbox
+  pieces sent so a later resume cannot send the cards twice. `heartbeat/run_watch.py`
+  reports the media each reminder must carry and finishes with "Your video is
+  done! Tap here to watch it: (link)"; `heartbeat/keepalive_core.py` attaches
+  that media (`--media`) to every approval reminder and sends no approval
+  reminder bare. A large storyboard plan puts its question on the last contact
+  sheet, so the question and the pictures are one chat message. The finished
+  video link goes into the chat from `mini-app/video-link-delivery`
+  (`deliver --run-dir`), and the video is marked delivered only after that
+  message went out. A short-balance message counts credits, never dollars.
+- **Plain English.** `references/client-messages.md` is rewritten at a fifth-grade
+  level, with new rows for SCRIPT_NOT_APPROVED, SCRIPT_PDF_NOT_APPROVED,
+  LOCAL_MODEL_LOAD_REFUSED, ACCEPTANCE_RECORD_MISSING, MANUAL_RELABEL,
+  studio-publish-failed, HEARTBEAT_STALLED, HEARTBEAT_EXPIRED and
+  APPROVAL_MEDIA_MISSING. The "why this rule exists" lecture is now an optional
+  "what this means for you" line. `loud_failure.explain_stop` scrubs system
+  words, and `test_stop_explanations_s75.py` fails on any jargon word, on an
+  average sentence over 15 words and on any word over four syllables. The
+  maintainer paragraph moved from CLIENT-GUIDE.md to
+  `scripts/core/style_defaults/README.md`.
 
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 

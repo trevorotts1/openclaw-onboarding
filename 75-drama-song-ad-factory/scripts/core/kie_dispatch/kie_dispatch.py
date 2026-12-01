@@ -2037,7 +2037,8 @@ def production_process_admission(*, model, request, save_dir, ledger_db,
             if not approved_script.get("lyrics_sha256"):
                 return _process_refusal("PRODUCTION_APPROVAL_SCOPE_MISSING",
                                         "The admitted run has no current lyric artifact identity.")
-            if _SA is None or _SA.lyrics_sha(lyrics) != approved_script["lyrics_sha256"]:
+            if _SA is None or approved_script["lyrics_sha256"] not in (
+                    _SA.lyrics_sha(lyrics), _SA.legacy_lyrics_sha(lyrics)):
                 return _process_refusal("PRODUCTION_APPROVAL_SCOPE_MISMATCH",
                                         "The provider lyrics differ from the approved lyric artifact.")
         approved_board = receipt.get("approved_storyboard") or {}

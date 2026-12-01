@@ -54,7 +54,8 @@ STILL_MISSING = "STORYBOARD_STILL_MISSING"
 #: picture; a shot whose model takes an end picture and has none is refused.
 END_STILL_MISSING = "END_STILL_MISSING"
 CARD_INCOMPLETE = SM.CARD_INCOMPLETE
-FOOTER = "Reply GO to approve, or 'shot 2: change ...' to fix one shot."
+FOOTER = ('Say GO if you like them, or tell me which shot to change, '
+          'like "shot 2: make her smile".')
 #: Numbered contact sheets / card pages kick in for large plans: more than
 #: this many shots, or a message past PAGE_LIMIT characters (the channel cap
 #: margin the sender also uses). A small plan stays one message, unchanged.
@@ -124,22 +125,25 @@ def _entry(n, shot, contract, still, end_still=None):
 
 
 def _text(e):
+    """One plain shot card. The picture itself is sent as an image beside the
+    card, so no file path ever appears in the text (client words only)."""
     head = "".join("\n%s: %s" % (label, e[key]) for key, label in _CARD_LINES if e.get(key))
-    return ("Shot %d - Timing: %s%s\nLine: \"%s\"\nEmotional purpose: %s\n"
-            "Action: %s\nCharacter: %s\n"
-            "Viewer must understand: %s\n"
-            "Place and action: %s\nFace: %s\n%s"
-            % (e["n"], e["time"], head, e["line"], e["emotional_purpose"],
-               e["action"], e["character"], e["meaning"], e["where_action"],
-               e["face_emotion"], _pictures(e)))
-
-
-def _pictures(e):
-    """The picture line(s): one ``Picture:`` for a start-only shot, or the
-    ``Start picture:`` and ``End picture:`` pair for a two-picture clip."""
+    lines = ["Shot %d (%s)" % (e["n"], e["time"]) + head]
+    story = e.get("action") or e.get("where_action")
+    if story:
+        lines.append(story)
+    feeling = e.get("emotional_purpose") or e.get("face_emotion")
+    if feeling:
+        lines.append("How it feels: %s" % feeling)
+    if e.get("character"):
+        lines.append("Who: %s" % e["character"])
+    if e.get("meaning"):
+        lines.append("What you will take from it: %s" % e["meaning"])
+    if e.get("line"):
+        lines.append('Words: "%s"' % e["line"])
     if e.get("end_still"):
-        return "Start picture: %s\nEnd picture: %s" % (e["still"], e["end_still"])
-    return "Picture: %s" % e["still"]
+        lines.append("Pictures: a start picture and an end picture (both attached)")
+    return "\n".join(lines)
 
 
 def _images(e):
@@ -191,7 +195,7 @@ def card_pages(items, footer=FOOTER, limit=PAGE_LIMIT, per_page=PAGE_MAX_CARDS):
     flush()
     out = []
     for k, p in enumerate(pages, 1):
-        head = "Storyboard cards %d/%d (shots %d-%d)" \
+        head = "Your shot cards, part %d of %d (shots %d-%d)" \
                % (k, len(pages), p["first"], p["last"])
         tail = footer if k == len(pages) else "(continued in part %d)" % (k + 1)
         out.append({"n": k, "of": len(pages), "shots": p["shots"],
@@ -278,7 +282,7 @@ def build(shots, contracts, stills, method=False, lock_token=None,
              for i, s in enumerate(ordered, 1)]
     pairs = clip_pairs(ordered, start_only) if end_stills is not None else []
     ptext = _pairs_text(pairs) if pairs else ""
-    message = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s%s"
+    message = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s%s"
                % (len(items), "\n\n".join(_text(e) for e in items),
                   (ptext + "\n\n") if ptext else "", FOOTER))
     sheets = contact_sheets(items)

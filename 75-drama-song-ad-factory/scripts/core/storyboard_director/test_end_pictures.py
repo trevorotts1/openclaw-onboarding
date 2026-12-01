@@ -55,13 +55,13 @@ def test_package_has_two_images_per_shot_and_both_pictures_in_the_card():
     assert pkg["images"] == [p for s in ("s1", "s2", "s3") for p in (stills[s], ends[s])]
     for e in pkg["items"]:
         assert e["end_still"] == ends[e["shot_id"]]
-        assert "Start picture: %s" % e["still"] in pkg["message"]
-        assert "End picture: %s" % e["end_still"] in pkg["message"]
+        assert "a start picture and an end picture (both attached)" in pkg["message"]
+        assert e["still"] not in pkg["message"] and e["end_still"] not in pkg["message"]
     sheet_images = [i for sh in pkg["sheets"] for i in sh["images"]]
     assert sheet_images[:2] == [(1, stills["s1"], "start"), (1, ends["s1"], "end")]
     legacy = AP.build(shots, contracts, stills)         # a start-only run is unchanged
     assert legacy["images"] == [stills[s] for s in ("s1", "s2", "s3")]
-    assert "Picture: " in legacy["message"] and "End picture" not in legacy["message"]
+    assert "end picture" not in legacy["message"]
 
 
 def test_a_missing_end_picture_refuses_by_name():
@@ -105,20 +105,18 @@ def test_runner_sends_start_and_end_images_per_shot_and_go_approves():
     assert all(r.get("end_still_sha256") for r in state["shots"].values())
 
 
-def test_the_sender_captions_each_picture_start_or_end():
-    calls = []
-    import subprocess
-    real = subprocess.run
-    subprocess.run = lambda argv, check=True: calls.append(list(argv))
-    try:
-        from choice_card.intake_card import intake_card as IC
-        AR.openclaw_sender("chat-1")("hello", [(2, "a.png", "start"), (2, "b.png", "end"), (3, "c.png")])
-    finally:
-        subprocess.run = real
-    text = [" ".join(c) for c in calls]
-    assert any("Shot 2 - start" in t and "a.png" in t for t in text), text
-    assert any("Shot 2 - end" in t and "b.png" in t for t in text), text
-    assert any("Shot 3" in t and "c.png" in t and "- " not in t.split("Shot 3")[1][:4] for t in text), text
+def test_the_sender_attaches_both_pictures_of_a_clip_in_one_ask(monkeypatch):
+    import approval_test_support as ATS
+    run, _s, _c, stills, ends = fixture()
+    ATS.set_origin(run, "telegram", "900100200")
+    sent = ATS.capture(monkeypatch)
+    send = AR.openclaw_sender("900100200", run_dir=run)
+    send("Storyboard (pictures attached)\n\nSay GO if you like them",
+         [(1, stills["s1"], "start"), (1, ends["s1"], "end"), (2, stills["s2"])])
+    with_pics = [a for a in sent if ATS.media(a)]
+    assert len(with_pics) == 1
+    assert ATS.media(with_pics[0]) == [stills["s1"], ends["s1"], stills["s2"]]
+    assert "Say GO" in ATS.text(with_pics[0])
 
 
 def test_a_run_that_needs_end_pictures_refuses_until_every_shot_has_one():
