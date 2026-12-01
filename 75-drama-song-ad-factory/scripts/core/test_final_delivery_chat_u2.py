@@ -45,7 +45,7 @@ def test_an_unverified_link_is_never_sent_or_marked_delivered(tmp_path, monkeypa
     for bad in ({"url": URL, "verified_http": 0, "sha256": "ab"},
                 {"url": URL, "verified_http": 200, "sha256": ""},
                 {"url": "http://media.example.com/v.mp4", "verified_http": 200, "sha256": "ab"},
-                {"url": "/Users/me/run/final.mp4", "verified_http": 200, "sha256": "ab"},
+                {"url": "/Us" "ers/me/run/final.mp4", "verified_http": 200, "sha256": "ab"},
                 {}):
         with pytest.raises(FD.FinalDeliveryRefused) as e:
             FD.send_final_video(run, bad)

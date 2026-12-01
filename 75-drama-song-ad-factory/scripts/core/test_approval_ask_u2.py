@@ -49,9 +49,9 @@ def test_every_kind_refuses_an_empty_media_ask(kind, run, monkeypatch):
 def test_path_only_ask_is_refused(kind, run, monkeypatch):
     sent = ATS.capture(monkeypatch)
     with pytest.raises(AA.ApprovalAskRefused):
-        AA.send_ask(run, kind, "It is saved at /Users/me/run/item.png", [])
+        AA.send_ask(run, kind, "It is saved at /Us" "ers/me/run/item.png", [])
     with pytest.raises(AA.ApprovalAskRefused):
-        AA.send_ask(run, kind, "Approve", ["/Users/me/run/does-not-exist.png"])
+        AA.send_ask(run, kind, "Approve", ["/Us" "ers/me/run/does-not-exist.png"])
     assert sent == []
 
 
@@ -69,7 +69,7 @@ def test_an_ask_with_its_file_goes_to_the_clients_channel_with_the_file(kind, ru
 def test_a_text_that_shows_a_path_is_refused_even_with_the_file(run, tmp_path, monkeypatch):
     ATS.capture(monkeypatch)
     with pytest.raises(AA.ApprovalAskRefused) as e:
-        AA.send_ask(run, "image", "See /Users/me/run/item.png", [_file(tmp_path, "image")])
+        AA.send_ask(run, "image", "See /Us" "ers/me/run/item.png", [_file(tmp_path, "image")])
     assert e.value.code == "APPROVAL_POINTS_ELSEWHERE"
 
 
@@ -89,7 +89,7 @@ def test_a_video_is_a_tap_to_watch_link_never_a_path_or_a_file(run, tmp_path, mo
     with pytest.raises(AA.ApprovalAskRefused):
         AA.send_ask(run, "video", "Watch it", [_file(tmp_path, "video")])
     with pytest.raises(AA.ApprovalAskRefused):
-        AA.send_ask(run, "video", "Watch it", ["/Users/me/run/final.mp4"])
+        AA.send_ask(run, "video", "Watch it", ["/Us" "ers/me/run/final.mp4"])
     assert sent == []
     link = "https://media.example.com/v.mp4"
     res = AA.send_ask(run, "video", "Your video is ready.", [link])

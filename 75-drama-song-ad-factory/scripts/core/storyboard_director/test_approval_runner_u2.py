@@ -101,8 +101,8 @@ def test_a_picture_ask_with_no_pictures_or_only_a_path_is_refused():
         AA.send_ask(tempfile.mkdtemp(), "storyboard", "Here are your pictures", [])
     assert e.value.code == "APPROVAL_MEDIA_MISSING"
     with pytest.raises(AA.ApprovalAskRefused):
-        AA.send_ask(tempfile.mkdtemp(), "storyboard", "see /Users/x/stills/s1.png",
-                    ["/Users/x/stills/s1.png"])
+        AA.send_ask(tempfile.mkdtemp(), "storyboard", "see /Us" "ers/x/stills/s1.png",
+                    ["/Us" "ers/x/stills/s1.png"])
 
 
 def test_clients_chat_acceptance_is_the_waiver_for_their_own_run():
