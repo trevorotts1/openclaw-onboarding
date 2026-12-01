@@ -4178,8 +4178,17 @@ jobs:
           # 999-setup repo, so the second candidate is a real checkout of it.
           n999="${RUNNER_TEMP:-$(mktemp -d)}/999-setup"
           rm -rf "$n999"
-          git clone --quiet --depth 1 https://github.com/trevorotts1/999-setup "$n999" \
-            || { echo "✗ could not clone trevorotts1/999-setup"; exit 1; }
+          # Pinned to the commit the flavor-n999.json fixture records
+          # (candidate_commit_recorded 6e9d69def). An unpinned HEAD clone made this
+          # check move whenever 999-setup changed, and 999-setup's skill-75 tree was
+          # restructured on 2026-11-24 (no VERSION/adapters/assets, shared-bridge a
+          # real directory), so the fixture no longer described it.
+          n999_sha="6e9d69def27dd4adfffbe7a03ccf0e47d871f03b"
+          git init --quiet "$n999" \
+            && git -C "$n999" remote add origin https://github.com/trevorotts1/999-setup \
+            && git -C "$n999" fetch --quiet --depth 1 origin "$n999_sha" \
+            && git -C "$n999" checkout --quiet FETCH_HEAD \
+            || { echo "✗ could not fetch trevorotts1/999-setup@$n999_sha"; exit 1; }
           DSAF_N999_CANDIDATE="$n999" python3 -I "$t"
           echo "✓ 75-drama-song-ad-factory/tests/test_install_fixtures.py"
 
