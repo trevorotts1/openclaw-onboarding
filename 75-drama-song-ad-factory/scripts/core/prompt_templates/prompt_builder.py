@@ -40,8 +40,10 @@ Stdlib only. No network, no spend.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -60,6 +62,71 @@ FIXED_BLOCK_ORDER = ("look", "identity", "place", "wardrobe", "expression",
 #: ``picture_prompt_band`` is the one the run targets: the model the look lock
 #: records, else the storyboard step's model in the dispatcher's own table. The
 #: numbers come from the shared enforcer (rule 12), never from a constant here.
+
+
+#: Trevor 2026-12-01 (binding): Agnes stills use the Agnes Image house band
+#: (min / target / max) from 63-agnes-image/models.json for the model the
+#: Agnes door sends; the manifest picture_prompt_band stays for KIE / GPT-Image.
+AGNES_IMAGE = "agnes-image"
+PICTURE_BAND_UNRESOLVED = "PICTURE_BAND_UNRESOLVED"
+PICTURE_PROMPT_PADDED = "PICTURE_PROMPT_PADDED"
+
+
+def _agnes_skill_dir(start=None):
+    """63-agnes-image next to this skill, under onboarding/, or in the 999-setup
+    installer layout (installer-registration/helpers/), or None."""
+    for anc in Path(start or __file__).resolve().parents:
+        for cand in (anc, anc / "onboarding",
+                     anc / "installer-registration" / "helpers"):
+            if (cand / "63-agnes-image" / "models.json").is_file():
+                return cand / "63-agnes-image"
+    return None
+
+
+def agnes_image_band():
+    """``(floor, target, cap, source)`` of the Agnes Image house band.
+
+    Read from 63-agnes-image/models.json for ``agnes_dispatch.IMAGE_MODEL`` (the
+    model the Agnes door actually sends). No literal: an unreadable file or a
+    missing entry refuses ``PICTURE_BAND_UNRESOLVED``.
+    """
+    from agnes_dispatch import agnes_dispatch as AD
+    skill = _agnes_skill_dir()
+    if skill is None:
+        raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED,
+                                     "63-agnes-image/models.json is not installed next to this skill")
+    path = skill / "models.json"
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED, "%s (%s)" % (path, exc))
+    if isinstance(rows, dict):
+        rows = rows.get("models") or rows.get("entries") or []
+    for m in rows:
+        if isinstance(m, dict) and m.get("canonical_model_id") == AD.IMAGE_MODEL:
+            band = tuple(m.get(k) for k in ("house_prompt_min_chars", "house_prompt_target_chars",
+                                            "house_prompt_max_chars"))
+            if all(isinstance(v, int) and not isinstance(v, bool) for v in band) \
+                    and band[0] <= band[1] <= band[2]:
+                return band + ("%s#%s" % (path, AD.IMAGE_MODEL),)
+            raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED,
+                                         "%s entry %s has no usable house band %r"
+                                         % (path, AD.IMAGE_MODEL, band))
+    raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED,
+                                 "%s has no entry for %s" % (path, AD.IMAGE_MODEL))
+
+
+def _padded(text):
+    """Skill 63's own filler test (repeated 8-word grams over 8%)."""
+    skill = _agnes_skill_dir()
+    if skill is None:
+        raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED, "63-agnes-image is not installed")
+    sys.path.insert(0, str(skill / "scripts"))
+    try:
+        import launch_prompt_policy as LPP
+    finally:
+        sys.path.remove(str(skill / "scripts"))
+    return LPP._padding_detected(text)
 
 
 def _step_picture_model():
@@ -108,8 +175,15 @@ def _load_enforcer():
     return None
 
 
-def _band(floor=None, cap=None, root=None, lock=None):
-    """The picture band: explicit args, then the manifest, then the shared enforcer."""
+def _band(floor=None, cap=None, root=None, lock=None, provider=None):
+    """``(floor, cap, target, source)``: explicit args, then the provider's own
+    house band (Agnes Image), then the manifest, then the shared enforcer."""
+    if provider == AGNES_IMAGE and floor is None and cap is None:
+        lo, target, hi, src = agnes_image_band()
+        return lo, hi, target, src
+    if provider not in (None, AGNES_IMAGE):
+        raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED,
+                                     "no picture band is known for provider %r" % (provider,))
     lo, hi = floor, cap
     if lo is None or hi is None:
         try:
@@ -129,7 +203,7 @@ def _band(floor=None, cap=None, root=None, lock=None):
                 "enforcer could not answer for %s; refusing to guess" % (model or "an unrecorded model"))
         lo = got["target_min"] if lo is None else lo
         hi = got["max"] if hi is None else hi
-    return int(lo), int(hi)
+    return int(lo), int(hi), None, "manifest picture_prompt_band"
 
 
 def _blocks(lock):
@@ -169,16 +243,18 @@ def _role_sentence(role, root=None):
 
 
 def assemble(shot, lock, mode=None, floor=None, cap=None, root=None,
-             frame_role=None):
+             frame_role=None, provider=None):
     """Assemble one picture prompt. Returns {prompt, chars, stamp}.
 
     ``frame_role`` is ``"start"`` or ``"end"`` for a clip's two pictures; the
-    locked role sentence is appended after the shot's own part.
+    locked role sentence is appended after the shot's own part. ``provider``
+    ``"agnes-image"`` sizes against the Agnes Image house band (63-agnes-image
+    models.json) and refuses repeated filler; None keeps the manifest band.
 
     Raises ``PT.PromptTemplateError`` with one of the refusal codes above.
     Nothing is ever padded: a short prompt is refused, not filled.
     """
-    lo, hi = _band(floor, cap, root, lock)
+    lo, hi, target, band_source = _band(floor, cap, root, lock, provider)
     if frame_role is None and shot.get("frames_per_clip") == 2:
         raise PT.PromptTemplateError(
             "FRAME_ROLE_MISSING",
@@ -251,6 +327,10 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None,
         raise PT.PromptTemplateError(
             "PICTURE_PROMPT_ABOVE_CAP",
             "%d > %d after trimming the shot's own part" % (n, hi))
+    if provider == AGNES_IMAGE and _padded(prompt):
+        raise PT.PromptTemplateError(
+            PICTURE_PROMPT_PADDED,
+            "the prompt repeats filler (Skill 63 padding test); never pad")
 
     # N-34: the stamp's shape matches prompt_templates.style_stamp (a single
     # block_sha256), so the dispatcher reads one shape on both prompt paths.
@@ -265,6 +345,8 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None,
              "prompt_sha256": _sha(prompt)}
     if frame_role:
         stamp["frame_role"] = frame_role
+    stamp["band"] = {"provider": provider, "floor": lo, "target": target, "cap": hi,
+                     "source": band_source}
     return {"prompt": prompt, "chars": n, "stamp": stamp}
 
 
@@ -287,7 +369,7 @@ def _fit_cap(shot, blocks, shot_part, cap, role_text=""):
     return prompt, cur
 
 
-def build(shot, lock, mode=None, root=None, frame_role=None):
+def build(shot, lock, mode=None, root=None, frame_role=None, provider=None):
     """Convenience wrapper: the result, or the refusal dict (never raised).
 
     Mirrors make_h3_request.build's ``(value, refusal)`` shape so a caller can
@@ -295,7 +377,7 @@ def build(shot, lock, mode=None, root=None, frame_role=None):
     """
     try:
         return assemble(shot, lock, mode=mode, root=root,
-                        frame_role=frame_role), None
+                        frame_role=frame_role, provider=provider), None
     except PT.PromptTemplateError as exc:
         return None, {"reason_code": getattr(exc, "code", "PICTURE_PROMPT"),
                       "detail": str(exc)}

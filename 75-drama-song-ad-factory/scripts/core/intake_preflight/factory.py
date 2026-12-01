@@ -2913,6 +2913,19 @@ def _agnes_frame_status(run_dir, n):
     return True, None, urls
 
 
+def _agnes_run_card(run_dir):
+    """The run's card record, the four picks filled in from the run folder."""
+    rec = _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {}
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        from style_defaults import card_gate as CG
+        return CG.fill_from_run(rec, run_dir)
+    except Exception:  # noqa: BLE001 - keep the plain receipt; the gate stays shut
+        return rec
+
+
 def _agnes_write_segment_request(run_dir, n, urls):
     """Write ``generation/segments/segment-N-req.json`` with BOTH frames.
 
@@ -2930,7 +2943,7 @@ def _agnes_write_segment_request(run_dir, n, urls):
     gate = _read_json(Path(run_dir) / "storyboard" / "gate.json", {}) or {}
     request = {"first_frame": urls["start"], "last_frame": urls["end"],
                "segment": n, "frame_bindings": bindings,
-               "card_receipt": _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {},
+               "card_receipt": _agnes_run_card(run_dir),
                "storyboard": {"shots": gate.get("shots") or [],
                               "review": gate.get("review")}}
     target = Path(run_dir) / "generation" / "segments" / ("segment-%d-req.json" % n)
@@ -4574,7 +4587,7 @@ def price_for_stage(run_dir, stage):
     component = _PAID_STAGE_LINE.get(stage)
     if component is None:
         return None
-    receipt = _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {}
+    receipt = _agnes_run_card(run_dir)
     answers = receipt.get("answers")
     if not isinstance(answers, dict):
         answers = receipt

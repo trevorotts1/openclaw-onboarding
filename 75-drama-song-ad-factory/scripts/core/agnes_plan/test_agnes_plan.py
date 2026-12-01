@@ -226,3 +226,36 @@ def test_still_prompts_start_and_end_in_band():
         assert getattr(exc, "code", "") == "PICTURE_PROMPT_BELOW_FLOOR"
     else:
         raise AssertionError("a thin prompt was not refused")
+
+
+# --- Trevor 2026-12-01: both frames of one clip use ONE place --------------
+WORLD_2 = {"scenes": [
+    {"scene_id": "SC-01", "location_id": "kitchen", "action": "she wakes in the armchair"},
+    {"scene_id": "SC-02", "location_id": "pharmacy", "action": "she waits at the window"}]}
+BLUEPRINT_2 = {"story_beats": [
+    {"story_beat_id": "SB-01", "start_s": 0.0, "end_s": 23.0, "development": "she wakes",
+     "change": "tired", "intended_emotion": "weary"},
+    {"story_beat_id": "SB-02", "start_s": 23.0, "end_s": 40.0, "development": "she waits",
+     "change": "frozen", "intended_emotion": "numb"}]}
+
+
+def test_still_plan_puts_both_frames_in_the_dominant_place():
+    segs = AP.segments(40)
+    # clip 3 (20-30 s): 3 s in the kitchen, 7 s at the pharmacy -> the pharmacy
+    plan = AP.still_plan(segs[2], BLUEPRINT_2, WORLD_2)
+    assert plan["start"]["location_id"] == plan["end"]["location_id"] == "pharmacy"
+    assert (plan["start"]["t_s"], plan["end"]["t_s"]) == (23.0, 29.5)
+    assert plan["start"]["story_beat_id"] == plan["end"]["story_beat_id"] == "SB-02"
+    # clips wholly inside a place keep their own first second and a step before the end
+    plan = AP.still_plan(segs[0], BLUEPRINT_2, WORLD_2)
+    assert (plan["start"]["t_s"], plan["end"]["t_s"]) == (0.0, 9.5)
+    assert plan["end"]["location_id"] == "kitchen"
+    # no world: the plan is what it always was
+    assert "location_id" not in AP.still_plan(segs[2], BLUEPRINT_2)["start"]
+
+
+def test_dominant_place_tie_goes_to_the_earlier_place():
+    segs = AP.segments(40)
+    tie = {"story_beats": [dict(BLUEPRINT_2["story_beats"][0], end_s=25.0),
+                           dict(BLUEPRINT_2["story_beats"][1], start_s=25.0)]}
+    assert AP.dominant_place(segs[2], tie, WORLD_2)[0] == "kitchen"

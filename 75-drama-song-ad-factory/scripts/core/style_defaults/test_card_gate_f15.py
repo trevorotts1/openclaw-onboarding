@@ -197,6 +197,41 @@ def test_preflight_refuses_paid_work_without_card():
           and r2.get("production_admitted") is False,
           "%s/%s" % (r2.get("outcome"), r2.get("reason_code")))
 
+def _picks():
+    return {"video_style": "Lifelike 3D", "audio_style": "Soul Rise",
+            "length": 90, "video_model": "MiniMax H3"}
+
+
+def test_fill_from_run_uses_the_stamped_block():
+    from style_defaults import card_gate as CG
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "control"))
+        receipt = {"agnes": {"answer": "yes"}, "storyboard_approval": True}
+        with open(os.path.join(d, "control", "card-receipt.json"), "w") as fh:
+            json.dump(receipt, fh)
+        check("no block: the card stays unanswered",
+              CG.missing_fields(CG.load_run_card(d)) == list(CG.CARD_REQUIRED_FIELDS))
+        with open(os.path.join(d, "control", "card-receipt-block.json"), "w") as fh:
+            json.dump({"answers": _picks(), "who": "client",
+                       "at": "2026-11-30T23:29:00Z"}, fh)
+        card = CG.load_run_card(d)
+        check("block present: all four picks recorded", not CG.missing_fields(card),
+              repr(card))
+        check("the recorded video model is carried exactly",
+              card["answers"]["video_model"] == "MiniMax H3")
+        check("the other answers are kept",
+              card["agnes"] == {"answer": "yes"} and card["storyboard_approval"] is True)
+        with open(os.path.join(d, "control", "card-receipt.json")) as fh:
+            check("the receipt on disk is not rewritten", json.load(fh) == receipt)
+        check("a card with all four picks is returned untouched",
+              CG.fill_from_run({"answers": _picks()}, d) == {"answers": _picks()})
+        with open(os.path.join(d, "control", "card-receipt-block.json"), "w") as fh:
+            json.dump({"answers": {"video_style": "Lifelike 3D"}}, fh)
+        check("an incomplete block fills nothing",
+              CG.missing_fields(CG.load_run_card(d))
+              == list(CG.CARD_REQUIRED_FIELDS))
+
+
 def test_dispatch_refuses_paid_job_without_card():
     env = KD.dispatch(model="minimax/h3-768p", request={}, save_dir="/tmp",
                       ledger_db=":memory:", run_id="f15t", logical_key="k",
@@ -414,6 +449,7 @@ def main():
               test_intake_resume_without_card_waits,
               test_intake_with_recorded_card_proceeds,
               test_preflight_refuses_paid_work_without_card,
+              test_fill_from_run_uses_the_stamped_block,
               test_dispatch_refuses_paid_job_without_card,
               test_cli_preflight_gated,
               test_length_menu_six_values,

@@ -32,14 +32,18 @@ BLUEPRINT = {"story_beats": [
      "intended_emotion": "hope"}]}
 
 
+sys.path.insert(0, str(CORE / "keyframes"))
+import test_still_writer as TSW  # noqa: E402  the real-records fixture run
+from keyframes import still_writer as SW  # noqa: E402
+from prompt_templates import prompt_builder as PB  # noqa: E402
+
+
 def _run_with_lock(tmp):
-    run = Path(tmp) / "run"
-    (run / "creative").mkdir(parents=True)
-    (run / "control").mkdir()
-    big = "The kitchen light is warm and low, and the room is quiet. " * 330
-    (run / "creative" / "blueprint.json").write_text(json.dumps(BLUEPRINT))
-    (run / "control" / "look-lock.json").write_text(
-        json.dumps({"version": 1, "blocks": {"look": big, "identity": "Maya, 34."}}))
+    """A run built from real records (look lock, approved character bible,
+    World Bible) whose writer parts were written through the BUILD binding."""
+    run = TSW.make_run(tmp)
+    SW.write(run, 30, TSW.fake_call(), "still-writer-1")
+    SW.check(run, TSW.fake_check(), "still-check-1", 30)
     return run
 
 
@@ -51,7 +55,8 @@ def test_still_files_are_written_from_the_templates_in_band():
         seg = run / "generation" / "segments"
         for role in ("start", "end"):
             text = (seg / ("segment-1-%s.prompt.txt" % role)).read_text()
-            assert 19000 <= len(text) <= 20000
+            lo, _, hi, _ = PB.agnes_image_band()
+            assert lo <= len(text) <= hi
             req = json.loads((seg / ("segment-1-%s-req.json" % role)).read_text())
             assert req["frame_role"] == role and req["segment"] == 1
         assert ((seg / "segment-1-start.prompt.txt").read_text()
@@ -87,10 +92,9 @@ def test_keyframe_jobs_prepare_files_and_hold_a_thin_spec():
         assert len(jobs) == 4 and all("held" not in j for j in jobs)
         assert "still-files" in jobs[0]["prepare"]
         assert (run / "generation" / "segments" / "segment-2-end.prompt.txt").is_file()
-        (run / "control" / "look-lock.json").write_text(
-            json.dumps({"blocks": {"look": "x"}}))
+        (run / "storyboard" / "still-parts.json").unlink()
         held = factory._agnes_keyframe_jobs(run, 1, "cmd {SEGMENT} {ROLE}")
-        assert all(j.get("held") == "PICTURE_PROMPT_BELOW_FLOOR" for j in held)
+        assert all(j.get("held") == "STILL_PARTS_MISSING" for j in held)
 
 
 def _approve_one_clip(run, start_bytes, end_bytes):

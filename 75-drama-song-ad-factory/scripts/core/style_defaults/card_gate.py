@@ -164,6 +164,57 @@ def answers_recorded(card):
     return True, None
 
 
+def fill_from_run(card, run_dir):
+    """-> the card record with the four picks filled in from the run folder.
+
+    A run's picks may sit in ``control/card-receipt-block.json`` (the stamped
+    block) while ``control/card-receipt.json`` carries only the other answers
+    (the Agnes answer, the storyboard approval). A card that already holds all
+    four picks is returned untouched. Otherwise, when the stamped block holds
+    all four, its ``answers``, ``who`` and ``at`` are merged on a COPY of the
+    card. Nothing is invented and nothing is written: a run with no complete
+    block stays unanswered (``CARD_UNANSWERED``). The client's recorded answers
+    (video model included) are carried over exactly as recorded.
+    """
+    import json
+    import os
+    card = card if isinstance(card, dict) else {}
+    if not missing_fields(card) or not run_dir:
+        return card
+    try:
+        with open(os.path.join(str(run_dir), "control",
+                               "card-receipt-block.json"), encoding="utf-8") as fh:
+            block = json.load(fh)
+    except (OSError, ValueError):
+        return card
+    if not isinstance(block, dict) or missing_fields(block):
+        return card
+    picks = card_answers(block)
+    out = dict(card)
+    if isinstance(block.get("answers"), dict):
+        out["answers"] = dict(block["answers"])
+    else:
+        out["answers"] = {f: picks[f] for f in CARD_REQUIRED_FIELDS}
+    for key in ("who", "at"):
+        if key in block:
+            out[key] = block[key]
+    return out
+
+
+def load_run_card(run_dir):
+    """-> the run's card record: ``control/card-receipt.json`` with the four
+    picks filled in from ``control/card-receipt-block.json`` when needed."""
+    import json
+    import os
+    try:
+        with open(os.path.join(str(run_dir), "control", "card-receipt.json"),
+                  encoding="utf-8") as fh:
+            card = json.load(fh)
+    except (OSError, ValueError):
+        card = {}
+    return fill_from_run(card if isinstance(card, dict) else {}, run_dir)
+
+
 def _at_utc(when_utc):
     """-> 'YYYY-MM-DDTHH:MM:SSZ'. Naive datetimes and blank-zone text are
     taken as UTC; aware values convert to UTC."""
