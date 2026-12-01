@@ -4,10 +4,11 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.210 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+## v2.9.211 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
 
 Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
 
+- **Approved pictures are the pictures sent.** `frame_support/approved_frames.py` binds clip N's start and end pictures to the sha256 receipts in `storyboard/approval.json` (start picture of the shot on screen when the 10-second window opens, end picture of the shot on screen when it closes); a changed start or end picture refuses dispatch and the frame-link upload `AGNES_PICTURE_NOT_APPROVED`, and an empty slot fills from the approved picture.
 - **Agnes door.** `agnes_dispatch.dispatch_video` sends `first_frame` AND `last_frame`
   together in keyframe mode, new `--last-frame` flag, and refuses a clip missing
   either picture `AGNES_END_FRAME_MISSING` before anything is reserved.
