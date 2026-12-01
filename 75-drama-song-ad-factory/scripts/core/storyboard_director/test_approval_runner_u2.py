@@ -106,9 +106,18 @@ def test_a_picture_ask_with_no_pictures_or_only_a_path_is_refused():
 
 
 def test_clients_chat_acceptance_is_the_waiver_for_their_own_run():
-    ok = AR.check_waiver_receipt({"accepted_by": "client", "client_reply": "yes that is fine, keep it",
-                                  "channel": "telegram"})
-    assert ok is None
+    """A bare dict that says "client" is never believed; the words must be
+    recorded from the run's own chat (see test_client_acceptance_u2.py)."""
+    bare = {"accepted_by": "client", "client_reply": "yes that is fine, keep it",
+            "channel": "telegram"}
+    assert AR.check_waiver_receipt(bare)["ok"] is False               # no run: not believed
+    run = os.path.join(tempfile.mkdtemp(prefix="sbu2-w-"), "run1")
+    os.makedirs(os.path.join(run, "control"))
+    ATS.set_origin(run, channel="telegram", conv="c-9")
+    import client_acceptance as CA
+    CA.record_client_message(run, "yes that is fine, keep it")
+    assert AR.check_waiver_receipt(dict(bare, who="c-9"), run) is None
+    assert AR.check_waiver_receipt(bare, run)["ok"] is False          # not tied to the chat
     assert AR.check_waiver_receipt({"accepted_by": "client", "client_reply": ""})["ok"] is False
     assert AR.check_waiver_receipt(None)["ok"] is False
     assert AR.check_waiver_receipt({"signed_by": "Trevor", "signature": "x"}) is None

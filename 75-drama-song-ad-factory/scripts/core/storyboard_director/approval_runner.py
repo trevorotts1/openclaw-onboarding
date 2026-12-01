@@ -390,15 +390,15 @@ def check_approval_receipt(reply):
     return _na.check_approval(reply)
 
 
-def check_waiver_receipt(receipt):
+def check_waiver_receipt(receipt, run_dir=None):
     """Lock 7b: a waiver for a client's own run is the CLIENT'S recorded chat
-    acceptance (their reply, in their own chat). The Trevor-signed receipt stays
-    only for fleet-wide and safety rules. Returns None when accepted."""
-    if isinstance(receipt, dict) and str(receipt.get("accepted_by") or "").lower() == "client" \
-            and str(receipt.get("client_reply") or receipt.get("reply_text") or "").strip() \
-            and str(receipt.get("channel") or receipt.get("source") or "chat").lower() != "operator":
-        return None
+    acceptance (their words, from their own chat, recorded for this run with
+    ``client_acceptance.record_client_message``). The Trevor-signed receipt
+    stays for fleet-wide and safety rules. Without a run a client's dict is
+    never believed. Returns None when accepted."""
     import never_again as _na
+    if run_dir:
+        return _na.check_waiver_for_run(receipt, run_dir)
     return _na.check_waiver(receipt)
 
 

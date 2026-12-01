@@ -222,6 +222,25 @@ def test_inventory_matches_the_code():
                          "row, or an INTERNAL entry: %s" % unknown)
 
 
+def test_the_raw_table_rows_have_no_jargon_and_read_at_a_child_level():
+    """The agent reads the reference table itself, so the RAW rows (before
+    explain_stop scrubs words on the way out) must already be plain."""
+    bad = []
+    for code, row in LF.explanation_table().items():
+        cells = [(k, row[k]) for k in ("what_happened", "why", "fix")]
+        cells += [("choice", c) for c in row["choices"]]
+        for k, text in cells:
+            # open the {+x}..{/x} branch markers and the {name} fills, as the
+            # renderer does, so each branch is measured as the client reads it
+            text = re.sub(r"\{[+/][A-Za-z_]+\}", " ", text)
+            text = re.sub(r"\{[A-Za-z_]+\}", "5", text)
+            j = LF.jargon_in(text)
+            r = LF.reading_level_problems(text)
+            if j or r:
+                bad.append((code, k, j, r))
+    assert not bad, bad[:5]
+
+
 def test_rendered_messages_are_plain():
     for code in LF.explanation_table():
         _assert_four(LF.explain_stop(code.split("/")[0] if "/" in code else code), code)

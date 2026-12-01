@@ -96,20 +96,25 @@ _FORBIDDEN_NAME_HASHES = frozenset((
 ))
 
 
-def _names_found(text):
+def _names_found(text, hashes=None):
     import hashlib
+    hashes = _FORBIDDEN_NAME_HASHES if hashes is None else hashes
     words = re.sub(r"[^a-z0-9]+", " ", text.lower()).split()
     hits = []
     for n in (1, 2, 3):
         for i in range(len(words) - n + 1):
             phrase = " ".join(words[i:i + n])
-            if hashlib.sha256(phrase.encode()).hexdigest() in _FORBIDDEN_NAME_HASHES:
+            if hashlib.sha256(phrase.encode()).hexdigest() in hashes:
                 hits.append(i)
     return hits
 
 
 def test_the_name_guard_itself_works():
-    assert _names_found("a run for Voyage-To  Virtue today")
+    import hashlib
+    made_up = "quartz meadow harbor"             # a phrase that names nobody
+    control = frozenset((hashlib.sha256(made_up.encode()).hexdigest(),))
+    assert _names_found("a run for Quartz-Meadow  Harbor today", control)
+    assert not _names_found("a run for a client today", control)
     assert not _names_found("a run for a client today")
 
 

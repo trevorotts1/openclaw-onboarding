@@ -1257,7 +1257,11 @@ not in prose.
 7. **Approval plus waiver receipts.** Approval comes from the client's own reply
    in chat (`approval_runner.check_approval_receipt`). For a client's own run,
    the client's recorded chat acceptance is the waiver
-   (`approval_runner.check_waiver_receipt`). Operator waivers are for operator
+   (`never_again.check_waiver_for_run`, used by `approval_runner.check_waiver_receipt`,
+   the assembler override and the motion-gate waiver). It counts only when the
+   client's words were recorded from the run's own chat first
+   (`python3 scripts/core/client_acceptance.py record --run-dir "$RUN" --text "<their words>"`)
+   and the receipt names that chat. Operator waivers are for operator
    sessions and fleet-wide safety rules only, and are never mentioned to a client.
 
 ## Model and agent choice: the user's choice wins
