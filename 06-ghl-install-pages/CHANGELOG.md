@@ -1,3 +1,7 @@
+## [v27.1.114] - 2026-12-01 - embedded KIE prompt enforcer regenerated
+
+- `tools/_kie_prompt_enforcer_embedded.py` regenerated from `shared-utils/kie_prompt_enforcer.py` (adds the omnihuman-2-0 limit) so the embedded-copy lock test passes. No other change.
+
 ## [v27.1.111] - 2026-11-12 - prepared source release: native journey orchestration and page operations
 
 - Add a staged native purchase-flow dispatcher bound to the approved Skill 49
