@@ -230,9 +230,9 @@ def test_the_look_block_says_the_palette_once_and_the_bans_once():
 
 
 def test_a_still_part_that_invites_text_is_found_and_the_writer_redoes_it():
-    brand = ["A Care Journey"]
+    brand = ["Example Brand Co"]
     for bad in ("the clock reading 5:40", "she says \"I am your daughter\"",
-                "she opens A Care Journey", "a sign over the door", "the words on the screen",
+                "she opens Example Brand Co", "a sign over the door", "the words on the screen",
                 "a logo on the cup", "a caption below"):
         assert ST.invitations(bad, brand), bad
     for good in ("In the 9:16 frame she looks at the glowing phone screen, content not readable",
