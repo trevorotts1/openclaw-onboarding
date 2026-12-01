@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- com.openclaw.full-read-pin.plist.template
+     User-level keeper (no sudo) that keeps the FULL-READ, NO-SKIP RULE as the
+     first and the last block of every agent AGENTS.md. Fires when a watched
+     AGENTS.md changes AND every 5 minutes. The pinner is idempotent: a second
+     run after its own write is a no-op, so the watch does not loop.
+     install-full-read-pin.sh expands the placeholders:
+       __PYTHON__      absolute python3
+       __SCRIPT_PATH__ absolute pin-full-read-rule.py
+       __WATCH_PATHS__ one <string> per AGENTS.md real path
+       __LOG_PATH__    log file
+  -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.openclaw.full-read-pin</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>__SCRIPT_PATH__</string>
+    <string>--all</string>
+  </array>
+  <key>WatchPaths</key>
+  <array>
+    <string>__WATCH_PATHS__</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__LOG_PATH__</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_PATH__</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

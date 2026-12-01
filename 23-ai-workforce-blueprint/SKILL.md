@@ -24,7 +24,7 @@ triggers:
   - "my interview link expired"
   - "resume my interview"
   - "can the interview start"
-version: 28.0.0
+version: 28.0.1
 ---
 
 ## MANDATORY - Teach Yourself Protocol (TYP)

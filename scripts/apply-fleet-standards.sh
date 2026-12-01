@@ -4382,6 +4382,20 @@ if [ -f "$_BP_LIB" ]; then
 fi
 unset _BP_LIB
 
+# FULL-READ, NO-SKIP RULE: re-pin as the very last AGENTS.md write so a standalone
+# run of this script (which prepends/appends blocks) leaves the rule first and last.
+# Advisory: never fails this script.
+_FRP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+for _frp in "$_FRP_SELF_DIR/pin-full-read-rule.py" "${OC_CONFIG:-}/scripts/pin-full-read-rule.py"; do
+  if [ -f "$_frp" ] && command -v python3 >/dev/null 2>&1; then
+    for _frp_target in "$AGENTS_FILE" "${AGENTS_FILE_EARLY:-}"; do
+      [ -n "$_frp_target" ] && [ -f "$_frp_target" ] && python3 "$_frp" --file "$_frp_target" || true
+    done
+    break
+  fi
+done
+unset _FRP_SELF_DIR _frp _frp_target
+
 echo ""
 echo "[apply-fleet-standards] DONE"
 echo "[apply-fleet-standards] Backup: $OC_BACKUP"
