@@ -203,3 +203,6 @@ def test_scrub_paths_removes_every_local_path_from_card_text():
     text = "Shot 1\nPicture: /var/folders/x/T/run/storyboard/s1.png\nMore: ~/Downloads/a.png"
     out = AS.scrub_paths(text)
     assert "/var/" not in out and "~/" not in out and "attached to this message" in out
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
