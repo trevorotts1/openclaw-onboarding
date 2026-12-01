@@ -1067,30 +1067,25 @@ def test_ww21_the_block_reaches_offer_pick_and_purchase():
               % (chk["applicable"], chk["allowed"], chk["blocked"]))
         check(chk["applicable"] is True and chk["allowed"] is False,
               "WW-21: a produced take with no acceptance record APPLIES and BLOCKS")
-        purchases = []
-        # OFFER
-        try:
-            SC.deliver_choices(_three_results(tmp), os.path.join(tmp, "D"), run,
-                               runner=purchases.append, send=purchases.append)
-        except SC.ChoiceError as e:
-            print("  WW-21 OFFER refused: %s" % e)
-            check(True, "WW-21: the OFFER is refused")
-        else:
-            check(False, "WW-21: an unaccepted take was OFFERED")
-        # PICK
+        purchases, sent = [], []
+        # OFFER (U1): the client's word is final, so an unaccepted take is no
+        # longer withheld -- it is PRESENTED FOR LISTENING with a plain note.
+        # Nothing is purchased.
+        SC.deliver_choices(_three_results(tmp), os.path.join(tmp, "D"), run,
+                           runner=lambda argv: None, send=sent.append)
+        st0 = SC._state(run) or {}
+        # No chat is recorded for this run, so nothing is guessed onto Telegram:
+        # the message waits in send_pending with every song attached.
+        check("1" not in (st0.get("offered") or {}) and len(st0.get("presented") or []) >= 1
+              and sent == [] and bool((st0.get("send_pending") or {}).get("attach")),
+              "WW-21 (U1): the offer is built; the unaccepted take is for listening, not offered")
+        # PURCHASE (the kie_dispatch seam: every non-music paid job) -- still
+        # refused until the client has picked
         SC.init(run, True)
         st = SC._state(run) or {}
         st.update(required=True, offered={"1": {"label": "1 - X (y)", "file": _ww21_export(tmp, "pick"),
                                                 "duration": "0:58"}})
         SC._write(run, "state.json", st)
-        try:
-            SC.record_pick(run, "1")
-        except SC.ChoiceError as e:
-            print("  WW-21 PICK refused: %s" % e)
-            check(True, "WW-21: the PICK is refused")
-        else:
-            check(False, "WW-21: an unaccepted take was PICKED")
-        # PURCHASE (the kie_dispatch seam: every non-music paid job)
         r = SC.dispatch_refusal(False, run)
         print("  WW-21 PURCHASE gate: %r" % ((r or {}).get("reason_code"),))
         check(bool(r) and r["reason_code"] == SD.ACCEPTANCE_CODE_NOT_PROVEN,
@@ -1098,6 +1093,14 @@ def test_ww21_the_block_reaches_offer_pick_and_purchase():
         check(SC.refusal(run)["reason_code"] == SD.ACCEPTANCE_CODE_NOT_PROVEN,
               "WW-21: the run refusal carries the acceptance code")
         check(purchases == [], "WW-21: zero purchases on every refusal path")
+        # PICK (U1): the client's pick of that take is FINAL. It is recorded as
+        # the client's own keep -- never a PASS -- and releases the run.
+        SC.record_pick(run, "1")
+        pick = json.load(open(os.path.join(run, "song-choices", "pick.json")))
+        check(pick["client_kept"] is True and SC.acceptance_from_run(run)["allowed"] is False,
+              "WW-21 (U1): the PICK is the client's keep; no PASS was written")
+        check(SC.dispatch_refusal(False, run) is None,
+              "WW-21 (U1): after the client's pick the run may go on")
 
         # a record that is not all PASS still blocks; only an all-PASS record opens it
         b = _ww21_binding(tmp)
@@ -2118,6 +2121,15 @@ def _ww25_results(tmp):
                     "take": {"audio_path": p, "duration_s": 58.0}})
     return out
 
+def _dc25(res, deliv, run, **kw):
+    """deliver_choices for a run that records the client's chat (a bare chat id
+    with no recorded channel is never guessed as Telegram)."""
+    from choice_card.intake_card import delivery_outbox as _DO
+    os.makedirs(run, exist_ok=True)
+    _DO.save_origin(run, _DO.origin_record(channel="telegram", conversation_id="1"))
+    return SC.deliver_choices(res, deliv, run, **kw)
+
+
 def _ww25_runner():
     """A fake ffmpeg: copy the -i source to the destination the argv names, the
     way the real publish writes the titled file."""
@@ -2138,7 +2150,7 @@ def test_ww25_known_good_control_copies_verifies_then_publishes():
     with tempfile.TemporaryDirectory() as tmp:
         run, deliv = os.path.join(tmp, "run"), os.path.join(tmp, "D")
         res = _ww25_results(tmp)
-        SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+        _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                            send=lambda *a: None)
         folder = os.path.join(deliv, "SONG-CHOICES")
         published = sorted(f for f in os.listdir(folder) if f.endswith(".mp3"))
@@ -2180,7 +2192,7 @@ def test_ww25_copy_failure_publishes_nothing_and_preserves_both_sides():
             raise OSError("disk full (injected copy fault)")
         SC.shutil.copy2 = _boom
         try:
-            SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+            _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                                send=lambda *a: None)
         except SC.ChoiceError as e:
             print("  WW-25 copy failure refused: %s" % e)
@@ -2207,7 +2219,7 @@ def test_ww25_missing_source_refuses_before_publish():
         keep = [r["take"]["audio_path"] for r in (res[0], res[2])]
         before = {p: SC._sha256_file(p) for p in keep}
         try:
-            SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+            _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                                send=lambda *a: None)
         except SC.ChoiceError as e:
             print("  WW-25 missing source refused: %s" % e)
@@ -2235,12 +2247,12 @@ def test_ww25_collision_and_rerun_never_overwrite_a_prior_archive():
     with tempfile.TemporaryDirectory() as tmp:
         run, deliv = os.path.join(tmp, "run"), os.path.join(tmp, "D")
         res = _ww25_results(tmp)
-        SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+        _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                            send=lambda *a: None)
         root = os.path.join(run, "song-choices", SC.ARCHIVE_DIRNAME)
         first = os.path.join(root, "published", "archive-receipt.json")
         first_sha = SC._sha256_file(first)
-        SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+        _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                            send=lambda *a: None)
         dirs = sorted(os.listdir(root))
         check(dirs == ["published", "published-2"],
@@ -2263,7 +2275,7 @@ def test_ww25_the_archive_guard_is_reachable_from_the_delivery_path():
             return orig(rd, items, **kw)
         SC.archive_before_publish = _rec
         try:
-            SC.deliver_choices(res, deliv, run, runner=_ww25_runner(), target="1",
+            _dc25(res, deliv, run, runner=_ww25_runner(), target="1",
                                send=lambda *a: None)
         finally:
             SC.archive_before_publish = orig
@@ -2277,7 +2289,7 @@ def test_ww25_the_archive_guard_is_reachable_from_the_delivery_path():
             res2 = _ww25_results(tmp2)
             SC.archive_before_publish = lambda *a, **k: None      # MUTATION: remove the guard
             try:
-                SC.deliver_choices(res2, deliv2, run2, runner=_ww25_runner(), target="1",
+                _dc25(res2, deliv2, run2, runner=_ww25_runner(), target="1",
                                    send=lambda *a: None)
             finally:
                 SC.archive_before_publish = orig

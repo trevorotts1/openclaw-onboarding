@@ -129,21 +129,20 @@ def case_pick_publishes_the_takes_timing(tmp):
 
 # ------------------------------------------------------------------ case 2 ---
 def case_missing_timing_is_named(tmp):
-    """S75-055 control: no measured timing -> a named refusal, no file written."""
+    """S75-055 control (U1): no measured timing -> the pick is still recorded, no file invented."""
     run, vid, take, kept = _saved_take(tmp, "polished-modern", with_words=False)
     check("(2) a take with no words gets no timing file",
           "word_timings_path" not in take, take.get("word_timings_path"))
     _offer(run, vid, take)
-    msg = ""
-    try:
-        SC.record_pick(run, "2")
-    except SC.ChoiceError as exc:
-        msg = str(exc)
+    SC.record_pick(run, "2")
     dest = os.path.join(run, "music", "word-timings.json")
-    check("(2) the pick is refused BY NAME", "SONG_WORD_TIMINGS_MISSING" in msg, msg)
-    check("(2) no timing file was published", not os.path.exists(dest), dest)
-    check("(2) no pick was recorded",
-          not os.path.exists(os.path.join(run, "song-choices", "pick.json")))
+    # U1: the pick is ALWAYS recorded; missing timing only defers captions
+    pj = os.path.join(run, "song-choices", "pick.json")
+    check("(2) the pick is recorded even with no timing", os.path.exists(pj))
+    pick = json.load(open(pj, encoding="utf-8")) if os.path.exists(pj) else {}
+    check("(2) the pick names what is pending",
+          pick.get("word_timings") is None and "wait" in str(pick.get("word_timings_pending")), pick)
+    check("(2) no timing file was invented", not os.path.exists(dest), dest)
 
 
 # ------------------------------------------------------------------ case 3 ---

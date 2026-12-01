@@ -223,13 +223,19 @@ schema violation all refuse the stage (exit 5).
       `QC_DURATION_OVERSHOOT_SEVERE` with the exact seconds over, and neither
       stops the take. An undershoot keeps the 5/10 band (past 10 points is
       still FAIL).
-- [ ] A take the song judge FAILS is never regenerated automatically. It keeps
-      the judge's named concerns, is presented for listening only
-      (`SONG-CHOICES/FOR-LISTENING/`), and the client answers ONE fork
-      (`song_choices.FAILURE_FORK`). The answer is recorded in
-      `song-choices/fork-decision.json`; `redo_all` / `new_three` reopen the
-      music row, and `keep_one` never writes a PASS — the WW-18 / WW-21
-      measured gates still hold.
+- [ ] A take the song judge flags is never regenerated automatically. Its notes
+      are shown to the client once in plain words, the songs are attached in the
+      chat, and the client answers ONE fork (`song_choices.FAILURE_FORK`). The
+      answer is recorded in `song-choices/fork-decision.json`; `redo_all` /
+      `new_three` reopen the music row because the client asked, and
+      `keep_one` is the client's final word: the run goes on with that song and
+      the measured notes stay on record as information.
+- [ ] A recorded client approval was never refused or overridden: no check, no
+      meter, no missing note and no operator step turned a client's "approved"
+      or pick into a refusal or a forced redo.
+- [ ] Every approval ask carried the item in the same chat message (images
+      inline, video as a tap-to-watch link, audio and documents attached) and
+      none pointed to the Command Center, the studio page or a file path.
 
 ### 5.1 Master provenance (Part H H12)
 

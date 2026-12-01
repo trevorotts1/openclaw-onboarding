@@ -33,9 +33,12 @@ Stdlib only. No network: this module builds text and records; it never sends.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
+import re
+import unicodedata
 
 try:
     from . import approval_events as AE
@@ -52,9 +55,8 @@ REASON = "SCRIPT_NOT_APPROVED"
 SELF_APPROVAL = "SELF_APPROVAL"
 RECORD_NAME = AE.RECORD_NAME
 QUESTION_ID = "script"                      #: the card question's stable id
-INSTRUCTION = ('Reply "approve" to approve both, "approve script" or '
-               '"approve lyrics" - or tell me what to change and I will fix it '
-               'and send it again.')
+INSTRUCTION = ('Here is your script and song words (file attached). Say "approve" '
+               'if you like it, or tell me what to change.')
 
 UNKNOWN_QUESTION = (
     "The saved approval information is missing or unreadable, so I cannot tell "
@@ -67,8 +69,61 @@ UNKNOWN_QUESTION = (
 # hashes: what an approval is bound to
 # --------------------------------------------------------------------------- #
 
+_TAG_RE = re.compile(r"\[[^\]]*\]")
+
+
+def normalize_lyric_words(lyrics):
+    """The lyric WORDS the client reads, and nothing else: lowercase, every
+    [Tag] (section headers, [End], style tags) removed, punctuation removed,
+    spacing collapsed. Formatting, tags and the music style never change it;
+    only a changed word does."""
+    t = unicodedata.normalize("NFKC", str(lyrics or "")).lower()
+    t = _TAG_RE.sub(" ", t)
+    t = re.sub(r"[^\w\s]|_", "", t, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def lyrics_sha(lyrics):
+    """THE one lyric-word digest, used for the approved text AND for the
+    rendered lyrics the music job carries (F11). Re-rendering the same words
+    with section tags, an [End] line or another style never moves it."""
+    return hashlib.sha256(normalize_lyric_words(lyrics).encode("utf-8")).hexdigest()
+
+
+lyric_word_digest = lyrics_sha
+
+
+def legacy_lyrics_sha(lyrics):
+    """The digest approvals were bound to BEFORE the word digest (SHA-256 of the
+    raw stripped text). Kept only to read old records."""
     return hashlib.sha256((lyrics or "").strip().encode("utf-8")).hexdigest()
+
+
+def migrate_legacy_digest(record, lyrics):
+    """An approval saved under the old raw-text digest still counts when the
+    words have not changed (old digest of the current text equals the stored
+    one): rewrite its lyrics digest to the word digest, in place. Returns True
+    when something was migrated. A record whose words really changed is left
+    alone and is asked again once."""
+    if not isinstance(record, dict):
+        return False
+    new, old = lyrics_sha(lyrics), legacy_lyrics_sha(lyrics)
+    if new == old:
+        return False
+    changed = False
+    art = record.get("artifacts")
+    if isinstance(art, dict) and isinstance(art.get("lyrics"), dict) \
+            and art["lyrics"].get("sha256") == old:
+        art["lyrics"]["sha256"] = new
+        changed = True
+    if changed:
+        for ev in record.get("approvals") or []:
+            if isinstance(ev, dict) and ev.get("kind") == "lyrics" and ev.get("sha256") == old:
+                ev["sha256"] = new
+    if record.get("lyrics_sha") == old:
+        record["lyrics_sha"] = new
+        changed = True
+    return changed
 
 
 def _spoken(section):
@@ -177,7 +232,8 @@ def render_presentation(title, story, sheet, lyrics, elements=None, labels=None)
     Hero Shift and CTA, the displayed revision labels, and the three approval
     actions (script / lyrics / both)."""
     e = _elements(title, story, sheet, elements)
-    out = ["Here is the script for \"%s\". Nothing is made until you approve it." % title, ""]
+    out = ["Here is the script for \"%s\" (file attached). Nothing is made until you "
+           "approve it." % title, ""]
     out += _lines_block("OPENING SPOKEN HOOK", e["opening"])
     out += ["", "THE STORY"]
     for act, lines in story:
@@ -336,6 +392,53 @@ def reply_provenance(run_dir, record=None, context=None, reply=None):
     return provenance
 
 
+APPROVAL_FILE = os.path.join("creative", "script-for-approval.pdf")
+
+
+def approval_file_path(run_dir):
+    """The script file attached to the approval ask, or '' when none exists."""
+    for name in (APPROVAL_FILE, os.path.join("creative", "script-for-approval.txt")):
+        p = os.path.join(str(run_dir), name)
+        if os.path.isfile(p) and os.path.getsize(p) > 0:
+            return p
+    return ""
+
+
+def build_approval_file(run_dir, title, story, sheet, lyrics):
+    """M12: build the script as a PDF AT APPROVAL TIME so the ask can carry it
+    (the delivery PDF is only built at the end of the run). Falls back to a
+    plain text file, so the client always has a file to open. Returns the path
+    or ''. Never raises: a missing file never blocks the ask."""
+    base = os.path.join(str(run_dir), "creative")
+    try:
+        os.makedirs(base, exist_ok=True)
+    except OSError:
+        return ""
+    try:
+        try:
+            from script_pdf import script_pdf as _SP    # noqa: PLC0415
+        except ImportError:
+            import script_pdf as _SP                    # type: ignore  # noqa: PLC0415
+        src = {"ok": True, "title": str(title or "Your song"),
+               "story": [tuple(a) for a in story], "sheet": sheet,
+               "lyrics": lyrics, "sha": lyrics_sha(lyrics)}
+        data = _SP.render_document(src).to_bytes()
+        if data.startswith(b"%PDF-"):
+            p = os.path.join(str(run_dir), APPROVAL_FILE)
+            with open(p, "wb") as f:
+                f.write(data)
+            return p
+    except Exception:                                   # noqa: BLE001 - fall back to text
+        pass
+    try:
+        p = os.path.join(base, "script-for-approval.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(render_script(title, story, sheet))
+        return p
+    except OSError:
+        return ""
+
+
 def request_approval(run_dir, title, story, sheet, lyrics, maker=None,
                      context=None, kinds=("script", "lyrics"), message_id=None,
                      elements=None):
@@ -368,6 +471,7 @@ def request_approval(run_dir, title, story, sheet, lyrics, maker=None,
     rec["sent"] = False
     AE.project(rec, lyrics_sha(lyrics))
     _save(run_dir, rec)
+    build_approval_file(run_dir, title, story, sheet, lyrics)
     labels = []
     for name, kind in (("Script", "script"), ("Lyrics", "lyrics")):
         art = rec["artifacts"].get(kind) or {}
@@ -440,6 +544,7 @@ def handle_reply(run_dir, reply, title, story, sheet, lyrics, apply_edit, rechec
                 "reason_code": AE.UNKNOWN_REASON, "messages": [UNKNOWN_QUESTION],
                 "problems": [], "asked": UNKNOWN_QUESTION}
     rec = AE.ensure_record(rec)
+    migrate_legacy_digest(rec, lyrics)           # old raw-text digests still count
     prior_sent = bool(rec.get("sent"))
     provenance = reply_provenance(run_dir, rec, ctx, reply)
     intent = AE.interpret_reply(reply, rec, ctx).get("intent") if provenance["ok"] else None
@@ -503,6 +608,17 @@ SCRIPT_DIGEST_REQUIRED = "SCRIPT_DIGEST_REQUIRED"
 ARTIFACT_CHANGED = "ARTIFACT_CHANGED"
 
 
+def _is_client_identity(record, who):
+    """F12: SELF_APPROVAL stops an agent or the pipeline approving its own
+    work. It never applies to the client approving their own words: the
+    client's recorded origin chat id, a bare chat id, or a client-named id."""
+    who = str(who or "").strip().lower()
+    conv = str(((record or {}).get("conversation") or {}).get("conversation_id") or "").strip().lower()
+    if conv and who == conv:
+        return True
+    return bool(re.fullmatch(r"-?\d{5,}", who)) or who.startswith(("client", "customer"))
+
+
 def check_script_approval(record, lyrics, script_sha=None):
     """The gate. None = go; else the refusal dict. No record, or required false
     = not asked for = today's behaviour. Required: approved for THESE CURRENT
@@ -531,11 +647,14 @@ def check_script_approval(record, lyrics, script_sha=None):
     # author is not an independent review.
     maker = str(record.get("maker") or "").strip().lower()
     approver = str(record.get("approved_by") or "").strip().lower()
-    if record.get("status") == "approved" and maker and approver and maker == approver:
+    if record.get("status") == "approved" and maker and approver and maker == approver \
+            and not _is_client_identity(record, approver):
         return {"reason_code": SELF_APPROVAL,
                 "detail": "the maker %r approved their own script; an independent reviewer must "
                           "approve before the song is made" % maker}
     if record.get("status") == "approved":
+        record = copy.deepcopy(record)
+        migrate_legacy_digest(record, lyrics)    # old raw-text digests still count
         cur_lyrics = lyrics_sha(lyrics)
         art = record.get("artifacts")
         if isinstance(art, dict) and art:

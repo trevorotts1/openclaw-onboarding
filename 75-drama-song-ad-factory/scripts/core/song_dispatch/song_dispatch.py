@@ -1543,7 +1543,9 @@ def binding_reasons(binding, where="take"):
     src = str(binding.get("source", "") or "").strip().lower().replace("_", "-")
     if src in _MANUAL_SOURCES:
         out.append("MANUAL_RELABEL: the %s binding says source=%r; a hand-set label is not a "
-                   "binding and cannot stand in for the export digest" % (where, src))
+                   "binding and cannot stand in for the export digest. This only "
+                   "refuses forging a PASS label; a client keep is not a relabel "
+                   "and is never refused here" % (where, src))
     for k in _BINDING_KEYS:
         v = binding.get(k)
         if not isinstance(v, (str, int)) or isinstance(v, bool) or not str(v).strip():
@@ -1969,24 +1971,40 @@ def acceptance_from_run(run_dir):
                 continue
             if name in records:
                 continue
+            # F04: a take the meters could not judge (low memory, detector
+            # missing) is UNMEASURED. It is reported per version, never as a
+            # whole-run hard stop: the client can still hear it and keep it.
             unjudged.append(name)
             records[name] = {
-                "variant_id": name, "verdict": "FAIL", "blocked": True,
-                "reasons": ["ACCEPTANCE_RECORD_MISSING: take saved but never judged: %s "
-                            "(music/takes/%s holds a produced take but no WW-21 acceptance "
-                            "record was written for it); only a judged take may advance"
-                            % (name, name)] + kreasons,
+                "variant_id": name, "verdict": "UNMEASURED", "blocked": True,
+                "reasons": ["UNMEASURED: the take was saved but the checks could not "
+                            "run on it (%s); the client can still hear it and keep it"
+                            % name] + kreasons,
                 "purchases": 0}
+    # The client's word is final: a valid client-kept record releases its
+    # version whether or not a take folder or an acceptance record exists.
+    kept_dir = os.path.join(run_dir, "song-choices", CLIENT_KEPT_DIRNAME)
+    if os.path.isdir(kept_dir):
+        for fname in sorted(os.listdir(kept_dir)):
+            if not fname.endswith(".json"):
+                continue
+            kname = fname[:-5]
+            kept = read_client_kept(run_dir, kname)
+            if kept is not None and not client_kept_reasons(kept, kname):
+                records[kname] = {
+                    "variant_id": kname, "verdict": "CLIENT_KEPT", "blocked": False,
+                    "reasons": [], "client_kept": kept, "purchases": 0}
     if not records:
         return {"applicable": False, "verdict": "UNAVAILABLE", "allowed": False,
                 "blocked": [], "unjudged": [], "passing": [], "variants": {}}
     bad = sorted(v for v, r in records.items()
                  if r.get("verdict") not in ("PASS", "CLIENT_KEPT"))
     passing = sorted(v for v, r in records.items() if r.get("verdict") == "PASS")
-    hard = sorted(set(unjudged))
-    allowed = (not hard) and bool(passing)
+    unmeasured = sorted(set(unjudged))
+    # F04/F05: an unmeasured take is per version, never a whole-run hard stop.
+    allowed = bool(passing)
     return {"applicable": True, "verdict": "PASS" if allowed else "FAIL",
-            "allowed": allowed, "blocked": bad, "unjudged": hard,
+            "allowed": allowed, "blocked": bad, "unjudged": unmeasured,
             "passing": passing, "variants": records}
 
 
@@ -2008,6 +2026,15 @@ def picked_client_kept(run_dir):
     if doc is None or client_kept_reasons(doc, vid):
         return None
     return doc
+
+
+_CLIENT_FINAL_NEXT = (
+    "Ask the client which version they want, then record their answer with "
+    "`song_choices.py pick --reply \"<their words>\"` (it records a client keep "
+    "automatically). The client's choice is final: a failed or unchecked take "
+    "the client picks is kept as their pick, and no meter overrules them. "
+    "Do not regenerate. The operator-decision route is only for runs with no "
+    "client in the loop. A client keep is not a relabel and never writes a PASS.")
 
 
 def acceptance_refusal(run_dir, action):
@@ -2037,22 +2064,12 @@ def acceptance_refusal(run_dir, action):
         detail += ["%s: %s" % (v, r) for r in (chk["variants"][v].get("reasons") or [])]
     manual = any("MANUAL_RELABEL" in r for v in chk.get("blocked") or []
                  for r in (chk["variants"][v].get("reasons") or []))
-    unjudged = chk.get("unjudged") or []
-    if unjudged:
-        nxt = ("judge the saved take(s) %s and record their measured results with "
-               "record_acceptance; a take saved but never judged is not evidence"
-               % ", ".join(unjudged))
-    elif manual:
-        nxt = ("a manual relabel is NEVER decided around: the take's own export "
-               "digest binding is the evidence; re-measure the delivered audio "
-               "and record it with record_acceptance.")
-    else:
-        nxt = ("re-run the five delivered-audio results against the export being "
-               "advanced and record them with record_acceptance; when the gates "
-               "fail on MEASURED evidence the run owner may record the documented "
-               "operator decision -- it never writes a PASS for a measured gate "
-               "and never substitutes a relabel. The exact order is: %s"
-               % OPERATOR_DECISION_SEQUENCE)
+    # F07: the client's choice is final. When versions were presented, the
+    # first step is to ask the client and record their pick; the operator
+    # decision route is only for runs with no client in the loop.
+    nxt = _CLIENT_FINAL_NEXT if manual else (
+        _CLIENT_FINAL_NEXT + " For a run with NO client in the loop the documented "
+        "order is: %s" % OPERATOR_DECISION_SEQUENCE)
     return {"reason_code": ACCEPTANCE_CODE_NOT_PROVEN,
             "detail": "the WW-21 acceptance boundary has not passed (%s); %s is held. Only a "
                       "complete set of five PASS delivered-audio results, each bound to the "
@@ -2074,19 +2091,17 @@ def acceptance_variant_refusal(run_dir, variant_id, action):
         return None
     vid = str(variant_id)
     rec = (chk.get("variants") or {}).get(vid)
-    if rec is not None and rec.get("verdict") == "PASS":
+    if rec is not None and rec.get("verdict") in ("PASS", "CLIENT_KEPT"):
         return None
     reasons = list((rec or {}).get("reasons") or [])
     if rec is None:
-        reasons = ["ACCEPTANCE_RECORD_MISSING: take saved but never judged: %s "
-                   "(no WW-21 acceptance record was written for it)" % vid]
+        reasons = ["UNMEASURED: no check result was written for %s" % vid]
     return {"reason_code": ACCEPTANCE_CODE_NOT_PROVEN,
             "detail": "%s is held (%s): %s. Only a PASS record bound to the take's "
                       "export digest may advance -- zero purchases on this path."
                       % (action, vid, "; ".join(reasons[:4]) or "the record is not PASS"),
             "blocked": [vid],
-            "next_action": ("re-measure the delivered audio for %s and record the results "
-                            "with record_acceptance" % vid)}
+            "next_action": _CLIENT_FINAL_NEXT}
 
 def operator_decision_gates(run_dir, dec=None, required=None):
     """((dec, None) | (None, refusals)) for the run's staged decision, the

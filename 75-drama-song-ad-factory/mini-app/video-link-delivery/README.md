@@ -75,3 +75,18 @@ Six checks (A–F), each a real subprocess with a true exit code, and each with 
 **planted-bad** copy of the module (one load-bearing line mutated) that must make
 the same check FAIL. Every URL is served by a local mock server on `127.0.0.1`;
 no live network call, no credential, no client message, no client-box write.
+
+## Sending the verified link into the chat (U2, 2026-12-01)
+
+This module still messages nobody. After it has verified a link and written the
+delivered record, the finished video goes into the client's own chat with
+`scripts/core/final_delivery_chat.py`:
+
+```bash
+python3 scripts/core/final_delivery_chat.py send --run-dir "$RUN" --record <delivered.json>
+```
+
+It sends "Your video is done! Tap here to watch it: (link)" in the client's own
+channel, refuses a link that was never verified (exit 4, nothing sent), and writes
+`control/final-video-delivered.json` only after the chat message went out. A video
+is never called delivered without that message.

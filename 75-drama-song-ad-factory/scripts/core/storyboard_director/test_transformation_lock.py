@@ -21,9 +21,9 @@ BREAKTHROUGH_S = 42.0
 LOCK_TOKEN = "cape off"
 ROW = {"placement": "instagram-reels-ad",
        "safe_zone": {"top": 0.12, "bottom": 0.18, "left": 0.05, "right": 0.05}}
-TODAY_CARD = ("Shot %d - Timing: %s\nLine: \"%s\"\nEmotional purpose: %s\n"
-              "Action: %s\nCharacter: %s\nViewer must understand: %s\n"
-              "Place and action: %s\nFace: %s\nPicture: %s")
+# U2 (client words): plain labels, and never a file path in the text.
+TODAY_CARD = ("Shot %d (%s)\n%s\nHow it feels: %s\nWho: %s\n"
+              "What you will take from it: %s\nWords: \"%s\"")
 _TMP = []
 atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in _TMP])
 
@@ -170,12 +170,13 @@ def test_non_method_package_is_pinned_to_the_shot_card_contract():
         # 5.1 item 8 per-shot facts: line, action, emotional purpose, timing,
         # character — every one carried on the card.
         cards.append(TODAY_CARD % (n, "%s-%s" % (_clock(s["song_start"]), _clock(s["song_end"])),
-                                   card["line"], card["face_emotion"],
-                                   c["character_action"],
+                                   c["character_action"], card["face_emotion"],
                                    ", ".join(s.get("character_ids") or []),
-                                   card["meaning"], card["where_action"],
-                                   card["face_emotion"], stills[s["shot_id"]]))
-    expected = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s"
+                                   card["meaning"], card["line"]))
+        if not s.get("character_ids"):
+            cards[-1] = cards[-1].replace("Who: \n", "")
+        assert stills[s["shot_id"]] not in cards[-1]
+    expected = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
                 % (len(cards), "\n\n".join(cards), AP.FOOTER))
     assert pkg["message"] == expected, pkg["message"]
     today_keys = {"n", "shot_id", "time", "line", "meaning",

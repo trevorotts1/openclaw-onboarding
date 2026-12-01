@@ -229,12 +229,11 @@ def test_ww18_record_pick_refuses_a_blocked_receipt():
             _good_take(), SD._finish({"detector": {"verdict": "UNMEASURED"}},
                                      required=("detector",)), _plan())
         SC._write(run, "state.json", state)
-        try:
-            SC.record_pick(run, "1")
-        except SC.ChoiceError:
-            pass
-        else:
-            raise AssertionError("a blocked constituent receipt was picked")
+        # U1: the client's pick is final. A take whose receipt is blocked is
+        # still picked, and recorded as the client's own keep (never a PASS).
+        SC.record_pick(run, "1")
+        pick = json.load(open(os.path.join(run, "song-choices", "pick.json")))
+        assert pick["client_kept"] is True, pick
         assert SC.record_pick(run, "2").startswith("2")
 
 
