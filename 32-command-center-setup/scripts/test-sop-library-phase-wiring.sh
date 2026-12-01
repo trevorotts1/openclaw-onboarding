@@ -93,6 +93,18 @@ else
   fail "converge scope=sops payload not found"
 fi
 
+if grep -q 'SOP_CONVERGE_ARGS+=(-H "Host: \$SOP_PUBLIC_HOST")' "$RFI" && grep -q 'MC_TENANT_PUBLIC_URL' "$RFI"; then
+  pass "CC converge sends the box's registered public Host (avoids 403 unverified_tenant_registration)"
+else
+  fail "CC converge does not send the public Host header"
+fi
+
+if grep -q 'unverified_tenant_registration' "$RFI" && grep -q 'atomic-deploy.sh --app-dir' "$RFI"; then
+  pass "6i failure text names the 403 cause and the safe atomic-deploy restart path"
+else
+  fail "6i failure text does not name the 403 cause / atomic-deploy path"
+fi
+
 if grep -qE 'python3 "\$ASSERT_SOP_PY"' "$RFI"; then
   pass "assert-sop-library-populated.py invoked"
 else

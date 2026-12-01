@@ -3570,6 +3570,16 @@ else
     if [[ -n "$SOP_MC_TOKEN" ]]; then
       SOP_CONVERGE_ARGS+=(-H "Authorization: Bearer $SOP_MC_TOKEN")
     fi
+    # A bearer call to 127.0.0.1 carries Host "127.0.0.1:<port>", which is NOT a
+    # registered tenant host. A box whose MC_TENANT_REGISTRY_JSON carries issuer,
+    # audience and subjects (every box after cc-tenant-registry) then answers
+    # 403 {"error":"unverified_tenant_registration"} and imports ZERO role-library
+    # rows. Send the box's own registered public host so the loopback call resolves
+    # to its tenant. Host comes from MC_TENANT_PUBLIC_URL (a hostname, not a secret).
+    SOP_PUBLIC_HOST="$(cc_env_get "$DASHBOARD_DIR/.env.local" MC_TENANT_PUBLIC_URL | sed -E 's#^[a-zA-Z]+://##; s#[/:].*$##')"
+    if [[ -n "$SOP_PUBLIC_HOST" ]]; then
+      SOP_CONVERGE_ARGS+=(-H "Host: $SOP_PUBLIC_HOST")
+    fi
     SOP_CONVERGE_BODY="$(curl "${SOP_CONVERGE_ARGS[@]}" -w $'\n%{http_code}' 2>&1)"; SOP_CONVERGE_CURL_RC=$?
     SOP_MC_TOKEN=""; SOP_CONVERGE_ARGS=()   # scrub the token from shell memory promptly
     SOP_CONVERGE_CODE="$(printf '%s' "$SOP_CONVERGE_BODY" | tail -n1)"
@@ -3771,6 +3781,9 @@ PYDB
         SOP_ROLE_DIR_HINT="ROLE_LIBRARY_PATH=$SOP_ROLE_SRC_DIR (0 role how-to.md there) while the box default $SOP_ROLE_DEFAULT_DIR holds $SOP_ROLE_DEFAULT_COUNT role how-to.md -- ROLE_LIBRARY_PATH is MIS-POINTED"
       fi
       SOP_FAIL_HINT=" -- ROOT CAUSE: the CC imported NO role-library rows; $SOP_ROLE_DIR_HINT ($SOP_ROLE_SRC_COUNT role how-to.md file(s) on disk across the pinned + default trees). converge(scope=sops) resolves its departments tree from ZERO_HUMAN_COMPANY_DIR / a ZHC company tree / ROLE_LIBRARY_PATH / <OPENCLAW_WORKSPACE_PATH>/departments (whose built-in default is the DOCKER-ONLY /data/.openclaw/workspace) -- and it does NOT error when that path is missing, it silently imports nothing. Set ROLE_LIBRARY_PATH to the tree that actually holds the role how-to.md in $DASHBOARD_DIR/.env.local, restart the board (pm2 restart $CC_PM2_NAME) so it reloads the env, then re-run install."
+    fi
+    if [[ "${SOP_CONVERGE_CODE:-}" == "403" ]]; then
+      SOP_FAIL_HINT="$SOP_FAIL_HINT -- LIKELY CAUSE: converge answered HTTP 403 (unverified_tenant_registration): the loopback Host is not a registered tenant host. Check MC_TENANT_PUBLIC_URL and MC_TENANT_REGISTRY_JSON in $DASHBOARD_DIR/.env.local. To load env changes use 'bash scripts/atomic-deploy.sh --app-dir $DASHBOARD_DIR --pm2-app $CC_PM2_NAME --port $DASHBOARD_PORT' (NOT a bare pm2 restart, which can trip the cc-start content-freshness guard)"
     fi
     fail_install "phase=6i: SOP V2 library gate FAILED (rc=$SOP_ASSERT_RC) after ingest-sop-library.sh (downloaded=$SOP_DOWNLOADED_COUNT) + CC converge(scope=sops) (status=$SOP_CONVERGE_STATUS, rows_written=$SOP_CONVERGE_WRITTEN): ${SOP_ASSERT_REASON}${SOP_FAIL_HINT} -- the Command Center SOP library would ship as a ghost (dispatch_rules.sop_id matching + Triad routing starved). See $LOG_FILE for the ingest/converge/assert output, then re-run install."
   fi
