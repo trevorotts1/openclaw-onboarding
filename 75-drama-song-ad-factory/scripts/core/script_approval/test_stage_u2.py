@@ -114,3 +114,6 @@ def test_script_media_refuses_an_empty_ask():
     with pytest.raises(AA.ApprovalAskRefused) as e:
         AA.send_ask("r", "script", "Here is your script", [])
     assert e.value.code == "APPROVAL_MEDIA_MISSING"
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

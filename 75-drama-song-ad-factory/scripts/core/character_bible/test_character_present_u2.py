@@ -131,3 +131,6 @@ def test_a_failed_direct_send_leaves_the_outbox_pieces_pending(run, monkeypatch)
     ATS.capture(monkeypatch, fail=RuntimeError("chat is down"))
     CA.main(["present", "--run-dir", run])
     assert DO.Outbox(run).pending()
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

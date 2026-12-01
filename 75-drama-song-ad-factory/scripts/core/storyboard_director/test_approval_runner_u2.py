@@ -121,3 +121,6 @@ def test_clients_chat_acceptance_is_the_waiver_for_their_own_run():
     assert AR.check_waiver_receipt({"accepted_by": "client", "client_reply": ""})["ok"] is False
     assert AR.check_waiver_receipt(None)["ok"] is False
     assert AR.check_waiver_receipt({"signed_by": "Trevor", "signature": "x"}) is None
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

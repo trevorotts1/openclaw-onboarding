@@ -118,3 +118,6 @@ def test_the_delivery_step_itself_sends_the_verified_link_into_the_chat(tmp_path
     rc = vld.main(["deliver", "--request", str(req), "--out", str(out_path), "--run-dir", run])
     assert rc != 0
     assert not os.path.exists(os.path.join(run, FD.DELIVERED_FILE)) and not out_path.exists()
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

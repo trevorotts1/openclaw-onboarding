@@ -122,3 +122,6 @@ def test_a_failed_chat_transport_is_not_reported_as_sent(run, tmp_path, monkeypa
     ATS.capture(monkeypatch, fail=RuntimeError("chat is down"))
     with pytest.raises(RuntimeError):
         AA.send_ask(run, "image", "Look", [_file(tmp_path, "image")])
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

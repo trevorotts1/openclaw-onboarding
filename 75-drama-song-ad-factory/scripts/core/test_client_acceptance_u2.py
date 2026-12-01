@@ -126,3 +126,6 @@ def test_the_real_checks_still_take_a_trevor_signed_file():
     _write(run, ASM.OVERRIDE_FILE, {"signed_by": "Trevor", "signature": "s", "who": "Trevor",
                                     "at": "2026-12-01T00:00:00Z", "sites": ["lipsync_evidence"]})
     assert ASM.owner_override(run)["sites"] == ["lipsync_evidence"]
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
