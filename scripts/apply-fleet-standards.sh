@@ -571,6 +571,40 @@ if _plugins_enum_ok and _plugins_json_file:
     else:
         _denied_present = []
     _bundled_ids = [x for x in _bundled_ids_raw if x not in _denied_present]
+
+    # ── UNBOUND-PLUGIN GUARD (fix/e6-leads, 2026-12-01) — a plugin whose
+    #     manifest REQUIRES per-box config must not be put on plugins.allow
+    #     until its plugins.entries.<id>.config carries those fields. On a
+    #     gateway >= 2026.11.3 an allow-listed plugin with no (or an empty)
+    #     config is validated against its configSchema, and `openclaw config
+    #     validate` then fails on every required key; this script rolls the
+    #     WHOLE config back and the roll exits rc=2.
+    #     council-before-dispatch is the known case: its files are copied by
+    #     the Skill 77 installer BEFORE the box has a resolvable Telegram
+    #     binding, so the enumeration sees it as installed while no entry
+    #     exists. Once the installer writes a complete entry this guard
+    #     stands aside and the id is allow-listed as before. Nothing is ever
+    #     removed from an entry; this only declines to ADD an unbound id.
+    _UNBOUND_GUARD = {
+        "council-before-dispatch": (
+            "channel", "accountId", "conversationId", "senderIds", "agentId",
+            "agentWorkspace", "councilAskPath", "stateDir",
+        ),
+    }
+    _cfg_entries = (cfg.get("plugins") or {}).get("entries")
+    if not isinstance(_cfg_entries, dict):
+        _cfg_entries = {}
+    _unbound_skipped = []
+    for _pid, _req in _UNBOUND_GUARD.items():
+        if _pid not in _bundled_ids:
+            continue
+        _ent = _cfg_entries.get(_pid)
+        _ecfg = _ent.get("config") if isinstance(_ent, dict) else None
+        if not (isinstance(_ecfg, dict) and all(_ecfg.get(k) for k in _req)):
+            _unbound_skipped.append(_pid)
+    if _unbound_skipped:
+        _bundled_ids = [x for x in _bundled_ids if x not in _unbound_skipped]
+        print(f"[apply-fleet-standards] plugins.allow: held back {len(_unbound_skipped)} installed plugin(s) whose required per-box config is not yet written ({_unbound_skipped}); they are allow-listed on the first roll after their installer writes a complete entry")
     if _denied_present:
         print(f"[apply-fleet-standards] plugins.allow: excluded {len(_denied_present)} sovereignty-denied id(s) from the enumeration (config/plugins-sovereignty-denylist.json): {_denied_present}")
 
