@@ -33,6 +33,14 @@ TOOL_VERSION = "0.1.0"
 #: other value locally).
 SEGMENT_S = 10
 
+#: Trevor 2026-12-01 (binding): every image-to-video clip uses TWO approved
+#: pictures, a START picture (``first_frame``) and an END picture
+#: (``last_frame``). 10 clips = 20 pictures; a 90 s ad = 9 clips = 18 pictures.
+FRAMES_PER_CLIP = 2
+
+#: The end picture is the moment this far before the window closes.
+END_STEP_S = 0.5
+
 #: The Agnes 5-minute cap (SPEC A5.1, Trevor 2026-10-13): 5 min = 300 s of
 #: clips + the planning allowance = 450 s, which still fits the 500-second
 #: day with room for a redo. The same number anchors the quota ledger
@@ -133,14 +141,17 @@ def lipsync_cutaways(segments, lipsync_windows):
     return out
 
 
-def need(segments, shapes):
+def need(segments, shapes, frames_per_clip=FRAMES_PER_CLIP):
     """What one run costs the Agnes day: ``{"video_seconds", "images",
     "allowance_seconds"}`` (SPEC A5.2/A5.3: clips x 10 x shapes, plus the
     planning allowance from ``budget_contingency``).
 
+    ``images`` counts a start AND an end picture per clip per shape
+    (``frames_per_clip``, default 2): 9 clips = 18 pictures, 10 clips = 20.
+
     ``segments`` is the list from ``segments()`` (a bare clip count is
     accepted too); ``shapes`` is the list of looks the run makes, one clip and
-    one still per shape per segment.
+    two stills (start and end) per shape per segment.
     """
     if isinstance(segments, bool) or not isinstance(segments, (int, float, list, tuple)):
         raise _bad("need() takes the windows from segments() or a clip count, "
@@ -155,7 +166,7 @@ def need(segments, shapes):
                    % (type(shapes).__name__,)) from None
     video_seconds = clips * SEGMENT_S * per_shape
     return {"video_seconds": video_seconds,
-            "images": clips * per_shape,
+            "images": clips * per_shape * int(frames_per_clip),
             "allowance_seconds": round(video_seconds * ALLOWANCE)}
 
 
@@ -236,7 +247,8 @@ def video_prompt(segment, blueprint, bibles):
     sections = [
         ("AGNES VIDEO PROMPT - 10-second segment %d (%.1f-%.1f s), one "
          "continuous shot, seconds \"10\", keyframe mode, first_frame is the "
-         "approved still for this window"
+         "approved START still and last_frame is the approved END still for "
+         "this window"
          % (segment["index"], segment["start_s"], segment["end_s"])),
         "CHARACTER BIBLE\n" + bibles["character"].strip(),
         "STYLE BIBLE\n" + bibles["style"].strip(),
@@ -258,8 +270,9 @@ def video_prompt(segment, blueprint, bibles):
         "ramps and no slow motion.",
         "CONTINUITY\n"
         "The character keeps the same face, build, hair and wardrobe as the "
-        "approved still in every frame; the opening frame matches first_frame "
-        "exactly and motion continues out of it; props stay where they were "
+        "approved stills in every frame; the opening frame matches first_frame "
+        "exactly and motion continues out of it, and the closing frame lands "
+        "on last_frame exactly; props stay where they were "
         "put; no re-staging, no costume or lighting change, no cut.",
         "TEXT BAN\n" + NO_TEXT_BLOCK,
         "PALETTE\n"
@@ -271,10 +284,74 @@ def video_prompt(segment, blueprint, bibles):
         "The face matches the approved reference in every frame; all nine "
         "channels above are obeyed in every second; no words anywhere; no "
         "extra limbs and no warped hands; no wardrobe or background change; "
-        "the last frame lands where the next segment's first_frame expects it.",
+        "the last frame matches last_frame.",
     ]
     prompt = "\n\n".join(sections)
     return prompt, len(prompt)
+
+
+def still_plan(segment, blueprint):
+    """The two pictures one clip needs: ``{"start": facts, "end": facts}``.
+
+    The start picture is the story beat at the window's first second; the end
+    picture is the beat a small step before the window closes. Each row is
+    plain facts (time, beat id, what changes, the intended emotion) that
+    ``still_prompts`` feeds through the prompt templates.
+    """
+    for key in ("index", "start_s", "end_s"):
+        if key not in segment:
+            raise _bad("segment needs %r; pass a window from segments()" % key)
+    beats = _beats(blueprint)
+    t_start = float(segment["start_s"])
+    t_end = max(t_start, float(segment["end_s"]) - END_STEP_S)
+    out = {}
+    for role, t in (("start", t_start), ("end", t_end)):
+        beat = _beat_at(beats, t)
+        out[role] = {
+            "role": role, "segment": segment["index"], "t_s": round(t, 3),
+            "story_beat_id": beat.get("story_beat_id") or "unknown",
+            "action": (beat.get("change") or beat.get("development")
+                       or "carry the beat this moment belongs to").strip(),
+            "emotion": (beat.get("intended_emotion") or "").strip() or "neutral",
+        }
+    return out
+
+
+def still_prompts(segment, blueprint, lock, world=None, text_entry=None,
+                  root=None):
+    """Both picture prompts for one clip, from the prompt templates.
+
+    Returns ``{"start": {prompt, chars, stamp}, "end": {...}}``. Each shot
+    part is built by ``keyframes.picture_prompt.build_picture_prompt`` and
+    assembled by ``prompt_templates.prompt_builder.assemble`` with the locked
+    role sentence, so both land inside the manifest ``picture_prompt_band``
+    with no padding and no hand-written text. A thin spec refuses by name
+    (``PICTURE_PROMPT_BELOW_FLOOR``); this never fills it.
+    """
+    from keyframes import picture_prompt as PP
+    from prompt_templates import prompt_builder as PB
+    plan = still_plan(segment, blueprint)
+    out = {}
+    for role in ("start", "end"):
+        f = plan[role]
+        part = ("Clip %d, %s picture, at %.1f s of the story, beat %s. What "
+                "this moment shows: %s. Intended emotion: %s."
+                % (f["segment"], role, f["t_s"], f["story_beat_id"],
+                   f["action"], f["emotion"]))
+        shot = {"shot_id": "seg-%d-%s" % (f["segment"], role),
+                "picture_part": part,
+                "location_id": segment.get("location_id"),
+                "crowd_state": segment.get("crowd_state"),
+                "time_of_day": segment.get("time_of_day")}
+        shot_part = PP.build_picture_prompt(shot, text_entry=text_entry,
+                                            world=world)
+        built = PB.assemble({"shot_part": shot_part, "frames_per_clip": 2,
+                             "thin_fields": ["action", "framing", "camera",
+                                             "light"]},
+                            lock, frame_role=role, root=root)
+        built["role"] = role
+        out[role] = built
+    return out
 
 
 def closeup_prompt(character):

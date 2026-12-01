@@ -26,6 +26,9 @@ sys.path.insert(0, os.path.dirname(HERE))                 # core/
 import agnes_dispatch.agnes_dispatch as A   # noqa: E402 (module under test)
 import spend_ledger as L                     # noqa: E402 (same core/ tree)
 
+#: Every clip carries a START and an END picture link (Trevor 2026-12-01).
+START_URL = "https://cdn.example.invalid/start.png"
+END_URL = "https://cdn.example.invalid/end.png"
 FAKE_KEY = "cpk-FAKE-KEY-9f3a1bZZ-never-a-real-key"
 #: A prompt inside the decided 5,000-20,000 band.
 BIG_PROMPT = ("The character stands in the kitchen, breathing hard, hands flat "
@@ -193,7 +196,8 @@ def video(run, **kw):
     """One video dispatch with every test seam injected."""
     args = dict(save_dir=run.save, ledger_db=run.ledger, run_id="run-t",
                 logical_key="seg-1", attempt_id="a1", prompt=BIG_PROMPT,
-                quota=FakeQuota(), key=FAKE_KEY, pool_dir=run.pool)
+                quota=FakeQuota(), key=FAKE_KEY, pool_dir=run.pool,
+                first_frame=START_URL, last_frame=END_URL)
     args.update(kw)
     return A.dispatch_video(request(), **args)
 
@@ -259,6 +263,7 @@ def test_video_create_polls_and_saves():
         body = fake.posts[0]
         check("video body is the decided keyframe body",
               body["model"] == A.VIDEO_MODEL and body["mode"] == "keyframe"
+              and body["last_frame"] == END_URL
               and body["seconds"] == "10" and body["size"] == "720P"
               and body["aspect_ratio"] == "9:16"
               and body["first_frame"] == "https://cdn.example.invalid/still.png"
@@ -281,6 +286,50 @@ def test_video_create_polls_and_saves():
               rec["logical_key"] == "seg-1" and rec["attempt_id"] == "a1"
               and rec["check"]["verdict"] == "PASS"
               and len(rec["prompt_sha256"]) == 64, repr(rec))
+
+
+def test_video_body_sends_first_and_last_frame():
+    with workdir() as d:
+        run = Run(d)
+        clock = FakeClock()
+        fake = FakeAgnes(now=clock, poll_answers=[
+            (200, {"status": "completed", "metadata": {"url": VIDEO_URL}})])
+        env = video(run, transport=fake, sleep=clock.sleep, clock=clock)
+        body = fake.posts[0]
+        check("both frames are sent together in keyframe mode",
+              env["outcome"] == "ok" and body["mode"] == "keyframe"
+              and body["first_frame"] == START_URL
+              and body["last_frame"] == END_URL, repr(body))
+        check("evidence records both frames",
+              env["evidence"]["first_frame_set"] is True
+              and env["evidence"]["last_frame_set"] is True)
+
+
+def test_video_refuses_missing_end_frame_before_reserve():
+    with workdir() as d:
+        run = Run(d)
+        clock = FakeClock()
+        fake = FakeAgnes(now=clock)
+        quota = FakeQuota()
+        env = video(run, transport=fake, sleep=clock.sleep, clock=clock,
+                    quota=quota, last_frame=None)
+        check("a clip with no end picture is refused by name",
+              env["outcome"] == "rejected"
+              and env["reason_code"] == "AGNES_END_FRAME_MISSING",
+              json.dumps(env))
+        check("no quota row, no ledger row and no transport call",
+              quota.calls == [] and jobs(run.ledger) == [] and not fake.posts,
+              repr((quota.calls, fake.posts)))
+        env = video(run, transport=fake, sleep=clock.sleep, clock=clock,
+                    quota=quota, first_frame=None)
+        check("a clip with no start picture is refused too",
+              env["reason_code"] == "AGNES_END_FRAME_MISSING")
+
+
+def test_cli_last_frame_flag():
+    ap_src = open(A.__file__, encoding="utf-8").read()
+    check("the command line carries --last-frame and passes it on",
+          '"--last-frame"' in ap_src and "last_frame=args.last_frame" in ap_src)
 
 
 def test_poll_s_under_fifteen_is_clamped():
@@ -645,7 +694,8 @@ def test_gates_are_imported_and_applied_in_order():
               env["reason_code"] == "ONSCREEN_TEXT_NOT_CHECKED", json.dumps(env))
     with workdir() as d:
         run = Run(d)
-        env = A.dispatch_video(request(), save_dir=run.save,
+        env = A.dispatch_video(request(), first_frame=START_URL,
+                               last_frame=END_URL, save_dir=run.save,
                                ledger_db=run.ledger, run_id="run-t",
                                logical_key="seg-1", attempt_id="a1",
                                prompt=BIG_PROMPT, quota=FakeQuota(), key=None,
@@ -654,7 +704,8 @@ def test_gates_are_imported_and_applied_in_order():
               env["reason_code"] == "AGNES_KEY_MISSING", json.dumps(env))
     with workdir() as d:
         run = Run(d)
-        env = A.dispatch_video(request(), save_dir=run.save,
+        env = A.dispatch_video(request(), first_frame=START_URL,
+                               last_frame=END_URL, save_dir=run.save,
                                ledger_db=run.ledger, run_id="run-t",
                                logical_key="seg-1", attempt_id="a1",
                                prompt=BIG_PROMPT,
@@ -667,7 +718,8 @@ def test_gates_are_imported_and_applied_in_order():
               and env["outcome"] == "waiting", json.dumps(env))
     with workdir() as d:
         run = Run(d)
-        env = A.dispatch_video(request(), save_dir=run.save,
+        env = A.dispatch_video(request(), first_frame=START_URL,
+                               last_frame=END_URL, save_dir=run.save,
                                ledger_db=run.ledger, run_id="run-t",
                                logical_key="seg-1", attempt_id="a1",
                                prompt=BIG_PROMPT, quota=FakeQuota(NotImplementedError(

@@ -78,7 +78,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
         self.assertEqual(connections.call_count, 0, 'process/network blocker was invoked')
         return result, plan.call_count
 
-    def uploaded(self, sid='s1'):
+    def uploaded(self, sid='s1', role='start'):
         seen = []
         def upload_transport(runner, adapter, args):
             self.assertEqual(args[0], 'upload')
@@ -94,13 +94,14 @@ class ProviderFrameBindingTest(unittest.TestCase):
             current_picture = importlib.import_module('lip_sync.lip_gate.picture_gate')
             actual_transport = current_picture._dispatch()
             with patch.object(actual_transport, '_call', side_effect=upload_transport):
-                binding = dispatch.upload_storyboard_frame(self.run, sid)
+                binding = dispatch.upload_storyboard_frame(self.run, sid, role=role)
             self.assertEqual(processes.call_count, 0, 'process/network blocker was invoked')
             self.assertEqual(popen.call_count, 0, 'process/network blocker was invoked')
             self.assertEqual(sockets.call_count, 0, 'process/network blocker was invoked')
             self.assertEqual(connections.call_count, 0, 'process/network blocker was invoked')
         self.assertEqual(len(seen), 1)
-        original = Path(json.loads((self.run / 'storyboard/stills.json').read_text())[sid])
+        sources = 'stills.json' if role == 'start' else 'end-stills.json'
+        original = Path(json.loads((self.run / 'storyboard' / sources).read_text())[sid])
         self.assertEqual(seen[0], original.read_bytes())
         self.assertEqual(binding['sha256'], hashlib.sha256(seen[0]).hexdigest())
         return binding
@@ -134,8 +135,80 @@ class ProviderFrameBindingTest(unittest.TestCase):
         request['input']['last_frame_url'] = 'https://example.invalid/unapproved-ending.png'
         request['frame_bindings'] = {'first_frame_url': binding, 'last_frame_url': binding}
         result, calls = self.submit_until_plan(request)
-        self.assertEqual(result['reason_code'], 'PROVIDER_LAST_FRAME_APPROVAL_MISSING', result)
+        # MiniMax H3 takes one picture per request: an end picture is refused by name
+        self.assertEqual(result['reason_code'], 'BOTH_FRAMES_IN_ONE_REQUEST', result)
         self.assertEqual(calls, 0)
+
+    # --- Trevor 2026-12-01: an approved START and an approved END picture ---
+
+    def two_picture_run(self):
+        """Re-approve the same run as an Agnes-style two-picture run."""
+        from storyboard_director import approval_runner as AR
+        receipt = self.run / 'control/card-receipt.json'
+        record = json.loads(receipt.read_text())
+        record['agnes'] = {'answer': 'yes'}
+        receipt.write_text(json.dumps(record))
+        self.assertEqual(AR.run(str(self.run), lambda m, i: None)['action'], 'waiting')
+        self.assertEqual(AR.run(str(self.run), lambda m, i: None, reply='GO')['action'], 'approved')
+        self.authority = production_process.admit_production(self.run, 'video-generation')
+        self.assertTrue(self.authority['ok'], self.authority)
+        self.assertTrue(self.authority['approved_storyboard']['end_stills_path'].endswith('end-stills.json'))
+        return self.authority['approved_storyboard'], self.request['storyboard']['shots']
+
+    def frame_request(self, fields, bindings, run_id=None):
+        return {'run_id': run_id or self.authority['run_id'], 'shot_id': 's1',
+                'input': fields, 'frame_bindings': bindings}
+
+    def test_bound_start_and_end_pictures_both_pass(self):
+        approved, selected = self.two_picture_run()
+        start, end = self.uploaded('s1', 'start'), self.uploaded('s1', 'end')
+        self.assertEqual(start['frame_role'], 'start')
+        self.assertEqual(end['frame_role'], 'end')
+        request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': end['url']},
+                                     {'first_frame_url': start, 'last_frame_url': end})
+        self.assertIsNone(dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected))
+
+    def test_a_start_receipt_cannot_stand_in_for_the_end_picture(self):
+        approved, selected = self.two_picture_run()
+        start, end = self.uploaded('s1', 'start'), self.uploaded('s1', 'end')
+        request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': start['url']},
+                                     {'first_frame_url': start, 'last_frame_url': start})
+        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        self.assertIn(refusal['reason_code'], ('PROVIDER_FRAME_APPROVAL_STALE', 'PROVIDER_FRAME_UPLOAD_UNVERIFIED'), refusal)
+        request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': end['url']},
+                                     {'first_frame_url': start})
+        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        self.assertEqual(refusal['reason_code'], 'PROVIDER_FRAME_UPLOAD_UNVERIFIED', refusal)
+
+    def test_an_end_picture_with_no_approved_end_entry_is_refused(self):
+        approved = self.authority['approved_storyboard']       # the H3 run: one picture per shot
+        self.assertNotIn('end_stills_path', approved)
+        selected = self.request['storyboard']['shots']
+        binding = self.uploaded()
+        request = self.frame_request({'first_frame_url': binding['url'], 'last_frame_url': 'https://fixture.invalid/end.png'},
+                                     {'first_frame_url': binding})
+        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        self.assertEqual(refusal['reason_code'], 'PROVIDER_END_FRAME_NOT_APPROVED', refusal)
+
+    def test_tail_and_end_image_fields_are_checked_now(self):
+        approved, selected = self.two_picture_run()
+        start = self.uploaded('s1', 'start')
+        for model, start_field, end_field in (('kling/v2-5-turbo-image-to-video-pro', 'image_url', 'tail_image_url'),
+                                              ('hailuo/02-image-to-video-pro', 'image_url', 'end_image_url')):
+            request = self.frame_request({start_field: start['url'], end_field: 'https://fixture.invalid/unapproved.png'},
+                                         {start_field: start})
+            refusal = dispatch.provider_frame_refusal(model, request, self.run, approved, selected)
+            self.assertIsNotNone(refusal, model)
+            self.assertEqual(refusal['reason_code'], 'PROVIDER_FRAME_UPLOAD_UNVERIFIED', refusal)
+
+    def test_a_one_picture_model_refuses_an_end_picture_by_name(self):
+        approved = self.authority['approved_storyboard']
+        selected = self.request['storyboard']['shots']
+        for model in ('minimax-h3/image-to-video', 'happyhorse-1-1/image-to-video'):
+            request = self.frame_request({'first_frame_url': 'https://fixture.invalid/a.png',
+                                          'last_frame_url': 'https://fixture.invalid/b.png'}, {})
+            refusal = dispatch.provider_frame_refusal(model, request, self.run, approved, selected)
+            self.assertEqual(refusal['reason_code'], 'BOTH_FRAMES_IN_ONE_REQUEST', refusal)
 
     def test_stale_upload_metadata_or_plain_approved_label_is_not_authority(self):
         binding = self.uploaded()

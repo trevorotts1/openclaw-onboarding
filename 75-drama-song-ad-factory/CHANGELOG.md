@@ -4,6 +4,39 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.210 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+
+Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
+
+- **Agnes door.** `agnes_dispatch.dispatch_video` sends `first_frame` AND `last_frame`
+  together in keyframe mode, new `--last-frame` flag, and refuses a clip missing
+  either picture `AGNES_END_FRAME_MISSING` before anything is reserved.
+- **Plan, prompts, quota, price.** `agnes_plan.need` counts 2 pictures per clip;
+  `still_plan` / `still_prompts` build the start and end prompts through the prompt
+  templates (`frame_roles`, `frame_role`, band entry `agnes-video-2.5-flash`);
+  `agnes_quota.fits_today` also checks the picture allowance; the card prints
+  "Agnes pictures: N"; `catalog_calculator.image_plan` prices 2 keyframes per clip for a
+  model that takes an end frame.
+- **Other video models.** New `frame_support` table (which models take a start and an
+  end picture); `video_models.build_request` sends the end picture (Seedance
+  `last_frame_url`, Veo `image_urls[1]`); MiniMax H3 keeps the start picture and records
+  `END_FRAME_UNSUPPORTED`. `video_router` and `shot_router` read `end_image_url` and
+  `tail_image_url`; `67-kie-video/models.json` control fields corrected.
+- **KIE door.** The blanket end-frame refusal is replaced by role binding:
+  `upload_storyboard_frame(role="end")`, `storyboard/end-stills.json`,
+  `PROVIDER_END_FRAME_NOT_APPROVED`, `BOTH_FRAMES_IN_ONE_REQUEST`.
+- **Storyboard approval.** The package, the runner and the sender show both pictures
+  per shot in the chat ("Shot N - start", "Shot N - end"); a missing end picture is
+  `END_STILL_MISSING`; the end picture is bound into each shot's approval; "shot 2 end:
+  ..." redoes only that picture. `keyframes` manifest v2 plans both pictures.
+- **Factory.** `next` hands out two keyframe jobs per segment, holds a clip back until
+  both pictures and their links exist (`agnes-end-still-missing`,
+  `AGNES_FRAME_URL_MISSING`), and writes the segment request with both frames.
+- **Transitions.** `agnes_transitions` no longer chains a clip's extracted last frame
+  into the next first frame; `end_frame_check` compares it with the approved end picture.
+- Open: how the Agnes picture links are hosted is undetermined; they are read from
+  `control/agnes-frame-urls.json`.
+
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.

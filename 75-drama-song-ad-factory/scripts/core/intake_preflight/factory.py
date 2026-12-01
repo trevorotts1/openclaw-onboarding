@@ -2041,6 +2041,11 @@ def _proven_storyboard(run_dir, run_id=""):
         return False, {"missing": "gate.json shots or approval.json approved"}
     stills = _read_json(sb / "stills.json")
     paths = [v for v in (stills or {}).values() if isinstance(v, (str, Path))]
+    # Trevor 2026-12-01: a clip's approved END picture is part of the proof too.
+    end_stills = _read_json(sb / "end-stills.json")
+    end_paths = [v for v in (end_stills or {}).values() if isinstance(v, (str, Path))]
+    n_stills = len(paths)
+    paths += end_paths
     missing = []
     for p in paths:
         try:
@@ -2051,8 +2056,10 @@ def _proven_storyboard(run_dir, run_id=""):
             missing.append(str(p))
     ev = {"artifacts": ["storyboard/gate.json", "storyboard/approval.json",
                         "storyboard/stills.json"],
-          "approved_shots": len(shots), "stills": len(paths),
+          "approved_shots": len(shots), "stills": n_stills,
           "stills_missing": missing}
+    if end_paths:
+        ev["end_stills"] = len(end_paths)
     return (not missing), ev
 
 def _proven_music(run_dir, run_id=""):
@@ -2604,6 +2611,93 @@ def _agnes_segment_total(run_dir, method, prog):
         except Exception:                         # noqa: BLE001
             pass
     return -(-delivered // 10)                    # ceil(delivered / 10), A5.1
+
+#: Trevor 2026-12-01: every Agnes clip uses TWO approved pictures, a START
+#: (first_frame) and an END (last_frame): 10 clips = 20 pictures.
+AGNES_FRAME_ROLES = ("start", "end")
+AGNES_FRAME_URLS = "agnes-frame-urls.json"
+
+
+def _agnes_frame_path(run_dir, n, role):
+    """Where segment ``n``'s ``role`` picture lives (the keyframe job saves it)."""
+    return (Path(run_dir) / "generation" / "segments" / ("segment-%d" % n)
+            / ("keyframe-seg-%d-%s.png" % (n, role)))
+
+
+def _agnes_keyframe_jobs(run_dir, total, command):
+    """Two jobs per segment, start and end, skipping a picture already made."""
+    jobs = []
+    for n in range(1, int(total) + 1):
+        for role in AGNES_FRAME_ROLES:
+            path = _agnes_frame_path(run_dir, n, role)
+            try:
+                made = path.is_file() and path.stat().st_size > 0
+            except OSError:
+                made = False
+            if made:
+                continue
+            jobs.append({"segment": n, "role": role,
+                         "command": command.replace("{SEGMENT}", str(n))
+                                           .replace("{ROLE}", role)})
+    return jobs
+
+
+def _agnes_frame_status(run_dir, n):
+    """``(ready, reason, urls)`` for segment ``n``'s two pictures.
+
+    ``agnes-keyframes-missing`` (no start picture), ``agnes-end-still-missing``
+    (a start picture but no end picture) or ``AGNES_FRAME_URL_MISSING`` (a
+    picture with no web link: Agnes takes links only, never a local path) hold
+    the segment back; a segment is never handed out with one picture.
+    """
+    made = {}
+    for role in AGNES_FRAME_ROLES:
+        path = _agnes_frame_path(run_dir, n, role)
+        try:
+            made[role] = path.is_file() and path.stat().st_size > 0
+        except OSError:
+            made[role] = False
+    if not made["start"]:
+        return False, "agnes-keyframes-missing", {}
+    if not made["end"]:
+        return False, "agnes-end-still-missing", {}
+    book = _read_json(Path(run_dir) / "control" / AGNES_FRAME_URLS, {}) or {}
+    urls = {}
+    for role in AGNES_FRAME_ROLES:
+        url = book.get("keyframe-seg-%d-%s" % (n, role)) if isinstance(book, dict) else None
+        if not (isinstance(url, str) and url.startswith("https://")):
+            return False, "AGNES_FRAME_URL_MISSING", {}
+        urls[role] = url
+    return True, None, urls
+
+
+def _agnes_write_segment_request(run_dir, n, urls):
+    """Write ``generation/segments/segment-N-req.json`` with BOTH frames.
+
+    ``first_frame`` is the approved start picture's link and ``last_frame`` the
+    approved end picture's link; ``frame_bindings`` records each picture's file
+    and bytes so the request names exactly what was approved.
+    """
+    import hashlib
+    bindings = {}
+    for field, role in (("first_frame", "start"), ("last_frame", "end")):
+        path = _agnes_frame_path(run_dir, n, role)
+        bindings[field] = {"role": role, "path": str(path),
+                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                           "url": urls[role]}
+    gate = _read_json(Path(run_dir) / "storyboard" / "gate.json", {}) or {}
+    request = {"first_frame": urls["start"], "last_frame": urls["end"],
+               "segment": n, "frame_bindings": bindings,
+               "card_receipt": _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {},
+               "storyboard": {"shots": gate.get("shots") or [],
+                              "review": gate.get("review")}}
+    target = Path(run_dir) / "generation" / "segments" / ("segment-%d-req.json" % n)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(request, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(str(tmp), str(target))
+    return str(target)
+
 
 def _agnes_wait_reason(prog):
     """Why `next` answers waiting instead of a segment job (SPEC A11)."""
@@ -4134,6 +4228,7 @@ _PLACEHOLDER_WHERE = {
     "COST_MINOR": "the request's estimated cost in minor units, reserved on the spend ledger",
     "REQUIRED_CHECKS": "qc_gate.STAGE_REQUIRED for this stage",
     "SEGMENT": "the segment number this job makes (one job per segment, 1-based)",
+    "ROLE": "which of the clip's two pictures this job makes: start (first_frame) or end (last_frame)",
     "LENGTH_S": "the chosen ad length in seconds (`control/method.json` chosen_length_s)",
 }
 
@@ -4537,6 +4632,13 @@ def _next_stage(a, *, boot_snapshot=None):
         arow = rows.get("agnes-keyframes") or {"command": "", "produces": ""}
         if arow["command"]:
             agnes = {"answer": "yes", "keyframes": arow["command"], "in_flight": 2}
+            kf_total = _agnes_segment_total(run_dir, method, _agnes_progress(run_dir))
+            if kf_total:
+                agnes["frames_per_clip"] = 2
+                agnes["clips_total"] = kf_total
+                agnes["images_total"] = kf_total * 2
+                agnes["keyframe_jobs"] = _agnes_keyframe_jobs(
+                    run_dir, kf_total, arow["command"])
             ot = _core_mod("onscreen_text")
             if ot is not None:
                 try:
@@ -4545,8 +4647,9 @@ def _next_stage(a, *, boot_snapshot=None):
                     pass
             return envelope(
                 "next", str(sid), "ok", "next-stage",
-                "Agnes path: these keyframes come from Agnes Image with no words "
-                "in the picture; onscreen_text decides bake or overlay per shot.",
+                "Agnes path: every clip has a START and an END picture from Agnes "
+                "Image (2 per clip, so 10 clips = 20 pictures) with no words in "
+                "the picture; onscreen_text decides bake or overlay per shot.",
                 data={"stage": next_stage, "command": arow["command"],
                       "produces": arow["produces"], "lane_size": lane_size_payload(run_dir),
                       "stages_source": stages_source, "agnes": agnes,
@@ -4588,9 +4691,30 @@ def _next_stage(a, *, boot_snapshot=None):
                 data={"stage": next_stage, "agnes": agnes, "method": method_block})
         kie = (rows.get("video-generation") or {}).get("command", "")
         vrow = rows.get("agnes-video-segment") or {"command": "", "produces": ""}
-        jobs = [{"segment": n,
-                 "command": vrow["command"].replace("{SEGMENT}", str(n))}
-                for n in range(done + 1, total + 1)] if vrow["command"] else []
+        jobs, held = [], []
+        for n in (range(done + 1, total + 1) if vrow["command"] else ()):
+            # A segment is handed out only with BOTH approved pictures and
+            # their links; the request file carries first_frame + last_frame.
+            ready, why, urls = _agnes_frame_status(run_dir, n)
+            if not ready:
+                held.append({"segment": n, "reason_code": why})
+                continue
+            jobs.append({"segment": n,
+                         "request": _agnes_write_segment_request(run_dir, n, urls),
+                         "command": vrow["command"].replace("{SEGMENT}", str(n))})
+        agnes["frames_per_clip"] = 2
+        if held:
+            agnes["segments_held"] = held
+        if held and not jobs:
+            first = held[0]["reason_code"]
+            return envelope(
+                "next", str(sid), "waiting", first,
+                "Agnes clips need an approved START picture and an approved END "
+                "picture (2 per clip): segment %d has %s. Nothing is sent with "
+                "one picture; make the pictures (`agnes-keyframes`, one job per "
+                "segment and role) and record their links in control/%s."
+                % (held[0]["segment"], first, AGNES_FRAME_URLS),
+                data={"stage": next_stage, "agnes": agnes, "method": method_block})
         agnes["segment_jobs"] = jobs
         agnes["segment_produces"] = vrow.get("produces", "")
         #: The lip-sync windows keep the KIE Kling row, verbatim and unchanged.

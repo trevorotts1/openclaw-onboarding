@@ -26,7 +26,14 @@ WHAT IT CHECKS (plan 3H.2)
 
 REFUSAL CODES
     PICTURE_PROMPT_BELOW_FLOOR, PICTURE_PROMPT_ABOVE_CAP, STYLE_WORD_BANNED,
-    PICTURE_TEXT_MISSING, PICTURE_REFERENCE_MISSING.
+    PICTURE_TEXT_MISSING, PICTURE_REFERENCE_MISSING, FRAME_ROLE_MISSING.
+
+FRAME ROLES (Trevor 2026-12-01)
+    Every image-to-video clip has a START picture and an END picture. The
+    role sentence for each comes from the manifest's ``frame_roles`` block and
+    is appended after the shot's own part; the stamp records ``frame_role``.
+    A shot marked ``frames_per_clip == 2`` with no ``frame_role`` is refused
+    (FRAME_ROLE_MISSING).
 
 Stdlib only. No network, no spend.
 """
@@ -88,13 +95,43 @@ def _banned(lock, mode=None):
     return [str(w).strip() for w in (words or []) if str(w).strip()]
 
 
-def assemble(shot, lock, mode=None, floor=None, cap=None, root=None):
+FRAME_ROLES = ("start", "end")
+
+
+def _role_sentence(role, root=None):
+    try:
+        roles = PT.load("manifest", root=root).get("frame_roles") or {}
+    except PT.PromptTemplateError:
+        roles = {}
+    text = roles.get(role)
+    if not isinstance(text, str) or not text.strip():
+        raise PT.PromptTemplateError(
+            "FRAME_ROLE_MISSING",
+            "the manifest carries no frame_roles.%s sentence" % role)
+    return text.strip()
+
+
+def assemble(shot, lock, mode=None, floor=None, cap=None, root=None,
+             frame_role=None):
     """Assemble one picture prompt. Returns {prompt, chars, stamp}.
+
+    ``frame_role`` is ``"start"`` or ``"end"`` for a clip's two pictures; the
+    locked role sentence is appended after the shot's own part.
 
     Raises ``PT.PromptTemplateError`` with one of the refusal codes above.
     Nothing is ever padded: a short prompt is refused, not filled.
     """
     lo, hi = _band(floor, cap, root)
+    if frame_role is None and shot.get("frames_per_clip") == 2:
+        raise PT.PromptTemplateError(
+            "FRAME_ROLE_MISSING",
+            "this clip takes a start and an end picture; say which one "
+            "(frame_role 'start' or 'end')")
+    if frame_role is not None and frame_role not in FRAME_ROLES:
+        raise PT.PromptTemplateError(
+            "FRAME_ROLE_MISSING",
+            "frame_role must be 'start' or 'end', got %r" % (frame_role,))
+    role_text = _role_sentence(frame_role, root) if frame_role else ""
     blocks = _blocks(lock)
     if not blocks:
         raise PT.PromptTemplateError(
@@ -110,6 +147,8 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None):
     prompt = "\n\n".join("%s: %s" % (k.replace("_", " ").title(), v)
                          for k, v in blocks)
     prompt = prompt + "\n\nShot: " + shot_part
+    if role_text:
+        prompt = prompt + "\n\nFrame role: " + role_text
 
     # 2. Banned words, in the shot's own part only (the locked block may hold
     #    its own words by design).
@@ -143,7 +182,7 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None):
 
     # 1. Length. Over the cap trims the shot's own part (background first,
     #    action last); a locked block is never trimmed.
-    prompt, shot_part = _fit_cap(shot, blocks, shot_part, hi)
+    prompt, shot_part = _fit_cap(shot, blocks, shot_part, hi, role_text)
     n = len(prompt)
     if n < lo:
         thin = shot.get("thin_fields") or []
@@ -167,35 +206,39 @@ def assemble(shot, lock, mode=None, floor=None, cap=None, root=None):
              "block_sha256": _sha(look_block) if look_block else "",
              "block_sha256_by_block": block_sha,
              "prompt_sha256": _sha(prompt)}
+    if frame_role:
+        stamp["frame_role"] = frame_role
     return {"prompt": prompt, "chars": n, "stamp": stamp}
 
 
-def _fit_cap(shot, blocks, shot_part, cap):
+def _fit_cap(shot, blocks, shot_part, cap, role_text=""):
     """Trim the shot's own part, background detail first and action last."""
     fixed = "\n\n".join("%s: %s" % (k.replace("_", " ").title(), v)
                         for k, v in blocks)
     optional = [str(x).strip() for x in (shot.get("trim_order") or [])
                 if str(x).strip()]
     cur = shot_part
-    prompt = fixed + "\n\nShot: " + cur
+    tail = ("\n\nFrame role: " + role_text) if role_text else ""
+    prompt = fixed + "\n\nShot: " + cur + tail
     for piece in optional:            # caller order: background detail first
         if len(prompt) <= cap:
             break
         if piece and piece in cur:
             cur = cur.replace(piece, "", 1).strip()
             cur = " ".join(cur.split())
-            prompt = fixed + "\n\nShot: " + cur
+            prompt = fixed + "\n\nShot: " + cur + tail
     return prompt, cur
 
 
-def build(shot, lock, mode=None, root=None):
+def build(shot, lock, mode=None, root=None, frame_role=None):
     """Convenience wrapper: the result, or the refusal dict (never raised).
 
     Mirrors make_h3_request.build's ``(value, refusal)`` shape so a caller can
     branch without try/except.
     """
     try:
-        return assemble(shot, lock, mode=mode, root=root), None
+        return assemble(shot, lock, mode=mode, root=root,
+                        frame_role=frame_role), None
     except PT.PromptTemplateError as exc:
         return None, {"reason_code": getattr(exc, "code", "PICTURE_PROMPT"),
                       "detail": str(exc)}

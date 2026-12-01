@@ -311,7 +311,9 @@ def _pick_route(shot):
         candidates.append("long_take")
     if shot.get("merge_group_id"):
         candidates.append("merged")
-    if shot.get("ending_exact"):
+    # Trevor 2026-12-01: a story clip's default is a START and an END picture
+    # (frames_per_clip == 2); ending_exact still asks for one explicitly.
+    if shot.get("ending_exact") or shot.get("frames_per_clip") == 2:
         candidates.append("two_picture")
     return min(
         candidates,
@@ -414,7 +416,14 @@ def route_shot(shot, ctx=None):
             else "chained"
         )
         record["two_picture_mode"] = mode
-        if mode == "chained":
+        if mode == "chained" and shot.get("frames_per_clip") == 2:
+            # Every clip keeps its own approved start picture, so a model that
+            # cannot take an end frame is named and keeps the start picture.
+            record["two_picture_mode"] = "start_only"
+            notes.append(
+                "END_FRAME_UNSUPPORTED: %s takes one picture per request; "
+                "start picture only" % (model,))
+        elif mode == "chained":
             notes.append(
                 "model takes one picture per request: the end keyframe becomes "
                 "the next clip's start picture; both keyframes exist before the "

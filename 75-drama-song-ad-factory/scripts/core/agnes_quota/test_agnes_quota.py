@@ -157,6 +157,18 @@ def test_image_day_and_short_reserve_refused(env):
         Q.reserve("video", 501, "run-5", env=env, now=DAY1)
 
 
+def test_fits_today_checks_images_two_per_clip(env):
+    res = Q.fits_today(30, DAY1, env=env)
+    assert res["images_needed"] == 60 and res["fits"] is True
+    assert res["remaining_images"] == 4000
+    # 4000 pictures a day, 2 per clip: with 3950 used, 50 pictures are left
+    Q.reserve("image", 3950, "run-6", env=env, now=DAY1)
+    res = Q.fits_today(30, DAY1, env=env)       # needs 60 pictures, 50 left
+    assert res["fits"] is False and res["images_needed"] == 60
+    assert res["remaining_images"] == 50
+    assert Q.fits_today(25, DAY1, env=env)["fits"] is True   # exactly 50
+
+
 # --- the background-job progress file (SPEC A11) ------------------------------
 
 def test_progress_has_every_field_and_the_12_of_30_eta(tmp_path):

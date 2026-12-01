@@ -50,6 +50,9 @@ if _CORE not in sys.path:
 import scene_match.scene_match as SM   # noqa: E402
 
 STILL_MISSING = "STORYBOARD_STILL_MISSING"
+#: Trevor 2026-12-01: every image-to-video clip has an approved START and END
+#: picture; a shot whose model takes an end picture and has none is refused.
+END_STILL_MISSING = "END_STILL_MISSING"
 CARD_INCOMPLETE = SM.CARD_INCOMPLETE
 FOOTER = "Reply GO to approve, or 'shot 2: change ...' to fix one shot."
 #: Numbered contact sheets / card pages kick in for large plans: more than
@@ -96,13 +99,15 @@ def _characters(shot, contract):
     return ""
 
 
-def _entry(n, shot, contract, still):
+def _entry(n, shot, contract, still, end_still=None):
     c = SM.shot_card(shot, contract)
     e = {"n": n, "shot_id": shot["shot_id"],
          "time": "%s-%s" % (_clock(shot["song_start"]), _clock(shot["song_end"])),
          "line": c["line"], "meaning": c["meaning"],
          "where_action": c["where_action"], "face_emotion": c["face_emotion"],
          "still": still}
+    if end_still:                      # Trevor 2026-12-01: the clip's END picture
+        e["end_still"] = end_still
     # 5.1 item 8 per-shot facts: line, action, emotional purpose, timing,
     # character. Old keys above stay exactly as they were (extend, never
     # remove); these are the presentation additions.
@@ -123,10 +128,26 @@ def _text(e):
     return ("Shot %d - Timing: %s%s\nLine: \"%s\"\nEmotional purpose: %s\n"
             "Action: %s\nCharacter: %s\n"
             "Viewer must understand: %s\n"
-            "Place and action: %s\nFace: %s\nPicture: %s"
+            "Place and action: %s\nFace: %s\n%s"
             % (e["n"], e["time"], head, e["line"], e["emotional_purpose"],
                e["action"], e["character"], e["meaning"], e["where_action"],
-               e["face_emotion"], e["still"]))
+               e["face_emotion"], _pictures(e)))
+
+
+def _pictures(e):
+    """The picture line(s): one ``Picture:`` for a start-only shot, or the
+    ``Start picture:`` and ``End picture:`` pair for a two-picture clip."""
+    if e.get("end_still"):
+        return "Start picture: %s\nEnd picture: %s" % (e["still"], e["end_still"])
+    return "Picture: %s" % e["still"]
+
+
+def _images(e):
+    """Sender entries for one shot: ``(n, path)`` for a start-only shot, or
+    ``(n, path, "start")`` and ``(n, path, "end")`` for a two-picture clip."""
+    if e.get("end_still"):
+        return [(e["n"], e["still"], "start"), (e["n"], e["end_still"], "end")]
+    return [(e["n"], e["still"])]
 
 
 def contact_sheets(items, per_sheet=SHEET_MAX):
@@ -144,7 +165,7 @@ def contact_sheets(items, per_sheet=SHEET_MAX):
                        "caption": "Contact sheet %d/%d - shots %d-%d"
                                   % (k, len(groups),
                                      g[0]["n"] if g else 0, g[-1]["n"] if g else 0),
-                       "images": [(e["n"], e["still"]) for e in g]})
+                       "images": [i for e in g for i in _images(e)]})
     return sheets
 
 
@@ -180,11 +201,17 @@ def card_pages(items, footer=FOOTER, limit=PAGE_LIMIT, per_page=PAGE_MAX_CARDS):
 
 
 def build(shots, contracts, stills, method=False, lock_token=None,
-          breakthrough_s=None, platform_row=None):
+          breakthrough_s=None, platform_row=None, end_stills=None,
+          start_only_shots=()):
     """Approval package, shots in song order: card + still for every shot.
 
     stills: {shot_id: image file path}. Raises ApprovalError when any card
     fact is missing or any still file does not exist (fail closed).
+    ``end_stills`` ({shot_id: image file path}) is the approved END picture of
+    every clip (Trevor 2026-12-01: 10 clips = 20 pictures). When it is given,
+    every shot not named in ``start_only_shots`` (a model that takes no end
+    picture, or a lip-sync shot) must have an end picture file, else
+    ``END_STILL_MISSING``; the card and the message show both pictures.
     ``method`` also requires the story beat / music cue / state card facts,
     ``lock_token`` runs the Transformation Lock, ``platform_row`` checks the
     safe zones; each is off unless the caller passes it.
@@ -209,14 +236,28 @@ def build(shots, contracts, stills, method=False, lock_token=None,
             if not os.path.isfile((stills or {}).get(s["shot_id"]) or "")]
     if gone:
         raise ApprovalError(STILL_MISSING, "no still image for: " + ", ".join(gone))
-    items = [_entry(i, s, contracts.get(s["shot_id"]), stills[s["shot_id"]])
+    start_only = set(start_only_shots or ())
+    if end_stills is not None:
+        lacking = [s["shot_id"] for s in ordered
+                   if s["shot_id"] not in start_only
+                   and not os.path.isfile(end_stills.get(s["shot_id"]) or "")]
+        if lacking:
+            raise ApprovalError(END_STILL_MISSING,
+                                "no end picture for: " + ", ".join(lacking))
+    items = [_entry(i, s, contracts.get(s["shot_id"]), stills[s["shot_id"]],
+                    (end_stills or {}).get(s["shot_id"])
+                    if end_stills is not None and s["shot_id"] not in start_only
+                    else None)
              for i, s in enumerate(ordered, 1)]
     message = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s"
                % (len(items), "\n\n".join(_text(e) for e in items), FOOTER))
     sheets = contact_sheets(items)
     pages = card_pages(items)
     large = len(items) > PAGE_MAX_CARDS or len(message) > PAGE_LIMIT
-    return {"items": items, "images": [e["still"] for e in items],
+    return {"items": items,
+            "images": [p for e in items
+                       for p in ([e["still"], e["end_still"]] if e.get("end_still")
+                                 else [e["still"]])],
             "message": message, "sheets": sheets, "pages": pages,
             "large": large}
 
@@ -283,10 +324,13 @@ def affected_by_revision(shots, contracts, revised_ids):
     return affected, kept
 
 
-def shot_revision(shot, contract, still_path):
+def shot_revision(shot, contract, still_path, end_still_path=None):
     """Stable revision identity for one shot's approval binding: the contract
     and shot record bytes plus the still bytes (the spec's revision/hash
-    binding — an approval survives only while this digest holds)."""
+    binding — an approval survives only while this digest holds). A clip with
+    an END picture also binds those bytes, so changing the end picture
+    invalidates that shot's approval; with no end picture the digest is the
+    same as before."""
     h = hashlib.sha256()
     h.update(json.dumps({"shot": shot, "contract": contract},
                         sort_keys=True, ensure_ascii=True,
@@ -297,11 +341,20 @@ def shot_revision(shot, contract, still_path):
                 h.update(chunk)
     except OSError:
         h.update(b"missing-still")
+    if end_still_path is not None:
+        h.update(b"|end-still|")
+        try:
+            with open(end_still_path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+        except (OSError, TypeError):
+            h.update(b"missing-end-still")
     return h.hexdigest()
 
 
-def approval_entries(shots, contracts, stills, at=None):
+def approval_entries(shots, contracts, stills, at=None, end_stills=None):
     """Per-shot approval records: {shot_id: {status, revision, still_sha256}}.
+    A clip with an end picture adds ``end_still_sha256``.
 
     ``status`` is "pending" until the client approves; the runner flips it to
     "approved" and back to "invalidated" on a scoped revision."""
@@ -309,9 +362,12 @@ def approval_entries(shots, contracts, stills, at=None):
     for s in sorted(shots or [], key=lambda x: (x["song_start"], x["song_end"])):
         sid = s["shot_id"]
         still = (stills or {}).get(sid) or ""
+        end = (end_stills or {}).get(sid) if end_stills is not None else None
         out[sid] = {"status": "pending",
-                    "revision": shot_revision(s, (contracts or {}).get(sid), still),
+                    "revision": shot_revision(s, (contracts or {}).get(sid), still, end),
                     "still_sha256": _file_sha(still)}
+        if end:
+            out[sid]["end_still_sha256"] = _file_sha(end)
     return out
 
 
@@ -326,7 +382,7 @@ def _file_sha(path):
         return ""
 
 
-def artifact_records(run_id, shots, contracts, stills, stale=()):
+def artifact_records(run_id, shots, contracts, stills, stale=(), end_stills=None):
     """Shared artifact-schema records (core/contracts/artifact-schema.json)
     for every storyboard artifact: one image record per still and one json
     record for the shot contracts. Selective revision flips ``stale`` on the
@@ -351,6 +407,16 @@ def artifact_records(run_id, shots, contracts, stills, stale=()):
                          "path": str(still), "sha256": sha,
                          "version": 1, "stale": sid in stale,
                          "supersedes": None})
+        end = (end_stills or {}).get(sid) or ""
+        end_sha = _file_sha(end) if end else ""
+        if end_sha:
+            recs.append({"schema_version": "1.0.0",
+                         "artifact_id": "storyboard.end-still.%s" % sid,
+                         "run_id": str(run_id),
+                         "stage": "storyboard", "kind": "image",
+                         "path": str(end), "sha256": end_sha,
+                         "version": 1, "stale": sid in stale,
+                         "supersedes": None})
     recs.append({"schema_version": "1.0.0",
                  "artifact_id": "storyboard.contracts",
                  "run_id": str(run_id),
@@ -370,15 +436,29 @@ card_text = _text
 
 
 def approve(shots, contracts, stills, method=False, lock_token=None,
-            breakthrough_s=None, platform_row=None):
+            breakthrough_s=None, platform_row=None, end_stills=None,
+            start_only_shots=()):
     """Stamp every shot storyboard_approved, only if the full package builds."""
     build(shots, contracts, stills, method=method, lock_token=lock_token,
-          breakthrough_s=breakthrough_s, platform_row=platform_row)
+          breakthrough_s=breakthrough_s, platform_row=platform_row,
+          end_stills=end_stills, start_only_shots=start_only_shots)
     return [dict(s, status="storyboard_approved") for s in shots]
 
 
+def revise_end_still(shots, contracts, end_stills, shot_id, make_end_still):
+    """Redo ONE shot's END picture only: ``make_end_still(shot_id, card)``
+    makes it, the start picture and every other shot are untouched. Returns
+    the new ``end_stills`` map."""
+    if shot_id not in {s["shot_id"] for s in shots}:
+        raise ApprovalError("SHOT_UNKNOWN", shot_id)
+    shot = next(s for s in shots if s["shot_id"] == shot_id)
+    card = SM.shot_card(shot, (contracts or {}).get(shot_id))
+    return dict(end_stills, **{shot_id: make_end_still(shot_id, card)})
+
+
 def revise_shot(shots, contracts, stills, shot_id, changes, make_still,
-                method=False, lock_token=None, breakthrough_s=None, platform_row=None):
+                method=False, lock_token=None, breakthrough_s=None, platform_row=None,
+                end_stills=None, start_only_shots=()):
     """Client edit to one shot: apply ``changes`` to its contract, call
     ``make_still(shot_id, card)`` for THAT shot only, return
     (contracts, stills, message) where message re-sends only that shot.
@@ -390,6 +470,7 @@ def revise_shot(shots, contracts, stills, shot_id, changes, make_still,
     shot = next(s for s in shots if s["shot_id"] == shot_id)
     stills = dict(stills, **{shot_id: make_still(shot_id, SM.shot_card(shot, contracts[shot_id]))})
     pkg = build(shots, contracts, stills, method=method, lock_token=lock_token,
-                breakthrough_s=breakthrough_s, platform_row=platform_row)
+                breakthrough_s=breakthrough_s, platform_row=platform_row,
+                end_stills=end_stills, start_only_shots=start_only_shots)
     e = next(i for i in pkg["items"] if i["shot_id"] == shot_id)
     return contracts, stills, "Updated shot %d.\n\n%s\n\n%s" % (e["n"], _text(e), FOOTER)

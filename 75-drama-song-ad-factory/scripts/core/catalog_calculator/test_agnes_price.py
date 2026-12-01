@@ -208,6 +208,11 @@ class AgnesPriceTests(unittest.TestCase):
             self.assertEqual(by_component["image"]["included"], agnes_price.INCLUDED)
             self.assertIsNone(by_component["image"]["usd"])
             self.assertEqual(by_component["image"]["agnes_seconds"], 90)
+            # Trevor 2026-12-01: a start and an end picture per clip, 9 clips
+            self.assertEqual(by_component["image"]["agnes_images"], 18)
+            self.assertEqual(priced_card["agnes_images"], 18)
+            self.assertIn("Agnes pictures: 18 (a start and an end picture "
+                          "for each of 9 clips)", text)
             self.assertGreater(by_component["music"]["usd"], 0)
             self.assertGreater(by_component["lip_sync"]["usd"], 0)
             # 90 s ad -> 31 s (the largest whole second inside the 35% hard
@@ -224,6 +229,12 @@ class AgnesPriceTests(unittest.TestCase):
             self.assertTrue(approx(
                 priced_card["spending_limit_usd"],
                 priced_card["price_usd"] + priced_card["retake_allowance_usd"]))
+
+    def test_ten_clips_is_twenty_pictures(self):
+        card = {"length": "100 seconds", "shape": "9:16", "agnes": "yes"}
+        n, why = agnes_price.image_count(card)
+        self.assertIsNone(why)
+        self.assertEqual(n, (20, 10))
 
     def test_aggnes_both_shapes_doubles_video_time(self):
         fake = FakePrice()

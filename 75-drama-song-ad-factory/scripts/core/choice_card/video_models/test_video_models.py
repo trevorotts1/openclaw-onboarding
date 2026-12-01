@@ -69,18 +69,20 @@ def _half_up(num, den):
     return (2 * num + den) // (2 * den)
 
 
-def _expect(rate, per_clip, shot_s, seconds):
+def _expect(rate, per_clip, shot_s, frames, seconds):
     """Independent restatement of the card, in whole cents: video + (7 character
-    reference pictures + 1 keyframe per shot) at 2c + song 6c, then +50% half-up."""
+    reference pictures + `frames` keyframes per shot) at 2c + song 6c, then +50%
+    half-up. Trevor 2026-12-01: a model that takes an end frame (`frames` 2) is
+    priced at a START and an END keyframe per shot; MiniMax H3 keeps one."""
     shots = -(-seconds // shot_s)
     mills = round(rate * 1000) * (shots if per_clip else seconds)
-    total = _half_up(mills, 10) + 2 * (shots + 7) + 6
+    total = _half_up(mills, 10) + 2 * (shots * frames + 7) + 6
     return total + _half_up(total * 50, 100)
 
 
 EXPECT = {  # (rate, per_clip, shot_s) -> the four models in order
-    "MiniMax H3": (0.04, False, 15), "Seedance 2.5": (0.315, False, 15),
-    "Seedance 2.0 Mini": (0.041, False, 15), "Google Veo 3.1": (0.30, True, 8)}
+    "MiniMax H3": (0.04, False, 15, 1), "Seedance 2.5": (0.315, False, 15, 2),
+    "Seedance 2.0 Mini": (0.041, False, 15, 2), "Google Veo 3.1": (0.30, True, 8, 2)}
 def _length_reply(seconds):
     question = next(q for q in IC.QUESTIONS if q["id"] == "length")
     return str(next(i for i, option in enumerate(question["options"], 1)
@@ -324,3 +326,31 @@ if __name__ == "__main__":
                 print("FAIL", name, repr(e))
     print("ALL PASS" if not fails else "%d FAILED" % fails)
     sys.exit(1 if fails else 0)
+
+
+# --- Trevor 2026-12-01: a START and an END picture for every clip ---------
+
+START_URL = "https://example.invalid/start.png"
+END_URL = "https://example.invalid/end.png"
+
+
+def test_seedance_request_carries_first_and_last_frame():
+    for n in (2, 3):
+        req = VM.build_request(VM.model_for(n), "p", 8, "9:16", START_URL, END_URL)
+        assert req["input"]["first_frame_url"] == START_URL, req
+        assert req["input"]["last_frame_url"] == END_URL, req
+        assert "end_frame" not in req
+
+
+def test_veo_request_carries_both_pictures_in_image_urls():
+    req = VM.build_request(VM.model_for(4), "p", 8, "9:16", START_URL, END_URL)
+    assert req["input"]["image_urls"] == [START_URL, END_URL], req
+    assert req["input"]["generation_type"] == "FIRST_AND_LAST_FRAMES_2_VIDEO"
+
+
+def test_h3_keeps_the_start_picture_and_records_the_end_as_unsupported():
+    req = VM.build_request(VM.model_for(1), "p", 6, "9:16", START_URL, END_URL)
+    assert req["input"]["first_frame_url"] == START_URL, req
+    assert "last_frame_url" not in req["input"], req
+    assert req["end_frame"] == "unsupported"
+    assert req["end_frame_reason"].startswith("END_FRAME_UNSUPPORTED:")

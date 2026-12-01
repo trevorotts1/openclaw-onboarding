@@ -29,6 +29,7 @@ _CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 import budget_contingency as BC      # the one planning-allowance policy
+import frame_support as FS           # which models take a start AND an end picture
 
 UNIT_NAME = "catalog-calculator"
 
@@ -69,18 +70,35 @@ MAX_MAIN_CHARACTERS = 6
 
 # ---------------------------------------------------------------- helpers
 
-def image_plan(shots, shapes, characters, image_model):
-    """The planner's image list: reference set per character + one keyframe
-    per shot per shape. Counting only; the price comes from Skill 74."""
+def image_plan(shots, shapes, characters, image_model, frames_per_clip=1,
+               end_frame_reason=None):
+    """The planner's image list: reference set per character + the keyframes.
+
+    A clip uses a START and an END picture when its video model takes an end
+    frame (Trevor 2026-12-01), so ``frames_per_clip`` is 2 and each shot per
+    shape lists two keyframes (``frame`` start and end); a start-only model
+    lists one and carries ``end_frame_reason``. Counting only; the price
+    comes from Skill 74."""
     refs = [{"character": c, "kind": "angle", "view": a}
             for c in characters for a in REFERENCE_ANGLES]
     refs += [{"character": c, "kind": "expression", "view": e}
              for c in characters for e in REFERENCE_EXPRESSIONS]
     refs += [{"character": c, "kind": "lipsync", "view": LIPSYNC_CLOSEUP}
              for c in characters]
-    keys = [{"shot": n, "shape": sh} for sh in shapes for n in range(1, shots + 1)]
+    roles = ("start", "end") if int(frames_per_clip) == 2 else (None,)
+    keys = []
+    for sh in shapes:
+        for n in range(1, shots + 1):
+            for role in roles:
+                row = {"shot": n, "shape": sh}
+                if role:
+                    row["frame"] = role
+                keys.append(row)
+    extra = {"frames_per_clip": int(frames_per_clip)}
+    if end_frame_reason:
+        extra["end_frame_reason"] = end_frame_reason
     return {"image_model": image_model, "characters": list(characters),
-            "reference_set": refs, "keyframes": keys,
+            "reference_set": refs, "keyframes": keys, **extra,
             "reference_images": len(refs), "keyframe_images": len(keys),
             "total_images": len(refs) + len(keys)}
 
@@ -379,7 +397,9 @@ def _price_card_for(norm, entry, music_line, skill74):
     shapes = norm["shapes"]
     shots = video_shot_count(norm["length_seconds"], entry["max_shot_seconds"])
     jobs = shots * norm["shape_count"]
-    plan = image_plan(shots, shapes, norm["main_characters"], norm["image_model"])
+    per_clip, end_reason = FS.frames_per_clip(entry["id"], entry)
+    plan = image_plan(shots, shapes, norm["main_characters"], norm["image_model"],
+                      frames_per_clip=per_clip, end_frame_reason=end_reason)
     image_units = plan["total_images"]  # reference sets + one keyframe per shot per shape
     image_line, reason, detail = price_line(skill74, norm["image_model"], image_units, image_units)
     if image_line is None:

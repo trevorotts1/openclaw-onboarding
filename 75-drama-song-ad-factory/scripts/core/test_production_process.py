@@ -187,7 +187,7 @@ def approve_storyboard(run):
     """Use the existing whole-package presentation and GO handler, no media."""
     from storyboard_director import approval_runner
     run = Path(run)
-    shots, contracts, stills = [], {}, {}
+    shots, contracts, stills, end_stills = [], {}, {}, {}
     for n in range(1, 4):
         sid = "s%d" % n
         shots.append({"shot_id": sid, "song_start": (n - 1) * 8.0, "song_end": n * 8.0,
@@ -206,7 +206,11 @@ def approve_storyboard(run):
         still.parent.mkdir(parents=True, exist_ok=True)
         still.write_bytes(b"synthetic local still %d" % n)
         stills[sid] = str(still)
-    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills)):
+        end_still = run / "storyboard" / (sid + "-end.png")
+        end_still.write_bytes(b"synthetic local end still %d" % n)
+        end_stills[sid] = str(end_still)
+    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills),
+                       ("end-stills.json", end_stills)):
         write_json(run / "storyboard" / name, data)
     # The full card writer already elected approval. Exercise the actual
     # presentation, WAITING_APPROVAL transition and client GO reply.

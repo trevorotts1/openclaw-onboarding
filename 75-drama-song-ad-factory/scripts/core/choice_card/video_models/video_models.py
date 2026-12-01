@@ -392,7 +392,8 @@ def apply_locked_choice(request, locked):
     return dict(request, input=inp)
 
 
-def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", first_frame_url=None):
+def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", first_frame_url=None,
+                    last_frame_url=None):
     """The shot request for the model this run's client chose (read from run state).
 
     N-12: the run owner's recorded choice IS the authorization, so the choice
@@ -403,7 +404,8 @@ def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", 
     The stamp is the card row's model id, not the lock's family pattern: the
     lock says ``minimax-h3/*``, and the dispatcher compares exact ids.
     """
-    req = build_request(chosen(state_store, run_id), prompt, duration, aspect_ratio, first_frame_url)
+    req = build_request(chosen(state_store, run_id), prompt, duration, aspect_ratio, first_frame_url,
+                        last_frame_url)
     import kie_dispatch.model_lock as ML
     locked = ML.read_locked_model(state_store, run_id)
     if locked:
@@ -412,9 +414,26 @@ def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", 
     return req
 
 
-def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=None):
+def _frame_support():
+    import sys
+    core = os.path.dirname(os.path.dirname(_HERE))
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    import frame_support
+    return frame_support
+
+
+def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=None,
+                  last_frame_url=None):
     """The exact Skill 74 request {model, input} for one silent shot.
     Raises ValueError for a duration the provider would refuse.
+
+    Trevor 2026-12-01: a clip uses a START picture and an END picture.
+    ``last_frame_url`` rides the model's own end field (Seedance
+    ``last_frame_url``; Veo ``image_urls[1]``). A model that takes no end
+    picture (MiniMax H3: first OR last, never both) keeps the start picture,
+    never receives an end picture, and records ``end_frame: "unsupported"``
+    with the reason in ``end_frame_reason`` on the request.
 
     The request shape is the table entry's own ``shape`` field -- the row
     names which input fields its provider schema takes, so no model name
@@ -440,13 +459,24 @@ def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=
                if first_frame_url else "TEXT_2_VIDEO"}
         if first_frame_url:
             inp["image_urls"] = [first_frame_url]
+            if last_frame_url:
+                inp["image_urls"].append(last_frame_url)
         return {"model": kid, "input": inp}
     inp = {"prompt": prompt, "duration": d, "resolution": model["resolution"]}
     if shape == "silent_aspect":
         inp.update({"aspect_ratio": aspect_ratio, "generate_audio": False})
     if first_frame_url:
         inp["first_frame_url"] = first_frame_url
-    return {"model": kid, "input": inp}
+    req = {"model": kid, "input": inp}
+    FS = _frame_support()
+    n, reason = FS.frames_per_clip(kid)
+    field = FS.end_field(kid)
+    if n == 2 and field and last_frame_url:
+        inp[field] = last_frame_url
+    elif n == 1:
+        req["end_frame"] = "unsupported"
+        req["end_frame_reason"] = reason
+    return req
 
 
 def lock_choice(state_store, run_id, n):
