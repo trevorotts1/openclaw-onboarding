@@ -4,9 +4,26 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.211 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
+## v2.9.212 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
 
 - `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.
+
+## v2.9.211 - 2026-12-01 - preflight and picture Prompt Builder use the shared KIE prompt enforcer
+
+- `run_preflight/preflight_run.py` no longer holds `PROMPT_FLOOR_CHARS`; check 17
+  judges each storyboard prompt through the shared enforcer
+  (`shared-utils/kie_prompt_enforcer.py`, `KPE.check`). The model is the one the
+  run recorded on the prompt (or the prompts file), else the storyboard step's
+  model in the dispatcher's own table (`dispatch_gates.STEP_MODEL`); an unknown
+  model or a missing enforcer fails closed.
+- `prompt_templates/prompt_builder.py` no longer holds `DEFAULT_FLOOR` or
+  `DEFAULT_CAP`. The manifest's `picture_prompt_band` (19,000 to 20,000, the KIE
+  picture band) still governs first; when it is absent the band comes from
+  `KPE.budget_for` for the lock's or step's model, and no band refuses
+  (`PICTURE_BAND_UNKNOWN`). Nothing is padded.
+- Both modules are declared in `shared-utils/kie_prompt_gates.json` `gate_modules`
+  (no exemptions). New test `run_preflight/test_preflight_picture_model.py`.
+- Agnes stills are untouched (separate change).
 
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
