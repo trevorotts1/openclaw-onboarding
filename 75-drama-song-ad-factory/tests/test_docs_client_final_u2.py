@@ -82,8 +82,8 @@ def test_the_stage_3_stop_rule_sentences_are_separate():
 def test_version_files_agree():
     ver = read("skill-version.txt").strip()
     front = re.search(r"^version:\s*(\S+)", read("SKILL.md"), re.M).group(1)
-    assert ver == front == "v2.9.210", (ver, front)
-    assert "## v2.9.210" in read("CHANGELOG.md")
+    assert ver == front == "v2.9.211", (ver, front)
+    assert "## v2.9.211" in read("CHANGELOG.md")
 
 
 # The guard must not carry the names it guards against, so it keeps only the
@@ -124,7 +124,7 @@ def test_no_client_is_named_in_the_rules():
         if rel == "CHANGELOG.md":
             # older releases (before this one) predate the rule; only this
             # release's entry is held to it
-            start = text.index("## v2.9.210")
+            start = text.index("## v2.9.211")
             nxt = text.find("\n## v", start + 5)
             text = text[start:nxt if nxt > 0 else len(text)]
         assert not _names_found(text), rel

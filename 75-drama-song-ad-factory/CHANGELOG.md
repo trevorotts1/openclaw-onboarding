@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.210 - 2026-12-01 - the client's word is final, approvals carry their item in the chat, plain-English messages
+## v2.9.211 - 2026-12-01 - the client's word is final, approvals carry their item in the chat, plain-English messages
 
 Docs, client messages and the approval senders (unit U2; the code that records
 the client's word lives in unit U1). Written for every client; no client is
