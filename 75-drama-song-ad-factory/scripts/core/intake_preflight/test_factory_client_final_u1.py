@@ -175,6 +175,9 @@ def test_a_chat_go_writes_the_production_go_and_clears_the_hold():
     doc = FR.build(run)
     DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id=ORIGIN))
     assert FR.hold(run)["reason_code"] == FR.GO_MISSING
+    (Path(run) / "storyboard").mkdir(exist_ok=True)
+    (Path(run) / "storyboard" / "contact-sheet.png").write_bytes(b"png")
+    FR.send_recap(run, runner=lambda argv: {"ok": True})
     a = argparse.Namespace(run_dir=run, reply="go", go=None, who=None)
     env = F.cmd_production_go(a)
     assert env["reason_code"] == "PRODUCTION_GO_RECORDED", env
@@ -263,3 +266,48 @@ def test_a_bare_approve_with_one_open_ask_from_the_origin_chat_fills_the_provena
     two["asks"] = list(rec["asks"]) + [dict(rec["asks"][0], ask_id="other")]
     SA._save(run, two)
     assert F._autofill_reply_context(run, {}, "approve", SA, AE) == {}   # two open asks: not filled
+
+
+def test_a_chat_go_is_refused_when_no_recap_was_sent_to_the_chat():
+    run = T7._seed(tempfile.mkdtemp(prefix="u1-go-noask-"))
+    FR.build(run)
+    DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id=ORIGIN))
+    env = F.cmd_production_go(argparse.Namespace(run_dir=run, reply="go", go=None, who=None))
+    assert env["outcome"] == "rejected" and env["reason_code"] == FR.GO_NO_ASK, env
+    assert not os.path.exists(FR.go_path(run))
+
+
+def test_a_chat_go_is_refused_with_no_recorded_origin_never_operator_client():
+    run = T7._seed(tempfile.mkdtemp(prefix="u1-go-noorigin-"))
+    FR.build(run)
+    # an ask is on record, but the run has no origin chat and no who was given
+    os.makedirs(os.path.join(run, "control"), exist_ok=True)
+    with open(os.path.join(run, "control", "approval-asks.jsonl"), "w") as f:
+        f.write(json.dumps({"kind": "recap"}) + "\n")
+    env = F.cmd_production_go(argparse.Namespace(run_dir=run, reply="go", go=None, who=None))
+    assert env["outcome"] == "rejected" and env["reason_code"] == FR.GO_NO_ORIGIN, env
+    assert not os.path.exists(FR.go_path(run))
+
+
+def test_thanks_after_the_recap_never_starts_paid_video():
+    run = T7._seed(tempfile.mkdtemp(prefix="u1-go-thanks-"))
+    FR.build(run)
+    DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id=ORIGIN))
+    FR.send_recap(run, runner=lambda argv: {"ok": True})
+    for reply in ("thanks", "thank you", "ok", "fine", "I love it"):
+        env = F.cmd_production_go(argparse.Namespace(run_dir=run, reply=reply, go=None, who=None))
+        assert env["outcome"] == "waiting", (reply, env)
+    assert not os.path.exists(FR.go_path(run))
+
+
+def test_keep_it_with_several_versions_sent_never_guesses_the_one_failed_take():
+    """1 and 2 were offered, 3 was presented with a note: 'keep it' names none."""
+    run = _failing_song_run(tempfile.mkdtemp(prefix="u1-noguess-"))
+    st = json.loads((run / "song-choices" / "state.json").read_text())
+    st["offered"] = {"1": "ok", "2": "ok"}
+    st["concerns"] = {"3": ["the singing starts a little early"]}
+    (run / "song-choices" / "state.json").write_text(json.dumps(st))
+    rec = SC.record_fork_decision(str(run), "keep it")
+    assert rec.get("ask") == SC.WHICH_ONE and "client_kept" not in rec, rec
+    assert F._apply_client_keep(run) == ("ask", SC.WHICH_ONE)
+    assert not (run / "song-choices" / "pick.json").exists()

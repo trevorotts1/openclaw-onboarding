@@ -41,6 +41,8 @@ RECAP_DIGEST_MISMATCH = "FINAL_RECAP_DIGEST_MISMATCH"
 RECAP_STALE = "FINAL_RECAP_STALE"
 GO_MISSING = "PRODUCTION_GO_MISSING"
 GO_INVALID = "PRODUCTION_GO_INVALID"
+GO_NO_ASK = "PRODUCTION_GO_NO_RECAP_ASK"
+GO_NO_ORIGIN = "PRODUCTION_GO_NO_CLIENT_CHAT"
 GO_DIGEST_MISMATCH = "PRODUCTION_GO_DIGEST_MISMATCH"
 BROKEN = "FINAL_RECAP_BROKEN"
 
@@ -478,20 +480,23 @@ def cli_go(run_dir, go_doc):
 # -- the client's own chat: show the recap with its media, take "go" there ---
 
 #: Money safety: a go opens paid video spend, so only a SHORT reply made
-#: entirely of plain go words counts. A question, a change request or any word
-#: outside this list is not a go (the agent simply asks once, in plain words).
-_GO_WORDS = frozenset(
-    "go ahead yes yep yeah yup sure ok okay approve approved start do it looks "
-    "look good sounds make lets let s to perfect great thanks thank you please "
-    "and now all right ready fine i im love that is the video a its so "
-    "begin proceed totally absolutely definitely".split())
-_GO_FILLER = frozenset("a the to it is that i im so and you now all s let its".split())
+#: entirely of plain go words counts, and it must carry an explicit go or
+#: start word. "thanks", "thank you", "ok", "fine", "please" and "i love it"
+#: are never a go on their own. A question, a change request or any word
+#: outside these lists is not a go (the agent simply asks once, in plain words).
+_GO_STRONG = frozenset(
+    "go start begin proceed do make approve approved yes yep yeah yup".split())
+_GO_WORDS = _GO_STRONG | frozenset(
+    "ahead it sure ok okay looks look good sounds lets let s to perfect great "
+    "please and now all right ready fine i im that is the video a its so "
+    "totally absolutely definitely".split())
 
 
 def is_go_reply(reply):
-    """True only when the whole reply is plain go words, such as "go", "yes
-    please" or "looks good, go ahead". Any question mark, extra topic or change
-    request ("ok but make it shorter") is NOT a go."""
+    """True only when the whole reply is plain go words that include an explicit
+    go or start word, such as "go", "yes please" or "looks good, go ahead".
+    Thanks, "ok", "fine" or "i love it" alone are NOT a go, and neither is any
+    question mark, extra topic or change request ("ok but make it shorter")."""
     raw = str(reply or "")
     if "?" in raw:
         return False
@@ -499,8 +504,7 @@ def is_go_reply(reply):
     words = t.split()
     if not words or len(words) > 8:
         return False
-    return all(w in _GO_WORDS for w in words) and any(
-        w not in _GO_FILLER for w in words)
+    return all(w in _GO_WORDS for w in words) and any(w in _GO_STRONG for w in words)
 
 
 def _money_words(cents, currency):
@@ -577,7 +581,15 @@ def record_chat_go(run_dir, reply, who=None):
         raise RecapError(RECAP_MISSING, "no %s to approve; build it first" % RECAP_FILE)
     import approval_send as _AS                                # noqa: PLC0415
     import datetime as _dt
-    op = str(who or "").strip() or _AS.origin_id(run_dir) or "client"
+    if not _AS.open_asks(run_dir, kind="recap"):
+        raise RecapError(
+            GO_NO_ASK, "the recap was never sent to the client's chat, so a reply "
+            "cannot be their go. Send the recap first (`factory.py final-recap`).")
+    op = str(who or "").strip() or _AS.origin_id(run_dir)
+    if not op:
+        raise RecapError(
+            GO_NO_ORIGIN, "no client chat is recorded for this run, so the go has "
+            "no one to come from. Record the client's chat first.")
     return record_go(run_dir, {
         "schema": GO_SCHEMA, "decision": "GO", "operator": op,
         "at_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

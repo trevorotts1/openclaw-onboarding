@@ -40,6 +40,18 @@ import factory as FACTORY                             # noqa: E402
 FAILS = []
 
 
+try:
+    import pytest as _pytest
+
+    @_pytest.fixture(autouse=True)
+    def _temp_home(tmp_path, monkeypatch):
+        """Staged chat media goes under HOME; never the real one."""
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        os.makedirs(str(tmp_path / "home"), exist_ok=True)
+except ImportError:                       # run as a plain script
+    pass
+
+
 def check(name, cond, detail=""):
     print("%s: %s%s" % ("ok" if cond else "FAIL", name, "" if cond else " (%s)" % (detail,)))
     if not cond:
@@ -345,6 +357,7 @@ def test_artifact_schema_contract():
 
 
 if __name__ == "__main__":
+    os.environ["HOME"] = tempfile.mkdtemp(prefix="sb-home-")   # never the real home
     test_per_shot_fields_in_order()
     test_numbered_contact_sheets_and_pages_for_large_plans()
     test_selective_revision_scoped_invalidation()

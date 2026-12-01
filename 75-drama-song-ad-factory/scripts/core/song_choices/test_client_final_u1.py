@@ -336,6 +336,8 @@ def test_questions_and_change_requests_are_never_an_approval(reply):
     "ok but make it shorter", "great question, how long is it?",
     "why does it cost so much? ok", "wait ok", "stop", "go but change the song",
     "what will it cost", "ok " * 9,
+    "thanks", "thank you", "great thanks", "ok", "okay", "fine", "i love it",
+    "please", "you", "Thanks!", "perfect", "sounds good", "yes thanks",
 ])
 def test_a_recap_go_needs_a_clean_go(reply):
     import final_recap as FR

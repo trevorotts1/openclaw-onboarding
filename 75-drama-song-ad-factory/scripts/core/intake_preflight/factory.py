@@ -1401,8 +1401,7 @@ def _apply_client_keep(run_dir):
     if kept_vid:
         inv = {str(v): str(k) for k, v in (st.get("variants") or {}).items()}
         n = inv.get(kept_vid, kept_vid if kept_vid in ("1", "2", "3") else "")
-    n = n or sc._named_version(dec.get("reply")) or sc._sole_presented_version(str(run_dir)) \
-        or sc._sole_failed_version(str(run_dir))
+    n = n or sc._named_version(dec.get("reply")) or sc._sole_presented_version(str(run_dir))
     if not n:
         return "ask", sc.WHICH_ONE
     try:

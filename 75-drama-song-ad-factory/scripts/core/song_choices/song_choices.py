@@ -2071,7 +2071,7 @@ def record_fork_decision(run_dir, reply, who=None, channel="card", at=None, vari
     _write(run_dir, FORK_FILE, dict(doc, decisions=log + [rec]))
     if ans == "keep_one":
         named = str(variant or "").strip() or _named_version(reply) \
-            or _sole_presented_version(run_dir) or _sole_failed_version(run_dir)
+            or _sole_presented_version(run_dir)
         if named:
             rec["client_kept"] = record_client_kept(
                 run_dir, named, reply, who=who, channel=channel, at=stamp)["variant"]
@@ -2089,23 +2089,6 @@ def _named_version(reply):
 def _sole_presented_version(run_dir):
     nums = _presented_numbers(run_dir)
     return nums[0] if len(nums) == 1 else ""
-
-
-def _sole_failed_version(run_dir):
-    """The ONE take the judge failed, when the run has exactly one: determined
-    by the recorded concerns (else the presented take that is not offered), not
-    guessed. '' when two or more failed -- the client must name one."""
-    st = _state(run_dir) or {}
-    bad = sorted(str(n) for n in (st.get("concerns") or {}))
-    if not bad:
-        offered = set(str(n) for n in (st.get("offered") or {}))
-        seen = {}
-        for p in st.get("presented") or []:
-            m = re.match(r"^([123]) - ", os.path.basename(str(p)))
-            if m and m.group(1) not in offered:
-                seen[m.group(1)] = True
-        bad = sorted(seen)
-    return bad[0] if len(bad) == 1 else ""
 
 
 def fork_decision(run_dir):
