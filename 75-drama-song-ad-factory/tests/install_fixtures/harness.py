@@ -433,16 +433,14 @@ def control_version_drift(fx, candidate, parent):
     control(parent, "version-drift", body)
 
 
-def control_symlink_dereferenced(fx, candidate, parent):
+def control_shared_bridge_emptied(fx, candidate, parent):
     def body(sb):
         installed = install(fx, candidate, sb)
-        link = installed["install_dir"] / "shared-bridge"
-        target = link.resolve()
-        link.unlink()
-        shutil.copytree(target, link, symlinks=True)
+        bridge = installed["install_dir"] / "shared-bridge" / "studio_bridge.py"
+        bridge.unlink()
         hit = control_checks(fx, candidate, sb, installed, "shared-bridge keeps the flavor's shape")
-        check("control: dereferenced symlink detected", hit, "no FAIL row matched")
-    control(parent, "symlink-dereferenced", body)
+        check("control: emptied shared-bridge detected", hit, "no FAIL row matched")
+    control(parent, "shared-bridge-emptied", body)
 
 
 def control_import_from_checkout(fx, candidate, parent):
@@ -526,7 +524,7 @@ def self_check(args):
         control_missing_entrypoint(load_fixture("onb"), onb, parent)
         control_version_drift(load_fixture("onb"), onb, parent)
         control_import_from_checkout(load_fixture("onb"), onb, parent)
-        control_symlink_dereferenced(load_fixture("n999"), n999, parent)
+        control_shared_bridge_emptied(load_fixture("n999"), n999, parent)
 
         after = sentinel_snapshot()
         changed = [k for k in before if before[k] != after.get(k)]
