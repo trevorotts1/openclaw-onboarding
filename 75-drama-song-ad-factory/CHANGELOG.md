@@ -4,6 +4,17 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.216 - 2026-12-01 - Agnes picture prompts: per-clip writers, band 5,000-19,000, place from the world
+
+- **Prompt writers fan out.** New `keyframes/still_writer.py`: one writer per clip (its start and end picture), a 90-second ad is 9 writers at once, each one dispatch on the run's BUILD binding with a receipt; the joiner writes `storyboard/still-parts.json`. A part is checked in code before it is kept (locked World Bible place, camera facts through `camera_shot_rules`, no look-banned word, no repeated filler). Missing parts hold the clip `STILL_PARTS_MISSING`.
+- **Fixed picture lock.** New `keyframes/picture_lock.py` and `keyframes/still_text.py`: look, identity, wardrobe, expression, no-text rules and negatives are copied from approved records only; the per-shot place comes from the still's own place block.
+- **Band.** The Agnes picture prompt band is 5,000-19,000 characters, target 9,000; never padded, no on-screen words.
+- **Place.** `agnes_plan.beat_place` and `place_spans` take each story beat's place from the World Bible scene, not from hand text.
+- **World Bible.** New `world_bible/author_revision.py` re-authors a revision from approved records through one BUILD dispatch checked by the CHECK binding; written only when both pass.
+- Tests added or updated in `agnes_plan`, `keyframes`, `world_bible` and `intake_preflight`.
+- **Card picks reach the Agnes door.** A run's four picks may sit in `control/card-receipt-block.json` while `control/card-receipt.json` holds only the Agnes answer and the storyboard approval; the Agnes request files and the dispatch card check read only the second and refused `CARD_UNANSWERED`. New `card_gate.fill_from_run` / `load_run_card` (read-only, never invents a record, recorded answers carried exactly, video model never compared to Agnes). `agnes_plan` still-files, the clip request writer and the pricing reader use it, and `agnes_dispatch.gate_chain` completes a thin card from the run folder before the card check. Tests added in `style_defaults` and `agnes_dispatch`.
+- **Band loader finds the 999 layout.** `prompt_builder._agnes_skill_dir` also looks in `installer-registration/helpers/` so `63-agnes-image/models.json` resolves in the 999-setup tree (fixes `PICTURE_BAND_UNRESOLVED`). Test: `prompt_templates/test_agnes_band_layout.py`.
+
 ## v2.9.215 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
 
 Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.

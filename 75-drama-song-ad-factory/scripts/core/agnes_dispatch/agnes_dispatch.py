@@ -281,6 +281,26 @@ def _gate_request(kind, request):
     return gate_req
 
 
+def _fill_card(gate_req, run_dir):
+    """The gate request with its card record completed from the run folder.
+
+    Only when the request's own card lacks the four picks, and only when the
+    run's stamped block on disk holds all four. The recorded answers (video
+    model included) are never changed; nothing is written.
+    """
+    if not run_dir or card_gate_refusal(gate_req) is None:
+        return gate_req
+    try:
+        from style_defaults import card_gate as CG
+        rec = gate_req.get("card_receipt")
+        filled = CG.fill_from_run(rec if isinstance(rec, dict) else {}, run_dir)
+        if CG.missing_fields(filled):
+            return gate_req
+        return dict(gate_req, card_receipt=filled)
+    except Exception:  # noqa: BLE001 - the gate stays shut
+        return gate_req
+
+
 def gate_chain(kind, request, prompt, save_dir, run_dir, ids):
     """The imported gate chain in BUILD-PLAN order. -> None when all open."""
     model = VIDEO_MODEL if kind == "video" else IMAGE_MODEL
@@ -329,6 +349,7 @@ def gate_chain(kind, request, prompt, save_dir, run_dir, ids):
                     evidence={"generated": False})
 
     # 6. F15: no paid job on an unanswered card.
+    gate_req = _fill_card(gate_req, run_dir)
     card = card_gate_refusal(gate_req)
     if card is not None:
         return _env(ids, "waiting", card.get("reason_code") or "CARD_UNANSWERED",
