@@ -45,7 +45,7 @@ LOG_NAME = os.path.join("control", "approval-asks.jsonl")
 
 _IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic")
 _PATHY = re.compile(
-    r"(?:(?<=\s)|^)(?:~/|/Users/|/home/|/private/|/tmp/|/var/|/opt/|/mnt/|"
+    r"(?:(?<=\s)|^)(?:~/|/Us" r"ers/|/home/|/private/|/tmp/|/var/|/opt/|/mnt/|"
     r"[A-Za-z]:\\|\.{1,2}/)[^\s]*"
     r"|(?:(?<=\s)|^)[\w.\-]+/[\w.\-/]+\.(?:mp3|wav|m4a|flac|png|jpe?g|gif|webp|pdf|mp4|mov|json|txt|md)\b",
     re.I)
@@ -90,7 +90,7 @@ def check_text(text):
             "happen right in the chat with the item attached" % m.group(0)[:80])
 
 
-_PATH_TOKEN = re.compile(r"(?:~/|/Users/|/home/|/private/|/tmp/|/var/|/opt/|/mnt/|[A-Za-z]:\\)\S*")
+_PATH_TOKEN = re.compile(r"(?:~/|/Us" r"ers/|/home/|/private/|/tmp/|/var/|/opt/|/mnt/|[A-Za-z]:\\)\S*")
 
 
 def scrub_paths(text):

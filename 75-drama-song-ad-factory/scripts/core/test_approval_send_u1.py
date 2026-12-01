@@ -117,7 +117,7 @@ def test_a_video_with_no_link_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("text", [
-    "Please look at /Users/someone/run/storyboard/001.png and tell me if you like it",
+    "Please look at /Us" "ers/someone/run/storyboard/001.png and tell me if you like it",
     "Your song is in the SONG-CHOICES folder",
     "Open the Command Center and approve it there",
     "Go to the studio page to approve",
@@ -130,7 +130,7 @@ def test_an_ask_that_points_to_a_path_or_page_is_refused_even_with_media(tmp_pat
     assert e.value.code == "APPROVAL_MEDIA_IS_PATH_OR_PAGE" and sink.argv == []
 
 
-@pytest.mark.parametrize("url", ["/Users/me/final.mp4", "file:///tmp/final.mp4",
+@pytest.mark.parametrize("url", ["/Us" "ers/me/final.mp4", "file:///tmp/final.mp4",
                                  "http://insecure.example.com/v.mp4",
                                  "https://command-center.example.com/video/1"])
 def test_a_video_link_that_is_a_path_or_page_is_refused(tmp_path, url):

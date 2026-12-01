@@ -304,8 +304,7 @@ def test_the_real_measure_survives_a_detector_that_refuses_to_load(tmp_path, mon
     check could not run; the take is then presented and can be kept."""
     import subprocess
     import types
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg is required")
+    assert shutil.which("ffmpeg"), "ffmpeg is required for this test"
     wav = str(tmp_path / "paid.wav")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                     "sine=frequency=440:duration=3", wav], check=True)
