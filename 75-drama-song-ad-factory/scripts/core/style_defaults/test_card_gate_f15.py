@@ -229,7 +229,7 @@ def test_fill_from_run_uses_the_stamped_block():
             json.dump({"answers": {"video_style": "Lifelike 3D"}}, fh)
         check("an incomplete block fills nothing",
               CG.missing_fields(CG.load_run_card(d))
-              == ["audio_style", "length", "video_model"])
+              == list(CG.CARD_REQUIRED_FIELDS))
 
 
 def test_dispatch_refuses_paid_job_without_card():

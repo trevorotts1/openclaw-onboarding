@@ -12,8 +12,8 @@ import tempfile
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(CORE))
 sys.path.insert(0, str(CORE / "world_bible"))
+sys.path.insert(0, str(CORE))  # CORE stays first: the package, not world_bible.py
 
 import test_world_writer_s75_t08 as TW  # noqa: E402
 from choice_card.intake_card import ai_models as AM  # noqa: E402
