@@ -125,7 +125,7 @@
       "--cost",
       "{COST_MINOR}"
     ],
-    "produces": "Keyframe images for every planned shot, delivered only after `final_assembler`-independent QC records exist.",
+    "produces": "Keyframe images for every planned shot, delivered only after `final_assembler`-independent QC records exist. Every image-to-video clip has a START picture (`storyboard/stills.json`) and an END picture (`storyboard/end-stills.json`), so 10 clips = 20 pictures; a model that takes no end frame (MiniMax H3) keeps the start picture and the plan names it `END_FRAME_UNSUPPORTED` (`frame_support`).",
     "placeholders": [
       "COST_MINOR",
       "MODEL",
@@ -157,7 +157,7 @@
       "--cost",
       "{COST_MINOR}"
     ],
-    "produces": "Per-shot video clips on reserved KIE attempts (model id from `video_router`). The lip-sync windows keep THIS row verbatim on the Agnes path too. MiniMax H3 (`minimax-h3/*`) refuses a hand-written prompt: build its request with `python3 scripts/core/prompt_templates/make_h3_request.py --spec <spec.json> --characters <chars.json> --first-frame-url <https url> --out \"$RUN/generation/video-req/shot-NN.json\" [--card-receipt ...] [--storyboard-plan ...] [--storyboard-review ...]`, which assembles through `prompt_templates.assemble_h3`, measures the model's own band (5,000-6,800 of a 7,000 cap) and attaches the matching `prompt_receipt`; never substitute another model to get a prompt through.",
+    "produces": "Per-shot video clips on reserved KIE attempts (model id from `video_router`). The lip-sync windows keep THIS row verbatim on the Agnes path too. MiniMax H3 (`minimax-h3/*`) refuses a hand-written prompt: build its request with `python3 scripts/core/prompt_templates/make_h3_request.py --spec <spec.json> --characters <chars.json> --first-frame-url <https url> --out \"$RUN/generation/video-req/shot-NN.json\" [--card-receipt ...] [--storyboard-plan ...] [--storyboard-review ...]`, which assembles through `prompt_templates.assemble_h3`, measures the model's own band (5,000-6,800 of a 7,000 cap) and attaches the matching `prompt_receipt`; never substitute another model to get a prompt through. START AND END PICTURE (Trevor 2026-12-01): every image-to-video clip sends its approved start picture AND its approved end picture. Link each one with `python3 scripts/core/kie_dispatch/kie_dispatch.py upload-storyboard-frame --run-dir \"$RUN\" --shot-id <shot> --role start` and again with `--role end` (the end field is bound only by an end-role receipt), then write the request with `python3 scripts/core/choice_card/video_models/video_models.py request --state-store <state> --run-id <id> --prompt-file <prompt> --duration <s> --first-frame-url <start link> --last-frame-url <end link> --out <req.json>`; a model that takes an end picture is refused `END_FRAME_URL_MISSING` without one, and a model that takes none (MiniMax H3) keeps the start picture and records `END_FRAME_UNSUPPORTED`.",
     "placeholders": [
       "COST_MINOR",
       "MODEL",
@@ -171,17 +171,17 @@
       "scripts/core/agnes_dispatch/agnes_dispatch.py",
       "image",
       "--request",
-      "{RUN}/generation/req.json",
+      "{RUN}/generation/segments/segment-{SEGMENT}-{ROLE}-req.json",
       "--prompt-file",
-      "{RUN}/generation/req.prompt.txt",
+      "{RUN}/generation/segments/segment-{SEGMENT}-{ROLE}.prompt.txt",
       "--save-dir",
-      "{RUN}/generation",
+      "{RUN}/generation/segments/segment-{SEGMENT}",
       "--ledger",
       "{RUN}/spend.sqlite3",
       "--run-id",
       "{RUN_ID}",
       "--logical-key",
-      "keyframes",
+      "keyframe-seg-{SEGMENT}-{ROLE}",
       "--attempt-id",
       "",
       "--aspect-ratio",
@@ -191,10 +191,12 @@
       "--stage",
       "image-keyframes"
     ],
-    "produces": "Agnes path only (`agnes.answer == \"yes\"`): the same keyframes from Agnes Image 2.5 Flash at 2K, no words in the picture (`onscreen_text.no_text_block()` in the prompt, bake or overlay per `onscreen_text.decide`), one spend_ledger row at cost 0 plus one quota row. Replaces the `image-keyframes` row; every other row is untouched.",
+    "produces": "Agnes path only (`agnes.answer == \"yes\"`): the keyframes from Agnes Image 2.5 Flash at 2K, no words in the picture (`onscreen_text.no_text_block()` in the prompt, bake or overlay per `onscreen_text.decide`). TWO pictures per clip (Trevor 2026-12-01): `next` hands out one job per segment and role (`{ROLE}` is `start` or `end`), so 10 clips = 20 pictures and a 90 s ad = 9 clips = 18 pictures. Each picture is `generation/segments/segment-{SEGMENT}/keyframe-seg-{SEGMENT}-{ROLE}.png`, logical key `keyframe-seg-{SEGMENT}-{ROLE}`, one spend_ledger row at cost 0 plus one quota row. The prompt and request files each job reads are written from the prompt templates (never by hand) by `python3 scripts/core/agnes_plan/agnes_plan.py still-files --run-dir \"$RUN\" --segment N --clips M`; `next` writes them and lists that command as the job's `prepare`. After both pictures exist, `python3 scripts/core/agnes_dispatch/agnes_dispatch.py frame-urls --run-dir \"$RUN\" --segment N` uploads them and records their web links in `control/agnes-frame-urls.json`. Replaces the `image-keyframes` row; every other row is untouched.",
     "placeholders": [
       "RUN",
-      "RUN_ID"
+      "RUN_ID",
+      "SEGMENT",
+      "ROLE"
     ]
   },
   "agnes-video-segment": {
@@ -225,7 +227,7 @@
       "--stage",
       "video-generation"
     ],
-    "produces": "Agnes path only: ONE fixed 10-second clip for segment `<segment>` (`segments = ceil(delivered / 10)`), run as a background job with at most 2 in flight, polling no faster than every 15 seconds, cost 0. `next` hands out one segment at a time and answers `waiting` (`agnes-video-running`, or `agnes-quota-next-day` until the next 00:00 UTC reset) while they run. Lip-sync windows never use this row: they keep `video-generation`.",
+    "produces": "Agnes path only: ONE fixed 10-second clip for segment `<segment>` (`segments = ceil(delivered / 10)`), made from that segment's approved START picture (`first_frame`) and approved END picture (`last_frame`) sent together in keyframe mode; both links are read from `generation/segments/segment-{SEGMENT}-req.json` and a clip missing either one is refused `AGNES_END_FRAME_MISSING`. Run as a background job with at most 2 in flight, polling no faster than every 15 seconds, cost 0. `next` hands out one segment at a time and answers `waiting` (`agnes-video-running`, or `agnes-quota-next-day` until the next 00:00 UTC reset) while they run. Lip-sync windows never use this row: they keep `video-generation`.",
     "placeholders": [
       "RUN",
       "RUN_ID",

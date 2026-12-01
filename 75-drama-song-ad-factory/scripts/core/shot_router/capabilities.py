@@ -40,9 +40,11 @@ PROVIDER_CAPABILITY_UNKNOWN = "PICTURE_CAPABILITY_UNKNOWN"
 
 #: The frame field names a registry entry uses for a start or an end picture.
 FIRST_FRAME_FIELDS = frozenset({"first_frame", "first_frame_url",
-                                "first_frame_image_url", "start_frame"})
+                                "first_frame_image_url", "start_frame",
+                                "image_url", "start_image_url"})
 LAST_FRAME_FIELDS = frozenset({"last_frame", "last_frame_url",
-                               "last_frame_image_url", "end_frame"})
+                               "last_frame_image_url", "end_frame",
+                               "end_image_url", "tail_image_url"})
 
 #: Capability keys this module emits; routes.py reads ``start_plus_end_in_one_request``.
 CAPABILITY_KEYS = (
@@ -50,11 +52,29 @@ CAPABILITY_KEYS = (
     "tasks",
     "control_fields",
     "start_plus_end_in_one_request",
+    "frames_per_clip",
+    "end_frame_reason",
     "max_reference_images",
     "duration_window_seconds",
     "resolutions",
     "cap_status",
 )
+
+
+def _frame_support():
+    core = HERE.parent
+    if str(core) not in sys.path:
+        sys.path.insert(0, str(core))
+    import frame_support
+    return frame_support
+
+
+class _LazyFS:
+    def __getattr__(self, name):
+        return getattr(_frame_support(), name)
+
+
+FS = _LazyFS()
 
 
 def _prompt_limits():
@@ -132,11 +152,22 @@ def model_capability(entry):
         has_first and has_last and room_for_two
         and not _frame_or_media_contradicts(entry)
     )
+    # Trevor 2026-12-01: the frame-support table is the one answer to "does
+    # this model take a start AND an end picture"; a model it names settles it.
+    per_clip, end_reason = FS.frames_per_clip(entry.get("canonical_model_id"), entry)
+    named = end_reason is None or ":" not in str(end_reason) or \
+        str(end_reason).startswith("END_FRAME_UNSUPPORTED")
+    if per_clip == 2:
+        start_plus_end = True
+    elif named and str(end_reason or "").startswith("END_FRAME_UNSUPPORTED"):
+        start_plus_end = False
     return {
         "model": entry.get("canonical_model_id"),
         "tasks": list(entry.get("tasks") or []),
         "control_fields": sorted(fields),
         "start_plus_end_in_one_request": start_plus_end,
+        "frames_per_clip": 2 if start_plus_end else 1,
+        "end_frame_reason": None if start_plus_end else end_reason,
         "max_reference_images": refs,
         "duration_window_seconds": entry.get("duration_window_seconds"),
         "resolutions": list(entry.get("resolutions") or []),

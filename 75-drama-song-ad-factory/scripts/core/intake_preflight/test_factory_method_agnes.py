@@ -162,7 +162,14 @@ def storyboard_fixture(run, *, shots=None, contracts=None, stills=None, count=3,
             stills[sid] = str(path)
     if not any(s.get("product_visibility") == "featured" for s in shots):
         shots[len(shots) // 2]["product_visibility"] = "featured"
-    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills)):
+    # Trevor 2026-12-01: every clip has an approved START and END picture.
+    end_stills = {}
+    for shot in shots:
+        end_path = sb / (shot["shot_id"] + "-end.png")
+        end_path.write_bytes(b"synthetic local fixture end still " + shot["shot_id"].encode())
+        end_stills[shot["shot_id"]] = str(end_path)
+    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills),
+                       ("end-stills.json", end_stills)):
         (sb / name).write_text(json.dumps(data), encoding="utf-8")
     if approve:
         pending = approval_runner.run(str(run), lambda message, images: None)
@@ -226,7 +233,30 @@ def make_run(tmp, stage, method=None, agnes=None, progress=None,
     if stage == "video-generation" and storyboard == "approved":
         storyboard_fixture(run, count=6, duration=60, approve=True)
         _seed_recap(run)
+    if stage == "video-generation" and agnes == "yes":
+        seed_agnes_pictures(run)
     return run
+
+
+def seed_agnes_pictures(run, segments=10, with_end=True):
+    """Both approved pictures and their links for every Agnes segment."""
+    from frame_support import approved_frames as AF
+    urls = {}
+    for n in range(1, segments + 1):
+        if with_end:
+            AF.adopt(run, n)       # the client-approved pictures are the clip's pictures
+        for role in ("start", "end"):
+            if role == "end" and not with_end:
+                continue
+            path = Path(run) / "generation/segments" / ("segment-%d" % n) / (
+                "keyframe-seg-%d-%s.png" % (n, role))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.is_file():
+                path.write_bytes(b"synthetic agnes picture %d %s" % (n, role.encode()))
+            urls["keyframe-seg-%d-%s" % (n, role)] = (
+                "https://cdn.example.invalid/seg-%d-%s.png" % (n, role))
+    (Path(run) / "control" / "agnes-frame-urls.json").write_text(
+        json.dumps(urls), encoding="utf-8")
 
 
 def _seed_recap(run):

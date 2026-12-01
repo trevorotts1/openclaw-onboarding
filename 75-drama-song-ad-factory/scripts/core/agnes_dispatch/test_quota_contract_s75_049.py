@@ -30,6 +30,9 @@ import agnes_dispatch.agnes_dispatch as A   # noqa: E402 (module under test)
 import agnes_quota as Q                      # noqa: E402 (the real ledger)
 import spend_ledger as L                     # noqa: E402 (same core/ tree)
 
+#: Every clip carries a START and an END picture link (Trevor 2026-12-01).
+START_URL = "https://cdn.example.invalid/start.png"
+END_URL = "https://cdn.example.invalid/end.png"
 FAKE_KEY = "cpk-FAKE-KEY-s75-049-never-a-real-key"
 BIG_PROMPT = ("The character stands in the kitchen, breathing hard, hands flat "
               "on the counter, morning light cutting across her face. ") * 160
@@ -186,7 +189,8 @@ def request():
 def video(run, quota, **kw):
     args = dict(save_dir=run.save, ledger_db=run.ledger, run_id="run-t",
                 logical_key="seg-1", attempt_id="a1", prompt=BIG_PROMPT,
-                quota=quota, key=FAKE_KEY, pool_dir=run.pool)
+                quota=quota, key=FAKE_KEY, pool_dir=run.pool,
+                first_frame=START_URL, last_frame=END_URL)
     args.update(kw)
     return A.dispatch_video(request(), **args)
 

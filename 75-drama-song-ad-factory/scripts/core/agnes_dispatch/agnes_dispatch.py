@@ -16,7 +16,9 @@ Gate order, before any network call (BUILD-PLAN W1-agnes-core-U1)::
     prompt band 5,000-20,000 (video) -> seconds "10" -> key -> agnes_quota.reserve
 
 Video facts (RESEARCH 2-4, trial A 2026-10-13): model ``agnes-video-2.5-flash``,
-mode ``keyframe``, ``first_frame``, ``seconds "10"`` fixed, ``size "720P"``,
+mode ``keyframe``, ``first_frame`` AND ``last_frame`` (Trevor 2026-12-01: a
+start picture and an end picture for every clip; a clip missing either is
+refused locally as ``AGNES_END_FRAME_MISSING``), ``seconds "10"`` fixed, ``size "720P"``,
 ``aspect_ratio``, no ``n``; AT MOST 2 video jobs in flight per key pool (file
 lock in the quota folder); 503 ``video_queue_full`` and 429 back off and
 resubmit (never counted as submitted), each at most 6 tries, then the door
@@ -724,11 +726,19 @@ def _poll(video_id, transport, key, sleep, clock, poll_s, timeout_s):
 
 def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
                    attempt_id, prompt="", seconds=None,
-                   aspect_ratio=None, first_frame=None, poll_s=POLL_MIN_S,
+                   aspect_ratio=None, first_frame=None, last_frame=None,
+                   end_frame_required=True, poll_s=POLL_MIN_S,
                    timeout_s=None, run_dir=None, pool_dir=None, quota=None,
                    key=None, transport=None, sleep=time.sleep,
                    clock=time.monotonic, owner="agnes-dispatch", stage=None):
-    """One fixed 10-second Agnes video clip -> one envelope. Never raises."""
+    """One fixed 10-second Agnes video clip -> one envelope. Never raises.
+
+    Trevor's rule (2026-12-01): every image-to-video clip uses TWO approved
+    pictures, a START image (``first_frame``) and an END image
+    (``last_frame``), sent together in keyframe mode. With
+    ``end_frame_required`` (the default) a clip missing either picture is
+    refused locally, before anything is reserved or sent.
+    """
     ids = _ids(run_id, logical_key, attempt_id)
     stage = stage or "agnes-video"
     send = dict(request) if isinstance(request, dict) else {}
@@ -755,6 +765,28 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
                     "seconds %r was refused locally - nothing was reserved and "
                     "nothing was sent." % (VIDEO_SECONDS, seconds),
                     evidence={"seconds": seconds, "generated": False})
+
+    frame = first_frame
+    if frame is None:
+        frame = send.get("first_frame")
+        if frame is None and isinstance(send.get("input"), dict):
+            frame = send["input"].get("first_frame")
+    end = last_frame
+    if end is None:
+        end = send.get("last_frame")
+        if end is None and isinstance(send.get("input"), dict):
+            end = send["input"].get("last_frame")
+    if end_frame_required and not (frame and end):
+        missing = [n for n, v in (("first_frame", frame), ("last_frame", end))
+                   if not v]
+        return _env(ids, "rejected", "AGNES_END_FRAME_MISSING",
+                    "every Agnes clip needs an approved START picture "
+                    "(first_frame) AND an approved END picture (last_frame); "
+                    "%s missing. Nothing was reserved and nothing was sent."
+                    % " and ".join(missing),
+                    evidence={"first_frame_set": bool(frame),
+                              "last_frame_set": bool(end),
+                              "generated": False})
 
     secrets_key = resolve_key(key)
     if not secrets_key:
@@ -786,7 +818,9 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
     if refused is not None:
         return refused
 
-    digest = L.digest_request({"request": send, "prompt": prompt or ""})
+    digest = L.digest_request({"request": send, "prompt": prompt or "",
+                               "first_frame": frame or "",
+                               "last_frame": end or ""})
     planned = L.plan(ledger_db, run_id, logical_key, attempt_id, digest, 0,
                      stage=stage, owner=owner)
     if planned["outcome"] != "ok":
@@ -810,11 +844,6 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
     try:
         receipt_path, _record = prompt_receipt(save_dir, ids, run_id, prompt,
                                                digest, verdict)
-        frame = first_frame
-        if frame is None:
-            frame = send.get("first_frame")
-            if frame is None and isinstance(send.get("input"), dict):
-                frame = send["input"].get("first_frame")
         body = {"model": VIDEO_MODEL, "prompt": prompt or "",
                 "mode": MODE_KEYFRAME, "seconds": str(seconds),
                 "size": VIDEO_SIZE,
@@ -822,6 +851,8 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
                                     or DEFAULT_ASPECT_RATIO)}
         if frame:
             body["first_frame"] = frame
+        if end:
+            body["last_frame"] = end
 
         with video_slot(pool, sleep):
             send_one = _transport(transport)
@@ -926,6 +957,8 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
                 evidence={"generated": True, "model": VIDEO_MODEL,
                           "seconds": VIDEO_SECONDS,
                           "aspect_ratio": body["aspect_ratio"],
+                          "first_frame_set": bool(frame),
+                          "last_frame_set": bool(end),
                           "task_id": made, "saved_paths": [path], "sha256": sha,
                           "polls": polls, "actual_cost": 0,
                           "warnings": ["PROMPT_UNDER_BAND"] if verdict == "FLAG"
@@ -1045,8 +1078,10 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
                         state_version=settle.get("state_version", 0))
         quota_outcome = "succeeded"
         return _env(ids, "ok", "AGNES_IMAGE_OK",
-                    "the still is saved; use it as the segment's first_frame.",
+                    "the still is saved; use it as the segment's first_frame or "
+                    "last_frame, per its role (start or end picture).",
                     evidence={"generated": True, "model": IMAGE_MODEL,
+                              "frame_role": send.get("frame_role"),
                               "size": body["size"], "ratio": body["ratio"],
                               "saved_paths": [path], "sha256": sha,
                               "actual_cost": 0, "warnings": [],
@@ -1065,6 +1100,83 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
 
 
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# frame links: Agnes takes web links only, never a local path
+# ---------------------------------------------------------------------------
+
+FRAME_URLS_FILE = "agnes-frame-urls.json"
+
+
+def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
+                       roles=("start", "end")):
+    """Upload one segment's approved START and END pictures; record their links.
+
+    Agnes keyframe mode reads ``first_frame`` and ``last_frame`` as web links.
+    This is the one step that makes them: each approved picture
+    (``generation/segments/segment-N/keyframe-seg-N-ROLE.png``) goes through
+    Skill 74's upload (the same door the lip-sync pictures use) and the link is
+    written to ``control/agnes-frame-urls.json`` under ``keyframe-seg-N-ROLE``,
+    with the picture's sha256 beside it. A missing picture refuses by name and
+    nothing is uploaded. No Agnes call, no spend. Whether Agnes accepts a link
+    on that host is checked by the first real clip, not asserted here.
+    """
+    root = Path(run_dir).expanduser().resolve()
+    n = int(segment)
+    files = {}
+    for role in roles:
+        path = (root / "generation" / "segments" / ("segment-%d" % n)
+                / ("keyframe-seg-%d-%s.png" % (n, role)))
+        if not (path.is_file() and path.stat().st_size > 0):
+            return {"outcome": "rejected", "reason_code": "AGNES_FRAME_PICTURE_MISSING",
+                    "detail": "segment %d has no %s picture at %s; nothing uploaded"
+                              % (n, role, path)}
+        files[role] = path
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        from frame_support import approved_frames as AF
+        bound = AF.refusal(root, n)
+    except Exception as exc:          # noqa: BLE001  never skip the binding
+        return {"outcome": "rejected", "reason_code": "AGNES_FRAME_BINDING_UNAVAILABLE",
+                "detail": "the approved-picture binding could not be loaded (%s); "
+                          "nothing uploaded" % type(exc).__name__}
+    if bound:                         # the client approved exactly these pictures
+        return {"outcome": "rejected", "reason_code": bound["reason_code"],
+                "detail": bound["detail"]}
+    if uploader is None:
+        from lip_sync.lip_gate import picture_gate as PG
+        uploader = PG.adapter_uploader(adapter_path=adapter_path)
+    book_path = root / "control" / FRAME_URLS_FILE
+    try:
+        book = json.loads(book_path.read_text(encoding="utf-8"))
+        if not isinstance(book, dict):
+            book = {}
+    except (OSError, ValueError):
+        book = {}
+    shas = dict(book.get("_sha256") or {})
+    made = {}
+    for role, path in files.items():
+        key = "keyframe-seg-%d-%s" % (n, role)
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        if book.get(key) and shas.get(key) == sha:
+            made[key] = book[key]               # these exact bytes already have a link
+            continue
+        url = uploader(str(path))
+        if not (isinstance(url, str) and url.startswith("https://")):
+            return {"outcome": "rejected", "reason_code": "AGNES_FRAME_URL_MISSING",
+                    "detail": "the upload for %s returned no https link" % key}
+        book[key] = url
+        shas[key] = sha
+        made[key] = url
+    book["_sha256"] = shas
+    book_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = book_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(book, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(str(tmp), str(book_path))
+    return {"outcome": "ok", "segment": n, "urls": made, "file": str(book_path)}
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -1094,10 +1206,30 @@ def main(argv=None):
                            help="Poll interval in seconds (never under %d)."
                                 % POLL_MIN_S)
             x.add_argument("--first-frame", default=None)
+            x.add_argument("--last-frame", default=None,
+                           help="The approved END picture link; required "
+                                "(every clip has a start and an end picture).")
             x.add_argument("--pool-dir", default=None,
                            help="The quota folder that holds the 2 in-flight "
                                 "video slots.")
+    fu = subs.add_parser("frame-urls", help="Upload a segment's approved start and "
+                         "end pictures and record their web links (no Agnes call).")
+    fu.add_argument("--run-dir", required=True)
+    fu.add_argument("--segment", type=int, required=True)
+    fu.add_argument("--adapter", default=None)
     args = ap.parse_args(argv)
+
+    if args.cmd == "frame-urls":
+        try:
+            out = publish_frame_urls(args.run_dir, args.segment,
+                                     adapter_path=args.adapter)
+        except Exception as exc:                        # noqa: BLE001
+            out = {"outcome": "rejected",
+                   "reason_code": "AGNES_FRAME_UPLOAD_FAILED",
+                   "detail": str(exc)[:300]}
+        json.dump(out, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+        return 0 if out.get("outcome") == "ok" else 2
 
     with open(args.request, encoding="utf-8") as fh:
         request = json.load(fh)
@@ -1114,7 +1246,8 @@ def main(argv=None):
                   stage=args.stage)
     if args.cmd == "video":
         env = dispatch_video(request, seconds=args.seconds,
-                             first_frame=args.first_frame, poll_s=args.poll_s,
+                             first_frame=args.first_frame,
+                             last_frame=args.last_frame, poll_s=args.poll_s,
                              pool_dir=args.pool_dir, **common)
     else:
         env = dispatch_image(request, **common)

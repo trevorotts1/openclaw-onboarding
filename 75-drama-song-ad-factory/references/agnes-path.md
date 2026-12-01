@@ -70,9 +70,9 @@ and no silent switch of provider.
 | music | **unchanged — Suno via KIE** |
 | continuity-bible | unchanged; the character reference set is Agnes Image |
 | storyboard | unchanged, plus the 10-second segment plan |
-| image-keyframes | Agnes Image, 2K, 9:16, no words in the picture by default |
-| storyboard approval | unchanged (cards + stills) |
-| video-generation (motion) | Agnes video, keyframe mode, **fixed 10-second clips** |
+| image-keyframes | Agnes Image, 2K, 9:16, no words in the picture by default; **two pictures per clip, a start and an end** |
+| storyboard approval | cards + **both pictures of every clip** shown in the chat ("Shot N - start", "Shot N - end") |
+| video-generation (motion) | Agnes video, keyframe mode (`first_frame` + `last_frame`), **fixed 10-second clips** |
 | video-generation (lip-sync) | **unchanged — KIE Kling**; the close-up still may be Agnes |
 | qc-retakes | unchanged rule (≤ 2 per unit); an Agnes retake draws from quota |
 | assembly, clips, final-qc, delivery | unchanged, plus clip conform and the frame-text gate |
@@ -93,8 +93,20 @@ receipts, prompt compliance and resume behave exactly as they do for a paid job.
   60 s → 6 clips, 90 s → 9, 3 min → 18, 5 min → 30.
 - **Agnes length cap (Trevor 2026-10-13): 5 minutes.** 7- and 10-minute episodes are
   KIE-only; no run is ever split across days.
-- One still per segment is made first (Agnes Image 2K), approved with the storyboard,
-  and used as that segment's first frame.
+- **Two pictures per segment** (Trevor 2026-12-01): a START picture and an END picture
+  are made first (Agnes Image 2K), approved with the storyboard, and sent together as
+  that segment's `first_frame` and `last_frame` (vendor keyframe mode,
+  https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md). 10 clips = 20 pictures; a
+  90 s ad = 9 clips = 18 pictures. Each clip uses its own approved pictures: the
+  previous clip's extracted last frame is a continuity check, never the next clip's
+  first frame. Agnes takes web links only, so both pictures need a link
+  (`control/agnes-frame-urls.json`); without one the segment waits `AGNES_FRAME_URL_MISSING`.
+  `python3 scripts/core/agnes_dispatch/agnes_dispatch.py frame-urls --run-dir "$RUN"
+  --segment N` uploads both approved pictures through Skill 74 and writes those links
+  (whether Agnes fetches a link on that host is proven by the first live clip). The
+  prompt and request files for each picture come from `python3
+  scripts/core/agnes_plan/agnes_plan.py still-files --run-dir "$RUN" --segment N --clips M`
+  (prompt templates, in band, never hand-written).
 - Lip-sync close-ups (KIE) are cut in over parts of a segment at their measured word
   times; the Agnes clip still covers its full 10 seconds.
 - Clips are joined with the existing assembler. Each Agnes clip carries ~0.125 s more
@@ -108,7 +120,8 @@ receipts, prompt compliance and resume behave exactly as they do for a paid job.
   more keys do not add quota.
 - The quota tracker is a **planner, not a permission**: one SQLite ledger per key pool
   on the platform's persistent path. Before the video stage it asks whether
-  `clips × 10 × 1.2` fits today.
+  `clips × 10 × 1.2` fits today, and whether `clips × 2` pictures fit the 4,000-a-day
+  picture allowance (a start and an end picture per clip).
 - Fits → run now. Does not fit → the run waits **as a whole** for the next 00:00 UTC
   reset (`waiting`, reason `agnes-quota-next-day`, exit 2). **No run is split across
   days.**
@@ -219,6 +232,36 @@ that never uses Agnes reports nothing missing:
   or 4K stills, no quota-read API (the vendor publishes none — UNDETERMINED).
 - No dollar figure on an Agnes line: with Agnes chosen, the video and image lines read
   "included in your Agnes plan", plus one line reading "Agnes video time: about N of
-  your 500 seconds today".
+  your 500 seconds today" and one reading "Agnes pictures: N (a start and an end
+  picture for each of M clips)".
 - No key, no plan screenshot, no client name and no chat id in any receipt, log or
   test output.
+
+## 15. Which video models take a start AND an end picture
+
+Trevor 2026-12-01: every image-to-video clip uses a start and an end picture where the
+model can take one. The single table is `scripts/core/frame_support`; sources are the
+live KIE registry, Skill 67 `models.json` and the Agnes vendor page.
+
+| Takes both pictures | Request fields |
+|---|---|
+| Agnes `agnes-video-2.5-flash` | `first_frame` + `last_frame` |
+| `bytedance/seedance-2-5`, `bytedance/seedance-2-mini`, `wan/2-7-image-to-video`, `wan/3-0-video`, `wan/3-0-video-prime`, `google/gemini-omni-flash-1-1` | `first_frame_url` + `last_frame_url` |
+| `veo-3-1` | `image_urls=[start, end]`, `generation_type=FIRST_AND_LAST_FRAMES_2_VIDEO` |
+| `kling-3.0/video` | `image_urls=[start, end]` |
+| `kling/v2-5-turbo-image-to-video-pro` | `image_url` + `tail_image_url` |
+| `pixverse-v6/transition` | `first_frame_image_url` + `last_frame_image_url` |
+| `hailuo/02-image-to-video-standard`, `-pro` | `image_url` + `end_image_url` |
+
+| Start picture only | Why |
+|---|---|
+| `minimax-h3/image-to-video` | takes `first_frame_url` OR `last_frame_url`, never both (`END_FRAME_UNSUPPORTED`) |
+| `happyhorse-1-1/image-to-video`, `happyhorse/image-to-video`, `runway`, `hailuo/2-3-image-to-video-*` | one image only |
+| `omnihuman-2-0` (lip-sync) | audio-driven from one picture |
+| `kling-3.0-omni/image-to-video`, `pixverse-v6/image-to-video`, `gemini-omni-video` | UNDETERMINED: the catalogs disagree; one picture until settled (`END_FRAME_UNDETERMINED`) |
+
+Text-to-video, reference-to-video, motion-control and edit models are not image-to-video
+and the rule does not apply. On the KIE door each end picture is bound to
+`storyboard/end-stills.json` through `upload_storyboard_frame(..., role="end")`; an end
+picture with no approved entry is refused `PROVIDER_END_FRAME_NOT_APPROVED`, and a
+one-picture model sent an end field is refused `BOTH_FRAMES_IN_ONE_REQUEST`.

@@ -4,6 +4,10 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.9] - 2026-12-01 - models.json: end-frame fields for the image-to-video rows
+
+- `models.json`: every image-to-video row records whether the model takes an end picture and which request field carries it, read by Skill 75 `frame_support` (a start AND an end picture for every clip; MiniMax H3 keeps the start picture only).
+
 ## [v2.1.8] - 2026-11-10 - fix: retired house band removed from wire.sh, CORE_UPDATES.md and models.json (INST-001 #21)
 
 - `wire.sh` (the AGENTS.md block written to the box) and `CORE_UPDATES.md`: "house band 5K-19K" replaced by the rule 12 budget (95-100% of the verified max, never below 80%, limit from Skill 74).

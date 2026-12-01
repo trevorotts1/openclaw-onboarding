@@ -4,6 +4,53 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.215 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+
+Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
+
+- **Approved pictures are the pictures sent.** `frame_support/approved_frames.py` binds clip N's start and end pictures to the sha256 receipts in `storyboard/approval.json` (start picture of the shot on screen when the 10-second window opens, end picture of the shot on screen when it closes); a changed start or end picture refuses dispatch and the frame-link upload `AGNES_PICTURE_NOT_APPROVED`, and an empty slot fills from the approved picture.
+- **Agnes door.** `agnes_dispatch.dispatch_video` sends `first_frame` AND `last_frame`
+  together in keyframe mode, new `--last-frame` flag, and refuses a clip missing
+  either picture `AGNES_END_FRAME_MISSING` before anything is reserved.
+- **Plan, prompts, quota, price.** `agnes_plan.need` counts 2 pictures per clip;
+  `still_plan` / `still_prompts` build the start and end prompts through the prompt
+  templates (`frame_roles`, `frame_role`, band entry `agnes-video-2.5-flash`);
+  `agnes_quota.fits_today` also checks the picture allowance; the card prints
+  "Agnes pictures: N"; `catalog_calculator.image_plan` prices 2 keyframes per clip for a
+  model that takes an end frame.
+- **Other video models.** New `frame_support` table (which models take a start and an
+  end picture); `video_models.build_request` sends the end picture (Seedance
+  `last_frame_url`, Veo `image_urls[1]`); MiniMax H3 keeps the start picture and records
+  `END_FRAME_UNSUPPORTED`. `video_router` and `shot_router` read `end_image_url` and
+  `tail_image_url`; `67-kie-video/models.json` control fields corrected.
+- **KIE door.** The blanket end-frame refusal is replaced by role binding:
+  `upload_storyboard_frame(role="end")`, `storyboard/end-stills.json`,
+  `PROVIDER_END_FRAME_NOT_APPROVED`, `BOTH_FRAMES_IN_ONE_REQUEST`.
+- **Storyboard approval.** The package, the runner and the sender show both pictures
+  per shot in the chat ("Shot N - start", "Shot N - end"); a missing end picture is
+  `END_STILL_MISSING`; the end picture is bound into each shot's approval; "shot 2 end:
+  ..." redoes only that picture. `keyframes` manifest v2 plans both pictures.
+- **Factory.** `next` hands out two keyframe jobs per segment, holds a clip back until
+  both pictures and their links exist (`agnes-end-still-missing`,
+  `AGNES_FRAME_URL_MISSING`), and writes the segment request with both frames.
+- **Transitions.** `agnes_transitions` no longer chains a clip's extracted last frame
+  into the next first frame; `end_frame_check` compares it with the approved end picture.
+- **Wired into a live run (QC repair).** `kie_dispatch.py upload-storyboard-frame` takes
+  `--role start|end`, so an end picture can be bound through the real path.
+  `video_models.py request` builds the KIE shot request with `--first-frame-url` and
+  `--last-frame-url` (refuses `END_FRAME_URL_MISSING` for a model that takes both).
+  `agnes_plan.py still-files` writes each picture's prompt and request files from the
+  prompt templates (`next` writes them and lists the command as the job's `prepare`; a
+  thin spec holds the job by name, never a hand-written prompt).
+  `agnes_dispatch.py frame-urls` uploads a segment's two approved pictures through
+  Skill 74 and records their links in `control/agnes-frame-urls.json`. Whether Agnes
+  accepts a link on the KIE upload host is not proven until the first live clip.
+- **Whole-shot redo is atomic.** A redo that needs both pictures keeps the start picture
+  it already took, so it makes exactly 2 pictures, not 3; the pending envelope names
+  which picture (`picture`, `pictures`) is wanted.
+- `agnes_transitions` is again documented as inert until wired (nothing calls it yet).
+- **Merged with the client-final change (v2.9.211).** The storyboard message and the sender follow the client-final rules: pictures ride in the same chat message as the ask, no file path is ever shown, the client's approval is final. The two-picture clip keeps its start and end pictures in that same message (the sender accepts `(shot, path, "start"|"end")` entries and attaches every one), and the clip-pair lines still name exactly the pictures shown.
+
 ## v2.9.214 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
 
 - `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.

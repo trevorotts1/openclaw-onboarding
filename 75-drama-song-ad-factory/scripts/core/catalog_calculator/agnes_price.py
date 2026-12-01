@@ -94,6 +94,25 @@ def video_seconds(card):
         return None, "AGNES_PLAN_ERROR: %s: %s" % (type(e).__name__, e)
 
 
+def image_count(card):
+    """(Agnes pictures for this card, clips) or (None, reason).
+
+    Trevor 2026-12-01: a start AND an end picture for every clip, so 9 clips
+    = 18 pictures and 10 clips = 20. The number is ``agnes_plan.need``'s own.
+    """
+    try:
+        import agnes_plan
+    except ImportError:
+        return None, "AGNES_PLAN_UNAVAILABLE"
+    try:
+        choice = _card_render().default_choice(card or {})
+        segs = agnes_plan.segments(choice["length_seconds"])
+        n = agnes_plan.need(segs, choice["shapes"])["images"]
+        return (int(n), len(segs)), None
+    except Exception as e:
+        return None, "AGNES_PLAN_ERROR: %s: %s" % (type(e).__name__, e)
+
+
 def _lip_sync_line(length_s, shape_count):
     """lip_sync spec + (units, jobs): the card's lip-sync line (SPEC A9).
 
@@ -161,9 +180,11 @@ def envelope(card, price_fn):
     lip = dict(lip)
     lip["component"] = "lip_sync"
 
+    pics, _why = image_count(card)
+    n_images = pics[0] if pics else None
     agnes_line = {"included": INCLUDED, "usd": None, "agnes_seconds": n}
     items = [dict(agnes_line, component="video"), music,
-             dict(agnes_line, component="image"), lip]
+             dict(agnes_line, component="image", agnes_images=n_images), lip]
 
     credits = round(sum(float(li.get("credits") or 0.0) for li in items), 4)
     usd = base.credits_to_usd(credits)
@@ -179,6 +200,7 @@ def envelope(card, price_fn):
         "shape_count": shape_count,
         "agnes": "yes",
         "agnes_seconds": n,
+        "agnes_images": n_images,
         "line_items": items,
         "price_credits": credits,
         "price_usd": usd,

@@ -247,7 +247,7 @@
       ],
       "cwd": "{skill_root}",
       "advertised_in": [
-        "SKILL.md:1397 'factory.py card --client-dir <dir>'"
+        "SKILL.md:1403 'factory.py card --client-dir <dir>'"
       ],
       "expect": {
         "exit_code": 0,
@@ -271,7 +271,7 @@
       ],
       "cwd": "{skill_root}",
       "advertised_in": [
-        "SKILL.md:1392 'factory.py character --client-dir'"
+        "SKILL.md:1398 'factory.py character --client-dir'"
       ],
       "expect": {
         "exit_code": 0,

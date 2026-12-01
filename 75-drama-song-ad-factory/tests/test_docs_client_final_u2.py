@@ -86,6 +86,7 @@ def test_version_files_agree():
     # this release is v2.9.211; later releases keep its entry below theirs
     assert tuple(int(n) for n in ver.lstrip("v").split(".")) >= (2, 9, 211), ver
     assert "## v2.9.211" in read("CHANGELOG.md")
+    assert "## " + ver in read("CHANGELOG.md")
 
 
 # The guard must not carry the names it guards against, so it keeps only the

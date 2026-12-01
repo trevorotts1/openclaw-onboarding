@@ -279,17 +279,26 @@ def record_vendor_402(now=None, env=os.environ):
         conn.close()
 
 
-def fits_today(clips, now, allowance=float(BC.multiplier()), env=os.environ):
+def fits_today(clips, now, allowance=float(BC.multiplier()), env=os.environ,
+               images=None):
     """Whole-run admission for `clips` Agnes clips: run now, or wait for the
     next 00:00 UTC reset. Never a partial start (SPEC A5.3, Trevor 2026-10-13).
+
+    Every clip also needs a START and an END picture (Trevor 2026-12-01), so
+    ``images`` defaults to ``clips * 2`` and is checked against the day's
+    picture allowance as well as the video seconds.
     """
     clips = int(clips)
+    images_needed = clips * 2 if images is None else int(images)
     video_seconds = clips * CLIP_SECONDS
     need = int(math.ceil(video_seconds * float(allowance)))
     free = remaining("video", now, env)
-    fits = free >= need
+    free_images = remaining("image", now, env)
+    fits = free >= need and free_images >= images_needed
     return {
         "fits": fits,
+        "images_needed": images_needed,
+        "remaining_images": free_images,
         "clips": clips,
         "video_seconds": video_seconds,
         "allowance": float(allowance),

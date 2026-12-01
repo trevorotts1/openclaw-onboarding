@@ -35,7 +35,7 @@ ADDITION_STAGES = ("agnes-keyframes", "agnes-video-segment", "clips",
 #: The only placeholder names a stage command may use (S75-010 step 4).
 ALLOWED_PLACEHOLDERS = {
     "RUN", "RUN_ID", "MODEL", "COST_MINOR", "OWNER", "SEGMENT",
-    "LENGTH_S", "REQUIRED_CHECKS",
+    "LENGTH_S", "REQUIRED_CHECKS", "ROLE",
 }
 
 INTERPRETERS = ("python3", "python", "/opt/homebrew/bin/python3")

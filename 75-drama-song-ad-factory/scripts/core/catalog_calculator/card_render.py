@@ -244,6 +244,10 @@ def render(card, price_fn, state_store=None, run_id=None):
             lines.append("  %-12s %s" % ("Agnes video time:",
                                          "about %d of your %d seconds today"
                                          % (n, agnes_price.DAILY_VIDEO_S)))
+        pics, _why = agnes_price.image_count(card)
+        if pics is not None:
+            lines.append("  %-12s %d (a start and an end picture for each of %d clips)"
+                         % ("Agnes pictures:", pics[0], pics[1]))
 
     if card.get("song_choices"):
         lines.append("  %-12s 3 labelled versions to choose from (2 extra songs%s), nothing else starts until you pick"

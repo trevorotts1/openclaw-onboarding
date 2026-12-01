@@ -41,7 +41,9 @@
       "vendor_hard_cap_chars": 20000,
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+      ],
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
       "house_prompt_max_chars": 20000,
@@ -57,7 +59,9 @@
       "max_reference_audios": 5,
       "native_audio": true,
       "control_fields": [
-        "audio"
+        "audio",
+        "first_frame_url",
+        "last_frame_url"
       ],
       "source_url": "https://docs.kie.ai/market/wan/3-0-video",
       "last_verified_at": "2026-08-26",
@@ -84,7 +88,9 @@
       "vendor_hard_cap_chars": 20000,
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+      ],
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
       "house_prompt_max_chars": 20000,
@@ -100,7 +106,9 @@
       "max_reference_audios": 5,
       "native_audio": true,
       "control_fields": [
-        "audio"
+        "audio",
+        "first_frame_url",
+        "last_frame_url"
       ],
       "source_url": "https://docs.kie.ai/market/wan/3-0-video-prime",
       "last_verified_at": "2026-08-26",
@@ -172,7 +180,9 @@
       "vendor_hard_cap_chars": 3072,
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "UNDETERMINED: this catalog lists first_frame and last_frame, the live registry lists image_urls with maxItems 1. Skill 75 treats it as one picture (END_FRAME_UNDETERMINED) until settled."
+      ],
       "house_prompt_min_chars": 2458,
       "house_prompt_target_chars": 2919,
       "house_prompt_max_chars": 3072,
@@ -467,7 +477,9 @@
       "vendor_hard_cap_chars": 2500,
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "control_fields said first_frame/last_frame; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) names the fields image_url (start) and tail_image_url (end)."
+      ],
       "house_prompt_min_chars": 2000,
       "house_prompt_target_chars": 2375,
       "house_prompt_max_chars": 2500,
@@ -479,8 +491,8 @@
       "max_reference_audios": null,
       "native_audio": false,
       "control_fields": [
-        "first_frame",
-        "last_frame"
+        "image_url",
+        "tail_image_url"
       ],
       "source_url": "https://docs.kie.ai/market/kling/v25-turbo-image-to-video-pro",
       "last_verified_at": "2026-08-26",
@@ -507,7 +519,9 @@
       "vendor_hard_cap_chars": 30000,
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+      ],
       "house_prompt_min_chars": 24000,
       "house_prompt_target_chars": 28500,
       "house_prompt_max_chars": 30000,
@@ -523,7 +537,9 @@
       "max_reference_audios": 10,
       "native_audio": true,
       "control_fields": [
-        "generate_audio"
+        "generate_audio",
+        "first_frame_url",
+        "last_frame_url"
       ],
       "source_url": "https://docs.kie.ai/market/bytedance/seedance-2-5",
       "last_verified_at": "2026-08-26",
@@ -550,7 +566,9 @@
       "vendor_hard_cap_chars": null,
       "vendor_hard_cap_tokens": null,
       "cap_status": "NOT_PUBLISHED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+      ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,
       "house_prompt_max_chars": null,
@@ -568,7 +586,9 @@
       "max_reference_audios": 3,
       "native_audio": true,
       "control_fields": [
-        "generate_audio"
+        "generate_audio",
+        "first_frame_url",
+        "last_frame_url"
       ],
       "source_url": "https://docs.kie.ai/market/bytedance/seedance-2-mini",
       "last_verified_at": "2026-08-26",
@@ -865,7 +885,9 @@
         "above_target": "TRIM",
         "above_hard_max": "REFUSE"
       },
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "Takes ONE image: first_frame_url OR last_frame_url, never both. Skill 75 keeps the start picture only (END_FRAME_UNSUPPORTED)."
+      ],
       "house_prompt_min_chars": 5600,
       "house_prompt_target_chars": 6650,
       "house_prompt_max_chars": 7000,
@@ -1499,7 +1521,9 @@
       "vendor_hard_cap_chars": null,
       "vendor_hard_cap_tokens": null,
       "cap_status": "NOT_PUBLISHED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "image_urls carries the pictures: [start, end] with generationType FIRST_AND_LAST_FRAMES_2_VIDEO takes a start AND an end picture (veo-3-1 in the live registry)."
+      ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,
       "house_prompt_max_chars": null,
@@ -1542,7 +1566,9 @@
       "vendor_hard_cap_chars": null,
       "vendor_hard_cap_tokens": null,
       "cap_status": "NOT_PUBLISHED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "image_urls carries [start, end] with generationType FIRST_AND_LAST_FRAMES_2_VIDEO (start AND end picture)."
+      ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,
       "house_prompt_max_chars": null,
@@ -1585,7 +1611,9 @@
       "vendor_hard_cap_chars": null,
       "vendor_hard_cap_tokens": null,
       "cap_status": "NOT_PUBLISHED",
-      "known_inconsistencies": [],
+      "known_inconsistencies": [
+        "image_urls carries [start, end] with generationType FIRST_AND_LAST_FRAMES_2_VIDEO (start AND end picture)."
+      ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,
       "house_prompt_max_chars": null,
