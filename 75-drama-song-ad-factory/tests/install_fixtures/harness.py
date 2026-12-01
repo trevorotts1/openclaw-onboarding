@@ -15,7 +15,8 @@ Flavors (see flavor-onb.json / flavor-n999.json for the exact citations):
          ${OC_SKILLS_DIR:-...:-$HOME/.openclaw}/skills/75-drama-song-ad-factory
   N999   trevorotts1/999-setup
          AGENT_INSTALL.md §5 copies .claude/skills/drama-song-ad-factory into
-         <config root>/skills/, co-installs drama-studio (bundled sibling), then sync-nine-skills.sh symlinks it into
+         <config root>/skills/, co-installs drama-studio (the shared-bridge
+         symlink target), then sync-nine-skills.sh symlinks it into
          ~/.claude-nine/skills.
 
 Usage:
@@ -432,13 +433,16 @@ def control_version_drift(fx, candidate, parent):
     control(parent, "version-drift", body)
 
 
-def control_shared_bridge_hollowed(fx, candidate, parent):
+def control_symlink_dereferenced(fx, candidate, parent):
+    """shared-bridge must stay a real directory; swapping it for a symlink must go red."""
     def body(sb):
         installed = install(fx, candidate, sb)
-        (installed["install_dir"] / "shared-bridge" / "studio_bridge.py").unlink()
+        link = installed["install_dir"] / "shared-bridge"
+        shutil.rmtree(link)
+        os.symlink("../drama-studio", link)
         hit = control_checks(fx, candidate, sb, installed, "shared-bridge keeps the flavor's shape")
-        check("control: hollowed shared-bridge detected", hit, "no FAIL row matched")
-    control(parent, "shared-bridge-hollowed", body)
+        check("control: shared-bridge replaced by a symlink detected", hit, "no FAIL row matched")
+    control(parent, "symlink-substituted", body)
 
 
 def control_import_from_checkout(fx, candidate, parent):
@@ -522,7 +526,7 @@ def self_check(args):
         control_missing_entrypoint(load_fixture("onb"), onb, parent)
         control_version_drift(load_fixture("onb"), onb, parent)
         control_import_from_checkout(load_fixture("onb"), onb, parent)
-        control_shared_bridge_hollowed(load_fixture("n999"), n999, parent)
+        control_symlink_dereferenced(load_fixture("n999"), n999, parent)
 
         after = sentinel_snapshot()
         changed = [k for k in before if before[k] != after.get(k)]
