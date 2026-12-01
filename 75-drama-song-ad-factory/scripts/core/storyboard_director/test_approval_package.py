@@ -49,8 +49,11 @@ def test_card_and_image_for_every_shot():
     for sid, it in zip(("s1", "s2", "s3"), pkg["items"]):
         for k in ("time", "line", "meaning", "where_action", "face_emotion", "still"):
             check("%s has %s" % (sid, k), bool(it[k]), it)
-        check("%s card and picture both in the message" % sid,
-              ('"%s"' % it["line"]) in pkg["message"] and it["still"] in pkg["message"])
+        # U2: the card is plain words; the picture rides as its own image and
+        # its file path is never printed in the client's message.
+        check("%s card is in the message and its picture path is not" % sid,
+              ('"%s"' % it["line"]) in pkg["message"] and it["still"] not in pkg["message"]
+              and it["still"] in pkg["images"])
     os.remove(stills["s2"])
     try:
         AP.build(shots, contracts, stills)
@@ -113,7 +116,8 @@ def test_edit_resends_only_that_shot():
                                  {"character_action": "standing at the sink"}, make_still)
     check("only shot 2's still regenerated", made == ["s2"], made)
     check("message names shot 2 only", "Shot 2 " in msg and "Shot 1 " not in msg and "Shot 3 " not in msg, msg)
-    check("message shows new card and new picture", "standing at the sink" in msg and s2["s2"] in msg, msg)
+    check("message shows the new card and no file path",
+          "standing at the sink" in msg and s2["s2"] not in msg, msg)
     check("other stills untouched", s2["s1"] == stills["s1"] and s2["s3"] == stills["s3"])
 
 
