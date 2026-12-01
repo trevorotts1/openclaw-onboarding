@@ -434,12 +434,30 @@ def control_version_drift(fx, candidate, parent):
 
 
 def control_symlink_dereferenced(fx, candidate, parent):
+    """Neither shipped flavor installs a symlink today, so the control builds
+    one: the install is switched to the declared symlink shape (proved good
+    first), then dereferenced into a copy, and the shape detector must fire."""
+    fx = json.loads(json.dumps(fx))
+    spec = {"kind": "symlink", "target": "../drama-studio",
+            "must_resolve": True, "target_must_contain": "SKILL.md"}
+    fx["flavor_only"] = {"shared-bridge": spec}
+
     def body(sb):
         installed = install(fx, candidate, sb)
-        link = installed["install_dir"] / "shared-bridge"
-        target = link.resolve()
+        skill = installed["install_dir"]
+        link = skill / "shared-bridge"
+        studio = skill.parent / "drama-studio"
+        studio.mkdir(exist_ok=True)
+        (studio / "SKILL.md").write_text("control target\n", encoding="utf-8")
+        if link.is_symlink() or link.is_file():
+            link.unlink()
+        else:
+            shutil.rmtree(link)
+        os.symlink(spec["target"], link)
+        ok, detail = shape_check(skill, "shared-bridge", spec)
+        check("control: constructed symlink passes the shape check", ok, detail)
         link.unlink()
-        shutil.copytree(target, link, symlinks=True)
+        shutil.copytree(studio, link, symlinks=True)
         hit = control_checks(fx, candidate, sb, installed, "shared-bridge keeps the flavor's shape")
         check("control: dereferenced symlink detected", hit, "no FAIL row matched")
     control(parent, "symlink-dereferenced", body)

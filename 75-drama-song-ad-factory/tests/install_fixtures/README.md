@@ -20,9 +20,9 @@ Nothing here runs `install.sh`, installs a package, or writes to a real config r
 | Copy semantics | per item: `cp -r` dirs, `cp` files, seven identity `.md` files skipped (`install.sh:3989,3994-3996`) | whole skill directory |
 | Co-install | `74-kie-live-adapter` (numbered skill, same copy loop) | `drama-studio` (the `shared-bridge` symlink target) + `74-kie-live-adapter` via `installer-registration/helper-deps.py` |
 | Second root | none | `~/.claude-nine/skills` via `sync-nine-skills.sh` (symlink what is missing) |
-| `shared-bridge` | real directory containing `studio_bridge.py` | symlink → `../drama-studio`, must survive as a symlink |
-| Version markers | `skill-version.txt` = `SKILL.md` frontmatter `version` | `VERSION` = `skill-version.txt` = `SKILL.md` frontmatter `version` |
-| Flavor-only dirs | — | `adapters/`, `assets/` |
+| `shared-bridge` | real directory containing `studio_bridge.py` | real directory containing `studio_bridge.py` (the 999-setup copy stopped using a symlink at b73f65d16) |
+| Version markers | `skill-version.txt` = `SKILL.md` frontmatter `version` | `skill-version.txt` = `SKILL.md` frontmatter `version` (no `VERSION` file) |
+| Flavor-only dirs | — | — |
 
 Every citation above is also embedded in the fixture's `install_contract.evidence`.
 The repository root `version` (`v27.1.65`) is the **onboarding bundle** marker, not a
@@ -71,14 +71,15 @@ Packaging breaks, not cosmetics:
    skill and none under the candidate repository. A shadowing checkout fails.
 3. **Version markers agree with each other** — compared before and after install,
    so a copy that drops or truncates a marker fails.
-4. **A symlink survives as a symlink** — N999's `shared-bridge` must still be a
-   symlink with the exact relative target `../drama-studio`, and that target must
-   resolve after install. A copy that dereferences it into a directory fails.
+4. **A symlink survives as a symlink** — the shape check still enforces a declared
+   symlink (exact relative target, must resolve). Neither shipped flavor declares
+   one today, so the dereference control builds a `shared-bridge -> ../drama-studio`
+   symlink itself, proves it passes, then dereferences it and requires the check to fail.
 5. **The claude-nine mirror resolves** — the `~/.claude-nine/skills` entry is a
    symlink to the installed skill and still reaches `SKILL.md` through the
    nested `shared-bridge` link.
-6. **Flavor-only shape** — `adapters/` and `assets/` are real directories for
-   N999; `shared-bridge` is a real directory containing `studio_bridge.py` for ONB.
+6. **Flavor-only shape** — `shared-bridge` is a real directory containing
+   `studio_bridge.py` for both flavors.
 
 Four negative controls run on every `--self-check` and must go red to pass:
 missing entrypoint, version drift, dereferenced symlink, and import-from-checkout.
