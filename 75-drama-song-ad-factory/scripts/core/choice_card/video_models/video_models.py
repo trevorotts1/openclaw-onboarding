@@ -431,7 +431,7 @@ def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=
     Trevor 2026-12-01: a clip uses a START picture and an END picture.
     ``last_frame_url`` rides the model's own end field (Seedance
     ``last_frame_url``; Veo ``image_urls[1]``). A model that takes no end
-    picture (MiniMax H3: first OR last, never both) keeps the start picture,
+    picture (a model that takes first OR last, never both) keeps the start picture,
     never receives an end picture, and records ``end_frame: "unsupported"``
     with the reason in ``end_frame_reason`` on the request.
 
@@ -496,7 +496,7 @@ def main(argv=None):
     The production caller of ``request_for_run`` (Trevor 2026-12-01): a model
     that takes an end picture is refused ``END_FRAME_URL_MISSING`` when no
     ``--last-frame-url`` is given, so a two-picture clip is never sent with one
-    by accident. A model that takes no end picture (MiniMax H3) keeps the start
+    by accident. A model that takes no end picture (a first-or-last-only model) keeps the start
     picture and records ``end_frame: unsupported``. Link each picture first with
     ``kie_dispatch.py upload-storyboard-frame --role start|end``.
     """
