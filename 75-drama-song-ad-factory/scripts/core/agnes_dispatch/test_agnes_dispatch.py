@@ -748,6 +748,45 @@ def test_unknown_after_timeout_is_polled_never_resubmitted():
 
 # ---------------------------------------------------------------------------
 
+def _picks_only_agnes_request():
+    return {"card_receipt": {"agnes": {"answer": "yes"},
+                             "storyboard_approval": True}}
+
+
+def _write_block(run_dir):
+    os.makedirs(os.path.join(run_dir, "control"), exist_ok=True)
+    with open(os.path.join(run_dir, "control", "card-receipt-block.json"), "w") as fh:
+        json.dump({"answers": {"video_style": "Lifelike 3D",
+                               "audio_style": "Soul Rise", "length": 90,
+                               "video_model": "MiniMax H3"},
+                   "who": "client", "at": "2026-11-30T23:29:00Z"}, fh)
+
+
+def test_agnes_yes_with_minimax_h3_passes_the_card_gate_from_the_run_folder():
+    for kind in ("image", "video"):
+        with workdir() as d:
+            run = Run(d)
+            _write_block(d)
+            req = _picks_only_agnes_request()
+            if kind == "video":
+                req["storyboard"] = approved_storyboard()
+            ids = A._ids("run-t", "k", "a1")
+            refused = A.gate_chain(kind, req, BIG_PROMPT, run.save, d, ids)
+            check("%s: Agnes yes + MiniMax H3 opens every gate" % kind,
+                  refused is None, json.dumps(refused))
+
+
+def test_card_without_picks_and_without_block_still_waits():
+    with workdir() as d:
+        run = Run(d)
+        ids = A._ids("run-t", "k", "a1")
+        refused = A.gate_chain("image", _picks_only_agnes_request(), "p",
+                               run.save, d, ids)
+        check("no picks anywhere: CARD_UNANSWERED, waiting",
+              refused is not None and refused["reason_code"] == "CARD_UNANSWERED"
+              and refused["outcome"] == "waiting", json.dumps(refused))
+
+
 def test_no_check_failed():
     """Last, so both runners see every FAIL the checks above recorded."""
     assert not FAILS, "failed checks: %s" % FAILS

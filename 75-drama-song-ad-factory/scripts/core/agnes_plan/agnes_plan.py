@@ -26,6 +26,15 @@ if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 import budget_contingency as BC         # the one planning-allowance policy
 
+def _run_card(run_dir, receipt):
+    """The card record with the four picks filled in from the run folder."""
+    try:
+        from style_defaults import card_gate as CG
+        return CG.fill_from_run(receipt, run_dir)
+    except Exception:  # noqa: BLE001 - keep the plain receipt; the gate stays shut
+        return receipt
+
+
 TOOL_NAME = "agnes_plan"
 TOOL_VERSION = "0.1.0"
 
@@ -590,7 +599,7 @@ def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None
                           text_entry=_read("storyboard/text-record.json"),
                           root=root, parts=parts_doc["parts"],
                           provider=PB.AGNES_IMAGE, brand_names=brands)
-    receipt = _read("control/card-receipt.json") or {}
+    receipt = _run_card(base, _read("control/card-receipt.json") or {})
     seg_dir = os.path.join(base, "generation", "segments")
     os.makedirs(seg_dir, exist_ok=True)
     out = {}

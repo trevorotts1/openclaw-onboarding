@@ -72,10 +72,12 @@ PICTURE_BAND_UNRESOLVED = "PICTURE_BAND_UNRESOLVED"
 PICTURE_PROMPT_PADDED = "PICTURE_PROMPT_PADDED"
 
 
-def _agnes_skill_dir():
-    """63-agnes-image next to this skill (or under onboarding/), or None."""
-    for anc in Path(__file__).resolve().parents:
-        for cand in (anc, anc / "onboarding"):
+def _agnes_skill_dir(start=None):
+    """63-agnes-image next to this skill, under onboarding/, or in the 999-setup
+    installer layout (installer-registration/helpers/), or None."""
+    for anc in Path(start or __file__).resolve().parents:
+        for cand in (anc, anc / "onboarding",
+                     anc / "installer-registration" / "helpers"):
             if (cand / "63-agnes-image" / "models.json").is_file():
                 return cand / "63-agnes-image"
     return None

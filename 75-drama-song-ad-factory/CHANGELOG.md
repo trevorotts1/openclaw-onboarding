@@ -12,6 +12,8 @@ frontmatter `version:` field).
 - **Place.** `agnes_plan.beat_place` and `place_spans` take each story beat's place from the World Bible scene, not from hand text.
 - **World Bible.** New `world_bible/author_revision.py` re-authors a revision from approved records through one BUILD dispatch checked by the CHECK binding; written only when both pass.
 - Tests added or updated in `agnes_plan`, `keyframes`, `world_bible` and `intake_preflight`.
+- **Card picks reach the Agnes door.** A run's four picks may sit in `control/card-receipt-block.json` while `control/card-receipt.json` holds only the Agnes answer and the storyboard approval; the Agnes request files and the dispatch card check read only the second and refused `CARD_UNANSWERED`. New `card_gate.fill_from_run` / `load_run_card` (read-only, never invents a record, recorded answers carried exactly, video model never compared to Agnes). `agnes_plan` still-files, the clip request writer and the pricing reader use it, and `agnes_dispatch.gate_chain` completes a thin card from the run folder before the card check. Tests added in `style_defaults` and `agnes_dispatch`.
+- **Band loader finds the 999 layout.** `prompt_builder._agnes_skill_dir` also looks in `installer-registration/helpers/` so `63-agnes-image/models.json` resolves in the 999-setup tree (fixes `PICTURE_BAND_UNRESOLVED`). Test: `prompt_templates/test_agnes_band_layout.py`.
 
 ## v2.9.213 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
 
