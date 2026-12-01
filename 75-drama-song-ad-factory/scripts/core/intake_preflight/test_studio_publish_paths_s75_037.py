@@ -139,6 +139,13 @@ class ChatSink:
         return out
 
 
+def _chat_origin(run, chat="chat-1"):
+    """A real run records which chat the client talks in; a bare chat id is never guessed."""
+    from choice_card.intake_card import delivery_outbox as DO
+    DO.save_origin(str(run), DO.origin_record(channel="telegram", conversation_id=chat))
+
+
+
 def make_run(tmp, studio=True):
     """A run folder that claims a Studio order (or a chat-only run)."""
     run = Path(tempfile.mkdtemp(dir=str(tmp), prefix="run-"))
@@ -195,6 +202,7 @@ def test_studio_publish_failure_still_sends_the_chat_copy():
     with tmpdir() as tmp:
         run = make_run(tmp, studio=True)
         fr, chat = FakeRunner(target="chat-1"), ChatSink()
+        _chat_origin(run)
         with patched("_approval_runner", lambda: fr), patched("_studio_publish", boom), \
                 patched("_chat_runner", chat):
             env = F.cmd_storyboard(ns(run_dir=str(run)))

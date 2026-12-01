@@ -74,6 +74,13 @@ class ChatSink:
         return [a[j + 1] for j, x in enumerate(a) if x == "--media"]
 
 
+def _chat_origin(run, chat="chat-1"):
+    """A real run records which chat the client talks in; a bare chat id is never guessed."""
+    from choice_card.intake_card import delivery_outbox as DO
+    DO.save_origin(str(run), DO.origin_record(channel="telegram", conversation_id=chat))
+
+
+
 def make_storyboard_run(tmp, studio=False, chat=True):
     """A run with three shots, contracts and stills (the approval_runner
     fixture shape), optionally claiming a studio order."""
@@ -99,6 +106,8 @@ def make_storyboard_run(tmp, studio=False, chat=True):
     if chat:
         receipt["target"] = "chat-1"          # the client's own chat, recorded by the card
     (run / "control" / "card-receipt.json").write_text(json.dumps(receipt), "utf-8")
+    if chat:
+        _chat_origin(run)
     if studio:
         (run / "control" / "studio-order.json").write_text(json.dumps(
             {"order_id": "o-1", "client_id": "c-1", "title": "T",

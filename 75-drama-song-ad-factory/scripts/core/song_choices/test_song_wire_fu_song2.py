@@ -133,10 +133,16 @@ def test_cli_card_step_with_run_dir_records_the_answer():
         assert SC._state(run)["required"] is True
 
 
+def _origin(run, chat):
+    from choice_card.intake_card import delivery_outbox as DO
+    DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id=chat))
+
+
 def test_message_and_three_files_reach_the_sink_in_order_before_any_video_stage():
     with tempfile.TemporaryDirectory() as tmp:
         run = _governed_stage_run(tmp)
         IC.conversation(YES, run_dir=run)
+        _origin(run, "555")
         sent = []
 
         def sink(argv):
@@ -164,6 +170,7 @@ def test_card_target_is_used_with_no_target_passed_by_the_caller():
     with tempfile.TemporaryDirectory() as tmp:
         run = _cli_stage_run(tmp)
         _confirm_cli_card(run, YES, target="777")
+        _origin(run, "777")
         sent = []
         msg = _offer(tmp, run, send=sent.append)                     # caller passes NO target=
         assert len(sent) == 1

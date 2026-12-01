@@ -262,6 +262,11 @@ def test_in_chat_round_trip_via_factory():
         pass
 
     sent = []                      # U1: the chat transport, nothing is really sent
+    import tempfile as _tf
+    _old_home = os.environ.get("HOME")           # staged media must never land in the real home
+    os.environ["HOME"] = _tf.mkdtemp(prefix="sb-home-")
+    from choice_card.intake_card import delivery_outbox as _DO
+    _DO.save_origin(str(run), _DO.origin_record(channel="telegram", conversation_id="chat-1"))
 
     def cmd(reply=None):
         a = A()
@@ -293,6 +298,10 @@ def test_in_chat_round_trip_via_factory():
     check("in-chat GO approves and says the pipeline continues",
           env["outcome"] == "ok" and env["reason_code"] == "approved"
           and env["data"]["continuation"]["stage"] == "video-generation", env)
+    if _old_home is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = _old_home
 
 
 def test_artifact_schema_contract():

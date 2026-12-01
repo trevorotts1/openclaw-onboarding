@@ -477,20 +477,30 @@ def cli_go(run_dir, go_doc):
 
 # -- the client's own chat: show the recap with its media, take "go" there ---
 
-_GO_RE = re.compile(
-    r"\b(go|go ahead|yes|yep|yeah|yup|sure|ok|okay|approve|approved|start|do it|"
-    r"looks good|sounds good|make it|lets go|let s go|good to go|perfect|great)\b")
-_NO_RE = re.compile(r"\b(no|nope|not|dont|don t|stop|wait|hold|cancel|change|redo)\b")
+#: Money safety: a go opens paid video spend, so only a SHORT reply made
+#: entirely of plain go words counts. A question, a change request or any word
+#: outside this list is not a go (the agent simply asks once, in plain words).
+_GO_WORDS = frozenset(
+    "go ahead yes yep yeah yup sure ok okay approve approved start do it looks "
+    "look good sounds make lets let s to perfect great thanks thank you please "
+    "and now all right ready fine i im love that is the video a its so "
+    "begin proceed totally absolutely definitely".split())
+_GO_FILLER = frozenset("a the to it is that i im so and you now all s let its".split())
 
 
 def is_go_reply(reply):
-    """True when the client's plain words say go. Their word is final, so any
-    clear yes counts; a reply that says wait, stop or change does not."""
-    t = re.sub(r"[^a-z ]+", " ", str(reply or "").lower().replace("'", " "))
-    t = re.sub(r"\s+", " ", t).strip()
-    if not t or _NO_RE.search(t):
+    """True only when the whole reply is plain go words, such as "go", "yes
+    please" or "looks good, go ahead". Any question mark, extra topic or change
+    request ("ok but make it shorter") is NOT a go."""
+    raw = str(reply or "")
+    if "?" in raw:
         return False
-    return bool(_GO_RE.search(t))
+    t = re.sub(r"[^a-z ]+", " ", raw.lower().replace("'", " "))
+    words = t.split()
+    if not words or len(words) > 8:
+        return False
+    return all(w in _GO_WORDS for w in words) and any(
+        w not in _GO_FILLER for w in words)
 
 
 def _money_words(cents, currency):

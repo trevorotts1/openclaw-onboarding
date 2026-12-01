@@ -1740,6 +1740,15 @@ _APPROVE_RE = re.compile(
 _NEG_RE = re.compile(r"\b(not|dont|don t|no|nope|never|hate|dislike|wont|cant)\b")
 
 
+_QUESTION_RE = re.compile(
+    r"^(what|whats|why|how|which|who|when|where|is|are|was|were|can|could|will|"
+    r"would|should|does|did|do you|do i|may)\b")
+_CHANGE_RE = re.compile(
+    r"\b(but|however|although|except|instead|change|changes|edit|fix|adjust|tweak|"
+    r"swap|replace|add|remove|longer|shorter|slower|faster|louder|quieter|softer|"
+    r"lower|higher|different|more|less|too|rewrite|trim|cut)\b")
+
+
 def _reply_number(t):
     """The ONE version number named in a normalized reply, or '' (never
     guessed from a sentence that names two)."""
@@ -1766,6 +1775,8 @@ def classify_reply(reply):
     if not t:
         return {"intent": None, "n": ""}
     n = _reply_number(t)
+    if "?" in str(reply or "") or _QUESTION_RE.search(t):
+        return {"intent": None, "n": ""}
     if _REDO_RE.search(t):
         if _NEW_THREE_RE.search(t):
             return {"intent": "new_three", "n": ""}
@@ -1774,6 +1785,8 @@ def classify_reply(reply):
         return {"intent": "redo_all", "n": ""}
     if _NEW_THREE_RE.search(t):
         return {"intent": "new_three", "n": ""}
+    if _CHANGE_RE.search(t):
+        return {"intent": None, "n": ""}
     if _NEG_RE.search(t) and not _APPROVE_RE.search(t):
         return {"intent": None, "n": ""}
     if _NEG_RE.search(t) and re.search(r"\b(dont|don t|not|no|never|hate|dislike)\b", t):
@@ -1886,6 +1899,8 @@ def parse_fork_answer(reply):
     t = re.sub(r"[^a-z0-9 ]+", " ", str(reply or "").lower()).strip()
     t = re.sub(r"\s+", " ", t)
     c = classify_reply(reply)
+    if "?" in str(reply or "") or _QUESTION_RE.search(t):
+        return None                      # a question is not an answer
     if c["intent"] == "redo_one":
         return "redo_one"
     for phrase, answer in _FORK_ALIASES:
@@ -3181,7 +3196,21 @@ def cmd_generate(a, generate=None, measure=None, save=None, plan=None):
     if a.variant or a.unit_id:
         results = run_unit(reqs, unit_id=a.unit_id or None, variant_id=a.variant or None, **kw)
     else:
-        results = generate_choices(reqs, **kw)
+        # "redo number 2" funds ONE song. Buying all three would be refused for
+        # the other two (no OK from the client for them), so a funded redo of
+        # one version makes only that version; the client's earlier takes of
+        # the others are left exactly as they are. The dispatch mode family is
+        # unchanged (this is still the same run).
+        try:
+            _dec = fork_decision(run_dir)
+        except Exception:                                  # noqa: BLE001
+            _dec = None
+        _only = (_dec.get("variant") if isinstance(_dec, dict)
+                 and _dec.get("answer") == "redo_one" else "")
+        if _only:
+            results = run_unit(reqs, variant_id=_only, **kw)
+        else:
+            results = generate_choices(reqs, **kw)
     counts = add_counts(*[r.get("counts") or {} for r in results])
     outcomes = [(r.get("envelope") or {}).get("outcome") for r in results]
     run_outcome = (RUN_OUTCOMES[0] if outcomes and all(o == "ok" for o in outcomes)

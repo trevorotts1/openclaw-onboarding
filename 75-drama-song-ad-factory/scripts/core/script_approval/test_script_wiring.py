@@ -192,6 +192,8 @@ def _fake_openclaw(ok=True):
 
 def test_delivery_uses_openclaw_send_and_failure_resends_on_resume():
     run = make_run()
+    from choice_card.intake_card import delivery_outbox as _DO
+    _DO.save_origin(run, _DO.origin_record(channel="telegram", conversation_id="555"))
     bad, badlog = _fake_openclaw(ok=False)
     old = os.environ["PATH"]
     try:

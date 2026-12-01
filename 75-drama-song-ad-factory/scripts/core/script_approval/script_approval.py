@@ -33,6 +33,7 @@ Stdlib only. No network: this module builds text and records; it never sends.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -90,6 +91,39 @@ def lyrics_sha(lyrics):
 
 
 lyric_word_digest = lyrics_sha
+
+
+def legacy_lyrics_sha(lyrics):
+    """The digest approvals were bound to BEFORE the word digest (SHA-256 of the
+    raw stripped text). Kept only to read old records."""
+    return hashlib.sha256((lyrics or "").strip().encode("utf-8")).hexdigest()
+
+
+def migrate_legacy_digest(record, lyrics):
+    """An approval saved under the old raw-text digest still counts when the
+    words have not changed (old digest of the current text equals the stored
+    one): rewrite its lyrics digest to the word digest, in place. Returns True
+    when something was migrated. A record whose words really changed is left
+    alone and is asked again once."""
+    if not isinstance(record, dict):
+        return False
+    new, old = lyrics_sha(lyrics), legacy_lyrics_sha(lyrics)
+    if new == old:
+        return False
+    changed = False
+    art = record.get("artifacts")
+    if isinstance(art, dict) and isinstance(art.get("lyrics"), dict) \
+            and art["lyrics"].get("sha256") == old:
+        art["lyrics"]["sha256"] = new
+        changed = True
+    if changed:
+        for ev in record.get("approvals") or []:
+            if isinstance(ev, dict) and ev.get("kind") == "lyrics" and ev.get("sha256") == old:
+                ev["sha256"] = new
+    if record.get("lyrics_sha") == old:
+        record["lyrics_sha"] = new
+        changed = True
+    return changed
 
 
 def _spoken(section):
@@ -510,6 +544,7 @@ def handle_reply(run_dir, reply, title, story, sheet, lyrics, apply_edit, rechec
                 "reason_code": AE.UNKNOWN_REASON, "messages": [UNKNOWN_QUESTION],
                 "problems": [], "asked": UNKNOWN_QUESTION}
     rec = AE.ensure_record(rec)
+    migrate_legacy_digest(rec, lyrics)           # old raw-text digests still count
     prior_sent = bool(rec.get("sent"))
     provenance = reply_provenance(run_dir, rec, ctx, reply)
     intent = AE.interpret_reply(reply, rec, ctx).get("intent") if provenance["ok"] else None
@@ -618,6 +653,8 @@ def check_script_approval(record, lyrics, script_sha=None):
                 "detail": "the maker %r approved their own script; an independent reviewer must "
                           "approve before the song is made" % maker}
     if record.get("status") == "approved":
+        record = copy.deepcopy(record)
+        migrate_legacy_digest(record, lyrics)    # old raw-text digests still count
         cur_lyrics = lyrics_sha(lyrics)
         art = record.get("artifacts")
         if isinstance(art, dict) and art:

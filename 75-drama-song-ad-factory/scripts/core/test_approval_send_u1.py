@@ -148,11 +148,16 @@ def test_no_origin_and_no_target_is_loud(tmp_path):
     assert e.value.code == "NO_CHAT_TARGET" and sink.argv == []
 
 
-def test_an_explicit_target_with_no_origin_is_flagged_not_silent(tmp_path):
+def test_a_bare_target_with_no_origin_is_never_guessed_as_telegram(tmp_path):
     run, sink = _run(tmp_path, channel=None), Sink()
+    with pytest.raises(AS.ApprovalSendError) as e:
+        AS.send_approval_request(run, "image", "Like it?", media=[_file(tmp_path, "a.png")],
+                                 target="555", runner=sink, mirror=False)
+    assert e.value.code == "NO_CHAT_TARGET" and sink.argv == []
+    # a channel the caller NAMES on purpose is honoured, never defaulted
     out = AS.send_approval_request(run, "image", "Like it?", media=[_file(tmp_path, "a.png")],
-                                   target="555", runner=sink, mirror=False)
-    assert out["legacy_channel_default"] is True and _val(sink.argv[0], "--target") == "555"
+                                   target="555", channel="whatsapp", runner=sink, mirror=False)
+    assert _val(sink.argv[0], "--channel") == "whatsapp" and out["legacy_channel_default"] is False
 
 
 def test_the_studio_mirror_never_blocks_the_chat_send(tmp_path, monkeypatch):

@@ -131,3 +131,27 @@ def test_the_ask_carries_the_script_as_a_file_and_one_plain_instruction():
     assert 'Say "approve"' in text and "file attached" in text
     assert SA.INSTRUCTION == ('Here is your script and song words (file attached). Say "approve" '
                               'if you like it, or tell me what to change.')
+
+
+def test_an_approval_saved_under_the_old_raw_text_digest_still_counts():
+    """A run approved before this update holds the old raw-text digest. When no
+    word changed, the client is NOT asked again; when one word changed, once."""
+    run = tempfile.mkdtemp()
+    _ask(run)
+    _approve(run)
+    rec = SA.record_for(run)
+    sha = SA.script_sha(TITLE, STORY, SHEET)
+    new, old = SA.lyrics_sha(LYRICS), SA.legacy_lyrics_sha(LYRICS)
+    assert new != old
+    # rewrite the record the way the previous version saved it
+    import json
+    rec["lyrics_sha"] = old
+    rec["artifacts"]["lyrics"]["sha256"] = old
+    for ev in rec["approvals"]:
+        if ev.get("kind") == "lyrics":
+            ev["sha256"] = old
+    assert SA.check_script_approval(rec, LYRICS, sha) is None
+    assert SA.check_script_approval(rec, LYRICS.replace("small", "tiny").replace("sma-a-all", "ti-i-iny"),
+                                    sha) is not None
+    assert json.dumps(rec)             # the record itself was not mutated by the check
+    assert rec["artifacts"]["lyrics"]["sha256"] == old

@@ -197,6 +197,7 @@ def test_two_pass_and_one_unjudged_send_three_audio_files_in_one_message(tmp_pat
     open(os.path.join(d, "a.mp3"), "wb").write(b"x")      # a take that was never judged
     res = [_result(1, tmp_path), _result(2, tmp_path), _result(3, tmp_path)]
     sent = []
+    DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id="555"))
     msg = SC.deliver_choices(res, deliv, run, runner=_ffmpeg, target="555", send=sent.append)
     assert len(sent) == 1, sent                            # ONE message
     assert sent[0].count("--media") == 3                   # three audio files attached
@@ -320,3 +321,52 @@ def test_the_real_measure_survives_a_detector_that_refuses_to_load(tmp_path, mon
     assert out["segments"] == [] and out["duration_s"] >= 2.9
     # and the words the client reads for that take are one plain sentence
     assert SC.failure_concerns({"heard": out}) == [SC._CHECK_NOT_RUN]
+
+
+@pytest.mark.parametrize("reply", [
+    "what is song 2 about?", "can you make 2 longer?", "change the words in 2",
+    "make 3 slower", "why did 2 fail?", "is 3 the rap one?", "I love 2 but make it shorter",
+])
+def test_questions_and_change_requests_are_never_an_approval(reply):
+    assert SC.classify_reply(reply)["intent"] is None
+    assert SC.parse_fork_answer(reply) is None
+
+
+@pytest.mark.parametrize("reply", [
+    "ok but make it shorter", "great question, how long is it?",
+    "why does it cost so much? ok", "wait ok", "stop", "go but change the song",
+    "what will it cost", "ok " * 9,
+])
+def test_a_recap_go_needs_a_clean_go(reply):
+    import final_recap as FR
+    assert FR.is_go_reply(reply) is False
+
+
+@pytest.mark.parametrize("reply", ["go", "Yes please", "looks good, go ahead", "Approved!", "lets go"])
+def test_a_clean_go_counts(reply):
+    import final_recap as FR
+    assert FR.is_go_reply(reply) is True
+
+
+def test_a_funded_redo_of_one_version_makes_only_that_version(tmp_path, monkeypatch):
+    """After "redo number 2" the umbrella round dispatches ONLY version 2 (the
+    other two would be refused for lack of an OK, and the client's earlier takes
+    of them stay untouched)."""
+    import types
+    run = make_run(tmp_path)
+    SC.record_fork_decision(run, "redo number 2")
+    seen = {}
+    rows = json.load(open(os.path.join(os.path.dirname(SC.__file__), "variants.json")))["rnb-flow"]
+    monkeypatch.setattr(SC, "_load_request", lambda *a, **k: {
+        "style_id": "rnb-flow", "sheet": [], "sheet_text": "s", "client_text": "c", "title": "t",
+        "length_s": 180, "vocal_gender": "f", "hook_plan": [], "pace_plan": [], "run_authorities": {}})
+    monkeypatch.setattr(SC, "_hook_text", lambda spec: "hook")
+    monkeypatch.setattr(SC, "build_requests", lambda *a, **k: [(dict(r), None) for r in rows])
+    monkeypatch.setattr(SC, "_sheet_lyric_words", lambda spec: "w")
+    monkeypatch.setattr(SC, "run_unit", lambda reqs, unit_id=None, variant_id=None, **kw:
+                        seen.update(unit=variant_id) or [{"attempts": 1, "n": 2}])
+    monkeypatch.setattr(SC, "generate_choices", lambda reqs, **kw: seen.update(all=True) or [])
+    ns = types.SimpleNamespace(run_dir=run, request="req.json", variant="", unit_id="",
+                               ledger="l.sqlite3", run_id="rid")
+    SC.cmd_generate(ns, generate=lambda v, r: [], measure=lambda t: None, save=lambda v, t, rc: True)
+    assert seen == {"unit": "v2"}, seen

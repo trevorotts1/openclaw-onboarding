@@ -100,7 +100,7 @@ def scrub_paths(text):
     return _PATH_TOKEN.sub("attached to this message", str(text or ""))
 
 
-def _resolve(run_dir, target):
+def _resolve(run_dir, target, channel=None):
     """(channel, conversation id, account, thread, defaulted)."""
     from choice_card.intake_card import delivery_outbox as DO   # noqa: PLC0415
     rec = None
@@ -116,10 +116,17 @@ def _resolve(run_dir, target):
     if rec and rec.get("channel") and (rec.get("conversation_id") or target):
         return (rec["channel"], (rec.get("conversation_id") or str(target)),
                 rec.get("account_id") or None, rec.get("thread_id") or None, False)
+    if target and str(channel or "").strip() and str(channel).strip().lower() != "studio":
+        # a chat id plus a channel the CALLER named on purpose (never guessed)
+        return str(channel).strip().lower(), str(target), None, None, False
     if target:
-        # An explicit caller-supplied chat id with no recorded origin: the
-        # legacy contract addressed Telegram. It is flagged on the result.
-        return "telegram", str(target), None, None, True
+        # A bare chat id with no recorded origin and no named channel. The old
+        # code answered on Telegram; a client on another channel then got
+        # nothing. An approval is never sent on a guessed channel.
+        raise ApprovalSendError(
+            NO_CHAT_TARGET, "a chat id was given but no channel is recorded for this "
+            "run, so the approval ask was NOT sent (it will not be guessed as "
+            "Telegram). Record the client's chat for this run, or name the channel.")
     raise ApprovalSendError(
         NO_CHAT_TARGET, "no chat is recorded for this run and no target was given; "
         "the approval ask was NOT sent. Record the client's chat for this run first.")
@@ -185,7 +192,7 @@ def _mirror_to_studio(run_dir, kind, text, media):
 
 
 def send_approval_request(run_dir, kind, text, media=(), *, video_url=None,
-                          target=None, runner=None, mirror=True):
+                          target=None, runner=None, mirror=True, channel=None):
     """Send ONE approval ask to the client's own chat with the item attached.
 
     Returns {"ok", "kind", "channel", "target", "argv", "media", "video_url",
@@ -227,7 +234,7 @@ def send_approval_request(run_dir, kind, text, media=(), *, video_url=None,
             if not any(p.lower().endswith(_IMAGE_EXT) for p in paths):
                 raise ApprovalSendError(MEDIA_MISSING, "a %s approval needs the picture "
                                         "itself attached as an image" % kind)
-    channel, dest, account, thread, defaulted = _resolve(run_dir, target)
+    channel, dest, account, thread, defaulted = _resolve(run_dir, target, channel)
     from choice_card.intake_card import intake_card as IC   # noqa: PLC0415
     argv = IC.channel_send_argv(channel, dest, text, media=paths,
                                 account=account, thread_id=thread)
@@ -243,14 +250,14 @@ def send_approval_request(run_dir, kind, text, media=(), *, video_url=None,
             "legacy_channel_default": defaulted}
 
 
-def send_text_part(run_dir, text, *, target=None, runner=None):
+def send_text_part(run_dir, text, *, target=None, runner=None, channel=None):
     """A continuation or acknowledgement that is NOT an approval ask (a later
     page of the same script, a "got it, making the song now" note). Same
     channel resolution as an ask and the same path / page refusal; no media
     is needed because nothing is being approved in it."""
     text = str(text or "")
     check_text(text)
-    channel, dest, account, thread, defaulted = _resolve(run_dir, target)
+    channel, dest, account, thread, defaulted = _resolve(run_dir, target, channel)
     from choice_card.intake_card import intake_card as IC   # noqa: PLC0415
     argv = IC.channel_send_argv(channel, dest, text, account=account, thread_id=thread)
     receipt = (runner or _default_runner())(argv)
