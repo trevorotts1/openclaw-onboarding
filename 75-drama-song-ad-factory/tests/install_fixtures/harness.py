@@ -434,22 +434,15 @@ def control_version_drift(fx, candidate, parent):
 
 
 def control_symlink_dereferenced(fx, candidate, parent):
+    """shared-bridge must stay a real directory; swapping it for a symlink must go red."""
     def body(sb):
         installed = install(fx, candidate, sb)
         link = installed["install_dir"] / "shared-bridge"
-        spec = fx["flavor_only"]["shared-bridge"]
-        if spec["kind"] == "symlink":
-            target = link.resolve()
-            link.unlink()
-            shutil.copytree(target, link, symlinks=True)
-        else:
-            # Directory flavor: break the shape by removing a required file
-            # (the detector under test is the same shape_check row).
-            for need in spec.get("must_contain", []):
-                (link / need).unlink()
+        shutil.rmtree(link)
+        os.symlink("../drama-studio", link)
         hit = control_checks(fx, candidate, sb, installed, "shared-bridge keeps the flavor's shape")
-        check("control: broken shared-bridge shape detected", hit, "no FAIL row matched")
-    control(parent, "symlink-dereferenced", body)
+        check("control: shared-bridge replaced by a symlink detected", hit, "no FAIL row matched")
+    control(parent, "symlink-substituted", body)
 
 
 def control_import_from_checkout(fx, candidate, parent):

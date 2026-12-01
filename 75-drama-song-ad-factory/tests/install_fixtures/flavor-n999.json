@@ -15,7 +15,7 @@
       {
         "source_rel": ".claude/skills/drama-studio",
         "dest_name": "drama-studio",
-        "why": "co-installed sibling skill (999-setup bundles drama-studio beside the factory; shared-bridge is now a real directory inside the factory, mirroring onboarding)"
+        "why": "shared-bridge symlink target"
       },
       {
         "source_rel": "installer-registration/helpers/74-kie-live-adapter",
