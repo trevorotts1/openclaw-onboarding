@@ -803,6 +803,19 @@ fi
 _H=(-H 'Content-Type: application/json' -H 'Accept: application/json')
 [ -n "$MC_API_TOKEN" ] && _H+=(-H "Authorization: Bearer $MC_API_TOKEN")
 [ -n "$SIG" ]          && _H+=(-H "x-webhook-signature: $SIG")
+# Loopback ingest with a tenant registry that has no loopback entry 403s
+# (unverified_tenant_registration). Send the public tenant Host on the loopback socket.
+case "$INGEST_URL" in
+  http://127.0.0.1[:/]*|http://localhost[:/]*)
+    _LB_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/shared-utils/cc_loopback_host.py"
+    for _lb_env in "$HOME/projects/command-center/.env.local" "/data/projects/command-center/.env.local"; do
+      if [ -f "$_lb_env" ] && [ -f "$_LB_HELPER" ]; then
+        _LB_HOST="$("$PYTHON" -I "$_LB_HELPER" "$_lb_env" 2>/dev/null || true)"
+        [ -n "$_LB_HOST" ] && _H+=(-H "Host: $_LB_HOST")
+        break
+      fi
+    done ;;
+esac
 
 # ── POST with retries (MAX_RETRIES retries after the first attempt) ──────────
 attempt=0

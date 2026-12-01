@@ -433,37 +433,16 @@ def control_version_drift(fx, candidate, parent):
     control(parent, "version-drift", body)
 
 
-SYMLINK_SPEC = {"kind": "symlink", "target": "../drama-studio",
-                "must_resolve": True, "target_must_contain": "SKILL.md"}
-
-
 def control_symlink_dereferenced(fx, candidate, parent):
-    """The symlink shape detector must still bite, whichever flavor ships a
-    symlink today: a real directory where a symlink is demanded must fail,
-    and a real, resolving symlink must pass."""
-    import copy
-
+    """shared-bridge must stay a real directory; swapping it for a symlink must go red."""
     def body(sb):
-        demanding = copy.deepcopy(fx)
-        demanding["flavor_only"] = {"shared-bridge": dict(SYMLINK_SPEC)}
-        installed = install(demanding, candidate, sb)
+        installed = install(fx, candidate, sb)
         link = installed["install_dir"] / "shared-bridge"
-        if link.is_symlink():
-            target = link.resolve()
-            link.unlink()
-            shutil.copytree(target, link, symlinks=True)
-        hit = control_checks(demanding, candidate, sb, installed,
-                             "shared-bridge keeps the flavor's shape")
-        check("control: dereferenced symlink detected", hit, "no FAIL row matched")
-
-        studio = Path(tempfile.mkdtemp(dir=sb.root, prefix="symlink-pass-"))
-        (studio / "drama-studio").mkdir()
-        (studio / "drama-studio" / "SKILL.md").write_text("x\n", encoding="utf-8")
-        (studio / "skill").mkdir()
-        (studio / "skill" / "shared-bridge").symlink_to("../drama-studio")
-        ok, detail = shape_check(studio / "skill", "shared-bridge", SYMLINK_SPEC)
-        check("control: intact symlink accepted", ok, detail)
-    control(parent, "symlink-dereferenced", body)
+        shutil.rmtree(link)
+        os.symlink("../drama-studio", link)
+        hit = control_checks(fx, candidate, sb, installed, "shared-bridge keeps the flavor's shape")
+        check("control: shared-bridge replaced by a symlink detected", hit, "no FAIL row matched")
+    control(parent, "symlink-substituted", body)
 
 
 def control_import_from_checkout(fx, candidate, parent):
