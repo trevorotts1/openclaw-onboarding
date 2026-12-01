@@ -3,7 +3,7 @@
   "flavor": "999",
   "flavor_key": "N999",
   "candidate_repo": "trevorotts1/999-setup",
-  "candidate_commit_recorded": "6e9d69def",
+  "candidate_commit_recorded": "b73f65d",
   "candidate_env": "DSAF_N999_CANDIDATE",
   "install_contract": {
     "source_rel": ".claude/skills/drama-song-ad-factory",
@@ -15,7 +15,7 @@
       {
         "source_rel": ".claude/skills/drama-studio",
         "dest_name": "drama-studio",
-        "why": "shared-bridge symlink target"
+        "why": "bundled sibling skill listed in CONTROL/bundled-skills.txt (no longer the shared-bridge target since the 2026-11-24 twin re-sync, where shared-bridge became a real directory)"
       },
       {
         "source_rel": "installer-registration/helpers/74-kie-live-adapter",
@@ -46,7 +46,6 @@
   },
   "required_files": [
     "SKILL.md",
-    "VERSION",
     "skill-version.txt",
     "scripts/core/intake_preflight/factory.py",
     "scripts/core/intake_preflight/intake.py",
@@ -54,10 +53,7 @@
     "scripts/core/acceptance-profile.json",
     "scripts/core/contracts/campaign-schema.json",
     "scripts/core/contracts/artifact-schema.json",
-    "scripts/core/contracts/qc-schema.json",
-    "adapters/claude-code/README.md",
-    "adapters/claude-nine/README.md",
-    "assets/example-brief.json"
+    "scripts/core/contracts/qc-schema.json"
   ],
   "core_modules": [
     "state_store",
@@ -71,10 +67,6 @@
   ],
   "version_markers": [
     {
-      "file": "VERSION",
-      "kind": "plain"
-    },
-    {
       "file": "skill-version.txt",
       "kind": "plain"
     },
@@ -85,16 +77,10 @@
   ],
   "flavor_only": {
     "shared-bridge": {
-      "kind": "symlink",
-      "target": "../drama-studio",
-      "must_resolve": true,
-      "target_must_contain": "SKILL.md"
-    },
-    "adapters": {
-      "kind": "dir"
-    },
-    "assets": {
-      "kind": "dir"
+      "kind": "dir",
+      "must_contain": [
+        "studio_bridge.py"
+      ]
     }
   },
   "entrypoint_probe": {
