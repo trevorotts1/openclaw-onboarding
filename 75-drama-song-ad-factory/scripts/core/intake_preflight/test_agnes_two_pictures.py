@@ -1,0 +1,127 @@
+"""Trevor 2026-12-01: every Agnes clip has a START and an END picture.
+
+10 clips = 20 pictures; a 90 s ad = 9 clips = 18 pictures. `next` hands out two
+keyframe jobs per segment, holds a clip back until both pictures and links
+exist, and writes the request with first_frame AND last_frame.
+
+Run: python3 -m pytest -q scripts/core/intake_preflight/test_agnes_two_pictures.py
+"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from test_factory_method_agnes import (  # noqa: E402
+    make_run, next_env, seed_agnes_pictures, method)
+
+
+def test_keyframes_stage_hands_out_two_jobs_per_clip():
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = make_run(Path(tmp), "image-keyframes", agnes="yes", method=method(),
+                       progress={"clips_total": 6, "clips_done": 0, "in_flight": 0,
+                                 "waiting_reason": None})
+        proc, doc = next_env(run)
+        agnes = doc["data"]["agnes"]
+        jobs = agnes["keyframe_jobs"]
+        assert proc.returncode == 0, doc
+        assert agnes["frames_per_clip"] == 2 and agnes["images_total"] == 12
+        assert len(jobs) == 12
+        assert [(j["segment"], j["role"]) for j in jobs[:4]] == [
+            (1, "start"), (1, "end"), (2, "start"), (2, "end")]
+        assert all("{SEGMENT}" not in j["command"] and "{ROLE}" not in j["command"]
+                   for j in jobs)
+        assert "keyframe-seg-1-end" in jobs[1]["command"]
+
+
+def test_a_clip_with_no_end_picture_is_held_back_by_name():
+    # With an approved storyboard an empty slot fills from the approved END
+    # picture; with no approval on record nothing can fill it and the clip
+    # is held by name, never sent with one picture.
+    from intake_preflight import factory
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        start = Path(tmp) / "generation/segments/segment-1/keyframe-seg-1-start.png"
+        start.parent.mkdir(parents=True)
+        start.write_bytes(b"start picture")
+        ready, why, _ = factory._agnes_frame_status(tmp, 1)
+        assert (ready, why) == (False, "agnes-end-still-missing")
+
+
+def test_a_picture_with_no_web_link_is_held_back_by_name():
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = make_run(Path(tmp), "video-generation", agnes="yes", method=method(),
+                       storyboard="approved",
+                       progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
+                                 "waiting_reason": None})
+        (run / "control" / "agnes-frame-urls.json").write_text("{}")
+        proc, doc = next_env(run)
+        assert doc["reason_code"] == "AGNES_FRAME_URL_MISSING", doc
+
+
+def test_the_segment_request_carries_first_frame_and_last_frame():
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = make_run(Path(tmp), "video-generation", agnes="yes", method=method(),
+                       storyboard="approved",
+                       progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
+                                 "waiting_reason": None})
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "ok", doc
+        jobs = doc["data"]["agnes"]["segment_jobs"]
+        assert [j["segment"] for j in jobs] == [1, 2, 3]
+        req = json.loads(Path(jobs[1]["request"]).read_text())
+        assert req["first_frame"].endswith("seg-2-start.png")
+        assert req["last_frame"].endswith("seg-2-end.png")
+        assert req["frame_bindings"]["first_frame"]["role"] == "start"
+        assert req["frame_bindings"]["last_frame"]["role"] == "end"
+        assert len(req["frame_bindings"]["last_frame"]["sha256"]) == 64
+
+
+def _approved_two_picture_run(tmp):
+    return make_run(Path(tmp), "video-generation", agnes="yes", method=method(),
+                    storyboard="approved",
+                    progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
+                              "waiting_reason": None})
+
+
+def test_the_pictures_sent_are_the_pictures_the_client_approved():
+    import hashlib
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "ok", doc
+        sb = run / "storyboard"
+        stills = json.loads((sb / "stills.json").read_text())
+        ends = json.loads((sb / "end-stills.json").read_text())
+        req = json.loads(Path(doc["data"]["agnes"]["segment_jobs"][1]["request"]).read_text())
+        sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()  # noqa: E731
+        assert req["frame_bindings"]["first_frame"]["sha256"] == sha(stills["s2"])
+        assert req["frame_bindings"]["last_frame"]["sha256"] == sha(ends["s2"])
+
+
+def test_changing_an_approved_start_or_end_picture_after_approval_refuses_dispatch():
+    for role in ("start", "end"):
+        with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+            run = _approved_two_picture_run(tmp)
+            pic = run / "generation/segments/segment-2" / ("keyframe-seg-2-%s.png" % role)
+            pic.write_bytes(pic.read_bytes() + b" swapped after approval")
+            proc, doc = next_env(run)
+            held = {h["segment"]: h["reason_code"]
+                    for h in doc["data"]["agnes"]["segments_held"]}
+            assert held == {2: "AGNES_PICTURE_NOT_APPROVED"}, doc
+            assert 2 not in [j["segment"] for j in doc["data"]["agnes"]["segment_jobs"]]
+            from agnes_dispatch import agnes_dispatch as AD
+            out = AD.publish_frame_urls(run, 2, uploader=lambda p: "https://x.invalid/a.png")
+            assert out["reason_code"] == "AGNES_PICTURE_NOT_APPROVED" and role in out["detail"], out
+            assert not (run / "control" / "agnes-frame-urls.json").read_text().count("_sha256")
+
+
+def test_changing_the_approved_storyboard_picture_itself_refuses_dispatch():
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        ends = json.loads((run / "storyboard" / "end-stills.json").read_text())
+        Path(ends["s1"]).write_bytes(b"a different end picture")
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "waiting", doc
+        assert doc["reason_code"] == "storyboard-approval-required", doc

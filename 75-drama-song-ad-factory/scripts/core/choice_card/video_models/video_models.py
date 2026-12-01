@@ -392,7 +392,8 @@ def apply_locked_choice(request, locked):
     return dict(request, input=inp)
 
 
-def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", first_frame_url=None):
+def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", first_frame_url=None,
+                    last_frame_url=None):
     """The shot request for the model this run's client chose (read from run state).
 
     N-12: the run owner's recorded choice IS the authorization, so the choice
@@ -403,7 +404,8 @@ def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", 
     The stamp is the card row's model id, not the lock's family pattern: the
     lock says ``minimax-h3/*``, and the dispatcher compares exact ids.
     """
-    req = build_request(chosen(state_store, run_id), prompt, duration, aspect_ratio, first_frame_url)
+    req = build_request(chosen(state_store, run_id), prompt, duration, aspect_ratio, first_frame_url,
+                        last_frame_url)
     import kie_dispatch.model_lock as ML
     locked = ML.read_locked_model(state_store, run_id)
     if locked:
@@ -412,9 +414,26 @@ def request_for_run(state_store, run_id, prompt, duration, aspect_ratio="9:16", 
     return req
 
 
-def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=None):
+def _frame_support():
+    import sys
+    core = os.path.dirname(os.path.dirname(_HERE))
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    import frame_support
+    return frame_support
+
+
+def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=None,
+                  last_frame_url=None):
     """The exact Skill 74 request {model, input} for one silent shot.
     Raises ValueError for a duration the provider would refuse.
+
+    Trevor 2026-12-01: a clip uses a START picture and an END picture.
+    ``last_frame_url`` rides the model's own end field (Seedance
+    ``last_frame_url``; Veo ``image_urls[1]``). A model that takes no end
+    picture (a model that takes first OR last, never both) keeps the start picture,
+    never receives an end picture, and records ``end_frame: "unsupported"``
+    with the reason in ``end_frame_reason`` on the request.
 
     The request shape is the table entry's own ``shape`` field -- the row
     names which input fields its provider schema takes, so no model name
@@ -440,13 +459,24 @@ def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=
                if first_frame_url else "TEXT_2_VIDEO"}
         if first_frame_url:
             inp["image_urls"] = [first_frame_url]
+            if last_frame_url:
+                inp["image_urls"].append(last_frame_url)
         return {"model": kid, "input": inp}
     inp = {"prompt": prompt, "duration": d, "resolution": model["resolution"]}
     if shape == "silent_aspect":
         inp.update({"aspect_ratio": aspect_ratio, "generate_audio": False})
     if first_frame_url:
         inp["first_frame_url"] = first_frame_url
-    return {"model": kid, "input": inp}
+    req = {"model": kid, "input": inp}
+    FS = _frame_support()
+    n, reason = FS.frames_per_clip(kid)
+    field = FS.end_field(kid)
+    if n == 2 and field and last_frame_url:
+        inp[field] = last_frame_url
+    elif n == 1:
+        req["end_frame"] = "unsupported"
+        req["end_frame_reason"] = reason
+    return req
 
 
 def lock_choice(state_store, run_id, n):
@@ -458,3 +488,58 @@ def lock_choice(state_store, run_id, n):
     assert_resolvable(m)
     import kie_dispatch.model_lock as ML
     return ML.lock_run_model(state_store, run_id, (lambda m: m.get("lock", m["kie_model"]))(m))
+
+
+def main(argv=None):
+    """``request``: write one shot's KIE request with BOTH approved pictures.
+
+    The production caller of ``request_for_run`` (Trevor 2026-12-01): a model
+    that takes an end picture is refused ``END_FRAME_URL_MISSING`` when no
+    ``--last-frame-url`` is given, so a two-picture clip is never sent with one
+    by accident. A model that takes no end picture (a first-or-last-only model) keeps the start
+    picture and records ``end_frame: unsupported``. Link each picture first with
+    ``kie_dispatch.py upload-storyboard-frame --role start|end``.
+    """
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(prog="video_models.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("request", help="Build a shot request with start and end links.")
+    r.add_argument("--state-store", required=True)
+    r.add_argument("--run-id", required=True)
+    r.add_argument("--prompt-file", required=True)
+    r.add_argument("--duration", type=int, required=True)
+    r.add_argument("--aspect-ratio", default="9:16")
+    r.add_argument("--first-frame-url", required=True)
+    r.add_argument("--last-frame-url", default=None)
+    r.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    with open(a.prompt_file, encoding="utf-8") as fh:
+        prompt = fh.read()
+    model = chosen(a.state_store, a.run_id)
+    n, reason = _frame_support().frames_per_clip(model["kie_model"])
+    if n == 2 and not a.last_frame_url:
+        json.dump({"outcome": "rejected", "reason_code": "END_FRAME_URL_MISSING",
+                   "detail": "%s takes a start and an end picture; pass "
+                             "--last-frame-url (a clip is never sent with one)"
+                             % model["kie_model"]}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    try:
+        req = request_for_run(a.state_store, a.run_id, prompt, a.duration,
+                              a.aspect_ratio, a.first_frame_url, a.last_frame_url)
+    except ValueError as exc:
+        json.dump({"outcome": "rejected", "reason_code": "VIDEO_REQUEST_REFUSED",
+                   "detail": str(exc)}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(req, fh, indent=2, sort_keys=True)
+    json.dump({"outcome": "ok", "out": a.out, "frames": n}, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(main())

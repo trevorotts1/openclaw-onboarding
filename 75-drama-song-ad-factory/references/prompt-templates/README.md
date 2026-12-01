@@ -25,3 +25,14 @@ python3 kling_draft.py
 ```
 
 The sample campaign is fictional ("Renee", *The Unhurried Year* by Dana Wells). It exists only to fill the templates. It is not client content.
+
+## Frame roles (start and end pictures)
+
+Trevor 2026-12-01: every image-to-video clip uses an approved START picture and an
+approved END picture (10 clips = 20 pictures). `manifest.json` carries a `frame_roles`
+block with the locked sentence for each role; `prompt_builder.assemble(..., frame_role=
+"start"|"end")` appends it after the shot's own part and records `frame_role` in the
+stamp, and a shot marked `frames_per_clip == 2` with no role is refused
+`FRAME_ROLE_MISSING`. `agnes_plan.still_prompts` builds both pictures' prompts through
+the templates inside the `picture_prompt_band`, never by hand. The manifest `bands` map
+also carries `agnes-video-2.5-flash` (5,000-20,000 characters).

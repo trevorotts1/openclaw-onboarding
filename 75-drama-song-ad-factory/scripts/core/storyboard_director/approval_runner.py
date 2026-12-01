@@ -29,6 +29,15 @@ one idempotency key per event), so the pipeline resumes automatically with
 no further "shall I continue?" prompt; a replayed GO acknowledges the
 existing decision and does no duplicate work.
 
+Two pictures per clip (Trevor 2026-12-01): ``storyboard/end-stills.json``
+({shot_id: path}) holds each clip's approved END picture beside the START
+picture in ``stills.json``. The client sees both pictures per shot directly in
+the chat ("Shot N - start", "Shot N - end"); a reply of "shot 2 end: ..."
+redoes only that end picture, "shot 2: ..." redoes both. A run whose model
+takes an end picture (``end_frames_expected``) refuses with
+``END_STILL_MISSING`` until every shot has one; a start-only model keeps one
+picture per shot.
+
 Run-dir files (all under ``$RUN``): ``storyboard/shot-list.json``,
 ``storyboard/contracts.json``, ``storyboard/stills.json`` ({shot_id: path}),
 ``control/card-receipt.json`` (key ``storyboard_approval``: true/false, written
@@ -73,7 +82,17 @@ _NAME = re.compile(r"\d+|s[A-Za-z0-9_.-]+")
 
 
 class StillPending(Exception):
-    """The redone still for one shot is not on disk yet."""
+    """The redone still for one shot is not on disk yet.
+
+    ``role`` (start or end) and ``card`` (the request file the agent fills)
+    say which picture is wanted, so the envelope can name it.
+    """
+
+    def __init__(self, shot_id, role="start", card=None):
+        super().__init__(shot_id)
+        self.shot_id = shot_id
+        self.role = role
+        self.card = card
 
 
 def _p(run_dir, *parts):
@@ -100,6 +119,74 @@ def _state(run_dir):
     return _read(_p(run_dir, "storyboard", "approval.json"), {}) or {}
 
 
+def _load_end(run_dir):
+    """``{shot_id: absolute path}`` from ``storyboard/end-stills.json``, or
+    None when the run records no end pictures (a start-only run)."""
+    raw = _read(_p(run_dir, "storyboard", "end-stills.json"))
+    if not isinstance(raw, dict):
+        return None
+    return {k: (v if os.path.isabs(v) else _p(run_dir, v))
+            for k, v in raw.items() if isinstance(v, str) and v}
+
+
+def end_frames_expected(run_dir):
+    """True when this run's video model takes a START and an END picture (so
+    the approval needs an end picture for every shot), False when its model
+    keeps one picture, None when nothing says.
+
+    Order: an Agnes answer of yes (``agnes-video-2.5-flash`` takes
+    ``first_frame`` + ``last_frame``) is True; a locked KIE model is decided by
+    ``frame_support`` (a model with no end field, MiniMax H3, is False and its
+    run keeps one picture); with neither, a written ``end-stills.json`` is
+    True."""
+    rec = _read(_p(run_dir, "control", "card-receipt.json"), {}) or {}
+    agnes = rec.get("agnes")
+    if isinstance(agnes, dict) and agnes.get("answer") == "yes":
+        return True
+    try:
+        import frame_support as FS
+        import kie_dispatch.model_lock as ML
+        rid = os.path.basename(os.path.abspath(run_dir))
+        locked = ML.read_locked_model(_p(run_dir, "control", "state.sqlite3"), rid)
+        if locked:
+            model = locked[:-2] + "/image-to-video" if locked.endswith("/*") else locked
+            return FS.frames_per_clip(model)[0] == 2
+    except Exception:                                  # noqa: BLE001
+        pass
+    if os.path.isfile(_p(run_dir, "storyboard", "end-stills.json")):
+        return True
+    return None
+
+
+def _start_only(shots, contracts):
+    """Shots that keep one picture: lip-sync shots (audio-driven)."""
+    out = set()
+    for s in shots or []:
+        c = (contracts or {}).get(s["shot_id"]) or {}
+        flag = (s.get("lip_sync") or s.get("lipsync") or c.get("lip_sync")
+                or str(s.get("shot_type") or s.get("kind") or "").lower()
+                in ("lip_sync", "lipsync", "lip-sync"))
+        if flag:
+            out.add(s["shot_id"])
+    return out
+
+
+def _end_args(run_dir, shots, contracts):
+    """``(end_stills, start_only)`` for AP.build/approve/approval_entries."""
+    expected = end_frames_expected(run_dir)
+    if expected is False:
+        return None, set()             # a start-only model: one picture per shot
+    end = _load_end(run_dir)
+    if end is None and expected:
+        end = {}
+    return end, _start_only(shots, contracts)
+
+
+def current_end_stills(run_dir, shots=None, contracts=None):
+    """The end-picture map the approval binds, or None for a start-only run."""
+    return _end_args(run_dir, shots or [], contracts or {})[0]
+
+
 def _same_revisions(previous, current):
     """Exact scope; old revision hashes already include shot/contract/still bytes."""
     if not isinstance(previous, dict) or not previous or set(previous) != set(current):
@@ -111,6 +198,8 @@ def _same_revisions(previous, current):
         # Supported older per-shot maps may lack this redundant still hash.
         # Their matching revision is verified, never reconstructed or rewritten.
         if not now.get("still_sha256") or ("still_sha256" in old and old["still_sha256"] != now["still_sha256"]):
+            return False
+        if now.get("end_still_sha256") and old.get("end_still_sha256") != now["end_still_sha256"]:
             return False
     return True
 
@@ -132,7 +221,9 @@ def gate_open(run_dir):
         return False
     try:
         shots, contracts, stills = _load(run_dir)
-        current = AP.approval_entries(shots, contracts, stills)
+        end, _so = _end_args(run_dir, shots, contracts)
+        current = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                      start_only_shots=_so)
         return (_same_revisions(st.get("shots"), current) and
                 all(row.get("status") == "approved" for row in st["shots"].values()))
     except Exception:                              # noqa: BLE001
@@ -216,7 +307,9 @@ def openclaw_sender(target, run_dir=None, channel=None):
 
     ``run()`` binds the run folder (``send.bind_run``) when the caller did not
     pass one, so the origin channel resolves for every existing caller.
-    ``images`` is [(shot number, file path)] in shot order."""
+    ``images`` is [(shot number, file path)] in shot order, or
+    ``(shot number, file path, "start"|"end")`` for a clip's two pictures;
+    every one rides in the ask, in order."""
     import approval_ask as AA                           # noqa: PLC0415
     import approval_send as AS                          # noqa: PLC0415
     state = {"run_dir": run_dir}
@@ -224,7 +317,7 @@ def openclaw_sender(target, run_dir=None, channel=None):
     def send(message, images):
         rd = state["run_dir"] or _CURRENT_RUN[0]
         chunks = _chunks(message) or [""]
-        pics = [img for _n, img in images]
+        pics = [item[1] for item in images]
         if not pics:
             # plain text part: same channel as the pictures, never a path
             for m in chunks:
@@ -353,8 +446,10 @@ def _enqueue_continuation(run_dir):
 def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     # Snapshot BEFORE the sender can read or change mutable asset paths.
     # A later GO must match this snapshot, never a digest computed after send.
-    entries = AP.approval_entries(shots, contracts, stills)
-    pkg = AP.build(shots, contracts, stills)
+    end, start_only = _end_args(run_dir, shots, contracts)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                  start_only_shots=start_only)
+    pkg = AP.build(shots, contracts, stills, end_stills=end, start_only_shots=start_only)
     if pkg["large"]:
         # The cards go first as plain text and say the pictures come next; the
         # question rides on the LAST contact sheet, so the question and the
@@ -367,7 +462,7 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
                 cap = "%s\n\n%s" % (cap, AP.FOOTER)
             send(cap, sheet["images"])
     else:
-        send(pkg["message"], [(e["n"], e["still"]) for e in pkg["items"]])
+        send(pkg["message"], [i for e in pkg["items"] for i in AP._images(e)])
     pending = dict(st or {})
     if pending.get("state") == "approved":
         pending["previous_approval"] = {k: pending[k] for k in
@@ -406,7 +501,9 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
     # Re-read authority even for a direct internal call; supplied JSON is not
     # proof that the client saw these current revisions.
     st = _state(run_dir)
-    entries = AP.approval_entries(shots, contracts, stills)
+    end, start_only = _end_args(run_dir, shots, contracts)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                  start_only_shots=start_only)
     if choice == "yes":
         if _parse_reply(reply)[0] != "approve":
             return {"action": "waiting", "message_sent": False,
@@ -414,7 +511,8 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
         reason = _presentation_refusal(st, entries)
         if reason:
             return {"action": "waiting", "message_sent": False, "reason_code": reason}
-    approved = AP.approve(shots, contracts, stills)
+    approved = AP.approve(shots, contracts, stills, end_stills=end,
+                          start_only_shots=start_only)
     review = None
     try:
         import storyboard_director.storyboard_director as SD
@@ -439,17 +537,41 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
     return {"action": "approved", "message_sent": False, "continuation": cont}
 
 
-def _redo_still(run_dir):
+def _redo_still(run_dir, role="start"):
+    """The default still maker: a picture arrives as ``redo/<shot>[-end].png``.
+
+    A whole-shot redo needs two pictures. The start picture, once taken, is
+    remembered in ``redo/<shot>.consumed.json`` so a pending end picture never
+    makes the next pass ask for the start picture again (no picture is made
+    twice); ``_clear_consumed`` drops the memory when the redo completes.
+    """
+    suffix = "" if role == "start" else "-" + role
     def make(shot_id, card):
         d = _p(run_dir, "storyboard", "redo")
-        png = _p(d, shot_id + ".png")
+        marker = _p(d, shot_id + suffix + ".consumed.json")
+        kept = _read(marker)
+        if isinstance(kept, dict) and os.path.isfile(str(kept.get("path"))):
+            return kept["path"]
+        png = _p(d, shot_id + suffix + ".png")
         if not os.path.isfile(png):
-            _write(_p(d, shot_id + ".json"), card)
-            raise StillPending(shot_id)
-        done = _p(d, "%s-v%d.png" % (shot_id, time.time_ns()))
+            card_file = _p(d, shot_id + suffix + ".json")
+            _write(card_file, card)
+            raise StillPending(shot_id, role, card_file)
+        done = _p(d, "%s%s-v%d.png" % (shot_id, suffix, time.time_ns()))
         os.replace(png, done)
+        _write(marker, {"path": done})
         return done
     return make
+
+
+def _clear_consumed(run_dir, shot_ids):
+    d = _p(run_dir, "storyboard", "redo")
+    for sid in shot_ids:
+        for suffix in ("", "-end"):
+            try:
+                os.remove(_p(d, sid + suffix + ".consumed.json"))
+            except OSError:
+                pass
 
 
 def _parse_reply(text):
@@ -459,11 +581,28 @@ def _parse_reply(text):
         return "approve", None
     m = _REVISE.match(t)
     if m:
-        names = _NAME.findall(m.group(1))
+        names = _NAME.findall(_ROLE.sub(" ", m.group(1)))
         change = m.group(2).strip()
         if names and change:
             return "revise", (names, change)
     return "other", None
+
+
+_ROLE = re.compile(r"\b(start|end)\b", re.I)
+
+
+def reply_role(text):
+    """Which picture a revision reply names: "start", "end", or "both"
+    ("shot 2 end: ..." redoes only the end picture)."""
+    m = _REVISE.match((text or "").strip())
+    if not m:
+        return "both"
+    found = {r.lower() for r in _ROLE.findall(m.group(1))}
+    if found == {"end"}:
+        return "end"
+    if found == {"start"}:
+        return "start"
+    return "both"
 
 
 def _resolve_names(names, shots):
@@ -491,12 +630,14 @@ def _resolve_names(names, shots):
     return uniq
 
 
-def _invalidate(st, shots, contracts, stills, targets, change):
+def _invalidate(st, shots, contracts, stills, targets, change, end_stills=None,
+                start_only=()):
     """Scoped invalidation: revised shots + descendants drop their approval
     records; every unaffected shot keeps its record untouched."""
     affected, kept = AP.affected_by_revision(shots, contracts, targets)
     desc = [sid for sid in affected if sid not in targets]
-    entries = AP.approval_entries(shots, contracts, stills)
+    entries = AP.approval_entries(shots, contracts, stills, end_stills=end_stills,
+                                  start_only_shots=start_only)
     prev = (st or {}).get("shots") if isinstance(st, dict) else None
     prev = prev if isinstance(prev, dict) else {}
     now = time.time()
@@ -529,6 +670,7 @@ def run(run_dir, send, reply=None, make_still=None):
     text = (reply or "").strip()
     kind, parsed = _parse_reply(text) if text else ("other", None)
     shots, contracts, stills = _load(run_dir)
+    end, start_only = _end_args(run_dir, shots, contracts)
     if not wants_approval(run_dir):
         if st.get("state") == "approved" and gate_open(run_dir):
             return {"action": "approved", "message_sent": False, "continuation": st.get("continuation")}
@@ -547,14 +689,18 @@ def run(run_dir, send, reply=None, make_still=None):
     if isinstance(redo, dict):          # legacy single redo record
         redo = [redo]
     if not redo:
-        reason = _presentation_refusal(st, AP.approval_entries(shots, contracts, stills))
+        reason = _presentation_refusal(
+            st, AP.approval_entries(shots, contracts, stills, end_stills=end,
+                                    start_only_shots=start_only))
         if reason:
             return _present(run_dir, shots, contracts, stills, send, st, reason)
     if not text and not redo:
         return {"action": "waiting", "message_sent": False}   # resume: never re-send
+    role = "both"
     if redo:                       # finish pending redos first
         targets = [r["shot_id"] for r in redo]
         change = redo[0].get("change", "")
+        role = redo[0].get("role") or "both"
     elif kind == "approve":
         result = _approve(run_dir, shots, contracts, stills, "yes", st, reply=text)
         if result["action"] == "waiting":
@@ -565,29 +711,53 @@ def run(run_dir, send, reply=None, make_still=None):
         if not targets:
             return {"action": "unrecognized", "message_sent": False}
         change = parsed[1]
+        role = reply_role(text) if end is not None else "both"
     else:
         return {"action": "unrecognized", "message_sent": False}
     order = _ordered(shots)
     ordinal = {s["shot_id"]: i for i, s in enumerate(order, 1)}
     new_contracts, new_stills, done, pending = dict(contracts), dict(stills), [], []
+    new_end = dict(end) if end is not None else None
+    wanted = []
     for sid in targets:
         try:
-            new_contracts, new_stills, _msg = AP.revise_shot(
-                shots, new_contracts, new_stills, sid,
-                {"character_action": change},
-                make_still or _redo_still(run_dir))
+            has_end = new_end is not None and sid not in start_only
+            if role == "end" and has_end:
+                # an end-only redo changes only that picture: the start picture
+                # and the shot's contract stay as approved
+                new_end = AP.revise_end_still(
+                    shots, new_contracts, new_end, sid,
+                    make_still or _redo_still(run_dir, "end"))
+            else:
+                new_contracts, new_stills, _msg = AP.revise_shot(
+                    shots, new_contracts, new_stills, sid,
+                    {"character_action": change},
+                    make_still or _redo_still(run_dir),
+                    end_stills=new_end, start_only_shots=start_only)
+                if has_end and role == "both":
+                    new_end = AP.revise_end_still(
+                        shots, new_contracts, new_end, sid,
+                        make_still or _redo_still(run_dir, "end"))
             done.append(sid)
-        except StillPending:
+        except StillPending as wait:
             pending.append(sid)
+            wanted.append({"shot_id": sid, "picture": wait.role, "card": wait.card})
     if pending:
-        sb_state(redo=[{"shot_id": sid, "change": change} for sid in pending])
+        sb_state(redo=[{"shot_id": sid, "change": change, "role": role}
+                       for sid in pending])
         return {"action": "regenerate_still", "shot_id": pending[0],
-                "shot_ids": pending, "message_sent": False}
+                "shot_ids": pending, "picture": wanted[0]["picture"],
+                "pictures": wanted, "message_sent": False}
     _write(_p(run_dir, "storyboard", "contracts.json"), new_contracts)
     _write(_p(run_dir, "storyboard", "stills.json"), new_stills)
+    if new_end is not None:
+        _write(_p(run_dir, "storyboard", "end-stills.json"), new_end)
+    _clear_consumed(run_dir, done)
     entries, history, inv = _invalidate(st, shots, new_contracts, new_stills,
-                                        done, change)
-    pkg = AP.build(shots, new_contracts, new_stills)
+                                        done, change, end_stills=new_end,
+                                        start_only=start_only)
+    pkg = AP.build(shots, new_contracts, new_stills, end_stills=new_end,
+                   start_only_shots=start_only)
     e_by_id = {e["shot_id"]: e for e in pkg["items"]}
     body = "\n\n".join("Updated shot %d.\n\n%s"
                        % (ordinal[sid], AP.card_text(e_by_id[sid]))
@@ -601,7 +771,10 @@ def run(run_dir, send, reply=None, make_still=None):
                ("Shots %s stay approved." % ", ".join(str(n) for n in kept_nums))
                if kept_nums else ""))
     msg = "%s\n\n%s\n\n%s" % (body, note, AP.FOOTER)
-    send(msg, [(ordinal[sid], new_stills[sid]) for sid in done])
+    sent = []
+    for sid in done:
+        sent.extend(AP._images(e_by_id[sid]))
+    send(msg, sent)
     sb_state(redo=None, shots=entries, invalidations=history)
     return {"action": "revised", "shot_id": done[0], "shot_ids": done,
             "invalidated": inv["shots"] + inv["descendants"],

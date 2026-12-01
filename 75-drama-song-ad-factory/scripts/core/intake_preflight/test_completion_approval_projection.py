@@ -65,7 +65,8 @@ class CompletionApprovalProjection(unittest.TestCase):
 
     def test_changed_artifacts_pick_go_context_and_foreign_decisions_stay_refused(self):
         script = self.run / "creative" / "script.json"
-        still = next((self.run / "storyboard").glob("s*.png"))
+        sb = self.run / "storyboard"
+        still = Path(next(iter(json.loads((sb / "stills.json").read_text()).values())))
         pick = self.run / "song-choices" / "pick.json"
         go = self.run / "control" / "production-go.json"
         record = self.run / "creative" / "script-approval.json"
@@ -94,6 +95,26 @@ class CompletionApprovalProjection(unittest.TestCase):
                     self.assertFalse(refused["ok"], refused)
                 finally:
                     path.write_bytes(original)
+
+    def test_changed_start_or_end_picture_is_refused_on_a_two_picture_run(self):
+        # A model that takes first and last frame (the Agnes answer) binds BOTH
+        # pictures of every shot; the default fixture model keeps one.
+        with tempfile.TemporaryDirectory(prefix="completion-two-pictures-") as tmp:
+            run = make_run(Path(tmp), None, agnes="yes")
+            write_json(run / "delivery" / "receipts.json", [])
+            self.assertTrue(process.inspect_completion_approvals(run)["ok"])
+            sb = run / "storyboard"
+            for name in ("stills.json", "end-stills.json"):
+                path = Path(next(iter(json.loads((sb / name).read_text()).values())))
+                with self.subTest(picture=name):
+                    original = path.read_bytes()
+                    try:
+                        path.write_bytes(original + b" changed")
+                        refused = process.inspect_completion_approvals(run)
+                        self.assertFalse(refused["ok"], refused)
+                    finally:
+                        path.write_bytes(original)
+                    self.assertTrue(process.inspect_completion_approvals(run)["ok"])
 
     def test_existing_cache_can_only_veto_verified_proofs(self):
         self.assertTrue(self.inspect()["ok"])

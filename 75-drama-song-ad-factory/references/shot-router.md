@@ -18,7 +18,7 @@ through unchanged. The lip-sync model is not a choice: it is OmniHuman 2.0
 
 | Route | Use it for | Pictures to make | Video call |
 |---|---|---|---|
-| **ONE-PICTURE** (start frame) | Simple shots: one or two characters, exact framing, the ending can be carried by the prompt | 1 keyframe | The run's story-clip model, image-to-video, start picture = the keyframe (default `minimax-h3/image-to-video`) |
+| **ONE-PICTURE** (start frame) | A model that takes no end frame (named `END_FRAME_UNSUPPORTED`), or readable writing on a prop. Trevor 2026-12-01: every other story clip defaults to TWO-PICTURE, a start AND an end picture | 1 keyframe | The run's story-clip model, image-to-video, start picture = the keyframe (default `minimax-h3/image-to-video`) |
 | **TWO-PICTURE** (start plus end) | A shot that must land on an exact ending: a walk to a door, a hand-off, a reveal, a match cut | 2 keyframes: start and end | Both in one request where the model takes both (3E.3); otherwise the end picture is the next clip's start picture and both clips go in the same burst |
 | **NINE-PICTURE** | Busy or detailed scenes: the choir, a group of three or more, a wide room, a moving-camera energy shot | Up to 9 pictures from the lock, plus a composition keyframe | `minimax-h3/reference-to-video` |
 | **LIP-SYNC** | A whole line or phrase someone mouths on camera | 1 lip-sync keyframe with 1 to 3 faces, large in frame | OmniHuman 2.0 (`omnihuman-2-0`): no prompt, watermark off, one audio piece carrying the whole line or phrase |

@@ -372,3 +372,28 @@ def _run_directly():
 
 if __name__ == "__main__":
     sys.exit(_run_directly())
+
+
+# --- Trevor 2026-12-01: every clip keeps its own approved start and end ----
+
+def test_chain_plan_names_the_frame_rule_and_never_chains_a_first_frame():
+    segs = [{"segment_id": "a", "start_s": 0.0, "end_s": 10.0},
+            {"segment_id": "b", "start_s": 10.0, "end_s": 20.0,
+             "first_frame": "approved-start-b.png"}]
+    plan = T.chain_plan(segs, {"beats": []})
+    assert plan["ok"] and plan["frame_rule"] == "own-approved-start-and-end"
+    assert plan["chains"][0]["segments"][1]["first_frame"] == "approved-start-b.png"
+
+
+def test_end_frame_check_compares_the_real_last_frame_with_the_approved_end():
+    same = bytes([100] * 1024)
+    ok = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                           grab=lambda path, at: same)
+    assert ok["ok"] and ok["diff"] == 0.0
+    other = {"clip.mp4": bytes([250] * 1024), "end.png": bytes([0] * 1024)}
+    bad = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                            grab=lambda path, at: other[path])
+    assert not bad["ok"] and bad["reason_code"] == "AGNES_END_FRAME_DRIFT"
+    gone = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                             grab=lambda path, at: b"")
+    assert gone["reason_code"] == "AGNES_END_FRAME_UNREADABLE"

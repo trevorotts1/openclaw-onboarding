@@ -534,14 +534,19 @@ def _storyboard_proof(run_dir, *, required, events):
     if not verdict["allowed"] or not director.video_spend_allowed(approved_shots, gate.get("review"))["allowed"]:
         return _result(False, "PRODUCTION_STORYBOARD_REVIEW_UNVERIFIED",
                        "The current approved plan has not passed its existing adversarial review gate.")
-    revisions = {s["shot_id"]: package.shot_revision(s, contracts.get(s["shot_id"]), stills.get(s["shot_id"]))
+    end_stills = runner.current_end_stills(str(run_dir), shots, contracts)
+    revisions = {s["shot_id"]: package.shot_revision(
+                     s, contracts.get(s["shot_id"]), stills.get(s["shot_id"]),
+                     (end_stills or {}).get(s["shot_id"]) if end_stills is not None else None)
                  for s in shots}
+    end_path = Path(run_dir) / "storyboard" / "end-stills.json"
     return _result(True, "PRODUCTION_STORYBOARD_APPROVED", "Existing storyboard approval matches the current shot contracts and still bytes.",
                    approved_storyboard={"shot_ids": list(revisions), "revisions": revisions,
                        "gate_path": str(Path(run_dir) / "storyboard" / "gate.json"),
                        "shot_list_path": str(Path(run_dir) / "storyboard" / "shot-list.json"),
                        "contracts_path": str(Path(run_dir) / "storyboard" / "contracts.json"),
-                       "stills_path": str(Path(run_dir) / "storyboard" / "stills.json")})
+                       "stills_path": str(Path(run_dir) / "storyboard" / "stills.json"),
+                       **({"end_stills_path": str(end_path)} if end_stills is not None else {})})
 
 
 def _offline_proof(value):

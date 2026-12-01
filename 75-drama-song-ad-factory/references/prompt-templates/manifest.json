@@ -114,6 +114,16 @@
     }
   },
   "bands": {
+    "agnes-video-2.5-flash": {
+      "floor": 5000,
+      "target_min": 5000,
+      "target_max": 20000,
+      "hard_max": 20000,
+      "owner": "Agnes door (agnes_dispatch PROMPT_MIN_CHARS / PROMPT_MAX_CHARS); keyframe mode takes first_frame and last_frame together",
+      "below_floor": "FLAG_AND_EXPAND",
+      "above_target": "TRIM",
+      "above_hard_max": "REFUSE"
+    },
     "minimax-h3/*": {
       "floor": 5000,
       "target_min": 5000,
@@ -189,6 +199,11 @@
       "realism": ["animated", "cartoon", "CGI", "3D render", "painted"],
       "note": "N-35 / 3B.3: the validator refuses STYLE_WORD_BANNED outside the locked block. A mode file's own banned_words list, when present (U-LOOK), replaces the category list. Case-insensitive substring match."
     }
+  },
+  "frame_roles": {
+    "start": "Opening moment of this clip: the first frame the video begins on. Same place, same wardrobe and same light as the rest of the clip; the character is at the first beat of the action, before it moves.",
+    "end": "Closing moment of this clip: the last frame the video lands on. Same place, same wardrobe and same light as the start picture; the character has finished the action of this clip and holds the closing pose of the beat.",
+    "rule": "Trevor 2026-12-01: every image-to-video clip uses an approved START picture and an approved END picture (10 clips = 20 pictures). Each picture prompt is assembled from the templates plus the role sentence here; nothing is pasted by hand. A model that takes no end picture keeps the start picture only and is named in the plan (END_FRAME_UNSUPPORTED)."
   },
   "picture_prompt_band": {
     "floor": 19000,
