@@ -317,8 +317,9 @@ def main(argv=None):
             seen.add(rp)
             uniq.append(t)
     if not uniq:
-        print("full-read-pin: no AGENTS.md files found (nothing to do)")
-        return 0
+        print("full-read-pin: no AGENTS.md files found under %s (nothing to do)" % root)
+        # --check with zero files is NOT a pass: nothing was judged (rc 3).
+        return 3 if a.check else 0
     results = [process(t, body, a.check, root) for t in uniq]
     if a.check:
         return 1 if "UNPINNED" in results or "REFUSED" in results else 0

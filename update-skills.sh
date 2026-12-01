@@ -2906,18 +2906,24 @@ _full_read_pin_apply() {
   local _frp
   _frp="$(_full_read_pin_script)" || { echo "  [FULL-READ-PIN] pinner not in this bundle -- skipped"; return 0; }
   command -v python3 >/dev/null 2>&1 || { echo "  [FULL-READ-PIN] python3 missing -- skipped"; return 0; }
-  python3 "$_frp" "$@" 2>&1 | sed 's/^/  /' || true
+  # Hand the pinner the SAME root the roll resolved (Contabo /home/node/.openclaw,
+  # custom state dirs): the pinner's own guess only knows $HOME and /data.
+  OC_ROOT="${OC_CONFIG:-${OC_ROOT:-}}" python3 "$_frp" "$@" 2>&1 | sed 's/^/  /' || true
   return 0
 }
-# _full_read_pin_probe -> 0 when every AGENTS.md is pinned (or cannot be judged), 1 when one is not
+# _full_read_pin_probe -> 0 every AGENTS.md pinned, 1 one is not, 2 NOT JUDGED
+# (pinner/python3 missing, or zero files found: that is never reported as a pass).
 _full_read_pin_probe() {
   local _frp
-  _frp="$(_full_read_pin_script)" || return 0
-  command -v python3 >/dev/null 2>&1 || return 0
+  _frp="$(_full_read_pin_script)" || return 2
+  command -v python3 >/dev/null 2>&1 || return 2
   local _rc=0
-  python3 "$_frp" --all --check >/dev/null 2>&1 || _rc=$?
-  [ "$_rc" -eq 1 ] && return 1
-  return 0
+  OC_ROOT="${OC_CONFIG:-${OC_ROOT:-}}" python3 "$_frp" --all --check >/dev/null 2>&1 || _rc=$?
+  case "$_rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 link_shared_core_files() {
@@ -7380,7 +7386,7 @@ print(state + " " + str(len(headers)))
       _persona_index_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }persona-index sentinel"
       _weekly_cron_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }weekly-onboarding-update cron registration"
       _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
-      _full_read_pin_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
+      _full_read_pin_probe || [ "$?" -ne 1 ] || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
       _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
       _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
 
@@ -7554,7 +7560,7 @@ print(state + " " + str(len(headers)))
         _persona_index_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }persona-index sentinel"
         _weekly_cron_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }weekly-onboarding-update cron registration"
         _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
-      _full_read_pin_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
+      _full_read_pin_probe || [ "$?" -ne 1 ] || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
         _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
         _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
         if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
@@ -8335,6 +8341,7 @@ PYEOF
   _D5_AGENT_COUNT=0
   _D5_DEPT_STATE="skipped"
   _STEP_GATE_FAILS=""
+  _FULLREADPIN_STATUS="ok"      # FULL-READ, NO-SKIP RULE pin (assigned by the pre-gate pin below, BEFORE the gate reads it)
   _WORKFORCE_INCOMPLETE_NOTES=""  # workforce-provisioning advisories -- surfaced, NEVER stamp-gating
   # GHL MCP Tier-2 RUNTIME conformance latch (DEFECT 2). Declared here, with the
   # other latches, so it is `set -u` safe on every path — including the ones that
@@ -10739,6 +10746,18 @@ if isinstance(n, int) and n > 0:
   if [ "${_SHAREDCORE_STATUS:-ok}" != "ok" ]; then
     _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - shared core file unification (link_shared_core_files): incomplete\n"
   fi
+  # >>> FULL-READ-PIN-PREGATE-BEGIN
+  # Pin and verify BEFORE the gate reads _FULLREADPIN_STATUS. Later AGENTS.md
+  # writers (fleet standards, the UPDATE PENDING flag) are re-pinned by the
+  # FULL-READ-PIN block after the flag lifecycle; this one decides the gate.
+  _full_read_pin_apply --all
+  _full_read_pin_probe
+  case "$?" in
+    0) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: PASS" ;;
+    1) _FULLREADPIN_STATUS="fail"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: FAIL (an AGENTS.md is still unpinned)" ;;
+    *) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: NOT JUDGED (pinner or python3 missing, or no AGENTS.md found under ${OC_CONFIG:-the box root}); not a pass, not a gate failure" ;;
+  esac
+  # <<< FULL-READ-PIN-PREGATE-END
   if [ "${_FULLREADPIN_STATUS:-ok}" != "ok" ]; then
     _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - FULL-READ, NO-SKIP RULE pin (pin-full-read-rule.py --check): an AGENTS.md is not pinned first and last\n"
   fi
@@ -13895,13 +13914,12 @@ PY
   echo ""
   echo "  Pinning the FULL-READ, NO-SKIP RULE first and last in every AGENTS.md..."
   _full_read_pin_apply --all
-  if _full_read_pin_probe; then
-    echo "  [FULL-READ-PIN] full-read-pin: PASS"
-    _FULLREADPIN_STATUS="ok"
-  else
-    echo "  [FULL-READ-PIN] full-read-pin: FAIL (an AGENTS.md is still unpinned)"
-    _FULLREADPIN_STATUS="fail"
-  fi
+  _full_read_pin_probe
+  case "$?" in
+    0) echo "  [FULL-READ-PIN] full-read-pin: PASS" ;;
+    1) echo "  [FULL-READ-PIN] full-read-pin: FAIL (an AGENTS.md is still unpinned after the final re-pin; the keeper re-pins it within 5 minutes)" ;;
+    *) echo "  [FULL-READ-PIN] full-read-pin: NOT JUDGED (no AGENTS.md found or pinner unavailable)" ;;
+  esac
   # <<< FULL-READ-PIN-END
 
   # ----------------------------------------------------------

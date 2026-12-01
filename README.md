@@ -7,7 +7,9 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
-> **v28.0.1 - Client chat answers reach the Command Center.** When the Command Center asks the client a question in chat (with a recommendation and a `Q-XXXXXX` code), the agent now recognises the client's reply as an answer, not new work, and posts it back through the new `shared-utils/cc_owner_questions` helper. The Command Center sends the question; the agent never does, so there is no double message. See [docs/CC-OWNER-QUESTIONS.md](docs/CC-OWNER-QUESTIONS.md).
+> **v28.0.1 - FULL-READ, NO-SKIP RULE.** Every agent AGENTS.md now starts and ends with one rule: read the whole skill or SOP and every dependency first, then follow every step in order. Only the client's explicit yes can change a step. A pinner keeps the rule first and last on every roll and between rolls. See [FLEET-STANDARDS.md](FLEET-STANDARDS.md).
+>
+> **v28.0.0 - Client chat answers reach the Command Center.** When the Command Center asks the client a question in chat (with a recommendation and a `Q-XXXXXX` code), the agent now recognises the client's reply as an answer, not new work, and posts it back through the new `shared-utils/cc_owner_questions` helper. The Command Center sends the question; the agent never does, so there is no double message. See [docs/CC-OWNER-QUESTIONS.md](docs/CC-OWNER-QUESTIONS.md).
 >
 > **v27.1.77 - Presentation intake asks one actual question at a time.** The mini app and agent collect one independent answer before continuing, preserve saved answers and conditional flows, and reject compound intake prompts.
 >

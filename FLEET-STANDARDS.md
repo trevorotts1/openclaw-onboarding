@@ -393,8 +393,9 @@ name appears in the repo.
   `node_modules`, `workflows/*/agents/*` and `departments-archive`.
   Prints `full-read-pin: PINNED|ALREADY|REFUSED|UNPINNED <path>`.
 - **When it runs:** before the shared-core copy, again after the UPDATE PENDING
-  flag (the last AGENTS.md writer of a roll; the roll's step gate fails if any
-  file is left unpinned), in the convergence fast path, at the end of
+  flag (the last AGENTS.md writer of a roll; a pre-gate pin and check run before
+  the content-completeness gate reads its status, so an unpinned file fails the gate;
+  the final re-pin after the flag is logged), in the convergence fast path, at the end of
   `apply-fleet-standards.sh`, and after the install.sh Step 10 flag.
 - **Keepers between rolls:** Mac uses the LaunchAgent `com.openclaw.full-read-pin`
   (`platform/mac/full-read-pin/`, WatchPaths plus every 300 seconds). VPS, Docker

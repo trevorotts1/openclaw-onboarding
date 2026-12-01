@@ -52,11 +52,11 @@ done < <("$PY" "$PINNER" --list 2>/dev/null || true)
 [[ -n "$WATCH_XML" ]] || WATCH_XML="    <string>$HOME/.openclaw/AGENTS.md</string>"$'\n'
 
 TMP_PLIST="$(mktemp "${TMPDIR:-/tmp}/full-read-pin.XXXXXX")"
-"$PY" - "$TEMPLATE" "$TMP_PLIST" "$PY" "$PINNER" "$LOG_PATH" "$WATCH_XML" <<'PYEOF'
+"$PY" - "$TEMPLATE" "$TMP_PLIST" "$PY" "$PINNER" "$LOG_PATH" "$WATCH_XML" "$LABEL" "$OC_CONFIG_DIR" <<'PYEOF'
 import sys
-tpl, out, py, pinner, log, watch = sys.argv[1:7]
+tpl, out, py, pinner, log, watch, label, ocroot = sys.argv[1:9]
 s = open(tpl, encoding="utf-8").read()
-for k, v in (("__PYTHON__", py), ("__SCRIPT_PATH__", pinner), ("__LOG_PATH__", log)):
+for k, v in (("__LABEL__", label), ("__OC_ROOT__", ocroot), ("__PYTHON__", py), ("__SCRIPT_PATH__", pinner), ("__LOG_PATH__", log)):
     s = s.replace(k, v.replace("&", "&amp;"))
 s = s.replace("    <string>__WATCH_PATHS__</string>", watch.rstrip("\n"))
 open(out, "w", encoding="utf-8").write(s)

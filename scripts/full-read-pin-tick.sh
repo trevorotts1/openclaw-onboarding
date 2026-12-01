@@ -6,7 +6,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 PY="$(command -v python3 || true)"
 [ -n "$PY" ] || { echo "full-read-pin-tick: python3 missing"; exit 0; }
 [ -f "$HERE/pin-full-read-rule.py" ] || { echo "full-read-pin-tick: pinner missing"; exit 0; }
-"$PY" "$HERE/pin-full-read-rule.py" --all
+# This file lives in <root>/scripts, so the box root is its parent unless OC_ROOT is set.
+OC_ROOT="${OC_ROOT:-$(dirname "$HERE")}" "$PY" "$HERE/pin-full-read-rule.py" --all
 rc=$?
 [ "$rc" -eq 2 ] && echo "full-read-pin-tick: pinner reported a refusal (advisory)"
 exit 0

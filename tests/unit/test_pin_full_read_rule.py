@@ -299,7 +299,7 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(d["StartInterval"], 300)
         self.assertIn("WatchPaths", d)
         self.assertTrue(d["RunAtLoad"])
-        self.assertEqual(d["Label"], "com.openclaw.full-read-pin")
+        self.assertEqual(d["Label"], "__LABEL__")  # substituted by install-full-read-pin.sh
 
     def test_cron_registrar_command_mode_no_model(self):
         s = open(os.path.join(REPO, "scripts", "ensure-pipeline-crons.sh"), encoding="utf-8").read()

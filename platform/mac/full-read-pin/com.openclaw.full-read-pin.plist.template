@@ -6,6 +6,8 @@
      AGENTS.md changes AND every 5 minutes. The pinner is idempotent: a second
      run after its own write is a no-op, so the watch does not loop.
      install-full-read-pin.sh expands the placeholders:
+       __LABEL__       launchd label (FULL_READ_PIN_LABEL or com.openclaw.full-read-pin)
+       __OC_ROOT__     the box root the pinner resolves (OC_CONFIG)
        __PYTHON__      absolute python3
        __SCRIPT_PATH__ absolute pin-full-read-rule.py
        __WATCH_PATHS__ one <string> per AGENTS.md real path
@@ -14,13 +16,18 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.openclaw.full-read-pin</string>
+  <string>__LABEL__</string>
   <key>ProgramArguments</key>
   <array>
     <string>__PYTHON__</string>
     <string>__SCRIPT_PATH__</string>
     <string>--all</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OC_ROOT</key>
+    <string>__OC_ROOT__</string>
+  </dict>
   <key>WatchPaths</key>
   <array>
     <string>__WATCH_PATHS__</string>

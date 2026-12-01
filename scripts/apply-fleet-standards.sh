@@ -4389,7 +4389,7 @@ _FRP_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 for _frp in "$_FRP_SELF_DIR/pin-full-read-rule.py" "${OC_CONFIG:-}/scripts/pin-full-read-rule.py"; do
   if [ -f "$_frp" ] && command -v python3 >/dev/null 2>&1; then
     for _frp_target in "$AGENTS_FILE" "${AGENTS_FILE_EARLY:-}"; do
-      [ -n "$_frp_target" ] && [ -f "$_frp_target" ] && python3 "$_frp" --file "$_frp_target" || true
+      [ -n "$_frp_target" ] && [ -f "$_frp_target" ] && OC_ROOT="${OC_CONFIG:-${OC_ROOT:-}}" python3 "$_frp" --file "$_frp_target" || true
     done
     break
   fi
