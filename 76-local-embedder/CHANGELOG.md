@@ -1,5 +1,9 @@
 # Changelog - Skill 76 Local Embedder
 
+## [1.3.2] - 2026-12-01
+- Fix: on OpenClaw 2026.11.x the per-agent re-index (`openclaw memory status --index`) is refused while the gateway is running ("requires exclusive offline state ownership. No local mutation was attempted."). That made the installer exit 1 and withhold the `.wired` sentinel on every roll. When that refusal is seen AND the gateway answers `/healthz` (override `LOCAL_EMBEDDER_GATEWAY_HEALTH_URL`), the agent is now logged as "reindex deferred: gateway live", a receipt is written to `~/.openclaw/local-embedder/reindex-deferred-gateway-live`, no per-agent marker is written, and the run exits 0. The gateway is never stopped. The same refusal with no live gateway is still a failure.
+- Tests: T23 (deferred with live gateway; still fails without one); mutation-proven against the old wire.sh.
+
 ## [1.3.0] - 2026-10-07
 - Fix (a client roll): agents with a per-agent `memory.search.multimodal.enabled=true` that INHERIT the local provider (department and cc-* agents) made the re-index fail with `memory.search.multimodal requires a provider adapter...` once the top-level provider became local ollama. The same atomic, fingerprinted config write now sets that one key to false for those agents only. An agent with its own provider/model/remote is reported and left alone; no provider or model override is ever changed. The chat-config fingerprint exempts exactly `memory.search.multimodal.enabled` (and the legacy `memorySearch` spelling) per agent; every other per-agent key is still hashed.
 - Fix: a transient SQLite re-index error ("did not stabilize", busy, locked) is retried up to 2 more times with a backoff (20 s, 40 s; `LOCAL_EMBEDDER_REINDEX_RETRIES`, `LOCAL_EMBEDDER_REINDEX_BACKOFF`) before the agent is left for the next roll. Timeouts and other errors are not retried.

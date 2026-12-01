@@ -61,6 +61,7 @@ MEMORY_FALLBACK="${LOCAL_EMBEDDER_FALLBACK:-none}"
 REINDEX_TIMEOUT="${LOCAL_EMBEDDER_REINDEX_TIMEOUT:-900}"   # seconds per agent
 REINDEX_RETRIES="${LOCAL_EMBEDDER_REINDEX_RETRIES:-2}"      # extra tries on a transient SQLite error
 REINDEX_BACKOFF="${LOCAL_EMBEDDER_REINDEX_BACKOFF:-20}"     # seconds; attempt N waits N x this
+GATEWAY_HEALTH_URL="${LOCAL_EMBEDDER_GATEWAY_HEALTH_URL:-http://127.0.0.1:18789/healthz}"  # live-gateway probe
 BREW_TIMEOUT="${LOCAL_EMBEDDER_BREW_TIMEOUT:-1800}"        # seconds per brew call
 APP_STOP_WAIT="${LOCAL_EMBEDDER_APP_STOP_WAIT:-30}"        # seconds after SIGTERM
 
@@ -815,8 +816,21 @@ while IFS="$(printf '\t')" read -r _id _kind _detail; do
     fi
     break
   done
+  # OpenClaw 2026.11.x refuses the offline memory CLI while the gateway owns the state root
+  # ("requires exclusive offline state ownership. No local mutation was attempted."). That is
+  # not an installer failure: nothing was touched, the gateway never gets stopped for this, and
+  # the gateway reindexes from the new memory.search on its own. Defer, never fail the roll.
+  _deferred=0
+  if [ "$_rc" != 0 ] && [ "$_rc" != 124 ] \
+     && grep -qiE 'exclusive offline state ownership|Cannot admit memory\.cli' "$STATE_DIR/.reindex.$$" \
+     && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$GATEWAY_HEALTH_URL" 2>/dev/null)" = 200 ]; then
+    _deferred=1
+  fi
   rm -f "$STATE_DIR/.reindex.$$"
-  if [ "$_rc" = 0 ]; then
+  if [ "$_deferred" = 1 ]; then
+    log "reindex deferred: gateway live (agent $_id keeps its previous index; no marker written, no local mutation)"
+    printf '%s\n' "$EMBED_TAG" > "$STATE_DIR/reindex-deferred-gateway-live"
+  elif [ "$_rc" = 0 ]; then
     printf '%s\n' "$EMBED_TAG" > "$_mark"
   elif [ "$_rc" = 124 ]; then
     log "re-index of agent $_id timed out after ${REINDEX_TIMEOUT}s; retried next roll"; _failed="$_failed $_id(timeout)"
