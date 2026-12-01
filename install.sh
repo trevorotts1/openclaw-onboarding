@@ -10077,6 +10077,13 @@ if [ "$OC_PLATFORM" = "mac" ]; then
     else
         note "full-read-pin installer not in bundle — skipping (older onboarding bundle, harmless)"
     fi
+else
+    # VPS / Docker / Contabo: the keeper is the agents-md-full-read-pin command cron.
+    # It is registered by scripts/ensure-pipeline-crons.sh (_ensure_full_read_pin), the
+    # SAME registrar update-skills.sh uses, in the "Backfilling pipeline trigger crons"
+    # step below, after full-read-pin-tick.sh has been staged into $SCRIPTS_DIR above.
+    # So a fresh box has a between-rolls keeper at the end of install, not after the first roll.
+    note "FULL-READ rule keeper on this platform = agents-md-full-read-pin cron, registered by ensure-pipeline-crons.sh at the end of install"
 fi
 if [ "$OC_PLATFORM" = "mac" ]; then
     step "Installing Mac service self-heal + gateway-health watchdog (com.openclaw.service-remediate)"

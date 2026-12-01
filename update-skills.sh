@@ -10751,8 +10751,8 @@ if isinstance(n, int) and n > 0:
   # writers (fleet standards, the UPDATE PENDING flag) are re-pinned by the
   # FULL-READ-PIN block after the flag lifecycle; this one decides the gate.
   _full_read_pin_apply --all
-  _full_read_pin_probe
-  case "$?" in
+  _frp_rc=0; _full_read_pin_probe || _frp_rc=$?
+  case "$_frp_rc" in
     0) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: PASS" ;;
     1) _FULLREADPIN_STATUS="fail"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: FAIL (an AGENTS.md is still unpinned)" ;;
     *) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: NOT JUDGED (pinner or python3 missing, or no AGENTS.md found under ${OC_CONFIG:-the box root}); not a pass, not a gate failure" ;;
@@ -13914,8 +13914,8 @@ PY
   echo ""
   echo "  Pinning the FULL-READ, NO-SKIP RULE first and last in every AGENTS.md..."
   _full_read_pin_apply --all
-  _full_read_pin_probe
-  case "$?" in
+  _frp_rc=0; _full_read_pin_probe || _frp_rc=$?
+  case "$_frp_rc" in
     0) echo "  [FULL-READ-PIN] full-read-pin: PASS" ;;
     1) echo "  [FULL-READ-PIN] full-read-pin: FAIL (an AGENTS.md is still unpinned after the final re-pin; the keeper re-pins it within 5 minutes)" ;;
     *) echo "  [FULL-READ-PIN] full-read-pin: NOT JUDGED (no AGENTS.md found or pinner unavailable)" ;;

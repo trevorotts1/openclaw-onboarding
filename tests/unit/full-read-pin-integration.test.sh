@@ -105,6 +105,51 @@ grep -q '<string>com.example.adopted</string>' "$WORK/out.plist" && ! grep -q '<
 command -v plutil >/dev/null 2>&1 && { plutil -lint "$WORK/out.plist" >/dev/null && ok "generated plist lints" || bad "generated plist invalid"; }
 grep -q '<string>/x/root</string>' "$WORK/out.plist" && ok "OC_ROOT handed to the keeper" || bad "keeper OC_ROOT missing"
 
+echo "== set -euo pipefail: pre-gate and final blocks survive probe rc 1 and rc 2 =="
+awk '/^_full_read_pin_script\(\) \{/{p=1} p{print} p && /^_full_read_pin_probe\(\) \{/{q=1} q && /^}/{exit}' "$UPDATER" > "$WORK/fns.inc"
+awk '/>>> FULL-READ-PIN-PREGATE-BEGIN/{p=1;next} /<<< FULL-READ-PIN-PREGATE-END/{p=0} p' "$UPDATER" > "$WORK/pregate.inc"
+awk '/>>> FULL-READ-PIN-BEGIN/{p=1;next} /<<< FULL-READ-PIN-END/{p=0} p' "$UPDATER" > "$WORK/final.inc"
+[ -s "$WORK/fns.inc" ] && [ -s "$WORK/pregate.inc" ] && [ -s "$WORK/final.inc" ] || bad "could not extract pinner functions / pre-gate / final blocks"
+cat > "$WORK/strict-run.sh" <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+WORK="$1"; MODE="$2"; REPO="$3"
+source "$WORK/fns.inc"
+EXTRACTED_DIR="$REPO"; HOME="$WORK/strict-home"; mkdir -p "$HOME"
+ROOT="$WORK/strict-root-$MODE"; rm -rf "$ROOT"; mkdir -p "$ROOT"
+if [ "$MODE" = unpinnable ]; then
+  printf '# a\n' > "$ROOT/AGENTS.md"; chmod 444 "$ROOT/AGENTS.md"; chmod 555 "$ROOT"
+fi
+OC_CONFIG="$ROOT"
+_FULLREADPIN_STATUS="ok"; _STEP_GATE_FAILS=""
+source "$WORK/pregate.inc"
+if [ "${_FULLREADPIN_STATUS:-ok}" != "ok" ]; then
+  _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - FULL-READ, NO-SKIP RULE pin\n"
+fi
+echo "PREGATE_STATUS=$_FULLREADPIN_STATUS"
+echo "GATE_FAILS=$_STEP_GATE_FAILS"
+source "$WORK/final.inc"
+echo "CONTINUED_PAST_FINAL"
+[ "$MODE" = unpinnable ] && chmod 755 "$ROOT" || true
+EOS
+for MODE in unpinnable empty; do
+  out="$(id -u | grep -qx 0 && echo ROOTUSER; bash "$WORK/strict-run.sh" "$WORK" "$MODE" "$REPO_ROOT" 2>&1)"; rc=$?
+  chmod -R u+w "$WORK/strict-root-$MODE" 2>/dev/null || true
+  case "$out" in *ROOTUSER*) echo "  skip ($MODE): running as root, read-only cannot be enforced"; continue ;; esac
+  echo "$out" | grep -q 'CONTINUED_PAST_FINAL' && [ "$rc" -eq 0 ] && ok "$MODE: strict shell continued past both blocks (rc=$rc)" || bad "$MODE: strict shell aborted (rc=$rc): $out"
+  if [ "$MODE" = unpinnable ]; then
+    echo "$out" | grep -q 'PREGATE_STATUS=fail' && echo "$out" | grep -q 'GATE_FAILS=.*FULL-READ' && ok "unpinnable: _FULLREADPIN_STATUS=fail and _STEP_GATE_FAILS recorded" || bad "unpinnable: status/gate not recorded: $out"
+  else
+    echo "$out" | grep -q 'PREGATE_STATUS=ok' && echo "$out" | grep -q 'NOT JUDGED' && ok "empty: _FULLREADPIN_STATUS=ok with NOT JUDGED (never a pass), no gate failure" || bad "empty: unexpected status: $out"
+  fi
+done
+
+echo "== install.sh registers the VPS keeper through the shared registrar, after staging the tick =="
+l_copy=$(grep -n 'for SCRIPT in pin-full-read-rule.py full-read-no-skip-rule.md full-read-pin-tick.sh' "$REPO_ROOT/install.sh" | head -1 | cut -d: -f1)
+l_reg=$(grep -n 'bash "\$_ENSURE_CRONS"' "$REPO_ROOT/install.sh" | head -1 | cut -d: -f1)
+[ -n "$l_copy" ] && [ -n "$l_reg" ] && [ "$l_copy" -lt "$l_reg" ] && ok "install.sh stages full-read-pin-tick.sh (line $l_copy) before ensure-pipeline-crons.sh runs (line $l_reg)" || bad "install.sh ordering: copy=$l_copy register=$l_reg"
+grep -q '_ensure_full_read_pin || fails' "$REPO_ROOT/scripts/ensure-pipeline-crons.sh" && ok "ensure-pipeline-crons.sh main() calls _ensure_full_read_pin" || bad "registrar not called from main()"
+
 echo ""
 echo "full-read-pin-integration: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
