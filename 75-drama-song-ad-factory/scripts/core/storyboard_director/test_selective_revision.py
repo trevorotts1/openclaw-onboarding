@@ -128,10 +128,11 @@ def test_per_shot_fields_in_order():
         for key in ("line", "action", "emotional_purpose", "timing", "character"):
             check("%s carries %s" % (e["shot_id"], key), bool(e.get(key)), e)
         text = AP.card_text(e)
-        for label in ("Line:", "Emotional purpose:", "Action:", "Character:",
-                      "Timing:"):
+        # Plain client card (U2): "Shot N (time)", the story, "How it feels:",
+        # "Who:" and "Words:". The picture is its own image, never a path.
+        for label in ("Shot %d (" % e["n"], "How it feels:", "Who:", "Words:"):
             check("%s card shows %s" % (e["shot_id"], label), label in text, text)
-        check("%s card shows its still" % e["shot_id"], e["still"] in text, text)
+        check("%s card shows no file path" % e["shot_id"], e["still"] not in text, text)
     check("characters come from the plan's character_ids",
           pkg["items"][0]["character"] == "mia", pkg["items"][0])
 
