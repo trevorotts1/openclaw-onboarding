@@ -755,7 +755,8 @@ def _studio_apply_shot_notes(cmd, sid, run_dir, stage, notes, answer):
         row = {"note": note, "action": action,
                "shot_ids": data.get("shot_ids") or (
                    [data["shot_id"]] if data.get("shot_id") else []),
-               "reason_code": env.get("reason_code")}
+               "reason_code": env.get("reason_code"),
+               "pictures": data.get("pictures")}
         applied.append(row)
         shot_ids.extend(s for s in row["shot_ids"] if s not in shot_ids)
         rest.pop(0)
@@ -766,13 +767,16 @@ def _studio_apply_shot_notes(cmd, sid, run_dir, stage, notes, answer):
             return envelope(
                 cmd, sid, "waiting", "regenerate_still",
                 "The client's storyboard answer names several shots. Shot %s "
-                "needs its still made again before that change is recorded; "
+                "needs its %s picture made again before that change is recorded; "
                 "%d note(s) stay queued and apply on the next `next` once the "
-                "still is on disk."
-                % (", ".join(row["shot_ids"]) or "?", len(rest) + 1),
+                "picture is on disk."
+                % (", ".join(row["shot_ids"]) or "?",
+                   data.get("picture") or "start", len(rest) + 1),
                 data={"stage": stage, "approval": "storyboard",
                       "answer": answer, "notes": [note] + rest,
                       "applied": applied, "shot_ids": shot_ids,
+                      "picture": data.get("picture"),
+                      "pictures": data.get("pictures"),
                       "command": None})
         # A note that can never apply (unknown shot, unusable text): its row
         # carries the refusal and the remaining notes still get their turn.
@@ -2624,9 +2628,10 @@ def _agnes_frame_path(run_dir, n, role):
             / ("keyframe-seg-%d-%s.png" % (n, role)))
 
 
-def _agnes_keyframe_jobs(run_dir, total, command):
+def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
     """Two jobs per segment, start and end, skipping a picture already made."""
     jobs = []
+    prepared = {}
     for n in range(1, int(total) + 1):
         for role in AGNES_FRAME_ROLES:
             path = _agnes_frame_path(run_dir, n, role)
@@ -2636,10 +2641,34 @@ def _agnes_keyframe_jobs(run_dir, total, command):
                 made = False
             if made:
                 continue
-            jobs.append({"segment": n, "role": role,
-                         "command": command.replace("{SEGMENT}", str(n))
-                                           .replace("{ROLE}", role)})
+            job = {"segment": n, "role": role,
+                   "command": command.replace("{SEGMENT}", str(n))
+                                     .replace("{ROLE}", role),
+                   "prepare": ("python3 scripts/core/agnes_plan/agnes_plan.py "
+                               "still-files --run-dir \"$RUN\" --segment %d "
+                               "--clips %d" % (n, int(total)))}
+            # The prompt and request files this job reads are written from the
+            # prompt templates, never by hand. A thin spec refuses by name and
+            # the job is held rather than handed out with a hand-written prompt.
+            if n not in prepared:
+                prepared[n] = _agnes_prepare_still_files(run_dir, n, total, delivered_s)
+            err = prepared[n]
+            if err:
+                job["held"] = err      # do not run: the prompt files are not on disk
+            jobs.append(job)
     return jobs
+
+
+def _agnes_prepare_still_files(run_dir, n, total, delivered_s=None):
+    """Write segment ``n``'s two prompt and request files; None or a reason code."""
+    ap = _core_mod("agnes_plan")
+    if ap is None:
+        return "AGNES_PLAN_MISSING"
+    try:
+        ap.write_still_files(run_dir, n, total_clips=total, delivered_s=delivered_s)
+    except Exception as exc:                          # noqa: BLE001
+        return str(getattr(exc, "code", None) or "AGNES_STILL_FILES_FAILED")
+    return None
 
 
 def _agnes_frame_status(run_dir, n):
@@ -4697,7 +4726,11 @@ def _next_stage(a, *, boot_snapshot=None):
             # their links; the request file carries first_frame + last_frame.
             ready, why, urls = _agnes_frame_status(run_dir, n)
             if not ready:
-                held.append({"segment": n, "reason_code": why})
+                held.append({"segment": n, "reason_code": why,
+                             "publish_links": ("python3 scripts/core/agnes_dispatch/"
+                                               "agnes_dispatch.py frame-urls "
+                                               "--run-dir \"$RUN\" --segment %d" % n)
+                             if why == "AGNES_FRAME_URL_MISSING" else None})
                 continue
             jobs.append({"segment": n,
                          "request": _agnes_write_segment_request(run_dir, n, urls),
@@ -4712,7 +4745,9 @@ def _next_stage(a, *, boot_snapshot=None):
                 "Agnes clips need an approved START picture and an approved END "
                 "picture (2 per clip): segment %d has %s. Nothing is sent with "
                 "one picture; make the pictures (`agnes-keyframes`, one job per "
-                "segment and role) and record their links in control/%s."
+                "segment and role), then run `agnes_dispatch.py frame-urls "
+                "--run-dir $RUN --segment N`, which uploads both and records "
+                "their links in control/%s."
                 % (held[0]["segment"], first, AGNES_FRAME_URLS),
                 data={"stage": next_stage, "agnes": agnes, "method": method_block})
         agnes["segment_jobs"] = jobs

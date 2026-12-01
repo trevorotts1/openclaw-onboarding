@@ -101,6 +101,12 @@ receipts, prompt compliance and resume behave exactly as they do for a paid job.
   previous clip's extracted last frame is a continuity check, never the next clip's
   first frame. Agnes takes web links only, so both pictures need a link
   (`control/agnes-frame-urls.json`); without one the segment waits `AGNES_FRAME_URL_MISSING`.
+  `python3 scripts/core/agnes_dispatch/agnes_dispatch.py frame-urls --run-dir "$RUN"
+  --segment N` uploads both approved pictures through Skill 74 and writes those links
+  (whether Agnes fetches a link on that host is proven by the first live clip). The
+  prompt and request files for each picture come from `python3
+  scripts/core/agnes_plan/agnes_plan.py still-files --run-dir "$RUN" --segment N --clips M`
+  (prompt templates, in band, never hand-written).
 - Lip-sync close-ups (KIE) are cut in over parts of a segment at their measured word
   times; the Agnes clip still covers its full 10 seconds.
 - Clips are joined with the existing assembler. Each Agnes clip carries ~0.125 s more

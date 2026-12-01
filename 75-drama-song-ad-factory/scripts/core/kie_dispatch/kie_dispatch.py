@@ -3063,6 +3063,10 @@ def main(argv=None):
     up.add_argument("--stage", default="video-generation", choices=("video-generation", "qc-retakes"))
     up.add_argument("--run-id", default=None)
     up.add_argument("--adapter", default=None)
+    up.add_argument("--role", default="start", choices=("start", "end"),
+                    help="Which of the clip's two approved pictures this is: "
+                         "start (stills.json) or end (end-stills.json). An end "
+                         "field is bound only by an end-role receipt.")
     bu = d.add_parser(
         "burst",
         help="F-SPD-1: submit every ready job in ONE governed burst (a run "
@@ -3113,7 +3117,8 @@ def main(argv=None):
     if a.cmd == "upload-storyboard-frame":
         try:
             result = upload_storyboard_frame(a.run_dir, a.shot_id, stage=a.stage,
-                                             run_id=a.run_id, adapter_path=a.adapter)
+                                             run_id=a.run_id, adapter_path=a.adapter,
+                                             role=a.role)
             json.dump({"outcome": "ok", "frame_binding": result}, sys.stdout, indent=2)
             sys.stdout.write("\n")
             return 0

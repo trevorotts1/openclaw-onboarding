@@ -37,9 +37,10 @@ brief eye ghosting during blinks. So: an intra-scene join takes a very short
 XFADE_INTRA_S (0.2 s) fade, and the XFADE_SCENE_S (0.4 s, band 0.3-0.5) crossfade is
 kept for scene changes. No live trial is repeated to re-decide this.
 
-This module is the Agnes assembly helper: the caller (the Agnes assembly stage)
-runs only when the run's agnes.answer is "yes" (SPEC A2-A3); this module itself
-makes no network call, no Agnes call and no KIE call, and ships no key handling.
+Inert until wired: nothing in skill 75 calls this module yet (the Agnes assembly
+stage that would is not built). When it is wired, it runs only when the run's
+agnes.answer is "yes" (SPEC A2-A3); this module itself makes no network call, no
+Agnes call and no KIE call, and ships no key handling.
 
 Stdlib only. FFmpeg/FFprobe are invoked with argument arrays, never shell strings.
 """

@@ -1101,6 +1101,73 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# frame links: Agnes takes web links only, never a local path
+# ---------------------------------------------------------------------------
+
+FRAME_URLS_FILE = "agnes-frame-urls.json"
+
+
+def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
+                       roles=("start", "end")):
+    """Upload one segment's approved START and END pictures; record their links.
+
+    Agnes keyframe mode reads ``first_frame`` and ``last_frame`` as web links.
+    This is the one step that makes them: each approved picture
+    (``generation/segments/segment-N/keyframe-seg-N-ROLE.png``) goes through
+    Skill 74's upload (the same door the lip-sync pictures use) and the link is
+    written to ``control/agnes-frame-urls.json`` under ``keyframe-seg-N-ROLE``,
+    with the picture's sha256 beside it. A missing picture refuses by name and
+    nothing is uploaded. No Agnes call, no spend. Whether Agnes accepts a link
+    on that host is checked by the first real clip, not asserted here.
+    """
+    root = Path(run_dir).expanduser().resolve()
+    n = int(segment)
+    files = {}
+    for role in roles:
+        path = (root / "generation" / "segments" / ("segment-%d" % n)
+                / ("keyframe-seg-%d-%s.png" % (n, role)))
+        if not (path.is_file() and path.stat().st_size > 0):
+            return {"outcome": "rejected", "reason_code": "AGNES_FRAME_PICTURE_MISSING",
+                    "detail": "segment %d has no %s picture at %s; nothing uploaded"
+                              % (n, role, path)}
+        files[role] = path
+    if uploader is None:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        from lip_sync.lip_gate import picture_gate as PG
+        uploader = PG.adapter_uploader(adapter_path=adapter_path)
+    book_path = root / "control" / FRAME_URLS_FILE
+    try:
+        book = json.loads(book_path.read_text(encoding="utf-8"))
+        if not isinstance(book, dict):
+            book = {}
+    except (OSError, ValueError):
+        book = {}
+    shas = dict(book.get("_sha256") or {})
+    made = {}
+    for role, path in files.items():
+        key = "keyframe-seg-%d-%s" % (n, role)
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        if book.get(key) and shas.get(key) == sha:
+            made[key] = book[key]               # these exact bytes already have a link
+            continue
+        url = uploader(str(path))
+        if not (isinstance(url, str) and url.startswith("https://")):
+            return {"outcome": "rejected", "reason_code": "AGNES_FRAME_URL_MISSING",
+                    "detail": "the upload for %s returned no https link" % key}
+        book[key] = url
+        shas[key] = sha
+        made[key] = url
+    book["_sha256"] = shas
+    book_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = book_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(book, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(str(tmp), str(book_path))
+    return {"outcome": "ok", "segment": n, "urls": made, "file": str(book_path)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="agnes_dispatch.py",
@@ -1135,7 +1202,24 @@ def main(argv=None):
             x.add_argument("--pool-dir", default=None,
                            help="The quota folder that holds the 2 in-flight "
                                 "video slots.")
+    fu = subs.add_parser("frame-urls", help="Upload a segment's approved start and "
+                         "end pictures and record their web links (no Agnes call).")
+    fu.add_argument("--run-dir", required=True)
+    fu.add_argument("--segment", type=int, required=True)
+    fu.add_argument("--adapter", default=None)
     args = ap.parse_args(argv)
+
+    if args.cmd == "frame-urls":
+        try:
+            out = publish_frame_urls(args.run_dir, args.segment,
+                                     adapter_path=args.adapter)
+        except Exception as exc:                        # noqa: BLE001
+            out = {"outcome": "rejected",
+                   "reason_code": "AGNES_FRAME_UPLOAD_FAILED",
+                   "detail": str(exc)[:300]}
+        json.dump(out, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+        return 0 if out.get("outcome") == "ok" else 2
 
     with open(args.request, encoding="utf-8") as fh:
         request = json.load(fh)

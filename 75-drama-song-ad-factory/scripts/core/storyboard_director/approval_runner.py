@@ -82,7 +82,17 @@ _NAME = re.compile(r"\d+|s[A-Za-z0-9_.-]+")
 
 
 class StillPending(Exception):
-    """The redone still for one shot is not on disk yet."""
+    """The redone still for one shot is not on disk yet.
+
+    ``role`` (start or end) and ``card`` (the request file the agent fills)
+    say which picture is wanted, so the envelope can name it.
+    """
+
+    def __init__(self, shot_id, role="start", card=None):
+        super().__init__(shot_id)
+        self.shot_id = shot_id
+        self.role = role
+        self.card = card
 
 
 def _p(run_dir, *parts):
@@ -491,17 +501,40 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
 
 
 def _redo_still(run_dir, role="start"):
+    """The default still maker: a picture arrives as ``redo/<shot>[-end].png``.
+
+    A whole-shot redo needs two pictures. The start picture, once taken, is
+    remembered in ``redo/<shot>.consumed.json`` so a pending end picture never
+    makes the next pass ask for the start picture again (no picture is made
+    twice); ``_clear_consumed`` drops the memory when the redo completes.
+    """
     suffix = "" if role == "start" else "-" + role
     def make(shot_id, card):
         d = _p(run_dir, "storyboard", "redo")
+        marker = _p(d, shot_id + suffix + ".consumed.json")
+        kept = _read(marker)
+        if isinstance(kept, dict) and os.path.isfile(str(kept.get("path"))):
+            return kept["path"]
         png = _p(d, shot_id + suffix + ".png")
         if not os.path.isfile(png):
-            _write(_p(d, shot_id + suffix + ".json"), card)
-            raise StillPending(shot_id)
+            card_file = _p(d, shot_id + suffix + ".json")
+            _write(card_file, card)
+            raise StillPending(shot_id, role, card_file)
         done = _p(d, "%s%s-v%d.png" % (shot_id, suffix, time.time_ns()))
         os.replace(png, done)
+        _write(marker, {"path": done})
         return done
     return make
+
+
+def _clear_consumed(run_dir, shot_ids):
+    d = _p(run_dir, "storyboard", "redo")
+    for sid in shot_ids:
+        for suffix in ("", "-end"):
+            try:
+                os.remove(_p(d, sid + suffix + ".consumed.json"))
+            except OSError:
+                pass
 
 
 def _parse_reply(text):
@@ -641,6 +674,7 @@ def run(run_dir, send, reply=None, make_still=None):
     ordinal = {s["shot_id"]: i for i, s in enumerate(order, 1)}
     new_contracts, new_stills, done, pending = dict(contracts), dict(stills), [], []
     new_end = dict(end) if end is not None else None
+    wanted = []
     for sid in targets:
         try:
             has_end = new_end is not None and sid not in start_only
@@ -661,17 +695,20 @@ def run(run_dir, send, reply=None, make_still=None):
                         shots, new_contracts, new_end, sid,
                         make_still or _redo_still(run_dir, "end"))
             done.append(sid)
-        except StillPending:
+        except StillPending as wait:
             pending.append(sid)
+            wanted.append({"shot_id": sid, "picture": wait.role, "card": wait.card})
     if pending:
         sb_state(redo=[{"shot_id": sid, "change": change, "role": role}
                        for sid in pending])
         return {"action": "regenerate_still", "shot_id": pending[0],
-                "shot_ids": pending, "message_sent": False}
+                "shot_ids": pending, "picture": wanted[0]["picture"],
+                "pictures": wanted, "message_sent": False}
     _write(_p(run_dir, "storyboard", "contracts.json"), new_contracts)
     _write(_p(run_dir, "storyboard", "stills.json"), new_stills)
     if new_end is not None:
         _write(_p(run_dir, "storyboard", "end-stills.json"), new_end)
+    _clear_consumed(run_dir, done)
     entries, history, inv = _invalidate(st, shots, new_contracts, new_stills,
                                         done, change, end_stills=new_end)
     pkg = AP.build(shots, new_contracts, new_stills, end_stills=new_end,

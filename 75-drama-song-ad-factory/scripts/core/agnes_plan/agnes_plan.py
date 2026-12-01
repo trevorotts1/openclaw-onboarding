@@ -383,3 +383,103 @@ def closeup_prompt(character):
         "the head",
     ]
     return ". ".join(p.rstrip(".") for p in parts) + ". " + NO_TEXT_BLOCK
+
+
+def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None,
+                      root=None):
+    """Write one clip's two picture jobs: prompt text and request, per role.
+
+    Reads the run's own ``creative/blueprint.json`` and ``control/look-lock.json``
+    (plus ``world/world-bible.json`` and ``storyboard/text-record.json`` when
+    present), builds both prompts through ``still_prompts`` (the prompt
+    templates, in band, never hand-written) and writes, for each role in
+    ``start`` and ``end``::
+
+        generation/segments/segment-N-ROLE.prompt.txt
+        generation/segments/segment-N-ROLE-req.json
+
+    Those are the two files the ``agnes-keyframes`` row reads. A thin spec
+    refuses by name and writes nothing. Returns ``{"role": {"prompt", "request",
+    "chars"}}``.
+    """
+    import json
+    base = os.path.abspath(str(run_dir))
+
+    def _read(rel):
+        try:
+            with open(os.path.join(base, rel), encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    if delivered_s is None:
+        if total_clips is None:
+            raise _bad("write_still_files needs total_clips or delivered_s")
+        delivered_s = int(total_clips) * SEGMENT_S
+    windows = segments(delivered_s)
+    idx = int(segment_index)
+    if idx < 1 or idx > len(windows):
+        raise _bad("segment %r is outside 1..%d" % (segment_index, len(windows)))
+    blueprint = _read("creative/blueprint.json")
+    lock = _read("control/look-lock.json")
+    if not isinstance(blueprint, dict):
+        raise PlanError("BLUEPRINT_MISSING", "creative/blueprint.json is not on this run")
+    if not isinstance(lock, dict):
+        raise PlanError("LOOK_LOCK_MISSING", "control/look-lock.json is not on this run")
+    built = still_prompts(windows[idx - 1], blueprint, lock,
+                          world=_read("world/world-bible.json"),
+                          text_entry=_read("storyboard/text-record.json"),
+                          root=root)
+    receipt = _read("control/card-receipt.json") or {}
+    seg_dir = os.path.join(base, "generation", "segments")
+    os.makedirs(seg_dir, exist_ok=True)
+    out = {}
+    for role in ("start", "end"):
+        row = built[role]
+        prompt_path = os.path.join(seg_dir, "segment-%d-%s.prompt.txt" % (idx, role))
+        req_path = os.path.join(seg_dir, "segment-%d-%s-req.json" % (idx, role))
+        with open(prompt_path, "w", encoding="utf-8") as fh:
+            fh.write(row["prompt"])
+        request = {"segment": idx, "frame_role": role, "chars": row.get("chars"),
+                   "prompt_stamp": row.get("stamp"), "card_receipt": receipt}
+        with open(req_path, "w", encoding="utf-8") as fh:
+            json.dump(request, fh, indent=2, sort_keys=True)
+        out[role] = {"prompt": prompt_path, "request": req_path,
+                     "chars": row.get("chars")}
+    return out
+
+
+def main(argv=None):
+    """``still-files``: write both picture jobs for one segment (no spend)."""
+    import argparse
+    import json
+    ap = argparse.ArgumentParser(prog="agnes_plan")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sf = sub.add_parser("still-files", help="Write the start and end picture "
+                        "prompt and request files for one segment.")
+    sf.add_argument("--run-dir", required=True)
+    sf.add_argument("--segment", type=int, required=True)
+    sf.add_argument("--clips", type=int, default=None)
+    sf.add_argument("--delivered-s", type=float, default=None)
+    a = ap.parse_args(argv)
+    try:
+        out = write_still_files(a.run_dir, a.segment, total_clips=a.clips,
+                                delivered_s=a.delivered_s)
+    except PlanError as exc:
+        json.dump({"outcome": "rejected", "reason_code": getattr(exc, "code", "AGNES_PLAN"),
+                   "detail": str(exc)}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    except Exception as exc:                          # noqa: BLE001
+        code = getattr(exc, "code", None) or "AGNES_STILL_FILES_FAILED"
+        json.dump({"outcome": "rejected", "reason_code": code, "detail": str(exc)},
+                  sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    json.dump({"outcome": "ok", "files": out}, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

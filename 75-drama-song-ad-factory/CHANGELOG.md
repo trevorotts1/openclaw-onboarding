@@ -34,8 +34,20 @@ Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
   `AGNES_FRAME_URL_MISSING`), and writes the segment request with both frames.
 - **Transitions.** `agnes_transitions` no longer chains a clip's extracted last frame
   into the next first frame; `end_frame_check` compares it with the approved end picture.
-- Open: how the Agnes picture links are hosted is undetermined; they are read from
-  `control/agnes-frame-urls.json`.
+- **Wired into a live run (QC repair).** `kie_dispatch.py upload-storyboard-frame` takes
+  `--role start|end`, so an end picture can be bound through the real path.
+  `video_models.py request` builds the KIE shot request with `--first-frame-url` and
+  `--last-frame-url` (refuses `END_FRAME_URL_MISSING` for a model that takes both).
+  `agnes_plan.py still-files` writes each picture's prompt and request files from the
+  prompt templates (`next` writes them and lists the command as the job's `prepare`; a
+  thin spec holds the job by name, never a hand-written prompt).
+  `agnes_dispatch.py frame-urls` uploads a segment's two approved pictures through
+  Skill 74 and records their links in `control/agnes-frame-urls.json`. Whether Agnes
+  accepts a link on the KIE upload host is not proven until the first live clip.
+- **Whole-shot redo is atomic.** A redo that needs both pictures keeps the start picture
+  it already took, so it makes exactly 2 pictures, not 3; the pending envelope names
+  which picture (`picture`, `pictures`) is wanted.
+- `agnes_transitions` is again documented as inert until wired (nothing calls it yet).
 
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 

@@ -488,3 +488,58 @@ def lock_choice(state_store, run_id, n):
     assert_resolvable(m)
     import kie_dispatch.model_lock as ML
     return ML.lock_run_model(state_store, run_id, (lambda m: m.get("lock", m["kie_model"]))(m))
+
+
+def main(argv=None):
+    """``request``: write one shot's KIE request with BOTH approved pictures.
+
+    The production caller of ``request_for_run`` (Trevor 2026-12-01): a model
+    that takes an end picture is refused ``END_FRAME_URL_MISSING`` when no
+    ``--last-frame-url`` is given, so a two-picture clip is never sent with one
+    by accident. A model that takes no end picture (MiniMax H3) keeps the start
+    picture and records ``end_frame: unsupported``. Link each picture first with
+    ``kie_dispatch.py upload-storyboard-frame --role start|end``.
+    """
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(prog="video_models.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("request", help="Build a shot request with start and end links.")
+    r.add_argument("--state-store", required=True)
+    r.add_argument("--run-id", required=True)
+    r.add_argument("--prompt-file", required=True)
+    r.add_argument("--duration", type=int, required=True)
+    r.add_argument("--aspect-ratio", default="9:16")
+    r.add_argument("--first-frame-url", required=True)
+    r.add_argument("--last-frame-url", default=None)
+    r.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    with open(a.prompt_file, encoding="utf-8") as fh:
+        prompt = fh.read()
+    model = chosen(a.state_store, a.run_id)
+    n, reason = _frame_support().frames_per_clip(model["kie_model"])
+    if n == 2 and not a.last_frame_url:
+        json.dump({"outcome": "rejected", "reason_code": "END_FRAME_URL_MISSING",
+                   "detail": "%s takes a start and an end picture; pass "
+                             "--last-frame-url (a clip is never sent with one)"
+                             % model["kie_model"]}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    try:
+        req = request_for_run(a.state_store, a.run_id, prompt, a.duration,
+                              a.aspect_ratio, a.first_frame_url, a.last_frame_url)
+    except ValueError as exc:
+        json.dump({"outcome": "rejected", "reason_code": "VIDEO_REQUEST_REFUSED",
+                   "detail": str(exc)}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(req, fh, indent=2, sort_keys=True)
+    json.dump({"outcome": "ok", "out": a.out, "frames": n}, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(main())
