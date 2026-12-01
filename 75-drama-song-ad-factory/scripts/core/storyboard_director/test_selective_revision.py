@@ -261,13 +261,23 @@ def test_in_chat_round_trip_via_factory():
     class A:
         pass
 
+    sent = []                      # U1: the chat transport, nothing is really sent
+
     def cmd(reply=None):
         a = A()
-        a.run_dir, a.target, a.reply = run, "", reply
-        return FACTORY.cmd_storyboard(a)
+        a.run_dir, a.target, a.reply = run, "chat-1", reply
+        saved = FACTORY._chat_runner
+        FACTORY._chat_runner = lambda argv: sent.append(list(argv)) or {"ok": True}
+        try:
+            return FACTORY.cmd_storyboard(a)
+        finally:
+            FACTORY._chat_runner = saved
     env = cmd()
-    check("in-chat present hands the cards back (no target)",
-          env["outcome"] == "waiting" and env["data"]["messages"], env)
+    # U1: the cards go to the client's chat with every still attached, never
+    # handed back as paths
+    check("in-chat present sends the cards with the stills attached",
+          env["outcome"] == "waiting" and "messages" not in env["data"]
+          and any(x == "--media" for x in sent[-1]), env)
     env = cmd("shot 2: change standing at the sink")
     check("in-chat revision asks for the redone still",
           env["data"]["action"] == "regenerate_still"

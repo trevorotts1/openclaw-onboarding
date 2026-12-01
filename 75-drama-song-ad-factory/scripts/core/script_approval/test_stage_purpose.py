@@ -119,7 +119,7 @@ def test_run_stage_carries_purpose_into_one_whole_package_once():
     assert len(delivered) == 1                          # ONE package, not scene by scene
     text = delivered[0]
     for marker in ("THE STORY", "THE SCRIPT", "THE SONG LYRICS", "EARNED SONG HOOK",
-                   "ERM DROP", "HERO SHIFT", "CALL TO ACTION", "approve both"):
+                   "ERM DROP", "HERO SHIFT", "CALL TO ACTION", 'Say "approve"'):
         assert marker in text, marker
     asks = AE.open_asks(AE.ensure_record(SA.record_for(run)))
     assert len(asks) == 1 and asks[0]["kinds"] == ["script", "lyrics"]   # one action

@@ -240,8 +240,12 @@ def main():
     r = subprocess.run([sys.executable, f, "final-recap", "--run-dir", run3],
                        capture_output=True, text=True)
     built = json.loads(r.stdout) if r.stdout.strip() else {}
-    check("final-recap CLI builds the recap",
-          r.returncode == 0 and built.get("reason_code") == "FINAL_RECAP_BUILT",
+    # U1: the recap is built AND sent to the client's own chat. This run has no
+    # chat recorded, so the CLI says so loudly instead of handing back a file;
+    # the recap itself is still built and on disk.
+    check("final-recap CLI builds the recap and is loud when no chat is recorded",
+          r.returncode != 0 and built.get("reason_code") == "NO_CHAT_TARGET"
+          and bool(built.get("data", {}).get("recap", {}).get("recap_digest")),
           "rc=%s out=%s err=%s" % (r.returncode, r.stdout[:200], r.stderr[:200]))
     go_path = os.path.join(tmp, "go.json")
     _w(go_path, _go(built.get("data", {}).get("recap", {}).get("recap_digest", "")))

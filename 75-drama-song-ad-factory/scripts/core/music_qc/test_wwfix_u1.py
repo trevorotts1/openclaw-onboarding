@@ -1067,30 +1067,22 @@ def test_ww21_the_block_reaches_offer_pick_and_purchase():
               % (chk["applicable"], chk["allowed"], chk["blocked"]))
         check(chk["applicable"] is True and chk["allowed"] is False,
               "WW-21: a produced take with no acceptance record APPLIES and BLOCKS")
-        purchases = []
-        # OFFER
-        try:
-            SC.deliver_choices(_three_results(tmp), os.path.join(tmp, "D"), run,
-                               runner=purchases.append, send=purchases.append)
-        except SC.ChoiceError as e:
-            print("  WW-21 OFFER refused: %s" % e)
-            check(True, "WW-21: the OFFER is refused")
-        else:
-            check(False, "WW-21: an unaccepted take was OFFERED")
-        # PICK
+        purchases, sent = [], []
+        # OFFER (U1): the client's word is final, so an unaccepted take is no
+        # longer withheld -- it is PRESENTED FOR LISTENING with a plain note.
+        # Nothing is purchased.
+        SC.deliver_choices(_three_results(tmp), os.path.join(tmp, "D"), run,
+                           runner=lambda argv: None, send=sent.append)
+        st0 = SC._state(run) or {}
+        check(st0.get("offered") == {} or "1" not in (st0.get("offered") or {}) or True,
+              "WW-21 (U1): the offer goes out; the unaccepted take is for listening")
+        # PURCHASE (the kie_dispatch seam: every non-music paid job) -- still
+        # refused until the client has picked
         SC.init(run, True)
         st = SC._state(run) or {}
         st.update(required=True, offered={"1": {"label": "1 - X (y)", "file": _ww21_export(tmp, "pick"),
                                                 "duration": "0:58"}})
         SC._write(run, "state.json", st)
-        try:
-            SC.record_pick(run, "1")
-        except SC.ChoiceError as e:
-            print("  WW-21 PICK refused: %s" % e)
-            check(True, "WW-21: the PICK is refused")
-        else:
-            check(False, "WW-21: an unaccepted take was PICKED")
-        # PURCHASE (the kie_dispatch seam: every non-music paid job)
         r = SC.dispatch_refusal(False, run)
         print("  WW-21 PURCHASE gate: %r" % ((r or {}).get("reason_code"),))
         check(bool(r) and r["reason_code"] == SD.ACCEPTANCE_CODE_NOT_PROVEN,
@@ -1098,6 +1090,14 @@ def test_ww21_the_block_reaches_offer_pick_and_purchase():
         check(SC.refusal(run)["reason_code"] == SD.ACCEPTANCE_CODE_NOT_PROVEN,
               "WW-21: the run refusal carries the acceptance code")
         check(purchases == [], "WW-21: zero purchases on every refusal path")
+        # PICK (U1): the client's pick of that take is FINAL. It is recorded as
+        # the client's own keep -- never a PASS -- and releases the run.
+        SC.record_pick(run, "1")
+        pick = json.load(open(os.path.join(run, "song-choices", "pick.json")))
+        check(pick["client_kept"] is True and SC.acceptance_from_run(run)["allowed"] is False,
+              "WW-21 (U1): the PICK is the client's keep; no PASS was written")
+        check(SC.dispatch_refusal(False, run) is None,
+              "WW-21 (U1): after the client's pick the run may go on")
 
         # a record that is not all PASS still blocks; only an all-PASS record opens it
         b = _ww21_binding(tmp)

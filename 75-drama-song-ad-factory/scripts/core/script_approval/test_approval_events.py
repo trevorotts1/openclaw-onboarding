@@ -355,7 +355,7 @@ def test_presentation_shows_every_element_and_three_approval_actions():
     text = "\n".join(msgs)
     for marker in ("OPENING SPOKEN HOOK", "THE STORY", "THE SCRIPT", "THE SONG LYRICS",
                    "EARNED SONG HOOK", "Where it becomes true", "ERM DROP", "HERO SHIFT",
-                   "CALL TO ACTION", '"approve script"', '"approve lyrics"', "approve both",
+                   "CALL TO ACTION", 'Say "approve"', "(file attached)",
                    "One closed door.", "I am not sma-a-all", "Get the book. Link below."):
         assert marker in text, marker
     assert "Script revision 1 (" in text and "Lyrics revision 1 (" in text

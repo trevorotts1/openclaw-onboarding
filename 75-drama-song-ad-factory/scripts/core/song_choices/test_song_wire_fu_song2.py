@@ -10,7 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -147,7 +147,7 @@ def test_message_and_three_files_reach_the_sink_in_order_before_any_video_stage(
         argv, gate = sent[0]
         assert gate == "SONG_PICK_MISSING"                           # no video stage can have started
         assert argv[:7] == ["openclaw", "message", "send", "--channel", "telegram", "--target", "555"]
-        assert argv[argv.index("--message") + 1] == msg and msg.count("Reply 1, 2 or 3 to pick your song.") == 1
+        assert argv[argv.index("--message") + 1] == msg and msg.count("Tell me 1, 2 or 3 to pick your song") == 1
         media = [argv[i + 1] for i, a in enumerate(argv) if a == "--media"]
         assert [os.path.basename(m)[:4] for m in media] == ["1 - ", "2 - ", "3 - "]
         assert all(os.path.isfile(m) for m in media)
@@ -174,14 +174,16 @@ def test_card_target_is_used_with_no_target_passed_by_the_caller():
         assert argv[argv.index("--message") + 1] == msg
 
 
-def test_no_target_anywhere_prints_message_and_paths_never_silent():
+def test_no_target_anywhere_is_loud_never_silent_and_prints_no_paths():
     with tempfile.TemporaryDirectory() as tmp:
         run = _governed_stage_run(tmp)
         IC.conversation(YES, run_dir=run)                            # CLI-only: no target
-        sent, out = [], io.StringIO()
-        with redirect_stdout(out):
+        sent, out, err = [], io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
             _offer(tmp, run, send=sent.append)
-        assert sent == [] and "NO CLIENT TARGET" in out.getvalue() and out.getvalue().count("SONG-CHOICES") >= 3
+        # U1: loud NO_CHAT_TARGET, nothing sent, and no file paths or folder names printed
+        assert sent == [] and "NO_CHAT_TARGET" in err.getvalue()
+        assert "SONG-CHOICES" not in out.getvalue() and ".mp3" not in out.getvalue()
 
 
 if __name__ == "__main__":

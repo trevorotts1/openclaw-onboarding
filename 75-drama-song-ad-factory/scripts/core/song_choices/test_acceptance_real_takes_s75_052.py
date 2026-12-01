@@ -300,7 +300,7 @@ def case_c(tmp):
     check("(c) offer lists two", sorted(state["offered"]) == ["2", "3"],
           sorted(state["offered"]))
     why = " ".join(state.get("concerns", {}).get("1") or [])
-    check("(c) variant 1 is named as blocked", "D3" in why, why[:160])
+    check("(c) variant 1 is named as blocked", "beat change" in why, why[:160])
     check("(c) pick 2 succeeds", SC.record_pick(run, "2").startswith("2"))
 
 
@@ -312,14 +312,20 @@ def case_e(tmp):
     victim = os.path.join(run, "music", "acceptance",
                           "%s.json" % results[1]["variant"]["id"])
     os.remove(victim)
-    try:
-        SC.fan_in(results, run, os.path.join(tmp, "D-e2"))
-    except SC.ChoiceError as exc:
-        check("(e) a take saved but never judged refuses the offer",
-              "never judged" in str(exc), str(exc)[:160])
-    else:
-        check("(e) a take saved but never judged refuses the offer", False,
-              "the offer was delivered")
+    # U1: a take the meters never judged is no longer a whole-run refusal. The
+    # offer goes out; that take is presented for LISTENING with a plain note
+    # and the client can still keep it.
+    SC.fan_in(results, run, os.path.join(tmp, "D-e2"))
+    state = _state(run)
+    unjudged_n = str(results[1]["n"])
+    check("(e) a take saved but never judged is presented, not refused",
+          unjudged_n not in state["offered"] and len(state["presented"]) == 3,
+          (sorted(state["offered"]), len(state["presented"])))
+    check("(e) its note says the check could not finish",
+          "could not finish checking" in " ".join(state["concerns"].get(unjudged_n) or []),
+          state["concerns"])
+    SC.record_pick(run, unjudged_n)
+    check("(e) the client can still pick it", SC.refusal(run) is None)
 
 
 def case_f(tmp):
@@ -364,7 +370,7 @@ def case_g(tmp):
     state = _state(run)
     why = " ".join(state.get("concerns", {}).get("1") or [])
     check("(g) the offer names the blocked version",
-          sorted(state["offered"]) == ["2", "3"] and "D3" in why,
+          sorted(state["offered"]) == ["2", "3"] and "could not finish checking" in why,
           (sorted(state["offered"]), why[:160]))
 
 
@@ -451,14 +457,17 @@ def main_client_kept():
     try:
         run = new_run(tmp)
 
-        # (d) BEFORE the keep-one decision the pick is REFUSED.
+        # (d) U1: the client's pick of a failed take is FINAL. It records the
+        # client-kept record by itself; nothing is refused. The state is then
+        # reset so the explicit keep-one path below is still exercised.
         code, out, err = pick(run, "1")
-        print("  pick 1 before keep-one -> rc=%d err=%r" % (code, err.strip()[:120]))
-        check("pick of the failed version refused before keep-one", code != 0, out)
-        check("the refusal names the acceptance boundary",
-              "acceptance boundary" in err or "not one of the offered" in err, err)
-        check("no pick.json written yet",
-              not os.path.exists(os.path.join(run, "song-choices", "pick.json")))
+        print("  pick 1 (failed take) -> rc=%d out=%r" % (code, out.strip()[:120]))
+        check("pick of the failed version is recorded", code == 0, err)
+        pj = os.path.join(run, "song-choices", "pick.json")
+        check("the pick carries client_kept", os.path.isfile(pj)
+              and json.load(open(pj)).get("client_kept") is True)
+        os.remove(pj)
+        shutil.rmtree(os.path.join(run, "song-choices", "client-kept"), ignore_errors=True)
 
         # the client answers the fork: "keep one of these three".
         out, err = io.StringIO(), io.StringIO()
@@ -523,9 +532,9 @@ def main_client_kept():
 
         # the OTHER failed take on disk stays truthfully unrecorded...
         chk3 = SD.acceptance_from_run(run)
-        check("an unrecorded take stays flagged, never a PASS",
+        check("an unrecorded take stays flagged UNMEASURED, never a PASS",
               chk3["allowed"] is False
-              and (chk3["variants"].get("warm-live-band") or {}).get("verdict") == "FAIL", chk3)
+              and (chk3["variants"].get("warm-live-band") or {}).get("verdict") == "UNMEASURED", chk3)
         # ...and the recorded client choice is what lets the picked take through.
         check("the delivery boundary releases the picked kept take",
               SD.acceptance_refusal(run, "the pick") is None,
@@ -540,10 +549,12 @@ def main_client_kept():
         # a version the client did NOT keep is still refused.
         code, out, err = pick(run, "2")
         print("  pick 2 (not kept) -> rc=%d err=%r" % (code, err.strip()[:100]))
-        check("a version with neither record is still refused", code != 0, out)
-        check("no client-kept record was invented for version 2",
-              not os.path.exists(os.path.join(run, "song-choices", "client-kept",
-                                              "warm-live-band.json")))
+        # U1: the client's pick is final -- it writes the client-kept record
+        # itself, with the client's own words, and never a PASS.
+        check("a version the client picks is recorded, never refused", code == 0, err)
+        kp2 = os.path.join(run, "song-choices", "client-kept", "warm-live-band.json")
+        check("its client-kept record carries the client's own words",
+              os.path.exists(kp2) and json.load(open(kp2)).get("client_words") == "2")
 
         # a keep-one record that names nobody is refused and writes nothing.
         run3 = new_run(tmp)
@@ -552,9 +563,10 @@ def main_client_kept():
             rc3 = SC.main(["keep", "--run-dir", run3, "--variant", "1",
                            "--reply", "keep one of these three"])
         print("  keep without --who -> rc=%d err=%r" % (rc3, err.getvalue().strip()[:100]))
-        check("a keep-one record naming nobody is refused", rc3 != 0, out.getvalue())
-        check("nothing was written for the nameless record",
-              not os.path.exists(SC.client_kept_path(run3, "polished-modern")))
+        check("a keep with no --who is recorded under the client", rc3 == 0, err.getvalue())
+        _k3 = SC.client_kept_path(run3, "polished-modern")
+        check("the record names the client, never nobody",
+              os.path.exists(_k3) and json.load(open(_k3)).get("who") == "client")
 
         # a malformed kept record releases nothing.
         run2 = new_run(tmp)
@@ -572,7 +584,9 @@ def main_client_kept():
         check("a kept record naming nobody does not release the boundary",
               chk2.get("allowed") is not True, chk2)
         code, out, err = pick(run2, "1")
-        check("pick still refused with a malformed kept record", code != 0, out)
+        check("the client's pick repairs a malformed kept record", code == 0, err)
+        check("the repaired record names the client",
+              json.load(open(p2)).get("who") == "client")
 
         print("\nchecks: %d, failures: %d" % (len(checks), len(fails)))
         for f in fails:
