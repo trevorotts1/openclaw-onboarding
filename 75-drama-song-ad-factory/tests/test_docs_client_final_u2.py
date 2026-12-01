@@ -82,7 +82,9 @@ def test_the_stage_3_stop_rule_sentences_are_separate():
 def test_version_files_agree():
     ver = read("skill-version.txt").strip()
     front = re.search(r"^version:\s*(\S+)", read("SKILL.md"), re.M).group(1)
-    assert ver == front == "v2.9.211", (ver, front)
+    assert ver == front, (ver, front)
+    # this release is v2.9.211; later releases keep its entry below theirs
+    assert tuple(int(n) for n in ver.lstrip("v").split(".")) >= (2, 9, 211), ver
     assert "## v2.9.211" in read("CHANGELOG.md")
 
 

@@ -249,6 +249,7 @@ LAST_KNOWN_MAX = {
     "nano-banana-2-lite": 20000,
     "nano-banana-pro": 10000,
     "omnihuman-1-5": 300,
+    "omnihuman-2-0": 300,
     "pixverse-v6/extend": 5000,
     "pixverse-v6/image-to-video": 5000,
     "pixverse-v6/reference-to-video": 5000,

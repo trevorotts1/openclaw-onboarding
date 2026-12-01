@@ -76,7 +76,9 @@
     "23-ai-workforce-blueprint/templates/presentation-render/render_deck.py",
     "75-drama-song-ad-factory/scripts/core/product_style_bible/bible.py",
     "75-drama-song-ad-factory/scripts/core/prompt_limits.py",
-    "75-drama-song-ad-factory/scripts/core/script_writer.py"
+    "75-drama-song-ad-factory/scripts/core/script_writer.py",
+    "75-drama-song-ad-factory/scripts/core/prompt_templates/prompt_builder.py",
+    "75-drama-song-ad-factory/scripts/core/run_preflight/preflight_run.py"
   ],
   "delegating_gate_modules": [
     {
