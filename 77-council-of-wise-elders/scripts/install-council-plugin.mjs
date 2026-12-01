@@ -30,7 +30,7 @@
 //        --prefix DIR [--openclaw-cli PATH] [--openclaw-version X.Y.Z]
 // Prints exactly one COUNCIL_PLUGIN line. Exit: 0 typed state, 2 usage.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { openSync, closeSync, fsyncSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -290,7 +290,22 @@ async function main() {
         return 0;
       }
     }
-    say("NOT_READY", `${code} plugin files copied; any existing entry left disabled, no fallback identity used`);
+    // Park the live folder so extension auto-discovery (plugins.load.paths) can
+    // never pick up a plugin whose required binding could not be derived. A
+    // discovered-but-unconfigured plugin fails `openclaw config validate` as soon
+    // as anything allows it. The copy stays on disk as <id>.disabled.
+    let parked = "";
+    try {
+      const target = `${dst}.disabled`;
+      if (existsSync(target)) {
+        cpSync(dst, target, { recursive: true, force: true });
+        rmSync(dst, { recursive: true, force: true });
+      } else {
+        renameSync(dst, target);
+      }
+      parked = " live folder parked as .disabled";
+    } catch { /* leave the folder in place; the entry state above still holds */ }
+    say("NOT_READY", `${code} plugin files copied; any existing entry left disabled, no fallback identity used;${parked || " folder not parked"}`);
     return 0;
   };
 

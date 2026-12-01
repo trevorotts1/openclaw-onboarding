@@ -258,7 +258,7 @@ EOF
 echo "--- (1)/(2) DENY_SET_EXCLUDED + NO_COLLATERAL_PRUNING: one enumeration, denied id excluded, everything else preserved ---"
 
 CFG1="$TMP/cfg1-in.json"
-printf '{"plugins": {"allow": ["stale-old-id"]}}' > "$CFG1"
+printf '{"plugins": {"allow": ["stale-old-id", "perplexity"], "entries": {"ceo-routing-doctrine": {"enabled": true, "config": {}}}}}' > "$CFG1"
 OUT1="$TMP/cfg1-out.json"
 LOG1="$TMP/log1.txt"
 
@@ -513,6 +513,52 @@ if printf '%s\n' "$allow6" | grep -qx 'anthropic'; then
   pass "6b: with the real (empty) deny-list, 'anthropic' stays in plugins.allow"
 else
   fail "6b: 'anthropic' was removed from plugins.allow by the enumerator. allow=[$allow6]"
+fi
+
+# ---------------------------------------------------------------------------
+# (7) UNCONFIGURED_NON_BUNDLED_SKIPPED (fix/e6-fleet-standards-rollback-20261201)
+#     A path-loaded plugin that is auto-discovered but has no plugins.entries and
+#     is not already allowed (its configSchema has required keys nobody set) must
+#     NOT land in plugins.allow; allowing it makes `openclaw config validate` fail
+#     and rolls back the whole stamp. Configured / already-allowed ones stay.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- (7) UNCONFIGURED NON-BUNDLED PLUGIN: skipped from plugins.allow, configured ones preserved ---"
+PLUGINS7="$TMP/plugins-list7.json"
+cat > "$PLUGINS7" <<'EOF7'
+{"plugins": [
+  {"id": "moonshot", "origin": "bundled"},
+  {"id": "unconfigured-path-plugin", "origin": "global"},
+  {"id": "disabled-entry-plugin", "origin": "global"},
+  {"id": "configured-path-plugin", "origin": "global"},
+  {"id": "already-allowed-plugin", "origin": "config"}
+]}
+EOF7
+CFG7="$TMP/cfg7-in.json"
+printf '{"plugins": {"allow": ["already-allowed-plugin"], "entries": {"configured-path-plugin": {"enabled": true, "config": {"k": "v"}}, "disabled-entry-plugin": {"enabled": false, "config": {}}}}}' > "$CFG7"
+OUT7="$TMP/cfg7-out.json"; LOG7="$TMP/log7.txt"
+run_block "$CFG7" "$OUT7" "$LOG7" "$PLUGINS7" "1" "$TEST_DENYLIST"
+allow7="$(python3 "$ALLOW_OF" "$OUT7" 2>/dev/null)"
+if ! printf '%s\n' "$allow7" | grep -qx 'unconfigured-path-plugin'; then
+  pass "7a: unconfigured path-loaded plugin is NOT in plugins.allow"
+else
+  fail "7a: unconfigured-path-plugin was allowed -- the rollback trap is open. allow=[$allow7]"
+fi
+if ! printf '%s\n' "$allow7" | grep -qx 'disabled-entry-plugin'; then
+  pass "7b: plugin whose entry is enabled=false is NOT in plugins.allow"
+else
+  fail "7b: disabled-entry-plugin was allowed. allow=[$allow7]"
+fi
+if printf '%s\n' "$allow7" | grep -qx 'configured-path-plugin' && printf '%s\n' "$allow7" | grep -qx 'already-allowed-plugin' && printf '%s\n' "$allow7" | grep -qx 'moonshot'; then
+  pass "7c: configured, already-allowed and bundled ids are all preserved"
+else
+  fail "7c: a configured/already-allowed/bundled id went missing. allow=[$allow7]"
+fi
+if grep -q "skipped unconfigured non-bundled plugin unconfigured-path-plugin" "$LOG7"; then
+  pass "7d: log names the skipped unconfigured plugin"
+else
+  fail "7d: expected skip log line. Log:
+$(cat "$LOG7")"
 fi
 
 # ---------------------------------------------------------------------------

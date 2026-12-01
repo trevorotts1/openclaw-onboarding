@@ -522,7 +522,33 @@ if _plugins_enum_ok and _plugins_json_file:
             if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]
         ]
         _bundled_only = {p["id"] for p in _all_entries if p.get("origin") == "bundled"}
-        _non_bundled = {p["id"] for p in _all_entries if p.get("origin") != "bundled"}
+        _non_bundled_all = {p["id"] for p in _all_entries if p.get("origin") != "bundled"}
+        # CONFIGURED-ONLY GATE (fix/e6-fleet-standards-rollback-20261201): a
+        # non-bundled plugin that is merely auto-discovered on disk (for example
+        # a path-loaded extension the installer left NOT_READY, with no
+        # plugins.entries.<id>) must NOT be added to plugins.allow. Allowing it
+        # switches it on, its configSchema has required keys nobody supplied,
+        # `openclaw config validate` fails and the whole stamp rolls back.
+        # Keep a non-bundled id only when (a) it is already in the existing
+        # plugins.allow, or (b) plugins.entries.<id> exists, is not disabled and
+        # carries an object config. Class rule, not by plugin name.
+        _plugins_cfg_now = cfg.get("plugins", {}) if isinstance(cfg.get("plugins"), dict) else {}
+        _cur_allow = _plugins_cfg_now.get("allow")
+        _cur_allow_set = set(_cur_allow) if isinstance(_cur_allow, list) else set()
+        _cur_entries = _plugins_cfg_now.get("entries")
+        _cur_entries = _cur_entries if isinstance(_cur_entries, dict) else {}
+        def _nb_configured(_pid):
+            if _pid in _cur_allow_set:
+                return True
+            _ent = _cur_entries.get(_pid)
+            return (isinstance(_ent, dict) and _ent.get("enabled") is not False
+                    and isinstance(_ent.get("config"), dict))
+        _non_bundled = set()
+        for _pid in sorted(_non_bundled_all):
+            if _nb_configured(_pid):
+                _non_bundled.add(_pid)
+            else:
+                print(f"[apply-fleet-standards] plugins.allow: skipped unconfigured non-bundled plugin {_pid}")
         _bundled_ids_raw = sorted(_bundled_only | _non_bundled)
     except Exception as _e:
         print(f"WARNING: [apply-fleet-standards] failed to parse 'openclaw plugins list --json' output ({_e}) — SKIPPING plugins.allow this run (fail-open; existing config left untouched)", file=sys.stderr)
