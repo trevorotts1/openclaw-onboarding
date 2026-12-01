@@ -91,11 +91,11 @@ def resolve_target_root(args) -> Path | None:
     if args.target:
         return Path(args.target)
     paths = get_openclaw_paths() or {}
-    cand = paths.get("active_zhc_company") or paths.get("zhc_company_root")
+    cand = paths.get("company_dir") or paths.get("active_zhc_company") or paths.get("zhc_company_root")
     if cand:
         return Path(cand) / "departments"
     # Fallback: most recent company under ZHC root
-    workspace = paths.get("workspace_root") or paths.get("clawd_root") or os.path.expanduser("~/clawd")
+    workspace = paths.get("workspace") or paths.get("workspace_root") or paths.get("clawd_root") or os.path.expanduser("~/clawd")
     zhc = Path(workspace) / "zero-human-company"
     if zhc.is_dir():
         candidates = sorted(
@@ -286,7 +286,7 @@ def main() -> int:
 
     target_root = resolve_target_root(args)
     if not target_root or not target_root.is_dir():
-        print(f"[reconcile] FATAL: no target departments dir found ({target_root})", file=sys.stderr)
+        print(f"[reconcile] SKIP: no target departments dir found ({target_root})", file=sys.stderr)
         return 4
 
     log_dir_default = Path.home() / ".openclaw" / "logs"

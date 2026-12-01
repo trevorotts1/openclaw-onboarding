@@ -790,7 +790,8 @@ _ensure_closeout_resume() {
   fi
   local _rc_file _rc
   _rc_file="$(dirname "$STATE_FILE")/.closeout-resume-runs.count"
-  _rc=$(tr -d '[:space:]' < "$_rc_file" 2>/dev/null || true)
+  _rc=""
+  [[ -f "$_rc_file" ]] && _rc=$(tr -d '[:space:]' < "$_rc_file" 2>/dev/null || true)
   if [[ "$_rc" =~ ^[0-9]+$ ]] && (( _rc > ${ZHC_CLOSEOUT_MAX_CRON_RUNS:-48} )); then
     _log "SKIP closeout-resume — resume budget exhausted (${_rc} runs); NOT re-registering. Reset: rm $_rc_file"
     return 0

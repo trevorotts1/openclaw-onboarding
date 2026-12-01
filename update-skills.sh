@@ -7866,7 +7866,15 @@ X11EOF
       # deadline, the skill stays UNVERIFIED, and the next skill is attempted.
       _vf_secs="$(oc_bounded_seconds "${OPENCLAW_VERIFY_TIMEOUT_SECONDS:-180}" 180)"
       _vf_rc=0
-      oc_bounded_run "$_vf_secs" verify bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >>"${LOG_FILE:-/dev/null}" 2>&1 || _vf_rc=$?
+      _vf_out="$(mktemp "${TMPDIR:-/tmp}/oc-verify-out.XXXXXX" 2>/dev/null || echo /dev/null)"
+      oc_bounded_run "$_vf_secs" verify bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >"$_vf_out" 2>&1 || _vf_rc=$?
+      cat "$_vf_out" >>"${LOG_FILE:-/dev/null}" 2>/dev/null || true
+      # E6: a FAILED line always carries its cause (last lines of the script's own output).
+      if [ "$_vf_rc" != "0" ] && [ "$_vf_rc" != "124" ] && [ "$_vf_out" != "/dev/null" ]; then
+        echo "    [verify] cause (last 12 lines of $SKILL_NAME verify.sh output):"
+        tail -n 12 "$_vf_out" 2>/dev/null | sed 's/^/        | /'
+      fi
+      [ "$_vf_out" = "/dev/null" ] || rm -f "$_vf_out"
       if [ "$_vf_rc" = "124" ]; then
         echo "    [verify] UNVERIFIED: $SKILL_NAME post-copy verify.sh TIMED OUT after ${_vf_secs}s -- child and descendants killed, files kept, roll continues (run 'bash $SKILLS_DIR/$SKILL_NAME/verify.sh' by hand)"
       elif [ "$_vf_rc" != "0" ]; then
@@ -9935,7 +9943,15 @@ PYEOF
         # unbounded and is the biggest per-pass time sink in the roll. Skill 76
         # keeps its own perl alarm above (it legitimately runs for hours).
         _inst_secs="$(oc_bounded_seconds "${OPENCLAW_INSTALLER_TIMEOUT_SECONDS:-900}" 900)"
-        oc_bounded_run "$_inst_secs" installer bash "$SKILL_INSTALLER" --idempotent >> "$LOG_FILE" 2>&1 || _installer_rc=$?
+        _inst_out="$(mktemp "${TMPDIR:-/tmp}/oc-installer-out.XXXXXX" 2>/dev/null || echo /dev/null)"
+        oc_bounded_run "$_inst_secs" installer bash "$SKILL_INSTALLER" --idempotent >"$_inst_out" 2>&1 || _installer_rc=$?
+        cat "$_inst_out" >> "$LOG_FILE" 2>/dev/null || true
+        # E6: a FAILED line always carries its cause (last lines of the installer's own output).
+        if [ "$_installer_rc" != "0" ] && [ "$_installer_rc" != "124" ] && [ "$_inst_out" != "/dev/null" ]; then
+          echo "    Installer cause (last 12 lines of $SKILL_NAME installer output):"
+          tail -n 12 "$_inst_out" 2>/dev/null | sed 's/^/        | /'
+        fi
+        [ "$_inst_out" = "/dev/null" ] || rm -f "$_inst_out"
       fi
       if [ "$_installer_rc" = "0" ]; then
         echo "    Installer OK: $SKILL_NAME"

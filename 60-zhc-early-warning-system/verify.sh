@@ -196,9 +196,13 @@ with tempfile.TemporaryDirectory() as td:
 with tempfile.TemporaryDirectory() as td:
     os.environ["EWS_FLEET_DIR"] = os.path.join(td, "ews-fleet")
     os.environ["EWS_STATE_DIR"] = os.path.join(td, "ews")
-    FLEET.cmd_ingest("drill-box-example", {"last_tick_ts": now_utc(), "by_severity": {}})
+    # RR-016: health comes from TICK AGE, so "silent" means the box's last proven
+    # tick is older than the dead-man horizon (a tick stamped "now" is HEALTHY).
+    import datetime as _ddt
+    _old_tick = (_ddt.datetime.now(_ddt.timezone.utc) - _ddt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    FLEET.cmd_ingest("drill-box-example", {"sentinel_tick_at": _old_tick, "last_tick_ts": _old_tick, "by_severity": {}})
     FLEET.cmd_cycle(dry_run=True)  # cycle 1
-    res = FLEET.cmd_cycle(dry_run=True)  # cycle 2 -> silent since ingest at cycle 0
+    res = FLEET.cmd_cycle(dry_run=True)  # cycle 2 -> silent: tick older than the horizon
     check("D-DEADMAN box silent 2 cycles = sentinel dark",
           "drill-box-example" in res["sentinel_dark"])
     os.environ.pop("EWS_FLEET_DIR", None)

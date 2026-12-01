@@ -215,7 +215,10 @@ for p in ("$SKILL_DIR/lib", "$SKILL_DIR/../shared-utils", "$SKILL_DIR/shared-uti
 try:
     from detect_platform import get_openclaw_paths
     paths = get_openclaw_paths()
-    print(paths.get("active_zhc_company") or paths.get("zhc_company_root") or "")
+    # get_openclaw_paths() exposes company_dir (the resolved company) and
+    # company_root; the older key names used here never
+    # existed, so this step always logged company_dir=NOT_FOUND.
+    print(paths.get("company_dir") or "")
 except Exception as e:
     print("", file=sys.stderr)
 PYEOF
@@ -242,9 +245,16 @@ log "STEP 4/5: reconcile-legacy-tree ${MODE}"
 RECONCILE="$SKILL_DIR/scripts/reconcile-legacy-tree.py"
 if [ -f "$RECONCILE" ]; then
   if [ "$MODE" = "--apply" ]; then
-    python3 "$RECONCILE" --apply 2>&1 | tee -a "$LOG" || true
+    RECONCILE_ARGS=(--apply)
   else
-    python3 "$RECONCILE" 2>&1 | tee -a "$LOG" || true
+    RECONCILE_ARGS=()
+  fi
+  # rc 4 = no departments dir resolved; the in-update reconcile pass covers the
+  # same tree, so this is a SKIP, not a failure.
+  python3 "$RECONCILE" ${RECONCILE_ARGS[@]+"${RECONCILE_ARGS[@]}"} 2>&1 | tee -a "$LOG"
+  RECONCILE_RC=${PIPESTATUS[0]}
+  if [ "$RECONCILE_RC" = "4" ]; then
+    log "  reconcile-legacy-tree: SKIP (no departments dir resolved; later reconcile pass covers it)"
   fi
 else
   log "reconcile-legacy-tree.py not installed (Release 2 didn't land?)"

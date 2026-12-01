@@ -788,7 +788,9 @@ class TestTeardownReleasesLockLast:
             "_bm_teardown   # first fire (e.g. the INT trap) — releases the lock\n"
             "# a SUCCESSOR acquires the mkdir lock and records its own pid:\n"
             'mkdir -p "$LOCKDIR/ab.lock.d"\n'
-            "sleep 300 &\n"
+            "# the successor must NOT inherit the harness stdout/stderr pipe: an orphaned\n"
+            "# `sleep` holding it open wedges subprocess.run until the timeout (flaky CI hang)\n"
+            "sleep 300 </dev/null >/dev/null 2>&1 &\n"
             '_succ="$!"\n'
             'printf %s "$_succ" > "$LOCKDIR/ab.lock.d/pid"\n'
             'printf %s "$_succ" > "$LOCKDIR/succ.pid"\n'
