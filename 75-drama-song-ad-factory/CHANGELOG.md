@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.211 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
+
+- `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.
+
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.
