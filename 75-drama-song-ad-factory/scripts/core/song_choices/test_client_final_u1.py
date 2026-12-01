@@ -371,3 +371,6 @@ def test_a_funded_redo_of_one_version_makes_only_that_version(tmp_path, monkeypa
                                ledger="l.sqlite3", run_id="rid")
     SC.cmd_generate(ns, generate=lambda v, r: [], measure=lambda t: None, save=lambda v, t, rc: True)
     assert seen == {"unit": "v2"}, seen
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
