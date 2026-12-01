@@ -3203,7 +3203,7 @@ jobs:
           # loop re-discovers test_*.py, so the next wave's tests join
           # without edits).
           # numpy so the singing-detector suite really runs (it skips itself without it)
-          python3 -m pip install --quiet numpy opencv-python-headless
+          python3 -m pip install --quiet numpy opencv-python-headless pytest
           # ffmpeg so the singing-detector suites can decode their mp3 fixtures;
           # tesseract so the book-orientation suite (FU-U10) can read the cover title.
           # One apt-get update for both.

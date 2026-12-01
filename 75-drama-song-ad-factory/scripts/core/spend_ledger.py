@@ -746,7 +746,9 @@ def _allocate(db_path, cmd, run_id, logical_key, attempt_id, request_digest,
             return refuse("MISSING_AUTH_REF",
                           "a first take with the client's current answer "
                           "recorded needs that round's authorization; "
-                          "keep_one never buys a new paid round",
+                          "keep_one never buys a new paid round. Tell the "
+                          "client: I need your OK before I spend money on a "
+                          "new version. Want me to make it?",
                           attempt_id, run[6])
         if cat_final in ("transport_retry", "failed_job_retry"):
             if any(r[1] in ("planned", "reserved", "submitted") for r in prior):
@@ -758,7 +760,11 @@ def _allocate(db_path, cmd, run_id, logical_key, attempt_id, request_digest,
             conn.execute("ROLLBACK")
             return refuse("MISSING_AUTH_REF",
                           "a creative retake consumes repair allowance and "
-                          "needs its own authorization reference",
+                          "needs its own authorization reference; the client's "
+                          "own redo words (\"redo number 2\", \"try again\") are "
+                          "that authorization once recorded with `song_choices.py "
+                          "fork --reply`. Tell the client: I need your OK before "
+                          "I spend money on a new version. Want me to make it?",
                           attempt_id, run[6])
         if cat_final in ("transport_retry", "failed_job_retry"):
             # A provider-failure retry belongs to the round opened by the
@@ -788,7 +794,9 @@ def _allocate(db_path, cmd, run_id, logical_key, attempt_id, request_digest,
                 return refuse("MISSING_AUTH_REF",
                               "a retry inside a paid round needs "
                               "that round's authorization; the latest "
-                              "authorization no longer covers it",
+                              "authorization no longer covers it. Tell the "
+                              "client: I need your OK before I spend money on "
+                              "a new version. Want me to make it?",
                               attempt_id, run[6])
             if live and auth_ref == live[-1]:
                 auth_ref = ""

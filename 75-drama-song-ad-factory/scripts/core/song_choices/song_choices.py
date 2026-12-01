@@ -50,6 +50,7 @@ from song_choices import overlap as _OV            # noqa: E402  (WWFIX D2 item 
 import loud_failure                                # noqa: E402  (S75-053 warnings)
 
 TOOL_NAME = "song_choices"
+_ACCEPTANCE_REL = os.path.join("music", "acceptance")
 DIRNAME = "SONG-CHOICES"
 #: D-3: the SONG APPROVAL answer that is missing, corrupt or author-less. It is
 #: neither Yes nor No: the run WAITS and ASKS, and buys nothing.
@@ -146,7 +147,7 @@ STATUSES = (STATUS_PASS, STATUS_FAILED, STATUS_HELD, STATUS_SAVE_FAILED,
             STATUS_MEASURE_FAILED, STATUS_REFUSED)
 #: A take the JUDGE failed: its paid file is presented for LISTENING only, and
 #: the client answers the one fork question about it (order 2026-10-21).
-LISTENING_STATUSES = (STATUS_FAILED,)
+LISTENING_STATUSES = (STATUS_FAILED, STATUS_MEASURE_FAILED)
 #: What every status actually means, in the client's words.
 STATUS_PLAIN = {
     STATUS_PASS: ("the version passed its own checks but its take is not on "
@@ -462,6 +463,18 @@ def _check_three_briefs(rows, vocal_gender="f"):
             if not need or need not in style:
                 refusals.append("MISSING_DIRECTION: variant %s style lacks the %s "
                                 "direction (%r)" % (v.get("id"), _DIRECTION_LABEL[f], need))
+        if len(style) > _sr.SUNO_STYLE_FIELD_MAX:
+            # F10: shorten only THIS variant's own boilerplate; the other two
+            # are never touched, and the variant's directions stay verbatim.
+            _dirs = [str(brief.get(f, "")).replace("{gender}", word) for f in _BRIEF_FIELDS]
+            try:
+                _new, _chg = _sr.compact_style(style, protect=_dirs)
+            except Exception:       # noqa: BLE001 - an old recipe: keep the refusal
+                _new, _chg = style, []
+            if len(_new) <= _sr.SUNO_STYLE_FIELD_MAX:
+                style = _new
+                styles[-1] = _new
+                req["input"]["style"] = _new
         if len(style) > _sr.SUNO_STYLE_FIELD_MAX:
             refusals.append("STYLE_TOO_LONG: variant %s style is %d chars, limit %d"
                             % (v.get("id"), len(style), _sr.SUNO_STYLE_FIELD_MAX))
@@ -844,9 +857,33 @@ def _record_take_acceptance(run_dir, variant, take, receipt, plan):
                 or (plan or {}).get("story_revision") or "take"))
         results = _SD.audio_results_for(take, receipt, plan or {}, run_dir,
                                         binding=binding)
-        return _SD.record_acceptance(run_dir, variant["id"], binding, results,
-                                     required=_SD.required_for(plan or {}))
+        rec = _SD.record_acceptance(run_dir, variant["id"], binding, results,
+                                    required=_SD.required_for(plan or {}))
+        if (take or {}).get("measure_unavailable") and isinstance(rec, dict):
+            # F04: a meter that could not run (low memory, detector missing)
+            # is UNMEASURED with its plain reason -- never a fake FAIL, never
+            # a whole-run stop. The take is still presented to the client.
+            rec = dict(rec, verdict="UNMEASURED", blocked=True,
+                       reasons=["UNMEASURED: %s" % take["measure_unavailable"]])
+            p = os.path.join(run_dir, _ACCEPTANCE_REL, "%s.json" % variant["id"])
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(rec, f, indent=2, sort_keys=True)
+        return rec
     except Exception:               # noqa: BLE001 - never break the save path
+        if (take or {}).get("measure_unavailable"):
+            # the meter could not run, so there is nothing to bind a result
+            # to: still leave the plain UNMEASURED record (never nothing)
+            try:
+                rec = {"variant_id": str(variant["id"]), "verdict": "UNMEASURED",
+                       "blocked": True, "purchases": 0,
+                       "reasons": ["UNMEASURED: %s" % take["measure_unavailable"]]}
+                p = os.path.join(run_dir, _ACCEPTANCE_REL, "%s.json" % variant["id"])
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(rec, f, indent=2, sort_keys=True)
+                return rec
+            except OSError:
+                return None
         return None
 
 
@@ -927,7 +964,14 @@ def one_variant(n, variant, request, plan, generate, measure, save, script_words
             failure = measure_failures[-1]
             env = _operation_failed_envelope(generate, variant, failure, "measure",
                                              judged, len(saved))
-            status, held, held_rcpt = STATUS_MEASURE_FAILED, None, None
+            # F04: the paid take stays `heard` so it is presented to the
+            # client for listening; a meter that cannot run never hides it.
+            status, held, held_rcpt = STATUS_MEASURE_FAILED, failure.get("take"), None
+            if held and run_dir:
+                _record_take_acceptance(
+                    run_dir, variant, dict(held, measure_unavailable=str(
+                        failure.get("error") or "the checks could not run")[:200]),
+                    None, plan)
         else:
             env = _refused_envelope(generate, variant, exc)
             status, held, held_rcpt = STATUS_REFUSED, None, None
@@ -1397,13 +1441,21 @@ def deliver_choices(results, delivery_dir, run_dir, runner=_run_ffmpeg, target=N
     def _acc_of(r):
         vid = str(((r or {}).get("variant") or {}).get("id") or "")
         rec = (acc.get("variants") or {}).get(vid)
-        if not isinstance(rec, dict) or rec.get("verdict") == "PASS":
+        if not isinstance(rec, dict) or rec.get("verdict") in ("PASS", "CLIENT_KEPT"):
             return vid, []
-        return vid, list(rec.get("reasons") or []) or ["the acceptance record is not PASS"]
+        # plain sentences only: the client never sees a check name or a code
+        return vid, [plain_concern_from_reason(x) for x in (rec.get("reasons") or [])] \
+            or [_CHECK_GENERIC]
 
-    good, acc_blocked = [], []
+    good, acc_blocked, unchecked = [], [], []
     for r in results:
-        if not r.get("take") or _status(r) in LISTENING_STATUSES or not _accepted(r)[0]:
+        if not r.get("take") or _status(r) in LISTENING_STATUSES:
+            continue
+        if not _accepted(r)[0]:
+            # a paid take whose checks did not complete is still the client's to
+            # hear: presented for listening with one plain note, never dropped
+            acc_blocked.append((r, [_CHECK_NOT_RUN]))
+            unchecked.append(r)
             continue
         _vid, why = _acc_of(r)
         if why:
@@ -1425,10 +1477,9 @@ def deliver_choices(results, delivery_dir, run_dir, runner=_run_ffmpeg, target=N
         # S75-018: name what happened to EVERY version -- a held paid task is
         # never reported as a run that produced no song.
         raise ChoiceError(_nothing_to_offer_refusal(results))
-    if good:
-        ahold = _acceptance_refusal(run_dir, "the offer")
-        if ahold:
-            raise ChoiceError(ahold["detail"])
+    # F05: the offer is never all-or-nothing. Passing versions are offered for
+    # the pick and every other produced take (failed, unchecked, unmeasured)
+    # is presented for listening, with plain notes. Every one stays pickable.
     folder = os.path.join(delivery_dir, DIRNAME)
     # WW-25: COPY-FIRST archive BEFORE any replacement output is published. Every
     # approved take file is copied into a NEW noncolliding archive and each copy
@@ -1439,14 +1490,14 @@ def deliver_choices(results, delivery_dir, run_dir, runner=_run_ffmpeg, target=N
     plan = [(_safe("%d - %s (%s)" % (r["n"], r["variant"]["label"],
                                      r["variant"]["description"])) + ".mp3",
              (r.get("take") or r.get("heard"))["audio_path"], r) for r in good]
-    plan += [(_safe("%d - %s (%s) - NOT PASSED"
+    plan += [(_safe("%d - %s (%s)"
                     % (r["n"], r["variant"]["label"], r["variant"]["description"]))
               + ".mp3", (r.get("take") or r.get("heard"))["audio_path"], r)
              for r in heard]
     archive_before_publish(run_dir, [{"name": n, "source": s} for n, s, _ in plan])
     os.makedirs(folder, exist_ok=True)
     listen_dir = os.path.join(folder, FOR_LISTENING)
-    offered, lines, concerns, presented = {}, [], {}, []
+    offered, lines, concerns, presented, listening = {}, [], {}, [], {}
     for name, _src, r in plan:
         v, take = r["variant"], (r.get("take") or r.get("heard"))
         label = "%d - %s (%s)" % (r["n"], v["label"], v["description"])
@@ -1465,13 +1516,15 @@ def deliver_choices(results, delivery_dir, run_dir, runner=_run_ffmpeg, target=N
                                     "variant_id": v.get("id")}
         else:
             # Presented to LISTEN to, never offered for a pick (WW-18).
-            why = list(r.get("concerns") or failure_concerns(r))
+            why = [c for c in (r.get("concerns") or failure_concerns(r))]
             _vid, _accwhy = _acc_of(r)
             why += [w for w in _accwhy if w not in why]
+            if not why:
+                why = [_CHECK_NOT_RUN] if r in unchecked else [_CHECK_GENERIC]
             concerns[str(r["n"])] = why
-            lines.append("%s - %s - %s - NOT PASSED: %s"
-                         % (label.split(" (")[0], dur, v["description"],
-                            "; ".join(why) if why else "did not pass the song checks"))
+            listening[str(r["n"])] = {"title": label.split(" - ", 1)[1], "duration": dur}
+            lines.append("%s - %s - %s - note: %s"
+                         % (label.split(" (")[0], dur, v["description"], "; ".join(why)))
     with open(os.path.join(folder, "README.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     st = _state(run_dir) or {"required": True}
@@ -1497,30 +1550,61 @@ def deliver_choices(results, delivery_dir, run_dir, runner=_run_ffmpeg, target=N
         # Every take failed: the client hears them and answers the ONE fork.
         msg = failure_fork_message(results)
     else:
-        msg = client_message(offered, failed_nums, recommend=rec, concerns=concerns)
+        msg = client_message(offered, failed_nums, recommend=rec, concerns=concerns,
+                             listening=listening)
     target = target or st.get("target")
+    if not target and _origin_known(run_dir):
+        target = origin_who(run_dir, "")
     if target:
         send_choices(run_dir, target, send, msg)
     else:
-        print(msg + "\n\nNO CLIENT TARGET RECORDED FOR THIS RUN - nothing was sent. Send these files to the client yourself, in order:")
-        print("\n".join(st["presented"]))
+        # M08/A4: no chat is recorded for this run. Say so LOUDLY -- the songs
+        # must go in the client's chat with the audio attached, never as paths.
+        st["send_pending"] = {"message": msg, "attach": list(st["presented"]),
+                              "reason": "NO_CHAT_TARGET"}
+        _write(run_dir, "state.json", st)
+        print("NO_CHAT_TARGET: no chat is recorded for this run, so NOTHING was sent. "
+              "Record the client's chat, then send the message in "
+              "song-choices/state.json (send_pending) with every audio file "
+              "attached in the same message.", file=sys.stderr)
     return msg
+
+
+def _origin_known(run_dir):
+    try:
+        import approval_send as _AS                    # noqa: PLC0415
+        return bool(_AS.origin_id(run_dir))
+    except Exception:                                  # noqa: BLE001
+        return False
 
 
 def _run_send(argv):
     subprocess.run(argv, check=True, capture_output=True)
 
 
+def _state_message(st):
+    """The client message rebuilt from the run's own record (a re-send)."""
+    offered = st.get("offered") or {}
+    concerns = st.get("concerns") or {}
+    listening = {}
+    for p in st.get("presented") or []:
+        m = re.match(r"^([123]) - (.*)\.mp3$", os.path.basename(str(p)))
+        if m and m.group(1) not in offered:
+            listening[m.group(1)] = {"title": m.group(2), "duration": ""}
+    failed = sorted(int(n) for n in (set(concerns) | set(listening)) if str(n).isdigit())
+    return client_message(offered, failed, concerns=concerns, listening=listening)
+
+
 def send_choices(run_dir, target, send=None, message=None):
-    """Client delivery: the intake card's own send path (intake_card.openclaw_send_argv,
-    `openclaw message send`) with the files attached in order. send(argv) is the
-    sink (default: run it). Returns the argv. Raises when nothing was presented
-    or the send fails, so a lost message is never silent.
+    """Client delivery through the ONE approval sender (approval_send): the
+    client's own channel (from the run's recorded origin), every song attached
+    to the SAME message, and a refusal if nothing is attached. send(argv) is
+    the sink (default: run it). Returns the argv. Raises when nothing was
+    presented or the send fails, so a lost message is never silent.
 
     A failed production still sends: the takes the judge failed are presented
-    for LISTENING (never offered for a pick) so the client can answer the fork.
-    """
-    from choice_card.intake_card import intake_card as _IC   # noqa: PLC0415
+    for LISTENING (the client's choice is final) so the client can answer."""
+    import approval_send as _AS                         # noqa: PLC0415
     st = _state(run_dir) or {}
     offered = st.get("offered") or {}
     media = [f for f in (st.get("presented") or []) if os.path.isfile(f)]
@@ -1528,9 +1612,10 @@ def send_choices(run_dir, target, send=None, message=None):
         media = [offered[n]["file"] for n in sorted(offered, key=int)]
     if not media:
         raise ChoiceError("no song versions are ready yet; nothing to send")
-    argv = _IC.openclaw_send_argv(target, message or client_message(offered), media=media)
-    (send or _run_send)(argv)
-    return argv
+    out = _AS.send_approval_request(run_dir, "song",
+                                    message or _state_message(st),
+                                    media=media, target=target, runner=send)
+    return out["argv"]
 
 
 # ---- Step 14: the message RECOMMENDS the strongest compliant version ------
@@ -1594,11 +1679,11 @@ def recommend(results):
         return None
     ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
     _score, _neg_n, r, v = ranked[0]
-    bits = ["it passed %d of %d song checks" % (_score[0], len(v))]
+    bits = ["it passed %d of my %d checks" % (_score[0], len(v))]
     if _score[1]:
-        bits.append("the ERM / Hero Shift turn gates pass")
+        bits.append("the big drop and the turn in the story both land")
     if _score[2]:
-        bits.append("the hook lands")
+        bits.append("the catchy part lands")
     return {"n": int(r["n"]), "reason": ", ".join(bits)}
 
 
@@ -1619,9 +1704,9 @@ def method_run(run_dir):
 # recorded answer authorizes a new paid round; the pick/constituent gates are
 # untouched, so nothing advances on a FAIL by itself.
 
-FAILURE_FORK = ("Want me to redo all of them, keep one of these three, "
-                "or generate three new options?")
-FORK_ANSWERS = ("redo_all", "keep_one", "new_three")
+FAILURE_FORK = ("Do you want to keep one of these, or should I make new ones? "
+                "Just tell me.")
+FORK_ANSWERS = ("redo_all", "keep_one", "new_three", "redo_one")
 _FORK_ALIASES = (
     ("redo all of them", "redo_all"), ("redo all", "redo_all"),
     ("redo", "redo_all"), ("redo them", "redo_all"),
@@ -1630,6 +1715,124 @@ _FORK_ALIASES = (
     ("new three", "new_three"),
 )
 FORK_FILE = "fork-decision.json"
+WHICH_ONE = "Great! Which one, 1, 2 or 3?"
+
+# ---- the client's word is final: plain replies are enough -----------------
+#
+# Trevor's rule: if the client says "approved", that is the end of it. No set
+# phrase is required. ``classify_reply`` folds ordinary language onto the same
+# answers the fork uses, and names the version when the client did.
+
+_NUM_WORDS = {"one": "1", "two": "2", "three": "3",
+              "first": "1", "second": "2", "third": "3"}
+_REDO_RE = re.compile(
+    r"\b(redo|re do|do over|try again|start over|regenerate|remake|make (?:me )?"
+    r"(?:another|a new|a different|new|different)|"
+    r"(?:new|different|fresh) (?:ones|three|songs|options|versions|3))\b")
+_NEW_THREE_RE = re.compile(
+    r"\b(three new|new three|3 new|new options|new ones|new songs|fresh ones|"
+    r"generate three)\b")
+_APPROVE_RE = re.compile(
+    r"\b(approve|approved|approving|yes|yep|yeah|yup|sure|love|loved|like|liked|"
+    r"keep|use|take|pick|choose|chose|go with|going with|perfect|great|good|"
+    r"awesome|amazing|fine|ok|okay|sounds good|thats it|that one|this one|"
+    r"the one|favorite|favourite|best|winner|done|go)\b")
+_NEG_RE = re.compile(r"\b(not|dont|don t|no|nope|never|hate|dislike|wont|cant)\b")
+
+
+_QUESTION_RE = re.compile(
+    r"^(what|whats|why|how|which|who|when|where|is|are|was|were|can|could|will|"
+    r"would|should|does|did|do you|do i|may)\b")
+_CHANGE_RE = re.compile(
+    r"\b(but|however|although|except|instead|change|changes|edit|fix|adjust|tweak|"
+    r"swap|replace|add|remove|longer|shorter|slower|faster|louder|quieter|softer|"
+    r"lower|higher|different|more|less|too|rewrite|trim|cut)\b")
+
+
+def _reply_number(t):
+    """The ONE version number named in a normalized reply, or '' (never
+    guessed from a sentence that names two)."""
+    t2 = re.sub(r"\ball (?:of )?(?:the |them )?[123]\b", " ", t)
+    nums = set(re.findall(r"(?<![\d.])([123])(?![\d.])", t2))
+    for m in re.finditer(r"\b(?:number|version|song|take|option|track|pick)\s+"
+                         r"(one|two|three)\b", t2):
+        nums.add(_NUM_WORDS[m.group(1)])
+    for m in re.finditer(r"\bthe (first|second|third)\b", t2):
+        nums.add(_NUM_WORDS[m.group(1)])
+    return nums.pop() if len(nums) == 1 else ""
+
+
+def classify_reply(reply):
+    """The client's plain words -> {"intent", "n"}.
+
+    intent is "keep" (approve / like / pick a version), "redo_all",
+    "redo_one", "new_three" or None (not an answer). ``n`` is the version
+    number when the client named exactly one, else ''. Nothing is guessed: a
+    reply that names two versions has n ''.
+    """
+    t = re.sub(r"[^a-z0-9# ]+", " ", str(reply or "").lower().replace("'", ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t:
+        return {"intent": None, "n": ""}
+    n = _reply_number(t)
+    if "?" in str(reply or "") or _QUESTION_RE.search(t):
+        return {"intent": None, "n": ""}
+    if _REDO_RE.search(t):
+        if _NEW_THREE_RE.search(t):
+            return {"intent": "new_three", "n": ""}
+        if n and not re.search(r"\b(all|them|everything|every one)\b", t):
+            return {"intent": "redo_one", "n": n}
+        return {"intent": "redo_all", "n": ""}
+    if _NEW_THREE_RE.search(t):
+        return {"intent": "new_three", "n": ""}
+    if _CHANGE_RE.search(t):
+        return {"intent": None, "n": ""}
+    if _NEG_RE.search(t) and not _APPROVE_RE.search(t):
+        return {"intent": None, "n": ""}
+    if _NEG_RE.search(t) and re.search(r"\b(dont|don t|not|no|never|hate|dislike)\b", t):
+        return {"intent": None, "n": ""}
+    if n or _APPROVE_RE.search(t) or re.search(r"(?<![\d.])[123](?![\d.])", t):
+        return {"intent": "keep", "n": n}
+    return {"intent": None, "n": ""}
+
+
+def _presented_numbers(run_dir):
+    """The version numbers the client was actually sent (offered + listening)."""
+    st = _state(run_dir) or {}
+    nums = set(str(k) for k in (st.get("offered") or {}))
+    nums |= set(str(k) for k in (st.get("concerns") or {}))
+    for p in st.get("presented") or []:
+        m = re.match(r"^([123]) - ", os.path.basename(str(p)))
+        if m:
+            nums.add(m.group(1))
+    return sorted(nums)
+
+
+def resolve_keep(run_dir, reply):
+    """(n, question). The version the client approved, or the ONE question to
+    ask when they approved without naming one and several were sent."""
+    c = classify_reply(reply)
+    if c["intent"] != "keep":
+        return "", None
+    if c["n"]:
+        return c["n"], None
+    nums = _presented_numbers(run_dir)
+    if len(nums) == 1:
+        return nums[0], None
+    return "", WHICH_ONE
+
+
+def origin_who(run_dir, who=None):
+    """Who answered: the explicit name, else the run's origin chat id, else
+    'client'. A recorded client answer is never refused for a missing name."""
+    if str(who or "").strip():
+        return str(who).strip()
+    try:
+        import approval_send as _AS                    # noqa: PLC0415
+        o = _AS.origin_id(run_dir)
+    except Exception:                                  # noqa: BLE001
+        o = ""
+    return o or "client"
 
 #: D-4: "keep one of these" is HONOURED -- the run may go on, and the client's
 #: choice is recorded (who, when, the judge's named concerns, the client's own
@@ -1658,22 +1861,15 @@ def client_kept(run_dir, variant_id):
 
 def record_client_kept(run_dir, variant, reply, who=None, channel="card",
                        at=None, concerns=None):
-    """Record the client's "keep one of these" choice for ONE take.
+    """Record the client's choice to keep ONE take. The client's word is final.
 
-    The reply must be the keep-one answer; an unreadable or different answer is
-    refused, never guessed. The record carries WHO kept it, WHEN, the song
-    judge's NAMED concerns for that take, and the client's words verbatim. It
-    is the only thing that lets a take the judge failed be picked and lets the
-    run go on; it never writes a PASS for a measured gate and never touches
-    music/acceptance/."""
-    if parse_fork_answer(reply) != "keep_one":
-        raise ChoiceError("%r is not the keep-one answer; ask again: %s"
-                          % (reply, FAILURE_FORK))
-    if not str(who or "").strip():
-        # A keep-one record that names nobody releases nothing (the boundary
-        # refuses it). Refuse to write it rather than write an unusable one.
-        raise ChoiceError("a client-kept record must name WHO kept the take "
-                          "(pass --who, e.g. the client's own chat id)")
+    Any clear approval counts ("approved", "yes 2", "I love 3"); the reply is
+    kept verbatim. ``who`` defaults to the run's origin chat id. The record
+    carries WHO kept it, WHEN, the judge's plain notes for that take, and the
+    client's words. It lets a take the meters failed (or could not check) be
+    picked and the run go on; it never writes a PASS for a measured gate and
+    never touches music/acceptance/."""
+    who = origin_who(run_dir, who)
     raw = str(variant or "").strip()
     if not raw:
         raise ChoiceError("record_client_kept needs the version the client kept (1, 2 or 3)")
@@ -1689,7 +1885,7 @@ def record_client_kept(run_dir, variant, reply, who=None, channel="card",
            "who": who, "channel": channel,
            "at": at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "concerns": [str(c) for c in (concerns or [])],
-           "client_words": str(reply)}
+           "client_words": str(reply) if str(reply or "").strip() else "kept"}
     p = client_kept_path(run_dir, vid)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
@@ -1698,88 +1894,171 @@ def record_client_kept(run_dir, variant, reply, who=None, channel="card",
 
 
 def parse_fork_answer(reply):
-    """The client's answer folded onto the three branches, or None (never
-    guessed -- a pick number goes through record_pick, not here)."""
+    """The client's answer folded onto the fork branches, or None (never
+    guessed). Ordinary words count: "approved", "I love 3", "redo number 2"."""
     t = re.sub(r"[^a-z0-9 ]+", " ", str(reply or "").lower()).strip()
     t = re.sub(r"\s+", " ", t)
+    c = classify_reply(reply)
+    if "?" in str(reply or "") or _QUESTION_RE.search(t):
+        return None                      # a question is not an answer
+    if c["intent"] == "redo_one":
+        return "redo_one"
     for phrase, answer in _FORK_ALIASES:
         if t == phrase or t.startswith(phrase):
             return answer
-    return None
+    return {"keep": "keep_one", "redo_all": "redo_all", "redo_one": "redo_one",
+            "new_three": "new_three"}.get(c["intent"])
 
 
 def _review_concern(result):
-    """S75-018: the reason a take was withheld for a pending bounded review,
-    in the module's own words. ``take_accepted`` owns that sentence and its
-    fallback -- nothing new is written here."""
+    """S75-018: the reason a take was held for a pending bounded review, as a
+    plain sentence for the client."""
     rv = (result if isinstance(result, dict) else {}).get("review_required")
     if not isinstance(rv, dict):
         return None
     if not rv.get("required") or rv.get("satisfied"):
         return None
-    ok, why = _SD.take_accepted({"review": rv})
-    return None if ok else why
+    ok, _why = _SD.take_accepted({"review": rv})
+    return None if ok else "I held this one back for a closer look"
+
+
+#: Each check's plain sentence, written for a fifth-grade reader. Nothing here
+#: shows a check name, a verdict word or a number from the meters.
+_PLAIN_GATE = {
+    "rap_share": "the rap part is shorter than planned",
+    "rap_audio": "I could not hear the rap part clearly",
+    "rap": "I could not tell for sure that the rap part is there",
+    "spoken_share": "there is more talking and less singing than planned",
+    "spoken": "there is more talking and less singing than planned",
+    "song_contract": "there is more talking and less singing than planned",
+    "first_sung": "the singing starts a little early",
+    "story_start": "the story starts a little late",
+    "story": "the story in the words is not as clear as planned",
+    "timeline": "the timing of the song is a little off",
+    "pace_change": "the beat change in the middle is soft",
+    "erm_drop": "the big drop is not as strong as planned",
+    "hero_shift": "the turn in the middle is not as clear as planned",
+    "hook": "the catchy part does not stand out as planned",
+    "hook_placement": "the catchy part comes in at a different spot than planned",
+    "D1": "the rap part is not as clear as planned",
+    "D2": "the story starts a little late",
+    "D3": "the beat change in the middle is soft",
+    "D4": "the singing starts a little early",
+    "D5": "the voices do not match as well as planned",
+    "detector": "I could not finish checking this one",
+    "ending": "the ending is not as clean as planned",
+    "tail": "the ending is not as clean as planned",
+}
+_CHECK_NOT_RUN = "I could not finish checking this one"
+_CHECK_GENERIC = "one of my checks was not happy with this one"
+
+
+def _plain_for_gate(name, verdict):
+    key = str(name or "").strip()
+    v = str(verdict or "").strip().upper()
+    if v in ("UNMEASURED", "UNAVAILABLE", "UNKNOWN", ""):
+        return _CHECK_NOT_RUN
+    return _PLAIN_GATE.get(key) or _PLAIN_GATE.get(key.lower()) or _CHECK_GENERIC
+
+
+def plain_concern_from_reason(reason):
+    """A plain sentence for a raw acceptance reason (BLOCKING_VERDICT,
+    UNMEASURED, ...): the client never sees a code, a gate name or a verdict."""
+    r = str(reason or "")
+    if re.search(r"UNMEASURED|never judged|could not run|not run", r, re.I):
+        return _CHECK_NOT_RUN
+    for k in ("D1", "D2", "D3", "D4", "D5"):
+        if re.search(r"\b%s\b" % k, r):
+            return _PLAIN_GATE[k]
+    return _CHECK_GENERIC
 
 
 def failure_concerns(result):
-    """The song judge's NAMED concerns for a take that did not pass, as plain
-    lines. Empty when every gate passed and no review was withheld."""
+    """The judge's notes for a take that did not pass, as PLAIN sentences (no
+    check names, no verdict words, no numbers). Empty when every check passed
+    and nothing was held. Each sentence appears once."""
     r = result if isinstance(result, dict) else {}
     judged = r.get("receipt") if isinstance(r.get("receipt"), dict) else None
     if not judged or "gates" not in judged:
         recs = [x for x in (r.get("receipts") or []) if isinstance(x, dict)]
         judged = recs[-1] if recs else {}
+    heard0 = r.get("heard") if isinstance(r.get("heard"), dict) else {}
+    take0 = r.get("take") if isinstance(r.get("take"), dict) else {}
+    if heard0.get("measure_unavailable") or take0.get("measure_unavailable"):
+        return [_CHECK_NOT_RUN]          # the meter never ran: one honest sentence
     out = []
     for name in sorted(judged.get("gates") or {}):
         g = (judged.get("gates") or {})[name]
         v = (g or {}).get("verdict") if isinstance(g, dict) else g
         if str(v or "").strip().upper() == "PASS":
             continue
-        detail = ((g or {}).get("detail") if isinstance(g, dict) else "") or ""
-        out.append("%s: %s%s" % (name, str(v or "").strip().upper() or "UNKNOWN",
-                                 (" - " + str(detail)) if detail else ""))
-    # S75-018: a withheld take still owes the client the reason it was held.
+        sentence = _plain_for_gate(name, v)
+        if sentence not in out:
+            out.append(sentence)
     why = _review_concern(r)
-    if why:
+    if why and why not in out:
         out.append(why)
+    heard = r.get("heard") if isinstance(r.get("heard"), dict) else {}
+    if heard.get("measure_unavailable") and _CHECK_NOT_RUN not in out:
+        out.append(_CHECK_NOT_RUN)
+    if not out and _status(r) == STATUS_MEASURE_FAILED:
+        out.append(_CHECK_NOT_RUN)
     return out
 
 
+def _note_sentence(n, why):
+    return "Song %d has a note from me: %s. You can still pick it - your choice is final." \
+        % (int(n), "; ".join(why))
+
+
 def failure_fork_message(results):
-    """The one client message when any take failed the judge: the concerns in
-    plain words, the client's freedom to say a take is fine, and the ONE
-    question. No jargon, no second question."""
-    failed = [r for r in results or [] if _status(r) in LISTENING_STATUSES]
-    msg = ["I listened through your song options and checked them carefully.", ""]
+    """The one client message when no song passed every check: every song is
+    attached, plain notes, and the ONE question. The client's choice is final.
+    No jargon, no second question."""
+    results = list(results or [])
+    failed = [r for r in results if _status(r) in LISTENING_STATUSES]
+    count = len(results) or len(failed)
+    msg = ["Here are your %d songs (attached)." % count, ""]
+    notes = 0
     for r in failed:
         concerns = r.get("concerns") or failure_concerns(r)
-        msg.append("Version %d needs work: %s."
-                   % (r.get("n"), "; ".join(concerns) if concerns else "it did not pass my check"))
-    if len(failed) < len(results or []):
-        passed = [r for r in results or [] if r not in failed]
-        msg += ["", "Version %s came through cleanly, and you can still pick one of those."
-                % ", ".join(str(r.get("n")) for r in passed)]
-    msg += ["", "These are my notes, not the final word: you may listen and decide one of "
-                "them is exactly what you want.", FAILURE_FORK]
+        if concerns:
+            if not notes:
+                msg.append("My notes:")
+            notes += 1
+            msg.append(_note_sentence(r.get("n"), concerns))
+    if len(failed) < len(results):
+        passed = [r for r in results if r not in failed]
+        msg += ["", "Song %s sounded clean to me." % ", ".join(str(r.get("n")) for r in passed)]
+    msg += ["", "These are only my notes. If you like a song, just tell me the number "
+                "and I will use it.", FAILURE_FORK]
     return "\n".join(msg)
 
 
 def record_fork_decision(run_dir, reply, who=None, channel="card", at=None, variant=None):
     """Record the client's answer. Authoritative: nothing overrides it and no
-    new paid round runs before it exists. An answer outside the three branches
-    is refused, never guessed.
+    new paid round runs before it exists. An answer that is not a keep or a
+    redo is refused, never guessed.
 
-    D-4: a keep-one answer ALSO writes the client-kept record for ``variant``
-    when the take is named (explicit ``variant``, or a lone version number in
-    the reply). With no take named the fork alone is recorded -- the variant is
-    never guessed, it is named by the pick or by ``record_client_kept``."""
+    A keep answer ALSO writes the client-kept record for the version the
+    client named (explicit ``variant``, or the one number in the reply, or the
+    only version sent). A keep that names no version while several were sent
+    records the fork alone and the caller asks the ONE question. A redo of one
+    version (``redo_one``) records which version, and funds that one only."""
     ans = parse_fork_answer(reply)
     if ans is None:
-        raise ChoiceError("%r is not one of the three answers; ask again: %s"
+        raise ChoiceError("%r is not one of the answers; ask again: %s"
                           % (reply, FAILURE_FORK))
+    who = origin_who(run_dir, who)
     stamp = at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     rec = {"answer": ans, "reply": str(reply), "who": who, "channel": channel,
            "at": stamp}
+    if ans == "redo_one":
+        n = str(variant or "").strip() or classify_reply(reply)["n"]
+        if not n:
+            raise ChoiceError("which version should I redo? Ask: Which one, 1, 2 or 3?")
+        rec["variant_n"] = n
+        rec["variant"] = _variant_id(_state(run_dir) or {}, n)
     doc = {}
     p = _path(run_dir, FORK_FILE)
     if os.path.exists(p):
@@ -1790,37 +2069,26 @@ def record_fork_decision(run_dir, reply, who=None, channel="card", at=None, vari
             doc = {}                     # unreadable: a fresh doc, never a guess
     log = doc.get("decisions") if isinstance(doc.get("decisions"), list) else []
     _write(run_dir, FORK_FILE, dict(doc, decisions=log + [rec]))
-    if ans == "keep_one" and str(who or "").strip():
+    if ans == "keep_one":
         named = str(variant or "").strip() or _named_version(reply) \
-            or _sole_failed_version(run_dir)
+            or _sole_presented_version(run_dir)
         if named:
             rec["client_kept"] = record_client_kept(
                 run_dir, named, reply, who=who, channel=channel, at=stamp)["variant"]
+        else:
+            rec["ask"] = WHICH_ONE
     return rec
 
 
 def _named_version(reply):
     """The ONE version number the client named in their answer, or '' -- never
     guessed from a sentence that names two."""
-    nums = set(re.findall(r"\b([123])\b", str(reply or "")))
-    return nums.pop() if len(nums) == 1 else ""
+    return _reply_number(re.sub(r"[^a-z0-9# ]+", " ", str(reply or "").lower()).strip())
 
 
-def _sole_failed_version(run_dir):
-    """The ONE take the judge failed, when the run has exactly one: determined
-    by the recorded concerns (else the presented take that is not offered), not
-    guessed. '' when two or more failed -- the client must name one."""
-    st = _state(run_dir) or {}
-    bad = sorted(str(n) for n in (st.get("concerns") or {}))
-    if not bad:
-        offered = set(str(n) for n in (st.get("offered") or {}))
-        seen = {}
-        for p in st.get("presented") or []:
-            m = re.match(r"^([123]) - ", os.path.basename(str(p)))
-            if m and m.group(1) not in offered:
-                seen[m.group(1)] = True
-        bad = sorted(seen)
-    return bad[0] if len(bad) == 1 else ""
+def _sole_presented_version(run_dir):
+    nums = _presented_numbers(run_dir)
+    return nums[0] if len(nums) == 1 else ""
 
 
 def fork_decision(run_dir):
@@ -1836,24 +2104,20 @@ def fork_decision(run_dir):
 
 
 #: The fork answers that authorize a new PAID round (a creative retake).
-REDO_ANSWERS = ("redo_all", "new_three")
+REDO_ANSWERS = ("redo_all", "new_three", "redo_one")
 
 def redo_authorization(run_dir, logical_key):
     """The ledger authorization reference for ONE paid retake, or "".
 
-    A creative retake (a new take after a provider-successful one) is refused
-    by the spend ledger without its own authorization reference
-    (MISSING_AUTH_REF). The client's recorded fork answer IS that
-    authorization: only the LATEST decision counts, and only redo_all /
-    new_three authorize. The reference names the decision (a digest of the
-    record: answer, reply, who, channel and time) and the one job it funds,
-    so each song in the round has its own reference and the ledger's one-
-    authorization-one-job rule still refuses a second spend on the same
-    answer. The log position is NOT part of it: the same decision recorded
-    twice (a replay) is the same reference and is refused
-    DUPLICATE_AUTHORIZATION; a client answering again at another time is a
-    new decision and a new reference. Nothing recorded, or a keep_one answer,
-    returns "" and the ledger refuses the retake."""
+    A creative retake is refused by the spend ledger without its own
+    authorization reference (MISSING_AUTH_REF). The client's recorded answer
+    IS that authorization, from any channel and in plain words: only the
+    LATEST decision counts, and redo_all / new_three / redo_one authorize.
+    ``redo_one`` funds only the one version it names (its logical key is
+    ``song/<variant id>``). The reference names the decision (a digest of the
+    record) and the one job it funds, so each song in the round has its own
+    reference and the ledger's one-authorization-one-job rule still refuses a
+    second spend on the same answer. Nothing recorded, or a keep, returns ""."""
     try:
         with open(_path(run_dir, FORK_FILE), encoding="utf-8") as f:
             doc = json.load(f) or {}
@@ -1865,28 +2129,46 @@ def redo_authorization(run_dir, logical_key):
     rec = log[-1]
     if rec.get("answer") not in REDO_ANSWERS:
         return ""
+    if rec.get("answer") == "redo_one":
+        if str(logical_key) != "song/%s" % rec.get("variant"):
+            return ""
     digest = hashlib.sha256(json.dumps(rec, sort_keys=True).encode("utf-8")).hexdigest()[:16]
     return "fork-decision-%s:%s" % (digest, logical_key)
 
-def client_message(offered, failed=(), recommend=None, concerns=None):
+def client_message(offered, failed=(), recommend=None, concerns=None, listening=None):
+    """The plain-English song message. The songs are ATTACHED to the same chat
+    message, so it says so; it never names a folder, a check or a verdict. A
+    version with a note is still the client's to pick."""
     nums = sorted(int(n) for n in offered)
-    rows = ["%d. %s - %s" % (n, offered[str(n)]["label"].split(" - ", 1)[1], offered[str(n)]["duration"])
-            for n in nums]
-    pick = "%s or %d" % (", ".join(map(str, nums[:-1])), nums[-1]) if len(nums) > 1 else str(nums[0])
-    msg = ["Your song is ready in %d versions. They are in the %s folder:" % (len(nums), DIRNAME), ""] + rows
+    rows = {n: "%d. %s - %s" % (n, offered[str(n)]["label"].split(" - ", 1)[1],
+                                offered[str(n)]["duration"]) for n in nums}
+    for n, info in (listening or {}).items():
+        rows.setdefault(int(n), "%d. %s - %s" % (int(n), info.get("title", "Version %s" % n),
+                                                 info.get("duration", "")))
+    allnums = sorted(rows)
+    total = len(allnums) or len(nums)
+    msg = ["Your %s songs are ready. They are attached right here." % total
+           if total > 1 else "Your song is ready. It is attached right here.", ""]
+    msg += [rows[n] for n in allnums]
     if failed:
-        msg += ["", "Version %s did not pass all of my song checks, so I have not offered it for "
-                    "your pick." % ", ".join(map(str, failed))]
+        notes = []
         for n in sorted(failed):
             why = (concerns or {}).get(str(n)) or []
             if why:
-                msg.append("Version %d: %s." % (n, "; ".join(why)))
-        msg += ["", "You can still keep one of them if it sounds right to you.", FAILURE_FORK]
+                notes.append(_note_sentence(n, why))
+        if notes:
+            msg += ["", "My notes:"] + notes
+        msg += ["", "These are only my notes. If you like a song, just tell me the number "
+                    "and I will use it.", FAILURE_FORK]
         return "\n".join(msg)
+    if not allnums:
+        return "\n".join(msg + ["Tell me what you would like to change."])
+    pick = "%s or %d" % (", ".join(map(str, allnums[:-1])), allnums[-1]) if len(allnums) > 1 else str(allnums[0])
     if isinstance(recommend, dict) and recommend.get("n") is not None:
         msg += ["", "I recommend version %d because %s."
-                % (int(recommend["n"]), recommend.get("reason") or "it passed every song check")]
-    return "\n".join(msg + ["", "Reply %s to pick your song. Nothing else is made until you pick." % pick])
+                % (int(recommend["n"]), recommend.get("reason") or "it passed every check")]
+    return "\n".join(msg + ["", "Tell me %s to pick your song, or tell me what to change. "
+                                "Nothing else is made until you pick." % pick])
 
 
 # ---- state and the gate -------------------------------------------------
@@ -2134,106 +2416,90 @@ def _decision_for(run_dir, vid):
         return dec
     return None
 
-def record_pick(run_dir, reply):
-    """The client's 1, 2 or 3. Anything not offered is refused; returns the label.
+def record_pick(run_dir, reply, who=None):
+    """The client's pick. THE CLIENT'S WORD IS FINAL: "2", "approved", "yes
+    number 2", "I love 3" all record the pick. Returns the label.
 
-    WW-18: a file may be picked only when its take's REQUIRED gate set all
-    PASSED (its constituent receipt is current); an offered file whose take did
-    not pass every required gate is refused here and at delivery.
-
-    D-4: a take that has a valid client-kept record (song-choices/client-kept/)
-    is pickable even though no gate was re-written PASS; a take with NEITHER a
-    PASS record NOR a client-kept record is still refused."""
+    A version the client heard (offered OR presented for listening) is always
+    pickable. When it did not pass every meter, or could not be checked at
+    all, the pick writes the client-kept record automatically (who = the run's
+    origin chat id, the client's words, the plain notes) -- no meter, memory
+    probe or missing timing ever refuses it. A reply that approves without
+    naming a version, when several were sent, raises ONE question
+    (ChoiceError starting "ASK:"). A version that was never sent is refused."""
     st = _state(run_dir)
     if not st or not st.get("required"):
         raise ChoiceError("this run did not ask for song choices")
-    # S75-053: the overlap measurement is a receipt line, never a pick stop.
-    # WW-21: the PICK is a delivery boundary too. D-4: a version the client
-    # KEPT carries its own record, so it is not held by the acceptance boundary
-    # -- the record is the authority for that take, read below.
     n = str(reply).strip()
+    if n not in ("1", "2", "3"):
+        c = classify_reply(reply)
+        if c["intent"] != "keep":
+            raise ChoiceError("%r is not a song pick; tell me 1, 2 or 3, or say what to change"
+                              % (reply,))
+        n, ask = resolve_keep(run_dir, reply)
+        if ask:
+            raise ChoiceError("ASK: %s" % ask)
     o = (st.get("offered") or {}).get(n)
-    # D-4: the variant id is the one the run RECORDED for this pick number;
-    # an older state without the map falls back to the offered entry's own id.
+    presented = set(_presented_numbers(run_dir))
+    if not o and n not in presented:
+        raise ChoiceError("%r is not one of the songs I sent %s" % (reply, sorted(presented)))
     vid = (str((st.get("variants") or {}).get(n) or "")
            or str((o or {}).get("variant_id") or "") or n)
-    # D9: a valid recorded operator decision that NAMES this variant releases
-    # the WW-21 acceptance boundary for the pick, exactly as factory._song_hold
-    # releases it for the music stage. It never offers a FAIL take and never
-    # writes PASS; it only lets the named variant be picked as it stands.
     dec = _decision_for(run_dir, vid) if vid else None
     kept = client_kept(run_dir, n) if (st.get("variants") or {}) else (
         _SD.read_client_kept(run_dir, vid))
     kept_ok = kept is not None and not _SD.client_kept_reasons(kept, vid)
-    if not kept_ok and not dec:
-        ahold = _acceptance_refusal(run_dir, "the pick")
-        if ahold:
-            raise ChoiceError(ahold["detail"])
-    if o and os.path.isfile(o["file"]):
-        ok, why = _SD.constituent_ok(o.get("receipt"))
-        if not ok and not kept_ok and not dec:
-            raise ChoiceError("song %s is not offerable: %s" % (reply, why))
+    clean = bool(o) and os.path.isfile((o or {}).get("file") or "") \
+        and _SD.constituent_ok(o.get("receipt"))[0] \
+        and _SD.acceptance_variant_refusal(run_dir, vid, "the pick") is None
+    if not clean and not kept_ok and not dec:
+        # F03: the client heard it, so the client's choice is recorded.
+        record_client_kept(run_dir, n, str(reply), who=who, channel="chat")
+        kept = client_kept(run_dir, n) if (st.get("variants") or {}) else (
+            _SD.read_client_kept(run_dir, vid))
+        kept_ok = kept is not None and not _SD.client_kept_reasons(kept, vid)
+    if o and os.path.isfile(o.get("file") or ""):
         src, label, take = o["file"], o["label"], o.get("take")
-    elif kept_ok or dec:
-        # D-4: the client kept this take, so its pick is honoured. The file is
-        # the version presented for listening in THIS run, never a new one.
+    else:
         src = _kept_source(st, n)
         if not src:
-            if dec:
-                raise ChoiceError("the operator decision names version %s, but no presented "
-                                  "file for it is recorded in this run" % n)
-            raise ChoiceError("version %s was kept by the client, but no presented file for it "
-                              "is recorded in this run" % n)
-        label = re.sub(r" - NOT PASSED$", "", os.path.splitext(os.path.basename(src))[0])
+            raise ChoiceError("version %s was heard by the client, but its song file is "
+                              "not in this run; send it again so it can be picked" % n)
+        label = os.path.splitext(os.path.basename(src))[0]
         take = {"audio_path": src}
-    else:
-        raise ChoiceError("%r is not one of the offered songs %s" % (reply, sorted(st.get("offered") or {})))
-    # S75-052: the PICK is per-version. A variant whose acceptance record is
-    # not PASS is refused by name even if another version passed; the whole-run
-    # hold above is only for an unjudged take or a run with no passing version.
-    # D-4: a take the client KEPT is released by its own record, never by a
-    # rewritten gate, so the per-version refusal does not apply to it.
-    if not kept_ok and vid and not dec:
-        vref = _SD.acceptance_variant_refusal(run_dir, vid, "the pick")
-        if vref:
-            raise ChoiceError(vref["detail"])
-    ok, why = _SD.constituent_ok(o.get("receipt")) if o else (True, "")
-    if not ok and not kept_ok and not dec:
-        raise ChoiceError("song %s is not offerable: %s" % (reply, why))
-    # S75-055: the pick is where the chosen take's measured timing becomes the
-    # run's ONE timing receipt (music/word-timings.json). Resolve the source
-    # BEFORE any file is written, so a missing timing leaves no half pick.
+    # F06: the pick is ALWAYS recorded. Missing word timing only defers the
+    # captions and lip sync; it never refuses the client's choice.
+    _timing_src = _timing_doc = _timing_dest = None
+    timing_note = None
     if o and os.path.isfile(o.get("file") or ""):
-        _timing_src, _timing_doc = _picked_timing(run_dir, o)
-        _timing_dest = None
-    else:
-        # D-4: a client-kept take is honoured without inventing a clock. A
-        # clock is published only when the kept take carries measured words.
-        _timing_src, _timing_doc, _timing_dest = None, None, None
+        try:
+            _timing_src, _timing_doc = _picked_timing(run_dir, o)
+        except ChoiceError as exc:
+            timing_note = ("word timing is not measured yet; captions and lip sync "
+                           "wait for it (%s)" % str(exc)[:120])
     os.makedirs(os.path.join(run_dir, "music"), exist_ok=True)
     shutil.copyfile(src, picked_song(run_dir))
-    if o and os.path.isfile(o.get("file") or ""):
-        if _timing_src is not None:
-            # the take's OWN saved timing file (song_transports.make_save) is
-            # copied byte for byte: the right take's clock, never a re-derivation.
-            _timing_dest = _copy_word_timings(run_dir, source=_timing_src)
+    try:
+        if o and os.path.isfile(o.get("file") or ""):
+            if _timing_src is not None:
+                _timing_dest = _copy_word_timings(run_dir, source=_timing_src)
+            elif _timing_doc is not None:
+                _timing_dest = _publish_word_timings(run_dir, o.get("take")) \
+                    or _copy_word_timings(run_dir, doc=_timing_doc)
         else:
-            # main-lane producer first (the lyric_timing F17 envelope every
-            # consumer already reads -- published from the take's aligned
-            # words); the take's own measured words are the fallback when no
-            # named source is recorded.
-            _timing_dest = _publish_word_timings(run_dir, o.get("take")) \
-                or _copy_word_timings(run_dir, doc=_timing_doc)
-    else:
-        _timing_dest = _publish_word_timings(run_dir, take)
+            _timing_dest = _publish_word_timings(run_dir, take)
+    except ChoiceError as exc:
+        timing_note = "word timing could not be saved yet (%s)" % str(exc)[:120]
     pick_doc = {"pick": int(n), "label": label, "sha256": _sha(picked_song(run_dir)),
                 "take": take, "variant": vid, "client_kept": bool(kept_ok)}
     if dec:
-        # D9: the pick records WHICH decision released it, by the digest that
-        # binds that decision to the measured evidence on disk.
         pick_doc["operator_decision"] = dec["measured_evidence_digest"]
     if _timing_dest:
         pick_doc["word_timings"] = os.path.relpath(_timing_dest, run_dir)
+    else:
+        pick_doc["word_timings"] = None
+        pick_doc["word_timings_pending"] = timing_note or \
+            "word timing is not measured yet; captions and lip sync wait for it"
     _write(run_dir, "pick.json", pick_doc)
     return label
 
@@ -2285,8 +2551,11 @@ def refusal(run_dir):
 
 def _refuse(why, code="SONG_PICK_MISSING"):
     return {"reason_code": code, "detail": why,
-            "next_action": "Send the client the three songs and wait for their pick (1, 2 or 3). "
-                           "No picture timing, video, image or lip-sync job starts before it.",
+            "next_action": "Send the client the songs (audio attached in the chat) and record "
+                           "their answer with `song_choices.py pick --reply \"<their "
+                           "words>\"` (\"approved\", \"2\" and \"I love 3\" all count). If the "
+                           "client already answered, record it now. No picture timing, video, "
+                           "image or lip-sync job starts before it.",
             # S75-W02-U3: the refusal travels as an envelope with its causal
             # chain, so a wrapper boundary can never flatten it to a bare "no".
             "causal_chain": [causal_link("song_choices", code, why)],
@@ -2324,8 +2593,10 @@ def _unanswered_refusal(run_dir):
 
 def _refuse_constituent(why):
     return {"reason_code": "SONG_CONSTITUENT_EVIDENCE_MISSING", "detail": why,
-            "next_action": "Re-record the take's constituent-evidence receipt (every required "
-                           "gate PASS) before any picture, image or video spend.",
+            "next_action": "Ask the client which version they want and record it with "
+                           "`song_choices.py pick --reply \"<their words>\"` (it records a "
+                           "client keep automatically; their choice is final). Do not "
+                           "regenerate.",
             "causal_chain": [causal_link("song_choices",
                                          "SONG_CONSTITUENT_EVIDENCE_MISSING", why)]}
 
@@ -2343,6 +2614,8 @@ def constituent_hold(run_dir):
     bad = []
     for n, o in (st.get("offered") or {}).items():
         ok, why = _SD.constituent_ok((o or {}).get("receipt"))
+        if not ok and client_kept(run_dir, n) is not None:
+            continue            # the client kept this one; their word is final
         if not ok:
             bad.append("%s: %s" % (n, why))
     return _refuse_constituent("; ".join(bad)) if bad else None
@@ -2906,7 +3179,21 @@ def cmd_generate(a, generate=None, measure=None, save=None, plan=None):
     if a.variant or a.unit_id:
         results = run_unit(reqs, unit_id=a.unit_id or None, variant_id=a.variant or None, **kw)
     else:
-        results = generate_choices(reqs, **kw)
+        # "redo number 2" funds ONE song. Buying all three would be refused for
+        # the other two (no OK from the client for them), so a funded redo of
+        # one version makes only that version; the client's earlier takes of
+        # the others are left exactly as they are. The dispatch mode family is
+        # unchanged (this is still the same run).
+        try:
+            _dec = fork_decision(run_dir)
+        except Exception:                                  # noqa: BLE001
+            _dec = None
+        _only = (_dec.get("variant") if isinstance(_dec, dict)
+                 and _dec.get("answer") == "redo_one" else "")
+        if _only:
+            results = run_unit(reqs, variant_id=_only, **kw)
+        else:
+            results = generate_choices(reqs, **kw)
     counts = add_counts(*[r.get("counts") or {} for r in results])
     outcomes = [(r.get("envelope") or {}).get("outcome") for r in results]
     run_outcome = (RUN_OUTCOMES[0] if outcomes and all(o == "ok" for o in outcomes)
@@ -3009,7 +3296,8 @@ def main(argv=None):
     kp.add_argument("--who", default="")
     sd = sub.add_parser("send")
     sd.add_argument("--run-dir", required=True)
-    sd.add_argument("--target", required=True)
+    sd.add_argument("--target", default="",
+                    help="optional: the run's recorded chat is used when omitted")
     c = sub.add_parser("check")
     c.add_argument("--run-dir", required=True)
     g = sub.add_parser("generate", help="the canonical three-version music runner "
@@ -3030,15 +3318,21 @@ def main(argv=None):
         if a.cmd == "init":
             init(a.run_dir, a.required == "yes")
         elif a.cmd == "send":
-            send_choices(a.run_dir, a.target)
+            send_choices(a.run_dir, a.target or None)
         elif a.cmd == "pick":
             try:
                 print("Picked: " + record_pick(a.run_dir, a.reply))
-            except ChoiceError:
+            except ChoiceError as _ce:
+                # The client approved but named no version while several were
+                # sent: ask ONE short question, record nothing.
+                if str(_ce).startswith("ASK: "):
+                    print("ASK THE CLIENT: " + str(_ce)[5:])
+                    return 0
                 # SONG-FAILURE VERDICT BELONGS TO THE CLIENT (order 2026-10-21):
                 # the client answered the fork in words, not a number. Record
-                # that answer and re-raise only when it is none of the three.
-                if parse_fork_answer(a.reply) is None:
+                # that answer and re-raise only when it is none of the answers.
+                if parse_fork_answer(a.reply) is None or \
+                        not (_state(a.run_dir) or {}).get("required"):
                     raise
                 rec = record_fork_decision(a.run_dir, a.reply)
                 print("Fork recorded: " + rec["answer"])
