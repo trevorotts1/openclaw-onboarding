@@ -314,7 +314,7 @@ def migrate_origin(run_dir):
 LEGACY_CHAT_CHANNEL = "telegram"
 
 
-def delivery_argv(channel_send, origin, run_dir, text):
+def delivery_argv(channel_send, origin, run_dir, text, media=()):
     """The ONE channel-neutral send argv for one origin record.
 
     Every origin kind rides the same sender -- ``channel_send.py`` -- so the
@@ -324,6 +324,11 @@ def delivery_argv(channel_send, origin, run_dir, text):
     """
     argv = [sys.executable, channel_send, "send", "--run-dir", run_dir,
             "--message", text]
+    # An approval reminder carries the thing being approved again: every file
+    # rides in the same chat message (images inline, songs and the script as
+    # files).
+    for m in media or ():
+        argv += ["--media", str(m)]
     if str(origin.get("kind") or "chat") == "studio":
         return argv + ["--channel", "studio"]
     return argv + [
@@ -468,6 +473,14 @@ def tick(runs_dir, skill_root=SKILL_ROOT):
                     row["client_silent_key"] = decision["key"]
                     note("KEEPALIVE_CLIENT_SILENT", rid)
                 summary["silent"].append(rid)
+            media = [m for m in (envelope.get("media_for_client") or []) if m]
+            if decision["send"] and msg and envelope.get("send_blocked"):
+                # An approval ask with nothing to attach is a defect: it is not
+                # sent bare. The operator lane hears about it; the client is not
+                # asked to approve something they cannot see.
+                note("KEEPALIVE_APPROVAL_MEDIA_MISSING",
+                     "%s %s" % (rid, ",".join(envelope.get("media_missing_for") or [])))
+                decision = dict(decision, send=False)
             if decision["send"] and msg and origins \
                     and not row.get("origin_error"):
                 text = msg
@@ -481,7 +494,8 @@ def tick(runs_dir, skill_root=SKILL_ROOT):
                 delivered = False
                 for origin in origins:
                     try:
-                        send = delivery_argv(channel_send, origin, run_dir, text)
+                        send = delivery_argv(channel_send, origin, run_dir, text,
+                                             media=media)
                         r = subprocess.run(send, capture_output=True, text=True,
                                            timeout=60)
                         if r.returncode == 0:

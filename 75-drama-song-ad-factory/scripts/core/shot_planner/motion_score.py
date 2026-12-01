@@ -123,11 +123,13 @@ def _never_again():
 
 
 def motion_gate_waiver(run_dir):
-    """Trevor-signed motion-gate waiver for ONE run, or None.
+    """Motion-gate waiver for ONE run (Trevor-signed, or the client's own
+    recorded chat acceptance), or None.
 
     Reads ``<run_dir>/control/motion-gate-waiver.json``. The record counts
-    only when never_again.check_waiver accepts it (signed_by == "Trevor"
-    and a non-empty signature) AND it names who, at and a non-empty
+    only when never_again.check_waiver_for_run accepts it (signed_by ==
+    "Trevor" and a non-empty signature, or the client's acceptance quoting a
+    message really recorded from the run's own chat) AND it names who, at and a non-empty
     ``shots`` list. Everything else -- missing file, unreadable JSON, a
     half-written record, an unsigned record, a lane without the
     never_again lock -- reads as None, so every caller keeps the full
@@ -144,7 +146,7 @@ def motion_gate_waiver(run_dir):
     if not isinstance(rec, dict):
         return None
     na = _never_again()
-    if na is None or na.check_waiver(rec) is not None:
+    if na is None or na.check_waiver_for_run(rec, run_dir) is not None:
         return None
     who, at, shots = rec.get("who"), rec.get("at"), rec.get("shots")
     if not (isinstance(who, str) and who.strip()

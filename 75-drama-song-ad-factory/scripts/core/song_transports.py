@@ -295,8 +295,21 @@ def make_measure(pace_plan=None, ffmpeg=None, timings=None):
         x = _decode_mono(path)
         if len(x) < SR:
             raise TransportError("audio shorter than one second")
-        import singing_detector as SDet     # noqa: PLC0415
-        rec = SDet.detect_track(path)
+        words = list((take or {}).get("aligned_words") or [])
+        try:
+            import singing_detector as SDet     # noqa: PLC0415
+            rec = SDet.detect_track(path)
+        except Exception as e:              # noqa: BLE001 - F04: a meter that cannot run
+            # Low memory (LOCAL_MODEL_LOAD_REFUSED), a missing detector or a
+            # crash is NOT a failed song. The paid take is returned with NO
+            # measurement and a plain note, so it is judged UNMEASURED, shown
+            # to the client and can be kept. It never raises, never hides the
+            # take and never stops the run.
+            return {"segments": [], "aligned_words": words,
+                    "duration_s": round(len(x) / float(SR), 2),
+                    "tail_rms_dbfs": tail_rms_dbfs(x),
+                    "measure_unavailable": "the singing check could not run (%s)"
+                                           % type(e).__name__}
         words = list((take or {}).get("aligned_words") or [])
         words_src = "aligned_words"
         take_errors = None

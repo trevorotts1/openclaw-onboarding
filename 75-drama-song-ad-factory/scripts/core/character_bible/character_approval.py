@@ -425,22 +425,36 @@ def card_text(entry, index, total, revision):
     Every value passes the client-safety guard before it joins the text."""
     def safe(key):
         return CB.assert_client_safe(str(entry.get(key) or ""), key)
-    views = ", ".join(sorted(entry.get("images") or {})) or "none attached"
     return "\n".join([
-        "CHARACTER BIBLE (revision %d) - character %d of %d" % (revision, index, total),
+        "Meet %s (pictures attached) - character %d of %d" % (safe("name"), index, total),
         "",
-        "Name: %s" % safe("name"),
         "Role: %s" % safe("role"),
         "Background: %s" % safe("background"),
-        "Appearance: %s" % safe("appearance"),
-        "Voice / performance notes: %s" % safe("voice_notes"),
-        "",
-        "Reference images attached: %s" % views,
+        "How they look: %s" % safe("appearance"),
+        "How they sound: %s" % safe("voice_notes"),
     ])
 
 
-INSTRUCTION = ('Reply "approve" to lock these character references, or tell me '
-               'what to change and I will revise and send them again.')
+INSTRUCTION = ('Say "approve" if they look right, or tell me what to change '
+               'and I will send new pictures.')
+
+
+def chat_sink(run_dir, target=None, channel=None, sender=None):
+    """The conversation sink for ``present``: each character card goes out as
+    ONE chat message in the client's own channel, with every reference view
+    attached inline (``--media`` per view). Never a path in the text."""
+    try:
+        import approval_ask as AA  # noqa: PLC0415
+    except ImportError:
+        core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_ask as AA  # type: ignore  # noqa: PLC0415
+
+    def send(message, images):
+        AA.send_ask(run_dir, "character", message, [p for _c, p in images],
+                    target=target, channel=channel, sender=sender)
+    return send
 
 
 def _outbox_mod():
@@ -491,9 +505,9 @@ def presentation_pieces(doc):
                 "artifact_ref": "character/%s/%s" % (_char_slug(entry), view),
                 "path": path,
                 "mime_type": "image/" + (os.path.splitext(path)[1].lstrip(".") or "png"),
-                "caption": "%s - %s (revision %d)" % (
+                "caption": "%s - %s" % (
                     CB.assert_client_safe(str(entry.get("name") or ""), "name"),
-                    view, doc.get("revision") or 1),
+                    view),
                 "sha256": sha256_file(path),
             }
             attachments.append(att)
@@ -501,7 +515,9 @@ def presentation_pieces(doc):
         cards.append({"text": card_text(entry, i, len(entries),
                                         doc.get("revision") or 1),
                       "images": mine})
-    cards.append({"text": INSTRUCTION, "images": []})
+    # The ask rides on the LAST card, so the pictures and the question are one
+    # chat message (an ask with nothing attached is a defect).
+    cards[-1]["text"] = "%s\n\n%s" % (cards[-1]["text"], INSTRUCTION)
     return cards, attachments
 
 
@@ -567,9 +583,22 @@ def present(run_dir, send=None, run_id=""):
         DO.Outbox(run_dir).enqueue(envelope)
     sent = False
     if send is not None:
+        if any(not c["images"] for c in cards):
+            raise ApprovalError("IMAGE_MISSING", "a character card has no picture "
+                                "to attach; nothing was sent")
         for card in cards:
             send(card["text"], list(card["images"]))
         sent = True
+        if DO is not None and envelope is not None:
+            # The cards just went out directly. Mark their queued pieces SENT so
+            # a later outbox resume never delivers the same cards a second time.
+            try:
+                box = DO.Outbox(run_dir)
+                for piece in list(box.pending()):
+                    box.mark(piece["piece_id"], DO.SENT,
+                             receipt={"ok": True, "via": "direct-chat-send"})
+            except Exception:  # noqa: BLE001 - bookkeeping never hides a delivered send
+                pass
     rec = _save_presentation(run_dir, doc, cards, attachments, envelope, sent)
     return {"outcome": "waiting", "reason": "character-cards-presented",
             "messages": [c["text"] for c in cards],
@@ -957,6 +986,11 @@ def main(argv=None):
     for name in ("present", "approve", "check", "status", "resume"):
         p = sub.add_parser(name)
         p.add_argument("--run-dir", required=True)
+        if name == "present":
+            p.add_argument("--target", default="",
+                           help="the client's chat id (else the run's own origin is used)")
+            p.add_argument("--channel", default="",
+                           help="the client's channel (else the run's own origin is used)")
         if name == "approve":
             p.add_argument("--reply", required=True)
             p.add_argument("--approved-by", default="")
@@ -968,12 +1002,17 @@ def main(argv=None):
     sid = os.path.basename(os.path.normpath(run_dir)) or "run"
     try:
         if a.cmd == "present":
-            p = present(run_dir)
+            if not (a.target or origin_of(run_dir)):
+                raise ApprovalError(
+                    "NO_CHAT_SINK", "this run has no chat to send the pictures to; "
+                    "pass --target, or run it from the client's own chat")
+            p = present(run_dir, send=chat_sink(run_dir, a.target or None,
+                                                a.channel or None))
             code = p.get("reason") or (
                 "inputs-not-stable" if p["outcome"] == "blocked" else "presented")
             return _emit(envelope("present", sid, p["outcome"], code,
-                                  'Reply "approve" to lock the references, or '
-                                  'name what to change.',
+                                  'Wait for the client to say "approve" or name '
+                                  'what to change.',
                                   data=p))
         if a.cmd == "approve":
             res = approve(run_dir, a.reply, approved_by=a.approved_by, run_id=sid)
@@ -1001,6 +1040,16 @@ def main(argv=None):
                                   else "nothing is queued", data=r))
     except ApprovalError as e:
         return _emit(envelope(a.cmd, sid, "error", e.reason_code, str(e)))
+    except Exception as e:  # noqa: BLE001 - a refused or failed send is an envelope, never a traceback
+        code = getattr(e, "code", None)
+        if a.cmd == "present" and (code or e.__class__.__name__ in ("ApprovalAskRefused", "ApprovalSendError")):
+            return _emit(envelope(a.cmd, sid, "error", str(code or "SEND_FAILED"),
+                                  "Nothing was sent to the client. %s" % str(e)[:200]))
+        if a.cmd == "present":
+            return _emit(envelope(a.cmd, sid, "error", "SEND_FAILED",
+                                  "The pictures did not reach the client chat, so "
+                                  "nothing is marked as sent: %s" % str(e)[:200]))
+        raise
     ap.print_help()
     return 2
 

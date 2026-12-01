@@ -1288,6 +1288,67 @@ def _gender_variant(part, gender_word):
 #: WW-29: an over-cap FINAL style REFUSES and deletes nothing. The message names
 #: the refusal and the required directions the style was still carrying, so no
 #: reader can mistake it for a silent truncation.
+#: F10: the style text is written by the skill itself, never by the client, so
+#: an over-length style is COMPACTED, not refused. Order: collapse spacing,
+#: short forms of the boilerplate clauses (every direction token that
+#: validate_request checks stays), then filler words, then bracketed asides.
+#: The caller's own directions are protected verbatim. Only a text whose
+#: required tokens alone are over the cap is still refused.
+_FILLER_RE = re.compile(
+    r"\b(?:very|really|extremely|truly|simply|just|quite|super|absolutely|"
+    r"totally|incredibly|highly)\s+", re.I)
+
+
+def _short_forms():
+    return (
+        (_HP.PROMPT_CLAUSE, "Sing the sections in order; never open with the hook"),
+        (_EQ.STYLE_ENDING, "resolved ending, final chord fades"),
+        (PACE_DROP_CLAUSE, "at the lowest point drums and bass cut out for four seconds"),
+        (PACE_RETURN_CLAUSE, "then the drums slam back in"),
+    )
+
+
+def compact_style(text, cap=None, protect=()):
+    """Shorten ``text`` to ``cap`` (default the Suno style cap) WITHOUT touching
+    any string in ``protect``. Returns (text, [what was shortened]). When the
+    text still does not fit it is returned as far as it could be shortened;
+    the caller decides (raise only when the required tokens alone are over)."""
+    cap = cap or SUNO_STYLE_FIELD_MAX
+    changed = []
+    held = {}
+    t = str(text)
+    for i, p in enumerate(str(x) for x in (protect or ()) if str(x).strip()):
+        if p in t:
+            key = "\x00%d\x00" % i
+            held[key] = p
+            t = t.replace(p, key)
+
+    def _fits():
+        probe = t
+        for k, v in held.items():
+            probe = probe.replace(k, v)
+        return len(probe) <= cap
+
+    def _step(name, new):
+        nonlocal t
+        if new != t:
+            t = new
+            changed.append(name)
+
+    _step("spacing", re.sub(r"\s+([,.;])", r"\1", re.sub(r"[ \t]+", " ", t)).strip())
+    for long, short in _short_forms():
+        if _fits():
+            break
+        _step("short-form", t.replace(str(long), short))
+    if not _fits():
+        _step("filler", _FILLER_RE.sub("", t))
+    if not _fits():
+        _step("asides", re.sub(r"\s*\([^)\x00]*\)", "", t))
+    for k, v in held.items():
+        t = t.replace(k, v)
+    return t, changed
+
+
 def _too_long_note(text, carried=None):
     return ("%d chars, limit %d; the request is REFUSED and NO clause is deleted -- "
             "the final style still carries %s"
@@ -1352,6 +1413,8 @@ def compose_style_block(block, sheet=None, vocal_gender="f", pace_plan=None,
     if pace:
         text = "%s %s" % (text.rstrip(), pace)
     if len(text) > SUNO_STYLE_FIELD_MAX:
+        text, _c = compact_style(text)
+    if len(text) > SUNO_STYLE_FIELD_MAX:
         raise RecipeError("STYLE_TOO_LONG", _too_long_note(text))
     return text
 
@@ -1382,6 +1445,8 @@ def style_text(style_id, sheet=None, vocal_gender="f", pace_plan=None):
     pace = pace_clause(pace_plan)
     if pace:
         text = "%s %s" % (text.rstrip(), pace)
+    if len(text) > SUNO_STYLE_FIELD_MAX:
+        text, _c = compact_style(text)
     if len(text) > SUNO_STYLE_FIELD_MAX:
         raise RecipeError("STYLE_TOO_LONG", _too_long_note(
             text, carried="the spoken/band clause, the vocal-gender direction and "
@@ -1463,6 +1528,10 @@ def brief_style_text(style_id, brief_text, sheet=None, vocal_gender=None,
     pace = pace_clause(pace_plan)
     if pace:
         text = "%s %s" % (text.rstrip(), pace)
+    if len(text) > SUNO_STYLE_FIELD_MAX:
+        # F10: compact the skill's own boilerplate; the variant's own brief
+        # and arrangement sentence are protected verbatim.
+        text, _c = compact_style(text, protect=(brief_text, tail_clause))
     if len(text) > SUNO_STYLE_FIELD_MAX:
         raise RecipeError("STYLE_TOO_LONG", _too_long_note(text))
     return text

@@ -60,14 +60,16 @@ def test_withheld_take_reason_reaches_client_message(monkeypatch):
     assert result["review_required"]["reason"] == REASON
     # ... and reaches the client-facing text
     msg = SC.failure_fork_message([result])
-    assert REASON in msg
-    assert "bounded review pending" in msg
+    # U1: the client reads one plain sentence, never the review's internal reason
+    assert "I held this one back for a closer look" in msg
+    assert REASON not in msg and "bounded review" not in msg
 
 
 def test_missing_reason_uses_module_fallback(monkeypatch):
     result = _drive(monkeypatch, _withheld(reason=None))
     msg = SC.failure_fork_message([result])
-    assert "bounded review pending: low-confidence classification" in msg
+    assert "I held this one back for a closer look" in msg
+    assert "low-confidence" not in msg
 
 
 def test_satisfied_review_names_no_reason(monkeypatch):

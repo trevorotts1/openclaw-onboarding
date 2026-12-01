@@ -58,7 +58,30 @@ STAGES = ("research", "creative-strategy", "script-lyrics", "music",
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
 
-def make_storyboard_run(tmp, studio=False):
+class ChatSink:
+    """The chat transport (U1): approval_send hands the argv of
+    `openclaw message send` here. Nothing is sent anywhere."""
+
+    def __init__(self):
+        self.argv = []
+
+    def __call__(self, argv):
+        self.argv.append(list(argv))
+        return {"ok": True}
+
+    def media(self, i=0):
+        a = self.argv[i]
+        return [a[j + 1] for j, x in enumerate(a) if x == "--media"]
+
+
+def _chat_origin(run, chat="chat-1"):
+    """A real run records which chat the client talks in; a bare chat id is never guessed."""
+    from choice_card.intake_card import delivery_outbox as DO
+    DO.save_origin(str(run), DO.origin_record(channel="telegram", conversation_id=chat))
+
+
+
+def make_storyboard_run(tmp, studio=False, chat=True):
     """A run with three shots, contracts and stills (the approval_runner
     fixture shape), optionally claiming a studio order."""
     run = Path(tempfile.mkdtemp(dir=str(tmp), prefix="ds-studio-"))
@@ -79,8 +102,12 @@ def make_storyboard_run(tmp, studio=False):
     (sb / "shot-list.json").write_text(json.dumps({"shots": shots}), "utf-8")
     (sb / "contracts.json").write_text(json.dumps(contracts), "utf-8")
     (sb / "stills.json").write_text(json.dumps(stills), "utf-8")
-    (run / "control" / "card-receipt.json").write_text(
-        json.dumps({"storyboard_approval": "yes"}), "utf-8")
+    receipt = {"storyboard_approval": "yes"}
+    if chat:
+        receipt["target"] = "chat-1"          # the client's own chat, recorded by the card
+    (run / "control" / "card-receipt.json").write_text(json.dumps(receipt), "utf-8")
+    if chat:
+        _chat_origin(run)
     if studio:
         (run / "control" / "studio-order.json").write_text(json.dumps(
             {"order_id": "o-1", "client_id": "c-1", "title": "T",
@@ -173,9 +200,18 @@ def observed_studio_apply():
 def tmpdir(prefix="ds-suite-"):
     """A private temp dir for one test (CI gives no pytest tmp_path here)."""
     tmp = Path(tempfile.mkdtemp(prefix=prefix))
+    saved_home = os.environ.get("HOME")
+    saved_runner = F._chat_runner
+    os.environ["HOME"] = str(tmp / "home")      # staged media never lands in the real home
+    F._chat_runner = ChatSink()                 # nothing is ever really sent from a test
     try:
         yield tmp
     finally:
+        F._chat_runner = saved_runner
+        if saved_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved_home
         shutil.rmtree(str(tmp), ignore_errors=True)
 
 
@@ -213,23 +249,39 @@ def test_card_studio_json_is_a_real_choice():
 
 # ── storyboard: hand-back and studio publish ─────────────────────────────────
 
-def test_storyboard_no_target_no_studio_hands_the_cards_back():
+def test_storyboard_no_target_no_studio_is_loud_and_hands_back_no_paths():
+    """U1: a client run with no chat is a loud NO_CHAT_TARGET, never a quiet
+    hand-back of still paths."""
     with tmpdir("ds-studio-") as tmp:
-        run = make_storyboard_run(tmp, studio=False)
-        env = F.cmd_storyboard(ns(run_dir=str(run)))
-        assert env["outcome"] == "waiting", env
-        assert len(env["data"]["messages"]) == 1 and "Storyboard: 3 shots" in env["data"]["messages"][0]
-        assert [os.path.basename(p) for p in env["data"]["stills"]] == \
-            ["s1.png", "s2.png", "s3.png"]
+        run = make_storyboard_run(tmp, studio=False, chat=False)
+        chat = ChatSink()
+        with patched("_chat_runner", chat):
+            env = F.cmd_storyboard(ns(run_dir=str(run)))
+        assert env["outcome"] == "error" and env["reason_code"] == "NO_CHAT_TARGET", env
+        assert "stills" not in env.get("data", {}) and chat.argv == []
         # nothing was published anywhere
         assert not (run / "control" / "studio-versions.json").exists()
+
+
+def test_storyboard_chat_run_sends_every_still_attached():
+    with tmpdir("ds-studio-") as tmp:
+        run = make_storyboard_run(tmp, studio=False)
+        chat = ChatSink()
+        with patched("_chat_runner", chat):
+            env = F.cmd_storyboard(ns(run_dir=str(run)))
+        assert env["outcome"] == "waiting", env
+        assert [os.path.basename(m) for m in chat.media(-1)] == ["s1.png", "s2.png", "s3.png"]
 
 
 def test_storyboard_studio_run_publishes_once():
     with tmpdir("ds-studio-") as tmp, bridge() as fb:
         run = make_storyboard_run(tmp, studio=True)
-        env = F.cmd_storyboard(ns(run_dir=str(run)))
+        chat = ChatSink()
+        with patched("_chat_runner", chat):
+            env = F.cmd_storyboard(ns(run_dir=str(run)))
         assert env["outcome"] == "waiting", env
+        # U1: the studio page is an EXTRA copy; the chat copy carries every still
+        assert [os.path.basename(m) for m in chat.media(-1)] == ["s1.png", "s2.png", "s3.png"]
         assert len(fb.published) == 1
         pub = fb.published[0]
         assert pub["stage"] == "storyboard" and pub["version"] == 1
@@ -246,13 +298,15 @@ def test_storyboard_studio_run_publishes_once():
 def test_storyboard_second_send_is_a_new_version():
     with tmpdir("ds-studio-") as tmp, bridge() as fb:
         run = make_storyboard_run(tmp, studio=True)
-        F.cmd_storyboard(ns(run_dir=str(run)))
+        with patched("_chat_runner", ChatSink()):
+            F.cmd_storyboard(ns(run_dir=str(run)))
         # the client asks for a change; the redone still lands on disk first
         # (the runner's own _redo_still contract) and the re-send is round two.
         redo = run / "storyboard" / "redo"
         redo.mkdir()
         (redo / "s2.png").write_bytes(b"png")
-        F.cmd_storyboard(ns(run_dir=str(run), reply="shot 2: change the table"))
+        with patched("_chat_runner", ChatSink()):
+            F.cmd_storyboard(ns(run_dir=str(run), reply="shot 2: change the table"))
         assert [p["version"] for p in fb.published] == [1, 2]
 
 
@@ -284,7 +338,7 @@ def test_next_storyboard_answer_routes_when_planner_is_waiting_approval():
         run = make_state_run(tmp, "video-generation")
         (run / "control" / "studio-order.json").write_text(json.dumps(
             {"order_id": "o-1", "base_url": "https://studio.example"}), "utf-8")
-        with bridge():
+        with bridge(), patched("_chat_runner", ChatSink()):
             F.cmd_storyboard(ns(run_dir=str(run)))
         with bridge(), observed_studio_apply() as routed:
             F.cmd_next(ns(run_dir=str(run)))
@@ -366,8 +420,11 @@ def test_studio_order_without_bridge_never_opens_a_gate():
     publish is skipped, answers are None, every gate stays exactly as before."""
     with tmpdir("ds-studio-") as tmp, patched("_approvals_bridge", lambda: None):
         run = make_storyboard_run(tmp, studio=True)
-        env = F.cmd_storyboard(ns(run_dir=str(run)))
-        assert env["outcome"] == "waiting" and len(env["data"]["messages"]) == 1  # hand-back
+        chat = ChatSink()
+        with patched("_chat_runner", chat):
+            env = F.cmd_storyboard(ns(run_dir=str(run)))
+        # U1: with no studio bridge the chat copy still goes out, stills attached
+        assert env["outcome"] == "waiting" and len(chat.media(-1)) == 3
         assert not (run / "control" / "studio-versions.json").exists()
 
 
@@ -381,7 +438,8 @@ def test_factory_module_still_imports_clean():
 TESTS = [
     test_card_studio_json_prints_the_export,
     test_card_studio_json_is_a_real_choice,
-    test_storyboard_no_target_no_studio_hands_the_cards_back,
+    test_storyboard_no_target_no_studio_is_loud_and_hands_back_no_paths,
+    test_storyboard_chat_run_sends_every_still_attached,
     test_storyboard_studio_run_publishes_once,
     test_storyboard_second_send_is_a_new_version,
     test_next_storyboard_answer_becomes_storyboard_reply,
