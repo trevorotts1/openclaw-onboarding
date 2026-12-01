@@ -18,9 +18,54 @@ import time
 
 PREFLIGHT_CODE = "PREFLIGHT_INPUT_MISSING"
 LINK_MAX_AGE_H = 23
-PROMPT_FLOOR_CHARS = 5000
 EXT_MEDIA = (".wav", ".mp3", ".m4a", ".flac", ".aac")
 EXT_FONT = (".ttf", ".otf", ".ttc")
+
+
+def _step_picture_model():
+    """The model the governed dispatcher runs the storyboard picture step on.
+
+    dispatch_gates.STEP_MODEL is the one table the dispatcher refuses against
+    (WRONG_CALL_FOR_STEP), so a storyboard prompt is held to the band of the
+    model it will actually be sent to. None when the table cannot be read.
+    """
+    core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        from kie_dispatch import dispatch_gates
+        return dispatch_gates.STEP_MODEL.get("storyboard_picture")
+    except Exception:  # noqa: BLE001 - unreadable table: the caller fails closed
+        return None
+
+
+def _picture_model(*records):
+    """The picture model one prompt targets: the model the run recorded on the
+    prompt (or its look lock) when it names one, else the storyboard step's model."""
+    for rec in records:
+        if isinstance(rec, dict):
+            for key in ("image_model", "model"):
+                if isinstance(rec.get(key), str) and rec[key].strip():
+                    return rec[key].strip()
+    return _step_picture_model()
+
+
+def _load_enforcer():
+    """Find shared-utils/kie_prompt_enforcer.py (repo checkout or installed skills tree)."""
+    from pathlib import Path
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
+    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    if envd:
+        dirs.append(Path(envd) / "shared-utils")
+    dirs += [Path.home() / ".openclaw" / "skills" / "shared-utils",
+             Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_prompt_enforcer.py").is_file():
+            if str(d) not in sys.path:
+                sys.path.insert(0, str(d))
+            import kie_prompt_enforcer
+            return kie_prompt_enforcer
+    return None
 
 
 def _read_json(path):
@@ -250,17 +295,42 @@ def run_preflight(run_dir, now_unix=None, balance=None, estimate=None,
                        % (balance, need, estimate),
                        "top up or cut the estimate before the burst"))
 
-    # 17. every prompt against the 5,000-character floor
+    # 17. every prompt against the shared enforcer's band for the picture model
     if prompts is None:
         doc, _err = _read_json(os.path.join(run_dir, "storyboard", "prompts.json"))
         raw = doc.get("prompts", []) if isinstance(doc, dict) else (doc or [])
         prompts = [p.get("text", "") if isinstance(p, dict) else str(p) for p in raw]
-    short = [i for i, text in enumerate(prompts or []) if len(text or "") < PROMPT_FLOOR_CHARS]
-    if short:
-        note(_fail("prompts", "PROMPT_TOO_SHORT",
-                   "%d prompt(s) under the %d-character floor: %s"
-                   % (len(short), PROMPT_FLOOR_CHARS, short[:8]),
-                   "extend each short prompt through the Prompt Builder"))
+        models = [_picture_model(p, doc if isinstance(doc, dict) else None) for p in raw]
+    else:
+        models = [_picture_model() for _ in prompts]
+    KPE = _load_enforcer()
+    if KPE is None:
+        note(_fail("prompts", PREFLIGHT_CODE,
+                   "the shared prompt enforcer (shared-utils/kie_prompt_enforcer.py) was not found",
+                   "restore shared-utils, then run preflight again"))
+    else:
+        short, no_model, floors = [], [], {}
+        for i, text in enumerate(prompts or []):
+            model = models[i]
+            if not model:
+                no_model.append(i)
+                continue
+            v = KPE.check(model, text or "")
+            if v.get("status") in ("BELOW_FLOOR", "ADAPTER_UNAVAILABLE", "UNKNOWN"):
+                short.append(i)
+                floors[model] = v.get("floor")
+        if no_model:
+            note(_fail("prompts", PREFLIGHT_CODE,
+                       "no picture model is recorded for prompt(s) %s and the storyboard step "
+                       "model table could not be read" % no_model[:8],
+                       "record the picture model on the prompt, or restore the dispatcher gates"))
+        if short:
+            note(_fail("prompts", "PROMPT_TOO_SHORT",
+                       "%d prompt(s) outside their picture model's band (%s): %s"
+                       % (len(short),
+                          ", ".join("%s floor %s characters" % kv for kv in sorted(floors.items())),
+                          short[:8]),
+                       "extend each short prompt through the Prompt Builder"))
 
     # The box is recorded here (N-76); a missing probe never blocks the list.
     box = None

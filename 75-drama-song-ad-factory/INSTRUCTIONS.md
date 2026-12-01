@@ -313,7 +313,7 @@ turn, one delivery:
 
 ```bash
 "$SKILL_ROOT/shared-bridge/wake_agent.sh" '<the one JSON line>'
-# -> openclaw agent --agent <the agent this channel binds> --deliver --channel telegram \
+# -> openclaw agent --agent <the agent this channel binds> --deliver --reply-channel telegram --reply-to <the bound chat> --channel telegram \
 #      --message "Your video has started. … It is on your Drama Studio page, at <link>. … -- \
 #      For the agent: hand the client their personal studio link now (INSTRUCTIONS.md step 6: \
 #      `studio_bridge.py link`), then run skill 75 from `<next command>` to the first approval stop."
