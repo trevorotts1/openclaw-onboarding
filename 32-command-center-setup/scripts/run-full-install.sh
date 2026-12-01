@@ -3570,6 +3570,13 @@ else
     if [[ -n "$SOP_MC_TOKEN" ]]; then
       SOP_CONVERGE_ARGS+=(-H "Authorization: Bearer $SOP_MC_TOKEN")
     fi
+    # A registry without a loopback entry 403s (unverified_tenant_registration) any
+    # call whose Host is 127.0.0.1 before the route runs. Send the public tenant Host
+    # on the loopback socket -- same contract as verify-tenant-readiness.py.
+    SOP_LOOPBACK_HOST="$(python3 -I "$SKILL_DIR/../shared-utils/cc_loopback_host.py" "$DASHBOARD_DIR/.env.local" 2>/dev/null || true)"
+    if [[ -n "$SOP_LOOPBACK_HOST" ]]; then
+      SOP_CONVERGE_ARGS+=(-H "Host: $SOP_LOOPBACK_HOST")
+    fi
     SOP_CONVERGE_BODY="$(curl "${SOP_CONVERGE_ARGS[@]}" -w $'\n%{http_code}' 2>&1)"; SOP_CONVERGE_CURL_RC=$?
     SOP_MC_TOKEN=""; SOP_CONVERGE_ARGS=()   # scrub the token from shell memory promptly
     SOP_CONVERGE_CODE="$(printf '%s' "$SOP_CONVERGE_BODY" | tail -n1)"
@@ -3761,7 +3768,9 @@ PYDB
     # departments tree, so importRoleLibrary() scanned nothing and returned 0 without
     # erroring. Name the key and the tree so the fix is mechanical.
     SOP_FAIL_HINT=""
-    if [[ "$SOP_ASSERT_RC" -eq 4 ]]; then
+    if [[ "$SOP_ASSERT_RC" -eq 4 && "$SOP_CONVERGE_STATUS" == "http-403" ]] && printf '%s' "${SOP_CONVERGE_JSON:-}" | grep -q 'unverified_tenant_registration'; then
+      SOP_FAIL_HINT=" -- ROOT CAUSE: converge was refused (HTTP 403 unverified_tenant_registration): the loopback Host is not registered in MC_TENANT_REGISTRY_JSON, so converge never reached importRoleLibrary(). This is NOT a ROLE_LIBRARY_PATH problem. Re-run so the converge carries the public tenant Host. Do NOT run a bare pm2 restart (it can trip the cc-start.sh content-freshness guard, exit 78); load env changes with scripts/atomic-deploy.sh."
+    elif [[ "$SOP_ASSERT_RC" -eq 4 ]]; then
       # Name the mis-pointed key when the box's real library is at the default but
       # ROLE_LIBRARY_PATH points elsewhere (0 how-tos under the pin, but the union
       # counted the default's) -- the fix is then to correct the pin, not to build a
@@ -3770,7 +3779,7 @@ PYDB
       if [[ "$SOP_ROLE_SRC_DIR" != "$SOP_ROLE_DEFAULT_DIR" && "${SOP_ROLE_DEFAULT_COUNT:-0}" -ge 1 ]]; then
         SOP_ROLE_DIR_HINT="ROLE_LIBRARY_PATH=$SOP_ROLE_SRC_DIR (0 role how-to.md there) while the box default $SOP_ROLE_DEFAULT_DIR holds $SOP_ROLE_DEFAULT_COUNT role how-to.md -- ROLE_LIBRARY_PATH is MIS-POINTED"
       fi
-      SOP_FAIL_HINT=" -- ROOT CAUSE: the CC imported NO role-library rows; $SOP_ROLE_DIR_HINT ($SOP_ROLE_SRC_COUNT role how-to.md file(s) on disk across the pinned + default trees). converge(scope=sops) resolves its departments tree from ZERO_HUMAN_COMPANY_DIR / a ZHC company tree / ROLE_LIBRARY_PATH / <OPENCLAW_WORKSPACE_PATH>/departments (whose built-in default is the DOCKER-ONLY /data/.openclaw/workspace) -- and it does NOT error when that path is missing, it silently imports nothing. Set ROLE_LIBRARY_PATH to the tree that actually holds the role how-to.md in $DASHBOARD_DIR/.env.local, restart the board (pm2 restart $CC_PM2_NAME) so it reloads the env, then re-run install."
+      SOP_FAIL_HINT=" -- ROOT CAUSE: the CC imported NO role-library rows; $SOP_ROLE_DIR_HINT ($SOP_ROLE_SRC_COUNT role how-to.md file(s) on disk across the pinned + default trees). converge(scope=sops) resolves its departments tree from ZERO_HUMAN_COMPANY_DIR / a ZHC company tree / ROLE_LIBRARY_PATH / <OPENCLAW_WORKSPACE_PATH>/departments (whose built-in default is the DOCKER-ONLY /data/.openclaw/workspace) -- and it does NOT error when that path is missing, it silently imports nothing. Set ROLE_LIBRARY_PATH to the tree that actually holds the role how-to.md in $DASHBOARD_DIR/.env.local, reload the board with scripts/atomic-deploy.sh (not a bare pm2 restart, which can trip the cc-start.sh freshness guard) so it reloads the env, then re-run install."
     fi
     fail_install "phase=6i: SOP V2 library gate FAILED (rc=$SOP_ASSERT_RC) after ingest-sop-library.sh (downloaded=$SOP_DOWNLOADED_COUNT) + CC converge(scope=sops) (status=$SOP_CONVERGE_STATUS, rows_written=$SOP_CONVERGE_WRITTEN): ${SOP_ASSERT_REASON}${SOP_FAIL_HINT} -- the Command Center SOP library would ship as a ghost (dispatch_rules.sop_id matching + Triad routing starved). See $LOG_FILE for the ingest/converge/assert output, then re-run install."
   fi
