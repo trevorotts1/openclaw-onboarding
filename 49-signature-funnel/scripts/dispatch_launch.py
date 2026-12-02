@@ -476,8 +476,9 @@ def dispatch(launch: Dict[str, Any], approval: Dict[str, Any], *,
         worker_identity_ref=worker_identity_ref,
         test_only=(launch.get("test_only") is True))
     if allowed_write_target == "approved_live_publication" and \
-            plan_ok["verification_class"] != "authenticated_platform_record":
-        raise DispatchError("live publication needs an approval Command Center recorded (the owner can give it in chat, by button or on the link), "
+            plan_ok["verification_class"] not in ("authenticated_platform_record",
+                                                  "recorded_consent_not_cryptographically_sealed"):
+        raise DispatchError("live publication needs a recorded owner approval (chat, button or link), "
                             "not a local test record")
     graph = clr.compile_route(launch)
     if clr.graph_hash(graph) != launch["route_graph_hash"]:

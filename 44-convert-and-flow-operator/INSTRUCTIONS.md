@@ -250,8 +250,8 @@ checklist with the client's answer.
 > to the client.
 
 **RECORD THE ANSWERS IN A SIGNED RUN FILE (S44-24 — BINDING).** The two answers are not prose.
-They are recorded through the approval flow (the Command Center approval record minted only from
-the client's own reply, verified by `shared-utils/signature_launch_contract/approval_record.py`),
+They are recorded through the approval flow (the recorded approval of
+the client's own reply on any channel, verified by `shared-utils/signature_launch_contract/approval_record.py`),
 whose record scope carries `publish:<DRAFT|LIVE>` and `reentry:<ONCE|ALLOW-MULTIPLE>`. Write the
 PLAN MODE run file `plan-mode.json` next to the evidence root:
 
@@ -260,16 +260,16 @@ PLAN MODE run file `plan-mode.json` next to the evidence root:
  "publish_intent": "DRAFT", "re_entry": "ONCE", "build_model": "<model that builds>"}
 ```
 
-**GETTING THE OWNER'S YES (BINDING — the owner approves where they already are).** The record is minted by
-Command Center. The owner may approve in the chat they are using (Telegram or the OpenClaw chat app), by a
-Telegram button, or in Command Center; any one works and none is required. Whenever any skill needs an
+**GETTING THE OWNER'S YES (BINDING — the owner approves where they already are).** The record is stored in
+Command Center. The owner may approve in any channel they use (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, a
+Telegram button, or Command Center); a yes given anywhere is valid, and the agent never sends them to Command Center to approve. Whenever any skill needs an
 approval, run the shared flow in `shared-utils/owner_approval/README.md`:
 (1) `owner_approval.py request ... --view-url "<label>=<where the content lives>" --deliver telegram` registers a
 pending request and sends the owner ONE message: a plain-English summary, the real content inline, a
 "View it here" link to where it lives (Google Sheet, Doc, PDF or the Command Center preview), the three ways to
 answer and `Code: <first 6 characters of the request id>`; (2) when the owner replies in chat ("approve", "changes: ...") or taps a
-button, run `owner_approval.py chat-decision` with the reference of that real inbound message, and Command Center
-verifies and records it; relay a refusal reason plainly and re-send the link; (3) `owner_approval.py wait
+button, run `owner_approval.py chat-decision` with the reference of that real inbound message, and it is
+recorded with approver, channel and time; if it is not accepted, relay the reason plainly and ask again in the same chat (the link is optional); (3) `owner_approval.py wait
 --request-id <id> --shell` until Command Center reports approved (from any of the three places), then export
 `CAF_APPROVAL_ID` and continue without asking again; (4) reminders re-send the same message, never a bare
 "awaiting approval". The agent never mints approval itself; the write gate still fetches and verifies the record.
@@ -435,8 +435,7 @@ relationNumber will fail. Resolve the Firestore id once and reuse it.
 
 - `locations create` requires `--experimental` (it is the internal Firebase API).
   `locations add-user` does NOT require `--experimental` (it is the public PIT path).
-- Approval gate applies to both (same as workflow writes): `CAF_APPROVAL_ID` must name a Command
-  Center approval record minted for exactly this action and plan (an env token or a `ZHC-` name is
+- Approval gate applies to both (same as workflow writes): `CAF_APPROVAL_ID` must name an owner approval record (from chat, button or Command Center) for exactly this action and plan (an env token or a `ZHC-` name is
   not approval). No approval = WRITE REFUSED.
 - `locations create`: the location whitelist is SKIPPED (a sub-account being
   created has no id yet); the approval gate still applies. No `GHL_LOCATION_ID`

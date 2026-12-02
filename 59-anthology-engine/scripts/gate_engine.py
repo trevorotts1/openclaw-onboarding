@@ -36,7 +36,11 @@ BOTH DOORS, ONE ENDPOINT:
                    scoped token or PIN; recorded as door 'nudge_link'.
   * door=board  -> the producer's Command Center board card view (own session /
                    own-producer auth); recorded as door 'dashboard'.
-  Both resolve to the identical anthology_state.py record-approval call.
+  * door=chat   -> the producer answered in the chat they already use (Telegram, Mac app
+                   chat, SMS, WhatsApp ...); producer and assembly gates only; requires
+                   --source-message-ref and records it on the ledger row; recorded as
+                   door 'chat'. The own-producer, confirm-name and one-way guards stay.
+  All resolve to the identical anthology_state.py record-approval call.
 
 Exit codes (SPEC 3.4 row 7; house convention: 1 unexpected error):
   0  action recorded (incl. a base-unreachable write durably queued to the mirror,
@@ -163,7 +167,11 @@ ACTION_DECISION = {
 }
 
 # door name -> the sole-writer 'door' provenance value (APPROVAL_DOORS).
-DOOR_VALUE = {"token": "nudge_link", "board": "dashboard"}
+DOOR_VALUE = {"token": "nudge_link", "board": "dashboard", "chat": "chat"}
+# door 'chat': the producer answered in the chat they already use (Telegram, the OpenClaw Mac or web
+# chat, SMS, WhatsApp ...). Producer and assembly gates only; it must name the inbound message
+# (--source-message-ref <channel>:<chat>:<msg>) which is recorded on the ledger row for audit.
+_CHAT_REF_RE = re.compile(r"^[a-z0-9_-]{1,32}:[^:\s]{1,128}:[^:\s]{1,128}$")
 
 # --------------------------------------------------------------------------- #
 # ASSEMBLY ORDERING board actions (U9 assembly-finale / CC assembly cockpit, unit
@@ -231,7 +239,7 @@ def release_slug_for(spec, action, door, committed):
     approvals, the token door, and the assembly gates -- returns None."""
     if spec is None or not committed:
         return None
-    if door != "board":
+    if door not in ("board", "chat"):
         return None
     if action not in _RELEASE_ACTIONS:
         return None
@@ -1134,7 +1142,7 @@ def _enrich_assembly_status(base, anthology_id, row, spec, state_dir, run_dir_ov
     # board-door order actions so the cockpit knows confirm/adjust are available.
     if spec is None and st in ORDER_WINDOW_STATES:
         base["actor"] = "producer"
-        base["doors"] = ["board"]
+        base["doors"] = ["board", "chat"]
         base["actions"] = list(ASSEMBLY_ORDER_ACTIONS)
 
 
@@ -1155,7 +1163,7 @@ def cmd_status(args):
                 "kind": kind, "open_gate": None,
                 "note": "subject present but not at an open gate"}
     else:
-        doors = ["token", "board"] if spec.door_kind == "participant" else ["board"]
+        doors = ["token", "board"] if spec.door_kind == "participant" else ["board", "chat"]
         base = {"ok": True, "action": "status", "subject_key": args.subject_key,
                 "kind": kind, "open_gate": spec.gate_id, "actor": spec.actor,
                 "doors": doors, "actions": list(spec.actions)}
@@ -1310,7 +1318,11 @@ def cmd_decide(args):
 
     if args.door not in DOOR_VALUE:
         return _emit({"ok": False, "action": "decide", "reason": "unknown_door",
-                      "note": "door must be token or board"}, args.json), EX_REFUSE
+                      "note": "door must be token, board or chat"}, args.json), EX_REFUSE
+    if args.door == "chat" and not _CHAT_REF_RE.match(getattr(args, "source_message_ref", None) or ""):
+        return _emit({"ok": False, "action": "decide", "reason": "missing_source_message_ref",
+                      "note": "door chat needs --source-message-ref <channel>:<chat>:<message> of the "
+                              "producer's own inbound message"}, args.json), EX_REFUSE
 
     # ASSEMBLY ORDER board actions (confirm_order / adjust_order) take their OWN
     # path: they act during the ordering window where resolve_open_gate surfaces no
@@ -1396,10 +1408,14 @@ def cmd_decide(args):
                              "allowed": list(spec.actions)})
 
     # --- 5. door legality: producer / assembly gates are board-door only.
-    if spec.door_kind != "participant" and args.door != "board":
+    if spec.door_kind != "participant" and args.door not in ("board", "chat"):
         return refuse("door_not_allowed_for_gate",
                       extra={"open_gate": spec.gate_id,
-                             "note": "producer and assembly gates are board-door only"})
+                             "note": "producer and assembly gates take the board door or the chat door"})
+    if spec.door_kind == "participant" and args.door == "chat":
+        return refuse("door_not_allowed_for_gate",
+                      extra={"open_gate": spec.gate_id,
+                             "note": "participant gates take the token door or the board door"})
 
     # --- 6. required fields for the action.
     decision, required = ACTION_DECISION[args.action]
@@ -1500,9 +1516,9 @@ def _decide_assembly_order(args, cfg, state_dir):
         return _emit(out, args.json), rc
 
     # board-door only (producer/assembly actions never ride the participant token).
-    if args.door != "board":
+    if args.door not in ("board", "chat"):
         return refuse("door_not_allowed_for_gate",
-                      {"note": "confirm_order/adjust_order are board-door only"})
+                      {"note": "confirm_order/adjust_order take the board door or the chat door"})
     # the subject is an anthology_id (KEYING LAW: a participant_key contains '::').
     if KEY_DELIM in args.subject_key:
         return refuse("not_an_assembly_subject",
@@ -1559,6 +1575,8 @@ def _decide_assembly_order(args, cfg, state_dir):
            "door": DOOR_VALUE[args.door], "decision": args.action, "committed": True,
            "assembly_state": (parsed or {}).get("assembly_state", "adjusted"),
            "order_len": (parsed or {}).get("order_len", len(order))}
+    if args.door == "chat":
+        out["source_message_ref"] = args.source_message_ref     # audit: the producer's own inbound message
     if rc == 4:
         out["base_queued"] = True
         out["note"] = "base unreachable; order write queued to the local mirror"
@@ -1589,6 +1607,8 @@ def _do_record_approval(args, spec, kind, decision, cfg):
         args.title or "", args.notes or "", args.producer_id or "")
     sub = ["record-approval", "--gate", spec.gate_id, "--door", door_val,
            "--idempotency-key", idem]
+    if args.door == "chat":
+        sub += ["--source-message-ref", args.source_message_ref]
 
     if spec.gate_id in ("s9_ready", "s9_producer"):
         sub += ["--anthology-id", args.subject_key, "--producer-id", args.producer_id]
@@ -1702,7 +1722,9 @@ def self_test():
     assert not verify_pin(pk, "s3_selection", payload["exp"], pin, secret, now=t0)["ok"]
 
     # door provenance mapping is exactly the two sole-writer door values.
-    assert set(DOOR_VALUE.values()) == {"nudge_link", "dashboard"}
+    assert set(DOOR_VALUE.values()) == {"nudge_link", "dashboard", "chat"}
+    assert _CHAT_REF_RE.match("telegram:1234567890:77") and not _CHAT_REF_RE.match("made up")
+    assert release_slug_for(GATE_BY_CURSOR["s2_gate"], "approve", "chat", True) == "anthology-release-tone"
 
     # link builder shapes (no config -> safe relative defaults to real CC routes).
     assert _gate_link({}, "participant", pk, "s5_participant", token="TOK") == "/participant/TOK"
@@ -1887,7 +1909,9 @@ def _build_parser():
 
     sp = sub.add_parser("decide", help="THE both-door gate endpoint (records a decision)")
     sp.add_argument("--subject-key", dest="subject_key", required=True)
-    sp.add_argument("--door", required=True, choices=("token", "board"))
+    sp.add_argument("--door", required=True, choices=("token", "board", "chat"))
+    sp.add_argument("--source-message-ref", dest="source_message_ref",
+                    help="door chat: <channel>:<chat>:<message> of the producer's own inbound message")
     sp.add_argument("--action", required=True)
     sp.add_argument("--token")
     sp.add_argument("--pin")

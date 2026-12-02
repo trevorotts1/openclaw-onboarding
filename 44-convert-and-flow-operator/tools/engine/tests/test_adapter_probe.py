@@ -124,6 +124,7 @@ def _approve_writes(tc, location_id="LOC123"):
         "object_key": "probe-plan", "plan_sha256": "a" * 64, "approver": "owner@client",
         "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
         "revoked": False, "verification_class": "authenticated_platform_record",
+        "source_message_ref": "telegram:1234567890:1",
     }
     p = patch("urllib.request.urlopen",
               side_effect=lambda req, timeout=None: _Resp({"approval": rec}))

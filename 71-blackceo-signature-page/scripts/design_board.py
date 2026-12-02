@@ -1113,12 +1113,12 @@ def approve_with_command_center(run_dir: Path, approval_id: str, request_name=DE
         got = ver.verify(str(approval_id or "").strip(), "design_board", rec["board"]["sha256"],
                          ["design_board"], test_only=False, **extra)
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
-        raise BoardError(f"{approval_id!r} is not a verified design board approval from Command Center "
+        raise BoardError(f"{approval_id!r} is not a verified design board approval on record "
                          f"({getattr(exc, 'code', type(exc).__name__)}); nothing was recorded. Ask the client "
-                         "to answer in chat, by button or on the link, then use the id Command Center gives back")
+                         "to reply right here in the same chat (a button or link also works), then use the id that is recorded")
     if not (got.get("ok") is True and got.get("authority") == "command-center"
             and got.get("approval_id") == str(approval_id).strip()):
-        raise BoardError("that is not a design board approval recorded in Command Center")
+        raise BoardError("that is not a recorded design board approval (the client can approve by replying in the same chat)")
     rec["approval"] = {"decision": "approved", "party": "client",
                        "approved_by": str(got.get("consenting_actor_ref") or got.get("client_identity") or "client"),
                        "evidence_ref": f"command-center:{got['approval_id']}",
@@ -1199,7 +1199,7 @@ def main(argv=None) -> int:
             elif a.by and a.evidence:
                 ap_rec = approve(run_dir, a.by, a.evidence, a.request)
             else:
-                print("FAIL: give --approval-id <Command Center id>, or --by and --evidence")
+                print("FAIL: give --approval-id <approval id from chat, button or link>, or --by and --evidence")
                 return 2
             print(f"APPROVED design board for {load_record(run_dir)['page_role']} by {ap_rec['approved_by']}")
             return 0

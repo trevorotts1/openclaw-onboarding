@@ -139,7 +139,8 @@ def _require_plan_approval(label: str, request: dict) -> None:
             and got.get("approval_id") == ref and got.get("authority") == "command-center"):
         raise CheckoutValidationError(
             f"production-bound {label} price is only a recommendation and {ref!r} is not a "
-            f"{PLAN_APPROVAL_KIND} plan approval recorded in Command Center")
+            f"{PLAN_APPROVAL_KIND} plan approval on record (a reply in chat, a button or a link all count; "
+            "ask the owner again in the same chat)")
 
 
 def _check_production_price(label: str, price: dict, request: dict) -> None:
