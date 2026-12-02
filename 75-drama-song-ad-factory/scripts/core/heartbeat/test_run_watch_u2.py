@@ -109,6 +109,8 @@ import types                                               # noqa: E402
 
 import keepalive_core as KC                                # noqa: E402
 
+NOON_EASTERN = 1796144400   # 2026-12-01 12:00 PM US Eastern (17:00 UTC)
+
 
 def _tick_with(envelope, tmp):
     """Run ONE real keepalive tick over a run whose watcher reports ``envelope``;
@@ -136,10 +138,15 @@ def _tick_with(envelope, tmp):
             return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
         return real(argv, *a, **k)
     KC.subprocess.run = fake
+    # Pin the clock to noon US Eastern so quiet hours (9 PM to 8 AM) never
+    # hold the progress message, whatever hour the suite runs at.
+    real_now = KC.now
+    KC.now = lambda: NOON_EASTERN
     try:
         KC.tick(runs)
     finally:
         KC.subprocess.run = real
+        KC.now = real_now
     return sends
 
 

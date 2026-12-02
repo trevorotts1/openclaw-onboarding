@@ -1049,6 +1049,7 @@ AGNES_IMAGE_DOWNLOAD_FAILED = "AGNES_IMAGE_DOWNLOAD_FAILED"
 AGNES_IMAGE_SHAPE_UNKNOWN = "AGNES_IMAGE_SHAPE_UNKNOWN"
 AGNES_IMAGE_B64_INVALID = "AGNES_IMAGE_B64_INVALID"
 AGNES_IMAGE_POLL_TIMEOUT = "AGNES_IMAGE_POLL_TIMEOUT"
+AGNES_IMAGE_TASK_FAILED = "AGNES_IMAGE_TASK_FAILED"
 _PENDING = ("pending", "queued", "processing", "running", "in_progress",
             "submitted", "created")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -1198,6 +1199,12 @@ def _resolve_image(payload, transport, key, sleep, clock, poll_s, timeout_s):
                           % code,
                           {"task_id": task_id, "host": API_HOST,
                            "http_status": code, "polls": polls})
+        if code == "failed":
+            return None, (AGNES_IMAGE_TASK_FAILED,
+                          "Agnes reported task %s as failed; nothing was "
+                          "saved." % task_id,
+                          {"task_id": task_id, "polls": polls,
+                           "shape": shape_of(done)})
         verdict = parse_image_reply(done)
         payload = done
     if verdict["kind"] == "bytes":
