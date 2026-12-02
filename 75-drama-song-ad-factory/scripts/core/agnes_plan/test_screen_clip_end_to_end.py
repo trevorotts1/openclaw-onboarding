@@ -204,3 +204,14 @@ def test_a_retry_name_of_the_same_key_is_not_a_mismatch():
     assert AD.check_request_key({}, "anything") is None
     assert AD.check_request_key({"logical_key": "plate-seg-1-end"}, "keyframe-seg-1-end")[0] \
         == "KEYFRAME_PATH_MISMATCH"
+
+
+def test_a_plate_saved_under_a_retry_name_is_found_and_next_hands_out_the_composite():
+    with tempfile.TemporaryDirectory() as tmp:
+        run = _screen_run(tmp)
+        seg = run / "generation" / "segments" / "segment-1"
+        seg.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (40, 40), (0, 255, 0)).save(seg / "plate-seg-1-start-r2.png")
+        assert F._segment_file(run, 1, "plate-seg-1-start").name == "plate-seg-1-start-r2.png"
+        job = _job(run, 1, "start")
+        assert job["step"] == "screen_composite", job

@@ -2860,10 +2860,21 @@ def _screen_clips(run_dir):
 
 
 def _segment_file(run_dir, n, stem, exts=(".png", ".jpg")):
-    """The saved picture ``stem`` of segment ``n`` (``.png`` first, then ``.jpg``), or None."""
-    base = Path(run_dir) / "generation" / "segments" / ("segment-%d" % int(n)) / stem
-    for ext in exts:
-        cand = Path(str(base) + ext)
+    """The saved picture ``stem`` of segment ``n`` (``.png`` first, then ``.jpg``), or None.
+    A picture saved under a retry name (``stem-r2``) counts too, the highest retry first,
+    as the dispatcher door accepts those keys."""
+    d = Path(run_dir) / "generation" / "segments" / ("segment-%d" % int(n))
+    retries = []
+    try:
+        for cand in d.iterdir():
+            m = re.fullmatch(re.escape(stem) + r"-r(\d+)", cand.stem)
+            if m and cand.suffix in exts:
+                retries.append((int(m.group(1)), exts.index(cand.suffix), cand))
+    except OSError:
+        pass
+    cands = [c for _, _, c in sorted(retries, key=lambda t: (-t[0], t[1]))]
+    cands += [Path(str(d / stem) + ext) for ext in exts]
+    for cand in cands:
         try:
             if cand.is_file() and cand.stat().st_size > 0:
                 return cand

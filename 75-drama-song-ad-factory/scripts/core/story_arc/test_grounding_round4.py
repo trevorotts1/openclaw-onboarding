@@ -138,3 +138,51 @@ def test_a_sentence_in_an_identity_field_is_a_description_not_a_person():
     bible = {"characters": [{"name": "Ada", "role": "caring for her mother"},
                             {"name": "Bo", "relationship": "very devoted loving gentle daughter"}]}
     assert SARC._bible_cast(bible) == ["Ada", "Bo"]
+
+
+# --- repair round 1: the live story's rows are {"beat", "line"} ---
+LIVE_ROWS = [
+    {"beat": "humiliation", "line": "Her mother asks who she is"},
+    {"beat": "mentor", "line": "Another caregiver tells her she is not alone"},
+    {"beat": "doubt", "line": "She wonders if she can go on"},
+]
+
+
+def test_live_row_shape_line_key_is_read_without_a_constraints_file():
+    with tempfile.TemporaryDirectory() as tmp:
+        g = _g(_run(tmp, [dict(r) for r in LIVE_ROWS]))
+        refused = {e["beat"] for e in g["errors"] if e["error"] == "UNSOURCED_BEAT"}
+        assert refused == {"humiliation", "mentor", "doubt"}, g
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "story.json"
+        base = SARC.load_fixture("valid.json")
+        base["story_beats"] = [dict(r) for r in LIVE_ROWS]
+        f.write_text(json.dumps(base))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = SARC.main(["--story", str(f)])
+        refused = {e.get("beat") for e in json.loads(out.getvalue())["errors"]
+                   if e["error"] == "UNSOURCED_BEAT"}
+        assert rc != 0 and {"humiliation", "mentor"} <= refused
+
+
+def test_live_row_shape_line_key_is_checked_for_uncast_people_once_sourced():
+    bible = {"characters": [{"name": "Ada", "role": "a daughter caring for her aging mother"},
+                            {"name": "Mae", "role": "mother"}]}
+    rows = [{"beat": "seeing_it_too", "line": "Her daughter watches her from the doorway",
+             "source_ref": "L1"}]
+    for constraints in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _g(_run(tmp, [dict(r) for r in rows], bible=bible, constraints=constraints))
+            assert g["reason_code"] == "UNCAST_PERSON", (constraints, g)
+
+
+def test_an_unmarked_lead_labelled_daughter_does_not_license_a_second_daughter():
+    row = {"story_beat_id": "seeing_it_too", "text": "Her daughter watches her from the doorway",
+           "source_ref": "L1"}
+    for bible in ({"characters": [{"name": "Example Lead", "role": "daughter"},
+                                  {"name": "Mae", "role": "mother"}]},
+                  {"characters": [{"name": "Daughter"}, {"name": "Mae", "role": "mother"}]}):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _g(_run(tmp, [dict(row)], bible=bible, constraints=True))
+            assert g["reason_code"] == "UNCAST_PERSON", (bible, g)

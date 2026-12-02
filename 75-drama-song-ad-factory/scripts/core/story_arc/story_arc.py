@@ -1443,6 +1443,7 @@ PERSON_WORDS = (
     "stranger", "caregiver", "pharmacist", "teacher", "girlfriend", "boyfriend",
 )
 _PERSON_RE = re.compile(r"(?<![A-Za-z])(%s)(?![A-Za-z])" % "|".join(PERSON_WORDS), re.I)
+_PERSON_WORD_SET = {w.lower() for w in PERSON_WORDS}
 _GENERIC_CAST = {"lead", "hero", "protagonist", "narrator", "she", "her"}
 
 
@@ -1506,8 +1507,7 @@ def grounding(story, cast, script=None, lyrics=None, client_messages=None):
                 errors.append({"error": "NOT_IN_STORY_NOT_ALLOWED", "beat": bid,
                                "detail": "only %s may be left out" % (OPTIONAL_BEATS,)})
             continue
-        text = " ".join(str(r.get(k) or "") for k in ("text", "development", "change",
-                                                       "description", "summary"))
+        text = _beat_text(r)
         named = sorted({m.group(1).lower() for m in _PERSON_RE.finditer(text)} - have
                        - _GENERIC_CAST)
         if named:
@@ -1565,6 +1565,14 @@ def _bible_cast(bible):
         chars = [dict(v, name=v.get("name") or k) if isinstance(v, dict) else k
                  for k, v in chars.items()]
     out = []
+    seen_dict = False
+    marked = any(isinstance(c, dict) and (
+        c.get("lead") is True or c.get("is_lead") is True
+        or str(c.get("id") or "").lower() == "lead" or any(
+            w.lower() in _LEAD_WORDS
+            for f in ("role", "relationship") if _identity_label(c.get(f))
+            for w in re.findall(r"[A-Za-z']+", _identity_label(c.get(f)))))
+        for c in (chars if isinstance(chars, list) else []))
     for c in chars if isinstance(chars, list) else []:
         if isinstance(c, str):
             lab = _identity_label(c)
@@ -1574,19 +1582,39 @@ def _bible_cast(bible):
         if not isinstance(c, dict):
             continue
         labels = {f: _identity_label(c.get(f)) for f in _IDENTITY_FIELDS}
-        is_lead = c.get("lead") is True or c.get("is_lead") is True or any(
-            w.lower() in _LEAD_WORDS
-            for f in ("role", "relationship") if labels.get(f)
-            for w in re.findall(r"[A-Za-z']+", labels[f]))
+        is_lead = (c.get("lead") is True or c.get("is_lead") is True
+                   or str(c.get("id") or "").lower() == "lead" or any(
+                       w.lower() in _LEAD_WORDS
+                       for f in ("role", "relationship") if labels.get(f)
+                       for w in re.findall(r"[A-Za-z']+", labels[f]))
+                   or (not marked and not seen_dict))
+        seen_dict = True
         for f, lab in labels.items():
-            if lab and not (is_lead and f != "name"):
-                out.append(lab)      # the lead's own role words name the lead, not a second person
+            if not lab or (is_lead and f != "name"):
+                continue            # the lead's own role words name the lead, not a second person
+            if is_lead and all(w.lower() in _PERSON_WORD_SET for w in re.findall(r"[A-Za-z']+", lab)):
+                continue            # a lead whose name field holds only a relationship word
+            out.append(lab)
     return out
 
 
+_BEAT_NON_TEXT_KEYS = {"story_beat_id", "beat", "id", "source_ref", "not_in_story", "beat_id"}
+
+
 def _beat_text(row):
-    return " ".join(str(row.get(k) or "") for k in ("text", "development", "change",
-                                                    "description", "summary"))
+    """Every piece of prose a story row holds: each string (or list of strings) value
+    under any key but the row's own id, ``source_ref`` and ``not_in_story``. A writer's
+    row may carry its words under ``text``, ``line``, ``development``, ``change``,
+    ``description``, ``summary`` or another key; none of them hides a person."""
+    parts = []
+    for k, v in row.items():
+        if k in _BEAT_NON_TEXT_KEYS:
+            continue
+        if isinstance(v, str):
+            parts.append(v)
+        elif isinstance(v, (list, tuple)):
+            parts.extend(x for x in v if isinstance(x, str))
+    return " ".join(parts)
 
 
 def sensitive_beat(row):
