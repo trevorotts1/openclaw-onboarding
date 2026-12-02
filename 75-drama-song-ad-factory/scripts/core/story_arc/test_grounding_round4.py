@@ -129,12 +129,15 @@ def test_a_separate_daughter_in_the_bible_is_cast():
         assert _g(_run(tmp, [row], bible=bible))["outcome"] == "ok"
 
 
-def test_a_sentence_in_an_identity_field_is_a_description_not_a_person():
-    # each rule alone holds: a verb or preposition inside a short phrase, and a long phrase
-    for text in ("caring for her mother", "very devoted loving gentle daughter", DESC):
-        assert SARC._identity_label(text) is None, text
-    for text in ("mother", "other caregiver", "Ada's mother", "Her mother"):
-        assert SARC._identity_label(text) == text
+def test_an_identity_field_gives_its_leading_label_never_the_tail_of_a_description():
+    assert SARC._label_phrase(DESC) == "devoted daughter"
+    assert SARC._label_phrase("caring for her mother") == "caring"
+    assert SARC._label_phrase("very devoted loving gentle daughter") is None
+    for text, want in (("mother", "mother"), ("other caregiver", "other caregiver"),
+                       ("Ada's mother", "Ada's mother"), ("Her mother", "mother"),
+                       ("mother with dementia", "mother"),
+                       ("Her mother, living with dementia", "mother")):
+        assert SARC._label_phrase(text) == want, text
     bible = {"characters": [{"name": "Ada", "role": "caring for her mother"},
                             {"name": "Bo", "relationship": "very devoted loving gentle daughter"}]}
     assert SARC._bible_cast(bible) == ["Ada", "Bo"]
@@ -186,3 +189,119 @@ def test_an_unmarked_lead_labelled_daughter_does_not_license_a_second_daughter()
         with tempfile.TemporaryDirectory() as tmp:
             g = _g(_run(tmp, [dict(row)], bible=bible, constraints=True))
             assert g["reason_code"] == "UNCAST_PERSON", (bible, g)
+
+
+# --- repair round 2: a person is seen by any noun or name, and the lead is found in every shape ---
+def _ref(text, bid="seeing_it_too", **kw):
+    return dict({"story_beat_id": bid, "text": text, "source_ref": "L1"}, **kw)
+
+
+def test_any_person_noun_or_name_in_an_unsourced_beat_is_refused_without_constraints():
+    for text in ("Her daughters watch from the doorway", "Kendra watches from the doorway",
+                 "Her little girl watches from the doorway", "The neighbors whisper",
+                 "She hugs Kendra", "Kendra's mother waits", "Then Kendra and Ada leave",
+                 "Her two sons stand by the door", "The children laugh", "A woman nods"):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _g(_run(tmp, [{"story_beat_id": "humiliation", "text": text}]))
+            assert g["reason_code"] == "UNSOURCED_BEAT", text
+
+
+def test_a_sourced_beat_naming_a_person_the_cast_lacks_is_uncast():
+    for text in ("Her daughters watch from the doorway", "Kendra watches from the doorway",
+                 "Her little girl watches from the doorway", "She hugs Kendra"):
+        for constraints in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                g = _g(_run(tmp, [_ref(text)], constraints=constraints))
+                assert g["reason_code"] == "UNCAST_PERSON", (text, constraints, g)
+
+
+def test_a_sourced_beat_with_the_cast_and_no_stranger_passes():
+    for text in ("Her mother asks who she is", "Ada watches the light fade",
+                 "Silence falls over the kitchen", "She opens the Example Brand app",
+                 "Morning comes and Ada counts the pills", "Ada's hands shake"):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _g(_run(tmp, [_ref(text)], constraints=True))
+            assert g["outcome"] == "ok", (text, g)
+
+
+def test_a_mother_described_with_a_condition_is_still_the_cast_mother():
+    for role in ("mother with dementia", "Her mother, living with dementia"):
+        bible = {"characters": [{"name": "Ada", "role": "lead"}, {"name": "Mae", "role": role}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _g(_run(tmp, [_ref("Her mother asks who she is")], bible=bible, constraints=True))
+            assert g["outcome"] == "ok", (role, g)
+    bible = {"characters": [{"name": "Ada", "role": "lead"},
+                            {"name": "Mae", "relationships": ["mother of Ada"]}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        assert _g(_run(tmp, [_ref("Her mother waits")], bible=bible, constraints=True))["outcome"] == "ok"
+
+
+def _uncast(bible, script=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        run = _run(tmp, [_ref("Her daughter watches her from the doorway")], bible=bible,
+                   constraints=True)
+        if script is not None:
+            (run / "creative" / "script.json").write_text(json.dumps(script))
+        return _g(run)["reason_code"]
+
+
+def test_the_lead_is_found_in_every_bible_shape_and_licenses_no_second_person():
+    # a dict-keyed bible: the key 'lead' marks the lead, the mother listed first
+    assert _uncast({"characters": {"mother": {"name": "Mae", "role": "mother"},
+                                   "lead": {"name": "Ada", "role": "daughter"}}}) == "UNCAST_PERSON"
+    # a list bible with no marker and the mother first: the lead is unknown, no role is granted
+    assert _uncast({"characters": [{"name": "Mae", "role": "mother"},
+                                   {"name": "Ada", "role": "daughter"}]}) == "UNCAST_PERSON"
+    # a marked lead whose name field carries the relationship
+    assert _uncast({"characters": [{"name": "Ada (the daughter)", "lead": True},
+                                   {"name": "Mae", "role": "mother"}]}) == "UNCAST_PERSON"
+    assert _uncast({"characters": [{"name": "Ada the daughter", "lead": True},
+                                   {"name": "Mae", "role": "mother"}]}) == "UNCAST_PERSON"
+
+
+def test_a_lead_with_a_multi_word_relationship_label_licenses_no_second_person():
+    for rel in ("devoted daughter", "Mae's daughter", "loving only daughter"):
+        bible = {"characters": [{"name": "Ada", "role": "lead", "relationship": rel},
+                                {"name": "Mae", "role": "mother"}]}
+        assert _uncast(bible) == "UNCAST_PERSON", rel
+
+
+def test_a_script_cast_object_with_a_description_adds_only_its_name():
+    bible = {"characters": [{"name": "Ada", "role": "lead"}, {"name": "Mae", "role": "mother"}]}
+    script = {"cast": [{"name": "Ada", "description": "a devoted daughter caring for her mother"},
+                       {"name": "Mae", "role": "a devoted daughter caring for her mother"}]}
+    assert _uncast(bible, script) == "UNCAST_PERSON"
+    assert SARC._script_cast(script) == ["Ada", "Mae"]
+
+
+def test_plural_and_irregular_person_forms_are_seen():
+    for text, want in (("Two babies cry", {"baby"}), ("The ladies wait", {"lady"}),
+                       ("Her children laugh", {"child"}), ("Women and men wait", {"woman", "man"}),
+                       ("Her wives watch", {"wife"}), ("The people stare", {"people"})):
+        assert want <= SARC._named_people(text), text
+
+
+def test_the_key_lead_marks_the_lead_when_the_mother_is_listed_first():
+    bible = {"characters": {"mother": {"name": "Mae", "role": "mother"},
+                            "lead": {"name": "Ada"}}}
+    with tempfile.TemporaryDirectory() as tmp:
+        g = _g(_run(tmp, [_ref("Her mother asks who she is")], bible=bible, constraints=True))
+        assert g["outcome"] == "ok", g
+
+
+def test_a_script_cast_lead_object_keeps_only_the_non_relationship_words_of_its_name():
+    assert SARC._script_cast({"cast": [{"name": "Ada the daughter", "lead": True}]}) == ["Ada"]
+
+
+def test_the_relationships_field_and_possessive_labels_are_cast_words():
+    bible = {"characters": [{"name": "Ada", "role": "lead"},
+                            {"name": "Mae", "relationships": ["mother of Ada"]}]}
+    assert "mother" in SARC._bible_cast(bible)
+    have = SARC._cast_words(["Ada's mother"], None)
+    assert {"ada", "mother"} <= have
+
+
+def test_an_identity_label_stops_at_a_bracket_comma_or_dash():
+    assert SARC._label_phrase("Ada (the daughter)") == "Ada"
+    assert SARC._label_phrase("Zoe - the neighbor") == "Zoe"
+    assert SARC._label_phrase("Zoe, the neighbor") == "Zoe"
