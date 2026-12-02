@@ -63,7 +63,11 @@ _APPROVAL_PATH = "/api/launch-approvals/{approval_id}"
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _NEEDED = ("kind", "location_id", "action", "object_key", "plan_sha256", "approver",
-           "expires_at", "revoked", "verification_class")
+           "expires_at", "revoked", "verification_class", "source_message_ref")
+#: A client approval is valid from any channel. A button / link / Command Center approval is an
+#: authenticated platform record; a reply given in chat (Telegram, Mac app, SMS, WhatsApp, ...) is
+#: recorded consent. Both must name the inbound message and pass every other check below.
+_ACCEPTED_CLASSES = ("authenticated_platform_record", "recorded_consent_not_cryptographically_sealed")
 
 
 def _fetch_record(approval_id: str) -> dict:
@@ -105,8 +109,9 @@ def _with_bound_fields(rec) -> dict:
 
     Command Center stores scope as a JSON string {"location_id","action","object_key"}, the
     plan as plan_hash ('sha256:<hex>') and the verified owner as client_identity_ref. Native
-    fields always win. A scope that is not that JSON object (a chat-minted free-text scope)
-    yields nothing, so the missing fields keep the record 'malformed' and the write is refused.
+    fields always win. A scope that is not that JSON object (a chat-minted free-text scope) is
+    filled from the request the record was minted for (the record's own native fields or its
+    nested "request" row), so a chat approval is not refused as malformed.
     The record was fetched from Command Center with the bearer token, which is what
     authenticated_platform_record means, so that class is filled only for such a fetch.
     """
@@ -123,6 +128,13 @@ def _with_bound_fields(rec) -> dict:
         for k in ("location_id", "action", "object_key"):
             if k not in out and isinstance(scope.get(k), str):
                 out[k] = scope[k]
+    req = out.get("request")
+    if isinstance(req, dict):
+        for k in ("location_id", "action", "object_key"):
+            if k not in out and isinstance(req.get(k), str):
+                out[k] = req[k]
+        if "kind" not in out and isinstance(req.get("kind"), str):
+            out["kind"] = req["kind"]
     if "plan_sha256" not in out and "plan_hash" in out:
         out["plan_sha256"] = out["plan_hash"]
     if "approver" not in out and "client_identity_ref" in out:
@@ -150,7 +162,9 @@ def _require_approval(kind: str, location_id: str, action: str, object_key: str,
          and hmac.compare_digest(_canon_hash(rec["plan_sha256"]), _canon_hash(plan_sha256))),
         ("approver", isinstance(rec["approver"], str) and bool(rec["approver"].strip())),
         ("revoked", rec["revoked"] is False),
-        ("verification_class", rec["verification_class"] == "authenticated_platform_record"),
+        ("verification_class", rec["verification_class"] in _ACCEPTED_CLASSES),
+        ("source_message_ref", isinstance(rec["source_message_ref"], str)
+         and bool(rec["source_message_ref"].strip())),
     ) if not ok]
     try:
         exp = datetime.fromisoformat(str(rec["expires_at"]).replace("Z", "+00:00"))

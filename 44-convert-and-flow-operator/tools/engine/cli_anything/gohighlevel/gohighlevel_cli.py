@@ -2310,7 +2310,7 @@ def _products_prices_adapter(pp):
 @click.option("--image-url", default=None,
               help="REFUSED: the shared products adapter carries no image field.")
 @click.option("--approval-id", default=None,
-              help="Command Center automation_write approval id (required to create)")
+              help="approval id (from chat, button or Command Center) for automation_write (required to create)")
 @click.option("--plan-sha256", default=None,
               help="sha256 of the approved plan the approval is bound to")
 @click.pass_context
@@ -2371,7 +2371,7 @@ def payments_create_product(ctx, name, product_type, description, image_url,
 @click.option("--trial-days", default=None, type=int,
               help="Trial days before the first charge (recurring only)")
 @click.option("--approval-id", default=None,
-              help="Command Center automation_write approval id (required to create)")
+              help="approval id (from chat, button or Command Center) for automation_write (required to create)")
 @click.option("--plan-sha256", default=None,
               help="sha256 of the approved plan the approval is bound to")
 @click.pass_context

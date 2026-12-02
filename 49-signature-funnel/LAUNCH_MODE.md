@@ -111,5 +111,6 @@ stands in for them.
 
 The plan approval and every scoped approval above are collected through shared-utils/owner_approval/owner_approval.py:
 the review material is delivered into the owner's chat (Telegram and the OpenClaw chat app), and the owner may approve by
-replying, by button, or in Command Center. The verifier (shared-utils/signature_launch_contract/approval_record.py) still
-accepts only a record fetched live from Command Center, so how the owner answered changes nothing about what is trusted.
+replying on any channel, by button, or in Command Center. The verifier (shared-utils/signature_launch_contract/approval_record.py)
+accepts a record fetched live from Command Center (class authenticated_platform_record, or
+recorded_consent_not_cryptographically_sealed for a reply given in chat) that names the owner's source_message_ref, and still checks plan hash, scope, expiry, revocation and identity.

@@ -2,7 +2,7 @@
 name: black-friday-launcher
 description: "Helps a business owner get their whole Black Friday sale ready, step by step: the sales page, the order form, the special offers, the thank-you page, and the launch emails and text messages. Use it when someone wants help getting ready for Black Friday or a big launch sale. With the client, act as a warm, patient guide and use only the plain wording in 'Your role with the client' and 'Opening the conversation' below."
 client_summary: "I help you get your Black Friday sale ready from start to finish. I ask you a few simple questions, one at a time, and then I put together your sales page, order form, special offers, thank-you page, and your launch emails and texts for you to look over."
-version: 0.2.41
+version: 0.2.42
 priority: HIGH
 ---
 
@@ -600,8 +600,8 @@ unchanged; a worker cannot approve its own plan, and a plan changed after approv
 `gate:intake_design_style` closes only on a recorded style (`client_choice` or `recommended_accepted`); a
 defaulted style stays a proposal until the client confirms it. (3) The design board and the final mockups
 are recorded `awaiting_client_approval` until the client approves them. The client sees each one in chat (the board and
-mockup images or the review PDF attached, the copy inline) and may approve there, by button or in Command Center; the
-board approval is recorded from the Command Center `design_board` record with
+mockup images or the review PDF attached, the copy inline) and may approve there on any channel, by button or in Command Center; the
+board approval is recorded from the stored `design_board` approval with
 `design_board.py approve --approval-id <id>` (Skill 71).
 
 **Final mockups.** A delivered launch holds, for every page, desktop and mobile wireframes and mockups,

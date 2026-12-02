@@ -157,7 +157,9 @@ class T(unittest.TestCase):
         rec = self.req()
         msg = oa.owner_message(rec, chat_said_approved=True)
         self.assertIn(rec["approval_url"], msg)
-        self.assertIn("Command Center to confirm", msg)
+        self.assertIn("recorded your approval", msg)
+        self.assertNotIn("Command Center to confirm", msg)
+        self.assertNotIn("Please use the button or the link", msg)
 
     def test_unreachable_fails_closed(self):
         os.environ["MISSION_CONTROL_URL"] = "http://127.0.0.1:1"
@@ -231,7 +233,10 @@ class ChatApprovals(T):
         out = oa.chat_decision(rec["request_id"], decision="approve", channel="telegram", source_message_ref=REF)
         path, body = STATE["chat"][0]
         self.assertEqual(path, "/api/approval-requests/req_abc123/chat-decision")
-        self.assertEqual(body, {"decision": "approve", "channel": "telegram", "source_message_ref": REF})
+        self.assertEqual({k: v for k, v in body.items() if k != "received_at"},
+                         {"decision": "approve", "channel": "telegram", "source_message_ref": REF,
+                          "verification_class": "recorded_consent_not_cryptographically_sealed"})
+        self.assertTrue(body["received_at"])
         self.assertEqual(STATE["auth"][-1], "Bearer tok_test")
         self.assertEqual(out["status"], "approved")
         self.assertEqual(out["approval_id"], "apr_12345678")           # read back from Command Center
@@ -278,6 +283,7 @@ class ChatApprovals(T):
             self.assertIn("did not come from the account owner", out["owner_message"])
             self.assertIn(rec["approval_url"], out["owner_message"])
             self.assertIn("Code: ", out["owner_message"])
+            self.assertIn("reply right here", out["owner_message"])      # asks again in the same chat
             self.assertIsNone(oa._load(rec["request_id"]).get("approval_id"))
 
     def test_approve_answer_that_is_not_approved_is_not_trusted(self):
@@ -322,7 +328,38 @@ class ChatApprovals(T):
         # the only things sent are decision, channel, source_message_ref, note: no approval id, no actor
         rec = self.req()
         oa.chat_decision(rec["request_id"], decision="approve", channel="telegram", source_message_ref=REF)
-        self.assertEqual(set(STATE["chat"][0][1]), {"decision", "channel", "source_message_ref"})
+        self.assertEqual(set(STATE["chat"][0][1]),
+                         {"decision", "channel", "source_message_ref", "verification_class", "received_at"})
+
+    def test_any_channel_is_accepted_and_audit_fields_travel(self):
+        for ch in ("whatsapp", "sms", "imessage", "slack", "discord", "mac-app", "telegram", "webchat"):
+            STATE.update(chat=[], chat_reply=None)
+            rec = self.req(object_key=f"obj-{ch}")
+            ref = f"{ch}:chat42:msg7"
+            out = oa.chat_decision(rec["request_id"], decision="approve", channel=ch, source_message_ref=ref,
+                                   verbatim_text="yes post it", sender_ref="owner-1", received_at="2026-12-01T15:00:00Z")
+            body = STATE["chat"][0][1]
+            self.assertEqual((body["channel"], body["source_message_ref"]), (ch, ref))
+            self.assertEqual((body["verbatim_text"], body["sender_ref"], body["received_at"]),
+                             ("yes post it", "owner-1", "2026-12-01T15:00:00Z"))
+            self.assertEqual(out["status"], "approved")
+
+    def test_channel_must_be_a_plain_slug_and_match_the_reference(self):
+        rec = self.req()
+        for ch, ref in (("", REF), ("Telegram Chat", REF), ("sms", REF), ("x" * 40, "x" * 40 + ":a:b")):
+            with self.assertRaises(oa.ApprovalError):
+                oa.chat_decision(rec["request_id"], decision="approve", channel=ch, source_message_ref=ref)
+        self.assertEqual(STATE["chat"], [])
+
+    def test_cli_accepts_any_channel_slug_and_email_deploy_qc_session_kinds(self):
+        self.assertIn("email_deploy", oa.KINDS)
+        self.assertIn("qc_session", oa.KINDS)
+        rec = self.req(kind="email_deploy", object_key="seq-1")
+        rc = oa.main(["chat-decision", "--request-id", rec["request_id"], "--decision", "approve",
+                      "--channel", "whatsapp", "--source-message-ref", "whatsapp:+15551230000:abc",
+                      "--verbatim-text", "do it"])
+        self.assertEqual(rc, oa.EXIT_OK)
+        self.assertEqual(STATE["chat"][-1][1]["verbatim_text"], "do it")
 
     def test_status_keeps_short_code_and_deadline(self):
         rec = self.req()

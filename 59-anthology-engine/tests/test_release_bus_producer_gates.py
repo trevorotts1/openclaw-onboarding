@@ -170,7 +170,7 @@ def _assert_release_fires(tmp_path, cursor, gate_id, slug):
     # the board sees a producer gate open here
     rc, st = gate(tmp_path, "status", "--subject-key", pk, expect_rc=0)
     assert st["open_gate"] == gate_id and st["actor"] == "producer"
-    assert st["doors"] == ["board"]
+    assert st["doors"] == ["board", "chat"]
     # a committed board approve fires the §3 slug through the release bus
     rc, out = gate(tmp_path, "decide", "--door", "board", "--action", "approve",
                    "--subject-key", pk, expect_rc=0)

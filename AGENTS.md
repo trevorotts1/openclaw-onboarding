@@ -1510,6 +1510,9 @@ Owner rule 2026-11-08: the fleet GPT Image default follows the newest GPT Image 
 
 Note 2026-10-05: KIE live schema 2026-10-05 reports a 20,000-character maxLength for legacy gpt-image-2; KIE enforces the live value, so 20,000 is the effective cap.
 
+## CLIENT WISHES ARE FINAL (operator directive, Trevor Otts, 2026-12-01)
+When the client says post, it posts. When the client says do it, it gets done. A client approval given anywhere is valid: in the Telegram chat, in the OpenClaw Mac app, in the Command Center, or any other channel she uses. Never require the client to go back to the Command Center to approve. If an action truly needs an approval, ask for it in the same chat she is using and treat her reply there as the approval. Never block, delay or second-guess an explicit client instruction.
+
 ---
 
 ---
