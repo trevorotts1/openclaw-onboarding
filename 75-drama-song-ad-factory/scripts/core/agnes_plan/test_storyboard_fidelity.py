@@ -203,11 +203,17 @@ def test_a_green_screen_clip_gets_the_screen_block_and_a_plate_key():
 def test_lyric_plan_must_follow_the_approved_lyrics():
     lyr = {"lines": [{"line_id": "L1", "text": "I am awake"}]}
     with tempfile.TemporaryDirectory() as tmp:
-        run = _ready(tmp, lyrics=lyr)
-        SW.write(run, 20, T.fake_call(), "still-writer-1")
+        run = _ready(tmp)
+        SW.write(run, 20, T.fake_call(), "still-writer-1")      # parts exist before the lyrics
         SW.check(run, T.fake_check(), "still-check-1", 20)
+        (run / "creative" / "lyrics.json").write_text(json.dumps(lyr))
         with pytest.raises(AP.PlanError) as e:
             AP.write_still_files(run, 1, delivered_s=20)
+        assert e.value.code == "LYRIC_MAP_MISSING"
+    with tempfile.TemporaryDirectory() as tmp:
+        run = _ready(tmp, lyrics=lyr)
+        with pytest.raises(SW.WriterError) as e:                # the writers need the map too
+            SW.write(run, 20, T.fake_call(), "still-writer-1")
         assert e.value.code == "LYRIC_MAP_MISSING"
 
 

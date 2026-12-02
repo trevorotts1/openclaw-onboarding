@@ -2765,15 +2765,35 @@ def _seeds_into_storyboard(run_dir, method):
     mp = _core_mod("method_plan")
     if mp is None or not isinstance(method, dict) or not blueprint:
         return {"available": False}
+    lyric_map = None
+    if (Path(run_dir) / "creative" / "lyrics.json").is_file():
+        # The approved lyrics are the only source of what a clip says. A run that has
+        # them never writes seeds from the draft blueprint cues: the lyric map is
+        # loaded (or built from the picked song's word timing) first, else nothing
+        # is written and the stage says why.
+        lm = _core_mod("lyric_map")
+        if lm is None:
+            return {"available": False, "detail": "LYRIC_MAP_UNAVAILABLE: lyric_map module"}
+        lyric_map = lm.load_lyric_map(run_dir)
+        if lyric_map is None:
+            try:
+                lyric_map = lm.write_lyric_map(run_dir)
+            except Exception as exc:              # noqa: BLE001
+                return {"available": False,
+                        "detail": ("%s (shot seeds not written: draft blueprint cue lyrics "
+                                   "and times are never used when approved lyrics exist)"
+                                   % str(exc))[:400]}
     try:
-        seeds = mp.shot_seeds(blueprint, method)
+        seeds = mp.shot_seeds(blueprint, method, lyric_map)
     except Exception as exc:                      # noqa: BLE001
         return {"available": False, "detail": str(exc)[:200]}
     path = Path(run_dir) / "storyboard" / "shot-seeds.json"
-    out = {"available": True, "seeds": len(seeds)}
+    out = {"available": True, "seeds": len(seeds),
+           "lyric_source": "lyric_map" if lyric_map else "blueprint"}
     try:
         _write_json(path, {"seeds": seeds,
-                           "source": "method_plan.shot_seeds"})
+                           "source": ("method_plan.shot_seeds" if not lyric_map
+                                      else "method_plan.shot_seeds+lyric_map")})
         out["written"] = True
     except OSError:
         out["written"] = False

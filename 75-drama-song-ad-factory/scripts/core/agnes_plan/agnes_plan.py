@@ -360,24 +360,31 @@ def dominant_place(segment, blueprint, world):
     return place, min(a for a, _ in mine), max(z for _, z in mine)
 
 
-def plan_locations(blueprint, world):
+def plan_locations(blueprint, world, parts=None):
     """``{clip_number: location_id}`` for the whole plan: each 10-second window's
-    dominant place (None-world or a window with no place is left out)."""
+    dominant place, unless the clip's still part names its own place (the place the
+    picture is really written in wins, as ``still_prompts`` does). A window with no
+    place is left out."""
     beats = _beats(blueprint)
     end = max(float(b.get("end_s") or 0.0) for b in beats)
     out = {}
     for seg in segments(min(max(end, 1.0), AGNES_MAX_DELIVERED_S)):
-        place = dominant_place(seg, blueprint, world)
-        if place:
-            out[seg["index"]] = place[0]
+        n = seg["index"]
+        own = ((parts or {}).get("seg-%d-start" % n) or {}).get("location_id") \
+            or ((parts or {}).get("seg-%d-end" % n) or {}).get("location_id")
+        place = dominant_place(seg, blueprint, world) if world else None
+        loc = own or (place[0] if place else None)
+        if loc:
+            out[n] = loc
     return out
 
 
-def check_location_limits(blueprint, world, constraints):
+def check_location_limits(blueprint, world, constraints, parts=None):
     """Refuse ``LOCATION_OVER_LIMIT`` when the plan uses a place in more clips than the
-    client's ``max_clips_per_location`` allows."""
+    client's ``max_clips_per_location`` allows (still parts that name their own place
+    override the blueprint's)."""
     from client_constraints import client_constraints as CC
-    bad = CC.check_locations(plan_locations(blueprint, world), constraints)
+    bad = CC.check_locations(plan_locations(blueprint, world, parts), constraints)
     if bad:
         raise PlanError("LOCATION_OVER_LIMIT", "; ".join(str(b["detail"]) for b in bad))
 
@@ -395,7 +402,8 @@ def lyrics_in_window(segment, lyric_map):
     return {"lyric_ids": ids, "lyric_text": " / ".join(t for t in texts if t)}
 
 
-def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None):
+def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None,
+               parts=None):
     """The two pictures one clip needs: ``{"start": facts, "end": facts}``.
 
     The start picture is the story beat at the window's first second; the end
@@ -415,7 +423,7 @@ def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None)
             raise _bad("segment needs %r; pass a window from segments()" % key)
     beats = _beats(blueprint)
     if constraints and world:
-        check_location_limits(blueprint, world, constraints)
+        check_location_limits(blueprint, world, constraints, parts)
     t_start = float(segment["start_s"])
     t_end = max(t_start, float(segment["end_s"]) - END_STEP_S)
     place = dominant_place(segment, blueprint, world) if world else None
@@ -425,6 +433,14 @@ def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None)
     out = {}
     for role, t in (("start", t_start), ("end", t_end)):
         beat = _beat_at(beats, t)
+        moment = None
+        if lyric_map:
+            # The beat of a picture is the one the approved line sung at this second
+            # belongs to; the draft blueprint only names the story stage of that line.
+            from lyric_map import lyric_map as LM
+            moment = LM.lyric_moment(lyric_map, t)
+            if moment and moment.get("start_s") is not None and moment.get("end_s") is not None:
+                beat = _beat_at(beats, (float(moment["start_s"]) + float(moment["end_s"])) / 2.0)
         out[role] = {
             "role": role, "segment": segment["index"], "t_s": round(t, 3),
             "story_beat_id": beat.get("story_beat_id") or "unknown",
@@ -436,6 +452,7 @@ def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None)
             out[role]["location_id"] = place[0]
         if lyric_map:
             out[role].update(lyrics_in_window(segment, lyric_map))
+            out[role]["moment_lyric_ids"] = [str(i) for i in (moment or {}).get("lyric_ids") or []]
     return out
 
 
@@ -465,7 +482,7 @@ def still_prompts(segment, blueprint, lock, world=None, text_entry=None,
     from keyframes import picture_prompt as PP
     from keyframes import still_text as ST
     from prompt_templates import prompt_builder as PB
-    plan = still_plan(segment, blueprint, world, lyric_map, constraints)
+    plan = still_plan(segment, blueprint, world, lyric_map, constraints, parts)
     places = {(parts or {}).get("seg-%d-%s" % (segment["index"], r), {}).get("location_id")
               or plan[r].get("location_id") or segment.get("location_id")
               for r in ("start", "end")}
@@ -632,6 +649,48 @@ def reference_images(base, bible):
     return out
 
 
+def check_plan_follows_lyrics(base, windows, lyric_map, parts):
+    """What is ON DISK must follow the approved lyrics: the run's own
+    ``storyboard/shot-seeds.json`` (what the shot stage wrote) and the still parts the
+    writers wrote (``lyric_ids`` of every part). Refuses by name; never reads a map it
+    just built to hold the map to itself.
+
+    * seeds on disk: ``LYRIC_NOT_APPROVED`` / ``LYRIC_ORDER`` / ``LYRIC_UNCOVERED``
+      (a seed made from draft blueprint cues carries text that is not an approved line);
+    * each part's ``lyric_ids`` must be the lines the map places in its clip's window
+      (``PARTS_NOT_FROM_LYRICS``), in lyric order, covering every line once the parts
+      of every clip are there."""
+    from lyric_map import lyric_map as LM
+    try:
+        fid = LM.check_lyric_fidelity(base)
+    except LM.LyricMapError as exc:
+        raise PlanError(exc.code, str(exc)) from None
+    if fid["outcome"] != "ok":
+        raise PlanError(fid["reason_code"], "storyboard/shot-seeds.json does not follow the "
+                        "approved lyrics: %s" % json.dumps(fid["errors"])[:600])
+    seeds, wrong, whole = [], [], True
+    for w in windows:
+        row = (parts or {}).get("seg-%d-start" % w["index"])
+        if not isinstance(row, dict):
+            whole = False
+            continue
+        want = lyrics_in_window(w, lyric_map)["lyric_ids"]
+        for role in ("start", "end"):
+            r = (parts or {}).get("seg-%d-%s" % (w["index"], role))
+            if isinstance(r, dict) and [str(i) for i in r.get("lyric_ids") or []] != want:
+                wrong.append("seg-%d-%s has lyric_ids %s, the approved lines in its window are %s"
+                             % (w["index"], role, r.get("lyric_ids"), want))
+        seeds.append({"shot_id": "seg-%d" % w["index"], "lyric_ids": row.get("lyric_ids") or []})
+    if wrong:
+        raise PlanError("PARTS_NOT_FROM_LYRICS", "the still parts were not written from the "
+                        "approved lyrics; write them again: " + "; ".join(wrong[:6]))
+    fid = LM.check_lyric_fidelity(base, seeds)
+    errs = [e for e in fid["errors"] if whole or e["code"] != "LYRIC_UNCOVERED"]
+    if errs:
+        raise PlanError(errs[0]["code"], "the still parts do not follow the approved lyrics: %s"
+                        % json.dumps(errs)[:600])
+
+
 def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None,
                       root=None):
     """Write one clip's two picture jobs: prompt text and request, per role.
@@ -703,15 +762,15 @@ def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None
     lyric_map = None
     if os.path.isfile(os.path.join(base, "creative", "lyrics.json")):
         from lyric_map import lyric_map as LM
-        from method_plan import method_plan as MP
         lyric_map = LM.load_lyric_map(base)
         if lyric_map is None:
             raise PlanError("LYRIC_MAP_MISSING", "creative/lyric-map.json is not on this run; "
-                            "build it from creative/lyrics.json before any picture is written")
-        fid = LM.check_lyric_fidelity(base, MP.shot_seeds(blueprint, None, lyric_map))
-        if fid["outcome"] != "ok":
-            raise PlanError(fid["reason_code"], "the picture plan does not follow the approved "
-                            "lyrics: %s" % json.dumps(fid["errors"])[:600])
+                            "build it with: python3 scripts/core/lyric_map/lyric_map.py build "
+                            "--run-dir RUN (add --words-json MEASURED when aligned-words.json "
+                            "is empty)")
+        check_plan_follows_lyrics(base, windows, lyric_map, parts_doc["parts"])
+    if constraints and world:
+        check_location_limits(blueprint, world, constraints, parts_doc["parts"])
     built = still_prompts(windows[idx - 1], blueprint, lock, world=world,
                           text_entry=_read("storyboard/text-record.json"),
                           root=root, parts=parts_doc["parts"],

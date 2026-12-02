@@ -212,23 +212,72 @@ def check_prompts(run_dir, prompts, constraints=None, *, banned_words=None,
             "reason_code": REFUSAL if problems else None}
 
 
+def _read_json(run_dir, rel):
+    try:
+        with open(os.path.join(os.path.abspath(str(run_dir)), rel), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def check_plan(run_dir, constraints=None):
+    """Plan-level problems for the whole run, read from what is ON DISK:
+
+    * lyric order and coverage: ``storyboard/shot-seeds.json`` against
+      ``creative/lyrics.json`` (``LYRIC_NOT_APPROVED``, ``LYRIC_ORDER``,
+      ``LYRIC_UNCOVERED``; a missing seeds file is ``LYRIC_SEEDS_MISSING``);
+    * location limits: the place each clip's still part names, against
+      ``max_clips_per_location``.
+
+    A run with neither lyrics nor limits has nothing to check here."""
+    run = os.path.abspath(str(run_dir))
+    out = []
+    if os.path.isfile(os.path.join(run, "creative", "lyrics.json")):
+        from lyric_map import lyric_map as LM
+        try:
+            fid = LM.check_lyric_fidelity(run)
+        except LM.LyricMapError as exc:
+            if exc.code != "LYRICS_UNREADABLE":      # a sheet with no lines is not a lyric run
+                out.append(_p("plan", "LYRIC_SEEDS_MISSING" if exc.code == "SEEDS_UNREADABLE"
+                              else exc.code, str(exc)))
+        else:
+            for e in fid["errors"]:
+                out.append(_p(e.get("where") or "plan", e["code"], e.get("detail")))
+    limits = (constraints or {}).get("max_clips_per_location")
+    if limits:
+        parts = (_read_json(run, os.path.join("storyboard", "still-parts.json")) or {}).get(
+            "parts") or {}
+        clips = {}
+        for key, row in parts.items():
+            m = re.match(r"^seg-(\d+)-(start|end)$", str(key))
+            if m and isinstance(row, dict) and row.get("location_id"):
+                clips.setdefault(int(m.group(1)), row["location_id"])
+        out += check_locations(clips, constraints)
+    return out
+
+
 def gate_zero(run_dir, prompt, request=None):
     """Gate 0 of the paid door, image jobs only. -> None when open, else a refusal
-    dict ``{reason_code, detail, problems}``. A run with no constraints file passes."""
+    dict ``{reason_code, detail, problems}``. Besides the prompt, the whole plan on disk is
+    held to the approved lyrics (order, coverage) and the location limits (``check_plan``).
+    A run with no constraints file and no lyric sheet passes."""
     if not run_dir:
         return None
     try:
         c = load(run_dir)
     except ConstraintError as exc:
         return {"reason_code": exc.code, "detail": str(exc), "problems": []}
-    if not c:
+    plan = check_plan(run_dir, c)
+    if not c and not plan:
         return None
     req = request if isinstance(request, dict) else {}
     key = str(req.get("logical_key") or "")
     screen = bool(re.match(r"^plate-seg-", key))
-    problems = check_prompt(prompt, c, where=key or "image prompt",
-                            lead=req.get("lead_in_frame", True) is not False,
-                            screen=screen or None)
+    problems = list(plan)
+    if c:
+        problems += check_prompt(prompt, c, where=key or "image prompt",
+                                 lead=req.get("lead_in_frame", True) is not False,
+                                 screen=screen or None)
     if problems:
         return {"reason_code": REFUSAL, "problems": problems,
                 "detail": "%d problem(s): %s" % (len(problems), "; ".join(

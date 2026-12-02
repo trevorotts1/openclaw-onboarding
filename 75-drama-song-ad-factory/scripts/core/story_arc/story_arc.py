@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -1493,7 +1494,8 @@ def grounding(story, cast, script=None, lyrics=None, client_messages=None):
                 errors.append({"error": "NOT_IN_STORY_NOT_ALLOWED", "beat": bid,
                                "detail": "only %s may be left out" % (OPTIONAL_BEATS,)})
             continue
-        text = str(r.get("text") or "")
+        text = " ".join(str(r.get(k) or "") for k in ("text", "development", "change",
+                                                       "description", "summary"))
         named = sorted({m.group(1).lower() for m in _PERSON_RE.finditer(text)} - have
                        - _GENERIC_CAST)
         if named:
@@ -1510,14 +1512,78 @@ def grounding(story, cast, script=None, lyrics=None, client_messages=None):
             "errors": errors}
 
 
+def _json_file(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _bible_cast(bible):
+    """Every name, role and relationship the character bible holds (its own strings)."""
+    out = []
+
+    def walk(v):
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk((bible or {}).get("characters") if isinstance(bible, dict) else bible)
+    return out
+
+
+def grounding_for_run(run_dir):
+    """``grounding()`` on a run's own records: ``creative/story.json`` against the character
+    bible (``character/bible.json``), the script cast (``creative/script.json``), the
+    approved lyrics (``creative/lyrics.json``) and the client's messages
+    (``control/client-messages.json``, ``[{"id", "text", "cast"}]``). A run with no
+    story, or whose story rows carry no ``source_ref`` / ``not_in_story`` and that has no
+    ``control/client-constraints.json``, is judged exactly as before (returns ok); a story
+    written for the client's own material (source_ref on its beats) or any run with
+    recorded client constraints is held to ``grounding``."""
+    base = os.path.abspath(str(run_dir))
+    story = _json_file(os.path.join(base, "creative", "story.json"))
+    if not isinstance(story, dict):
+        return {"outcome": "ok", "reason_code": "grounded", "errors": []}
+    rows = story.get("story_beats") if isinstance(story.get("story_beats"), list) else []
+    aware = os.path.isfile(os.path.join(base, "control", "client-constraints.json")) or any(
+        isinstance(r, dict) and ("source_ref" in r or "not_in_story" in r) for r in rows)
+    if not aware:       # an older story record: judged exactly as before
+        return {"outcome": "ok", "reason_code": "grounded", "errors": []}
+    script = _json_file(os.path.join(base, "creative", "script.json"))
+    cast = _bible_cast(_json_file(os.path.join(base, "character", "bible.json")))
+    if isinstance(script, dict):
+        cast += [str(c) for c in script.get("cast") or []]
+    msgs = _json_file(os.path.join(base, "control", "client-messages.json"))
+    lyrics = _json_file(os.path.join(base, "creative", "lyrics.json"))
+    refs = []                                          # script line / section ids
+    if isinstance(script, dict):
+        refs = [{"id": str(r.get("id") or r.get("line_id") or "")}
+                for k in ("lines", "sheet") for r in (script.get(k) or []) if isinstance(r, dict)]
+    return grounding(story, cast, refs, lyrics, msgs if isinstance(msgs, list) else None)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="story_arc.py",
                                  description="Twelve-beat story arc validator (directive 11.1).")
     ap.add_argument("--selftest", action="store_true", help="Run QC fixtures.")
     ap.add_argument("--story", default=None, help="Story record as a JSON file.")
+    ap.add_argument("--run-dir", default=None,
+                    help="Also hold the run's creative/story.json to the client's own "
+                         "material (UNCAST_PERSON, UNSOURCED_BEAT).")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.run_dir and not a.story:
+        g = grounding_for_run(a.run_dir)
+        json.dump(g, sys.stdout, indent=2, sort_keys=True, default=str)
+        sys.stdout.write("\n")
+        return 0 if g["outcome"] == "ok" else 2
     if not a.story:
         ap.error("one of --selftest or --story is required")
     try:

@@ -27,6 +27,7 @@ RELPATH = os.path.join("creative", "lyric-map.json")
 LYRICS_RELPATH = os.path.join("creative", "lyrics.json")
 SEEDS_RELPATH = os.path.join("storyboard", "shot-seeds.json")
 MATCH_FLOOR = 0.6
+MEASURED_NAME = "measured-words.json"
 
 
 class LyricMapError(ValueError):
@@ -90,7 +91,18 @@ def _words(raw):
     return [(_tok(w["word"]), s(w), e(w)) for w in ws]
 
 
-def build_lyric_map(run_dir, *, aligned_path=None, transcriber=None):
+def _find_measured(run_dir, measured_path):
+    """The measured transcription of the picked song: ``--words-json`` or the one
+    ``music/takes/*/*/measured-words.json`` on the run (same word shape as
+    aligned-words.json: ``{"word", "startS", "endS"}``)."""
+    if measured_path:
+        return measured_path
+    hits = sorted(glob.glob(os.path.join(os.path.abspath(str(run_dir)), "music", "takes",
+                                         "*", "*", MEASURED_NAME)))
+    return hits[0] if len(hits) == 1 else None
+
+
+def build_lyric_map(run_dir, *, aligned_path=None, measured_path=None, transcriber=None):
     """The map as a dict. Refuses by name (``LyricMapError``) and writes nothing."""
     lines = read_lyrics(run_dir)
     path = _find_aligned(run_dir, aligned_path)
@@ -102,6 +114,16 @@ def build_lyric_map(run_dir, *, aligned_path=None, transcriber=None):
             words = []
         if words:
             method, source = "aligned_words", os.path.relpath(path, os.path.abspath(str(run_dir)))
+    if not words:
+        mpath = _find_measured(run_dir, measured_path)
+        if mpath:
+            try:
+                words = _words(_read_json(mpath))
+            except (OSError, ValueError) as exc:
+                raise LyricMapError("MEASURED_WORDS_UNREADABLE", "%s: %s" % (mpath, exc))
+            if words:
+                method = "measured_transcription"
+                source = os.path.relpath(os.path.abspath(mpath), os.path.abspath(str(run_dir)))
     if not words and callable(transcriber):
         words = _words(transcriber(run_dir))
         if words:
@@ -110,8 +132,9 @@ def build_lyric_map(run_dir, *, aligned_path=None, transcriber=None):
         raise LyricMapError(
             "ALIGNMENT_MISSING",
             "no word timing for the picked song: aligned-words.json is %s and no measured "
-            "transcription was supplied; draft blueprint times are never used instead"
-            % ("empty" if path else "not found or not unique"))
+            "transcription was supplied (put a measured transcription of the picked song "
+            "beside it as %s, or pass --words-json); draft blueprint times are never used "
+            "instead" % ("empty" if path else "not found or not unique", MEASURED_NAME))
     beats, cursor = [], 0
     for n, (lid, text) in enumerate(lines, 1):
         want = _tokens(text)
@@ -159,6 +182,20 @@ def load_lyric_map(run_dir):
     return doc if isinstance(doc, dict) and isinstance(doc.get("story_beats"), list) else None
 
 
+def lyric_moment(lyric_map, t):
+    """The lyric beat sung at second ``t``: the one covering it, else the last one that
+    started before it, else the first. None for a map with no beats."""
+    rows = [b for b in (lyric_map or {}).get("story_beats") or [] if isinstance(b, dict)]
+    if not rows:
+        return None
+    for b in rows:
+        a, z = b.get("start_s"), b.get("end_s")
+        if a is not None and z is not None and float(a) <= t < float(z):
+            return b
+    before = [b for b in rows if b.get("start_s") is not None and float(b["start_s"]) <= t]
+    return before[-1] if before else rows[0]
+
+
 def check_lyric_fidelity(run_dir, seeds=None):
     """Hold shot seeds to the approved lines. ``seeds`` defaults to the run's
     ``storyboard/shot-seeds.json``. Returns ``{"outcome", "reason_code", "errors"}``."""
@@ -202,3 +239,41 @@ def check_lyric_fidelity(run_dir, seeds=None):
     first = errors[0]["code"] if errors else None
     return {"outcome": "rejected" if errors else "ok", "reason_code": first,
             "errors": errors}
+
+
+def main(argv=None):
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(
+        prog="lyric_map.py",
+        description="Build creative/lyric-map.json from the approved lyrics and the picked "
+                    "song's word timing; or check a run's seeds against the approved lines.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="write creative/lyric-map.json (never overwrites)")
+    b.add_argument("--run-dir", required=True)
+    b.add_argument("--aligned-words", default=None)
+    b.add_argument("--words-json", default=None,
+                   help="measured transcription of the picked song, used when "
+                        "aligned-words.json is empty")
+    c = sub.add_parser("check", help="check storyboard/shot-seeds.json against the lyrics")
+    c.add_argument("--run-dir", required=True)
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "build":
+            doc = write_lyric_map(a.run_dir, aligned_path=a.aligned_words,
+                                  measured_path=a.words_json)
+            out = {"outcome": "ok", "method": doc["method"],
+                   "timing_source": doc["timing_source"], "beats": len(doc["story_beats"]),
+                   "path": RELPATH}
+        else:
+            out = check_lyric_fidelity(a.run_dir)
+    except LyricMapError as exc:
+        out = {"outcome": "rejected", "reason_code": exc.code, "detail": str(exc)}
+    json.dump(out, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+    return 0 if out.get("outcome") == "ok" else 2
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(main())
