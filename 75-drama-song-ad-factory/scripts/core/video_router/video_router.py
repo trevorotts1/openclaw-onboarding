@@ -122,9 +122,11 @@ CAPABILITY_TOKENS = tuple(sorted(
     k for k, v in CAP_ALIASES.items() if not v.startswith("@")))
 
 FIRST_FRAME_FIELDS = frozenset({
-    "first_frame", "first_frame_url", "first_frame_image_url"})
+    "first_frame", "first_frame_url", "first_frame_image_url",
+    "image_url", "start_image_url"})
 LAST_FRAME_FIELDS = frozenset({
-    "last_frame", "last_frame_url", "last_frame_image_url"})
+    "last_frame", "last_frame_url", "last_frame_image_url",
+    "end_image_url", "tail_image_url"})
 # control_fields that can turn provider audio off (silent-video default).
 AUDIO_OFF_FIELDS = frozenset({
     "audio", "generate_audio", "generate_audio_switch", "audio_setting",

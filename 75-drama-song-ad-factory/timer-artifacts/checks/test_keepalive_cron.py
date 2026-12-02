@@ -44,6 +44,19 @@ Run: python3 timer-artifacts/checks/test_keepalive_cron.py
 Stdlib only; writes only inside tempfile.mkdtemp(); never touches launchd,
 crontab, pm2 or any real scheduling surface.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import hashlib
 import json
 import os
@@ -85,7 +98,7 @@ exit 0
 
 def check(name, cond, detail=""):
     print("%s %s%s" % ("ok" if cond else "FAIL", name,
-                       (" (%s)" % detail) if detail and not cond else ""))
+                       (" (%s)" % (detail,)) if detail and not cond else ""))
     if not cond:
         FS.append(name)
 
@@ -177,6 +190,11 @@ def make_stage_run(runs_dir, name, stamp, stage="research", state="RUNNING",
     if channel:
         origin["channel"] = channel
     write_json(run / "control" / "origin.json", origin)
+    if state == "WAITING_APPROVAL" and stage == "storyboard":
+        # an approval ask always carries the thing being approved
+        (run / "storyboard").mkdir()
+        (run / "storyboard" / "s1.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        write_json(run / "storyboard" / "stills.json", {"1": "storyboard/s1.png"})
     if authorized:
         write_json(run / "control" / "recovery-authorization.json",
                    {"authorized": True, "scope": ["resume"], "by": "operator",
@@ -272,7 +290,10 @@ def rewind_gate(runs, rid):
 
 
 def sent_messages(box):
-    return [c for c in box.calls() if c.startswith("message send")]
+    # the attachment goes as its own send (--media, no text); the client
+    # message is the one that carries the words
+    return [c for c in box.calls()
+            if c.startswith("message send") and " --media " not in c]
 
 
 def main():
@@ -546,6 +567,12 @@ def main():
                 (int(base + 540), "run-change"))
     con.commit()
     con.close()
+    # the song pick carries its songs, so the ask has something to attach
+    (run / "song-choices").mkdir()
+    (run / "song-choices" / "v1.mp3").write_bytes(b"ID3")
+    write_json(run / "song-choices" / "state.json",
+               {"offered": {"1": {"label": "Version 1",
+                                  "file": str(run / "song-choices" / "v1.mp3")}}})
     run_core(box, skill, runs, flog, now=base + 600)
     check("I (b): a stage change sends at once, ten minutes after the first",
           len(sent_messages(box)) == 2, box.calls())
@@ -641,6 +668,37 @@ def main():
           len(app_calls) == 1, sent)
     check("K: the chat-origin run sends on telegram (the control)",
           len(chat_calls) == 1, sent)
+
+    # L. an approval ask carries the thing being approved ------------------
+    # (the media-send assertion: an ask that reaches the client rides WITH its
+    # picture; an ask with nothing to attach is never sent bare)
+    box, skill, runs = core_box(os.path.join(tmp, "l3"))
+    base = ny_ts(2026, 6, 10, 9, 0)
+    make_stage_run(runs, "run-ask", base - 60, stage="storyboard",
+                   state="WAITING_APPROVAL")
+    flog = Path(box.root) / "factory.log"
+    run_core(box, skill, runs, flog, now=base)
+    media_sends = [c for c in box.calls()
+                   if c.startswith("message send") and " --media " in c]
+    check("L: the approval ask carries its still (a --media send, s1.png)",
+          len(sent_messages(box)) == 1 and len(media_sends) == 1
+          and "s1.png" in media_sends[0], box.calls())
+    check("L: nothing is reported missing when the still is there",
+          "KEEPALIVE_APPROVAL_MEDIA_MISSING"
+          not in [e["code"] for e in events(runs)], events(runs))
+
+    # L (control). the same ask with NOTHING to attach is not sent bare
+    box, skill, runs = core_box(os.path.join(tmp, "l4"))
+    bare = make_stage_run(runs, "run-bare", base - 60, stage="storyboard",
+                          state="WAITING_APPROVAL")
+    shutil.rmtree(str(bare / "storyboard"))
+    flog = Path(box.root) / "factory.log"
+    run_core(box, skill, runs, flog, now=base)
+    codes_l = [e["code"] for e in events(runs)]
+    check("L (control): a bare approval ask is never sent",
+          len(sent_messages(box)) == 0, box.calls())
+    check("L (control): the operator lane hears KEEPALIVE_APPROVAL_MEDIA_MISSING",
+          "KEEPALIVE_APPROVAL_MEDIA_MISSING" in codes_l, codes_l)
 
     print()
     if FS:

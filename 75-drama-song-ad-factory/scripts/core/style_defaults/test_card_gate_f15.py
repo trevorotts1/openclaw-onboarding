@@ -19,6 +19,19 @@ Proves, behaviourally (manual 02-FIX-AND-IMPROVE-MANUAL.md F15 + ADDENDUM 4):
 Run: python3 scripts/core/style_defaults/test_card_gate_f15.py
 stdlib only; no network, no provider, $0 spend.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import io
 from contextlib import redirect_stdout
@@ -196,6 +209,41 @@ def test_preflight_refuses_paid_work_without_card():
           r2.get("outcome") == "ok" and r2.get("reason_code") == "preflight-pass-dependencies"
           and r2.get("production_admitted") is False,
           "%s/%s" % (r2.get("outcome"), r2.get("reason_code")))
+
+def _picks():
+    return {"video_style": "Lifelike 3D", "audio_style": "Soul Rise",
+            "length": 90, "video_model": "MiniMax H3"}
+
+
+def test_fill_from_run_uses_the_stamped_block():
+    from style_defaults import card_gate as CG
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "control"))
+        receipt = {"agnes": {"answer": "yes"}, "storyboard_approval": True}
+        with open(os.path.join(d, "control", "card-receipt.json"), "w") as fh:
+            json.dump(receipt, fh)
+        check("no block: the card stays unanswered",
+              CG.missing_fields(CG.load_run_card(d)) == list(CG.CARD_REQUIRED_FIELDS))
+        with open(os.path.join(d, "control", "card-receipt-block.json"), "w") as fh:
+            json.dump({"answers": _picks(), "who": "client",
+                       "at": "2026-11-30T23:29:00Z"}, fh)
+        card = CG.load_run_card(d)
+        check("block present: all four picks recorded", not CG.missing_fields(card),
+              repr(card))
+        check("the recorded video model is carried exactly",
+              card["answers"]["video_model"] == "MiniMax H3")
+        check("the other answers are kept",
+              card["agnes"] == {"answer": "yes"} and card["storyboard_approval"] is True)
+        with open(os.path.join(d, "control", "card-receipt.json")) as fh:
+            check("the receipt on disk is not rewritten", json.load(fh) == receipt)
+        check("a card with all four picks is returned untouched",
+              CG.fill_from_run({"answers": _picks()}, d) == {"answers": _picks()})
+        with open(os.path.join(d, "control", "card-receipt-block.json"), "w") as fh:
+            json.dump({"answers": {"video_style": "Lifelike 3D"}}, fh)
+        check("an incomplete block fills nothing",
+              CG.missing_fields(CG.load_run_card(d))
+              == list(CG.CARD_REQUIRED_FIELDS))
+
 
 def test_dispatch_refuses_paid_job_without_card():
     env = KD.dispatch(model="minimax/h3-768p", request={}, save_dir="/tmp",
@@ -414,6 +462,7 @@ def main():
               test_intake_resume_without_card_waits,
               test_intake_with_recorded_card_proceeds,
               test_preflight_refuses_paid_work_without_card,
+              test_fill_from_run_uses_the_stamped_block,
               test_dispatch_refuses_paid_job_without_card,
               test_cli_preflight_gated,
               test_length_menu_six_values,

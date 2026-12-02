@@ -8,6 +8,19 @@ stdlib only. No Agnes call, no KIE call, no network, no key. The one ffmpeg
 round-trip test builds its own clips with lavfi in a temp folder and is skipped
 where ffmpeg is absent; every other test injects a fake runner/probe.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import os
 import shutil
 import struct
@@ -372,3 +385,28 @@ def _run_directly():
 
 if __name__ == "__main__":
     sys.exit(_run_directly())
+
+
+# --- Trevor 2026-12-01: every clip keeps its own approved start and end ----
+
+def test_chain_plan_names_the_frame_rule_and_never_chains_a_first_frame():
+    segs = [{"segment_id": "a", "start_s": 0.0, "end_s": 10.0},
+            {"segment_id": "b", "start_s": 10.0, "end_s": 20.0,
+             "first_frame": "approved-start-b.png"}]
+    plan = T.chain_plan(segs, {"beats": []})
+    assert plan["ok"] and plan["frame_rule"] == "own-approved-start-and-end"
+    assert plan["chains"][0]["segments"][1]["first_frame"] == "approved-start-b.png"
+
+
+def test_end_frame_check_compares_the_real_last_frame_with_the_approved_end():
+    same = bytes([100] * 1024)
+    ok = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                           grab=lambda path, at: same)
+    assert ok["ok"] and ok["diff"] == 0.0
+    other = {"clip.mp4": bytes([250] * 1024), "end.png": bytes([0] * 1024)}
+    bad = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                            grab=lambda path, at: other[path])
+    assert not bad["ok"] and bad["reason_code"] == "AGNES_END_FRAME_DRIFT"
+    gone = T.end_frame_check("clip.mp4", "end.png", probe=lambda c: 10.0,
+                             grab=lambda path, at: b"")
+    assert gone["reason_code"] == "AGNES_END_FRAME_UNREADABLE"

@@ -4,6 +4,196 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.220 - 2026-12-02 - a busy Agnes refusal never uses up a picture's attempt budget; the door paces itself; retry-named pictures are found; every test is isolated however it is started
+
+(v2.9.219 below is kept as written; this release is its Opus QC follow-up plus the live fault seen on a client box.)
+
+- **ROOT CAUSE, seen live: a busy refusal was counted as an attempt.** Agnes answered a burst of picture calls with `rate_limit_exceeded` (HTTP 429, nothing created, nothing charged). Each refusal was settled as a failed attempt against the logical key, so after a few the key hit its repair cap and the agent had to invent new logical keys such as `segment-1-end-r2`, whose files the readers do not look for. Now a busy refusal (HTTP 429, 503 or a rate-limit vendor code) is settled as `provider_busy`: the ledger leaves it out of the attempt ordinal, the repair cap and the retry category (and gives the round's authorization back), the quota unit is released, and the answer is `waiting` / `AGNES_IMAGE_BUSY` with `counted_against_attempt_budget: false`. A real failure still counts; the cap is not removed.
+- **`dispatch_image` paces its own calls.** Picture submits go one at a time per quota folder (a file lock shared by every lane and process), at least 3 s apart; a busy answer backs off 10 s, 20 s, 40 s ... up to 120 s with jitter, never under the vendor's `Retry-After` (now carried by `default_transport` as `_retry_after_s`), and is retried inside the same attempt (6 tries). A busy answer pushes the shared "not before" stamp so every other lane waits too. An agent that fires many pictures in parallel can no longer trip the limit.
+- **An empty `--attempt-id` now works.** The runbook leaves `--attempt-id ''` so the ledger mints the id, but the Agnes door kept using the empty string after the ledger minted one (`NO_SUCH_JOB` on reserve). `dispatch_image` and `dispatch_video` now carry the minted id to the end. The ledger mints a distinct id for a retry that follows a busy attempt.
+- **Every picture reader finds a retry-named picture.** One finder, `frame_support/frame_paths.py`, is used by the factory (`_agnes_frame_path`, so the job list, status and segment request), the approved-picture binding (`approved_frames.segment_path`) and `publish_frame_urls` (`frame_picture_path`): the plain name first, otherwise the highest `-rN` retry name (`keyframe-seg-N-ROLE-rK` or `segment-N-ROLE-rK`) for that segment and role. Pictures already made under such names are used and never remade; the approval binding still refuses one that is not the approved picture.
+- **Runbook and SKILL.md text.** On a busy refusal: wait and run the SAME logical key again with a new attempt id; never invent a new logical key.
+- **QC finding 1 (BLOCKING), top-level allowlist.** `s75_isolation.py` moved from the skill root to `tests/s75_isolation.py` (an allowed folder); every import updated, `test_clean_install_discovery.py` passes again.
+- **QC finding 2 (BLOCKING), isolation only worked under pytest from the skill root.** Run as plain `python3 <test>.py` (CI's empty-home step, operators) or pytest started from a test's own folder, 37 test files reached `api.kie.ai` with the real key through Skill 74's `kie_live_adapter.py prompt-budget` (48 with fake keys in the environment). Now ONE shared entry (`tests/s75_isolation.py`, `ensure_armed()`) is loaded by a prelude at the top of every `test_*.py` / `*_test.py` file (499 files), so every test however started has no non-loopback connect or name lookup, no credential environment variable and an empty HOME. The guard also covers Python children (the Skill 74 adapter a test spawns): a `sitecustomize` on `PYTHONPATH` arms the same socket guard in every child. `S75_ISOLATION_ATTEMPT_LOG` records any refused attempt, in the test or a child, even when the test swallows the error.
+- **Tests no longer write into the checkout.** `.kie-verified-<hash>.json` (the admitted-request snapshot) now sits beside the request it binds when no save folder is named, instead of in whatever folder the process started from; `test_script_gate_false_sent.py` passes its own run folder, so `control/origin-migration.json` stays in the temp run. `test_seam_retention_quiet.py` hands the mac timer script the account's real home PATH (it insists on the account's own home folder) now that HOME is empty.
+- **Tests added (mutation-checked).** `scripts/core/agnes_dispatch/test_agnes_image_busy.py` (16: busy never consumes the budget, real failures still do, authorization given back, Retry-After and jitter, serialization across threads, shared stamp, bounded tries, real-transport header), `scripts/core/frame_support/test_frame_paths.py` (7), `scripts/core/intake_preflight/test_agnes_retry_named_pictures.py` (5: every reader, end to end), and `tests/test_s75_isolation_entry.py` (static check that every test file carries the entry; a sample of the files that leaked, run script-style from a neutral folder with a canary key in the environment and in a canary `~/.openclaw/.env` under an independent socket sentinel; pytest from a test's own folder; a child process; a negative control proving the sentinel catches a script without the entry).
+- **Opus QC repair 2 (BLOCKING, money safety): `provider_busy` can no longer launder a paid attempt.** `spend_ledger.reconcile` (and the `reconcile --outcome-class provider_busy` command) accepted the busy class on any failed job, including one the provider accepted and charged; the ledger then dropped it from the ordinal, the repair cap and the retry category and cleared its authorization, so one client authorization funded attempt after attempt (6 paid attempts instead of the cap). It now refuses with `BUSY_NOT_FREE` unless the job was never accepted (no remote task id, no provider job row), the reported cost and credits are 0, and no receipt amount is above 0. `scripts/core/agnes_dispatch/test_busy_money_safety.py` (8, mutation-checked: API and command line, submitted job, charged job, receipt, provider job row, the repair-cap laundering run, and the genuine busy refusal that stays free).
+- **A huge `Retry-After` cannot stall the picture lanes.** The pace file lock stayed held while waiting out a vendor `Retry-After` of any size (3600 s would freeze every lane on the box). A `Retry-After` above `IMAGE_BACKOFF_MAX_S` now answers `AGNES_IMAGE_BUSY` at once and shares only the capped hold; the doubling wait never goes past the cap either. Test: `test_a_huge_retry_after_never_stalls_the_lanes_for_that_long`.
+- **Honest isolation claim.** A Python child started with `python -I` ignores `PYTHONPATH`, so the child socket guard does not cover it; the docstring of `tests/s75_isolation.py` now says so (those children still get stripped credentials and an empty HOME, and run local tools only).
+
+## v2.9.219 - 2026-12-01 - JPEG pictures are found by every reader; the key stays off redirects; Agnes tests cannot reach the network
+
+(v2.9.218 above is kept as written; this release is its Opus QC follow-up, shipped with it.)
+
+- **A JPEG keyframe is no longer lost.** `dispatch_image` saves the picture with the extension its bytes say (`keyframe-seg-N-ROLE.jpg` for a JPEG), but four readers only looked for `.png`, so a JPEG picture was invisible: the keyframe stage made it again (a second Agnes call and a second quota unit), `frame-urls` refused it, and the approved-picture binding could not hash it. Every reader now takes the `.png` or the `.jpg`, whichever exists and is not empty (`.png` first): `intake_preflight/factory.py` `_agnes_frame_path` (the already-made skip check, the status check, the request builder), `frame_support/approved_frames.py` `segment_path` (adopt and the binding check), `agnes_dispatch.publish_frame_urls` (new `frame_picture_path`), and the `agnes-keyframes` row text in `stage_commands.json`.
+- **The Agnes key never follows a redirect.** `default_transport` now attaches the Bearer key with `add_unredirected_header`; urllib copies ordinary headers onto a redirect, so a redirect to another host used to carry the key along.
+- **`_entries` reads `data[0]` before the top-level keys.** The entries under `data` / `images` come first; the reply's own top-level `url` / `b64_json` is the last resort.
+- **The Agnes tests cannot reach a real key or the network.** The test "no key at all is AGNES_KEY_MISSING" passed `key=None`, which looks the key up, so on a box with a real key it went to the real Agnes host. It now uses a lookup that finds nothing and a fake transport. A new `agnes_dispatch/conftest.py` autouse guard fails any real (non-loopback) socket connect, removes the two Agnes environment variables and points `HOME` at an empty folder for every test in that folder; `python3 test_agnes_dispatch.py` arms the same guard. The same isolation now covers the WHOLE Skill 75 test tree (next item); the first audit of this release looked at Agnes calls only and missed the rest.
+- **The whole Skill 75 test tree cannot reach a real key, a real secret file or the network.** A second audit ran the whole tree with the operator's real `HOME` and a tripwire on connects, DNS lookups and secret-file opens (control: with the guard off the tripwire logged 19 opens of the real `~/.openclaw/secrets/.env`; with it on, none). Six tests outside `agnes_dispatch/` reached Skill 74's `kie_live_adapter` prompt-budget -> `_limits` -> `schema` path (a read-only schema GET, no spend) and read the operator's secret files: `choice_card/video_models/test_video_models.py::test_question_price_equals_card_with_real_skill_74_registry_prices`, `kie_dispatch/test_zero_estimate_s75_001.py::test_a_zero_estimate_production_is_refused`, `music_director/test_prompt_limits_u6.py::test_title_over_81_refused`, `test_music_createtask_ww30.py`, `book_shot/test_book_shot_c1.py::test_book_prompt_has_no_generic_motion` and `audio_c3/no_echo/test_no_echo.py::RealSongBuilderTests::test_real_song_builder_output_carries_the_rule_after_the_stamp`. CI never saw it because it runs with `HOME=$(mktemp -d)`. The new `s75_isolation.py` (loaded by the skill-root `conftest.py`, and by `scripts/conftest.py` for a run that names only `scripts/`) wraps every test in the tree with an autouse fixture: a connect to a non-loopback address and a DNS lookup of a non-loopback host name fail the test, `HOME` is a fresh empty folder, and every credential-looking environment variable (`*_API_KEY`, `*_KEY`, `*SECRET*`, `*TOKEN*`, `*PASSWORD*`) is removed for the test. Every box now behaves like CI.
+- **A JPEG goes the whole way.** A new test sends a JPEG reply through the real `dispatch_image` with `save_dir` = the clip's folder and `logical_key` = `keyframe-seg-2-start`, asserts the exact saved name `keyframe-seg-2-start.jpg`, and then has the keyframe skip check (`factory._agnes_frame_path`), `frame_picture_path` and the approved-picture binding find that same file (a second copy in `agnes_dispatch/test_agnes_dispatch.py` asserts the name and the readers without the run folder). Renaming the saved file (for example `-still` before the extension) now fails them.
+- **Doc drift fixed.** The `agnes-keyframes` row of `references/stage-runbook.md` says `.png` or `.jpg`, like `stage_commands.json`.
+- **Tests added.** A JPEG keyframe goes through the keyframe stage (not made again, no second Agnes call), the request builder, the approved-picture binding and `frame-urls` (which uploads the `.jpg`); the key is absent on a redirected request; `data[0]` wins over a top-level url; a non-empty `b64_json` that does not decode falls through to the url; the socket guard refuses a non-local connect.
+
+## v2.9.218 - 2026-12-01 - the Agnes picture door accepts every reply shape and names every failure
+
+- **Downloads no longer carry the Agnes key to a storage host.** `agnes_dispatch.default_transport` treats `DOWNLOAD` as a request type of our own, never a network verb: it goes out as a plain `GET` with no body, and the Agnes Bearer key is attached only when the link's host is `apihub.agnes-ai.com`. Agnes' picture and clip links live on a storage host that answers 401 to a request carrying the key, which is why a finished picture was thrown away after Agnes had already made it (live reply, 2026-12-01: HTTP 200, `data[0].url` set, `b64_json` empty). The real status is returned even when it fails. The video clip save shares the same transport and download, so it is fixed too.
+- **`_download` names what failed.** It returns `(bytes, None, host)` on success and `(None, http_status, host)` on failure (status 0 when the link could not be reached); the video path reports the status in its message.
+- **Heartbeat test made clock-proof.** `heartbeat/test_run_watch_u2.py` pinned no clock, so its plain-progress check failed whenever the suite ran between 9:00 PM and 8:00 AM (quiet hours hold ordinary progress messages). The helper now pins the keepalive clock to noon US Eastern.
+- **One `parse_image_reply(payload)`.** It accepts `data` as a list or as an object holding `images` / `data`; the first entry holding a non-empty `b64_json` (a `data:image/...;base64,` prefix is stripped, decoded strictly) or a `url` / `image_url` wins; the same keys are read at the top level or under `output` / `result`; an EMPTY `b64_json` falls through to the url; a reply with a task id and a pending / queued / processing status but no picture is polled (never faster than every 15 seconds, with a timeout) and parsed again. Downloaded and decoded bytes must be a real PNG or JPEG, and the file is saved with the matching `.png` / `.jpg` extension (it was always `.png`).
+- **Loud, specific failures replace "carried no image bytes".** `AGNES_IMAGE_DOWNLOAD_FAILED` (evidence: `host`, `http_status`), `AGNES_IMAGE_SHAPE_UNKNOWN` (evidence: the reply's key paths, types and lengths only, never a value), `AGNES_IMAGE_B64_INVALID`, and `AGNES_IMAGE_POLL_TIMEOUT` (a pending task that never finished) and `AGNES_IMAGE_TASK_FAILED` (a pending task Agnes reported as failed). Each fails the ledger row and releases the quota unit, except the poll timeout, which is held as unknown (see next item). Note: the status-check address for a pending image task is the Agnes task-status address the video door uses, with the image model name; no live pending image reply has been seen, so that branch is proven against a fake only.
+- **Money safety on the pending-picture path.** A pending picture task that times out is held as `unknown` (`unknown-outcome-no-retry`, the same hold the video door uses): the ledger row is not failed and the quota unit is not given back, because the task may still finish and charge on Agnes' side, and a retry must not submit again. A 401, 402 or 403 on the task status check goes through the same `_vendor_stop` as the video poll (`AGNES_QUOTA_EXHAUSTED` marks the quota day exhausted; 401/403 give `AGNES_KEY_REFUSED`) instead of being mislabeled a download failure.
+- **Tests added by the repair.** Poll timeout holds unknown and never settles the quota row; a refused status check goes through the vendor stop (402 marks the day exhausted); a failed task gives `AGNES_IMAGE_TASK_FAILED`; a 200 download that is not a PNG or JPEG fails by name; stray characters in `b64_json` give `AGNES_IMAGE_B64_INVALID` (strict decoding); the poll names the image model.
+- **Tests.** `agnes_dispatch/test_agnes_dispatch.py`: a download goes out as a GET with no Authorization header (and the key still reaches the Agnes API host); an empty `b64_json` falls through to the url; every reply shape saves the picture; a jpeg is saved as `.jpg`; a pending task is polled then parsed again; a never-finishing task fails by name; a 401 or 502 during download gives `AGNES_IMAGE_DOWNLOAD_FAILED`; a reply with no picture errors loudly with its shape; a bad `b64_json` gives `AGNES_IMAGE_B64_INVALID`.
+
+## v2.9.217 - 2026-12-01 - the Agnes door reads the run folder's own answer; the whole-tree suite is honest
+
+- **Agnes check 7 reads the run folder.** `agnes_dispatch.gate_chain` (check 7, the AGNES answer) used to read only the request, so a request carrying no Agnes answer was refused `AGNES_NOT_CHOSEN` even when the run's own `control/card-receipt.json` held `agnes.answer = "yes"`. When the request carries no answer at all, the door now falls back to the run folder's full card record (`card_gate.load_run_card`). A recorded answer in the request, `"no"` included, still wins and is never overridden; a run folder with no answer still refuses `AGNES_NOT_CHOSEN`; the refusal envelope carries `evidence.agnes_answer`. Read-only, nothing is written. Three regression tests in `agnes_dispatch/test_agnes_dispatch.py` (empty request plus a run folder holding yes passes; a request holding no still refuses; a run folder with no answer refuses).
+- **Picture band source label.** `prompt_builder._band` names the shared prompt enforcer (`KPE.budget_for`) as the band source when the band came from it, not the manifest. Tests in `prompt_templates/test_agnes_band_layout.py`.
+- **Whole-tree one-process pytest no longer leaks between directories.** The module save/restore hooks moved from `scripts/conftest.py` into the skill-root `conftest.py` (rooted at the skill, so they cover `shared-bridge/`, `tests/` and `package/` too); `scripts/conftest.py` installs the same hooks when a run names only `scripts/`. `character_library/migration_plan.py` loads its sibling `character_library.py` by file path, so a leaked `sys.path` entry or package can no longer shadow it. `tests/test_loud_failure.py` resets the process-global failure list after each test.
+- **Tests that needed a tool the machine did not have now say so.** `test_trailer` stubs `has_filter` (its spy renders; no drawtext needed); `test_video_delivery_del05` (pair and real-render classes), `test_package_from_stage_outputs_s75_055::test_02` and `test_delivery_package_e2e` skip (through a setUp / setUpClass `SkipTest` gate, never a decorator) unless the ffmpeg on PATH carries `drawtext` and `subtitles`; `test_u3_studio_intake` run-timer wake test skips unless its temp dir is under the macOS home root that `run-timer.sh` itself requires (the test reads that root from the script).
+- **Studio order checks carry a complete, valid reply list.** The Studio order replays `["yes"]`, but the card's first question is PURPOSE (a number 1 to 4), so the bridge halted the order at turn 1. `shared-bridge/checks/card_replies_helper.py` builds the card's own reply list once; `test_studio_handoff` and `test_u3_studio_intake` use it. The failed-fetch resume check also lapses the claim's lease before the second poll: the failed fetch stores no poll line, so a second process has no continuity proof for a live lease (a real, dormant gap: that order waits out its one-hour lease).
+- **Keepalive media-send check.** `timer-artifacts/checks/test_keepalive_cron.py` group L: an approval ask is sent WITH its still (a `--media` send), and an ask with nothing to attach is never sent bare (`KEEPALIVE_APPROVAL_MEDIA_MISSING`).
+- **Self-run footers.** Thirty-one `test_*.py` files (`agnes_quota` included) that ended without an `if __name__ == "__main__"` entry (so `python3 <file>` ran nothing and the per-file CI loop passed them vacuously) now run themselves through pytest.
+
+## v2.9.216 - 2026-12-01 - Agnes picture prompts: per-clip writers, band 5,000-19,000, place from the world
+
+- **Prompt writers fan out.** New `keyframes/still_writer.py`: one writer per clip (its start and end picture), a 90-second ad is 9 writers at once, each one dispatch on the run's BUILD binding with a receipt; the joiner writes `storyboard/still-parts.json`. A part is checked in code before it is kept (locked World Bible place, camera facts through `camera_shot_rules`, no look-banned word, no repeated filler). Missing parts hold the clip `STILL_PARTS_MISSING`.
+- **Fixed picture lock.** New `keyframes/picture_lock.py` and `keyframes/still_text.py`: look, identity, wardrobe, expression, no-text rules and negatives are copied from approved records only; the per-shot place comes from the still's own place block.
+- **Band.** The Agnes picture prompt band is 5,000-19,000 characters, target 9,000; never padded, no on-screen words.
+- **Place.** `agnes_plan.beat_place` and `place_spans` take each story beat's place from the World Bible scene, not from hand text.
+- **World Bible.** New `world_bible/author_revision.py` re-authors a revision from approved records through one BUILD dispatch checked by the CHECK binding; written only when both pass.
+- Tests added or updated in `agnes_plan`, `keyframes`, `world_bible` and `intake_preflight`.
+- **Card picks reach the Agnes door.** A run's four picks may sit in `control/card-receipt-block.json` while `control/card-receipt.json` holds only the Agnes answer and the storyboard approval; the Agnes request files and the dispatch card check read only the second and refused `CARD_UNANSWERED`. New `card_gate.fill_from_run` / `load_run_card` (read-only, never invents a record, recorded answers carried exactly, video model never compared to Agnes). `agnes_plan` still-files, the clip request writer and the pricing reader use it, and `agnes_dispatch.gate_chain` completes a thin card from the run folder before the card check. Tests added in `style_defaults` and `agnes_dispatch`.
+- **Band loader finds the 999 layout.** `prompt_builder._agnes_skill_dir` also looks in `installer-registration/helpers/` so `63-agnes-image/models.json` resolves in the 999-setup tree (fixes `PICTURE_BAND_UNRESOLVED`). Test: `prompt_templates/test_agnes_band_layout.py`.
+
+## v2.9.215 - 2026-12-01 - every image-to-video clip uses an approved start AND end picture
+
+Trevor's rule: 10 clips = 20 pictures; a 90 s Agnes ad = 9 clips = 18 pictures.
+
+- **Approved pictures are the pictures sent.** `frame_support/approved_frames.py` binds clip N's start and end pictures to the sha256 receipts in `storyboard/approval.json` (start picture of the shot on screen when the 10-second window opens, end picture of the shot on screen when it closes); a changed start or end picture refuses dispatch and the frame-link upload `AGNES_PICTURE_NOT_APPROVED`, and an empty slot fills from the approved picture.
+- **Agnes door.** `agnes_dispatch.dispatch_video` sends `first_frame` AND `last_frame`
+  together in keyframe mode, new `--last-frame` flag, and refuses a clip missing
+  either picture `AGNES_END_FRAME_MISSING` before anything is reserved.
+- **Plan, prompts, quota, price.** `agnes_plan.need` counts 2 pictures per clip;
+  `still_plan` / `still_prompts` build the start and end prompts through the prompt
+  templates (`frame_roles`, `frame_role`, band entry `agnes-video-2.5-flash`);
+  `agnes_quota.fits_today` also checks the picture allowance; the card prints
+  "Agnes pictures: N"; `catalog_calculator.image_plan` prices 2 keyframes per clip for a
+  model that takes an end frame.
+- **Other video models.** New `frame_support` table (which models take a start and an
+  end picture); `video_models.build_request` sends the end picture (Seedance
+  `last_frame_url`, Veo `image_urls[1]`); MiniMax H3 keeps the start picture and records
+  `END_FRAME_UNSUPPORTED`. `video_router` and `shot_router` read `end_image_url` and
+  `tail_image_url`; `67-kie-video/models.json` control fields corrected.
+- **KIE door.** The blanket end-frame refusal is replaced by role binding:
+  `upload_storyboard_frame(role="end")`, `storyboard/end-stills.json`,
+  `PROVIDER_END_FRAME_NOT_APPROVED`, `BOTH_FRAMES_IN_ONE_REQUEST`.
+- **Storyboard approval.** The package, the runner and the sender show both pictures
+  per shot in the chat ("Shot N - start", "Shot N - end"); a missing end picture is
+  `END_STILL_MISSING`; the end picture is bound into each shot's approval; "shot 2 end:
+  ..." redoes only that picture. `keyframes` manifest v2 plans both pictures.
+- **Factory.** `next` hands out two keyframe jobs per segment, holds a clip back until
+  both pictures and their links exist (`agnes-end-still-missing`,
+  `AGNES_FRAME_URL_MISSING`), and writes the segment request with both frames.
+- **Transitions.** `agnes_transitions` no longer chains a clip's extracted last frame
+  into the next first frame; `end_frame_check` compares it with the approved end picture.
+- **Wired into a live run (QC repair).** `kie_dispatch.py upload-storyboard-frame` takes
+  `--role start|end`, so an end picture can be bound through the real path.
+  `video_models.py request` builds the KIE shot request with `--first-frame-url` and
+  `--last-frame-url` (refuses `END_FRAME_URL_MISSING` for a model that takes both).
+  `agnes_plan.py still-files` writes each picture's prompt and request files from the
+  prompt templates (`next` writes them and lists the command as the job's `prepare`; a
+  thin spec holds the job by name, never a hand-written prompt).
+  `agnes_dispatch.py frame-urls` uploads a segment's two approved pictures through
+  Skill 74 and records their links in `control/agnes-frame-urls.json`. Whether Agnes
+  accepts a link on the KIE upload host is not proven until the first live clip.
+- **Whole-shot redo is atomic.** A redo that needs both pictures keeps the start picture
+  it already took, so it makes exactly 2 pictures, not 3; the pending envelope names
+  which picture (`picture`, `pictures`) is wanted.
+- `agnes_transitions` is again documented as inert until wired (nothing calls it yet).
+- **Merged with the client-final change (v2.9.211).** The storyboard message and the sender follow the client-final rules: pictures ride in the same chat message as the ask, no file path is ever shown, the client's approval is final. The two-picture clip keeps its start and end pictures in that same message (the sender accepts `(shot, path, "start"|"end")` entries and attaches every one), and the clip-pair lines still name exactly the pictures shown.
+
+## v2.9.214 - 2026-12-01 - fix: wake_agent names the reply target; never ack a failed delivery
+
+- `shared-bridge/wake_agent.sh` now names the reply target when it wakes the agent, and no longer reports a delivery as acknowledged when the delivery failed. INSTRUCTIONS.md and the studio hand-off checks follow. No other runtime changes.
+
+## v2.9.212 - 2026-12-01 - preflight and picture Prompt Builder use the shared KIE prompt enforcer
+
+- `run_preflight/preflight_run.py` no longer holds `PROMPT_FLOOR_CHARS`; check 17
+  judges each storyboard prompt through the shared enforcer
+  (`shared-utils/kie_prompt_enforcer.py`, `KPE.check`). The model is the one the
+  run recorded on the prompt (or the prompts file), else the storyboard step's
+  model in the dispatcher's own table (`dispatch_gates.STEP_MODEL`); an unknown
+  model or a missing enforcer fails closed.
+- `prompt_templates/prompt_builder.py` no longer holds `DEFAULT_FLOOR` or
+  `DEFAULT_CAP`. The manifest's `picture_prompt_band` (19,000 to 20,000, the KIE
+  picture band) still governs first; when it is absent the band comes from
+  `KPE.budget_for` for the lock's or step's model, and no band refuses
+  (`PICTURE_BAND_UNKNOWN`). Nothing is padded.
+- Both modules are declared in `shared-utils/kie_prompt_gates.json` `gate_modules`
+  (no exemptions). New test `run_preflight/test_preflight_picture_model.py`.
+- Agnes stills are untouched (separate change).
+
+## v2.9.211 - 2026-12-01 - the client's word is final, approvals carry their item in the chat, plain-English messages
+
+Docs, client messages and the approval senders (unit U2; the code that records
+the client's word lives in unit U1). Written for every client; no client is
+named anywhere.
+
+- **The client's word is final.** SKILL.md, INSTRUCTIONS.md and QC.md now open
+  with the binding rule: a recorded client approval or keep completes the stage,
+  a failed check is shown once in plain words and never blocks, no extra hoops.
+  The docs no longer say a client keep "never writes a PASS" or send the agent to
+  the operator-decision route; they point to `song_choices.py keep`
+  (`record_client_kept`). "Until Trevor approves" and the Trevor-signed waiver
+  are gone from client-path rules: regeneration waits until the client asks, and
+  the client's recorded chat acceptance is the waiver for their own run
+  (`never_again.check_waiver_for_run`, now used by the real assembler override and
+  motion-gate waiver as well as `approval_runner.check_waiver_receipt`; the words
+  must first be recorded from the run's own chat with `client_acceptance.py`, and
+  a bare "accepted_by client" note is never believed). A new QC line checks that a recorded
+  client approval was never refused or overridden.
+- **MEDIA IN THE CHAT (binding).** Every approval ask carries the thing being
+  approved in the same chat message, in the client's own channel: images inline,
+  videos as a tap-to-watch link, audio and PDF or script as attached files. An
+  ask with nothing attached, or one that points to the Command Center, the studio
+  page or a file path, is a defect. The studio page and Command Center are
+  optional mirrors. New `scripts/core/approval_ask.py` refuses such an ask before
+  anything is sent and then hands it to the one channel-resolving sender
+  `scripts/core/approval_send.py` (unit U1's module, carried here byte for byte so
+  this unit stands on its own; the channel, account and thread always come from
+  the run's recorded chat, never a default). The script, storyboard and
+  character senders and the new `scripts/core/final_delivery_chat.py` go through
+  it, and the keepalive attaches the same files to every approval reminder.
+- **Senders.** `script_approval/stage.py` sends to the chat first with the script
+  attached; a studio publish that returns nothing or raises is best-effort and
+  never stops the chat copy (`sent` is false only when the chat send fails).
+  `storyboard_director/approval_runner.py` sends each picture set in one chat
+  message on the run's own channel, large plans send their contact sheets, and
+  the storyboard card text drops the file path and jargon labels.
+  `character_approval.py present` takes `--target`, sends every view inline and
+  refuses with no pictures or no chat to send to, answers a refused or failed
+  send with a plain envelope (never a traceback) and marks its queued outbox
+  pieces sent so a later resume cannot send the cards twice. `heartbeat/run_watch.py`
+  reports the media each reminder must carry and finishes with "Your video is
+  done! Tap here to watch it: (link)"; `heartbeat/keepalive_core.py` attaches
+  that media (`--media`) to every approval reminder and sends no approval
+  reminder bare. A large storyboard plan puts its question on the last contact
+  sheet, so the question and the pictures are one chat message. The finished
+  video link goes into the chat from `mini-app/video-link-delivery`
+  (`deliver --run-dir`), and the video is marked delivered only after that
+  message went out. A short-balance message counts credits, never dollars.
+- **Plain English.** `references/client-messages.md` is rewritten at a fifth-grade
+  level, with new rows for SCRIPT_NOT_APPROVED, SCRIPT_PDF_NOT_APPROVED,
+  LOCAL_MODEL_LOAD_REFUSED, ACCEPTANCE_RECORD_MISSING, MANUAL_RELABEL,
+  studio-publish-failed, HEARTBEAT_STALLED, HEARTBEAT_EXPIRED and
+  APPROVAL_MEDIA_MISSING. The "why this rule exists" lecture is now an optional
+  "what this means for you" line. `loud_failure.explain_stop` scrubs system
+  words, and `test_stop_explanations_s75.py` fails on any jargon word, on an
+  average sentence over 15 words and on any word over four syllables. The
+  maintainer paragraph moved from CLIENT-GUIDE.md to
+  `scripts/core/style_defaults/README.md`.
+
 ## Unreleased - 2026-11-23 - docs: frame rate, H3 text, six looks, gate inventory
 
 Docs-only pass; no code and no version stamp changes here.

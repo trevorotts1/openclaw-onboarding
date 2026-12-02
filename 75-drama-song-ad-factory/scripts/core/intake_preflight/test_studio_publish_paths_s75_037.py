@@ -23,6 +23,19 @@ bare python3 and a fresh empty HOME), and every test is a zero-argument
 
 No network, no provider, no openclaw binary; writes only under a temp dir.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import argparse
 import contextlib
 import io
@@ -50,9 +63,15 @@ import factory as F   # noqa: E402
 def tmpdir(prefix="ds-studio-pub-"):
     """A private temp dir for one test (CI gives no pytest tmp_path here)."""
     tmp = Path(tempfile.mkdtemp(prefix=prefix))
+    saved_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(tmp / "home")      # staged media never lands in the real home
     try:
         yield tmp
     finally:
+        if saved_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved_home
         shutil.rmtree(str(tmp), ignore_errors=True)
 
 
@@ -104,15 +123,40 @@ class FakeRunner:
     def receipt_target(self, run_dir):
         return self.target
 
-    def openclaw_sender(self, target):
-        def send(message, images):
-            self.sent.append({"target": target, "message": message,
-                              "stills": [str(p) for _n, p in images]})
-        return send
-
     def run(self, run_dir, send, reply=None):
-        send("Storyboard: 1 shot", [("s1", str(Path(run_dir) / "s1.png"))])
+        still = Path(run_dir) / "s1.png"
+        still.write_bytes(b"png")
+        send("Storyboard: 1 shot", [("s1", str(still))])
         return {"action": "waiting"}
+
+
+class ChatSink:
+    """The chat transport (U1): every approval ask goes through approval_send,
+    which hands the argv of `openclaw message send` to this sink."""
+
+    def __init__(self):
+        self.argv = []
+
+    def __call__(self, argv):
+        self.argv.append(list(argv))
+        return {"ok": True}
+
+    @property
+    def sent(self):
+        out = []
+        for a in self.argv:
+            out.append({"target": a[a.index("--target") + 1],
+                        "channel": a[a.index("--channel") + 1],
+                        "message": a[a.index("--message") + 1],
+                        "stills": [a[i + 1] for i, x in enumerate(a) if x == "--media"]})
+        return out
+
+
+def _chat_origin(run, chat="chat-1"):
+    """A real run records which chat the client talks in; a bare chat id is never guessed."""
+    from choice_card.intake_card import delivery_outbox as DO
+    DO.save_origin(str(run), DO.origin_record(channel="telegram", conversation_id=chat))
+
 
 
 def make_run(tmp, studio=True):
@@ -170,12 +214,16 @@ def boom(*args, **kwargs):
 def test_studio_publish_failure_still_sends_the_chat_copy():
     with tmpdir() as tmp:
         run = make_run(tmp, studio=True)
-        fr = FakeRunner(target="chat-1")
-        with patched("_approval_runner", lambda: fr), patched("_studio_publish", boom):
+        fr, chat = FakeRunner(target="chat-1"), ChatSink()
+        _chat_origin(run)
+        with patched("_approval_runner", lambda: fr), patched("_studio_publish", boom), \
+                patched("_chat_runner", chat):
             env = F.cmd_storyboard(ns(run_dir=str(run)))
         assert env["outcome"] == "waiting", env
-        assert len(fr.sent) == 1 and fr.sent[0]["target"] == "chat-1", fr.sent
-        assert fr.sent[0]["message"].startswith("Storyboard"), fr.sent
+        assert len(chat.sent) == 1 and chat.sent[0]["target"] == "chat-1", chat.sent
+        assert chat.sent[0]["message"].startswith("Storyboard"), chat.sent
+        # U1: the chat copy carries the still itself, attached
+        assert len(chat.sent[0]["stills"]) == 1, chat.sent
         assert env["reason_code"] == "studio-publish-failed", env
         assert env["data"]["reason"] == "studio-publish-failed", env
         assert env["data"]["studio_publish"]["outcome"] == "failed", env
@@ -186,12 +234,14 @@ def test_studio_publish_failure_still_sends_the_chat_copy():
 def test_studio_publish_failure_without_a_chat_target_is_still_an_error():
     with tmpdir() as tmp:
         run = make_run(tmp, studio=True)
-        fr = FakeRunner(target="")
-        with patched("_approval_runner", lambda: fr), patched("_studio_publish", boom):
+        fr, chat = FakeRunner(target=""), ChatSink()
+        with patched("_approval_runner", lambda: fr), patched("_studio_publish", boom), \
+                patched("_chat_runner", chat):
             env = F.cmd_storyboard(ns(run_dir=str(run)))
         assert env["outcome"] == "error", env
-        assert env["reason_code"] == "storyboard-failed", env
-        assert fr.sent == [], fr.sent
+        # U1: a run with no chat is a LOUD NO_CHAT_TARGET, never a quiet studio-only ask
+        assert env["reason_code"] == "NO_CHAT_TARGET", env
+        assert chat.sent == [], chat.sent
 
 
 # ── song: a Studio order sees the three songs on its page ───────────────────
@@ -209,7 +259,7 @@ def test_studio_order_publishes_the_delivered_songs():
         assert [os.path.basename(f) for f in pub["files"]] == \
             ["1.mp3", "2.mp3", "3.mp3"], pub
         # the client message the chat delivery built, word for word
-        assert "Reply 1, 2 or 3 to pick your song" in pub["text"], pub
+        assert "Tell me 1, 2 or 3 to pick your song" in pub["text"], pub
 
 
 def test_a_failed_take_is_listening_only_and_never_a_choice():
@@ -219,7 +269,7 @@ def test_a_failed_take_is_listening_only_and_never_a_choice():
         F._song_choices_next(run)
         pub = [p for p in fb.published if p["stage"] == "song"][0]
         assert [c["n"] for c in pub["choices"]] == [1, 2], pub
-        assert "Version 3 did not pass" in pub["text"], pub
+        assert "Song 3 has a note from me" in pub["text"], pub
 
 
 def test_the_song_publish_is_one_round_per_run():

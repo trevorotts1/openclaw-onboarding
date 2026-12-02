@@ -15,6 +15,19 @@ What the unit owes, and what this file proves:
 Fixtures are generic (no client names) and built with ffmpeg at test time.
 Run: python3 core/delivery_variants/test_video_delivery_del05.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import re
 import shutil
@@ -181,6 +194,8 @@ class NoMaster(unittest.TestCase):
 
 class DeliverThePair(unittest.TestCase):
     def setUp(self):
+        if not BURN_FF:
+            self.skipTest("an ffmpeg with the subtitles (libass) filter is required")
         self.t = Path(tempfile.mkdtemp(prefix="del05-"))
         self.master = self.t / "master.mp4"
         _mk_master(self.master)
@@ -334,6 +349,11 @@ class RealRenderOnAFullFrame(unittest.TestCase):
     the captioned cut came out PIXEL-IDENTICAL to the clean one. Frame 30
     (1.0 s, inside the 0.5-1.5 s cue) is the witness.
     """
+
+    @classmethod
+    def setUpClass(cls):
+        if not BURN_FF:
+            raise unittest.SkipTest("an ffmpeg with the subtitles (libass) filter is required")
 
     def test_frame_30_carries_the_caption_on_a_1080x1920_master(self):
         t = Path(tempfile.mkdtemp(prefix="scb-001-playres-"))

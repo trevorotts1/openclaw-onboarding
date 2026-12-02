@@ -3,6 +3,19 @@
 TemporaryDirectory respects TMPDIR; no fixed /tmp path, provider or media call.
 The fixture uses the real full card and existing Store/approval event writers.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 from contextlib import closing
 import hashlib
 import json
@@ -187,7 +200,7 @@ def approve_storyboard(run):
     """Use the existing whole-package presentation and GO handler, no media."""
     from storyboard_director import approval_runner
     run = Path(run)
-    shots, contracts, stills = [], {}, {}
+    shots, contracts, stills, end_stills = [], {}, {}, {}
     for n in range(1, 4):
         sid = "s%d" % n
         shots.append({"shot_id": sid, "song_start": (n - 1) * 8.0, "song_end": n * 8.0,
@@ -206,7 +219,11 @@ def approve_storyboard(run):
         still.parent.mkdir(parents=True, exist_ok=True)
         still.write_bytes(b"synthetic local still %d" % n)
         stills[sid] = str(still)
-    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills)):
+        end_still = run / "storyboard" / (sid + "-end.png")
+        end_still.write_bytes(b"synthetic local end still %d" % n)
+        end_stills[sid] = str(end_still)
+    for name, data in (("shot-list.json", {"shots": shots}), ("contracts.json", contracts), ("stills.json", stills),
+                       ("end-stills.json", end_stills)):
         write_json(run / "storyboard" / name, data)
     # The full card writer already elected approval. Exercise the actual
     # presentation, WAITING_APPROVAL transition and client GO reply.

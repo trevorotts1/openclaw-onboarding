@@ -29,10 +29,24 @@ bridge / claim ledger / wake script / timer:
 Run: python3 checks/test_u3_studio_intake.py
 Exit: 0 all pass · 1 at least one failed
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import sqlite3
 import stat
@@ -50,6 +64,8 @@ SKILL_ROOT = BRIDGE_DIR.parent
 sys.path.insert(0, str(BRIDGE_DIR))
 import studio_bridge as SB  # noqa: E402
 import studio_claim as SC  # noqa: E402
+sys.path.insert(0, str(HERE))
+from card_replies_helper import card_replies  # noqa: E402
 
 PY = sys.executable
 BRIDGE = str(BRIDGE_DIR / "studio_bridge.py")
@@ -174,43 +190,9 @@ class U3Tests(unittest.TestCase):
         return self.bridge(["poll", "--skill-root", str(skill_root),
                             "--runs", str(self.runs), "--base-url", self.base], **over)
 
-    #: The card's own complete reply list, built once (the card is
-    #: deterministic). A one-reply order leaves a session whose `done` is false,
-    #: which the bridge HALTS (S75-106), so these end-to-end runs carry a real,
-    #: complete order: every screen of a campaign answered, then the one recap
-    #: confirmation the studio page sends.
-    _CARD_REPLIES = None
-
     def card_replies(self):
-        if U3Tests._CARD_REPLIES is not None:
-            return list(U3Tests._CARD_REPLIES)
-        factory = str(SKILL_ROOT / "scripts" / "core"
-                      / "intake_preflight" / "factory.py")
-        probe = self.tmp / "card-probe"
-        probe.mkdir(parents=True, exist_ok=True)   # a run folder: purpose flow on
-        replies = []
-        for _ in range(40):
-            argv = [PY, factory, "card", "--step", "--format", "session-json",
-                    "--run-dir", str(probe)]
-            for reply in replies:
-                argv.extend(["--reply", reply])
-            done = subprocess.run(argv, capture_output=True, text=True,
-                                  env=self.env(), cwd=str(SKILL_ROOT))
-            state = json.loads(done.stdout) if done.stdout.strip() else {}
-            question_id = state.get("question_id")
-            if question_id == "recap" or not question_id:
-                break
-            if question_id in ("offer", "link", "audience", "character", "photos"):
-                replies.append("Spring cookie class for local families")
-            elif question_id == "spend":
-                replies.append("$25")
-            elif question_id == "purpose":
-                replies.append("1")            # a campaign: no permission screen
-            else:
-                replies.append("1")
-        replies.append("yes")
-        U3Tests._CARD_REPLIES = list(replies)
-        return replies
+        """The card's own complete reply list (shared helper; see its docstring)."""
+        return card_replies(SKILL_ROOT, self.env(), PY)
 
     # -- 1: capability states + quiet optional poller (D24) --------------------
 
@@ -391,8 +373,9 @@ class U3Tests(unittest.TestCase):
         skill = self.stub_skill_root()
         log = self.tmp / "factory-argv.jsonl"
         STUDIO["line"] = 'DRAMA_ORDER r_fetch01 "Spring Sale"'
+        replies = self.card_replies()
         STUDIO["order"] = {"order_id": "r_fetch01", "client_id": CLIENT,
-                           "title": "Spring Sale", "replies": ["yes"]}
+                           "title": "Spring Sale", "replies": replies}
         STUDIO["fail_get"] = 1                      # the fetch fails once
         p1 = self.poll(skill, DS_KEY=MACHINE_KEY, STUB_FACTORY_LOG=str(log))
         self.assertNotEqual(p1.returncode, 0, "a failed fetch must not look ok")
@@ -408,7 +391,18 @@ class U3Tests(unittest.TestCase):
             con.close()
         self.assertEqual(rows, 1)                    # one owned order, no duplicate
         self.assertEqual(posts, 1)                   # claim posted exactly once
-        # the NEXT poll resumes and completes under the same order
+        # The NEXT poll resumes and completes under the same order. The failed
+        # fetch stored no poll line (it is written only after materialization),
+        # so a second process has no continuity proof for the live lease and the
+        # bridge hands the claim on only when that lease lapses. Lapse it, the
+        # way an hour of waiting would, then poll again.
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute("UPDATE orders SET lease_expires_at = 0"
+                        " WHERE order_id = ?", ("r_fetch01",))
+            con.commit()
+        finally:
+            con.close()
         p2 = self.poll(skill, DS_KEY=MACHINE_KEY, STUB_FACTORY_LOG=str(log))
         self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
         out = json.loads([l for l in p2.stdout.splitlines() if l.strip()][0])
@@ -425,7 +419,8 @@ class U3Tests(unittest.TestCase):
         self.assertEqual(rows, 1)                    # same order, resumed
         self.assertEqual(posts, 1)                   # no second claim post
         self.assertEqual(state_posts, 1)
-        self.assertEqual(len(log.read_text().splitlines()), 2)  # prime + 1 reply
+        self.assertEqual(len(log.read_text().splitlines()),
+                         len(replies) + 1)           # prime + one turn per reply
         # wake failure keeps the request queued; the poll re-emits for retry
         wf = self.bridge(["wake", "--fail", "--reason", "NO_CLI",
                           "--order", "r_fetch01", "--db", out["db"]])
@@ -450,7 +445,7 @@ class U3Tests(unittest.TestCase):
             "import json, os, sys\n"
             "argv = sys.argv[1:]\n"
             "if argv[:2] == ['agent', '--help']:\n"
-            "    sys.stdout.write('  --agent <id>\\n  --deliver  reply back\\n')\n"
+            "    sys.stdout.write('  --agent <id>\\n  --deliver  reply back\\n  --reply-to <t>\\n')\n"
             "    sys.exit(0)\n"
             "if argv[:2] == ['agents', 'bindings']:\n"
             "    sys.stdout.write(os.environ['STUB_BINDINGS'])\n"
@@ -462,6 +457,16 @@ class U3Tests(unittest.TestCase):
         return stub
 
     def test_run_timer_propagates_wake_failure_separately(self):
+        # run-timer.sh's mac contract needs a HOME under the macOS home root
+        # (its own path check); a checkout under a system temp root or on a
+        # Linux runner cannot build such a HOME, so this check cannot run
+        # there. The root is read from the script, never restated here.
+        timer_src = (SKILL_ROOT / "timer-artifacts" / "run-timer.sh").read_text(
+            encoding="utf-8")
+        mac_root = re.search(r"case \"\$HOME\" in\s*\n\s*(/\w+/)\*\)", timer_src)
+        if not mac_root or not str(self.tmp).startswith(mac_root.group(1)):
+            self.skipTest("needs a temp dir under the macOS home root "
+                          "(run-timer.sh mac HOME contract); got %s" % self.tmp)
         # an identity-legal HOME for the mac contract: leaf == stubbed user
         thome = self.tmp / "testuser"
         thome.mkdir()
@@ -481,7 +486,9 @@ class U3Tests(unittest.TestCase):
                            "title": "Spring Sale", "replies": replies}
         bindings = json.dumps(
             [{"agentId": "drama", "match": {"channel": "telegram",
-                                            "accountId": "*"}}])
+                                            "accountId": "*",
+                                            "peer": {"kind": "direct",
+                                                     "id": "1000001"}}}])
 
         def run_timer(openclaw, agent_exit):
             stub = self._stub_openclaw(openclaw, agent_exit)

@@ -29,6 +29,19 @@ Proofs carried here:
 Run: python3 delivery_package/test_delivery_package_e2e.py
 """
 from __future__ import annotations
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 
 import importlib
 import json
@@ -161,6 +174,29 @@ def _write_png(path, salt, size=48, colour=(90, 130, 170)):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_png_bytes(salt, size, colour))
+
+
+def _ffmpeg_has_filters(*names):
+    """True only when the PATH ffmpeg really carries every named filter."""
+    import re
+    import shutil as _sh
+    exe = _sh.which("ffmpeg")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "-hide_banner", "-filters"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return all(re.search(r"(^|\s)%s(\s|$)" % re.escape(n), out, re.M)
+               for n in names)
+
+
+#: Packaging burns captions (DEL-05 subtitles) and title cards (DEL-08
+#: drawtext); an ffmpeg without them cannot produce the twelve items. CI's apt
+#: ffmpeg has both; a stripped Homebrew build has neither.
+RENDER_FILTERS_OK = _ffmpeg_has_filters("drawtext", "subtitles")
+RENDER_FILTERS_REASON = "an ffmpeg with the drawtext and subtitles filters is required"
 
 
 def _ffmpeg(argv):
@@ -305,6 +341,8 @@ class DeliveryPackageEndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not RENDER_FILTERS_OK:
+            raise unittest.SkipTest(RENDER_FILTERS_REASON)
         cls.tmp = Path(tempfile.mkdtemp(prefix="del13-e2e-"))
         cls.run_dir = build_real_run(cls.tmp / "run")
         # the run is NON-EMPTY and carries real inputs, not fixture bytes

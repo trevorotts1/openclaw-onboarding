@@ -8,6 +8,19 @@ or malformed -- never silently sorted or invented. stdlib only, $0, no provider.
 
 Run: python3 scripts/core/keyframes/test_keyframes.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
 import sys
@@ -189,3 +202,37 @@ if __name__ == "__main__":
     test_run()
     print("\n%s" % ("PASS 24/24" if not FAILS else "FAIL: %s" % ", ".join(FAILS)))
     sys.exit(1 if FAILS else 0)
+
+
+# --- Trevor 2026-12-01: a START and an END picture for every clip ---------
+
+def _two_shots():
+    return [{"shot_id": "s1", "song_start": 0.0, "song_end": 5.0},
+            {"shot_id": "s2", "song_start": 5.0, "song_end": 10.0,
+             "lip_sync": True}]
+
+
+def test_manifest_v2_plans_two_frames_per_clip_and_one_for_lipsync():
+    m = K.build_manifest(_two_shots())
+    assert m["schema_version"] == "blackceo.keyframes/v2"
+    a, b = m["keyframes"]
+    assert [f["role"] for f in a["frames"]] == ["start", "end"]
+    assert a["frames_per_clip"] == 2 and a["end_frame_supported"] is True
+    assert [f["role"] for f in b["frames"]] == ["start"]
+    assert b["frames_per_clip"] == 1 and b["end_frame_supported"] is False
+    assert m["picture_count"] == 3
+
+
+def test_manifest_records_a_start_only_model_plainly():
+    m = K.build_manifest(_two_shots()[:1], model_id="minimax-h3/image-to-video")
+    row = m["keyframes"][0]
+    assert row["frames_per_clip"] == 1 and row["end_frame_supported"] is False
+    assert row["end_frame_reason"].startswith("END_FRAME_UNSUPPORTED:minimax-h3")
+    two = K.build_manifest(_two_shots()[:1], model_id="bytedance/seedance-2-5")
+    assert two["keyframes"][0]["frames_per_clip"] == 2
+
+
+def test_digest_changes_when_the_frames_change():
+    one = K.build_manifest(_two_shots()[:1], model_id="minimax-h3/image-to-video")
+    two = K.build_manifest(_two_shots()[:1])
+    assert one["shot_set_digest"] != two["shot_set_digest"]

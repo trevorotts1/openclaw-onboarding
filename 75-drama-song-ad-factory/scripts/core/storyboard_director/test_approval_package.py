@@ -3,6 +3,19 @@
 
 Run: python3 core/storyboard_director/test_approval_package.py  (stdlib, no spend)
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import importlib
 import os
 import sys
@@ -49,8 +62,11 @@ def test_card_and_image_for_every_shot():
     for sid, it in zip(("s1", "s2", "s3"), pkg["items"]):
         for k in ("time", "line", "meaning", "where_action", "face_emotion", "still"):
             check("%s has %s" % (sid, k), bool(it[k]), it)
-        check("%s card and picture both in the message" % sid,
-              ('"%s"' % it["line"]) in pkg["message"] and it["still"] in pkg["message"])
+        # U2: the card is plain words; the picture rides as its own image and
+        # its file path is never printed in the client's message.
+        check("%s card is in the message and its picture path is not" % sid,
+              ('"%s"' % it["line"]) in pkg["message"] and it["still"] not in pkg["message"]
+              and it["still"] in pkg["images"])
     os.remove(stills["s2"])
     try:
         AP.build(shots, contracts, stills)
@@ -113,7 +129,8 @@ def test_edit_resends_only_that_shot():
                                  {"character_action": "standing at the sink"}, make_still)
     check("only shot 2's still regenerated", made == ["s2"], made)
     check("message names shot 2 only", "Shot 2 " in msg and "Shot 1 " not in msg and "Shot 3 " not in msg, msg)
-    check("message shows new card and new picture", "standing at the sink" in msg and s2["s2"] in msg, msg)
+    check("message shows the new card and no file path",
+          "standing at the sink" in msg and s2["s2"] not in msg, msg)
     check("other stills untouched", s2["s1"] == stills["s1"] and s2["s3"] == stills["s3"])
 
 

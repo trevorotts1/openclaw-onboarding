@@ -3203,7 +3203,7 @@ jobs:
           # loop re-discovers test_*.py, so the next wave's tests join
           # without edits).
           # numpy so the singing-detector suite really runs (it skips itself without it)
-          python3 -m pip install --quiet numpy opencv-python-headless
+          python3 -m pip install --quiet numpy opencv-python-headless pytest
           # ffmpeg so the singing-detector suites can decode their mp3 fixtures;
           # tesseract so the book-orientation suite (FU-U10) can read the cover title.
           # One apt-get update for both.
@@ -4165,6 +4165,18 @@ jobs:
           fi
           python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
           echo "✓ 75-drama-song-ad-factory/tests/test_clean_install_discovery.py"
+
+      - name: "Never-run suite: 75-drama-song-ad-factory/tests/test_s75_isolation_entry.py"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="75-drama-song-ad-factory/tests/test_s75_isolation_entry.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ suite is absent from this checkout: $t"; exit 1
+          fi
+          python3 -m pip install --quiet pytest
+          python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ 75-drama-song-ad-factory/tests/test_s75_isolation_entry.py"
 
       - name: "Never-run suite: Skill 75 supported-install fixtures (with a 999-setup checkout)"
         shell: bash

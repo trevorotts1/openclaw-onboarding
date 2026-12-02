@@ -755,7 +755,8 @@ def _studio_apply_shot_notes(cmd, sid, run_dir, stage, notes, answer):
         row = {"note": note, "action": action,
                "shot_ids": data.get("shot_ids") or (
                    [data["shot_id"]] if data.get("shot_id") else []),
-               "reason_code": env.get("reason_code")}
+               "reason_code": env.get("reason_code"),
+               "pictures": data.get("pictures")}
         applied.append(row)
         shot_ids.extend(s for s in row["shot_ids"] if s not in shot_ids)
         rest.pop(0)
@@ -766,13 +767,16 @@ def _studio_apply_shot_notes(cmd, sid, run_dir, stage, notes, answer):
             return envelope(
                 cmd, sid, "waiting", "regenerate_still",
                 "The client's storyboard answer names several shots. Shot %s "
-                "needs its still made again before that change is recorded; "
+                "needs its %s picture made again before that change is recorded; "
                 "%d note(s) stay queued and apply on the next `next` once the "
-                "still is on disk."
-                % (", ".join(row["shot_ids"]) or "?", len(rest) + 1),
+                "picture is on disk."
+                % (", ".join(row["shot_ids"]) or "?",
+                   data.get("picture") or "start", len(rest) + 1),
                 data={"stage": stage, "approval": "storyboard",
                       "answer": answer, "notes": [note] + rest,
                       "applied": applied, "shot_ids": shot_ids,
+                      "picture": data.get("picture"),
+                      "pictures": data.get("pictures"),
                       "command": None})
         # A note that can never apply (unknown shot, unusable text): its row
         # carries the refusal and the remaining notes still get their turn.
@@ -955,27 +959,37 @@ def cmd_storyboard(a):
         return envelope("storyboard", sid, "error", "approval-runner-missing",
                         "storyboard_director/approval_runner.py not importable.")
     studio = _studio_order(run_dir)
-    target = a.target or ar.receipt_target(run_dir)
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    import approval_send as _AS                               # noqa: PLC0415
+    # The client's own chat: the explicit target, the card's recorded target,
+    # else the run's origin. A studio page is only ever an EXTRA copy.
+    target = a.target or ar.receipt_target(run_dir) or _AS.chat_target(run_dir)
     sent, stills = [], []
     studio_failure = {}
 
     def send(message, images):
-        delivered = False
+        # M11/A4: every approval that shows pictures goes to the chat WITH the
+        # pictures attached; the studio page is a best-effort extra copy.
         if studio:
             try:
-                delivered = _studio_publish(run_dir, studio, "storyboard", message,
-                                            [p for _n, p in images],
-                                            choices=list(STUDIO_CHOICES["storyboard"])) is not None or delivered
+                _studio_publish(run_dir, studio, "storyboard", message,
+                                [p for _n, p in images],
+                                choices=list(STUDIO_CHOICES["storyboard"]))
             except Exception as e:   # S75-037: a studio outage must not silence the chat
-                if not target:
-                    raise
                 studio_failure["detail"] = str(e)[:300]
-        if target:
-            ar.openclaw_sender(target)(message, images)
-            delivered = True
-        if not delivered:       # nowhere to send: hand the cards back to the caller
-            sent.append(message)
-            stills.extend(p for _n, p in images)
+        if not target:
+            raise _AS.ApprovalSendError(
+                _AS.NO_CHAT_TARGET, "no chat is recorded for this run, so the storyboard "
+                "was NOT sent. Record the client's chat for this run, then send it again.")
+        message = _AS.scrub_paths(message)      # the picture is attached, never a path
+        if images:
+            _AS.send_approval_request(run_dir, "storyboard", message,
+                                      media=[p for _n, p in images], target=target,
+                                      runner=_chat_runner)
+        else:
+            _AS.send_text_part(run_dir, message, target=target, runner=_chat_runner)
 
     try:
         r = ar.run(run_dir, send, reply=a.reply)
@@ -1002,22 +1016,48 @@ def cmd_storyboard(a):
                     data=data)
 
 
+#: The chat transport for approval asks: None = the real `openclaw message send`
+#: (channel_send._run_send). Tests inject a capture here; nothing else sets it.
+_chat_runner = None
+
+
 def _deliverer(a, out):
-    """The client-delivery sink: `openclaw message send` (intake_card.openclaw_send_argv)
-    to --target; with no --target the message is handed back for the chat."""
+    """The client-delivery sink for the script ask: the ONE approval sender
+    (approval_send). The first message carries the script file attached, in the
+    client's own channel; later parts of the same text follow as plain parts.
+    With no chat recorded for the run the ask is NOT sent and the error says
+    so loudly (NO_CHAT_TARGET); it is never silently handed back."""
     target = getattr(a, "target", "") or ""
+    run_dir = str(Path(getattr(a, "run_dir", "") or ".").expanduser().resolve())
+    first = {"yes": True}
 
     def deliver(text):
         out.append(text)
-        if target:
-            import subprocess
-            core = Path(__file__).resolve().parent.parent
-            if str(core) not in sys.path:
-                sys.path.insert(0, str(core))
-            from choice_card.intake_card import intake_card as _card  # noqa: PLC0415
-            r = subprocess.run(_card.openclaw_send_argv(target, text), capture_output=True, text=True)
-            if r.returncode != 0:
-                raise RuntimeError("client delivery failed: %s" % (r.stderr or r.stdout)[:200])
+        core = Path(__file__).resolve().parent.parent
+        if str(core) not in sys.path:
+            sys.path.insert(0, str(core))
+        import approval_send as _AS                       # noqa: PLC0415
+        from script_approval import script_approval as _SA  # noqa: PLC0415
+        if not _AS.chat_target(run_dir, target or None):
+            # No chat is recorded for this run: nothing can be sent. The text
+            # is handed back to the caller, and the envelope says so LOUDLY.
+            deliver.no_chat_target = True
+            return
+        try:
+            if first["yes"]:
+                first["yes"] = False
+                pdf = _SA.approval_file_path(run_dir)
+                _AS.send_approval_request(run_dir, "script", text,
+                                          media=[pdf] if pdf else [],
+                                          target=target or None, runner=_chat_runner)
+            else:
+                _AS.send_text_part(run_dir, text, target=target or None,
+                                   runner=_chat_runner)
+        except _AS.ApprovalSendError as exc:
+            raise RuntimeError("client delivery failed: %s" % exc)
+        except Exception as exc:                          # noqa: BLE001
+            raise RuntimeError("client delivery failed: %s" % str(exc)[:200])
+    deliver.no_chat_target = False
     return deliver
 
 
@@ -1027,6 +1067,43 @@ def _script_reply_context(a):
               ("presentation_ask_id", "presentation_ask_id"), ("run_id", "run_id"))
     return {field: getattr(a, flag) for field, flag in fields
             if getattr(a, flag, None) not in (None, "")}
+
+
+def _autofill_reply_context(run_dir, ctx, reply, approval, events):
+    """A11: the client's plain "approve" in their own chat is enough. When the
+    caller carries no reply identity and the run has EXACTLY ONE open ask that
+    was sent to the client's recorded chat, the source, run and ask are filled
+    in from the record. Anything else (zero or several open asks, no recorded
+    chat) is left exactly as given so the existing provenance gate decides."""
+    ctx = dict(ctx or {})
+    if all(ctx.get(k) for k in ("source", "source_ref", "presentation_ask_id", "run_id")):
+        return ctx
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_send as _AS                          # noqa: PLC0415
+        rec = approval.record_for(run_dir)
+        origin = _AS.origin_id(run_dir)
+        if not isinstance(rec, dict) or not rec.get("sent") or not origin:
+            return ctx
+        asks = events.open_asks(rec)
+        if len(asks) != 1:
+            return ctx
+        run_id = ((rec.get("run") or {}).get("run_id")
+                  or (rec.get("reply_contract") or {}).get("run_id"))
+        if not run_id:
+            return ctx
+        ask_id = asks[0].get("ask_id")
+        digest = hashlib.sha256(("%s|%s|%s" % (origin, ask_id, str(reply).strip().lower()))
+                                .encode("utf-8")).hexdigest()[:20]
+        ctx.setdefault("source", "client")
+        ctx.setdefault("source_ref", "chat:%s:%s" % (origin, digest))
+        ctx.setdefault("presentation_ask_id", ask_id)
+        ctx.setdefault("run_id", run_id)
+    except Exception:                                        # noqa: BLE001 - never invent identity
+        return dict(ctx)
+    return ctx
 
 
 def _script_presentation_context(run_dir, approval, events):
@@ -1065,6 +1142,7 @@ def _script_gate(run_dir, a, reply):
                 return None
     context = _script_reply_context(a) if reply is not None else {}
     if reply is not None:
+        context = _autofill_reply_context(str(run_dir), context, reply, _approval, _events)
         try:
             admitted = _approval.reply_provenance(str(run_dir), context=context, reply=reply)
             if not isinstance(admitted, dict) or type(admitted.get("ok")) is not bool:
@@ -1082,11 +1160,15 @@ def _script_gate(run_dir, a, reply):
         admission = _production_admission(run_dir)
         if admission.get("ok") and admission.get("run_id"):
             context["run_id"] = admission["run_id"]
+    deliverer = _deliverer(a, out)
     try:
-        r = _stage.run_stage(str(run_dir), _deliverer(a, out), reply=reply,
+        r = _stage.run_stage(str(run_dir), deliverer, reply=reply,
                              context=context, studio_publish=publisher)
     except Exception as e:  # noqa: BLE001 - delivery failed: stay paused, resume re-sends
         return {"outcome": "error", "problems": [str(e)[:200]], "messages": out}
+    if deliverer.no_chat_target:
+        r["warning"] = ("NO_CHAT_TARGET: no chat is recorded for this run, so the script was "
+                        "NOT sent. Record the client's chat for this run, then send it.")
     r["delivered"] = out
     r["approval_context"] = _script_presentation_context(run_dir, _approval, _events)
     return r
@@ -1106,8 +1188,12 @@ def _sa_envelope(cmd, sid, r):
             return envelope(cmd, sid, "waiting", r["reason_code"],
                             r.get("detail") or "Carry the actual client reply and presentation identity.", data=r)
         return envelope(cmd, sid, "waiting", "SCRIPT_AWAITING_APPROVAL",
-                        "The client has the script. No song until they reply. Use script-reply "
-                        "with their words, client source reference, run ID and presentation ask ID.", data=r)
+                        "The client has the script in their chat. No song until they reply. "
+                        "Record their words with script-reply (the chat, run and open ask are "
+                        "filled in for you when exactly one ask is open). Their word is final.",
+                        data=dict(r, client_explanation={"message": (
+                            "I sent you your script and song words. Say approve if you "
+                            "like it, or tell me what to change.")}))
     return envelope(cmd, sid, "ok", "script-approved",
                     "Script approved (or not asked for). Run `next` for the music stage.", data=r)
 
@@ -1142,8 +1228,7 @@ def _studio_publish_song(run_dir):
         if _c not in sys.path:
             sys.path.insert(0, _c)
         from song_choices import song_choices as _sc   # noqa: PLC0415
-        failed = sorted(int(k) for k in concerns if str(k).isdigit())
-        text = _sc.client_message(st.get("offered") or {}, failed, concerns=concerns)
+        text = _sc._state_message(st)
     except Exception:   # noqa: BLE001 - no message, no publish; the page keeps waiting
         return None
     files = [str(p) for p in (st.get("presented") or [])]
@@ -1285,6 +1370,51 @@ def _recap_hold(run_dir):
                                "stage stays closed without the recap gate."}
     return fr.hold(str(run_dir))
 
+_PLAIN_MUSIC_WAIT = ("Your song is not finished yet. If you already told me which one "
+                     "you like, I am saving your choice now. If not, tell me the "
+                     "number of the song you like.")
+_PLAIN_SONG_WAIT = {
+    "SONG_PICK_MISSING": ("Your songs are in the chat. Tell me the number you like, "
+                          "or tell me what to change."),
+    "ACCEPTANCE_NOT_PROVEN": ("I could not finish checking one of your songs. You can "
+                              "still pick the one you like - your choice is final."),
+    "SONG_CONSTITUENT_EVIDENCE_MISSING": ("I could not finish checking one of your songs. "
+                                          "You can still pick the one you like - your "
+                                          "choice is final."),
+}
+
+
+def _apply_client_keep(run_dir):
+    """F01: the client's recorded keep is HONOURED. Returns (kind, info):
+    ("applied", n) when the pick was recorded (pick.json carries client_kept),
+    ("ask", question) when the client said keep without naming a version while
+    several were sent, ("none", None) when there is no keep to apply, or
+    ("error", text). Never blocks the music row and never buys anything."""
+    sc = _core_mod("song_choices")
+    if sc is None:
+        return "none", None
+    try:
+        dec = sc.fork_decision(str(run_dir))
+    except Exception as exc:                          # noqa: BLE001
+        return "error", repr(exc)[:200]
+    if not isinstance(dec, dict) or dec.get("answer") != "keep_one":
+        return "none", None
+    st = sc._state(str(run_dir)) or {}
+    n = ""
+    kept_vid = str(dec.get("client_kept") or "")
+    if kept_vid:
+        inv = {str(v): str(k) for k, v in (st.get("variants") or {}).items()}
+        n = inv.get(kept_vid, kept_vid if kept_vid in ("1", "2", "3") else "")
+    n = n or sc._named_version(dec.get("reply")) or sc._sole_presented_version(str(run_dir))
+    if not n:
+        return "ask", sc.WHICH_ONE
+    try:
+        sc.record_pick(str(run_dir), n, who=dec.get("who"))
+    except Exception as exc:                          # noqa: BLE001
+        return "error", str(exc)[:200]
+    return "applied", n
+
+
 def music_stage(run_dir, owner, action, run_id=None, reason=None,
                 retryable=False, qc=None, lease_s=3600, operator_decision=None):
     """One guarded lifecycle step on the music row. Returns _mres(...).
@@ -1418,6 +1548,16 @@ def music_stage(run_dir, owner, action, run_id=None, reason=None,
                              why[why.find("OPERATOR_DECISION_REJECTED:"):]
                              if "OPERATOR_DECISION_REJECTED:" in why else why[:500])
         hold = _song_hold(run_dir)
+        if hold and operator_decision is None and hold.get("reason_code") in (
+                "SONG_CONSTITUENT_EVIDENCE_MISSING", "ACCEPTANCE_NOT_PROVEN",
+                "SONG_PICK_MISSING"):
+            # F01: a recorded "keep" from the client records the pick and the
+            # stage goes on. The meters stay as measured; they never overrule.
+            _kind, _info = _apply_client_keep(run_dir)
+            if _kind == "applied":
+                hold = _song_hold(run_dir)
+            elif _kind == "ask":
+                hold = {"reason_code": "SONG_PICK_MISSING", "detail": _info}
         if hold:
             code, why = hold["reason_code"], hold.get("detail") or hold.get("next_action", "")
             if code == "SONG_GATE_BROKEN":
@@ -1445,8 +1585,12 @@ def music_stage(run_dir, owner, action, run_id=None, reason=None,
                     row = st.heartbeat(rid, MUSIC, owner,
                                        lease_s=max(lease_s, _APPROVAL_LEASE_S))
                     return _mres("waiting", "SONG_FAILURE_AWAITING_CLIENT",
-                                 "%s. My notes: %s" % (sc.FAILURE_FORK, why), row)
-                if dec.get("answer") in ("redo_all", "new_three"):
+                                 "%s (Agent: the client's choice is final. When they approve "
+                                 "or pick any song, record it with `song_choices.py pick "
+                                 "--reply \"<their words>\"`; a redo they ask for is recorded "
+                                 "with `song_choices.py fork --reply \"<their words>\"`.)"
+                                 % sc.FAILURE_FORK, row)
+                if dec.get("answer") in ("redo_all", "new_three", "redo_one"):
                     # The client ASKED for a fresh round. The row goes back to
                     # RUNNING under the live owner (the one transition
                     # state_store allows from a waiting state) and the worker
@@ -1459,8 +1603,12 @@ def music_stage(run_dir, owner, action, run_id=None, reason=None,
                     return _mres("ok", "music-client-redo",
                                  "client chose %r; run the next round with "
                                  "`music --action start` (same owner)" % dec.get("answer"), row)
-                why = "client kept a take (%r), but the measured gates still " \
-                      "hold: %s" % (dec.get("answer"), why)
+                # The client kept a take: that is final. Whatever hold is left
+                # is not a measured gate; wait and say what it is, never block.
+                code = "SONG_PICK_MISSING"
+                why = ("The client kept a song, but recording the pick did not "
+                       "finish: %s. Run `song_choices.py pick --reply \"<their "
+                       "words>\"` again." % why)
             if code != "SONG_PICK_MISSING":
                 return block(code, why)
             if state == "QC":
@@ -1522,13 +1670,20 @@ def _music_song_pick(a, run_dir):
         from song_choices import song_choices as _sc   # noqa: PLC0415
         try:
             label = _sc.record_pick(str(run_dir), a.reply)
-        except _sc.ChoiceError:
-            if _sc.parse_fork_answer(a.reply) is None:
+        except _sc.ChoiceError as ce:
+            if str(ce).startswith("ASK: "):
+                # approved with no version named while several were sent:
+                # ONE short question, nothing recorded
+                return envelope("music", sid, "waiting", "SONG_WHICH_VERSION",
+                                "Ask the client this one question: %s" % str(ce)[5:],
+                                data={"stage": MUSIC, "ask": str(ce)[5:]})
+            if _sc.parse_fork_answer(a.reply) is None or \
+                    not (_sc._state(str(run_dir)) or {}).get("required"):
                 raise
             rec = _sc.record_fork_decision(str(run_dir), a.reply)
             return envelope("music", sid, "ok", "song-fork-recorded",
-                            "The client answered the song-failure fork; the answer is "
-                            "%r." % rec["answer"],
+                            "The client's answer is recorded as %r. Their choice is "
+                            "final." % rec["answer"],
                             data={"stage": MUSIC, "fork": rec})
         return envelope("music", sid, "ok", "song-picked",
                         "Picked: %s. Run `next` for the next stage." % label,
@@ -1619,10 +1774,23 @@ def cmd_final_recap(a):
         return envelope("final-recap", str(sid), "error",
                         getattr(e, "code", "FINAL_RECAP_BROKEN"),
                         str(getattr(e, "detail", str(e)))[:500])
+    # A7: the recap goes to the client's own chat with the picked song and the
+    # storyboard sheet attached. "go" in that chat records the Go.
+    sent = None
+    try:
+        sent = fr.send_recap(str(run_dir), target=getattr(a, "target", "") or None,
+                             runner=_chat_runner)
+    except Exception as e:  # noqa: BLE001 - loud, and the built recap is kept
+        return envelope("final-recap", str(sid), "error",
+                        getattr(e, "code", "FINAL_RECAP_NOT_SENT"),
+                        "The recap was built but NOT sent to the client: %s" % str(e)[:300],
+                        data={"path": fr.recap_path(str(run_dir)), "recap": doc})
     return envelope("final-recap", str(sid), "ok", "FINAL_RECAP_BUILT",
-                    "Show this recap to the operator. The video stage opens only on "
-                    "their Go for digest %s." % doc["recap_digest"],
-                    data={"path": fr.recap_path(str(run_dir)), "recap": doc})
+                    "The recap is in the client's chat with the song and the pictures "
+                    "attached. When they say go, run `factory.py production-go --run-dir "
+                    "<dir> --reply \"<their words>\"`. Their word is final.",
+                    data={"path": fr.recap_path(str(run_dir)), "recap": doc,
+                          "sent": {"channel": sent.get("channel"), "media": len(sent.get("media") or [])}})
 
 def cmd_production_go(a):
     """production-go --run-dir D --go P: record the operator's Go.
@@ -1635,6 +1803,26 @@ def cmd_production_go(a):
     if fr is None:
         return envelope("production-go", str(sid), "error", "FINAL_RECAP_BROKEN",
                         "final_recap is not on this box; the video stage stays closed.")
+    reply = getattr(a, "reply", None)
+    if reply is not None and not getattr(a, "go", None):
+        # A7: the client's "go" in their own chat IS the Go (operator = their
+        # chat id, digest = the recap they were just shown).
+        try:
+            out = fr.record_chat_go(str(run_dir), reply, who=getattr(a, "who", None))
+        except Exception as e:  # noqa: BLE001
+            return envelope("production-go", str(sid), "rejected",
+                            getattr(e, "code", "PRODUCTION_GO_INVALID"),
+                            str(getattr(e, "detail", str(e)))[:500])
+        if out is None:
+            return envelope("production-go", str(sid), "waiting", "PRODUCTION_GO_NOT_A_GO",
+                            "That reply does not say go. Ask the client one short question: "
+                            "Should I start making your video now?")
+        return envelope("production-go", str(sid), "ok", "PRODUCTION_GO_RECORDED",
+                        "The client said go. Run `next` for the video stage.",
+                        data={"path": fr.go_path(str(run_dir)), "go": out})
+    if not getattr(a, "go", None):
+        return envelope("production-go", str(sid), "error", "PRODUCTION_GO_INVALID",
+                        "Give the client's own words with --reply, or a Go file with --go.")
     try:
         go = _load(a.go)
     except (OSError, ValueError) as e:
@@ -2041,6 +2229,11 @@ def _proven_storyboard(run_dir, run_id=""):
         return False, {"missing": "gate.json shots or approval.json approved"}
     stills = _read_json(sb / "stills.json")
     paths = [v for v in (stills or {}).values() if isinstance(v, (str, Path))]
+    # Trevor 2026-12-01: a clip's approved END picture is part of the proof too.
+    end_stills = _read_json(sb / "end-stills.json")
+    end_paths = [v for v in (end_stills or {}).values() if isinstance(v, (str, Path))]
+    n_stills = len(paths)
+    paths += end_paths
     missing = []
     for p in paths:
         try:
@@ -2051,8 +2244,10 @@ def _proven_storyboard(run_dir, run_id=""):
             missing.append(str(p))
     ev = {"artifacts": ["storyboard/gate.json", "storyboard/approval.json",
                         "storyboard/stills.json"],
-          "approved_shots": len(shots), "stills": len(paths),
+          "approved_shots": len(shots), "stills": n_stills,
           "stills_missing": missing}
+    if end_paths:
+        ev["end_stills"] = len(end_paths)
     return (not missing), ev
 
 def _proven_music(run_dir, run_id=""):
@@ -2604,6 +2799,172 @@ def _agnes_segment_total(run_dir, method, prog):
         except Exception:                         # noqa: BLE001
             pass
     return -(-delivered // 10)                    # ceil(delivered / 10), A5.1
+
+#: Trevor 2026-12-01: every Agnes clip uses TWO approved pictures, a START
+#: (first_frame) and an END (last_frame): 10 clips = 20 pictures.
+AGNES_FRAME_ROLES = ("start", "end")
+AGNES_FRAME_URLS = "agnes-frame-urls.json"
+
+
+AGNES_FRAME_EXTS = (".png", ".jpg")   # the still door saves what Agnes sent
+
+
+def _agnes_frame_path(run_dir, n, role):
+    """Where segment ``n``'s ``role`` picture lives (the keyframe job saves it).
+
+    One finder for every reader (``frame_support.frame_paths``): the plain
+    .png or .jpg first, else a picture saved under a ``-rN`` retry name for
+    this segment and role (the highest ``rN``); when none exists, the .png
+    path.
+    """
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from frame_support import frame_paths as FP
+    return Path(FP.picture_path(str(run_dir), int(n), role))
+
+
+def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
+    """Two jobs per segment, start and end, skipping a picture already made."""
+    jobs = []
+    prepared = {}
+    af = _approved_frames()
+    for n in range(1, int(total) + 1):
+        if af is not None:
+            af.adopt(run_dir, n)      # the approved pictures ARE the clip's pictures
+        for role in AGNES_FRAME_ROLES:
+            path = _agnes_frame_path(run_dir, n, role)
+            try:
+                made = path.is_file() and path.stat().st_size > 0
+            except OSError:
+                made = False
+            if made:
+                continue
+            job = {"segment": n, "role": role,
+                   "command": command.replace("{SEGMENT}", str(n))
+                                     .replace("{ROLE}", role),
+                   "prepare": ("python3 scripts/core/agnes_plan/agnes_plan.py "
+                               "still-files --run-dir \"$RUN\" --segment %d "
+                               "--clips %d" % (n, int(total)))}
+            # The prompt and request files this job reads are written from the
+            # prompt templates, never by hand. A thin spec refuses by name and
+            # the job is held rather than handed out with a hand-written prompt.
+            if n not in prepared:
+                prepared[n] = _agnes_prepare_still_files(run_dir, n, total, delivered_s)
+            err = prepared[n]
+            if err:
+                job["held"] = err      # do not run: the prompt files are not on disk
+            if af is None:             # no binding module: refuse by name, never skip
+                job["held"] = AGNES_FRAME_BINDING_UNAVAILABLE
+            jobs.append(job)
+    return jobs
+
+
+def _agnes_prepare_still_files(run_dir, n, total, delivered_s=None):
+    """Write segment ``n``'s two prompt and request files; None or a reason code."""
+    ap = _core_mod("agnes_plan")
+    if ap is None:
+        return "AGNES_PLAN_MISSING"
+    try:
+        ap.write_still_files(run_dir, n, total_clips=total, delivered_s=delivered_s)
+    except Exception as exc:                          # noqa: BLE001
+        return str(getattr(exc, "code", None) or "AGNES_STILL_FILES_FAILED")
+    return None
+
+
+AGNES_FRAME_BINDING_UNAVAILABLE = "AGNES_FRAME_BINDING_UNAVAILABLE"
+
+
+def _approved_frames():
+    """frame_support.approved_frames, or None when it cannot be imported.
+
+    None is never a pass: callers refuse with AGNES_FRAME_BINDING_UNAVAILABLE."""
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        from frame_support import approved_frames
+        return approved_frames
+    except Exception:                               # noqa: BLE001
+        return None
+
+
+def _agnes_frame_status(run_dir, n):
+    """``(ready, reason, urls)`` for segment ``n``'s two pictures.
+
+    ``agnes-keyframes-missing`` (no start picture), ``agnes-end-still-missing``
+    (a start picture but no end picture) or ``AGNES_FRAME_URL_MISSING`` (a
+    picture with no web link: Agnes takes links only, never a local path) hold
+    the segment back; a segment is never handed out with one picture.
+    """
+    af = _approved_frames()
+    if af is None:
+        return False, AGNES_FRAME_BINDING_UNAVAILABLE, {}
+    af.adopt(run_dir, n)              # an empty slot takes the picture the client approved
+    made = {}
+    for role in AGNES_FRAME_ROLES:
+        path = _agnes_frame_path(run_dir, n, role)
+        try:
+            made[role] = path.is_file() and path.stat().st_size > 0
+        except OSError:
+            made[role] = False
+    if not made["start"]:
+        return False, "agnes-keyframes-missing", {}
+    if not made["end"]:
+        return False, "agnes-end-still-missing", {}
+    bound = af.refusal(run_dir, n)
+    if bound:
+        return False, bound["reason_code"], {}
+    book = _read_json(Path(run_dir) / "control" / AGNES_FRAME_URLS, {}) or {}
+    urls = {}
+    for role in AGNES_FRAME_ROLES:
+        url = book.get("keyframe-seg-%d-%s" % (n, role)) if isinstance(book, dict) else None
+        if not (isinstance(url, str) and url.startswith("https://")):
+            return False, "AGNES_FRAME_URL_MISSING", {}
+        urls[role] = url
+    return True, None, urls
+
+
+def _agnes_run_card(run_dir):
+    """The run's card record, the four picks filled in from the run folder."""
+    rec = _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {}
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        from style_defaults import card_gate as CG
+        return CG.fill_from_run(rec, run_dir)
+    except Exception:  # noqa: BLE001 - keep the plain receipt; the gate stays shut
+        return rec
+
+
+def _agnes_write_segment_request(run_dir, n, urls):
+    """Write ``generation/segments/segment-N-req.json`` with BOTH frames.
+
+    ``first_frame`` is the approved start picture's link and ``last_frame`` the
+    approved end picture's link; ``frame_bindings`` records each picture's file
+    and bytes so the request names exactly what was approved.
+    """
+    import hashlib
+    bindings = {}
+    for field, role in (("first_frame", "start"), ("last_frame", "end")):
+        path = _agnes_frame_path(run_dir, n, role)
+        bindings[field] = {"role": role, "path": str(path),
+                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                           "url": urls[role]}
+    gate = _read_json(Path(run_dir) / "storyboard" / "gate.json", {}) or {}
+    request = {"first_frame": urls["start"], "last_frame": urls["end"],
+               "segment": n, "frame_bindings": bindings,
+               "card_receipt": _agnes_run_card(run_dir),
+               "storyboard": {"shots": gate.get("shots") or [],
+                              "review": gate.get("review")}}
+    target = Path(run_dir) / "generation" / "segments" / ("segment-%d-req.json" % n)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(request, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(str(tmp), str(target))
+    return str(target)
+
 
 def _agnes_wait_reason(prog):
     """Why `next` answers waiting instead of a segment job (SPEC A11)."""
@@ -4134,6 +4495,7 @@ _PLACEHOLDER_WHERE = {
     "COST_MINOR": "the request's estimated cost in minor units, reserved on the spend ledger",
     "REQUIRED_CHECKS": "qc_gate.STAGE_REQUIRED for this stage",
     "SEGMENT": "the segment number this job makes (one job per segment, 1-based)",
+    "ROLE": "which of the clip's two pictures this job makes: start (first_frame) or end (last_frame)",
     "LENGTH_S": "the chosen ad length in seconds (`control/method.json` chosen_length_s)",
 }
 
@@ -4237,7 +4599,7 @@ def price_for_stage(run_dir, stage):
     component = _PAID_STAGE_LINE.get(stage)
     if component is None:
         return None
-    receipt = _read_json(Path(run_dir) / "control" / "card-receipt.json", {}) or {}
+    receipt = _agnes_run_card(run_dir)
     answers = receipt.get("answers")
     if not isinstance(answers, dict):
         answers = receipt
@@ -4366,11 +4728,15 @@ def _next_stage(a, *, boot_snapshot=None):
             if (first_eligible is not None
                     and stages.index(first_eligible) > stages.index(MUSIC)):
                 return envelope("next", str(sid), "rejected", "MUSIC_NOT_COMPLETE",
-                                "music is %s, so %r never runs: fix the cause, then "
-                                "`factory.py music --action reopen` and `--action start`."
+                                "music is %s, so %r never runs. If the client already "
+                                "picked or approved a song, record it first with "
+                                "`song_choices.py pick --reply \"<their words>\"` "
+                                "(their choice is final), then `factory.py music "
+                                "--action reopen` and `--action start`."
                                 % (music_state, first_eligible),
                                 data={"stage": MUSIC, "blocked_stage": first_eligible,
-                                      "lifecycle": _music_lifecycle()})
+                                      "lifecycle": _music_lifecycle(),
+                                      "client_explanation": {"message": _PLAIN_MUSIC_WAIT}})
         delivered, report = evaluate_completion(run_dir, got, stages)
         data = {"reconciled": reconciled} if reconciled else {}
         data["completion"] = report
@@ -4464,10 +4830,15 @@ def _next_stage(a, *, boot_snapshot=None):
                                      "storyboard", ans)
             return envelope("next", str(sid), "waiting", "storyboard-approval-required",
                             "Video is blocked until the storyboard is approved. Run "
-                            "`factory.py storyboard --run-dir %s --target <chat id>` "
-                            "(sends the shot cards + stills once; reply GO or "
-                            "'shot N: change ...' via --reply)." % run_dir,
-                            data={"stage": next_stage})
+                            "`factory.py storyboard --run-dir %s` (sends the shot cards "
+                            "and the pictures to the client's own chat once; the client "
+                            "says GO, or 'shot N: change ...', and you record it via "
+                            "--reply)." % run_dir,
+                            data={"stage": next_stage,
+                                  "client_explanation": {"message": (
+                                      "I need your OK on the pictures before I make "
+                                      "the video. I will send them to this chat. Say "
+                                      "go if you like them, or tell me what to change.")}})
         # B7/B8 Gate 4: the LAST thing before any video spend is the ONE final
         # recap and the operator's Go bound to its digest. Read once, here, the
         # same way the song hold is read -- a flag never satisfies it.
@@ -4486,11 +4857,15 @@ def _next_stage(a, *, boot_snapshot=None):
         # A blocked or parked music row is skipped by the loop above; it must
         # never read as permission for a later stage (fail closed).
         return envelope("next", str(sid), "rejected", "MUSIC_NOT_COMPLETE",
-                        "music is %s, so %r never runs: fix the cause, then "
-                        "`factory.py music --action reopen` and `--action start`."
+                        "music is %s, so %r never runs. If the client already "
+                        "picked or approved a song, record it first with "
+                        "`song_choices.py pick --reply \"<their words>\"` "
+                        "(their choice is final), then `factory.py music "
+                        "--action reopen` and `--action start`."
                         % (got[MUSIC], next_stage),
                         data={"stage": MUSIC, "blocked_stage": next_stage,
-                              "lifecycle": _music_lifecycle()})
+                              "lifecycle": _music_lifecycle(),
+                              "client_explanation": {"message": _PLAIN_MUSIC_WAIT}})
     if stages.index(next_stage) > stages.index("music"):    # SONG APPROVAL gate (fail closed)
         try:
             _c = str(Path(__file__).resolve().parent.parent)
@@ -4515,7 +4890,9 @@ def _next_stage(a, *, boot_snapshot=None):
                 if ans:
                     return _studio_apply("next", str(sid), run_dir, next_stage, "song", ans)
             return envelope("next", str(sid), "error", hold["reason_code"], hold["next_action"],
-                            data={"stage": next_stage, "detail": hold.get("detail", "")})
+                            data={"stage": next_stage, "detail": hold.get("detail", ""),
+                                  "client_explanation": {"message": _PLAIN_SONG_WAIT.get(
+                                      hold["reason_code"], _PLAIN_MUSIC_WAIT)}})
     plan_block = None
     if method is not None and next_stage == "script-lyrics":
         # F17: the length plan and the blueprint check happen BEFORE the model
@@ -4537,6 +4914,13 @@ def _next_stage(a, *, boot_snapshot=None):
         arow = rows.get("agnes-keyframes") or {"command": "", "produces": ""}
         if arow["command"]:
             agnes = {"answer": "yes", "keyframes": arow["command"], "in_flight": 2}
+            kf_total = _agnes_segment_total(run_dir, method, _agnes_progress(run_dir))
+            if kf_total:
+                agnes["frames_per_clip"] = 2
+                agnes["clips_total"] = kf_total
+                agnes["images_total"] = kf_total * 2
+                agnes["keyframe_jobs"] = _agnes_keyframe_jobs(
+                    run_dir, kf_total, arow["command"])
             ot = _core_mod("onscreen_text")
             if ot is not None:
                 try:
@@ -4545,8 +4929,9 @@ def _next_stage(a, *, boot_snapshot=None):
                     pass
             return envelope(
                 "next", str(sid), "ok", "next-stage",
-                "Agnes path: these keyframes come from Agnes Image with no words "
-                "in the picture; onscreen_text decides bake or overlay per shot.",
+                "Agnes path: every clip has a START and an END picture from Agnes "
+                "Image (2 per clip, so 10 clips = 20 pictures) with no words in "
+                "the picture; onscreen_text decides bake or overlay per shot.",
                 data={"stage": next_stage, "command": arow["command"],
                       "produces": arow["produces"], "lane_size": lane_size_payload(run_dir),
                       "stages_source": stages_source, "agnes": agnes,
@@ -4588,9 +4973,36 @@ def _next_stage(a, *, boot_snapshot=None):
                 data={"stage": next_stage, "agnes": agnes, "method": method_block})
         kie = (rows.get("video-generation") or {}).get("command", "")
         vrow = rows.get("agnes-video-segment") or {"command": "", "produces": ""}
-        jobs = [{"segment": n,
-                 "command": vrow["command"].replace("{SEGMENT}", str(n))}
-                for n in range(done + 1, total + 1)] if vrow["command"] else []
+        jobs, held = [], []
+        for n in (range(done + 1, total + 1) if vrow["command"] else ()):
+            # A segment is handed out only with BOTH approved pictures and
+            # their links; the request file carries first_frame + last_frame.
+            ready, why, urls = _agnes_frame_status(run_dir, n)
+            if not ready:
+                held.append({"segment": n, "reason_code": why,
+                             "publish_links": ("python3 scripts/core/agnes_dispatch/"
+                                               "agnes_dispatch.py frame-urls "
+                                               "--run-dir \"$RUN\" --segment %d" % n)
+                             if why == "AGNES_FRAME_URL_MISSING" else None})
+                continue
+            jobs.append({"segment": n,
+                         "request": _agnes_write_segment_request(run_dir, n, urls),
+                         "command": vrow["command"].replace("{SEGMENT}", str(n))})
+        agnes["frames_per_clip"] = 2
+        if held:
+            agnes["segments_held"] = held
+        if held and not jobs:
+            first = held[0]["reason_code"]
+            return envelope(
+                "next", str(sid), "waiting", first,
+                "Agnes clips need an approved START picture and an approved END "
+                "picture (2 per clip): segment %d has %s. Nothing is sent with "
+                "one picture; make the pictures (`agnes-keyframes`, one job per "
+                "segment and role), then run `agnes_dispatch.py frame-urls "
+                "--run-dir $RUN --segment N`, which uploads both and records "
+                "their links in control/%s."
+                % (held[0]["segment"], first, AGNES_FRAME_URLS),
+                data={"stage": next_stage, "agnes": agnes, "method": method_block})
         agnes["segment_jobs"] = jobs
         agnes["segment_produces"] = vrow.get("produces", "")
         #: The lip-sync windows keep the KIE Kling row, verbatim and unchanged.
@@ -5028,10 +5440,18 @@ def main(argv=None):
                         "soundtrack, model, duration, spend). Refuses, naming the "
                         "missing measurement, when any of them cannot be read.")
     fr.add_argument("--run-dir", required=True)
-    pg = sub.add_parser("production-go", help="Gate 4: record the operator's Go "
-                        "bound to the digest of the recap they were shown.")
+    fr.add_argument("--target", default="",
+                    help="optional: the client's chat id (the run's recorded chat is "
+                         "used when omitted)")
+    pg = sub.add_parser("production-go", help="Gate 4: record the Go bound to the "
+                        "digest of the recap that was shown. The client's own 'go' in "
+                        "chat counts: pass their words with --reply.")
     pg.add_argument("--run-dir", required=True)
-    pg.add_argument("--go", required=True,
+    pg.add_argument("--reply", default=None,
+                    help="the client's own words in chat (e.g. 'go'); records the Go "
+                         "with the client's chat id as operator")
+    pg.add_argument("--who", default=None)
+    pg.add_argument("--go", default=None,
                     help="Go JSON: {schema, decision: GO, operator, at_utc, "
                          "recap_digest}. A digest that does not match the recap on "
                          "disk is refused and nothing is written.")

@@ -11,6 +11,19 @@ FAILS pre-fix, when the key never leaves the wrapper.
 Run: python3 -m pytest -q 75-drama-song-ad-factory/scripts/core/song_choices/test_s75_018_review_reason.py
 No provider, no ffmpeg, no spend: run_takes is stubbed and nothing is written.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import os
 import sys
 
@@ -60,17 +73,24 @@ def test_withheld_take_reason_reaches_client_message(monkeypatch):
     assert result["review_required"]["reason"] == REASON
     # ... and reaches the client-facing text
     msg = SC.failure_fork_message([result])
-    assert REASON in msg
-    assert "bounded review pending" in msg
+    # U1: the client reads one plain sentence, never the review's internal reason
+    assert "I held this one back for a closer look" in msg
+    assert REASON not in msg and "bounded review" not in msg
 
 
 def test_missing_reason_uses_module_fallback(monkeypatch):
     result = _drive(monkeypatch, _withheld(reason=None))
     msg = SC.failure_fork_message([result])
-    assert "bounded review pending: low-confidence classification" in msg
+    assert "I held this one back for a closer look" in msg
+    assert "low-confidence" not in msg
 
 
 def test_satisfied_review_names_no_reason(monkeypatch):
     result = _drive(monkeypatch, _withheld(review_required=dict(REVIEW, satisfied=True)))
     msg = SC.failure_fork_message([result])
     assert REASON not in msg
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

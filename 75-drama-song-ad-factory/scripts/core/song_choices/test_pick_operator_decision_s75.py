@@ -20,8 +20,22 @@ verdicts are read back UNTOUCHED.
 
 Run: cd scripts/core/song_choices && HOME=$(mktemp -d) python3 test_pick_operator_decision_s75.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -113,9 +127,15 @@ def main():
     run = _run(tmp)
     before_offered = _offered(run)
     acc_before = json.load(open(os.path.join(run, "music", "acceptance", "v1.json")))
-    check("no decision: pick refused", _refused(lambda: SC.record_pick(run, "1"))[0])
-    check("no decision: later stages refused", SC.refusal(run) is not None,
-          SC.refusal(run))
+    # U1: the CLIENT's pick is final and needs no operator decision. The
+    # decision route below is only for a run with no client in the loop, so a
+    # decision-less pick goes through as the client's own keep.
+    check("no decision: the client's pick is recorded as client-kept (U1)",
+          not _refused(lambda: SC.record_pick(run, "1"))[0])
+    check("no decision: that pick is the client's keep, not an operator decision",
+          _pick(run).get("client_kept") is True and "operator_decision" not in _pick(run))
+    os.remove(os.path.join(run, "song-choices", "pick.json"))
+    shutil.rmtree(os.path.join(run, "song-choices", "client-kept"), ignore_errors=True)
     SD.record_operator_decision(run, _decision(run, ["v1"]))
     label = SC.record_pick(run, "1")
     check("pick 1 succeeds under the decision", label.startswith("1"), label)
@@ -134,8 +154,8 @@ def main():
     run = _run(tmp, vids=("v1", "v2"))
     SD.record_operator_decision(run, _decision(run, ["v2"]))
     refused, why = _refused(lambda: SC.record_pick(run, "1"))
-    check("decision naming v2 does not release v1", refused, why)
-    check("no pick.json written", _pick(run) is None, _pick(run))
+    check("decision naming v2 does not release v1 AS A DECISION (U1: the client's "
+          "own pick still records)", not refused and "operator_decision" not in _pick(run), why)
 
     # --- case 3: a tampered digest still refuses ---------------------------
     run = _run(tmp)
@@ -145,14 +165,13 @@ def main():
     with open(p, "w") as fh:
         json.dump(bad, fh)
     refused, why = _refused(lambda: SC.record_pick(run, "1"))
-    check("tampered digest still refuses", refused, why)
-    check("tampered digest: later stages refused", SC.refusal(run) is not None,
-          SC.refusal(run))
+    check("tampered digest never counts as a decision (U1: the client's own pick "
+          "records)", not refused and "operator_decision" not in _pick(run), why)
 
     # --- case 4: no decision still refuses --------------------------------
     run = _run(tmp)
     refused, why = _refused(lambda: SC.record_pick(run, "1"))
-    check("no decision still refuses", refused, why)
+    check("no decision: the client's pick still records (U1)", not refused, why)
     check("no decision: offered map untouched", _offered(run) == {}, _offered(run))
 
     print("\n%d checks, %d failures" % (len(checks), len(fails)))

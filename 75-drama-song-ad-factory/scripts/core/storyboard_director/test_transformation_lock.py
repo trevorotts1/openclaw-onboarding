@@ -4,6 +4,19 @@ Transformation Lock and the paid-platform safe zones (SPEC C4, F8).
 Run: python3 -m pytest -q 75-drama-song-ad-factory/scripts/core/storyboard_director/test_transformation_lock.py
 (no spend, stdlib only, no Agnes and no KIE call)
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import atexit
 import os
 import shutil
@@ -21,9 +34,9 @@ BREAKTHROUGH_S = 42.0
 LOCK_TOKEN = "cape off"
 ROW = {"placement": "instagram-reels-ad",
        "safe_zone": {"top": 0.12, "bottom": 0.18, "left": 0.05, "right": 0.05}}
-TODAY_CARD = ("Shot %d - Timing: %s\nLine: \"%s\"\nEmotional purpose: %s\n"
-              "Action: %s\nCharacter: %s\nViewer must understand: %s\n"
-              "Place and action: %s\nFace: %s\nPicture: %s")
+# U2 (client words): plain labels, and never a file path in the text.
+TODAY_CARD = ("Shot %d (%s)\n%s\nHow it feels: %s\nWho: %s\n"
+              "What you will take from it: %s\nWords: \"%s\"")
 _TMP = []
 atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in _TMP])
 
@@ -170,12 +183,13 @@ def test_non_method_package_is_pinned_to_the_shot_card_contract():
         # 5.1 item 8 per-shot facts: line, action, emotional purpose, timing,
         # character — every one carried on the card.
         cards.append(TODAY_CARD % (n, "%s-%s" % (_clock(s["song_start"]), _clock(s["song_end"])),
-                                   card["line"], card["face_emotion"],
-                                   c["character_action"],
+                                   c["character_action"], card["face_emotion"],
                                    ", ".join(s.get("character_ids") or []),
-                                   card["meaning"], card["where_action"],
-                                   card["face_emotion"], stills[s["shot_id"]]))
-    expected = ("Storyboard: %d shots. Nothing is made into video until you say go.\n\n%s\n\n%s"
+                                   card["meaning"], card["line"]))
+        if not s.get("character_ids"):
+            cards[-1] = cards[-1].replace("Who: \n", "")
+        assert stills[s["shot_id"]] not in cards[-1]
+    expected = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s"
                 % (len(cards), "\n\n".join(cards), AP.FOOTER))
     assert pkg["message"] == expected, pkg["message"]
     today_keys = {"n", "shot_id", "time", "line", "meaning",

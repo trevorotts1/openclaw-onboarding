@@ -20,6 +20,19 @@ stdlib only, no pytest: the repo's empty-home QC sweep runs every test file
 under a bare ``python3`` with an empty HOME, where pytest is not installed.
 """
 from __future__ import annotations
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 
 import contextlib
 import math
@@ -208,6 +221,11 @@ class AgnesPriceTests(unittest.TestCase):
             self.assertEqual(by_component["image"]["included"], agnes_price.INCLUDED)
             self.assertIsNone(by_component["image"]["usd"])
             self.assertEqual(by_component["image"]["agnes_seconds"], 90)
+            # Trevor 2026-12-01: a start and an end picture per clip, 9 clips
+            self.assertEqual(by_component["image"]["agnes_images"], 18)
+            self.assertEqual(priced_card["agnes_images"], 18)
+            self.assertIn("Agnes pictures: 18 (a start and an end picture "
+                          "for each of 9 clips)", text)
             self.assertGreater(by_component["music"]["usd"], 0)
             self.assertGreater(by_component["lip_sync"]["usd"], 0)
             # 90 s ad -> 31 s (the largest whole second inside the 35% hard
@@ -224,6 +242,12 @@ class AgnesPriceTests(unittest.TestCase):
             self.assertTrue(approx(
                 priced_card["spending_limit_usd"],
                 priced_card["price_usd"] + priced_card["retake_allowance_usd"]))
+
+    def test_ten_clips_is_twenty_pictures(self):
+        card = {"length": "100 seconds", "shape": "9:16", "agnes": "yes"}
+        n, why = agnes_price.image_count(card)
+        self.assertIsNone(why)
+        self.assertEqual(n, (20, 10))
 
     def test_aggnes_both_shapes_doubles_video_time(self):
         fake = FakePrice()

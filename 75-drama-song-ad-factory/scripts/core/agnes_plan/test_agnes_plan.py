@@ -3,6 +3,19 @@
 
 Run: python3 -m pytest -q scripts/core/agnes_plan
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import os
 import sys
 
@@ -82,10 +95,10 @@ def test_cutaway_refuses_what_it_cannot_map():
 def test_need_one_shape_and_both_shapes():
     segs = AP.segments(298)
     one = AP.need(segs, ["cartoon"])
-    assert one == {"video_seconds": 300, "images": 30,
+    assert one == {"video_seconds": 300, "images": 60,
                    "allowance_seconds": 450}, one
     both = AP.need(segs, ["drawn", "real"])
-    assert both["video_seconds"] == 600 and both["images"] == 60, both
+    assert both["video_seconds"] == 600 and both["images"] == 120, both
     assert both["allowance_seconds"] == 900, both
 
 
@@ -95,6 +108,17 @@ def test_need_for_a_90_second_card_is_90_seconds():
     assert AP.need(AP.segments(88), ["cartoon"])["allowance_seconds"] == 135
     # A bare clip count is accepted too.
     assert AP.need(9, ["cartoon"])["video_seconds"] == 90
+
+
+def test_need_counts_two_images_per_clip():
+    # Trevor 2026-12-01: a start AND an end picture for every clip.
+    assert AP.FRAMES_PER_CLIP == 2
+    assert AP.need(AP.segments(88), ["cartoon"])["images"] == 18   # 9 clips
+    assert AP.need(AP.segments(100), ["cartoon"])["images"] == 20  # 10 clips
+    assert AP.need(10, ["cartoon"])["images"] == 20
+    assert AP.need(10, ["a", "b"])["images"] == 40
+    # a start-only model is priced at one picture per clip, on request
+    assert AP.need(10, ["cartoon"], frames_per_clip=1)["images"] == 10
 
 
 # --- the segment prompt (trial A structure)
@@ -173,3 +197,78 @@ if __name__ == "__main__":
             fn()
             print("ok", name)
     print("agnes_plan self-check: all passed")
+
+
+def test_video_prompt_names_last_frame():
+    prompt, _ = AP.video_prompt(AP.segments(30)[0], FIXTURE, BIBLES)
+    assert "last_frame is the approved END still" in prompt
+    assert "first_frame is the approved START still" in prompt
+    assert "lands on last_frame exactly" in prompt
+    assert "the last frame matches last_frame" in prompt
+
+
+def test_still_plan_has_a_start_and_an_end_picture():
+    seg = AP.segments(30)[0]
+    plan = AP.still_plan(seg, FIXTURE)
+    assert set(plan) == {"start", "end"}
+    assert plan["start"]["story_beat_id"] == "BASELINE"
+    assert plan["end"]["story_beat_id"] == "PAIN_BUILD"
+    assert plan["end"]["t_s"] == 9.5
+    assert plan["start"]["action"] != plan["end"]["action"]
+
+
+def test_still_prompts_start_and_end_in_band():
+    import json
+    seg = AP.segments(30)[0]
+    big = "The kitchen light is warm and low, and the room is quiet. " * 320
+    lock = {"version": 1, "blocks": {"look": big, "identity": BIBLES["character"]}}
+    out = AP.still_prompts(seg, FIXTURE, lock)
+    man = json.load(open(os.path.join(
+        HERE, "..", "..", "..", "references", "prompt-templates",
+        "manifest.json")))["frame_roles"]
+    assert set(out) == {"start", "end"}
+    for role in ("start", "end"):
+        assert 19000 <= out[role]["chars"] <= 20000, out[role]["chars"]
+        assert man[role] in out[role]["prompt"]
+        assert out[role]["stamp"]["frame_role"] == role
+    assert out["start"]["prompt"] != out["end"]["prompt"]
+    # a thin lock refuses by name and is never padded
+    try:
+        AP.still_prompts(seg, FIXTURE, {"blocks": {"look": "x"}})
+    except Exception as exc:
+        assert getattr(exc, "code", "") == "PICTURE_PROMPT_BELOW_FLOOR"
+    else:
+        raise AssertionError("a thin prompt was not refused")
+
+
+# --- Trevor 2026-12-01: both frames of one clip use ONE place --------------
+WORLD_2 = {"scenes": [
+    {"scene_id": "SC-01", "location_id": "kitchen", "action": "she wakes in the armchair"},
+    {"scene_id": "SC-02", "location_id": "pharmacy", "action": "she waits at the window"}]}
+BLUEPRINT_2 = {"story_beats": [
+    {"story_beat_id": "SB-01", "start_s": 0.0, "end_s": 23.0, "development": "she wakes",
+     "change": "tired", "intended_emotion": "weary"},
+    {"story_beat_id": "SB-02", "start_s": 23.0, "end_s": 40.0, "development": "she waits",
+     "change": "frozen", "intended_emotion": "numb"}]}
+
+
+def test_still_plan_puts_both_frames_in_the_dominant_place():
+    segs = AP.segments(40)
+    # clip 3 (20-30 s): 3 s in the kitchen, 7 s at the pharmacy -> the pharmacy
+    plan = AP.still_plan(segs[2], BLUEPRINT_2, WORLD_2)
+    assert plan["start"]["location_id"] == plan["end"]["location_id"] == "pharmacy"
+    assert (plan["start"]["t_s"], plan["end"]["t_s"]) == (23.0, 29.5)
+    assert plan["start"]["story_beat_id"] == plan["end"]["story_beat_id"] == "SB-02"
+    # clips wholly inside a place keep their own first second and a step before the end
+    plan = AP.still_plan(segs[0], BLUEPRINT_2, WORLD_2)
+    assert (plan["start"]["t_s"], plan["end"]["t_s"]) == (0.0, 9.5)
+    assert plan["end"]["location_id"] == "kitchen"
+    # no world: the plan is what it always was
+    assert "location_id" not in AP.still_plan(segs[2], BLUEPRINT_2)["start"]
+
+
+def test_dominant_place_tie_goes_to_the_earlier_place():
+    segs = AP.segments(40)
+    tie = {"story_beats": [dict(BLUEPRINT_2["story_beats"][0], end_s=25.0),
+                           dict(BLUEPRINT_2["story_beats"][1], start_s=25.0)]}
+    assert AP.dominant_place(segs[2], tie, WORLD_2)[0] == "kitchen"

@@ -99,8 +99,7 @@ _RUN_PATH = re.compile(r"(?:~|\.{1,2})?/[\w.\-/]*runs?/[\w.\-/]*"
 _QUOTED_PATH = re.compile(r"'[^']*(?:/|\.py|\.json|\.sqlite3|\.log)[^']*'|"
                           r'"[^"]*(?:/|\.py|\.json|\.sqlite3|\.log)[^"]*"')
 GENERIC_WHAT = "The work paused before the next step."
-GENERIC_WHY = ("Each step waits until it is safe and ready, so nothing goes "
-               "wrong.")
+GENERIC_WHY = "Nothing is lost while I look."
 GENERIC_FIX = "I check what this step needs and take care of it before going on."
 GENERIC_CHOICES = ("I take care of what this step needs and tell you when it is done.",
                    "I explain more about this stop first.",
@@ -285,18 +284,95 @@ def _scrub(text, code=""):
     return t if len(t.split()) >= 3 else ""
 
 
+# ---- plain English guard (owner order 2026-12-01) ----------------------------
+# A client message is fifth-grade English. Words from the system's own
+# vocabulary never reach the client, sentences stay short, and no word is
+# long. ``jargon_in`` and ``reading_level_problems`` are what the stop test
+# and ``explain_stop`` itself both use.
+JARGON_WORDS = ("gate", "gates", "pass", "fail", "failed", "unmeasured",
+                "unavailable", "digest", "receipt", "acceptance", "operator",
+                "ledger", "envelope", "lease", "adapter", "schema", "folder",
+                "folders", "ram", "json", "sha256", "payload", "token",
+                "verdict", "relabel", "override", "constituent", "transport",
+                "preflight", "dispatch", "provider", "metadata", "measured")
+JARGON_PHRASES = ("run folder", "command center", "studio page", "reason code",
+                  "state file", "free ram")
+# Replacement words for the fallback text built from an envelope's own words.
+_JARGON_SWAP = (
+    (re.compile(r"\b(?:run|project|delivery|song-choices)\s+folders?\b", re.I), "files"),
+    (re.compile(r"\bcommand center\b|\bstudio page\b", re.I), "chat"),
+    (re.compile(r"\bfree ram\b", re.I), "free memory"),
+    (re.compile(r"\bfolders?\b", re.I), "files"),
+    (re.compile(r"\bgates?\b", re.I), "check"),
+    (re.compile(r"\bFAIL(?:ED)?\b|\bfail(?:ed)?\b", re.I), "did not work"),
+    (re.compile(r"\bPASS(?:ED)?\b", re.I), "worked"),
+    (re.compile(r"\bunmeasured\b|\bunavailable\b", re.I), "not ready"),
+    (re.compile(r"\bacceptance\b|\breceipt\b|\bdigest\b|\bledger\b|"
+                r"\benvelope\b|\blease\b|\badapter\b|\bschema\b|"
+                r"\boperator\b|\bverdict\b|\bconstituent\b", re.I), "note"),
+)
+_VOWELS = re.compile(r"[aeiouy]+", re.I)
+
+
+def syllables(word):
+    """A rough syllable count (vowel groups, a silent final e dropped)."""
+    w = re.sub(r"[^a-z]", "", str(word).lower())
+    if not w:
+        return 0
+    n = len(_VOWELS.findall(w))
+    if w.endswith("e") and not w.endswith(("le", "ee")) and n > 1:
+        n -= 1
+    if w.endswith("ed") and n > 1 and not w.endswith(("ted", "ded")):
+        n -= 1
+    return max(1, n)
+
+
+def jargon_in(text):
+    """The system words found in ``text`` (empty list = clean)."""
+    low = str(text or "").lower()
+    found = [ph for ph in JARGON_PHRASES if ph in low]
+    toks = set(re.findall(r"[a-z0-9]+", low))
+    found += [w for w in JARGON_WORDS if w in toks]
+    return sorted(set(found))
+
+
+def reading_level_problems(text, max_avg=15, max_syllables=4):
+    """[] when ``text`` is short-sentence, short-word English; else the reasons."""
+    out = []
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", t) if re.search(r"[A-Za-z]", x)]
+    words = re.findall(r"[A-Za-z][A-Za-z'-]*", t)
+    if sentences and len(words) / float(len(sentences)) > max_avg:
+        out.append("average sentence is %.1f words (limit %d)"
+                   % (len(words) / float(len(sentences)), max_avg))
+    for w in words:
+        if syllables(w) > max_syllables:
+            out.append("long word: %s" % w)
+    return out
+
+
+def plain_words(text):
+    """Swap the system's own words for everyday ones (used on text built from
+    an envelope's own detail). Never lengthens a sentence."""
+    t = str(text or "")
+    for rx, rep in _JARGON_SWAP:
+        t = rx.sub(rep, t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
 def _sentence(t):
     t = t.strip()
     return t[:1].upper() + t[1:] + ("" if t.endswith((".", "!", "?")) else ".")
 
 
 def _message(p):
-    lines = ["What happened: " + p["what_happened"], "",
-             "Why this rule is here: " + p["why"], "",
-             "What will fix it: " + p["fix"], "",
-             "What would you like me to do?"]
+    lines = ["What happened: " + p["what_happened"], ""]
+    if p.get("why"):
+        lines += ["What this means for you: " + p["why"], ""]
+    lines += ["What will fix it: " + p["fix"], "",
+              "What would you like me to do?"]
     lines += ["%d. %s" % (i, c) for i, c in enumerate(p["choices"], 1)]
-    lines += ["", "Reply with the number you want."]
+    lines += ["", "Tell me the number, or just say it in your own words."]
     return "\n".join(lines)
 
 
@@ -435,8 +511,12 @@ def explain_stop(reason_code, facts=None, envelope=None):
             # whose words were all cut (a bare command, trace or path) says so
             # in plain words and asks for more about this stop, never a
             # generic action that was never offered.
-            what = _scrub(detail, code)
-            fix = _scrub(nxt, code)
+            what = plain_words(_scrub(detail, code))
+            fix = plain_words(_scrub(nxt, code))
+            if reading_level_problems(what):
+                what = ""
+            if reading_level_problems(fix):
+                fix = ""
             if what or fix:
                 parts = {"what_happened": _sentence(what) if what else GENERIC_WHAT,
                          "why": GENERIC_WHY,
@@ -454,5 +534,10 @@ def explain_stop(reason_code, facts=None, envelope=None):
     except Exception:  # noqa: BLE001 - an explanation must never break a stop
         parts = {"what_happened": GENERIC_WHAT, "why": GENERIC_WHY, "fix": GENERIC_FIX, "choices": list(GENERIC_CHOICES)}
     parts = _charge_truth(parts, env)
+    # Last line of defence: a system word that slipped in through a filled-in
+    # fact is swapped for an everyday one before the client reads it.
+    for k in ("what_happened", "why", "fix"):
+        parts[k] = plain_words(parts[k]) if jargon_in(parts[k]) else parts[k]
+    parts["choices"] = [plain_words(c) if jargon_in(c) else c for c in parts["choices"]]
     parts["message"] = _message(parts)
     return parts

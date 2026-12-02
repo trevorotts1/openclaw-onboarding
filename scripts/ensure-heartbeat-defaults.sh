@@ -423,9 +423,10 @@ if [ "$SHOULD_RAISE" = "1" ]; then
   if command -v openclaw >/dev/null 2>&1; then
     _iv=1
     openclaw config set agents.defaults.heartbeat.every 6h 2>>"$LOG_FILE" || _iv=0
-    openclaw config set agents.defaults.heartbeat.maxTokens 2000 2>>"$LOG_FILE" || true
+    # NOTE: no heartbeat.maxTokens write - the OpenClaw schema has no such key and the gateway rejects it
+    # (INVALID_REQUEST "Unrecognized key"), logging an error on every roll for a cap that never applied.
     if [ "$_iv" = "1" ]; then
-      echo "  ✓ Heartbeat interval default: every=6h / 2000-token cap"
+      echo "  ✓ Heartbeat interval default: every=6h"
     else
       echo "  ⚠ Could not set agents.defaults.heartbeat.every — manual: openclaw config set agents.defaults.heartbeat.every 6h" >&2
     fi

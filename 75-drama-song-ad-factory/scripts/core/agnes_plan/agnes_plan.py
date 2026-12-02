@@ -26,12 +26,29 @@ if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 import budget_contingency as BC         # the one planning-allowance policy
 
+def _run_card(run_dir, receipt):
+    """The card record with the four picks filled in from the run folder."""
+    try:
+        from style_defaults import card_gate as CG
+        return CG.fill_from_run(receipt, run_dir)
+    except Exception:  # noqa: BLE001 - keep the plain receipt; the gate stays shut
+        return receipt
+
+
 TOOL_NAME = "agnes_plan"
 TOOL_VERSION = "0.1.0"
 
 #: One Agnes clip is exactly ``seconds "10"`` (SPEC A5.1; the door refuses any
 #: other value locally).
 SEGMENT_S = 10
+
+#: Trevor 2026-12-01 (binding): every image-to-video clip uses TWO approved
+#: pictures, a START picture (``first_frame``) and an END picture
+#: (``last_frame``). 10 clips = 20 pictures; a 90 s ad = 9 clips = 18 pictures.
+FRAMES_PER_CLIP = 2
+
+#: The end picture is the moment this far before the window closes.
+END_STEP_S = 0.5
 
 #: The Agnes 5-minute cap (SPEC A5.1, Trevor 2026-10-13): 5 min = 300 s of
 #: clips + the planning allowance = 450 s, which still fits the 500-second
@@ -133,14 +150,17 @@ def lipsync_cutaways(segments, lipsync_windows):
     return out
 
 
-def need(segments, shapes):
+def need(segments, shapes, frames_per_clip=FRAMES_PER_CLIP):
     """What one run costs the Agnes day: ``{"video_seconds", "images",
     "allowance_seconds"}`` (SPEC A5.2/A5.3: clips x 10 x shapes, plus the
     planning allowance from ``budget_contingency``).
 
+    ``images`` counts a start AND an end picture per clip per shape
+    (``frames_per_clip``, default 2): 9 clips = 18 pictures, 10 clips = 20.
+
     ``segments`` is the list from ``segments()`` (a bare clip count is
     accepted too); ``shapes`` is the list of looks the run makes, one clip and
-    one still per shape per segment.
+    two stills (start and end) per shape per segment.
     """
     if isinstance(segments, bool) or not isinstance(segments, (int, float, list, tuple)):
         raise _bad("need() takes the windows from segments() or a clip count, "
@@ -155,7 +175,7 @@ def need(segments, shapes):
                    % (type(shapes).__name__,)) from None
     video_seconds = clips * SEGMENT_S * per_shape
     return {"video_seconds": video_seconds,
-            "images": clips * per_shape,
+            "images": clips * per_shape * int(frames_per_clip),
             "allowance_seconds": round(video_seconds * ALLOWANCE)}
 
 
@@ -236,7 +256,8 @@ def video_prompt(segment, blueprint, bibles):
     sections = [
         ("AGNES VIDEO PROMPT - 10-second segment %d (%.1f-%.1f s), one "
          "continuous shot, seconds \"10\", keyframe mode, first_frame is the "
-         "approved still for this window"
+         "approved START still and last_frame is the approved END still for "
+         "this window"
          % (segment["index"], segment["start_s"], segment["end_s"])),
         "CHARACTER BIBLE\n" + bibles["character"].strip(),
         "STYLE BIBLE\n" + bibles["style"].strip(),
@@ -258,8 +279,9 @@ def video_prompt(segment, blueprint, bibles):
         "ramps and no slow motion.",
         "CONTINUITY\n"
         "The character keeps the same face, build, hair and wardrobe as the "
-        "approved still in every frame; the opening frame matches first_frame "
-        "exactly and motion continues out of it; props stay where they were "
+        "approved stills in every frame; the opening frame matches first_frame "
+        "exactly and motion continues out of it, and the closing frame lands "
+        "on last_frame exactly; props stay where they were "
         "put; no re-staging, no costume or lighting change, no cut.",
         "TEXT BAN\n" + NO_TEXT_BLOCK,
         "PALETTE\n"
@@ -271,10 +293,199 @@ def video_prompt(segment, blueprint, bibles):
         "The face matches the approved reference in every frame; all nine "
         "channels above are obeyed in every second; no words anywhere; no "
         "extra limbs and no warped hands; no wardrobe or background change; "
-        "the last frame lands where the next segment's first_frame expects it.",
+        "the last frame matches last_frame.",
     ]
     prompt = "\n\n".join(sections)
     return prompt, len(prompt)
+
+
+def _num(text):
+    """The trailing number of an id like ``SB-05`` or ``SC-05`` (5), else None."""
+    tail = str(text or "").rsplit("-", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def _words(text):
+    import re
+    return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower()) if len(w) > 3}
+
+
+def beat_place(beat, scenes):
+    """The place a story beat happens in: the World Bible scene with the same
+    number (SB-05 / SC-05), else the scene whose action shares the most words with
+    the beat. None when the world holds no scene for it."""
+    scenes = [s for s in scenes or [] if isinstance(s, dict) and s.get("location_id")]
+    if not scenes:
+        return None
+    n = _num(beat.get("story_beat_id"))
+    for sc in scenes:
+        if n is not None and _num(sc.get("scene_id")) == n:
+            return sc["location_id"]
+    mine = _words(beat.get("development")) | _words(beat.get("change"))
+    best = max(scenes, key=lambda sc: len(mine & _words(sc.get("action"))))
+    return best["location_id"] if mine & _words(best.get("action")) else None
+
+
+def place_spans(segment, blueprint, world):
+    """``[(location_id, start_s, end_s)]``: where this window's seconds are spent,
+    one entry per story beat that overlaps it, in time order."""
+    beats = _beats(blueprint)
+    scenes = (world or {}).get("scenes") if isinstance(world, dict) else None
+    lo, hi = float(segment["start_s"]), float(segment["end_s"])
+    out = []
+    for b in beats:
+        a, z = max(lo, float(b.get("start_s") or 0.0)), min(hi, float(b.get("end_s") or 0.0))
+        if z <= a:
+            continue
+        place = beat_place(b, scenes)
+        if place:
+            out.append((place, a, z))
+    return out
+
+
+def dominant_place(segment, blueprint, world):
+    """``(location_id, start_s, end_s)``: the place covering most of this window's
+    seconds, with the first and last second it holds inside the window; the change
+    of place happens at a clip boundary, never inside a clip. None without a world."""
+    spans = place_spans(segment, blueprint, world)
+    if not spans:
+        return None
+    secs = {}
+    for place, a, z in spans:
+        secs[place] = secs.get(place, 0.0) + (z - a)
+    best = max(secs.values())
+    place = next(p for p, _, _ in spans if secs[p] == best)       # a tie goes to the earlier
+    mine = [(a, z) for p, a, z in spans if p == place]
+    return place, min(a for a, _ in mine), max(z for _, z in mine)
+
+
+def still_plan(segment, blueprint, world=None):
+    """The two pictures one clip needs: ``{"start": facts, "end": facts}``.
+
+    The start picture is the story beat at the window's first second; the end
+    picture is the beat a small step before the window closes. Each row is
+    plain facts (time, beat id, what changes, the intended emotion) that
+    ``still_prompts`` feeds through the prompt templates.
+
+    With the World Bible (``world``) both pictures of one clip use ONE place: the
+    segment's dominant place, the place covering most of its seconds. Both frames
+    are taken inside that place's seconds (the start no earlier than the first, the
+    end no later than a step before the last), so the beat each frame shows really
+    happens there; the change of place happens at a clip boundary. Each row then
+    carries ``location_id``.
+    """
+    for key in ("index", "start_s", "end_s"):
+        if key not in segment:
+            raise _bad("segment needs %r; pass a window from segments()" % key)
+    beats = _beats(blueprint)
+    t_start = float(segment["start_s"])
+    t_end = max(t_start, float(segment["end_s"]) - END_STEP_S)
+    place = dominant_place(segment, blueprint, world) if world else None
+    if place:
+        t_start = max(t_start, place[1])
+        t_end = max(t_start, min(t_end, place[2] - END_STEP_S))
+    out = {}
+    for role, t in (("start", t_start), ("end", t_end)):
+        beat = _beat_at(beats, t)
+        out[role] = {
+            "role": role, "segment": segment["index"], "t_s": round(t, 3),
+            "story_beat_id": beat.get("story_beat_id") or "unknown",
+            "action": (beat.get("change") or beat.get("development")
+                       or "carry the beat this moment belongs to").strip(),
+            "emotion": (beat.get("intended_emotion") or "").strip() or "neutral",
+        }
+        if place:
+            out[role]["location_id"] = place[0]
+    return out
+
+
+def still_prompts(segment, blueprint, lock, world=None, text_entry=None,
+                  root=None, parts=None, provider=None, brand_names=()):
+    """Both picture prompts for one clip, from the prompt templates.
+
+    Returns ``{"start": {prompt, chars, stamp}, "end": {...}}``. Each shot
+    part is built by ``keyframes.picture_prompt.build_picture_prompt`` and
+    assembled by ``prompt_templates.prompt_builder.assemble`` with the locked
+    role sentence, so both land inside the manifest ``picture_prompt_band``
+    with no padding and no hand-written text. A thin spec refuses by name
+    (``PICTURE_PROMPT_BELOW_FLOOR``); this never fills it.
+
+    ``parts`` is the joined writer output (``storyboard/still-parts.json``
+    ``parts``, keyed ``seg-N-ROLE``): each still's place, camera brief and the
+    writer's own ``picture_part`` (F-SPD-4, ``keyframes.still_writer``).
+    ``provider`` ``"agnes-image"`` sizes against the Agnes Image house band.
+    ``thin_fields`` names only the facts this still really lacks.
+
+    Both pictures of a clip use ONE place (``STILL_PLACE_CHANGES_IN_CLIP``), and a
+    shot part that invites on-screen text (a clock reading, quoted speech, the
+    product name, "words/caption/sign/logo") is refused ``STILL_TEXT_INVITATION``
+    when the run records no text for it.
+    """
+    from keyframes import picture_prompt as PP
+    from keyframes import still_text as ST
+    from prompt_templates import prompt_builder as PB
+    plan = still_plan(segment, blueprint, world)
+    places = {(parts or {}).get("seg-%d-%s" % (segment["index"], r), {}).get("location_id")
+              or plan[r].get("location_id") or segment.get("location_id")
+              for r in ("start", "end")}
+    if len(places) > 1:
+        raise PlanError("STILL_PLACE_CHANGES_IN_CLIP",
+                        "clip %d has its start and end pictures in %s; both frames of one "
+                        "clip use ONE place, the change of place is at a clip boundary"
+                        % (segment["index"], " and ".join(sorted(str(p) for p in places))))
+    out = {}
+    for role in ("start", "end"):
+        f = plan[role]
+        sid = "seg-%d-%s" % (f["segment"], role)
+        w = (parts or {}).get(sid) or {}
+        action = f["action"]
+        beat_line = "Clip %d, %s picture, beat %s." % (f["segment"], role, f["story_beat_id"])
+        if text_entry or not ST.invitations(action, brand_names):
+            beat_line += " What this moment shows: %s." % action.rstrip(".")
+        beat_line += " Intended emotion: %s." % f["emotion"].rstrip(".")
+        camera = ST.fix_light_join((w.get("brief_prompt") or "").strip().rstrip("."))
+        if w and not [x for x in w.get("set_pieces_in_view") or [] if str(x).strip()]:
+            raise PlanError(PP.STILL_SET_PIECE_MISSING,
+                            "%s: the writer listed no set piece in view; the picture names the "
+                            "set pieces the frame shows, never all of the place's" % sid)
+        part = " ".join(x for x in (
+            beat_line, ("Camera and light: %s." % camera) if camera else "",
+            (w.get("picture_part") or "").strip()) if x)
+        shot = {"shot_id": sid,
+                "picture_part": ST.tidy(part),
+                "location_id": (w.get("location_id") or f.get("location_id")
+                                or segment.get("location_id")),
+                "crowd_state": w.get("crowd_state") or segment.get("crowd_state"),
+                "time_of_day": w.get("time_of_day") or segment.get("time_of_day"),
+                "set_pieces_in_view": w.get("set_pieces_in_view"),
+                "writer_part": (w.get("picture_part") or "").strip()}
+        thin = [name for name, have in (
+            ("action", w.get("picture_part")), ("framing", camera),
+            ("camera", camera), ("light", world is not None and shot["location_id"]))
+            if not have]
+        try:
+            shot_part = PP.build_picture_prompt(shot, text_entry=text_entry,
+                                                world=world)
+        except PP.PromptError as exc:
+            raise PlanError(exc.code, str(exc)) from None
+        try:
+            built = PB.assemble({"shot_part": shot_part, "frames_per_clip": 2,
+                                 "thin_fields": thin},
+                                lock, frame_role=role, root=root, provider=provider)
+        except PB.PT.PromptTemplateError as exc:
+            raise PB.PT.PromptTemplateError(
+                exc.code, "still %s: %s" % (sid, str(exc).split(": ", 1)[-1])) from None
+        if not text_entry:
+            # the WHOLE assembled prompt (lock and role sentence included) is checked;
+            # only the Text Rules block, which bans words, may name them
+            whole = built["prompt"].replace("Text Rules: " + NO_TEXT_BLOCK, " ")
+            try:
+                ST.assert_clean(whole, brand_names, where="still %s (whole prompt)" % sid)
+            except ST.StillTextError as exc:
+                raise PlanError(ST.STILL_TEXT_INVITATION, str(exc)) from None
+        built["role"] = role
+        out[role] = built
+    return out
 
 
 def closeup_prompt(character):
@@ -306,3 +517,138 @@ def closeup_prompt(character):
         "the head",
     ]
     return ". ".join(p.rstrip(".") for p in parts) + ". " + NO_TEXT_BLOCK
+
+
+def _require_check_passed(idx, parts_doc, lock, check_doc):
+    """The CHECK binding's verdict for THIS clip must be on the run and be a pass
+    (``STILL_CHECK_NOT_PASSED``): missing, stale (the writers or the lock changed
+    since it ran), failed, or a problem listed against either picture of the clip."""
+    from keyframes import still_writer as SW
+    why = SW.clip_check_problem(idx, parts_doc, lock, check_doc)
+    if why:
+        raise PlanError("STILL_CHECK_NOT_PASSED",
+                        "clip %d cannot get picture files: %s; run keyframes/still_writer.py "
+                        "check (and have the writers redo what it names) first" % (idx, why))
+
+
+def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None,
+                      root=None):
+    """Write one clip's two picture jobs: prompt text and request, per role.
+
+    Reads the run's own ``creative/blueprint.json``, the picture lock built by
+    ``keyframes.picture_lock`` (look lock + approved character bible + the
+    World Bible at ``world/bible.json``), the writers' joined parts
+    (``storyboard/still-parts.json``, ``keyframes.still_writer``) and
+    ``storyboard/text-record.json`` when present, builds both prompts through
+    ``still_prompts`` against the Agnes Image house band (never hand-written)
+    and writes, for each role in ``start`` and ``end``::
+
+        generation/segments/segment-N-ROLE.prompt.txt
+        generation/segments/segment-N-ROLE-req.json
+
+    Those are the two files the ``agnes-keyframes`` row reads. A thin spec
+    refuses by name and writes nothing. Returns ``{"role": {"prompt", "request",
+    "chars"}}``.
+    """
+    import json
+    base = os.path.abspath(str(run_dir))
+
+    def _read(rel):
+        try:
+            with open(os.path.join(base, rel), encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    if delivered_s is None:
+        if total_clips is None:
+            raise _bad("write_still_files needs total_clips or delivered_s")
+        delivered_s = int(total_clips) * SEGMENT_S
+    windows = segments(delivered_s)
+    idx = int(segment_index)
+    if idx < 1 or idx > len(windows):
+        raise _bad("segment %r is outside 1..%d" % (segment_index, len(windows)))
+    from keyframes import picture_lock as LK
+    from prompt_templates import prompt_builder as PB
+    blueprint = _read("creative/blueprint.json")
+    if not isinstance(blueprint, dict):
+        raise PlanError("BLUEPRINT_MISSING", "creative/blueprint.json is not on this run")
+    try:
+        lock, world = LK.build_picture_lock(base, root=root)
+    except LK.LockError as exc:
+        raise PlanError(exc.code, str(exc)) from None
+    parts_doc = _read("storyboard/still-parts.json")
+    if not isinstance(parts_doc, dict) or not isinstance(parts_doc.get("parts"), dict):
+        raise PlanError("STILL_PARTS_MISSING", "storyboard/still-parts.json is not on this "
+                        "run; run keyframes/still_writer.py write first")
+    if parts_doc.get("lock_sha256") != lock["sha256"]:
+        raise PlanError("STILL_PARTS_STALE", "the writers read lock %s, the run's lock is "
+                        "now %s; write the parts again" % (parts_doc.get("lock_sha256"),
+                                                          lock["sha256"]))
+    attempts = {a.get("attempt_id") for a in
+                ((_read("model-bindings.json") or {}).get("attempts") or [])}
+    for role in ("start", "end"):
+        row = parts_doc["parts"].get("seg-%d-%s" % (idx, role)) or {}
+        if row.get("attempt_id") not in attempts:
+            raise PlanError("STILL_PART_UNPROVEN", "seg-%d-%s has no recorded build "
+                            "attempt in model-bindings.json" % (idx, role))
+    _require_check_passed(idx, parts_doc, lock, _read("storyboard/still-check.json"))
+    brief = _read("brief.json") or {}
+    brands = [brief[k] for k in ("offer", "brand", "product") if isinstance(brief.get(k), str)]
+    built = still_prompts(windows[idx - 1], blueprint, lock, world=world,
+                          text_entry=_read("storyboard/text-record.json"),
+                          root=root, parts=parts_doc["parts"],
+                          provider=PB.AGNES_IMAGE, brand_names=brands)
+    receipt = _run_card(base, _read("control/card-receipt.json") or {})
+    seg_dir = os.path.join(base, "generation", "segments")
+    os.makedirs(seg_dir, exist_ok=True)
+    out = {}
+    for role in ("start", "end"):
+        row = built[role]
+        prompt_path = os.path.join(seg_dir, "segment-%d-%s.prompt.txt" % (idx, role))
+        req_path = os.path.join(seg_dir, "segment-%d-%s-req.json" % (idx, role))
+        with open(prompt_path, "w", encoding="utf-8") as fh:
+            fh.write(row["prompt"])
+        request = {"segment": idx, "frame_role": role, "chars": row.get("chars"),
+                   "prompt_stamp": row.get("stamp"), "card_receipt": receipt}
+        with open(req_path, "w", encoding="utf-8") as fh:
+            json.dump(request, fh, indent=2, sort_keys=True)
+        out[role] = {"prompt": prompt_path, "request": req_path,
+                     "chars": row.get("chars")}
+    return out
+
+
+def main(argv=None):
+    """``still-files``: write both picture jobs for one segment (no spend)."""
+    import argparse
+    import json
+    ap = argparse.ArgumentParser(prog="agnes_plan")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sf = sub.add_parser("still-files", help="Write the start and end picture "
+                        "prompt and request files for one segment.")
+    sf.add_argument("--run-dir", required=True)
+    sf.add_argument("--segment", type=int, required=True)
+    sf.add_argument("--clips", type=int, default=None)
+    sf.add_argument("--delivered-s", type=float, default=None)
+    a = ap.parse_args(argv)
+    try:
+        out = write_still_files(a.run_dir, a.segment, total_clips=a.clips,
+                                delivered_s=a.delivered_s)
+    except PlanError as exc:
+        json.dump({"outcome": "rejected", "reason_code": getattr(exc, "code", "AGNES_PLAN"),
+                   "detail": str(exc)}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    except Exception as exc:                          # noqa: BLE001
+        code = getattr(exc, "code", None) or "AGNES_STILL_FILES_FAILED"
+        json.dump({"outcome": "rejected", "reason_code": code, "detail": str(exc)},
+                  sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 2
+    json.dump({"outcome": "ok", "files": out}, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

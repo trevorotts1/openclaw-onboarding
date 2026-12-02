@@ -14,6 +14,10 @@ never invented beside it:
   (``CONTINUITY_SHAPE``) or when a shot id repeats
   (``CONTINUITY_DUPLICATE_SHOT``).  Nothing here sorts the record into shape:
   a record that is not already ordered is a broken plan, not a puzzle.
+* every row also plans its pictures: ``frames`` is a START and an END picture
+  (``frames_per_clip`` 2) unless the shot is a lip-sync close-up or the video
+  model takes no end frame (``frames_per_clip`` 1, ``end_frame_supported``
+  false and ``end_frame_reason`` ``END_FRAME_UNSUPPORTED:<model>``).
 * ``shot_set_digest(manifest)`` -- the ``keyframes/<shot-set-digest>`` id the
   factory stage registry names, computed from the ordered keyframe rows only.
 * ``write_manifest`` / ``load_manifest`` -- ``keyframes/manifest.json``, the
@@ -33,7 +37,13 @@ import json
 import os
 import sys
 
-SCHEMA_VERSION = "blackceo.keyframes/v1"
+_CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _CORE not in sys.path:
+    sys.path.insert(0, _CORE)
+
+#: v2 (Trevor 2026-12-01): every clip plans a START and an END picture.
+SCHEMA_VERSION = "blackceo.keyframes/v2"
+FRAME_ROLES = ("start", "end")
 MANIFEST_NAME = "manifest.json"
 STAGE = "image-keyframes"
 
@@ -202,14 +212,43 @@ def _window(shot, i):
     return sid, float(a), float(b)
 
 
-def build_manifest(continuity, run_id=None):
-    """One keyframe per timed continuity shot, in continuity order.
+def _is_lipsync(shot):
+    """A lip-sync close-up is audio-driven from one picture."""
+    if shot.get("lip_sync") or shot.get("lipsync"):
+        return True
+    return str(shot.get("shot_type") or shot.get("kind") or "").lower() in (
+        "lip_sync", "lipsync", "lip-sync")
+
+
+def _frame_plan(shot, per_clip, reason):
+    """(frames, frames_per_clip, end_supported, end_reason) for one shot."""
+    if _is_lipsync(shot):
+        return ([{"role": "start", "status": "planned"}], 1, False,
+                "END_FRAME_UNSUPPORTED:lip-sync (audio-driven from one picture)")
+    if per_clip == 2:
+        return ([{"role": r, "status": "planned"} for r in FRAME_ROLES],
+                2, True, None)
+    return ([{"role": "start", "status": "planned"}], 1, False, reason)
+
+
+def build_manifest(continuity, run_id=None, frames_per_clip=2, model_id=None):
+    """One keyframe per timed continuity shot, in continuity order, each
+    planning a START and an END picture.
+
+    ``model_id`` (a video model id) decides whether the end picture is
+    planned: a model ``frame_support`` reports as taking one picture records
+    ``END_FRAME_UNSUPPORTED`` and keeps the start picture. With no model
+    named, ``frames_per_clip`` (default 2) decides.
 
     Returns the manifest dict; raises KeyframeError on any broken record.
     The rows are emitted in the order the record carries them (never
     re-sorted), so the manifest's order IS the continuity order.
     """
     shots = _shots(continuity)
+    per_clip, why = int(frames_per_clip), None
+    if model_id:
+        import frame_support as FS
+        per_clip, why = FS.frames_per_clip(model_id)
     rows, seen, prev_end = [], set(), None
     for i, shot in enumerate(shots):
         sid, a, b = _window(shot, i)
@@ -225,6 +264,7 @@ def build_manifest(continuity, run_id=None):
         prev_end = b
         line_ids = list(shot.get("shows_line_ids") or shot.get("lyric_line_ids") or [])
         references = keyframe_references(shot)
+        frames, n_frames, end_ok, end_why = _frame_plan(shot, per_clip, why)
         rows.append({
             "index": len(rows) + 1,
             "shot_id": sid,
@@ -235,6 +275,10 @@ def build_manifest(continuity, run_id=None):
             "line_ids": line_ids,
             "image_mode": "image-to-image" if references else "text-to-image",
             "references": references,
+            "frames": frames,
+            "frames_per_clip": n_frames,
+            "end_frame_supported": end_ok,
+            **({"end_frame_reason": end_why} if end_why and not end_ok else {}),
             "status": "planned",
         })
     manifest = {
@@ -242,6 +286,7 @@ def build_manifest(continuity, run_id=None):
         "stage": STAGE,
         "run_id": run_id,
         "shot_count": len(rows),
+        "picture_count": sum(r["frames_per_clip"] for r in rows),
         "keyframes": rows,
     }
     manifest["shot_set_digest"] = shot_set_digest(manifest)
@@ -252,9 +297,10 @@ def build_manifest(continuity, run_id=None):
 def shot_set_digest(manifest):
     """Stable digest of the ordered keyframe rows (the stage id's last part)."""
     rows = manifest.get("keyframes") or []
-    body = "\n".join("%s|%.3f|%.3f|%s" % (r["shot_id"], r["start_s"], r["end_s"],
-                                          ",".join(r.get("line_ids") or []))
-                     for r in rows)
+    body = "\n".join("%s|%.3f|%.3f|%s|%s" % (
+        r["shot_id"], r["start_s"], r["end_s"], ",".join(r.get("line_ids") or []),
+        ",".join(f["role"] for f in r.get("frames") or ()))
+        for r in rows)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
@@ -290,10 +336,13 @@ def main(argv=None):
                    help="timed continuity record (shot list, or {'shots': [...]})")
     b.add_argument("--out", required=True, help="keyframes/manifest.json path")
     b.add_argument("--run-id", default=None)
+    b.add_argument("--model", default=None,
+                   help="video model id; a model with no end frame keeps one picture per clip")
     ns = ap.parse_args(argv)
     if ns.action == "build":
         try:
-            manifest = build_manifest(_read_json(ns.continuity), run_id=ns.run_id)
+            manifest = build_manifest(_read_json(ns.continuity), run_id=ns.run_id,
+                                  model_id=ns.model)
         except KeyframeError as e:
             print(str(e), file=sys.stderr)
             return 2

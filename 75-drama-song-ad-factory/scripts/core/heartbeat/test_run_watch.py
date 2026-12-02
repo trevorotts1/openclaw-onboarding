@@ -48,6 +48,19 @@ fixtures in a temp dir):
 
 Run: python3 scripts/core/heartbeat/test_run_watch.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import hashlib
 import json
 import os
@@ -367,7 +380,8 @@ def main():
           env["expired"] is False and env["stage_state"] == "COMPLETE", str(env))
     check("4b: no failure code on a finished run", env["loud"] == [], env["loud"])
     check("4b: the client is told it is finished",
-          "Your video is finished" in env["message_for_client"],
+          env["message_for_client"].startswith("Your video is done!")
+          and "delivery folder" not in env["message_for_client"],
           env["message_for_client"])
     check("4b: only verified completion stops the loop",
           env["loop_should_stop"] is True and env["supervising"] is False)

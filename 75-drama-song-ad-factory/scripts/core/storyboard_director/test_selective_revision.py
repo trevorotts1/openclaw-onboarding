@@ -19,6 +19,19 @@ Proves (Skill 75 section 5.1 item 8):
 Run: python3 scripts/core/storyboard_director/test_selective_revision.py
 (stdlib, no spend)
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
 import re
@@ -38,6 +51,18 @@ sys.path.insert(0, os.path.join(CORE, "intake_preflight"))
 import factory as FACTORY                             # noqa: E402
 
 FAILS = []
+
+
+try:
+    import pytest as _pytest
+
+    @_pytest.fixture(autouse=True)
+    def _temp_home(tmp_path, monkeypatch):
+        """Staged chat media goes under HOME; never the real one."""
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        os.makedirs(str(tmp_path / "home"), exist_ok=True)
+except ImportError:                       # run as a plain script
+    pass
 
 
 def check(name, cond, detail=""):
@@ -116,10 +141,11 @@ def test_per_shot_fields_in_order():
         for key in ("line", "action", "emotional_purpose", "timing", "character"):
             check("%s carries %s" % (e["shot_id"], key), bool(e.get(key)), e)
         text = AP.card_text(e)
-        for label in ("Line:", "Emotional purpose:", "Action:", "Character:",
-                      "Timing:"):
+        # Plain client card (U2): "Shot N (time)", the story, "How it feels:",
+        # "Who:" and "Words:". The picture is its own image, never a path.
+        for label in ("Shot %d (" % e["n"], "How it feels:", "Who:", "Words:"):
             check("%s card shows %s" % (e["shot_id"], label), label in text, text)
-        check("%s card shows its still" % e["shot_id"], e["still"] in text, text)
+        check("%s card shows no file path" % e["shot_id"], e["still"] not in text, text)
     check("characters come from the plan's character_ids",
           pkg["items"][0]["character"] == "mia", pkg["items"][0])
 
@@ -150,7 +176,7 @@ def test_numbered_contact_sheets_and_pages_for_large_plans():
     seen = []
     for p in pages:
         check("page %d header names its shot range" % p["n"],
-              p["text"].startswith("Storyboard cards %d/%d (shots %d-%d)"
+              p["text"].startswith("Your shot cards, part %d of %d (shots %d-%d)"
                                    % (p["n"], p["of"], p["first"], p["last"])),
               p["text"][:80])
         seen += [e["shot_id"] for e in pkg["items"]
@@ -261,13 +287,28 @@ def test_in_chat_round_trip_via_factory():
     class A:
         pass
 
+    sent = []                      # U1: the chat transport, nothing is really sent
+    import tempfile as _tf
+    _old_home = os.environ.get("HOME")           # staged media must never land in the real home
+    os.environ["HOME"] = _tf.mkdtemp(prefix="sb-home-")
+    from choice_card.intake_card import delivery_outbox as _DO
+    _DO.save_origin(str(run), _DO.origin_record(channel="telegram", conversation_id="chat-1"))
+
     def cmd(reply=None):
         a = A()
-        a.run_dir, a.target, a.reply = run, "", reply
-        return FACTORY.cmd_storyboard(a)
+        a.run_dir, a.target, a.reply = run, "chat-1", reply
+        saved = FACTORY._chat_runner
+        FACTORY._chat_runner = lambda argv: sent.append(list(argv)) or {"ok": True}
+        try:
+            return FACTORY.cmd_storyboard(a)
+        finally:
+            FACTORY._chat_runner = saved
     env = cmd()
-    check("in-chat present hands the cards back (no target)",
-          env["outcome"] == "waiting" and env["data"]["messages"], env)
+    # U1: the cards go to the client's chat with every still attached, never
+    # handed back as paths
+    check("in-chat present sends the cards with the stills attached",
+          env["outcome"] == "waiting" and "messages" not in env["data"]
+          and any(x == "--media" for x in sent[-1]), env)
     env = cmd("shot 2: change standing at the sink")
     check("in-chat revision asks for the redone still",
           env["data"]["action"] == "regenerate_still"
@@ -283,6 +324,10 @@ def test_in_chat_round_trip_via_factory():
     check("in-chat GO approves and says the pipeline continues",
           env["outcome"] == "ok" and env["reason_code"] == "approved"
           and env["data"]["continuation"]["stage"] == "video-generation", env)
+    if _old_home is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = _old_home
 
 
 def test_artifact_schema_contract():
@@ -326,6 +371,7 @@ def test_artifact_schema_contract():
 
 
 if __name__ == "__main__":
+    os.environ["HOME"] = tempfile.mkdtemp(prefix="sb-home-")   # never the real home
     test_per_shot_fields_in_order()
     test_numbered_contact_sheets_and_pages_for_large_plans()
     test_selective_revision_scoped_invalidation()

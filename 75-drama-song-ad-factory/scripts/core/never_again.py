@@ -265,6 +265,24 @@ def check_waiver(receipt):
     return None
 
 
+def check_waiver_for_run(receipt, run_dir):
+    """Lock 7b for ONE run: a Trevor-signed receipt (fleet-wide and safety
+    rules), OR the client's own recorded chat acceptance for this run -- one
+    that names the run's origin chat and quotes a message really recorded from
+    it (``client_acceptance.check_client_acceptance``). Returns None when
+    allowed, else the refusal dict. Any other dict is refused."""
+    refusal = check_waiver(receipt)
+    if refusal is None:
+        return None
+    try:
+        import client_acceptance as _ca
+    except ImportError:
+        return refusal
+    if _ca.check_client_acceptance(run_dir, receipt) is None:
+        return None
+    return refusal
+
+
 # Lock 9 (F-KLING-TEXT-BAIT): Kling request builder refuses any prompt
 # containing text/signage/decor-bait words BEFORE submit — no spend on
 # letter-bait prompts. Surgical: fixed no-text template clauses stay

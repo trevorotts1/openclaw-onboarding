@@ -4,16 +4,21 @@ SPEC A5.2a (Trevor 2026-10-13): trial A joined independently made scenes with ha
 cuts and each clip's own Agnes sound, and it felt like three separate videos. This
 module is the fix, in six pieces:
 
-  1. chain_plan()   groups consecutive segments of one scene into a CHAIN, where
-                    segment N+1's first_frame is segment N's last frame, and lets
-                    a scene change happen only on a Story Beat Blueprint story beat
-                    or music cue (an off-beat change is refused).
+  1. chain_plan()   groups consecutive segments of one scene into a CHAIN for
+                    ordering and joining, and lets a scene change happen only on
+                    a Story Beat Blueprint story beat or music cue (an off-beat
+                    change is refused). Trevor 2026-12-01: EVERY clip uses its
+                    own approved START picture (first_frame) and approved END
+                    picture (last_frame), sent together in keyframe mode, so a
+                    clip's first_frame is never the previous clip's extracted
+                    last frame.
   2. submit_order() runs the chains in parallel (MAX_CHAINS_IN_FLIGHT at a time)
-                    and the segments of ONE chain strictly in order, so the frame
-                    chain is never scrambled.
-  3. last_frame()   extracts the final frame of a clip (PNG) for the next segment's
-                    first_frame (agnes-video-2.5-flash keyframe mode; video-to-video
-                    is not available on this path - HTTP 400).
+                    and the segments of ONE chain in order. Each segment carries
+                    its own approved pictures, so a chain's segments no longer
+                    wait on each other's output.
+  3. last_frame()   extracts the final frame of a clip (PNG). It is a CONTINUITY
+                    CHECK only: end_frame_check() compares it with the clip's
+                    approved END picture; it is never the next clip's first_frame.
   4. join_argv()    builds the FFmpeg argv: an xfade chain over every join (fade
                     inside a scene, a directional push at a scene change), `-an` on
                     every Agnes input so no clip's own audio survives, the crop-in
@@ -32,10 +37,10 @@ brief eye ghosting during blinks. So: an intra-scene join takes a very short
 XFADE_INTRA_S (0.2 s) fade, and the XFADE_SCENE_S (0.4 s, band 0.3-0.5) crossfade is
 kept for scene changes. No live trial is repeated to re-decide this.
 
-Inert until wired: nothing in skill 75 calls this module yet. The caller that wires
-it in (the Agnes assembly stage) runs only when the run's agnes.answer is "yes"
-(SPEC A2-A3); this module itself makes no network call, no Agnes call and no KIE
-call, and ships no key handling.
+Inert until wired: nothing in skill 75 calls this module yet (the Agnes assembly
+stage that would is not built). When it is wired, it runs only when the run's
+agnes.answer is "yes" (SPEC A2-A3); this module itself makes no network call, no
+Agnes call and no KIE call, and ships no key handling.
 
 Stdlib only. FFmpeg/FFprobe are invoked with argument arrays, never shell strings.
 """
@@ -114,6 +119,14 @@ JOIN_SAMPLE_W = 32                # grey sample size in pixels, per frame
 JOIN_MIN_SAMPLE_S = 0.5
 
 
+#: Every clip uses its own approved START and END picture (Trevor 2026-12-01).
+FRAME_RULE = "own-approved-start-and-end"
+
+#: A clip whose real last frame differs from its approved END picture by more
+#: than this mean absolute difference (0-1) drifted off the picture it was given.
+END_FRAME_DRIFT_LIMIT = 0.25
+
+
 def _fail(reason_code, **kw):
     out = {"ok": False, "reason_code": reason_code}
     out.update(kw)
@@ -184,6 +197,10 @@ def chain_plan(segments, blueprint):
     blueprint: {"beats": [{"beat": "hero_shift", "start_s": 30.0, "end_s": 40.0,
                  "music_cue": false}]} (a bare list of beats is accepted too).
 
+    Every segment keeps its OWN approved start and end pictures
+    (``frame_rule`` "own-approved-start-and-end"): a join is a crossfade over
+    two independently framed clips, never a first_frame handed forward.
+
     Returns {"ok": True, "chains": [...], "joins": [...]} or a refusal
     {"ok": False, "reason_code": ...}: an explicit scene change that does not sit
     on a blueprint story beat or music cue is refused (SPEC A5.2a item 2), and so
@@ -236,7 +253,8 @@ def chain_plan(segments, blueprint):
         else:
             chains[-1]["segments"].append(seg)
             chains[-1]["end_s"] = _seg_end(seg)
-    return {"ok": True, "chains": chains, "joins": joins}
+    return {"ok": True, "chains": chains, "joins": joins,
+            "frame_rule": FRAME_RULE}
 
 
 # --- 2. submit_order ---------------------------------------------------------
@@ -302,6 +320,44 @@ def last_frame(clip, out_png, runner=None, fps=DEFAULT_FPS, probe=None):
             "-frames:v", "1", "-update", "1", str(out_png)]
     (runner or _run_argv)(argv)
     return out_png
+
+
+def _gray_frame(path, at_s=None, ffmpeg="ffmpeg"):
+    """One 32x32 grey frame (bytes) of a clip at ``at_s`` or of a still."""
+    cmd = [ffmpeg, "-v", "error"]
+    if at_s is not None:
+        cmd += ["-ss", "%.3f" % at_s]
+    cmd += ["-i", str(path), "-frames:v", "1", "-vf",
+            "scale=%d:%d,format=gray" % (JOIN_SAMPLE_W, JOIN_SAMPLE_W),
+            "-f", "rawvideo", "-"]
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("END_FRAME_SAMPLE_FAILED: %r" % (exc,)) from exc
+
+
+def end_frame_check(clip, approved_end, probe=None, grab=None,
+                    limit=END_FRAME_DRIFT_LIMIT, fps=DEFAULT_FPS):
+    """Did the finished clip land on its approved END picture?
+
+    Compares the clip's real last frame with the approved ``last_frame``
+    picture (mean absolute grey difference, 0-1). This is evidence only: the
+    last frame is never used as the next clip's first_frame. ``probe`` and
+    ``grab`` are injectable (tests never run ffmpeg).
+    """
+    dur = (probe or clip_duration)(clip)
+    at = max(0.0, float(dur) - 1.0 / float(fps))
+    take = grab or _gray_frame
+    got, want = take(clip, at), take(approved_end, None)
+    if not got or not want or len(got) != len(want):
+        return _fail("AGNES_END_FRAME_UNREADABLE", clip=str(clip))
+    diff = sum(abs(a - b) for a, b in zip(got, want)) / (255.0 * len(got))
+    ok = diff <= float(limit)
+    out = {"ok": ok, "diff": round(diff, 4), "limit": float(limit),
+           "clip": str(clip), "approved_end": str(approved_end)}
+    if not ok:
+        out["reason_code"] = "AGNES_END_FRAME_DRIFT"
+    return out
 
 
 def _run_argv(argv, timeout=None):

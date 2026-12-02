@@ -10,6 +10,19 @@ Run: python3 -m pytest -q 75-drama-song-ad-factory/scripts/core/song_choices/tes
 No ffmpeg, no provider, no spend: the takes are bytes on disk and the runner and
 the send path are injected.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
 import shutil
@@ -56,7 +69,7 @@ def test_recommend_picks_the_version_with_the_most_pass_gates():
            _result(3, {"hook": _gate("FAIL")})]
     got = SC.recommend(res)
     assert got["n"] == 2, got
-    assert got["reason"] == "it passed %d of %d song checks, the hook lands" \
+    assert got["reason"] == "it passed %d of my %d checks, the catchy part lands" \
         % (len(REQUIRED), len(REQUIRED)), got
 
 
@@ -81,8 +94,8 @@ def test_the_reason_is_one_plain_concrete_line_built_from_the_gates():
     got = SC.recommend([_result(1, {"rap_audio": _gate("FAIL")}),
                         _result(2, {"pace_change": _gate("PASS"), "first_sung": _gate("PASS")})])
     assert got["n"] == 2
-    assert got["reason"] == ("it passed %d of %d song checks, the ERM / Hero Shift turn gates "
-                             "pass, the hook lands" % (len(REQUIRED) + 2, len(REQUIRED) + 2)), got
+    assert got["reason"] == ("it passed %d of my %d checks, the big drop and the turn in the "
+                             "story both land, the catchy part lands" % (len(REQUIRED) + 2, len(REQUIRED) + 2)), got
     assert "\n" not in got["reason"] and got["reason"].strip() == got["reason"]
 
 
@@ -143,15 +156,15 @@ def test_the_message_recommends_only_on_a_method_run_and_never_auto_picks():
         offered = json.load(open(os.path.join(run, "song-choices", "state.json")))["offered"]
         assert plain == SC.client_message(offered, [])
         assert "recommend" not in plain.lower()
-        assert "Reply 1, 2 or 3 to pick your song." in plain
+        assert "Tell me 1, 2 or 3 to pick your song" in plain
         assert not os.path.exists(SC.picked_song(run))          # nothing was picked for them
     with tempfile.TemporaryDirectory() as tmp:
         msg, run = _deliver([dict(r) for r in res], method=True, tmp=tmp)
-        line = ("I recommend version 2 because it passed %d of %d song checks, the ERM / Hero Shift "
-                "turn gates pass, the hook lands." % (len(REQUIRED) + 2, len(REQUIRED) + 2))
+        line = ("I recommend version 2 because it passed %d of my %d checks, the big drop and the "
+                "turn in the story both land, the catchy part lands." % (len(REQUIRED) + 2, len(REQUIRED) + 2))
         assert line in msg, msg
         # the pick line is still there, still last, and nothing was picked for them
-        assert msg.index(line) < msg.index("Reply 1, 2 or 3 to pick your song.")
+        assert msg.index(line) < msg.index("Tell me 1, 2 or 3 to pick your song")
         assert sorted(json.load(open(os.path.join(run, "song-choices", "state.json")))["offered"]) \
             == ["1", "2", "3"]
         assert not os.path.exists(SC.picked_song(run))
@@ -171,6 +184,11 @@ def test_a_failed_version_is_neither_offered_nor_recommended():
         assert SC.FAILURE_FORK not in msg
         assert "I recommend version 1 because" in msg
         assert "recommend version 2" not in msg
-        assert "Reply 1 or 3 to pick your song." in msg
+        assert "Tell me 1 or 3 to pick your song" in msg
         assert sorted(json.load(open(os.path.join(run, "song-choices", "state.json")))["offered"]) \
             == ["1", "3"]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

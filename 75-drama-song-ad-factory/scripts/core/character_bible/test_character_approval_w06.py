@@ -21,6 +21,19 @@ the acceptance, end to end on the real run directory:
   * locked character references cannot feed dependent production before the
     approval event.
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
 import shutil
@@ -113,10 +126,10 @@ class ApprovalBoundary(unittest.TestCase):
     def test_card_shows_all_fields_and_actual_images(self):
         p = self._present()
         card = p["messages"][0]
-        for label in ("Name: Sample Character", "Role: protagonist",
+        for label in ("Meet Sample Character (pictures attached)", "Role: protagonist",
                       "Background: Grew up in a small coastal town",
-                      "Appearance: Medium-brown skin",
-                      "Voice / performance notes: Low, unhurried, warm"):
+                      "How they look: Medium-brown skin",
+                      "How they sound: Low, unhurried, warm"):
             self.assertIn(label, card)
         # the ACTUAL generated or selected reference images, each hashed
         self.assertEqual(len(p["attachments"]), 8)      # 2 characters x 4 views
@@ -145,7 +158,9 @@ class ApprovalBoundary(unittest.TestCase):
         self.assertTrue(pieces)
         kinds = {p_["kind"] for p_ in pieces}
         self.assertEqual(kinds, {"text", "attachment"})
-        self.assertTrue(all(p_["state"] == DO.QUEUED for p_ in pieces))
+        # U2: the cards were sent directly, so every queued piece is marked SENT
+        # (an outbox resume can never deliver the same cards a second time)
+        self.assertTrue(all(p_["state"] == DO.SENT for p_ in pieces))
         self.assertTrue(all(p_["payload_sha256"] for p_ in pieces))
 
     def test_images_travel_with_their_own_card(self):

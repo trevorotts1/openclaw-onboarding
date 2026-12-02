@@ -5,6 +5,19 @@ silently, resume never duplicates. Providers and the delivery sink are mocked.
 
 Run: python3 core/storyboard_director/test_approval_runner.py  (stdlib, no spend)
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import importlib
 import json
 import os
@@ -253,17 +266,31 @@ def test_card_answer_reaches_runner():
 
 
 def test_default_sender_uses_openclaw_message_send():
-    run, calls = make_run("yes"), []
-    real = AR.subprocess.run
-    AR.subprocess.run = lambda argv, **k: calls.append(argv)
+    """The stills ride in ONE ask through approval_send (U2: images inline in
+    the same chat message, on the run's own channel)."""
+    import approval_test_support as ATS
+
+    class _MP:
+        def __init__(self):
+            self.saved = []
+
+        def setattr(self, obj, name, val):
+            self.saved.append((obj, name, getattr(obj, name)))
+            setattr(obj, name, val)
+    mp = _MP()
+    run = make_run("yes")
+    ATS.set_origin(run, "telegram", "123")
+    sent = ATS.capture(mp)
     try:
         AR.run(run, AR.openclaw_sender("123"))
     finally:
-        AR.subprocess.run = real
-    check("argv: 1 text send then 3 --media sends, shell-free lists",
-          len(calls) == 4 and all(c[:5] == ["openclaw", "message", "send", "--channel", "telegram"] for c in calls)
-          and "--media" not in calls[0] and [c[c.index("--media") + 1] for c in calls[1:]]
-          == [os.path.join(run, "storyboard", "s%d.png" % i) for i in (1, 2, 3)], calls)
+        for obj, name, old in reversed(mp.saved):
+            setattr(obj, name, old)
+    check("one message carries the card and all three stills",
+          len(sent) == 1 and [os.path.basename(m) for m in ATS.media(sent[0])] ==
+          ["s1.png", "s2.png", "s3.png"], sent)
+    check("no file path in the text", os.path.join(run, "storyboard") not in ATS.text(sent[0]),
+          ATS.text(sent[0]))
 
 
 if __name__ == "__main__":

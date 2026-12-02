@@ -8,6 +8,19 @@ injected governor spy in the render test.
 
 Run: python3 -m pytest -q 75-drama-song-ad-factory/scripts/core/clip_cutdown/test_trailer.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import os
 import re
 import sys
@@ -320,13 +333,16 @@ class Render(unittest.TestCase):
             return {"ok": True}
 
         real = trailer._LG.run_ffmpeg
+        real_filter = trailer.has_filter
         trailer._LG.run_ffmpeg = spy
+        trailer.has_filter = lambda *a, **k: True   # the spy renders; no real drawtext needed
         try:
             with tempfile.TemporaryDirectory() as out:
                 paths = trailer.render("master.mp4", [self.plan], out, audio_gate=gate)
                 leftovers = [n for n in os.listdir(out) if n.endswith(".txt")]
         finally:
             trailer._LG.run_ffmpeg = real
+            trailer.has_filter = real_filter
         self.assertEqual(len(paths), 1)
         self.assertEqual(len(seen), 1)
         self.assertTrue(paths[0].endswith("trailer-60s.mp4"))

@@ -8,6 +8,19 @@ network call happens anywhere.
 
 Run: python3 -m pytest -q 75-drama-song-ad-factory/scripts/core/agnes_quota
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -157,6 +170,18 @@ def test_image_day_and_short_reserve_refused(env):
         Q.reserve("video", 501, "run-5", env=env, now=DAY1)
 
 
+def test_fits_today_checks_images_two_per_clip(env):
+    res = Q.fits_today(30, DAY1, env=env)
+    assert res["images_needed"] == 60 and res["fits"] is True
+    assert res["remaining_images"] == 4000
+    # 4000 pictures a day, 2 per clip: with 3950 used, 50 pictures are left
+    Q.reserve("image", 3950, "run-6", env=env, now=DAY1)
+    res = Q.fits_today(30, DAY1, env=env)       # needs 60 pictures, 50 left
+    assert res["fits"] is False and res["images_needed"] == 60
+    assert res["remaining_images"] == 50
+    assert Q.fits_today(25, DAY1, env=env)["fits"] is True   # exactly 50
+
+
 # --- the background-job progress file (SPEC A11) ------------------------------
 
 def test_progress_has_every_field_and_the_12_of_30_eta(tmp_path):
@@ -191,3 +216,7 @@ def test_progress_waiting_and_full_run_eta(tmp_path):
     assert rec["next_continue_utc"] == "2026-10-14T00:00:00Z"
     assert rec["eta_minutes_low"] == 15 * 11
     assert rec["eta_minutes_high"] == 15 * 13
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

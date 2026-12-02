@@ -22,6 +22,19 @@ Script-style stdlib test: run by file. No network, no spend, no browser.
 
 Run: python3 scripts/core/song_dispatch/test_operator_decision_v2973.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import io
 from contextlib import redirect_stdout, redirect_stderr
@@ -320,8 +333,8 @@ def main():
           and r5["reason_code"] == "SONG_FAILURE_AWAITING_CLIENT"
           and (r5["row"] or {}).get("state") == "WAITING_APPROVAL", r5)
     check("the wait carries the one fork question",
-          "redo all of them" in (r5["detail"] or "")
-          and "generate three new options" in (r5["detail"] or ""), r5.get("detail"))
+          "keep one of these" in (r5["detail"] or "")
+          and "make new ones" in (r5["detail"] or ""), r5.get("detail"))
     from song_choices import song_choices as SC      # noqa: E402,PLC0415
     check("no fork decision is recorded yet", SC.fork_decision(run5) is None)
     # the client's answer is authoritative: a recorded redo reopens the music
