@@ -159,3 +159,8 @@ def test_testimonial_requires_a_claim_source_on_the_product_beat():
 
 def test_existing_fixture_selftest_still_passes():
     assert SA.selftest() == 0                      # valid passes, every defect rejects
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

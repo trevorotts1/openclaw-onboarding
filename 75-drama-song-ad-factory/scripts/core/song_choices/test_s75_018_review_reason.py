@@ -76,3 +76,8 @@ def test_satisfied_review_names_no_reason(monkeypatch):
     result = _drive(monkeypatch, _withheld(review_required=dict(REVIEW, satisfied=True)))
     msg = SC.failure_fork_message([result])
     assert REASON not in msg
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

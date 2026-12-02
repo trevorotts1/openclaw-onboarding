@@ -619,3 +619,8 @@ def test_one_clip_repeats_no_sentence_between_its_start_and_end_part():
             SW.write(run, 10, fake_call(part=lambda sid: shared + " " + _part_text(sid, 50)),
                      "still-writer-1")
         assert e.value.code == "STILL_PART_REPEATED"
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

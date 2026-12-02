@@ -221,3 +221,8 @@ def test_whole_shot_redo_makes_exactly_two_pictures():
     made = [f for f in os.listdir(redo) if f.endswith(".png")]
     assert len(made) == 2, made                      # 2 pictures, never 3
     assert not [f for f in os.listdir(redo) if f.endswith(".consumed.json")]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

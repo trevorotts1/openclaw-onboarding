@@ -102,3 +102,8 @@ def test_a_derived_look_keeps_the_palette_it_rendered_with():
                          chosen_at="2026-11-23T14:00:00-05:00")
     assert lock["palette"] == LL.mode_style_blocks("golden-realism")["palette"]
     assert "{palette}" not in lock["style_blocks"]["h3_block"]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

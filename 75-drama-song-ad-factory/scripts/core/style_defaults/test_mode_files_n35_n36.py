@@ -94,3 +94,8 @@ def test_guide_file_guard_reads_the_guide_and_refuses_drift():
         _raises("GUIDE_LINE_MISSING", CW.check_guide_file, "stylized-3d", bad)
         _raises("GUIDE_UNREADABLE", CW.check_guide_file,
                 "lifelike-3d", os.path.join(tmp, "absent.md"))
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

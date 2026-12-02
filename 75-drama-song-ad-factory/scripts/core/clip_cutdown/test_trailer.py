@@ -320,13 +320,16 @@ class Render(unittest.TestCase):
             return {"ok": True}
 
         real = trailer._LG.run_ffmpeg
+        real_filter = trailer.has_filter
         trailer._LG.run_ffmpeg = spy
+        trailer.has_filter = lambda *a, **k: True   # the spy renders; no real drawtext needed
         try:
             with tempfile.TemporaryDirectory() as out:
                 paths = trailer.render("master.mp4", [self.plan], out, audio_gate=gate)
                 leftovers = [n for n in os.listdir(out) if n.endswith(".txt")]
         finally:
             trailer._LG.run_ffmpeg = real
+            trailer.has_filter = real_filter
         self.assertEqual(len(paths), 1)
         self.assertEqual(len(seen), 1)
         self.assertTrue(paths[0].endswith("trailer-60s.mp4"))

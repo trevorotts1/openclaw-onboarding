@@ -358,12 +358,22 @@ def gate_chain(kind, request, prompt, save_dir, run_dir, ids):
                               "generated": False})
 
     # 7. SPEC A2/A4: the door runs only for a run whose answer is "yes".
-    if agnes_answer(gate_req) != "yes":
+    # An answer recorded in the request (a "no" included) always wins; only
+    # a request that carries none falls back to the run folder's full card
+    # record. Nothing is written.
+    answer = agnes_answer(gate_req)
+    if answer is None and run_dir:
+        try:
+            from style_defaults import card_gate as CG
+            answer = agnes_answer({"card_receipt": CG.load_run_card(run_dir)})
+        except Exception:  # noqa: BLE001 - the gate stays shut
+            answer = None
+    if answer != "yes":
         return _env(ids, "rejected", "AGNES_NOT_CHOSEN",
                     "this run's card record does not carry agnes.answer = "
                     "\"yes\"; the Agnes path is opt-in, so no Agnes job starts. "
                     "Answer the AGNES question on the choice card first.",
-                    evidence={"agnes_answer": agnes_answer(gate_req),
+                    evidence={"agnes_answer": answer,
                               "generated": False})
     return None
 

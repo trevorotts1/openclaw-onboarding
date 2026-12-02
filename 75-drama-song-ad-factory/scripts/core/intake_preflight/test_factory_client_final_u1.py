@@ -311,3 +311,8 @@ def test_keep_it_with_several_versions_sent_never_guesses_the_one_failed_take():
     assert rec.get("ask") == SC.WHICH_ONE and "client_kept" not in rec, rec
     assert F._apply_client_keep(run) == ("ask", SC.WHICH_ONE)
     assert not (run / "song-choices" / "pick.json").exists()
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

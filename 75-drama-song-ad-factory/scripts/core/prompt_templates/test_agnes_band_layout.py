@@ -44,3 +44,37 @@ def test_nothing_installed_is_none():
         fake.parent.mkdir(parents=True)
         fake.write_text("", encoding="utf-8")
         assert PB._agnes_skill_dir(fake) is None
+
+
+class _Enforcer:
+    @staticmethod
+    def budget_for(model):
+        return {"target_min": 1800, "max": 2500}
+
+
+def _no_manifest_band(monkeypatch):
+    """A manifest that carries no picture_prompt_band, an enforcer that answers."""
+    monkeypatch.setattr(PB.PT, "load", lambda *a, **k: {})
+    monkeypatch.setattr(PB, "_load_enforcer", lambda: _Enforcer)
+    monkeypatch.setattr(PB, "_picture_model", lambda *a, **k: "example-image-model")
+
+
+def test_band_source_names_the_enforcer_when_it_answered(monkeypatch):
+    _no_manifest_band(monkeypatch)
+    lo, hi, _target, source = PB._band()
+    assert (lo, hi) == (1800, 2500)
+    assert "enforcer" in source and "budget_for" in source
+    assert "manifest" not in source
+
+
+def test_band_source_names_the_manifest_when_it_answered(monkeypatch):
+    monkeypatch.setattr(PB.PT, "load",
+                        lambda *a, **k: {"picture_prompt_band": {"floor": 1000, "cap": 2000}})
+    lo, hi, _target, source = PB._band()
+    assert (lo, hi) == (1000, 2000)
+    assert source == "manifest picture_prompt_band"
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

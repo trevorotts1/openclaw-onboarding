@@ -185,6 +185,7 @@ def _band(floor=None, cap=None, root=None, lock=None, provider=None):
         raise PT.PromptTemplateError(PICTURE_BAND_UNRESOLVED,
                                      "no picture band is known for provider %r" % (provider,))
     lo, hi = floor, cap
+    from_enforcer = False
     if lo is None or hi is None:
         try:
             b = (PT.load("manifest", root=root).get("picture_prompt_band") or {})
@@ -203,7 +204,12 @@ def _band(floor=None, cap=None, root=None, lock=None, provider=None):
                 "enforcer could not answer for %s; refusing to guess" % (model or "an unrecorded model"))
         lo = got["target_min"] if lo is None else lo
         hi = got["max"] if hi is None else hi
-    return int(lo), int(hi), None, "manifest picture_prompt_band"
+        from_enforcer = True
+    # Name the real source: a band that came (even in part) from
+    # KPE.budget_for is the shared enforcer's, not the manifest's.
+    src = ("shared prompt enforcer (KPE.budget_for)" if from_enforcer
+           else "manifest picture_prompt_band")
+    return int(lo), int(hi), None, src
 
 
 def _blocks(lock):

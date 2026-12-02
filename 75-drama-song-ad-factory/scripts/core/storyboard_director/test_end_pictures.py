@@ -159,3 +159,8 @@ def test_end_only_revision_redoes_the_end_picture_and_nothing_else():
     assert json.load(open(os.path.join(run, "storyboard", "stills.json")))["s2"] == stills["s2"]
     assert [(n, role) for n, _p, role in sent[0]] == [(2, "start"), (2, "end")]
     assert "s1" in out["kept"] and "s2" not in out["kept"]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

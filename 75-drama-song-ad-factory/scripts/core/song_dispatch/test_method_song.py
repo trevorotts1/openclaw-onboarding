@@ -270,3 +270,8 @@ def test_the_same_method_request_with_an_order_reaches_generation():
     assert len(sent) == 1, sent
     assert "_pace_plan" not in sent[0] and "_pace_plan" not in sent[0]["input"], sent[0]
     assert out["spent_cents"] == 6, out
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

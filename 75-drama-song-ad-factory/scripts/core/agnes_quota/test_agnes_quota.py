@@ -203,3 +203,7 @@ def test_progress_waiting_and_full_run_eta(tmp_path):
     assert rec["next_continue_utc"] == "2026-10-14T00:00:00Z"
     assert rec["eta_minutes_low"] == 15 * 11
     assert rec["eta_minutes_high"] == 15 * 13
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
