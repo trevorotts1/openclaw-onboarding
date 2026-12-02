@@ -755,7 +755,7 @@ def _busy_wait_s(try_no, vendor_wait, jitter):
     base = min(IMAGE_BACKOFF_MAX_S,
                IMAGE_BACKOFF_FIRST_S * (2 ** max(0, try_no - 1)))
     if vendor_wait:
-        base = max(base, float(vendor_wait))
+        base = max(base, min(float(vendor_wait), IMAGE_BACKOFF_MAX_S))
     spread = (jitter or (lambda span: random.uniform(0.0, span)))(
         base * IMAGE_JITTER_FRACTION)
     return base + max(0.0, float(spread))
@@ -839,6 +839,13 @@ def _submit_image(transport, key, body, pool_dir, sleep, jitter):
                 return status, payload, None
             tries += 1
             vendor_wait = retry_after_s(payload) or vendor_wait
+            if (retry_after_s(payload) or 0) > IMAGE_BACKOFF_MAX_S:
+                # a vendor wait longer than our cap must not hold the file
+                # lock (and so every picture lane on the box) for that long:
+                # give the lanes only the capped wait and answer busy at once
+                pace.hold(IMAGE_BACKOFF_MAX_S)
+                return status, payload, {"tries": tries, "waited_s": waited,
+                                         "retry_after_s": vendor_wait}
             wait = _busy_wait_s(tries, retry_after_s(payload), jitter)
             pace.hold(wait)               # every lane on this pool waits too
             if tries >= IMAGE_BUSY_TRIES:

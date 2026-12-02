@@ -12,7 +12,11 @@ it, however it is started:
 
 Child Python processes (the Skill 74 adapter a test spawns) are covered too:
 the guard puts a ``sitecustomize`` on ``PYTHONPATH`` that arms the same socket
-guard in every child, so a subprocess cannot reach the network either. CI runs with ``HOME=$(mktemp -d)``, so a test that only passes
+guard in every child that honours PYTHONPATH. A child started with
+``python -I`` ignores PYTHONPATH by design, so the socket guard does NOT cover
+it; such a child still has the credential variables stripped and an empty HOME
+(both are inherited through the environment the test holds), and the six test
+files that start one run local tools only. CI runs with ``HOME=$(mktemp -d)``, so a test that only passes
 because a real key or a real network is within reach passes there and fails on
 an operator box; this makes every box behave like CI.
 

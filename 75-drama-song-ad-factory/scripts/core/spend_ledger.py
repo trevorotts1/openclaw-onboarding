@@ -1099,6 +1099,35 @@ def mark_terminal(db_path, run_id, logical_key, attempt_id, outcome,
     return env
 
 
+def _busy_not_free(conn, run_id, logical_key, attempt_id, resolved,
+                   credits_micro):
+    """Reason a job cannot be settled as provider_busy, or '' when it can.
+
+    provider_busy is only honest for an attempt the provider never accepted:
+    no remote task id, no provider job row, nothing reported or received.
+    """
+    row = conn.execute(
+        "SELECT remote_task_id,actual_cost,actual_credits_micro "
+        "FROM jobs WHERE logical_key=? AND attempt_id=?",
+        (logical_key, attempt_id)).fetchone()
+    if row[0]:
+        return ("the provider accepted this attempt (remote task id "
+                "recorded); a submitted job is never a busy refusal")
+    if conn.execute("SELECT 1 FROM provider_jobs WHERE run_id=? AND "
+                    "logical_key=? AND attempt_id=?",
+                    (run_id, logical_key, attempt_id)).fetchone():
+        return "a provider job row exists for this attempt; it was accepted"
+    if (row[1] or 0) > 0 or (row[2] or 0) > 0 or (resolved or 0) > 0 \
+            or (credits_micro or 0) > 0:
+        return "a charge is recorded or reported; a busy refusal costs 0"
+    paid = conn.execute("SELECT COUNT(*) FROM receipts WHERE run_id=? AND "
+                        "logical_key=? AND attempt_id=? AND amount>0",
+                        (run_id, logical_key, attempt_id)).fetchone()[0]
+    if paid:
+        return "a receipt with an amount above 0 exists for this attempt"
+    return ""
+
+
 def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
               actual_cost, provider_ref="", evidence_ref="", owner="cli",
               expected_version=0, provider_lookup_ref="",
@@ -1181,6 +1210,18 @@ def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
                 "WHERE run_id=?", (run_id,)).fetchone()
             resolved, residue = credits_to_subunits(actual_credits_micro,
                                                     num, den)
+        if outcome_class == PROVIDER_BUSY:
+            # Money safety: a busy refusal gives the round authorization back
+            # and drops out of the ordinal, repair cap and retry category. That
+            # is only true when nothing was bought. Refuse it for any job the
+            # provider accepted or that carries a charge.
+            why = _busy_not_free(conn, run_id, logical_key, attempt_id,
+                                 resolved, actual_credits_micro)
+            if why:
+                conn.execute("ROLLBACK")
+                return envelope("reconcile", "rejected", "BUSY_NOT_FREE", why,
+                                run_id=run_id, logical_key=logical_key,
+                                attempt_id=attempt_id, state_version=job[14])
         now = _now_iso()
         conn.execute(
             "INSERT INTO receipts(run_id,logical_key,attempt_id,amount,currency,"

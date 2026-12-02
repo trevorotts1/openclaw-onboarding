@@ -359,6 +359,23 @@ def test_a_busy_answer_makes_every_lane_wait_not_just_the_one_that_met_it():
         assert run.sleeps and max(run.sleeps) > 30, run.sleeps   # the shared stamp
 
 
+def test_a_huge_retry_after_never_stalls_the_lanes_for_that_long():
+    """Retry-After above the cap answers busy at once and holds lanes only for the cap."""
+    with _fresh() as d:
+        run = Run(d)
+        fake = Transport([(429, dict(RATE_LIMIT, _retry_after_s=3600))] * 10)
+        env = run.still(fake)
+        assert env["outcome"] == "waiting", env
+        assert env["reason_code"] == A.AGNES_IMAGE_BUSY, env
+        assert fake.posts == 1, fake.posts          # no retry loop inside the lock
+        assert not run.sleeps or max(run.sleeps) <= A.IMAGE_BACKOFF_MAX_S * 1.2
+        run.sleeps.clear()
+        other = run.still(Transport(), logical_key="keyframe-seg-2-end")
+        assert other["outcome"] == "ok", other
+        # the next lane waited the capped hold, never the vendor's 3600
+        assert run.sleeps and max(run.sleeps) <= A.IMAGE_BACKOFF_MAX_S + 1, run.sleeps
+
+
 def test_the_busy_tries_are_bounded():
     with _fresh() as d:
         run = Run(d)
