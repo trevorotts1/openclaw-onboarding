@@ -384,6 +384,27 @@ def check_image_paths(save_dir, logical_key):
     return None
 
 
+_RETRY_SUFFIX_RE = re.compile(r"-r\d+$")
+
+
+def check_request_key(request, logical_key):
+    """``None`` when the request's own ``logical_key`` (the key the plan wrote it for: gate 0
+    decides plate or picture from it) is the key the job is saved under, else a
+    ``(reason_code, detail)`` pair. A retry suffix (``-rN``) is ignored. A request that
+    carries no ``logical_key`` is not held to one."""
+    want = request.get("logical_key") if isinstance(request, dict) else None
+    if not isinstance(want, str) or not want.strip():
+        return None
+    base = lambda k: _RETRY_SUFFIX_RE.sub("", str(k or ""))  # noqa: E731
+    if base(want) != base(logical_key):
+        return ("KEYFRAME_PATH_MISMATCH",
+                "the request was written for logical key %r but the job is saved as %r; a "
+                "green-screen plate must be dispatched as plate-seg-N-ROLE so it is never "
+                "saved where the video stage reads the finished picture"
+                % (want, logical_key))
+    return None
+
+
 def _without_data_uris(gate_req):
     """The request with inline reference pictures (``data:image/...``) set aside: their
     base64 text is not prose and must not be read for placeholder words."""
@@ -402,6 +423,11 @@ def gate_chain(kind, request, prompt, save_dir, run_dir, ids):
     # 0. The client's recorded corrections: an image prompt is held to them before
     #    anything is reserved or charged (image jobs only).
     if kind == "image":
+        bad = check_request_key(request, ids.get("logical_key"))
+        if bad:
+            return _env(ids, "rejected", bad[0],
+                        bad[1] + "; nothing was reserved and nothing was sent.",
+                        evidence={"generated": False})
         from client_constraints import client_constraints as CC
         cc = CC.gate_zero(run_dir, prompt, request)
         if cc:

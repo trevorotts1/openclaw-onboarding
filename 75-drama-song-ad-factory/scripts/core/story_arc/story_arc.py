@@ -112,7 +112,7 @@ def not_in_story_beats(story):
     return out
 
 
-def validate_story(story, purpose=None):
+def validate_story(story, purpose=None, require_sources=False):
     """Validate a twelve-beat story record.
 
     Story record: {"story_id": ..., "beats": [beat_id x12], "product_reveal": int}
@@ -124,6 +124,10 @@ def validate_story(story, purpose=None):
 
     * ``lesson`` -- beat 8 may be ``lesson_intro`` instead of ``product_intro``
       (accepted in place of it, at beat 8, never elsewhere).
+    ``require_sources`` (the ``--story`` command sets it) also refuses UNSOURCED_BEAT on a
+    ``story_beats`` row that names a person, or is a ``doubt`` / ``seeing_it_too`` /
+    ``failed_solutions`` beat, with no ``source_ref`` and no ``not_in_story``.
+
     * ``testimonial`` -- every product beat present carries a non-blank
       ``claim_source`` in the record's ``story_beats`` rows; a claim with no
       source is refused as CLAIM_UNSOURCED.
@@ -205,6 +209,14 @@ def validate_story(story, purpose=None):
                     "error": "claim-source-missing",
                     "detail": "CLAIM_UNSOURCED: testimonial beat %r carries no claim_source "
                               "traced to a phrase in the client's own words" % beat})
+
+    # The story writer's own output contract, in code (the creative-strategy command runs
+    # with ``require_sources``): a row that names a person, or is a doubt / seeing_it_too /
+    # failed_solutions beat, carries a source_ref (a script line, lyric or client message id)
+    # or is marked not_in_story. Not left to SKILL.md.
+    if require_sources:
+        for _e in unsourced_sensitive_beats(story):
+            errors.append(_e)
 
     reveal = story.get("product_reveal")
     if "product_reveal" not in story:
@@ -1520,32 +1532,103 @@ def _json_file(path):
         return None
 
 
-def _bible_cast(bible):
-    """Every name, role and relationship the character bible holds (its own strings)."""
-    out = []
+_LEAD_WORDS = {"lead", "hero", "heroine", "protagonist", "narrator", "main"}
+_LABEL_BREAKERS = {"for", "of", "to", "who", "whose", "that", "which", "with", "caring",
+                   "and", "while", "in", "at", "from", "by", "on", "about", "is", "was",
+                   "who's", "has", "her", "his", "their", "my", "your", "our"}
+_IDENTITY_FIELDS = ("name", "role", "relationship", "relation")
 
-    def walk(v):
-        if isinstance(v, str):
-            out.append(v)
-        elif isinstance(v, dict):
-            for x in v.values():
-                walk(x)
-        elif isinstance(v, list):
-            for x in v:
-                walk(x)
-    walk((bible or {}).get("characters") if isinstance(bible, dict) else bible)
+
+def _identity_label(value):
+    """The person label a character's identity field holds, or None. A label is a
+    short noun phrase ('mother', 'other caregiver', 'Ada's mother'); a sentence that
+    describes the person ('a devoted daughter caring for her mother') is a description
+    and names nobody else, so it grants nothing."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    words = re.findall(r"[A-Za-z']+", value)
+    if not words or len(words) > 4:
+        return None
+    if any(w.lower() in _LABEL_BREAKERS for w in words[1:]) and len(words) > 2:
+        return None
+    return value.strip()
+
+
+def _bible_cast(bible):
+    """The people the character bible holds, from each character's own identity fields
+    (``name``, ``role``, ``relationship``) and nothing else. Free text in a description
+    never adds a person: a lead described as 'a devoted daughter caring for her mother'
+    does not license 'her daughter' as a separate person. The lead's own relationship
+    words (the lead is the daughter) do not add a separate person either."""
+    chars = bible.get("characters") if isinstance(bible, dict) else bible
+    if isinstance(chars, dict):
+        chars = [dict(v, name=v.get("name") or k) if isinstance(v, dict) else k
+                 for k, v in chars.items()]
+    out = []
+    for c in chars if isinstance(chars, list) else []:
+        if isinstance(c, str):
+            lab = _identity_label(c)
+            if lab:
+                out.append(lab)
+            continue
+        if not isinstance(c, dict):
+            continue
+        labels = {f: _identity_label(c.get(f)) for f in _IDENTITY_FIELDS}
+        is_lead = c.get("lead") is True or c.get("is_lead") is True or any(
+            w.lower() in _LEAD_WORDS
+            for f in ("role", "relationship") if labels.get(f)
+            for w in re.findall(r"[A-Za-z']+", labels[f]))
+        for f, lab in labels.items():
+            if lab and not (is_lead and f != "name"):
+                out.append(lab)      # the lead's own role words name the lead, not a second person
+    return out
+
+
+def _beat_text(row):
+    return " ".join(str(row.get(k) or "") for k in ("text", "development", "change",
+                                                    "description", "summary"))
+
+
+def sensitive_beat(row):
+    """A story row that must be sourced whatever else the run records: it names a person,
+    or it is one of the beats a client's story often does not hold (``doubt``,
+    ``seeing_it_too``, ``failed_solutions``), where a writer invents a scene."""
+    if not isinstance(row, dict):
+        return False
+    bid = str(row.get("story_beat_id") or row.get("beat") or "")
+    return bid in OPTIONAL_BEATS or bool(_PERSON_RE.search(_beat_text(row)))
+
+
+def unsourced_sensitive_beats(story):
+    """``UNSOURCED_BEAT`` errors for the sensitive rows of ``story["story_beats"]`` that
+    carry no ``source_ref`` and are not marked ``not_in_story``. Needs no constraints
+    file: grounding is not opt-in."""
+    rows = story.get("story_beats") if isinstance(story, dict) else None
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not sensitive_beat(r) or r.get("not_in_story") is True:
+            continue
+        ref = r.get("source_ref")
+        if not [x for x in (ref if isinstance(ref, list) else [ref])
+                if x not in (None, "") and str(x).strip()]:
+            bid = str(r.get("story_beat_id") or r.get("beat") or "?")
+            out.append({"error": "UNSOURCED_BEAT", "beat": bid,
+                        "detail": "this beat has no source_ref (a script line id, a lyric id "
+                                  "or a client message id) and is not marked not_in_story"})
     return out
 
 
 def grounding_for_run(run_dir):
     """``grounding()`` on a run's own records: ``creative/story.json`` against the character
-    bible (``character/bible.json``), the script cast (``creative/script.json``), the
-    approved lyrics (``creative/lyrics.json``) and the client's messages
-    (``control/client-messages.json``, ``[{"id", "text", "cast"}]``). A run with no
-    story, or whose story rows carry no ``source_ref`` / ``not_in_story`` and that has no
-    ``control/client-constraints.json``, is judged exactly as before (returns ok); a story
-    written for the client's own material (source_ref on its beats) or any run with
-    recorded client constraints is held to ``grounding``."""
+    bible (``character/bible.json``, people from each character's name, role and
+    relationship only), the script cast (``creative/script.json``), the approved lyrics
+    (``creative/lyrics.json``) and the client's messages (``control/client-messages.json``,
+    ``[{"id", "text", "cast"}]``). A run with no story is ok. Grounding is never opt-in:
+    a story row that names a person, or is a ``doubt`` / ``seeing_it_too`` /
+    ``failed_solutions`` beat, with no ``source_ref`` and no ``not_in_story`` is refused
+    ``UNSOURCED_BEAT`` even with no ``control/client-constraints.json``. A story that
+    carries ``source_ref`` / ``not_in_story`` on its rows, or any run with recorded client
+    constraints, is held to the whole of ``grounding`` on every row."""
     base = os.path.abspath(str(run_dir))
     story = _json_file(os.path.join(base, "creative", "story.json"))
     if not isinstance(story, dict):
@@ -1553,8 +1636,10 @@ def grounding_for_run(run_dir):
     rows = story.get("story_beats") if isinstance(story.get("story_beats"), list) else []
     aware = os.path.isfile(os.path.join(base, "control", "client-constraints.json")) or any(
         isinstance(r, dict) and ("source_ref" in r or "not_in_story" in r) for r in rows)
-    if not aware:       # an older story record: judged exactly as before
-        return {"outcome": "ok", "reason_code": "grounded", "errors": []}
+    if not aware:       # no sourcing recorded: only the rows that invent people and scenes
+        errs = unsourced_sensitive_beats(story)
+        return {"outcome": "rejected" if errs else "ok",
+                "reason_code": errs[0]["error"] if errs else "grounded", "errors": errs}
     script = _json_file(os.path.join(base, "creative", "script.json"))
     cast = _bible_cast(_json_file(os.path.join(base, "character", "bible.json")))
     if isinstance(script, dict):
@@ -1596,7 +1681,7 @@ def main(argv=None):
              "beat_count": 0, "beats": [], "product_reveal": None,
              "next_action": "Supply a readable JSON story record."}
     else:
-        r = validate_story(story)
+        r = validate_story(story, require_sources=True)
     json.dump(r, sys.stdout, indent=2, sort_keys=True, default=str)
     sys.stdout.write("\n")
     return EXIT[r["outcome"]]

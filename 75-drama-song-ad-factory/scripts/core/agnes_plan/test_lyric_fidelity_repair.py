@@ -315,13 +315,26 @@ def test_unsourced_beat_is_refused_and_marked_not_in_story_passes():
         assert SARC.grounding_for_run(str(run))["outcome"] == "ok"
 
 
-def test_an_older_story_without_source_refs_is_judged_as_before():
+def test_an_older_story_still_passes_where_no_beat_names_a_person_or_invents_a_scene():
     with tempfile.TemporaryDirectory() as tmp:
-        run = _story_run(tmp, "Her daughter watches her")
+        run = _story_run(tmp, "She counts the pills")
+        s = json.loads((run / "creative" / "story.json").read_text())
+        s["story_beats"] = [{"story_beat_id": "ordinary_world", "text": "She counts the pills"}]
+        (run / "creative" / "story.json").write_text(json.dumps(s))
+        assert SARC.grounding_for_run(str(run))["outcome"] == "ok"
+
+
+def test_the_invented_daughter_is_refused_with_no_constraints_file_and_no_source_ref():
+    # the live failure: grounding must not wait for a constraints file or a source_ref
+    with tempfile.TemporaryDirectory() as tmp:
+        run = _story_run(tmp, "Her daughter watches her from the doorway")
         s = json.loads((run / "creative" / "story.json").read_text())
         s["story_beats"][0].pop("source_ref")
         (run / "creative" / "story.json").write_text(json.dumps(s))
-        assert SARC.grounding_for_run(str(run))["outcome"] == "ok"
+        assert not (run / "control" / "client-constraints.json").exists()
+        g = SARC.grounding_for_run(str(run))
+        assert g["reason_code"] == "UNSOURCED_BEAT"
+        assert any("UNSOURCED_BEAT" in p for p in SA._problems(str(run)))
 
 
 # --- captions are built, not typed -------------------------------------------
@@ -341,3 +354,37 @@ def test_captions_come_from_the_run_and_a_typed_one_refuses(capsys):
         bad = "1=Clip 1 - Her daughter watches her from the doorway"
         assert AK._caption_main(["--run-dir", str(run), "--check", bad]) == 2
         assert "CAPTION_NOT_FROM_PICTURE" in capsys.readouterr().out
+
+
+# --- the writers get the approved line's shot seed (LB-NN, not SB-NN) -----------
+
+def test_still_writers_receive_the_shot_seed_of_each_approved_line():
+    with tempfile.TemporaryDirectory() as tmp:
+        run = _with_map(tmp)
+        seeds = _seeds(run)["seeds"]
+        assert {s["shot_id"] for s in seeds} == {"LB-01", "LB-02"}      # keyed by lyric beat
+        packs, _lock, _world = SW.packets(run, 20)
+        stills = [st for p in packs for st in p["stills"]]
+        assert len(stills) == 4
+        assert all(st["shot_seed"] for st in stills), [st["still_id"] for st in stills]
+        by_line = {tuple(s["lyric_ids"]): s["contract"] for s in seeds}
+        for st in stills:
+            assert st["shot_seed"] == by_line[tuple(st["lyric_ids"])], st["still_id"]
+            assert st["shot_seed"]["lyric_text"] == st["lyric_text"]
+
+
+def test_the_seed_lookup_falls_back_to_the_song_window_then_to_the_blueprint_beat():
+    seeds = [{"shot_id": "LB-01", "lyric_ids": ["L1"], "song_start": 1.0, "song_end": 5.0,
+              "lyric_source": "lyric_map", "contract": {"k": "lb1"}},
+             {"shot_id": "LB-02", "lyric_ids": ["L2"], "song_start": 5.0, "song_end": 9.0,
+              "lyric_source": "lyric_map", "contract": {"k": "lb2"}},
+             {"shot_id": "SB-03", "lyric_ids": [], "contract": {"k": "sb3"}}]
+    by = {s["shot_id"]: s for s in seeds}
+    look = SW._seed_for
+    # a still with no lyric ids: the lyric seed sung at its second
+    assert look({"t_s": 6.0, "story_beat_id": "SB-03"}, by, seeds)["contract"] == {"k": "lb2"}
+    # nothing sung there: the blueprint's own key still works
+    assert look({"t_s": 50.0, "story_beat_id": "SB-03"}, by, seeds)["contract"] == {"k": "sb3"}
+    # a window holding two lines: the one the picture's moment sits in
+    two = {"t_s": 2.0, "lyric_ids": ["L1", "L2"], "moment_lyric_ids": ["L2"], "story_beat_id": "x"}
+    assert look(two, by, seeds)["contract"] == {"k": "lb2"}
