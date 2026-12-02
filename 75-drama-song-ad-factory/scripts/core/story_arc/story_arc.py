@@ -111,6 +111,12 @@ def _story_rows(story):
         v = story.get(k) if isinstance(story, dict) else None
         if isinstance(v, list):
             out += [r for r in v if isinstance(r, dict)]
+        elif isinstance(v, dict):                    # keyed by beat id: {"doubt": {...}}
+            for bk, r in v.items():
+                if isinstance(r, dict):
+                    out.append(r if any(r.get(i) for i in _ID_KEYS) else dict(r, story_beat_id=str(bk)))
+                elif isinstance(r, str):
+                    out.append({"story_beat_id": str(bk), "text": r})
     return out
 
 
@@ -1471,6 +1477,11 @@ PERSON_WORDS = (
     "eldest", "oldest", "youngest", "firstborn", "lastborn", "goddaughter", "godson",
     "godchild", "godmother", "godfather", "stepbrother", "stepsister", "stepchild",
     "stepparent", "namesake", "sibling", "heir", "ward", "dependent",
+    "mum", "mummy", "mommy", "momma", "mumma", "mam", "ma", "pa", "daddy", "dada", "papaw",
+    "granny", "gran", "nana", "nanna", "nan", "grammy", "gramps", "grandpappy", "grandkid",
+    "grandparent", "grandbaby", "stepmom", "stepdad", "stepmum", "godparent", "godfather",
+    "bro", "sis", "auntie", "aunty", "tia", "tio", "abuela", "abuelo", "madre", "padre",
+    "kiddo", "bairn", "kin",
 )
 _PERSON_WORD_SET = {w.lower() for w in PERSON_WORDS}
 _PERSON_IRREGULAR = {"children": "child", "men": "man", "women": "woman", "wives": "wife",
@@ -1573,6 +1584,8 @@ def _named_people(text):
     something). Lower-cased. Pronouns are not people."""
     text = str(text or "")
     out = set()
+    if re.search(r"\blittle\s+ones?\b", text, re.I):
+        out.add("child")                            # 'the little one': a person
     toks = list(_TOKEN_RE.finditer(text))
     lower_seen = {m.group(0).lower() for m in toks if m.group(0)[:1].islower()}
     if text.strip() and not any(ch.islower() for ch in text) and any(ch.isupper() for ch in text):
@@ -1752,16 +1765,41 @@ def _lead_flag(c):
 _FAMILY_WORDS = {"daughter", "son", "mother", "father", "mom", "dad", "mama", "papa", "sister",
                  "brother", "husband", "wife", "grandmother", "grandfather", "grandma",
                  "grandpa", "granddaughter", "grandson", "parent", "spouse", "child",
-                 "aunt", "uncle", "niece", "nephew", "cousin", "sibling"}
+                 "aunt", "uncle", "niece", "nephew", "cousin", "sibling",
+                 "mum", "mummy", "mommy", "momma", "mumma", "mam", "ma", "pa", "daddy", "dada",
+                 "papaw", "granny", "gran", "nana", "nanna", "nan", "grammy", "gramps",
+                 "grandpappy", "grandchild", "grandkid", "grandparent", "grandbaby", "stepmother",
+                 "stepfather", "stepdaughter", "stepson", "stepbrother", "stepsister", "stepchild",
+                 "stepparent", "stepmom", "stepdad", "stepmum", "godmother", "godfather",
+                 "godchild", "goddaughter", "godson", "godparent", "auntie", "aunty", "bro",
+                 "sis", "tia", "tio", "abuela", "abuelo", "madre", "padre", "eldest", "oldest",
+                 "youngest", "firstborn", "lastborn", "baby", "twin", "heir", "family", "relative"}
+#: Fields whose leading label can mark a character as family (the name and description too:
+#: 'Mama Mae', 'Grandma Mae', a description that opens 'Mother with dementia').
+_FAMILY_FIELDS = ("name",) + _ROLE_FIELDS + ("description", "desc", "label", "title")
+
+
+def _family_word(token):
+    w = str(token).lower().replace("\u2019", "'")
+    if _person_word(w) in _FAMILY_WORDS:
+        return True
+    base = w[:-2] if w.endswith("'s") else w
+    for pre in ("step", "god", "grand", "great"):
+        if base.startswith(pre) and len(base) > len(pre) + 1:
+            rest = base[len(pre):].lstrip("-")
+            if _person_word(rest) in _FAMILY_WORDS or _person_word(pre + rest) in _FAMILY_WORDS:
+                return True
+    return False
 
 
 def _family_labelled(c):
-    """True when any of a character's role or relationship fields opens with a label that
-    holds a family word: bare ('mother') or described ('mother with dementia', 'a devoted
-    daughter caring for her mother')."""
-    for f in _ROLE_FIELDS:
+    """True when any of a character's name, role, relationship or description fields opens
+    with a label that holds a family word: bare ('mother') or described ('mother with
+    dementia', 'a devoted daughter caring for her mother'), step-, god- and grand- forms
+    and nursery forms ('mum', 'momma', 'nana') included."""
+    for f in _FAMILY_FIELDS:
         for p in _label_phrases(c.get(f)):
-            if any(_person_word(w) in _FAMILY_WORDS for w in re.findall(r"[A-Za-z']+", p)):
+            if any(_family_word(w) for w in re.findall(r"[A-Za-z']+", p)):
                 return True
     return False
 
@@ -1808,7 +1846,7 @@ def _bible_cast(bible):
             continue
         is_lead = _lead_flag(c) or (not marked and not ambiguous and c is dicts[0])
         for p in _label_phrases(c.get("name")):
-            if is_lead:
+            if is_lead or (ambiguous and any(_family_word(w) for w in re.findall(r"[A-Za-z']+", p))):
                 toks = _non_person_tokens(p)
                 if toks:
                     out.append(" ".join(toks))

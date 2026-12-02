@@ -288,3 +288,13 @@ def test_a_finished_picture_with_a_record_is_not_stale_even_if_the_app_screen_is
         (seg / "keyframe-seg-1-start.composite.json").write_text(
             json.dumps({"outcome": "ok", "sha256": "0" * 64}))      # the file changed since
         assert SC.needs_composite(str(key)) is True
+
+
+def test_an_unreadable_keyframe_on_a_screen_clip_is_held_never_skipped_as_made():
+    with tempfile.TemporaryDirectory() as tmp:
+        run, seg = _stale_run(tmp)
+        (seg / "keyframe-seg-1-start.png").write_bytes(b"not a png")
+        job = _job(run, 1, "start")
+        assert job["step"] == "screen_composite", job
+        assert job["held"] == "SCREEN_COMPOSITE_CHECK_UNAVAILABLE", job
+        assert "agnes_dispatch" not in job.get("command", "")          # never a new paid picture
