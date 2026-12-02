@@ -124,6 +124,62 @@ def test_a_jpeg_keyframe_is_found_by_every_reader():
         assert book["keyframe-seg-2-start"].startswith("https://")
 
 
+def test_a_jpeg_reply_through_dispatch_image_is_found_by_the_readers():
+    """The whole chain, with the real still door: a JPEG reply is saved by
+    dispatch_image under the keyframe's logical key, and the file it names is
+    the one the keyframe skip check, the binding and frame-urls find."""
+    import factory as FA
+    from agnes_dispatch import agnes_dispatch as AD
+    from frame_support import approved_frames as AF
+    import spend_ledger as SL
+    jpeg = b"\xff\xd8\xff\xe0 jpeg still"
+    pic_url = "https://platform-outputs.agnes-ai.space/img/still.jpg"
+
+    def transport(method, url, key, body):
+        method = str(method).upper()
+        if method == "POST":
+            return 200, {"data": [{"b64_json": "", "url": pic_url}]}
+        if method == "DOWNLOAD":
+            return 200, jpeg
+        raise AssertionError(method)
+
+    class Quota:
+        def reserve(self, **kw):
+            return {"outcome": "ok"}
+
+        def state_path(self):
+            return str(HERE / "agnes-quota-test.sqlite3")
+
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        seg = run / "generation/segments/segment-2"
+        old = seg / "keyframe-seg-2-start.png"
+        approved = old.read_bytes()
+        old.unlink()                      # the still door makes this one again
+        ledger = run / "control" / "chain-spend.sqlite3"
+        SL.init_run(str(ledger), "run-t", 100)
+        card = {"answers": {"video_style": "2D Hand-Painted",
+                            "audio_style": "Soul Ballad", "length": "60 seconds",
+                            "video_model": "MiniMax H3 768P"},
+                "who": "trevor", "at": "2026-10-13T00:00:00Z",
+                "agnes": {"answer": "yes", "at": "2026-10-13T00:00:00Z"}}
+        env = AD.dispatch_image({"card_receipt": card}, save_dir=str(seg),
+                                ledger_db=str(ledger), run_id="run-t",
+                                logical_key="keyframe-seg-2-start", attempt_id="a1",
+                                prompt="A still.", quota=Quota(), run_dir=str(run),
+                                key="cpk-FAKE-never-real", transport=transport)
+        assert env["outcome"] == "ok", (env["outcome"], env.get("reason_code"), env.get("next_action"))
+        saved = Path(env["evidence"]["saved_paths"][0])
+        assert saved.name == "keyframe-seg-2-start.jpg", saved
+        assert saved.parent == seg and saved.read_bytes() == jpeg
+        # the keyframe skip check finds it (no second Agnes call for this picture)
+        assert FA._agnes_frame_path(run, 2, "start") == saved
+        assert AD.frame_picture_path(run, 2, "start") == saved
+        assert Path(AF.segment_path(run, 2, "start")) == saved
+        assert not old.exists()
+        assert approved != jpeg           # the .png it replaced was a different file
+
+
 def test_a_jpeg_keyframe_is_not_made_again():
     # No second Agnes call: the keyframe stage skips a picture that already
     # exists as .jpg, exactly as it skips a .png.

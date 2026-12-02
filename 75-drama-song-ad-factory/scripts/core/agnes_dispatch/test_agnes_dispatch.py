@@ -1068,6 +1068,36 @@ def test_a_jpeg_is_saved_as_jpg():
           and env["_saved"][0][0].endswith(".jpg"), json.dumps(env, default=str)[:300])
 
 
+def test_a_jpeg_keyframe_saved_by_dispatch_image_is_found_by_the_readers():
+    """The whole chain: a JPEG reply goes through dispatch_image into the clip's
+    folder under the keyframe's logical key; the file name it gets is the one
+    every reader looks for (frame_picture_path, the approved-picture binding)."""
+    from pathlib import Path
+    from frame_support import approved_frames as AF
+    with workdir() as d:
+        run = Run(d)
+        seg = os.path.join(d, "generation", "segments", "segment-2")
+        env = A.dispatch_image(request(video=False), save_dir=seg,
+                               ledger_db=run.ledger, run_id="run-t",
+                               logical_key="keyframe-seg-2-start", attempt_id="a1",
+                               prompt="A still.", quota=FakeQuota(), run_dir=d,
+                               key=FAKE_KEY,
+                               transport=ImageFake({"data": [{"url": PIC_URL}]},
+                                                   media=JPEG))
+        saved = (env["evidence"].get("saved_paths") or [None])[0]
+        check("the keyframe still is saved", env["outcome"] == "ok" and saved,
+              json.dumps(env, default=str)[:300])
+        check("the exact file name is keyframe-seg-2-start.jpg",
+              saved and os.path.basename(saved) == "keyframe-seg-2-start.jpg"
+              and os.path.dirname(saved) == seg, repr(saved))
+        found = A.frame_picture_path(d, 2, "start")
+        check("frame-urls' picture lookup finds the saved file",
+              saved and Path(found) == Path(saved), "%r vs %r" % (found, saved))
+        check("the approved-picture binding names the same file",
+              saved and Path(AF.segment_path(d, 2, "start")) == Path(saved),
+              repr(AF.segment_path(d, 2, "start")))
+
+
 def test_pending_task_is_polled_then_parsed_again():
     clock = FakeClock()
     clock.t = 0.0
