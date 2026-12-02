@@ -9,6 +9,19 @@ reach stdout, stderr, an envelope or a ledger. Nothing here talks to
 Run: python3 agnes_dispatch/test_agnes_dispatch.py
 """
 from __future__ import annotations
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 
 import contextlib
 import io
@@ -35,7 +48,8 @@ BIG_PROMPT = ("The character stands in the kitchen, breathing hard, hands flat "
               "on the counter, morning light cutting across her face. ") * 160
 VIDEO_URL = "https://cdn.example.invalid/clip.mp4"
 MP4 = b"FAKE-MP4-BYTES"
-PNG = b"FAKE-PNG-BYTES"
+PNG = b"\x89PNG\r\n\x1a\nFAKE-PNG-BYTES"
+JPEG = b"\xff\xd8\xff\xe0FAKE-JPEG-BYTES"
 QUEUE_FULL = {"error": {"code": "video_queue_full", "message": "queue full"}}
 RATE_LIMIT = {"error": {"code": "rate_limit_exceeded", "message": "rpm"}}
 
@@ -131,8 +145,12 @@ class FakeQuota:
         return self.answer
 
     def state_path(self):
-        return self._state or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                           "agnes-quota.sqlite3")
+        # never beside the test file: the door keeps its pacing stamp in the
+        # quota folder, and a test must not write into the checkout
+        if not self._state:
+            self._state = os.path.join(
+                tempfile.mkdtemp(prefix="agnes-fake-quota-"), "agnes-quota.sqlite3")
+        return self._state
 
 
 @contextlib.contextmanager
@@ -694,12 +712,21 @@ def test_gates_are_imported_and_applied_in_order():
               env["reason_code"] == "ONSCREEN_TEXT_NOT_CHECKED", json.dumps(env))
     with workdir() as d:
         run = Run(d)
-        env = A.dispatch_video(request(), first_frame=START_URL,
-                               last_frame=END_URL, save_dir=run.save,
-                               ledger_db=run.ledger, run_id="run-t",
-                               logical_key="seg-1", attempt_id="a1",
-                               prompt=BIG_PROMPT, quota=FakeQuota(), key=None,
-                               pool_dir=run.pool)
+        # key=None means "look it up": the lookup is replaced by one that finds
+        # nothing, and a fake transport stands in for the network, so this test
+        # can never reach a real key or the real Agnes host.
+        real_lookup = A.resolve_key
+        A.resolve_key = lambda key=None: None
+        try:
+            env = A.dispatch_video(request(), first_frame=START_URL,
+                                   last_frame=END_URL, save_dir=run.save,
+                                   ledger_db=run.ledger, run_id="run-t",
+                                   logical_key="seg-1", attempt_id="a1",
+                                   prompt=BIG_PROMPT, quota=FakeQuota(),
+                                   key=None, pool_dir=run.pool,
+                                   transport=FakeAgnes())
+        finally:
+            A.resolve_key = real_lookup
         check("no key at all is AGNES_KEY_MISSING",
               env["reason_code"] == "AGNES_KEY_MISSING", json.dumps(env))
     with workdir() as d:
@@ -837,6 +864,441 @@ def test_run_folder_without_an_answer_refuses_agnes_not_chosen():
               json.dumps(refused))
 
 
+# ---------------------------------------------------------------------------
+# Prove: every Agnes image reply shape saves the picture; no picture errors loudly
+
+PIC_URL = "https://platform-outputs.agnes-ai.space/img/still.png"
+
+
+class FakeResp:
+    def __init__(self, raw, code=200):
+        self._raw, self._code = raw, code
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self._raw
+
+    def getcode(self):
+        return self._code
+
+
+class ImageFake:
+    """Fake transport: one POST answer, scripted GET (poll) answers, downloads."""
+
+    def __init__(self, post, polls=(), media=PNG, dl_status=200):
+        self.post, self.polls = post, [tuple(p) for p in polls]
+        self.media, self.dl_status = media, dl_status
+        self.calls = []
+
+    def __call__(self, method, url, key, body):
+        method = str(method or "GET").upper()
+        self.calls.append((method, url))
+        if method == "POST":
+            return 200, self.post
+        if method == "GET":
+            return self.polls.pop(0) if self.polls else (200, {"status": "pending"})
+        if method == "DOWNLOAD":
+            return self.dl_status, (self.media if self.dl_status == 200 else b"")
+        raise AssertionError(method)
+
+
+def image_env(fake, logical_key="still-x", sleep=None, clock=None, **kw):
+    with workdir() as d:
+        run = Run(d)
+        extra = {}
+        if sleep:
+            extra = {"sleep": sleep, "clock": clock}
+        env = A.dispatch_image(request(video=False), save_dir=run.save,
+                               ledger_db=run.ledger, run_id="run-t",
+                               logical_key=logical_key, attempt_id="a1",
+                               prompt="A still.", quota=FakeQuota(),
+                               key=FAKE_KEY, transport=fake, **extra, **kw)
+        saved = env["evidence"].get("saved_paths") or []
+        env["_saved"] = [(os.path.basename(x), open(x, "rb").read())
+                         for x in saved if os.path.isfile(x)]
+        env["_jobs"] = jobs(run.ledger, logical_key)
+        return env
+
+
+def test_download_goes_out_as_get_with_no_authorization_header():
+    seen = []
+    orig = A.urllib.request.urlopen
+    A.urllib.request.urlopen = lambda req, timeout=None: (
+        seen.append(req) or FakeResp(PNG))
+    try:
+        status, data = A.default_transport("DOWNLOAD", PIC_URL, FAKE_KEY, None)
+        api_status, api_data = A.default_transport(
+            "DOWNLOAD", A.API_BASE + "/files/x.png", FAKE_KEY, None)
+    finally:
+        A.urllib.request.urlopen = orig
+    req = seen[0]
+    check("download is a real GET", req.get_method() == "GET", req.get_method())
+    check("download carries no Authorization header",
+          not req.has_header("Authorization"), repr(req.header_items()))
+    check("download has no body", req.data is None)
+    check("download returns the bytes and status 200",
+          status == 200 and data == PNG)
+    check("the key never reaches a non-Agnes host",
+          FAKE_KEY not in repr(req.header_items()))
+    check("the Agnes API host still gets the key on a download",
+          seen[1].get_header("Authorization") == "Bearer %s" % FAKE_KEY)
+
+
+def test_download_failure_status_comes_back_real():
+    import urllib.error
+    import io as _io
+
+    def boom(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 401, "no", {},
+                                     _io.BytesIO(b"denied"))
+    orig = A.urllib.request.urlopen
+    A.urllib.request.urlopen = boom
+    try:
+        status, data = A.default_transport("DOWNLOAD", PIC_URL, FAKE_KEY, None)
+    finally:
+        A.urllib.request.urlopen = orig
+    check("a refused download returns its real status", status == 401, status)
+
+
+def test_empty_b64_falls_through_to_the_url():
+    fake = ImageFake({"data": [{"url": PIC_URL, "b64_json": "",
+                                "revised_prompt": ""}],
+                      "created": 1, "task_id": "task_abc"})
+    env = image_env(fake)
+    check("empty b64_json + url saves the picture",
+          env["outcome"] == "ok" and env["reason_code"] == "AGNES_IMAGE_OK",
+          json.dumps(env, default=str)[:400])
+    check("the picture came from the download",
+          ("DOWNLOAD", PIC_URL) in fake.calls
+          and env["_saved"] and env["_saved"][0][1] == PNG)
+    check("a png is saved as .png",
+          env["_saved"] and env["_saved"][0][0].endswith(".png"))
+
+
+def test_invalid_nonempty_b64_falls_through_to_the_url():
+    fake = ImageFake({"data": [{"url": PIC_URL, "b64_json": "!!not base64!!",
+                                "revised_prompt": ""}],
+                      "created": 1, "task_id": "task_abc"})
+    env = image_env(fake)
+    check("a non-empty b64_json that does not decode falls through to the url",
+          env["outcome"] == "ok" and env["reason_code"] == "AGNES_IMAGE_OK",
+          json.dumps(env, default=str)[:400])
+    check("the picture came from the download after the bad b64_json",
+          ("DOWNLOAD", PIC_URL) in fake.calls
+          and env["_saved"] and env["_saved"][0][1] == PNG)
+
+
+def test_data_entry_is_read_before_top_level_keys():
+    mine, other = "https://cdn.example.invalid/mine.png", \
+        "https://cdn.example.invalid/other.png"
+    got = A.parse_image_reply({"url": other, "data": [{"url": mine}]})
+    check("data[0] wins over a top-level url",
+          got == {"kind": "url", "url": mine}, repr(got))
+    got = A.parse_image_reply({"image_url": other,
+                               "images": [{"image_url": mine}]})
+    check("images[0] wins over a top-level image_url",
+          got == {"kind": "url", "url": mine}, repr(got))
+    got = A.parse_image_reply({"url": other})
+    check("a top-level url still works when there is no data entry",
+          got == {"kind": "url", "url": other}, repr(got))
+
+
+def test_the_key_does_not_follow_a_redirect():
+    import urllib.request as ur
+    seen = []
+    orig = A.urllib.request.urlopen
+    A.urllib.request.urlopen = lambda req, timeout=None: (
+        seen.append(req) or FakeResp(b"{}"))
+    try:
+        A.default_transport("POST", A.API_BASE + "/images/generations",
+                            FAKE_KEY, {"a": 1})
+        A.default_transport("DOWNLOAD", A.API_BASE + "/files/x.png",
+                            FAKE_KEY, None)
+    finally:
+        A.urllib.request.urlopen = orig
+    for req in seen:
+        check("the Agnes host call carries the key",
+              req.get_header("Authorization") == "Bearer %s" % FAKE_KEY)
+        moved = ur.HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://other.example.invalid/x")
+        check("a redirect to another host does not carry the key",
+              moved is not None and not moved.has_header("Authorization")
+              and FAKE_KEY not in repr(moved.header_items()),
+              repr(moved.header_items() if moved else None))
+
+
+def test_a_real_network_connect_is_refused_by_the_guard():
+    import socket
+    s = socket.socket()
+    try:
+        try:
+            s.connect(("203.0.113.9", 80))     # TEST-NET-3: never routable
+            reached = True
+        except AssertionError:
+            reached = False
+        except OSError:
+            reached = True                     # the guard did not stop it
+    finally:
+        s.close()
+    check("the socket guard refuses a non-local connect", not reached)
+
+
+def test_every_reply_shape_saves_the_picture():
+    import base64 as b64
+    enc = b64.b64encode(PNG).decode()
+    shapes = {
+        "data-list-b64": {"data": [{"b64_json": enc}]},
+        "data-list-b64-prefixed": {"data": [{"b64_json":
+                                             "data:image/png;base64," + enc}]},
+        "data-list-url": {"data": [{"url": PIC_URL}]},
+        "data-list-image_url": {"data": [{"image_url": PIC_URL}]},
+        "data-list-image_url-object": {"data": [{"image_url": {"url": PIC_URL}}]},
+        "data-skips-empty-first": {"data": [{"b64_json": ""}, {"url": PIC_URL}]},
+        "data-object-images": {"data": {"images": [{"url": PIC_URL}]}},
+        "data-object-data": {"data": {"data": [{"b64_json": enc}]}},
+        "top-images": {"images": [{"url": PIC_URL}]},
+        "top-level-url": {"url": PIC_URL},
+        "output-data": {"output": {"data": [{"url": PIC_URL}]}},
+        "result-images": {"result": {"images": [{"b64_json": enc}]}},
+        "result-top-keys": {"result": {"image_url": PIC_URL}},
+    }
+    for name, post in shapes.items():
+        env = image_env(ImageFake(post), logical_key="s-" + name)
+        check("shape %s saves the picture" % name,
+              env["outcome"] == "ok" and env["_saved"]
+              and env["_saved"][0][1] == PNG,
+              json.dumps(env, default=str)[:300])
+        check("shape %s settles the ledger row" % name,
+              env["_jobs"] and env["_jobs"][0][2] == "reconciled",
+              repr(env["_jobs"]))
+
+
+def test_a_jpeg_is_saved_as_jpg():
+    env = image_env(ImageFake({"data": [{"url": PIC_URL}]}, media=JPEG))
+    check("a jpeg is saved with the .jpg extension",
+          env["outcome"] == "ok" and env["_saved"]
+          and env["_saved"][0][0].endswith(".jpg"), json.dumps(env, default=str)[:300])
+
+
+def test_a_jpeg_keyframe_saved_by_dispatch_image_is_found_by_the_readers():
+    """The whole chain: a JPEG reply goes through dispatch_image into the clip's
+    folder under the keyframe's logical key; the file name it gets is the one
+    every reader looks for (frame_picture_path, the approved-picture binding)."""
+    from pathlib import Path
+    from frame_support import approved_frames as AF
+    with workdir() as d:
+        run = Run(d)
+        seg = os.path.join(d, "generation", "segments", "segment-2")
+        env = A.dispatch_image(request(video=False), save_dir=seg,
+                               ledger_db=run.ledger, run_id="run-t",
+                               logical_key="keyframe-seg-2-start", attempt_id="a1",
+                               prompt="A still.", quota=FakeQuota(), run_dir=d,
+                               key=FAKE_KEY,
+                               transport=ImageFake({"data": [{"url": PIC_URL}]},
+                                                   media=JPEG))
+        saved = (env["evidence"].get("saved_paths") or [None])[0]
+        check("the keyframe still is saved", env["outcome"] == "ok" and saved,
+              json.dumps(env, default=str)[:300])
+        check("the exact file name is keyframe-seg-2-start.jpg",
+              saved and os.path.basename(saved) == "keyframe-seg-2-start.jpg"
+              and os.path.dirname(saved) == seg, repr(saved))
+        found = A.frame_picture_path(d, 2, "start")
+        check("frame-urls' picture lookup finds the saved file",
+              saved and Path(found) == Path(saved), "%r vs %r" % (found, saved))
+        check("the approved-picture binding names the same file",
+              saved and Path(AF.segment_path(d, 2, "start")) == Path(saved),
+              repr(AF.segment_path(d, 2, "start")))
+
+
+def test_pending_task_is_polled_then_parsed_again():
+    clock = FakeClock()
+    clock.t = 0.0
+    done = {"status": "completed", "data": [{"url": PIC_URL}]}
+    fake = ImageFake({"task_id": "task_9", "status": "queued"},
+                     polls=[(200, {"status": "processing"}), (200, done)])
+    env = image_env(fake, sleep=clock.sleep, clock=clock)
+    gets = [c for c in fake.calls if c[0] == "GET"]
+    check("a pending task is polled twice", len(gets) == 2, repr(fake.calls))
+    check("the poll names the task id", "task_9" in gets[0][1])
+    check("the poll names the image model", "model_name=%s" % A.IMAGE_MODEL in gets[0][1],
+          gets[0][1])
+    check("polls are at least 15 s apart", clock.t >= A.POLL_MIN_S, clock.t)
+    check("the finished poll answer is parsed and saved",
+          env["outcome"] == "ok" and env["_saved"]
+          and env["_saved"][0][1] == PNG, json.dumps(env, default=str)[:300])
+
+
+def test_a_pending_task_that_never_finishes_fails_by_name():
+    clock = FakeClock()
+    clock.t = 0.0
+    fake = ImageFake({"id": "task_1", "status": "pending"})
+    env = image_env(fake, sleep=clock.sleep, clock=clock, timeout_s=40)
+    check("a never-finishing task is held as unknown, never retried",
+          env["outcome"] == "waiting"
+          and env["reason_code"] == "unknown-outcome-no-retry"
+          and env["evidence"].get("task_id") == "task_1"
+          and env["evidence"].get("resubmitted") is False,
+          json.dumps(env, default=str)[:300])
+    check("the ledger row is unknown, not failed (a retry cannot submit again)",
+          env["_jobs"] and env["_jobs"][0][2] == "unknown"
+          and env["_jobs"][0][3] != "failed", repr(env["_jobs"]))
+    check("nothing is saved", not env["_saved"])
+
+
+def test_a_poll_timeout_does_not_give_the_quota_unit_back():
+    closed = []
+    orig = A._close_quota
+    A._close_quota = lambda q, row, outcome: closed.append(outcome)
+    try:
+        clock = FakeClock()
+        clock.t = 0.0
+        image_env(ImageFake({"id": "task_1", "status": "pending"}),
+                  sleep=clock.sleep, clock=clock, timeout_s=40)
+    finally:
+        A._close_quota = orig
+    check("a timed-out poll never settles the quota row as failed",
+          closed == [None], repr(closed))
+
+
+def test_a_refused_status_check_goes_through_the_vendor_stop():
+    for code, reason in ((402, "AGNES_QUOTA_EXHAUSTED"),
+                         (401, "AGNES_KEY_REFUSED"),
+                         (403, "AGNES_KEY_REFUSED")):
+        clock = FakeClock()
+        clock.t = 0.0
+        marked = []
+        orig = A._record_vendor_402
+        A._record_vendor_402 = lambda q: marked.append(1) or "2026-12-01"
+        try:
+            fake = ImageFake({"task_id": "task_4", "status": "pending"},
+                             polls=[(code, {"error": {"code": "x",
+                                                      "message": "m"}})])
+            env = image_env(fake, sleep=clock.sleep, clock=clock,
+                            logical_key="refused-%d" % code)
+        finally:
+            A._record_vendor_402 = orig
+        check("a %d on the status check names %s" % (code, reason),
+              env["outcome"] == "rejected" and env["reason_code"] == reason,
+              json.dumps(env, default=str)[:300])
+        check("a 402 marks the quota day exhausted, others do not",
+              bool(marked) == (code == 402), repr(marked))
+        check("it is not reported as a download failure",
+              env["reason_code"] != "AGNES_IMAGE_DOWNLOAD_FAILED")
+        check("nothing is saved", not env["_saved"])
+
+
+def test_a_pending_task_that_fails_is_named():
+    clock = FakeClock()
+    clock.t = 0.0
+    fake = ImageFake({"task_id": "task_7", "status": "queued"},
+                     polls=[(200, {"status": "failed", "error": "x"})])
+    env = image_env(fake, sleep=clock.sleep, clock=clock)
+    check("a failed task -> AGNES_IMAGE_TASK_FAILED",
+          env["outcome"] == "error"
+          and env["reason_code"] == "AGNES_IMAGE_TASK_FAILED",
+          json.dumps(env, default=str)[:300])
+    check("nothing is saved", not env["_saved"])
+
+
+def test_a_200_download_that_is_not_a_picture_fails_by_name():
+    env = image_env(ImageFake({"data": [{"url": PIC_URL}]},
+                              media=b"<html>not a picture</html>"))
+    check("200 bytes that are no PNG or JPEG -> AGNES_IMAGE_DOWNLOAD_FAILED",
+          env["outcome"] == "error"
+          and env["reason_code"] == "AGNES_IMAGE_DOWNLOAD_FAILED"
+          and env["evidence"].get("not_an_image") is True,
+          json.dumps(env, default=str)[:300])
+    check("nothing is saved", not env["_saved"])
+
+
+def test_b64_decoding_is_strict():
+    import base64 as b64
+    enc = b64.b64encode(PNG).decode()
+    dirty = enc[:12] + "!!" + enc[12:]
+    # A lenient decoder would drop the two stray characters and save a picture.
+    check("the dirty b64 would decode to the picture if decoding were lenient",
+          b64.b64decode(dirty) == PNG)
+    env = image_env(ImageFake({"data": [{"b64_json": dirty}]}),
+                    logical_key="b64-dirty")
+    check("stray characters in b64_json -> AGNES_IMAGE_B64_INVALID",
+          env["outcome"] == "error"
+          and env["reason_code"] == "AGNES_IMAGE_B64_INVALID",
+          json.dumps(env, default=str)[:300])
+    check("nothing is saved", not env["_saved"])
+
+
+def test_a_refused_or_broken_download_fails_by_name():
+    for code in (401, 502):
+        fake = ImageFake({"data": [{"url": PIC_URL, "b64_json": ""}]},
+                         dl_status=code)
+        env = image_env(fake, logical_key="dl-%d" % code)
+        ev = env["evidence"]
+        check("download HTTP %d -> AGNES_IMAGE_DOWNLOAD_FAILED" % code,
+              env["outcome"] == "error"
+              and env["reason_code"] == "AGNES_IMAGE_DOWNLOAD_FAILED"
+              and ev.get("http_status") == code
+              and ev.get("host") == "platform-outputs.agnes-ai.space",
+              json.dumps(env, default=str)[:400])
+        check("failed download saves nothing and fails the ledger row",
+              not env["_saved"] and env["_jobs"][0][3] == "failed",
+              repr(env["_jobs"]))
+        check("the vague message is gone",
+              "carried no image bytes" not in env.get("next_action", "")
+              and "carried no image bytes" not in json.dumps(env, default=str))
+
+
+def test_a_reply_with_no_picture_errors_loudly_with_its_shape():
+    env = image_env(ImageFake({"data": [{"revised_prompt": "x"}], "created": 5,
+                               "secret_note": "do-not-echo-this-value"}))
+    check("no picture -> AGNES_IMAGE_SHAPE_UNKNOWN",
+          env["outcome"] == "error"
+          and env["reason_code"] == "AGNES_IMAGE_SHAPE_UNKNOWN",
+          json.dumps(env, default=str)[:300])
+    blob = json.dumps(env, default=str)
+    check("evidence names key paths, types and lengths",
+          "$.data array len=1" in blob and "$.created int" in blob)
+    check("evidence never echoes a reply value",
+          "do-not-echo-this-value" not in blob)
+    check("nothing is saved", not env["_saved"])
+
+
+def test_a_bad_b64_errors_by_name():
+    env = image_env(ImageFake({"data": [{"b64_json": "!!!not base64!!!"}]}))
+    check("bad b64_json -> AGNES_IMAGE_B64_INVALID",
+          env["outcome"] == "error"
+          and env["reason_code"] == "AGNES_IMAGE_B64_INVALID",
+          json.dumps(env, default=str)[:300])
+    import base64 as b64
+    env = image_env(ImageFake({"data": [{"b64_json":
+                                         b64.b64encode(b"not a picture").decode()}]}),
+                    logical_key="b64-nonimage")
+    check("decoded bytes that are no picture -> AGNES_IMAGE_B64_INVALID",
+          env["reason_code"] == "AGNES_IMAGE_B64_INVALID",
+          json.dumps(env, default=str)[:300])
+
+
+def test_video_download_failure_names_the_status():
+    with workdir() as d:
+        run = Run(d)
+        fake = FakeAgnes()
+        orig = fake.__call__
+
+        def dl(method, url, key, body):
+            if str(method).upper() == "DOWNLOAD":
+                return 401, b""
+            return orig(method, url, key, body)
+        clock = FakeClock()
+        env = video(run, transport=dl, sleep=clock.sleep, clock=clock)
+        check("a refused clip download names the HTTP status",
+              env["outcome"] == "error" and "401" in env["next_action"],
+              json.dumps(env, default=str)[:300])
+
+
 def test_no_check_failed():
     """Last, so both runners see every FAIL the checks above recorded."""
     assert not FAILS, "failed checks: %s" % FAILS
@@ -847,7 +1309,18 @@ TESTS = sorted((globals()[n] for n in list(globals())
                key=lambda f: f.__code__.co_firstlineno)
 
 
+def _arm_guard():
+    """The pytest autouse guard (conftest.py), for a script-style run."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "agnes_dispatch_conftest", os.path.join(HERE, "conftest.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.arm()
+
+
 def main():
+    _arm_guard()
     for name in TESTS:
         try:
             name()

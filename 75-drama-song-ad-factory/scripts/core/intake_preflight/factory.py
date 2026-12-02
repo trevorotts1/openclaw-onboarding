@@ -2806,10 +2806,22 @@ AGNES_FRAME_ROLES = ("start", "end")
 AGNES_FRAME_URLS = "agnes-frame-urls.json"
 
 
+AGNES_FRAME_EXTS = (".png", ".jpg")   # the still door saves what Agnes sent
+
+
 def _agnes_frame_path(run_dir, n, role):
-    """Where segment ``n``'s ``role`` picture lives (the keyframe job saves it)."""
-    return (Path(run_dir) / "generation" / "segments" / ("segment-%d" % n)
-            / ("keyframe-seg-%d-%s.png" % (n, role)))
+    """Where segment ``n``'s ``role`` picture lives (the keyframe job saves it).
+
+    One finder for every reader (``frame_support.frame_paths``): the plain
+    .png or .jpg first, else a picture saved under a ``-rN`` retry name for
+    this segment and role (the highest ``rN``); when none exists, the .png
+    path.
+    """
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from frame_support import frame_paths as FP
+    return Path(FP.picture_path(str(run_dir), int(n), role))
 
 
 def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):

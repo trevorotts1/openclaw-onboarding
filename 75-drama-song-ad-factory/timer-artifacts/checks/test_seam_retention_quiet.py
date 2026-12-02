@@ -30,6 +30,19 @@ mac state rule requires HOME; removed in a finally block). No network, no
 scheduler registration, no real key values. Stdlib only.
 """
 from __future__ import annotations
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 
 import json
 import os
@@ -52,9 +65,18 @@ def check(name, ok, detail=""):
     return ok
 
 
+def _real_home():
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
 def run_timer(state_dir, extra=None, args=(), log_file=None, log_cap=None):
     env = dict(os.environ)
-    env.update({"DS_PLATFORM": "mac", "DS_STATE_DIR": state_dir})
+    # run-timer.sh (mac) insists HOME is the account's own home folder; the shared test
+    # isolation points this process's HOME at an empty folder, so hand the
+    # script the account's real home PATH (it is only named, never read).
+    env.update({"DS_PLATFORM": "mac", "DS_STATE_DIR": state_dir,
+                "HOME": _real_home()})
     if log_file is not None:
         env["DS_LOG_FILE"] = log_file
     if log_cap is not None:
@@ -69,7 +91,7 @@ def main():
     if sys.platform != "darwin":
         print("SKIP: mac-only exercise (run-timer identity rules are per platform)")
         return 0
-    home = os.path.expanduser("~")
+    home = _real_home()
     scratch = os.environ.get("DS_TEST_SCRATCH") or tempfile.mkdtemp(
         prefix="s75-w07-u2-seam-", dir=home)
     os.makedirs(scratch, exist_ok=True)
