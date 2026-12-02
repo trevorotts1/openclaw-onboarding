@@ -40,7 +40,7 @@
       "id": "C02",
       "file": "35-social-media-planner/INSTRUCTIONS.md",
       "lines": [
-        374
+        373
       ],
       "evidence_pattern": "GHL_COMMUNITY_MCP_URL|get_social_accounts",
       "former": "Social Planner connection check",
