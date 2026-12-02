@@ -215,3 +215,76 @@ def test_a_plate_saved_under_a_retry_name_is_found_and_next_hands_out_the_compos
         assert F._segment_file(run, 1, "plate-seg-1-start").name == "plate-seg-1-start-r2.png"
         job = _job(run, 1, "start")
         assert job["step"] == "screen_composite", job
+
+
+def _stale_run(tmp):
+    """A screen clip whose keyframe name already holds the raw green plate (a pre-fix run)."""
+    run = _screen_run(tmp)
+    seg = run / "generation" / "segments" / "segment-1"
+    seg.mkdir(parents=True, exist_ok=True)
+    TS.plate(TS.PHONE_QUAD, decoy=False).save(seg / "keyframe-seg-1-start.png")
+    return run, seg
+
+
+def test_a_raw_green_plate_under_the_keyframe_name_is_composited_never_skipped_or_remade(capsys):
+    with tempfile.TemporaryDirectory() as tmp:
+        run, seg = _stale_run(tmp)
+        raw = (seg / "keyframe-seg-1-start.png").read_bytes()
+        job = _job(run, 1, "start")
+        assert job["step"] == "screen_composite" and job.get("stale_keyframe") is True, job
+        assert "held" not in job
+        argv = _argv(run, job["command"])
+        assert argv[1] == "scripts/core/screen_composite/screen_composite.py"       # no paid picture
+        assert "--replace-stale" in argv
+        assert argv[argv.index("--plate") + 1] == argv[argv.index("--out") + 1]
+        # the plain command (no flag) still never overwrites
+        plain = [a for a in argv[2:] if a != "--replace-stale"]
+        with redirect_stdout(io.StringIO()):
+            assert SC.main(plain) == 0
+        assert (seg / "keyframe-seg-1-start.png").read_bytes() == raw
+        with redirect_stdout(io.StringIO()):
+            assert SC.main(argv[2:]) == 0
+        done = Image.open(seg / "keyframe-seg-1-start.png").convert("RGB")
+        assert TS.green_left(done) < 100
+        assert (seg / "keyframe-seg-1-start.composite.json").is_file()
+        assert (1, "start") not in [(j["segment"], j["role"]) for j in _jobs(run)]
+        finished = (seg / "keyframe-seg-1-start.png").read_bytes()
+        with redirect_stdout(io.StringIO()):
+            assert SC.main(argv[2:]) == 0                    # a finished picture is never touched
+        assert (seg / "keyframe-seg-1-start.png").read_bytes() == finished
+
+
+def test_a_stale_keyframe_uses_the_plate_file_when_one_exists_and_waits_for_the_screenshot():
+    with tempfile.TemporaryDirectory() as tmp:
+        run, seg = _stale_run(tmp)
+        (seg / "plate-seg-1-start.png").write_bytes((seg / "keyframe-seg-1-start.png").read_bytes())
+        job = _job(run, 1, "start")
+        argv = _argv(run, job["command"])
+        assert argv[argv.index("--plate") + 1].endswith("plate-seg-1-start.png")
+        assert "--replace-stale" in argv
+        (run / "control" / "app-screens" / "phone.png").unlink()
+        assert _job(run, 1, "start")["held"] == "SCREEN_IMAGE_MISSING"
+
+
+def test_only_a_screen_clip_with_no_composite_record_and_a_green_key_is_stale():
+    with tempfile.TemporaryDirectory() as tmp:
+        run, seg = _stale_run(tmp)
+        (seg / "keyframe-seg-1-end.png").write_bytes((seg / "keyframe-seg-1-start.png").read_bytes())
+        ends = [j for j in _jobs(run) if (j["segment"], j["role"]) == (1, "end")]
+        assert ends == []                                     # no device on the end: skipped as made
+        Image.new("RGB", (60, 60), (120, 90, 80)).save(seg / "keyframe-seg-1-start.png")
+        assert (1, "start") not in [(j["segment"], j["role"]) for j in _jobs(run)]   # no green key
+
+
+def test_a_finished_picture_with_a_record_is_not_stale_even_if_the_app_screen_is_green():
+    with tempfile.TemporaryDirectory() as tmp:
+        run, seg = _stale_run(tmp)
+        key = seg / "keyframe-seg-1-start.png"
+        assert SC.needs_composite(str(key)) is True
+        (seg / "keyframe-seg-1-start.composite.json").write_text(
+            json.dumps({"outcome": "ok", "sha256": SC._sha256(str(key))}))
+        assert SC.needs_composite(str(key)) is False
+        assert (1, "start") not in [(j["segment"], j["role"]) for j in _jobs(run)]
+        (seg / "keyframe-seg-1-start.composite.json").write_text(
+            json.dumps({"outcome": "ok", "sha256": "0" * 64}))      # the file changed since
+        assert SC.needs_composite(str(key)) is True

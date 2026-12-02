@@ -111,7 +111,7 @@ def test_a_lead_whose_role_is_a_label_does_not_license_a_second_person_either():
 
 
 def test_people_the_bible_names_are_cast_by_their_identity_fields():
-    bible = {"characters": [{"name": "Ada", "role": DESC},
+    bible = {"characters": [{"name": "Ada", "role": DESC, "lead": True},
                             {"name": "Mae", "role": "mother"},
                             {"name": "Jo", "relationship": "other caregiver"}]}
     assert set(SARC._bible_cast(bible)) == {"Ada", "Mae", "mother", "Jo", "other caregiver"}

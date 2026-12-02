@@ -99,14 +99,35 @@ def validate_opening_candidates(opening, review_channel=None):
     return out
 
 
+_ROW_KEYS = ("story_beats", "scenes", "beats")
+_ID_KEYS = ("story_beat_id", "beat", "beat_id", "id")
+
+
+def _story_rows(story):
+    """Every row of dict shape the story holds, under ``story_beats`` or the other keys a
+    writer puts them under (``scenes``, ``beats``), so prose is never read from one key only."""
+    out = []
+    for k in _ROW_KEYS:
+        v = story.get(k) if isinstance(story, dict) else None
+        if isinstance(v, list):
+            out += [r for r in v if isinstance(r, dict)]
+    return out
+
+
+def _row_id(r, default=""):
+    for k in _ID_KEYS:
+        if r.get(k):
+            return str(r[k])
+    return default
+
+
 def not_in_story_beats(story):
     """The optional beats this client's story marks ``not_in_story`` (a beat the
     client's own material does not hold; never filled with an invented scene)."""
-    rows = story.get("story_beats") if isinstance(story, dict) else None
     out = set()
-    for r in rows if isinstance(rows, list) else []:
-        if isinstance(r, dict) and r.get("not_in_story") is True:
-            bid = str(r.get("story_beat_id") or r.get("beat") or "")
+    for r in _story_rows(story):
+        if r.get("not_in_story") is True:
+            bid = _row_id(r)
             if bid in OPTIONAL_BEATS:
                 out.add(bid)
     return out
@@ -1447,6 +1468,9 @@ PERSON_WORDS = (
     "cop", "waiter", "waitress", "clerk", "cashier", "landlord", "roommate", "therapist",
     "counselor", "counsellor", "lawyer", "judge", "coach", "bully", "sponsor", "widow",
     "widower", "orphan", "guardian", "nanny", "sitter", "customer", "patient", "student",
+    "eldest", "oldest", "youngest", "firstborn", "lastborn", "goddaughter", "godson",
+    "godchild", "godmother", "godfather", "stepbrother", "stepsister", "stepchild",
+    "stepparent", "namesake", "sibling", "heir", "ward", "dependent",
 )
 _PERSON_WORD_SET = {w.lower() for w in PERSON_WORDS}
 _PERSON_IRREGULAR = {"children": "child", "men": "man", "women": "woman", "wives": "wife",
@@ -1522,6 +1546,27 @@ def _verbish(tok):
                  "felt", "knew", "held", "left"})
 
 
+_SENTENCE_ADVERBS = {"however", "meanwhile", "instead", "anyway", "finally", "then", "next",
+                     "later", "first", "second", "third", "also", "again", "together", "alone",
+                     "outside", "inside", "therefore", "besides", "otherwise", "indeed"}
+
+
+def _named_people_caps(text):
+    """An all-capitals beat ('KENDRA WATCHES'): every word that is not a stop word, a common
+    opener or a verb form is read as a name, so the beat fails closed rather than hiding one."""
+    out = set()
+    for m in _TOKEN_RE.finditer(text):
+        w = m.group(0).lower()
+        base = _strip_poss(w)[0]
+        pw = _person_word(w)
+        if pw:
+            out.add(pw)
+        elif (len(base) >= 2 and base not in _NOT_NAME and base not in _OPENERS
+              and base not in _SENTENCE_ADVERBS and not _verbish(w)):
+            out.add(base)
+    return out - _GENERIC_CAST
+
+
 def _named_people(text):
     """The people a beat's prose names: a person word (plural, possessive and compound
     forms included) or a proper name (a capitalised word that acts, is acted on, or owns
@@ -1530,6 +1575,8 @@ def _named_people(text):
     out = set()
     toks = list(_TOKEN_RE.finditer(text))
     lower_seen = {m.group(0).lower() for m in toks if m.group(0)[:1].islower()}
+    if text.strip() and not any(ch.islower() for ch in text) and any(ch.isupper() for ch in text):
+        return _named_people_caps(text)         # all capitals: case carries no signal
     for i, m in enumerate(toks):
         raw = m.group(0)
         base, poss = _strip_poss(raw)
@@ -1545,8 +1592,13 @@ def _named_people(text):
         prv = toks[i - 1].group(0) if i else ""
         before = text[:m.start()].rstrip()
         initial = not before or before[-1] in ".!?:;\"“”\n—(-"
+        after = text[m.end():m.end() + 1]
         if poss or _verbish(nxt):
             out.add(base.lower())
+        elif initial and after == "," and base.lower() not in _SENTENCE_ADVERBS:
+            out.add(base.lower())               # 'Kendra, her oldest ...': a name set off by a comma
+        elif before[-1:] in ":—-" and not nxt:
+            out.add(base.lower())               # 'Watching from the doorway: Kendra.' 
         elif (not initial and not (nxt and nxt[0].isupper()) and prv.lower() not in _ARTICLES
               and (prv.lower() in _NAME_PREPS
                    or (prv[:1].islower() and prv.lower().endswith(("s", "ed"))
@@ -1612,14 +1664,15 @@ def grounding(story, cast, script=None, lyrics=None, client_messages=None):
     A row marked ``not_in_story`` (optional beats only) is skipped: the client's
     story does not have it. Returns ``{"outcome", "reason_code", "errors"}``.
     """
-    rows = story.get("story_beats") if isinstance(story, dict) else None
     refs = _ref_ids(script, lyrics, client_messages)
     have = _cast_words(cast, client_messages)
     errors = []
-    for r in rows if isinstance(rows, list) else []:
-        if not isinstance(r, dict):
+    for r in _story_rows(story):
+        bid = _row_id(r, "?")
+        if "not_in_story" in r and not isinstance(r["not_in_story"], bool):
+            errors.append({"error": "NOT_IN_STORY_INVALID", "beat": bid,
+                           "detail": "not_in_story must be true or false, not %r" % (r["not_in_story"],)})
             continue
-        bid = str(r.get("story_beat_id") or r.get("beat") or "?")
         if r.get("not_in_story") is True:
             if bid not in OPTIONAL_BEATS:
                 errors.append({"error": "NOT_IN_STORY_NOT_ALLOWED", "beat": bid,
@@ -1702,6 +1755,17 @@ _FAMILY_WORDS = {"daughter", "son", "mother", "father", "mom", "dad", "mama", "p
                  "aunt", "uncle", "niece", "nephew", "cousin", "sibling"}
 
 
+def _family_labelled(c):
+    """True when any of a character's role or relationship fields opens with a label that
+    holds a family word: bare ('mother') or described ('mother with dementia', 'a devoted
+    daughter caring for her mother')."""
+    for f in _ROLE_FIELDS:
+        for p in _label_phrases(c.get(f)):
+            if any(_person_word(w) in _FAMILY_WORDS for w in re.findall(r"[A-Za-z']+", p)):
+                return True
+    return False
+
+
 def _bare_family_role(c):
     """True when a character's role or relationship is, in full, a family label such as
     'mother' or 'daughter' (not a sentence that merely holds one)."""
@@ -1721,8 +1785,12 @@ def _bible_cast(bible):
     never add a separate person, and a lead's name keeps only its non-relationship words.
     The lead is the character marked ``lead`` / ``is_lead`` / id or key ``lead`` or a role
     of lead. With no marker the lead is the first character, unless two or more characters
-    have a bare family role (mother and daughter): then the lead is unknown, so no
-    character's role words are granted (names still are). Mark the lead in the bible."""
+    carry a family label in their role or relationship, bare ('mother') or described
+    ('mother with dementia', 'a devoted daughter caring for her mother'): then the lead is
+    unknown, so no character's role words are granted (names still are) and a beat that
+    says 'her daughter' is refused UNCAST_PERSON. Mark the lead in the bible (``lead``:
+    true). A beat that calls the lead by her own relationship ('The daughter holds her
+    mother's hand') is refused the same way: use the lead's name."""
     chars = bible.get("characters") if isinstance(bible, dict) else bible
     if isinstance(chars, dict):
         chars = [dict(v, id=v.get("id") or k, name=v.get("name") or k) if isinstance(v, dict)
@@ -1730,7 +1798,7 @@ def _bible_cast(bible):
     chars = chars if isinstance(chars, list) else []
     dicts = [c for c in chars if isinstance(c, dict)]
     marked = any(_lead_flag(c) for c in dicts)
-    ambiguous = not marked and sum(1 for c in dicts if _bare_family_role(c)) >= 2
+    ambiguous = not marked and sum(1 for c in dicts if _family_labelled(c)) >= 2
     out = []
     for c in chars:
         if isinstance(c, str):
@@ -1777,13 +1845,20 @@ def _beat_text(row):
     row may carry its words under ``text``, ``line``, ``development``, ``change``,
     ``description``, ``summary`` or another key; none of them hides a person."""
     parts = []
-    for k, v in row.items():
-        if k in _BEAT_NON_TEXT_KEYS:
-            continue
+
+    def walk(v, depth=0):
         if isinstance(v, str):
             parts.append(v)
-        elif isinstance(v, (list, tuple)):
-            parts.extend(x for x in v if isinstance(x, str))
+        elif depth < 6 and isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x, depth + 1)
+        elif depth < 6 and isinstance(v, dict):
+            for k, x in v.items():
+                if k not in _BEAT_NON_TEXT_KEYS:
+                    walk(x, depth + 1)
+    for k, v in row.items():
+        if k not in _BEAT_NON_TEXT_KEYS:
+            walk(v)
     return " ".join(parts)
 
 
@@ -1793,7 +1868,7 @@ def sensitive_beat(row):
     ``seeing_it_too``, ``failed_solutions``), where a writer invents a scene."""
     if not isinstance(row, dict):
         return False
-    bid = str(row.get("story_beat_id") or row.get("beat") or "")
+    bid = _row_id(row)
     return bid in OPTIONAL_BEATS or bool(_named_people(_beat_text(row)))
 
 
@@ -1801,15 +1876,18 @@ def unsourced_sensitive_beats(story):
     """``UNSOURCED_BEAT`` errors for the sensitive rows of ``story["story_beats"]`` that
     carry no ``source_ref`` and are not marked ``not_in_story``. Needs no constraints
     file: grounding is not opt-in."""
-    rows = story.get("story_beats") if isinstance(story, dict) else None
     out = []
-    for r in rows if isinstance(rows, list) else []:
+    for r in _story_rows(story):
+        if "not_in_story" in r and not isinstance(r["not_in_story"], bool):
+            out.append({"error": "NOT_IN_STORY_INVALID", "beat": _row_id(r, "?"),
+                        "detail": "not_in_story must be true or false, not %r" % (r["not_in_story"],)})
+            continue
         if not sensitive_beat(r) or r.get("not_in_story") is True:
             continue
         ref = r.get("source_ref")
         if not [x for x in (ref if isinstance(ref, list) else [ref])
                 if x not in (None, "") and str(x).strip()]:
-            bid = str(r.get("story_beat_id") or r.get("beat") or "?")
+            bid = _row_id(r, "?")
             out.append({"error": "UNSOURCED_BEAT", "beat": bid,
                         "detail": "this beat has no source_ref (a script line id, a lyric id "
                                   "or a client message id) and is not marked not_in_story"})
@@ -1831,9 +1909,9 @@ def grounding_for_run(run_dir):
     story = _json_file(os.path.join(base, "creative", "story.json"))
     if not isinstance(story, dict):
         return {"outcome": "ok", "reason_code": "grounded", "errors": []}
-    rows = story.get("story_beats") if isinstance(story.get("story_beats"), list) else []
+    rows = _story_rows(story)
     aware = os.path.isfile(os.path.join(base, "control", "client-constraints.json")) or any(
-        isinstance(r, dict) and ("source_ref" in r or "not_in_story" in r) for r in rows)
+        "source_ref" in r or "not_in_story" in r for r in rows)
     if not aware:       # no sourcing recorded: only the rows that invent people and scenes
         errs = unsourced_sensitive_beats(story)
         return {"outcome": "rejected" if errs else "ok",

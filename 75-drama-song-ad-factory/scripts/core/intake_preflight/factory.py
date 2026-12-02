@@ -2895,7 +2895,7 @@ def _app_screen_file(run_dir, n, role, device):
     return None
 
 
-def _screen_composite_command(run_dir, n, role, device, plate, shot):
+def _screen_composite_command(run_dir, n, role, device, plate, shot, replace_stale=False):
     """The command that pastes the client's own screenshot onto the green plate and writes
     ``keyframe-seg-N-ROLE.png`` (the file the video stage reads). Paths keep ``{RUN}``."""
     run = str(Path(run_dir))
@@ -2907,7 +2907,8 @@ def _screen_composite_command(run_dir, n, role, device, plate, shot):
         "python3", "scripts/core/screen_composite/screen_composite.py",
         "--plate", rel(plate), "--screen", rel(shot),
         "--out", "{RUN}/generation/segments/segment-%d/keyframe-seg-%d-%s.png" % (n, n, role),
-        "--orient", "portrait" if device == "phone" else "landscape"])
+        "--orient", "portrait" if device == "phone" else "landscape"]
+        + (["--replace-stale"] if replace_stale else []))
 
 
 def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
@@ -2931,9 +2932,19 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
                 made = path.is_file() and path.stat().st_size > 0
             except OSError:
                 made = False
-            if made:
-                continue
             device = screens.get("%d/%s" % (n, role))
+            stale, stale_err = False, None
+            if made and device:
+                # A finished screen picture is a composited one. A picture under the
+                # keyframe name with no composite record and the green key area still in
+                # it is a raw plate: it is composited, never skipped as made.
+                try:
+                    sc = _core_mod("screen_composite")
+                    stale = bool(sc.needs_composite(path))
+                except Exception:                     # noqa: BLE001  cannot tell: never "made"
+                    stale, stale_err = True, "SCREEN_COMPOSITE_CHECK_UNAVAILABLE"
+            if made and not stale:
+                continue
             plate_cmd = command.replace(
                 "keyframe-seg-{SEGMENT}-{ROLE}", "plate-seg-{SEGMENT}-{ROLE}"
             ) if device else command
@@ -2944,8 +2955,12 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
                                "--clips %d" % (n, int(total)))}
             if device:
                 plate = _segment_file(run_dir, n, "plate-seg-%d-%s" % (n, role))
+                if stale and not plate:
+                    plate = path          # the raw plate under the keyframe name: no new picture
                 shot = _app_screen_file(run_dir, n, role, device)
-                comp = (_screen_composite_command(run_dir, n, role, device, plate, shot)
+                out_here = Path(path).name == "keyframe-seg-%d-%s.png" % (n, role)
+                comp = (_screen_composite_command(run_dir, n, role, device, plate, shot,
+                                                  replace_stale=stale and out_here)
                         if plate and shot else None)
                 job["screen"] = device
                 job["steps"] = [{"step": "plate", "command": plate_cmd,
@@ -2959,6 +2974,10 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
                         job["held"] = "SCREEN_IMAGE_MISSING"   # the client's own screenshot
                 else:
                     job["step"] = "plate"
+                if stale:
+                    job["stale_keyframe"] = True
+                if stale_err:
+                    job["held"] = stale_err
                 if screens_err:
                     job["held"] = screens_err
             elif screens_err:
