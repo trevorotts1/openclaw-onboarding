@@ -60,3 +60,8 @@ def test_report_is_stored_with_the_approval_package():
     package = SR.attach_to_approval_package({}, review)
     assert package["story_review"]["runs"][0]["run"] == 1
     assert "findings" in package["story_review"]["runs"][0]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

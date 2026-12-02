@@ -787,6 +787,56 @@ def test_card_without_picks_and_without_block_still_waits():
               and refused["outcome"] == "waiting", json.dumps(refused))
 
 
+def _write_card_receipt(run_dir, agnes):
+    """control/card-receipt.json: the run folder's own recorded AGNES answer."""
+    os.makedirs(os.path.join(run_dir, "control"), exist_ok=True)
+    body = {"brand": "Example Brand Co"}
+    if agnes is not None:
+        body["agnes"] = {"answer": agnes}
+    with open(os.path.join(run_dir, "control", "card-receipt.json"), "w") as fh:
+        json.dump(body, fh)
+
+
+def test_empty_request_takes_the_agnes_yes_from_the_run_folder():
+    with workdir() as d:
+        run = Run(d)
+        _write_block(d)
+        _write_card_receipt(d, "yes")
+        ids = A._ids("run-t", "k", "a1")
+        refused = A.gate_chain("image", {}, BIG_PROMPT, run.save, d, ids)
+        check("empty request + run folder agnes yes + four picks: all open",
+              refused is None, json.dumps(refused))
+
+
+def test_a_recorded_no_in_the_request_still_refuses():
+    with workdir() as d:
+        run = Run(d)
+        _write_block(d)
+        _write_card_receipt(d, "yes")      # the folder says yes ...
+        ids = A._ids("run-t", "k", "a1")
+        req = {"card_receipt": {"agnes": {"answer": "no"}}}
+        refused = A.gate_chain("image", req, BIG_PROMPT, run.save, d, ids)
+        check("... the request's own no wins: AGNES_NOT_CHOSEN",
+              refused is not None
+              and refused["reason_code"] == "AGNES_NOT_CHOSEN"
+              and refused["evidence"]["agnes_answer"] == "no",
+              json.dumps(refused))
+
+
+def test_run_folder_without_an_answer_refuses_agnes_not_chosen():
+    with workdir() as d:
+        run = Run(d)
+        _write_block(d)
+        _write_card_receipt(d, None)
+        ids = A._ids("run-t", "k", "a1")
+        refused = A.gate_chain("image", {}, BIG_PROMPT, run.save, d, ids)
+        check("run folder with no agnes answer: AGNES_NOT_CHOSEN",
+              refused is not None
+              and refused["reason_code"] == "AGNES_NOT_CHOSEN"
+              and refused["evidence"]["agnes_answer"] is None,
+              json.dumps(refused))
+
+
 def test_no_check_failed():
     """Last, so both runners see every FAIL the checks above recorded."""
     assert not FAILS, "failed checks: %s" % FAILS

@@ -23,65 +23,31 @@ Two rules keep that from creating a SECOND copy of a module inside one suite:
     so a lazy `from pkg import mod` inside the code under test resolves to the
     SAME module object the test holds (assertRaises(mod.Error), patch.object
     (mod, ...) then act on the one real module, as in a solo run).
+
+The hooks themselves now live in the skill-root conftest.py (so they cover
+`shared-bridge/`, `tests/` and `package/` too). A run that names only
+`scripts/` never loads that file, so this one installs the same hooks.
 """
+
+import importlib.util
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__)) + os.sep
-_KEEP = frozenset(sys.modules) | {"conftest", "sys", "os"}
-_SNAPSHOTS = {}          # test file nodeid -> {module name: module} it imported
-_ACTIVE = [None]         # the test file whose modules are currently installed
-
-
-def _skill_modules():
-    found = {}
-    for name in list(sys.modules):
-        if name in _KEEP or name.startswith("conftest"):
-            continue
-        mod = sys.modules.get(name)
-        # Read __file__ from the module's OWN dict, never through getattr: a
-        # stub module can define a module-level __getattr__ (PEP 562) that
-        # answers EVERY missing name, so getattr(mod, "__file__") hands back a
-        # lambda instead of a path. The fake `song_choices.overlap` in
-        # core/song_choices/test_song_choices_c11_regions.py does exactly that,
-        # and one-process runs then died in os.path.abspath on every later
-        # test's setup. Only a real path can be inside ROOT; anything else is
-        # not a skill module.
-        f = getattr(mod, "__dict__", {}).get("__file__")
-        if not isinstance(f, (str, os.PathLike)):
-            continue
-        try:
-            if os.path.abspath(f).startswith(ROOT):
-                found[name] = mod
-        except (OSError, ValueError):
-            pass
-    return found
-
-
-def pytest_collectstart(collector):
-    if not isinstance(collector, pytest.Module):
-        return
-    for name in _skill_modules():
-        del sys.modules[name]
-
-
-def pytest_collectreport(report):
-    nodeid = report.nodeid
-    if nodeid.endswith(".py") and "::" not in nodeid:
-        _SNAPSHOTS[nodeid] = _skill_modules()
-
-
-def pytest_runtest_setup(item):
-    nodeid = item.nodeid.split("::", 1)[0]
-    if _ACTIVE[0] == nodeid or nodeid not in _SNAPSHOTS:
-        return
-    for name in _skill_modules():
-        del sys.modules[name]
-    sys.modules.update(_SNAPSHOTS[nodeid])
-    _ACTIVE[0] = nodeid
-
-
 import pytest
+
+
+def pytest_configure(config):
+    """Install the skill-root module hygiene when pytest did not load it."""
+    name = "s75-module-hygiene"
+    if config.pluginmanager.has_plugin(name):
+        return
+    root_conf = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "conftest.py")
+    spec = importlib.util.spec_from_file_location("s75_root_conftest", root_conf)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["s75_root_conftest"] = mod
+    spec.loader.exec_module(mod)
+    mod.install_module_hygiene(config)
 
 
 @pytest.fixture

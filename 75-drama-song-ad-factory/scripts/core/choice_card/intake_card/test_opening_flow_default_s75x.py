@@ -332,3 +332,8 @@ def test_the_brief_maximum_is_reused_not_reasked():
     assert spend["options"][0][0] == "Your max: $40.00"
     assert spend["options"][0][1] == "from your brief"
     assert sum(1 for x in shaped if x["id"] == "spend") == 1   # never asked twice
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

@@ -392,3 +392,8 @@ def test_a_screen_without_an_example_is_still_refused(tmp_path):
     with pytest.raises(IC.StudioExportError) as exc:
         IC.studio_json(guide=str(guide), conditional=True)
     assert "STUDIO_JSON_FIELD_MISSING" in str(exc.value)
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

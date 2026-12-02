@@ -73,3 +73,8 @@ def test_a_failed_check_writes_nothing(monkeypatch):
         assert AR.main(["--run-dir", str(run), "--attempt-id", "world-author-11",
                         "--check-attempt-id", "world-check-11", "--revision", "2"]) == 2
         assert not (run / "world" / "bible.json").exists()
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

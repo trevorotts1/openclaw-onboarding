@@ -77,3 +77,8 @@ def test_a_manual_relabel_still_refuses_forging_a_pass_but_names_the_client_rout
     if probs:
         joined = " ".join(probs)
         assert "MANUAL_RELABEL" in joined and "a client keep is not a relabel" in joined
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

@@ -241,3 +241,8 @@ def test_the_judge_reads_the_method_flag_off_the_order():
     assert old["second_seam_rule"] == "return_to_opening_groove"
     # no order at all: still not applicable
     assert PC.judge_plan_pace({}, {}, {}, {})["applicable"] is False
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

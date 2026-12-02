@@ -57,6 +57,8 @@ BRIDGE_DIR = HERE.parent
 SKILL_ROOT = BRIDGE_DIR.parent                      # 75-drama-song-ad-factory
 
 PY = sys.executable
+sys.path.insert(0, str(HERE))
+from card_replies_helper import card_replies  # noqa: E402
 BRIDGE = str(BRIDGE_DIR / "studio_bridge.py")
 WAKE = str(BRIDGE_DIR / "wake_agent.sh")
 FACTORY = str(SKILL_ROOT / "scripts" / "core" / "intake_preflight" / "factory.py")
@@ -210,7 +212,15 @@ class HandoffTests(unittest.TestCase):
             env={"PATH": os.environ.get("PATH", ""),
                  "HOME": str(self.tmp / "home"), "PYTHONDONTWRITEBYTECODE": "1"})
 
-    def claim_order(self, order_id="r_handoff01", replies=("yes",)):
+    def card_replies(self):
+        """The card's own complete reply list (shared helper)."""
+        return card_replies(SKILL_ROOT, {
+            "PATH": os.environ.get("PATH", ""), "HOME": str(self.tmp / "home"),
+            "PYTHONDONTWRITEBYTECODE": "1"}, PY)
+
+    def claim_order(self, order_id="r_handoff01", replies=None):
+        if replies is None:
+            replies = self.card_replies()
         STUDIO["line"] = 'DRAMA_ORDER %s "Spring Sale"' % order_id
         STUDIO["order"] = {"order_id": order_id, "client_id": CLIENT,
                            "title": "Spring Sale", "replies": list(replies)}
@@ -276,7 +286,8 @@ class HandoffTests(unittest.TestCase):
         absolute even when the timer handed poll a relative --runs."""
         STUDIO["line"] = 'DRAMA_ORDER r_relpath01 "Spring Sale"'
         STUDIO["order"] = {"order_id": "r_relpath01", "client_id": CLIENT,
-                           "title": "Spring Sale", "replies": ["yes"]}
+                           "title": "Spring Sale",
+                           "replies": self.card_replies()}
         elsewhere = self.tmp / "elsewhere"
         elsewhere.mkdir(parents=True, exist_ok=True)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.tmp / "home"),

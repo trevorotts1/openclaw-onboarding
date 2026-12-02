@@ -52,3 +52,8 @@ def test_a_catalog_that_publishes_both_fields_settles_an_unknown_model():
     entry = {"id": "some/new-model",
              "input_fields": {"first_frame_url": {}, "last_frame_url": {}}}
     assert FS.frames_per_clip("some/new-model", entry) == (2, None)
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

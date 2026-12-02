@@ -179,6 +179,7 @@ class NoMaster(unittest.TestCase):
             self.assertFalse((Path(td) / "d").exists())
 
 
+@unittest.skipUnless(BURN_FF, "an ffmpeg with the subtitles (libass) filter is required")
 class DeliverThePair(unittest.TestCase):
     def setUp(self):
         self.t = Path(tempfile.mkdtemp(prefix="del05-"))
@@ -326,6 +327,7 @@ class DeliverThePair(unittest.TestCase):
                       "05 - Video Clean.mp4", names)
 
 
+@unittest.skipUnless(BURN_FF, "an ffmpeg with the subtitles (libass) filter is required")
 class RealRenderOnAFullFrame(unittest.TestCase):
     """The measured bug, rendered: a 1080x1920 burn must change the pixels.
 
