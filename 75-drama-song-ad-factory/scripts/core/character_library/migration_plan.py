@@ -43,11 +43,20 @@ import tempfile
 
 try:                                        # imported as a package by pytest
     from . import character_library as _store
-except ImportError:                         # run as a plain script (python3 -I)
+except ImportError:                         # loaded by path / plain script
+    # Load the sibling FILE by its own path, never by the bare name
+    # `character_library`: in a one-process run another suite can have left
+    # `scripts/core` ahead of this folder on sys.path (or the package of that
+    # name in sys.modules), and the bare name then resolves to the PACKAGE,
+    # which has no LIBRARY_DIRNAME.
+    import importlib.util as _ilu
     _here = os.path.dirname(os.path.abspath(__file__))
-    if _here not in sys.path:
-        sys.path.insert(0, _here)
-    import character_library as _store
+    _spec = _ilu.spec_from_file_location(
+        "_s75_migration_character_library",
+        os.path.join(_here, "character_library.py"))
+    _store = _ilu.module_from_spec(_spec)
+    sys.modules["_s75_migration_character_library"] = _store
+    _spec.loader.exec_module(_store)
 
 __all__ = [
     "MigrationError", "PlanRefused", "ConfirmationRequired", "StalePlan",

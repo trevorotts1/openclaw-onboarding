@@ -14,6 +14,7 @@ import loud_failure  # noqa: E402
 class LoudFailure(unittest.TestCase):
     def setUp(self):
         loud_failure.reset()
+        self.addCleanup(loud_failure.reset)   # the entries are process-global
 
     def test_failure_flips_ok_receipt_and_is_named(self):
         r = loud_failure.attach({"outcome": "ok", "reason_code": "ASSEMBLED"})

@@ -181,6 +181,8 @@ class NoMaster(unittest.TestCase):
 
 class DeliverThePair(unittest.TestCase):
     def setUp(self):
+        if not BURN_FF:
+            self.skipTest("an ffmpeg with the subtitles (libass) filter is required")
         self.t = Path(tempfile.mkdtemp(prefix="del05-"))
         self.master = self.t / "master.mp4"
         _mk_master(self.master)
@@ -334,6 +336,11 @@ class RealRenderOnAFullFrame(unittest.TestCase):
     the captioned cut came out PIXEL-IDENTICAL to the clean one. Frame 30
     (1.0 s, inside the 0.5-1.5 s cue) is the witness.
     """
+
+    @classmethod
+    def setUpClass(cls):
+        if not BURN_FF:
+            raise unittest.SkipTest("an ffmpeg with the subtitles (libass) filter is required")
 
     def test_frame_30_carries_the_caption_on_a_1080x1920_master(self):
         t = Path(tempfile.mkdtemp(prefix="scb-001-playres-"))

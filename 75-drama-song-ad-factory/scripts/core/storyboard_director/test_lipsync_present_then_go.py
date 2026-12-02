@@ -69,3 +69,8 @@ def test_lip_sync_shot_is_presented_and_approved_with_its_start_picture_only(end
     for n in (1, 2, 3):
         assert AF.adopt(run, n)
         assert AF.refusal(run, n) is None, (n, AF.refusal(run, n))
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

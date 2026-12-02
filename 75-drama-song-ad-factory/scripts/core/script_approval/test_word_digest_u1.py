@@ -155,3 +155,8 @@ def test_an_approval_saved_under_the_old_raw_text_digest_still_counts():
                                     sha) is not None
     assert json.dumps(rec)             # the record itself was not mutated by the check
     assert rec["artifacts"]["lyrics"]["sha256"] == old
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

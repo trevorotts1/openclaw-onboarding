@@ -108,3 +108,8 @@ def test_dry_plan_never_writes():
         M.plan(db, prov)
         after = hashlib.sha256(open(db, "rb").read()).hexdigest()
         assert before == after
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

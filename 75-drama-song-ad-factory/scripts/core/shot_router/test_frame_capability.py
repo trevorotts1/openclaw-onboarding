@@ -58,3 +58,8 @@ def test_hailuo_and_kling_25_end_fields_count_as_a_last_frame():
         model = {"control_fields": fields, "tasks": ["image-to-video"]}
         ok, und, _why = VR._capability("first_last_frame", model, {})
         assert ok and not und, fields
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

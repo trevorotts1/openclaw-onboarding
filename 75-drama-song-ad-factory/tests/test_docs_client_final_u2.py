@@ -131,3 +131,8 @@ def test_no_client_is_named_in_the_rules():
             nxt = text.find("\n## v", start + 5)
             text = text[start:nxt if nxt > 0 else len(text)]
         assert not _names_found(text), rel
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

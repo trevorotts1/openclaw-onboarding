@@ -656,6 +656,37 @@ def main():
     check("K: the chat-origin run sends on telegram (the control)",
           len(chat_calls) == 1, sent)
 
+    # L. an approval ask carries the thing being approved ------------------
+    # (the media-send assertion: an ask that reaches the client rides WITH its
+    # picture; an ask with nothing to attach is never sent bare)
+    box, skill, runs = core_box(os.path.join(tmp, "l3"))
+    base = ny_ts(2026, 6, 10, 9, 0)
+    make_stage_run(runs, "run-ask", base - 60, stage="storyboard",
+                   state="WAITING_APPROVAL")
+    flog = Path(box.root) / "factory.log"
+    run_core(box, skill, runs, flog, now=base)
+    media_sends = [c for c in box.calls()
+                   if c.startswith("message send") and " --media " in c]
+    check("L: the approval ask carries its still (a --media send, s1.png)",
+          len(sent_messages(box)) == 1 and len(media_sends) == 1
+          and "s1.png" in media_sends[0], box.calls())
+    check("L: nothing is reported missing when the still is there",
+          "KEEPALIVE_APPROVAL_MEDIA_MISSING"
+          not in [e["code"] for e in events(runs)], events(runs))
+
+    # L (control). the same ask with NOTHING to attach is not sent bare
+    box, skill, runs = core_box(os.path.join(tmp, "l4"))
+    bare = make_stage_run(runs, "run-bare", base - 60, stage="storyboard",
+                          state="WAITING_APPROVAL")
+    shutil.rmtree(str(bare / "storyboard"))
+    flog = Path(box.root) / "factory.log"
+    run_core(box, skill, runs, flog, now=base)
+    codes_l = [e["code"] for e in events(runs)]
+    check("L (control): a bare approval ask is never sent",
+          len(sent_messages(box)) == 0, box.calls())
+    check("L (control): the operator lane hears KEEPALIVE_APPROVAL_MEDIA_MISSING",
+          "KEEPALIVE_APPROVAL_MEDIA_MISSING" in codes_l, codes_l)
+
     print()
     if FS:
         print("%d FAILED: %s" % (len(FS), ", ".join(FS)))

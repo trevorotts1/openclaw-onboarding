@@ -163,6 +163,29 @@ def _write_png(path, salt, size=48, colour=(90, 130, 170)):
     path.write_bytes(_png_bytes(salt, size, colour))
 
 
+def _ffmpeg_has_filters(*names):
+    """True only when the PATH ffmpeg really carries every named filter."""
+    import re
+    import shutil as _sh
+    exe = _sh.which("ffmpeg")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "-hide_banner", "-filters"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return all(re.search(r"(^|\s)%s(\s|$)" % re.escape(n), out, re.M)
+               for n in names)
+
+
+#: Packaging burns captions (DEL-05 subtitles) and title cards (DEL-08
+#: drawtext); an ffmpeg without them cannot produce the twelve items. CI's apt
+#: ffmpeg has both; a stripped Homebrew build has neither.
+RENDER_FILTERS_OK = _ffmpeg_has_filters("drawtext", "subtitles")
+RENDER_FILTERS_REASON = "an ffmpeg with the drawtext and subtitles filters is required"
+
+
 def _ffmpeg(argv):
     proc = subprocess.run(argv, capture_output=True, text=True)
     if proc.returncode:
@@ -305,6 +328,8 @@ class DeliveryPackageEndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not RENDER_FILTERS_OK:
+            raise unittest.SkipTest(RENDER_FILTERS_REASON)
         cls.tmp = Path(tempfile.mkdtemp(prefix="del13-e2e-"))
         cls.run_dir = build_real_run(cls.tmp / "run")
         # the run is NON-EMPTY and carries real inputs, not fixture bytes

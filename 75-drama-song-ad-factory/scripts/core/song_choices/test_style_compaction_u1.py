@@ -82,3 +82,8 @@ def test_a_style_whose_required_text_alone_is_over_the_cap_is_still_refused():
         assert "STYLE_TOO_LONG" in str(exc)
     else:
         raise AssertionError("text that cannot be shortened must still be refused")
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

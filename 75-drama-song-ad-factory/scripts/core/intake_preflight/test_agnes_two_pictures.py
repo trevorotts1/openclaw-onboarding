@@ -125,3 +125,8 @@ def test_changing_the_approved_storyboard_picture_itself_refuses_dispatch():
         proc, doc = next_env(run)
         assert doc["outcome"] == "waiting", doc
         assert doc["reason_code"] == "storyboard-approval-required", doc
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

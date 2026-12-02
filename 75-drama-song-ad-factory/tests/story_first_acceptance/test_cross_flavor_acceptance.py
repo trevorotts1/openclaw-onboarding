@@ -237,3 +237,8 @@ def test_release_names_an_exact_revision_or_unavailable():
     revision = M.repository_revision()
     assert revision == "UNAVAILABLE" or (
         len(revision) == 40 and all(c in "0123456789abcdef" for c in revision))
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

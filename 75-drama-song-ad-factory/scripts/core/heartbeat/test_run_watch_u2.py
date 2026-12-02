@@ -183,3 +183,8 @@ def test_delivery_argv_carries_every_file():
     argv = KC.delivery_argv("cs.py", {"kind": "chat", "channel": "telegram", "target": "1"},
                             "/r", "hi", media=["/a.png", "/b.mp3"])
     assert _media_of(argv) == ["/a.png", "/b.mp3"]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

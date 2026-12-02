@@ -264,3 +264,8 @@ def test_a_flat_order_disagreeing_with_the_block_is_refused():
     assert "presentation-view-mismatch" in _codes(story)
     assert SA.validate_story(_story(CONSEQUENCE_FIRST,
                                     presentation_order=list(CONSEQUENCE_FIRST)))["outcome"] == "ok"
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

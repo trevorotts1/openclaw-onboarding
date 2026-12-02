@@ -174,3 +174,8 @@ def test_a_failed_version_is_neither_offered_nor_recommended():
         assert "Tell me 1 or 3 to pick your song" in msg
         assert sorted(json.load(open(os.path.join(run, "song-choices", "state.json")))["offered"]) \
             == ["1", "3"]
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))

@@ -4,6 +4,10 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.10] - 2026-12-01 - models.json: the five end-frame notes name the current Skill 75 release
+
+- `models.json`: the five notes that cite the live `lip_sync/references/kie-model-registry.json` input_fields said "Skill 75 v2.9.213"; they now say v2.9.217. Note text only, no field or value changed.
+
 ## [v2.1.9] - 2026-12-01 - models.json: end-frame fields for the image-to-video rows
 
 - `models.json`: every image-to-video row records whether the model takes an end picture and which request field carries it, read by Skill 75 `frame_support` (a start AND an end picture for every clip; MiniMax H3 keeps the start picture only).

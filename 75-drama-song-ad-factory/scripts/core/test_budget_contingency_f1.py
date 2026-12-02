@@ -126,3 +126,8 @@ def test_client_facing_text_states_the_computed_rate():
     assert "50%" in text and "20%" not in text, text
     line = IC._model_price_line("60 seconds")
     assert "50%" in line and "20%" not in line, line
+
+
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
