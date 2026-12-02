@@ -14,6 +14,19 @@ CHAT send failed) is pinned in scripts/core/script_approval/test_stage_u2.py.
 
 Run: python3 tests/test_script_gate_false_sent.py
 """
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 import json
 import os
 import sys
@@ -43,7 +56,7 @@ def drive(publish_result):
     run = T.run_dir(T.story())
     with open(os.path.join(run, "control", "studio-order.json"), "w", encoding="utf-8") as f:
         json.dump({"order_id": "ord-1"}, f)
-    r = F._script_gate(run, SimpleNamespace(target="", reply=None), None)
+    r = F._script_gate(run, SimpleNamespace(target="", reply=None, run_dir=run), None)
     return r, SA.record_for(run), pubs, run
 
 

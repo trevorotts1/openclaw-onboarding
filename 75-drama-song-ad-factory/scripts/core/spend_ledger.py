@@ -94,7 +94,13 @@ RETRY_CATEGORIES = ("initial", "transport_retry", "failed_job_retry",
                     "creative_retake")
 OUTCOME_CLASSES = ("", "rejected_before_submit", "accepted_response_lost",
                    "generated_download_failed", "saved_measurement_failed",
-                   "accepted_delivered")
+                   "accepted_delivered", "provider_busy")
+#: A provider that was too busy to take the job (HTTP 429 / 503): nothing was
+#: created, nothing was charged. The attempt is settled `failed` with this
+#: class and is NOT counted against the logical job's attempt budget (repair
+#: cap, ordinal): the same logical key may be tried again as if the busy
+#: refusal never happened.
+PROVIDER_BUSY = "provider_busy"
 
 STATES = ("planned", "reserved", "submitted", "unknown",
           "succeeded", "failed", "reconciled")
@@ -228,11 +234,15 @@ def credits_to_subunits(credits_micro, num, den):
 
 
 def _mint_attempt_id(run_id, logical_key, ordinal, request_digest,
-                     retry_category, auth_ref):
+                     retry_category, auth_ref, busy_before=0):
     """Ledger-owned attempt identity: content-derived and ordinal-bound, never
-    a string suffix of a prior attempt, never re-minted silently on error."""
+    a string suffix of a prior attempt, never re-minted silently on error.
+    ``busy_before`` (busy refusals already on this logical job, which do not
+    advance the ordinal) keeps a retry's identity distinct from theirs."""
     canon = "|".join((run_id, logical_key, str(ordinal), request_digest or "",
                       retry_category or "", auth_ref or ""))
+    if busy_before:
+        canon += "|busy%d" % busy_before
     return "att-%04d-%s" % (
         ordinal, hashlib.sha256(canon.encode("utf-8")).hexdigest()[:12])
 
@@ -704,9 +714,14 @@ def _allocate(db_path, cmd, run_id, logical_key, attempt_id, request_digest,
         prior = conn.execute(
             "SELECT attempt_id,state,final_outcome,uncertain,request_digest,"
             "provider_lookup_ref,auth_ref,attempt_no,remote_task_id,"
-            "retry_category FROM jobs "
-            "WHERE run_id=? AND logical_key=? ORDER BY attempt_no",
+            "retry_category,outcome_class FROM jobs "
+            "WHERE run_id=? AND logical_key=? ORDER BY attempt_no, rowid",
             (run_id, logical_key)).fetchall()
+        # A busy refusal (nothing created, nothing charged) never consumes the
+        # attempt budget: it is invisible to the ordinal, the repair cap and
+        # the retry category. Only its attempt id stays taken (never reused).
+        busy_rows = [r for r in prior if r[10] == PROVIDER_BUSY]
+        prior = [r for r in prior if r[10] != PROVIDER_BUSY]
         repair_cap = run[4]
         derived = (prior[-1][7] if prior else 0) + 1
         claimed = attempt_no
@@ -823,9 +838,9 @@ def _allocate(db_path, cmd, run_id, logical_key, attempt_id, request_digest,
                               "resubmission" % row[0], attempt_id, run[6])
         minted = False
         if not attempt_id:
-            attempt_id = _mint_attempt_id(run_id, logical_key, derived,
-                                          request_digest, cat_final,
-                                          auth_ref or "")
+            attempt_id = _mint_attempt_id(
+                run_id, logical_key, derived, request_digest, cat_final,
+                auth_ref or "", len(busy_rows))
             minted = True
         now = _now_iso()
         conn.execute(
@@ -1084,6 +1099,35 @@ def mark_terminal(db_path, run_id, logical_key, attempt_id, outcome,
     return env
 
 
+def _busy_not_free(conn, run_id, logical_key, attempt_id, resolved,
+                   credits_micro):
+    """Reason a job cannot be settled as provider_busy, or '' when it can.
+
+    provider_busy is only honest for an attempt the provider never accepted:
+    no remote task id, no provider job row, nothing reported or received.
+    """
+    row = conn.execute(
+        "SELECT remote_task_id,actual_cost,actual_credits_micro "
+        "FROM jobs WHERE logical_key=? AND attempt_id=?",
+        (logical_key, attempt_id)).fetchone()
+    if row[0]:
+        return ("the provider accepted this attempt (remote task id "
+                "recorded); a submitted job is never a busy refusal")
+    if conn.execute("SELECT 1 FROM provider_jobs WHERE run_id=? AND "
+                    "logical_key=? AND attempt_id=?",
+                    (run_id, logical_key, attempt_id)).fetchone():
+        return "a provider job row exists for this attempt; it was accepted"
+    if (row[1] or 0) > 0 or (row[2] or 0) > 0 or (resolved or 0) > 0 \
+            or (credits_micro or 0) > 0:
+        return "a charge is recorded or reported; a busy refusal costs 0"
+    paid = conn.execute("SELECT COUNT(*) FROM receipts WHERE run_id=? AND "
+                        "logical_key=? AND attempt_id=? AND amount>0",
+                        (run_id, logical_key, attempt_id)).fetchone()[0]
+    if paid:
+        return "a receipt with an amount above 0 exists for this attempt"
+    return ""
+
+
 def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
               actual_cost, provider_ref="", evidence_ref="", owner="cli",
               expected_version=0, provider_lookup_ref="",
@@ -1105,6 +1149,12 @@ def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
     """
     if final_outcome not in ("succeeded", "failed"):
         return envelope("reconcile", "rejected", "BAD_OUTCOME", "",
+                        run_id=run_id, logical_key=logical_key,
+                        attempt_id=attempt_id)
+    if outcome_class == PROVIDER_BUSY and final_outcome != "failed":
+        return envelope("reconcile", "rejected", "BAD_OUTCOME_CLASS",
+                        "a provider-busy refusal is a failed attempt that "
+                        "created nothing; it cannot be a success",
                         run_id=run_id, logical_key=logical_key,
                         attempt_id=attempt_id)
     if outcome_class not in OUTCOME_CLASSES:
@@ -1160,6 +1210,18 @@ def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
                 "WHERE run_id=?", (run_id,)).fetchone()
             resolved, residue = credits_to_subunits(actual_credits_micro,
                                                     num, den)
+        if outcome_class == PROVIDER_BUSY:
+            # Money safety: a busy refusal gives the round authorization back
+            # and drops out of the ordinal, repair cap and retry category. That
+            # is only true when nothing was bought. Refuse it for any job the
+            # provider accepted or that carries a charge.
+            why = _busy_not_free(conn, run_id, logical_key, attempt_id,
+                                 resolved, actual_credits_micro)
+            if why:
+                conn.execute("ROLLBACK")
+                return envelope("reconcile", "rejected", "BUSY_NOT_FREE", why,
+                                run_id=run_id, logical_key=logical_key,
+                                attempt_id=attempt_id, state_version=job[14])
         now = _now_iso()
         conn.execute(
             "INSERT INTO receipts(run_id,logical_key,attempt_id,amount,currency,"
@@ -1170,11 +1232,15 @@ def reconcile(db_path, run_id, logical_key, attempt_id, final_outcome,
             "UPDATE jobs SET state='reconciled',final_outcome=?,actual_cost=?,"
             "actual_credits_micro=?,outcome_class=?,provider_lookup_ref="
             "CASE WHEN ?<>'' THEN ? ELSE provider_lookup_ref END,"
-            "updated_at=?,version=version+1,owner=? WHERE logical_key=? AND "
-            "attempt_id=?", (final_outcome, resolved, actual_credits_micro,
-                             outcome_class, provider_lookup_ref,
-                             provider_lookup_ref, now, owner or "",
-                             logical_key, attempt_id))
+            "updated_at=?,version=version+1,owner=?,"
+            # a busy refusal gives the round authorization back: nothing was
+            # bought, so the same reference must fund the retry
+            "auth_ref=CASE WHEN ?='provider_busy' THEN '' ELSE auth_ref END "
+            "WHERE logical_key=? AND attempt_id=?",
+            (final_outcome, resolved, actual_credits_micro,
+             outcome_class, provider_lookup_ref,
+             provider_lookup_ref, now, owner or "", outcome_class,
+             logical_key, attempt_id))
         ver = conn.execute(
             "SELECT version FROM jobs WHERE logical_key=? AND attempt_id=?",
             (logical_key, attempt_id)).fetchone()[0]

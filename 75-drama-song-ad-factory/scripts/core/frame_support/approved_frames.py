@@ -45,9 +45,35 @@ def _sha(path):
         return ""
 
 
+FRAME_EXTS = (".png", ".jpg")   # the still door saves what Agnes sent
+
+
+_FP = []
+
+
+def _frame_paths():
+    """``frame_paths`` loaded by file path (this module may be imported as a
+    package member or as a bare file; the finder sits beside it either way)."""
+    if not _FP:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "s75_frame_paths", os.path.join(os.path.dirname(
+                os.path.abspath(__file__)), "frame_paths.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _FP.append(mod)
+    return _FP[0]
+
+
 def segment_path(run_dir, n, role):
-    return os.path.join(str(run_dir), "generation", "segments", "segment-%d" % n,
-                        "keyframe-seg-%d-%s.png" % (n, role))
+    """Segment ``n``'s ``role`` picture: the .png or .jpg that exists.
+
+    Same finder as every other reader (``frame_paths``): the plain name, else
+    the highest ``-rN`` retry name. When none exists this is the .png path
+    (where an approved picture is copied to, and what a "missing" message
+    names).
+    """
+    return _frame_paths().picture_path(run_dir, n, role)
 
 
 def _shots(run_dir):
