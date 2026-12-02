@@ -36,6 +36,11 @@ BEATS = (
     "return_cta",            # 12 Return / Pitch / CTA
 )
 
+#: Beats a client's own story may not have. A story row marks one
+#: ``"not_in_story": true`` instead of the writer inventing a person or a scene
+#: to fill it. Every other beat is required.
+OPTIONAL_BEATS = ("seeing_it_too", "failed_solutions", "doubt")
+
 PRODUCT_REVEAL_MIN = 8   # reveal stage >= 8: product intro is beat 8
 PRODUCT_REVEAL_MAX = len(BEATS)
 STORY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -90,6 +95,19 @@ def validate_opening_candidates(opening, review_channel=None):
             out.append({"error": d.get("error", "opening-invalid"), "detail": d})
         else:
             out.append({"error": "opening-invalid", "detail": d})
+    return out
+
+
+def not_in_story_beats(story):
+    """The optional beats this client's story marks ``not_in_story`` (a beat the
+    client's own material does not hold; never filled with an invented scene)."""
+    rows = story.get("story_beats") if isinstance(story, dict) else None
+    out = set()
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and r.get("not_in_story") is True:
+            bid = str(r.get("story_beat_id") or r.get("beat") or "")
+            if bid in OPTIONAL_BEATS:
+                out.add(bid)
     return out
 
 
@@ -159,13 +177,15 @@ def validate_story(story, purpose=None):
     if dups:
         errors.append({"error": "beat-duplicate", "detail": sorted(dups)})
 
-    missing = [b for b in BEATS if b not in seen]
+    skipped = not_in_story_beats(story)
+    missing = [b for b in BEATS if b not in seen and b not in skipped]
     if missing:
         errors.append({"error": "beat-missing", "detail": missing})
 
-    if len(check) != len(BEATS):
+    want = len(BEATS) - len([b for b in skipped if b not in seen])
+    if len(check) != want:
         errors.append({"error": "beat-count",
-                       "detail": "got %d, want %d" % (len(check), len(BEATS))})
+                       "detail": "got %d, want %d" % (len(check), want)})
 
     if not unknown:  # order: every known beat must advance in canonical order
         order = [BEATS.index(b) for b in check if b in known]
@@ -1394,6 +1414,100 @@ def check_presentation_order(story, purpose=None):
                                    if all(not _blank(s[f]) for f in BEAT_STATEMENT_FIELDS)),
                unknown=unknown, duplicate=dups, missing=missing)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Grounding: a beat says only what the client's own material says.
+
+#: Words that name a person in a story beat. A beat that names one the cast does
+#: not hold is refused UNCAST_PERSON.
+PERSON_WORDS = (
+    "daughter", "son", "mother", "father", "mom", "dad", "sister", "brother",
+    "husband", "wife", "grandmother", "grandfather", "grandma", "grandpa",
+    "granddaughter", "grandson", "aunt", "uncle", "cousin", "niece", "nephew",
+    "child", "children", "kid", "kids", "baby", "teen", "teenager", "friend",
+    "neighbor", "neighbour", "nurse", "doctor", "boss", "coworker", "colleague",
+    "stranger", "caregiver", "pharmacist", "teacher", "girlfriend", "boyfriend",
+)
+_PERSON_RE = re.compile(r"(?<![A-Za-z])(%s)(?![A-Za-z])" % "|".join(PERSON_WORDS), re.I)
+_GENERIC_CAST = {"lead", "hero", "protagonist", "narrator", "she", "her"}
+
+
+def _ref_ids(script, lyrics, client_messages):
+    ids = set()
+    if isinstance(script, dict):
+        ids |= {str(k) for k in script}
+    for row in script if isinstance(script, (list, tuple)) else []:
+        if isinstance(row, dict):
+            ids.add(str(row.get("id") or row.get("line_id") or ""))
+    lines = lyrics.get("lines") if isinstance(lyrics, dict) else lyrics
+    for row in lines if isinstance(lines, (list, tuple)) else []:
+        if isinstance(row, dict):
+            ids.add(str(row.get("line_id") or row.get("id") or ""))
+    for m in client_messages or []:
+        if isinstance(m, dict):
+            ids.add(str(m.get("id") or ""))
+    ids.discard("")
+    return ids
+
+
+def _cast_words(cast, client_messages):
+    """Words the cast holds: the character bible and script cast, plus any person a
+    client message explicitly introduces (``{"id", "text", "cast": [...]}``). A
+    message that merely mentions a word, such as 'I am your daughter' spoken to a
+    parent, does not add a person to the cast."""
+    words = set()
+    for c in list(cast or []):
+        words |= {w.lower() for w in re.findall(r"[A-Za-z']+", str(c))}
+    for m in client_messages or []:
+        if isinstance(m, dict):
+            for c in m.get("cast") or []:
+                words |= {w.lower() for w in re.findall(r"[A-Za-z']+", str(c))}
+    return words
+
+
+def grounding(story, cast, script=None, lyrics=None, client_messages=None):
+    """Refuse a story beat that says what the client's material does not.
+
+    ``story["story_beats"]`` rows: ``{story_beat_id, text, source_ref, not_in_story}``.
+
+    * ``UNCAST_PERSON``: a beat's text names a person (a daughter, a friend, a
+      nurse ...) who is not in the character bible, the script cast or a client
+      message that introduces them. The lead's own family are named in ``cast``.
+    * ``UNSOURCED_BEAT``: a beat has no ``source_ref`` that points to a script line,
+      a lyric id or a client message id.
+
+    A row marked ``not_in_story`` (optional beats only) is skipped: the client's
+    story does not have it. Returns ``{"outcome", "reason_code", "errors"}``.
+    """
+    rows = story.get("story_beats") if isinstance(story, dict) else None
+    refs = _ref_ids(script, lyrics, client_messages)
+    have = _cast_words(cast, client_messages)
+    errors = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        bid = str(r.get("story_beat_id") or r.get("beat") or "?")
+        if r.get("not_in_story") is True:
+            if bid not in OPTIONAL_BEATS:
+                errors.append({"error": "NOT_IN_STORY_NOT_ALLOWED", "beat": bid,
+                               "detail": "only %s may be left out" % (OPTIONAL_BEATS,)})
+            continue
+        text = str(r.get("text") or "")
+        named = sorted({m.group(1).lower() for m in _PERSON_RE.finditer(text)} - have
+                       - _GENERIC_CAST)
+        if named:
+            errors.append({"error": "UNCAST_PERSON", "beat": bid,
+                           "detail": "names %s, who is not in the cast" % ", ".join(named)})
+        ref = r.get("source_ref")
+        ref_list = ref if isinstance(ref, list) else [ref]
+        if not any(str(x) in refs for x in ref_list if x not in (None, "")):
+            errors.append({"error": "UNSOURCED_BEAT", "beat": bid,
+                           "detail": "source_ref %r is not a script line, a lyric id or a "
+                                     "client message id" % (ref,)})
+    return {"outcome": "rejected" if errors else "ok",
+            "reason_code": errors[0]["error"] if errors else "grounded",
+            "errors": errors}
 
 
 def main(argv=None):

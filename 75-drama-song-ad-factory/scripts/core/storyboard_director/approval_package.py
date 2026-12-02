@@ -231,6 +231,56 @@ def _pairs_text(rows):
     return "\n".join(lines)
 
 
+CAPTION_NOT_FROM_PICTURE = "CAPTION_NOT_FROM_PICTURE"
+
+
+def clip_caption(clip, lyric_ids, lyrics, start_shows, end_shows):
+    """The one caption a clip may carry in a chat message: the clip's own approved
+    lyric lines plus what each of its two pictures really shows (the still part's own
+    ``shows`` text). Nothing is typed by hand and nothing is taken from the story's
+    twelve beats by position.
+
+    ``lyrics`` is ``{lyric_id: approved text}``. Refuses ``CAPTION_NOT_FROM_PICTURE``
+    when a lyric id is not approved or a picture has no ``shows`` text."""
+    ids = [str(i) for i in lyric_ids or []]
+    unknown = [i for i in ids if i not in (lyrics or {})]
+    if unknown:
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "clip %s names lyric ids that are not approved: %s" % (clip, unknown))
+    shows = [str(start_shows or "").strip(), str(end_shows or "").strip()]
+    if not all(shows):
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "clip %s: a picture has no 'shows' text to caption from" % (clip,))
+    words = " / ".join(lyrics[i] for i in ids)
+    head = "Clip %s" % (clip,) + (' - sings "%s"' % words if words else "")
+    return "%s. Start picture: %s. End picture: %s." % (
+        head, shows[0].rstrip("."), shows[1].rstrip("."))
+
+
+def clip_captions(clips, lyrics, parts):
+    """``[{"clip", "caption"}]`` for ``clips`` (``[{"clip": n, "lyric_ids": [...]}]``),
+    built from the still parts (``{"seg-N-start": {"shows": ...}, ...}``)."""
+    out = []
+    for c in clips:
+        n = c["clip"]
+        out.append({"clip": n, "caption": clip_caption(
+            n, c.get("lyric_ids"), lyrics,
+            (parts.get("seg-%s-start" % n) or {}).get("shows"),
+            (parts.get("seg-%s-end" % n) or {}).get("shows"))})
+    return out
+
+
+def check_caption(caption, clip, lyric_ids, lyrics, start_shows, end_shows):
+    """A caption about to be sent must be the one built from the picture; a
+    hand-typed or improvised caption refuses ``CAPTION_NOT_FROM_PICTURE``."""
+    want = clip_caption(clip, lyric_ids, lyrics, start_shows, end_shows)
+    if str(caption).strip() != want:
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "the caption for clip %s is not built from its lyric ids and its "
+                            "pictures' own 'shows' text" % (clip,))
+    return want
+
+
 def build(shots, contracts, stills, method=False, lock_token=None,
           breakthrough_s=None, platform_row=None, end_stills=None,
           start_only_shots=()):

@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.220
+version: v2.9.221
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -2092,3 +2092,7 @@ Production requires confirmed answer provenance, the canonical predecessor
 states and current artifact decisions. Dependency diagnostics, creative drafts,
 intake preferences and caller-written authorization files do not grant paid
 production admission. Whole-script and storyboard approval remain package gates.
+
+## Pictures follow the approved lyrics and the client's own facts (v2.9.221)
+
+Before any picture is made: build the lyric map (`lyric_map`, one beat per approved line, times from the picked song's word timing or a measured transcription, never from the draft blueprint); record what the client said ONCE in `control/client-constraints.json` (people who do not exist, heritage, places and how many clips may use them, expression rules, which clips show a device); `write_still_files` and gate 0 of the Agnes door then refuse `CLIENT_CONSTRAINT_VIOLATED` with nothing reserved. Heritage is the client's own words (`heritage_ethnicity`); the approved face reference rides every request as `image[]`. Image jobs use logical key `keyframe-seg-N-ROLE` or `plate-seg-N-ROLE` and save folder `generation/segments/segment-N`, or the door refuses `KEYFRAME_PATH_MISMATCH`. A device that shows the client's own screens is made as a green plate and pasted with `scripts/core/screen_composite/screen_composite.py --plate ... --screen ... --orient portrait|landscape --out keyframe-seg-N-ROLE.png` (use the skill venv's python by its full path; a refused plate is remade, each key has 3 attempts).

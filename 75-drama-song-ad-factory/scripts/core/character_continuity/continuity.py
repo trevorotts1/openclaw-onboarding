@@ -1,7 +1,11 @@
 """Character DNA records (directive 13.1). Stdlib only.
 
 Strict allowlist schema: unknown fields are rejected, so sensitive identity
-traits outside the brief cannot sneak in. Every record carries at least one
+traits the client did not state cannot sneak in. The one heritage field,
+``heritage_ethnicity``, is optional and is filled ONLY from the client's own words
+(the intake ``character_ethnicity`` answer or a recorded client message id): the
+allowlist must never drop a trait the client stated herself, and never invent one.
+Every record carries at least one
 approved reference asset ID; the prompt compiler binds those IDs into prompts.
 """
 from __future__ import annotations
@@ -27,7 +31,11 @@ TEXT_FIELDS = (
     "body_build",
     "distinguishing_features",
     "wardrobe_rules",
+    "heritage_ethnicity",
 )
+
+#: Text fields a record may leave out; present, they follow the same text rule.
+OPTIONAL_TEXT_FIELDS = frozenset({"heritage_ethnicity"})
 
 #: List fields requiring at least one entry.
 LIST_MIN1 = (
@@ -53,7 +61,7 @@ def validate_character(d):
     for k in sorted(d):
         if k not in KNOWN:
             errs.append("UNKNOWN_FIELD:%s" % k)
-    for k in ["character_id"] + list(TEXT_FIELDS):
+    for k in ["character_id"] + [f for f in TEXT_FIELDS if f not in OPTIONAL_TEXT_FIELDS]:
         if k not in d:
             errs.append("MISSING:%s" % k)
     for k in LIST_MIN1 + LIST_ANY:
@@ -67,6 +75,8 @@ def validate_character(d):
     if not isinstance(cid, str) or not ID_RE.match(cid):
         errs.append("BAD_CHARACTER_ID:%r" % (cid,))
     for k in TEXT_FIELDS:
+        if k not in d and k in OPTIONAL_TEXT_FIELDS:
+            continue
         v = d[k]
         if not isinstance(v, str) or not v.strip():
             errs.append("BAD_TEXT:%s" % k)
