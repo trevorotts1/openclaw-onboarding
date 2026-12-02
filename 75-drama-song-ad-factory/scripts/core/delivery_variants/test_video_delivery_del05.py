@@ -179,9 +179,10 @@ class NoMaster(unittest.TestCase):
             self.assertFalse((Path(td) / "d").exists())
 
 
-@unittest.skipUnless(BURN_FF, "an ffmpeg with the subtitles (libass) filter is required")
 class DeliverThePair(unittest.TestCase):
     def setUp(self):
+        if not BURN_FF:
+            self.skipTest("an ffmpeg with the subtitles (libass) filter is required")
         self.t = Path(tempfile.mkdtemp(prefix="del05-"))
         self.master = self.t / "master.mp4"
         _mk_master(self.master)
@@ -327,7 +328,6 @@ class DeliverThePair(unittest.TestCase):
                       "05 - Video Clean.mp4", names)
 
 
-@unittest.skipUnless(BURN_FF, "an ffmpeg with the subtitles (libass) filter is required")
 class RealRenderOnAFullFrame(unittest.TestCase):
     """The measured bug, rendered: a 1080x1920 burn must change the pixels.
 
@@ -336,6 +336,11 @@ class RealRenderOnAFullFrame(unittest.TestCase):
     the captioned cut came out PIXEL-IDENTICAL to the clean one. Frame 30
     (1.0 s, inside the 0.5-1.5 s cue) is the witness.
     """
+
+    @classmethod
+    def setUpClass(cls):
+        if not BURN_FF:
+            raise unittest.SkipTest("an ffmpeg with the subtitles (libass) filter is required")
 
     def test_frame_30_carries_the_caption_on_a_1080x1920_master(self):
         t = Path(tempfile.mkdtemp(prefix="scb-001-playres-"))

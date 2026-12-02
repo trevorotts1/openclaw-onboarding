@@ -323,12 +323,13 @@ def build_real_run(run_dir):
     return run_dir
 
 
-@unittest.skipUnless(RENDER_FILTERS_OK, RENDER_FILTERS_REASON)
 class DeliveryPackageEndToEnd(unittest.TestCase):
     """One REAL run -> packaging entry point -> 12 files that open."""
 
     @classmethod
     def setUpClass(cls):
+        if not RENDER_FILTERS_OK:
+            raise unittest.SkipTest(RENDER_FILTERS_REASON)
         cls.tmp = Path(tempfile.mkdtemp(prefix="del13-e2e-"))
         cls.run_dir = build_real_run(cls.tmp / "run")
         # the run is NON-EMPTY and carries real inputs, not fixture bytes

@@ -365,8 +365,9 @@ if _V_PLANNING_STEP is not None:
                     self.assertTrue(path.is_file(), "%s was never written" % rel)
                     self.assertGreater(path.stat().st_size, 0)
 
-        @unittest.skipUnless(E2E.RENDER_FILTERS_OK, E2E.RENDER_FILTERS_REASON)
         def test_02_the_command_packages_the_twelve_items(self):
+            if not E2E.RENDER_FILTERS_OK:
+                self.skipTest(E2E.RENDER_FILTERS_REASON)
             self.assertEqual(
                 self.proc.returncode, 0,
                 "packaging refused: rc=%s stdout=%s stderr=%s"

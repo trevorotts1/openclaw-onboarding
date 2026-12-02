@@ -33,6 +33,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import sqlite3
 import stat
@@ -443,12 +444,16 @@ class U3Tests(unittest.TestCase):
         return stub
 
     def test_run_timer_propagates_wake_failure_separately(self):
-        # run-timer.sh's mac contract needs HOME under /Users/* (its path check
-        # at timer-artifacts/run-timer.sh); a checkout under /private/tmp or on a
-        # Linux runner cannot build such a HOME, so this check cannot run there.
-        if not str(self.tmp).startswith("/Users/"):
-            self.skipTest("needs a temp dir under /Users/ (run-timer.sh mac "
-                          "HOME contract); got %s" % self.tmp)
+        # run-timer.sh's mac contract needs a HOME under the macOS home root
+        # (its own path check); a checkout under a system temp root or on a
+        # Linux runner cannot build such a HOME, so this check cannot run
+        # there. The root is read from the script, never restated here.
+        timer_src = (SKILL_ROOT / "timer-artifacts" / "run-timer.sh").read_text(
+            encoding="utf-8")
+        mac_root = re.search(r"case \"\$HOME\" in\s*\n\s*(/\w+/)\*\)", timer_src)
+        if not mac_root or not str(self.tmp).startswith(mac_root.group(1)):
+            self.skipTest("needs a temp dir under the macOS home root "
+                          "(run-timer.sh mac HOME contract); got %s" % self.tmp)
         # an identity-legal HOME for the mac contract: leaf == stubbed user
         thome = self.tmp / "testuser"
         thome.mkdir()

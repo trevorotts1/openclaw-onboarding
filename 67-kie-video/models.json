@@ -42,7 +42,7 @@
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
       "known_inconsistencies": [
-        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.217) carries both, so an image-to-video clip here takes a start AND an end picture."
       ],
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
@@ -89,7 +89,7 @@
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
       "known_inconsistencies": [
-        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.217) carries both, so an image-to-video clip here takes a start AND an end picture."
       ],
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
@@ -478,7 +478,7 @@
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
       "known_inconsistencies": [
-        "control_fields said first_frame/last_frame; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) names the fields image_url (start) and tail_image_url (end)."
+        "control_fields said first_frame/last_frame; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.217) names the fields image_url (start) and tail_image_url (end)."
       ],
       "house_prompt_min_chars": 2000,
       "house_prompt_target_chars": 2375,
@@ -520,7 +520,7 @@
       "vendor_hard_cap_tokens": null,
       "cap_status": "VERIFIED",
       "known_inconsistencies": [
-        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.217) carries both, so an image-to-video clip here takes a start AND an end picture."
       ],
       "house_prompt_min_chars": 24000,
       "house_prompt_target_chars": 28500,
@@ -567,7 +567,7 @@
       "vendor_hard_cap_tokens": null,
       "cap_status": "NOT_PUBLISHED",
       "known_inconsistencies": [
-        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.213) carries both, so an image-to-video clip here takes a start AND an end picture."
+        "control_fields lacked first_frame_url and last_frame_url; the live registry lip_sync/references/kie-model-registry.json input_fields (Skill 75 v2.9.217) carries both, so an image-to-video clip here takes a start AND an end picture."
       ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,
