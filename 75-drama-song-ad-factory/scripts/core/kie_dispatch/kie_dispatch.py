@@ -1303,6 +1303,10 @@ def _bind_verified_request(args, request, request_digest, save_dir):
     except (ValueError, IndexError) as exc:
         raise DispatchError("PRODUCTION_REQUEST_UNREADABLE: no --request path") from exc
     blob = json.dumps(request, sort_keys=True, default=str).encode("utf-8")
+    if not save_dir:
+        # No save folder named: the snapshot sits beside the request it binds,
+        # never in whatever folder the process happens to be started from.
+        save_dir = os.path.dirname(os.path.abspath(str(args[index])))
     snap = os.path.join(save_dir, ".kie-verified-%s.json" % str(request_digest)[:16])
     partial = snap + ".partial"
     try:
@@ -1351,7 +1355,7 @@ def make_runner(timeout=300, *, process_context=None):
             # a concurrent writer can still change.
             args = _bind_verified_request(
                 args, current_request, process_context["request_digest"],
-                process_context["arguments"].get("save_dir") or ".")
+                process_context["arguments"].get("save_dir") or "")
         def once():
             # F-SPD-2: the tiered first read goes through the Skill 74 hint
             # the adapter already reads (poll0 = KIE_LIVE_POLL_INITIAL); the
@@ -1420,7 +1424,8 @@ def _prompt_budget_passed(b):
 
 
 def _settle(db, run_id, logical_key, attempt_id, owner, job_state, final,
-            actual_cost, task_id="", provider_ref="", evidence_ref=""):
+            actual_cost, task_id="", provider_ref="", evidence_ref="",
+            outcome_class=""):
     """reserved/submitted -> succeeded|failed -> reconciled. Zero on not-generated."""
     st = job_state
     if st == "reserved":
@@ -1440,7 +1445,7 @@ def _settle(db, run_id, logical_key, attempt_id, owner, job_state, final,
             return term
     return L.reconcile(db, run_id, logical_key, attempt_id, final, actual_cost,
                        provider_ref=provider_ref, evidence_ref=evidence_ref,
-                       owner=owner)
+                       owner=owner, outcome_class=outcome_class)
 
 
 def _hold_unknown(db, run_id, logical_key, attempt_id, owner, extra):

@@ -9,6 +9,19 @@ reach stdout, stderr, an envelope or a ledger. Nothing here talks to
 Run: python3 agnes_dispatch/test_agnes_dispatch.py
 """
 from __future__ import annotations
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
 
 import contextlib
 import io
@@ -132,8 +145,12 @@ class FakeQuota:
         return self.answer
 
     def state_path(self):
-        return self._state or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                           "agnes-quota.sqlite3")
+        # never beside the test file: the door keeps its pacing stamp in the
+        # quota folder, and a test must not write into the checkout
+        if not self._state:
+            self._state = os.path.join(
+                tempfile.mkdtemp(prefix="agnes-fake-quota-"), "agnes-quota.sqlite3")
+        return self._state
 
 
 @contextlib.contextmanager

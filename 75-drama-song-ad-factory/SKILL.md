@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.219
+version: v2.9.220
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -1061,6 +1061,16 @@ only while a key is present; a run without that answer behaves exactly as today.
   assembly (`TEXT_OVERLAID` is the receipt/decision string, not permission to leave
   a prop blank), never delivered garbled; without tesseract the OCR check reads
   `OCR_UNAVAILABLE`, which is never a PASS.
+- **A busy picture refusal is not an attempt (v2.9.220):** when Agnes answers a picture
+  call busy (HTTP 429 `rate_limit_exceeded`, 503, a rate-limit code) nothing was created
+  and nothing was charged, so it never uses up the picture's attempt budget. The door
+  paces its own picture calls (one at a time, backoff with jitter, `Retry-After`
+  honoured). If it still answers `waiting` / `AGNES_IMAGE_BUSY`, **wait and run the SAME
+  logical key again with a new attempt id; never invent a new logical key** such as
+  `keyframe-seg-1-end-r2` or `segment-1-end-r2`. Every picture reader (the factory
+  status, the approved-picture binding, the frame-link publisher, the segment request)
+  finds the plain name first and otherwise the highest `-rN` retry name for that segment
+  and role, so a picture already made under such a name is used and never remade.
 - **Conform:** clips arrive 704x1280 at 24 fps carrying their own audio, which is
   stripped - the song is the only audio - and the master is cover-scaled to its
   export size at its clips' native rate (24 fps here), never re-timed to 30.

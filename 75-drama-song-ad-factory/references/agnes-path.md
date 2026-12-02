@@ -141,7 +141,23 @@ receipts, prompt compliance and resume behave exactly as they do for a paid job.
 - **429** = rate limit: back off and resubmit, never dropped.
 - **Poll no faster than every 15 seconds per job** (faster polling drew vendor
   "too many video status queries" errors).
-- Images: at most 80 creates per rolling 60 s at 2K.
+- Images: at most 80 creates per rolling 60 s at 2K. The door paces its own picture
+  calls so an agent that starts many in parallel cannot trip that limit: submits go
+  **one at a time per quota folder** (a file lock shared by every lane), at least 3 s
+  apart, and a **busy refusal** (429, 503 or a rate-limit code such as
+  `rate_limit_exceeded`) backs off 10 s, 20 s, 40 s ... (up to 120 s) **plus jitter,
+  never under the vendor's `Retry-After`**, and is retried inside the same attempt,
+  at most 6 tries. Every other lane waits out the same stamp.
+- **A busy picture refusal is not an attempt.** Nothing was created and nothing was
+  charged, so the ledger settles it as `provider_busy` and it never uses up the
+  logical key's attempt budget (repair cap, attempt number) and gives the round's
+  authorization back. If the door is still refused after its 6 paced tries the answer
+  is `waiting` / `AGNES_IMAGE_BUSY`: **wait, then run the SAME command again with the
+  SAME logical key (`keyframe-seg-N-ROLE`) and a new attempt id** (leave `--attempt-id`
+  empty so the ledger mints it). **Never invent a new logical key** (`...-r2`,
+  `segment-1-end-r2`): the readers look for the picture under its own name first. A
+  picture that was already saved under a `-rN` retry name for that segment and role
+  is still found (the plain name wins, then the highest `rN`) and is never remade.
 - **402** → `AGNES_QUOTA_EXHAUSTED`; **401/403** → `AGNES_KEY_REFUSED`; a task that
   `failed` twice for one segment → `AGNES_TASK_FAILED` with the vendor message; a job
   whose state is unknown after a timeout is **polled, never resubmitted**.
