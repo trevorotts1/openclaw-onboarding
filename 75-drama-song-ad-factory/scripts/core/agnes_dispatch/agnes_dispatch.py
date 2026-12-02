@@ -172,7 +172,10 @@ def default_transport(method, url, key, body):
         data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=send_method)
     if not is_download or _url_host(url) == API_HOST:
-        req.add_header("Authorization", "Bearer %s" % key)
+        # Unredirected on purpose: urllib copies ordinary headers onto a
+        # redirect, which would hand the key to whatever host the answer points
+        # at. An unredirected header stays on the first request only.
+        req.add_unredirected_header("Authorization", "Bearer %s" % key)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -1087,11 +1090,15 @@ def shape_of(value, path="$", depth=0, out=None):
 
 
 def _entries(container):
-    """Every candidate picture entry inside one reply container."""
+    """Every candidate picture entry inside one reply container.
+
+    The entries under ``data`` / ``images`` come first (``data[0]`` is the
+    picture the reply is about); the container's own top-level keys are the
+    last resort.
+    """
     found = []
     if not isinstance(container, dict):
         return found
-    found.append(container)                        # keys at this very level
     for name in ("data", "images"):
         val = container.get(name)
         if isinstance(val, list):
@@ -1102,6 +1109,7 @@ def _entries(container):
                 sub = val.get(inner)
                 if isinstance(sub, list):
                     found.extend(sub)
+    found.append(container)                        # keys at this very level
     return found
 
 
@@ -1378,6 +1386,26 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
 # ---------------------------------------------------------------------------
 
 FRAME_URLS_FILE = "agnes-frame-urls.json"
+#: The still door saves what Agnes sent: ``image_kind`` -> .png or .jpg.
+FRAME_EXTS = (".png", ".jpg")
+
+
+def frame_picture_path(run_dir, n, role):
+    """Segment ``n``'s ``role`` picture: the .png or .jpg that exists.
+
+    Prefers a non-empty file (.png first, then .jpg); when neither exists the
+    .png path is returned so the caller's "missing" message names it.
+    """
+    base = (Path(run_dir) / "generation" / "segments" / ("segment-%d" % int(n))
+            / ("keyframe-seg-%d-%s" % (int(n), role)))
+    for ext in FRAME_EXTS:
+        path = base.with_name(base.name + ext)
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                return path
+        except OSError:
+            continue
+    return base.with_name(base.name + FRAME_EXTS[0])
 
 
 def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
@@ -1386,7 +1414,8 @@ def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
 
     Agnes keyframe mode reads ``first_frame`` and ``last_frame`` as web links.
     This is the one step that makes them: each approved picture
-    (``generation/segments/segment-N/keyframe-seg-N-ROLE.png``) goes through
+    (``generation/segments/segment-N/keyframe-seg-N-ROLE.png`` or ``.jpg``,
+    whichever the still door saved) goes through
     Skill 74's upload (the same door the lip-sync pictures use) and the link is
     written to ``control/agnes-frame-urls.json`` under ``keyframe-seg-N-ROLE``,
     with the picture's sha256 beside it. A missing picture refuses by name and
@@ -1397,8 +1426,7 @@ def publish_frame_urls(run_dir, segment, *, uploader=None, adapter_path=None,
     n = int(segment)
     files = {}
     for role in roles:
-        path = (root / "generation" / "segments" / ("segment-%d" % n)
-                / ("keyframe-seg-%d-%s.png" % (n, role)))
+        path = frame_picture_path(root, n, role)
         if not (path.is_file() and path.stat().st_size > 0):
             return {"outcome": "rejected", "reason_code": "AGNES_FRAME_PICTURE_MISSING",
                     "detail": "segment %d has no %s picture at %s; nothing uploaded"

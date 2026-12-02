@@ -85,6 +85,63 @@ def _approved_two_picture_run(tmp):
                               "waiting_reason": None})
 
 
+def _as_jpeg(run, segments):
+    """Rename every segment picture to .jpg: what the still door saves when
+    Agnes sends a JPEG. The bytes stay the approved pictures' bytes."""
+    for n in segments:
+        for role in ("start", "end"):
+            pic = run / "generation/segments" / ("segment-%d" % n) / (
+                "keyframe-seg-%d-%s.png" % (n, role))
+            pic.rename(pic.with_suffix(".jpg"))
+
+
+def test_a_jpeg_keyframe_is_found_by_every_reader():
+    from agnes_dispatch import agnes_dispatch as AD
+    from frame_support import approved_frames as AF
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = _approved_two_picture_run(tmp)
+        _as_jpeg(run, range(1, 11))
+        assert not list((run / "generation/segments").rglob("*.png"))
+        # video stage: the picture check, the binding and the request all see .jpg
+        proc, doc = next_env(run)
+        assert doc["outcome"] == "ok", doc
+        jobs = doc["data"]["agnes"]["segment_jobs"]
+        assert [j["segment"] for j in jobs] == [1, 2, 3]
+        req = json.loads(Path(jobs[1]["request"]).read_text())
+        assert req["frame_bindings"]["first_frame"]["path"].endswith("keyframe-seg-2-start.jpg")
+        assert req["frame_bindings"]["last_frame"]["path"].endswith("keyframe-seg-2-end.jpg")
+        # the approved-picture binding accepts the .jpg bytes
+        assert AF.refusal(run, 2) is None
+        assert AF.segment_path(run, 2, "start").endswith("keyframe-seg-2-start.jpg")
+        # frame-urls finds the .jpg pictures and uploads them
+        sent = []
+        out = AD.publish_frame_urls(
+            run, 2, uploader=lambda p: sent.append(p) or "https://x.invalid/%s" % Path(p).name)
+        assert out.get("outcome") != "rejected", out
+        assert [Path(p).name for p in sent] == ["keyframe-seg-2-start.jpg",
+                                                "keyframe-seg-2-end.jpg"]
+        book = json.loads((run / "control" / "agnes-frame-urls.json").read_text())
+        assert book["keyframe-seg-2-start"].startswith("https://")
+
+
+def test_a_jpeg_keyframe_is_not_made_again():
+    # No second Agnes call: the keyframe stage skips a picture that already
+    # exists as .jpg, exactly as it skips a .png.
+    with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:
+        run = make_run(Path(tmp), "image-keyframes", agnes="yes", method=method(),
+                       progress={"clips_total": 3, "clips_done": 0, "in_flight": 0,
+                                 "waiting_reason": None})
+        seg = run / "generation/segments/segment-1"
+        seg.mkdir(parents=True, exist_ok=True)
+        (seg / "keyframe-seg-1-start.jpg").write_bytes(b"\xff\xd8\xff\xe0 start")
+        (seg / "keyframe-seg-1-end.jpg").write_bytes(b"\xff\xd8\xff\xe0 end")
+        proc, doc = next_env(run)
+        jobs = doc["data"]["agnes"]["keyframe_jobs"]
+        assert proc.returncode == 0, doc
+        assert [(j["segment"], j["role"]) for j in jobs] == [
+            (2, "start"), (2, "end"), (3, "start"), (3, "end")], jobs
+
+
 def test_the_pictures_sent_are_the_pictures_the_client_approved():
     import hashlib
     with tempfile.TemporaryDirectory(prefix="agnes-two-pics-") as tmp:

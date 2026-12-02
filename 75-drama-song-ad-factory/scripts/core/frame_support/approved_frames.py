@@ -45,9 +45,24 @@ def _sha(path):
         return ""
 
 
+FRAME_EXTS = (".png", ".jpg")   # the still door saves what Agnes sent
+
+
 def segment_path(run_dir, n, role):
-    return os.path.join(str(run_dir), "generation", "segments", "segment-%d" % n,
-                        "keyframe-seg-%d-%s.png" % (n, role))
+    """Segment ``n``'s ``role`` picture: the .png or .jpg that exists.
+
+    When neither exists this is the .png path (where an approved picture is
+    copied to, and what a "missing" message names).
+    """
+    base = os.path.join(str(run_dir), "generation", "segments", "segment-%d" % n,
+                        "keyframe-seg-%d-%s" % (n, role))
+    for ext in FRAME_EXTS:
+        try:
+            if os.path.isfile(base + ext) and os.path.getsize(base + ext) > 0:
+                return base + ext
+        except OSError:
+            continue
+    return base + FRAME_EXTS[0]
 
 
 def _shots(run_dir):
