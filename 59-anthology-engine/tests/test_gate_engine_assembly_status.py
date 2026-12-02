@@ -133,7 +133,7 @@ def test_status_assembly_emits_state_readiness_and_actions(tmp_path):
     assert r["below_min_chapters"] is False and isinstance(r["blocking"], list)
     # in the ordering window the board order actions are advertised
     assert out["actions"] == ["adjust_order", "confirm_order"]
-    assert out["doors"] == ["board"] and out["actor"] == "producer"
+    assert out["doors"] == ["board", "chat"] and out["actor"] == "producer"
     # no order proposed yet -> ordering absent (honest 'pending')
     assert "ordering" not in out
 

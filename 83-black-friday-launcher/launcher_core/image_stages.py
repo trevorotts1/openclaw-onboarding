@@ -695,8 +695,8 @@ class _Page:
                        "design-board: the client has not approved this page's Design Board; send them "
                        "design-board/design-board.png IN CHAT (owner_approval.py request --kind design_board "
                        "--preview-file design-board/design-board.png --deliver telegram, or attach it in the chat app) "
-                       "so they can approve there, by button or in Command Center, then record it with "
-                       "design_board.py approve --approval-id <the id Command Center gives back>. "
+                       "so they can approve there (or on any channel they use), by button or in Command Center, then record it with "
+                       "design_board.py approve --approval-id <the id recorded for their approval>. "
                        "final-mockups does not start without it")
 
     def generated_references(self) -> list:

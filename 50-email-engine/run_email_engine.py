@@ -279,7 +279,7 @@ def _chk_deploy_approval(run_dir: Path) -> tuple[bool, str]:
     if not (isinstance(approval_id, str) and approval_id.strip()):
         return False, ("AF-EMAIL-DEPLOY-UNAPPROVED: approval.json is not an approval record "
                        "(no approval_id). A bare \"approved\": true flag anywhere is never read "
-                       "as evidence; the deploy approval must be a Command Center record "
+                       "as evidence; the deploy approval must be a recorded owner approval (chat, button or Command Center) "
                        "verified by approval_record.verify (kind %s)" % EMAIL_DEPLOY_KIND)
     emails = run_dir / "working" / "copy" / "emails.json"
     try:

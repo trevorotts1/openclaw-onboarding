@@ -134,7 +134,19 @@ APPROVAL_DECISIONS = (
     "approve", "request_rewrite", "escalate", "hold", "exclude",
     "ready_to_assemble",
 )
-APPROVAL_DOORS = ("dashboard", "nudge_link")
+APPROVAL_DOORS = ("dashboard", "nudge_link", "chat")
+_CHAT_REF_RE = re.compile(r"^[a-z0-9_-]{1,32}:[^:\s]{1,128}:[^:\s]{1,128}$")
+
+
+def _door_notes(a, door):
+    """Notes to store on the approvals row. Door 'chat' (the producer answered in the chat they
+    already use, any channel) must name the inbound message; it is recorded on the row for audit."""
+    if door != "chat":
+        return a.notes
+    ref = getattr(a, "source_message_ref", None) or ""
+    if not _CHAT_REF_RE.match(ref):
+        raise _invalid("door chat needs --source-message-ref <channel>:<chat>:<message>")
+    return ((a.notes + " ") if a.notes else "") + "[source_message_ref=%s]" % ref
 
 EXCEPTION_REASONS = (
     "unroutable_missing_ids", "unknown_anthology", "stage_mismatch",
@@ -1165,7 +1177,7 @@ def _record_participant_approval(led: Ledger, a, gate):
     approval_id = a.approval_id or gen_id("appr")
     appr = {
         "approval_id": approval_id, "subject_key": key, "gate": gate,
-        "actor": actor, "decision": decision, "notes": a.notes,
+        "actor": actor, "decision": decision, "notes": _door_notes(a, door),
         "door": door, "decided_at": now_utc(),
         "idempotency_key": a.idempotency_key,
     }
@@ -1225,7 +1237,7 @@ def _record_assembly_approval(led: Ledger, a, gate):
             delivered.append(m["participant_key"])
     approval_id = a.approval_id or gen_id("appr")
     appr = {"approval_id": approval_id, "subject_key": anthology_id, "gate": gate,
-            "actor": "producer", "decision": "approve", "notes": a.notes,
+            "actor": "producer", "decision": "approve", "notes": _door_notes(a, door),
             "door": door, "decided_at": now_utc(), "idempotency_key": a.idempotency_key}
     led._mirror_insert("approvals", appr)
     led._stage("approvals", approval_id, appr, "create")
@@ -1338,7 +1350,7 @@ def _fire_s9_ready(led: Ledger, a, anth, door):
                 "assembly_ready_at": ready_at, "updated_at": ready_at}, "upsert")
     approval_id = a.approval_id or gen_id("appr")
     appr = {"approval_id": approval_id, "subject_key": anthology_id, "gate": "s9_ready",
-            "actor": "producer", "decision": "ready_to_assemble", "notes": a.notes,
+            "actor": "producer", "decision": "ready_to_assemble", "notes": _door_notes(a, door),
             "door": door, "decided_at": ready_at, "idempotency_key": a.idempotency_key}
     led._mirror_insert("approvals", appr)
     led._stage("approvals", approval_id, appr, "create")
@@ -1946,6 +1958,8 @@ def build_parser():
     s.add_argument("--decision")
     s.add_argument("--notes")
     s.add_argument("--door")
+    s.add_argument("--source-message-ref", dest="source_message_ref",
+                   help="door chat: <channel>:<chat>:<message> of the producer's own inbound message")
     s.add_argument("--title")
     s.add_argument("--subtitle")
     s.add_argument("--reason", help="hold reason when decision=hold")
