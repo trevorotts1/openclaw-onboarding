@@ -55,6 +55,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
@@ -89,6 +90,7 @@ VIDEO_SIZE = "720P"
 DEFAULT_ASPECT_RATIO = "9:16"
 
 API_BASE = "https://apihub.agnes-ai.com"
+API_HOST = "apihub.agnes-ai.com"
 VIDEO_ENDPOINT = API_BASE + "/v1/videos"
 IMAGE_ENDPOINT = API_BASE + "/v1/images/generations"
 
@@ -155,12 +157,22 @@ def _pid_alive(pid):
 def default_transport(method, url, key, body):
     """One HTTP call -> (status:int, payload:dict|bytes). Never logs the key.
 
-    ``DOWNLOAD`` answers with raw bytes; every other method answers with the
+    ``DOWNLOAD`` is a request type of OUR OWN, never a method sent over the
+    network: it goes out as a plain ``GET`` with no body, and the Agnes Bearer
+    key is attached only when the link's host is the Agnes API host (the
+    picture and clip links live on a storage host that must never see the key,
+    and answers 401 when it does). ``DOWNLOAD`` answers with raw bytes and the
+    real HTTP status, failures included; every other method answers with the
     parsed JSON body (or a truncated ``raw`` string when the body is not JSON).
     """
-    data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else None
-    req = urllib.request.Request(url, data=data, method=str(method or "GET"))
-    req.add_header("Authorization", "Bearer %s" % key)
+    is_download = str(method or "").upper() == "DOWNLOAD"
+    send_method = "GET" if is_download else str(method or "GET")
+    data = None
+    if not is_download and isinstance(body, dict):
+        data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=send_method)
+    if not is_download or _url_host(url) == API_HOST:
+        req.add_header("Authorization", "Bearer %s" % key)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -172,12 +184,20 @@ def default_transport(method, url, key, body):
         except Exception:                            # noqa: BLE001
             raw = b""
         status = int(exc.code)
-    if str(method or "").upper() == "DOWNLOAD":
+    if is_download:
         return status, raw
     try:
         return status, json.loads(raw.decode("utf-8") or "{}")
     except ValueError:
         return status, {"raw": raw[:400].decode("utf-8", "replace")}
+
+
+def _url_host(url):
+    """The lower-case host of ``url`` (empty when it has none)."""
+    try:
+        return (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 def _transport(transport):
@@ -630,12 +650,22 @@ def _save(save_dir, logical_key, ext, data):
 
 
 def _download(transport, key, url):
-    """-> (path-ready bytes, sha256) or (None, error envelope pieces)."""
-    status, payload = transport("DOWNLOAD", url, key, None)
+    """-> (bytes, None, host) on success; (None, http_status, host) on failure.
+
+    The failing status and the host the link points at always come back, so
+    the caller can name them (a refused or unreachable link is status 0).
+    The host is never a secret; the link itself (which may carry a signature)
+    is not returned.
+    """
+    host = _url_host(url)
+    try:
+        status, payload = transport("DOWNLOAD", url, key, None)
+    except Exception:                                # noqa: BLE001
+        return None, 0, host
     if status != 200 or not isinstance(payload, (bytes, bytearray)) \
             or not payload:
-        return None, status, payload
-    return bytes(payload), None, None
+        return None, status, host
+    return bytes(payload), None, host
 
 
 # ---------------------------------------------------------------------------
@@ -718,7 +748,8 @@ def _create_video(body, transport, key, sleep):
         sleep(wait)
 
 
-def _poll(video_id, transport, key, sleep, clock, poll_s, timeout_s):
+def _poll(video_id, transport, key, sleep, clock, poll_s, timeout_s,
+          model_name=None):
     """Poll one accepted job -> (payload, polls, verdict).
 
     Verdicts: 200 (finished), 402 / 401 / 403 (the vendor's own answer),
@@ -726,8 +757,8 @@ def _poll(video_id, transport, key, sleep, clock, poll_s, timeout_s):
     state is still unknown after the wait budget). Never faster than
     POLL_MIN_S per job, and an unreadable answer POLLS, never resubmits.
     """
-    url = "%s/agnesapi?video_id=%s&model_name=%s" % (API_BASE, video_id,
-                                                     VIDEO_MODEL)
+    url = "%s/agnesapi?video_id=%s&model_name=%s" % (
+        API_BASE, video_id, model_name or VIDEO_MODEL)
     poll_s = max(POLL_MIN_S, int(poll_s or POLL_MIN_S))
     started = clock()
     last = None
@@ -1011,6 +1042,200 @@ def dispatch_video(request, *, save_dir, ledger_db, run_id, logical_key,
         _close_quota(quota, row_id, quota_outcome, quota_seconds)
 
 
+# ---------------------------------------------------------------------------
+# image reply parser
+
+AGNES_IMAGE_DOWNLOAD_FAILED = "AGNES_IMAGE_DOWNLOAD_FAILED"
+AGNES_IMAGE_SHAPE_UNKNOWN = "AGNES_IMAGE_SHAPE_UNKNOWN"
+AGNES_IMAGE_B64_INVALID = "AGNES_IMAGE_B64_INVALID"
+AGNES_IMAGE_POLL_TIMEOUT = "AGNES_IMAGE_POLL_TIMEOUT"
+_PENDING = ("pending", "queued", "processing", "running", "in_progress",
+            "submitted", "created")
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def image_kind(data):
+    """-> ("png", ".png") / ("jpeg", ".jpg") from the file signature, else None."""
+    if data[:8] == _PNG_SIG:
+        return "png", ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg", ".jpg"
+    return None
+
+
+def shape_of(value, path="$", depth=0, out=None):
+    """Key paths, types and lengths of a reply - never a value."""
+    out = [] if out is None else out
+    if len(out) >= 60:
+        return out
+    if isinstance(value, dict):
+        out.append("%s object keys=%d" % (path, len(value)))
+        if depth < 5:
+            for k in sorted(value, key=str)[:20]:
+                shape_of(value[k], "%s.%s" % (path, str(k)[:40]), depth + 1, out)
+    elif isinstance(value, list):
+        out.append("%s array len=%d" % (path, len(value)))
+        if value and depth < 5:
+            shape_of(value[0], path + "[0]", depth + 1, out)
+    elif isinstance(value, str):
+        out.append("%s string len=%d" % (path, len(value)))
+    else:
+        out.append("%s %s" % (path, type(value).__name__))
+    return out
+
+
+def _entries(container):
+    """Every candidate picture entry inside one reply container."""
+    found = []
+    if not isinstance(container, dict):
+        return found
+    found.append(container)                        # keys at this very level
+    for name in ("data", "images"):
+        val = container.get(name)
+        if isinstance(val, list):
+            found.extend(val)
+        elif isinstance(val, dict):
+            found.append(val)
+            for inner in ("images", "data"):
+                sub = val.get(inner)
+                if isinstance(sub, list):
+                    found.extend(sub)
+    return found
+
+
+def _entry_url(entry):
+    if isinstance(entry, str):
+        return entry if entry.startswith(("http://", "https://")) else None
+    if not isinstance(entry, dict):
+        return None
+    for name in ("url", "image_url"):
+        val = entry.get(name)
+        if isinstance(val, dict):
+            val = val.get("url")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def parse_image_reply(payload):
+    """One Agnes image reply -> a verdict dict. Never raises, never prints.
+
+    ``{"kind": "bytes", "data": b}``      the picture itself (b64_json),
+    ``{"kind": "url", "url": u}``         a link to download with a plain GET,
+    ``{"kind": "pending", "task_id": t}`` no picture yet - poll the task,
+    ``{"kind": "b64_invalid"}``           a b64_json that does not decode,
+    ``{"kind": "unknown"}``               a shape we do not recognise.
+
+    The first entry that holds a non-empty ``b64_json`` or a ``url`` /
+    ``image_url`` wins, whether ``data`` is a list or an object holding
+    ``images`` / ``data``, and whether the keys sit at the top of the reply or
+    under ``output`` / ``result``. An EMPTY ``b64_json`` is not a picture: it
+    falls through to the url (live reply 2026-12-01).
+    """
+    if not isinstance(payload, dict):
+        return {"kind": "unknown"}
+    containers = [payload]
+    for name in ("output", "result"):
+        if isinstance(payload.get(name), dict):
+            containers.append(payload[name])
+    invalid = False
+    for container in containers:
+        for entry in _entries(container):
+            b64 = entry.get("b64_json") if isinstance(entry, dict) else None
+            if isinstance(b64, str) and b64.strip():
+                text = b64.strip()
+                if text[:5].lower() == "data:":
+                    head, _, text = text.partition(",")
+                    if "base64" not in head.lower():
+                        invalid = True
+                        text = ""
+                try:
+                    data = base64.b64decode(text, validate=True) if text else b""
+                except (ValueError, TypeError):
+                    data = b""
+                if data:
+                    return {"kind": "bytes", "data": data}
+                invalid = True
+            url = _entry_url(entry)
+            if url:
+                return {"kind": "url", "url": url}
+    if invalid:
+        return {"kind": "b64_invalid"}
+    for container in containers:
+        task = container.get("task_id") or container.get("id")
+        state = str(container.get("status") or "").lower()
+        if task and state in _PENDING:
+            return {"kind": "pending", "task_id": str(task)}
+    return {"kind": "unknown"}
+
+
+def _image_failure(ids, ledger_db, owner, job_state, reason, text, evidence):
+    settle = _settle_job(ledger_db, ids, owner, job_state, "failed")
+    evidence = dict(evidence, generated=False)
+    return _env(ids, "error", reason, text, evidence=evidence,
+                state_version=settle.get("state_version", 0))
+
+
+def _resolve_image(payload, transport, key, sleep, clock, poll_s, timeout_s):
+    """Reply -> (bytes, None) or (None, (reason, text, evidence)). Polls a
+    pending task (never faster than POLL_MIN_S) and parses the answer again."""
+    verdict = parse_image_reply(payload)
+    polled = 0
+    if verdict["kind"] == "pending":
+        task_id = verdict["task_id"]
+        done, polls, code = _poll(task_id, transport, key, sleep, clock,
+                                  poll_s, timeout_s, model_name=IMAGE_MODEL)
+        polled = polls
+        if code == "unknown":
+            return None, (AGNES_IMAGE_POLL_TIMEOUT,
+                          "Agnes still had no picture for task %s after %d "
+                          "polls; nothing was saved. The task may still "
+                          "finish on Agnes' side." % (task_id, polls),
+                          {"task_id": task_id, "polls": polls})
+        if code in (401, 402, 403):
+            return None, (AGNES_IMAGE_DOWNLOAD_FAILED,
+                          "Agnes refused the task status check (HTTP %s)."
+                          % code,
+                          {"task_id": task_id, "host": API_HOST,
+                           "http_status": code, "polls": polls})
+        verdict = parse_image_reply(done)
+        payload = done
+    if verdict["kind"] == "bytes":
+        data = verdict["data"]
+        if image_kind(data) is None:
+            return None, (AGNES_IMAGE_B64_INVALID,
+                          "the b64_json decoded but is not a PNG or JPEG "
+                          "picture; nothing was saved.",
+                          {"decoded_bytes": len(data)})
+        return data, None
+    if verdict["kind"] == "b64_invalid":
+        return None, (AGNES_IMAGE_B64_INVALID,
+                      "the b64_json did not decode as base64 and no url "
+                      "came with it; nothing was saved.",
+                      {"shape": shape_of(payload)})
+    if verdict["kind"] == "url":
+        data, status, host = _download(transport, key, verdict["url"])
+        if data is None:
+            return None, (AGNES_IMAGE_DOWNLOAD_FAILED,
+                          "the finished picture could not be downloaded from "
+                          "%s (HTTP %s); nothing was saved."
+                          % (host or "an unknown host", status),
+                          {"host": host, "http_status": status})
+        if image_kind(data) is None:
+            return None, (AGNES_IMAGE_DOWNLOAD_FAILED,
+                          "the link on %s answered 200 but the bytes are not "
+                          "a PNG or JPEG picture; nothing was saved."
+                          % (host or "an unknown host"),
+                          {"host": host, "http_status": 200,
+                           "not_an_image": True, "bytes": len(data)})
+        return data, None
+    return None, (AGNES_IMAGE_SHAPE_UNKNOWN,
+                  "Agnes answered 200 but the reply holds no picture and no "
+                  "pending task I recognise; nothing was saved. The reply's "
+                  "key paths, types and lengths are in the evidence.",
+                  {"shape": shape_of(payload), "polls": polled})
+
+
 def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
                    attempt_id, prompt="", aspect_ratio=None, size="2K",
                    images=None, timeout_s=None, run_dir=None, quota=None,
@@ -1079,27 +1304,15 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
         if status != 200:
             return _vendor_stop(ids, status, payload, ledger_db, owner,
                                 job_state, quota=quota)
-        rows = payload.get("data") if isinstance(payload.get("data"), list) else []
-        row = rows[0] if rows and isinstance(rows[0], dict) else {}
-        b64 = row.get("b64_json")
-        if b64:
-            try:
-                data = base64.b64decode(b64)
-            except Exception:                      # noqa: BLE001
-                data = None
-        else:
-            url = row.get("url")
-            data = None
-            if url:
-                data, _st, _pl = _download(transport, secrets_key, url)
-        if not data:
-            settle = _settle_job(ledger_db, ids, owner, job_state, "failed")
-            return _env(ids, "error", "agnes-result-missing",
-                        "Agnes answered 200 but carried no image bytes; "
-                        "nothing was saved.",
-                        evidence={"generated": False},
-                        state_version=settle.get("state_version", 0))
-        path, sha = _save(save_dir, logical_key, ".png", data)
+        data, failure = _resolve_image(
+            payload, transport, secrets_key, sleep, clock, POLL_MIN_S,
+            timeout_s or (_WAIT_S.get("image") or 300))
+        if data is None:
+            reason, text, evidence = failure
+            return _image_failure(ids, ledger_db, owner, job_state, reason,
+                                  text, evidence)
+        _kind, ext = image_kind(data)
+        path, sha = _save(save_dir, logical_key, ext, data)
         settle = _settle_job(ledger_db, ids, owner, job_state, "succeeded")
         if settle["outcome"] not in ("ok", "parked"):
             return _env(ids, settle["outcome"],
