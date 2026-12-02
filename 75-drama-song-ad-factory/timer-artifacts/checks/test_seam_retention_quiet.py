@@ -72,7 +72,7 @@ def _real_home():
 
 def run_timer(state_dir, extra=None, args=(), log_file=None, log_cap=None):
     env = dict(os.environ)
-    # run-timer.sh (mac) insists HOME is /Users/<user>; the shared test
+    # run-timer.sh (mac) insists HOME is the account's own home folder; the shared test
     # isolation points this process's HOME at an empty folder, so hand the
     # script the account's real home PATH (it is only named, never read).
     env.update({"DS_PLATFORM": "mac", "DS_STATE_DIR": state_dir,
