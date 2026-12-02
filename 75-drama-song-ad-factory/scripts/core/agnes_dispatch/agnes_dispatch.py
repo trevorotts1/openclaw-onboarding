@@ -1050,6 +1050,7 @@ AGNES_IMAGE_SHAPE_UNKNOWN = "AGNES_IMAGE_SHAPE_UNKNOWN"
 AGNES_IMAGE_B64_INVALID = "AGNES_IMAGE_B64_INVALID"
 AGNES_IMAGE_POLL_TIMEOUT = "AGNES_IMAGE_POLL_TIMEOUT"
 AGNES_IMAGE_TASK_FAILED = "AGNES_IMAGE_TASK_FAILED"
+_IMAGE_STATUS_REFUSED = "_IMAGE_STATUS_REFUSED"   # internal: never an envelope reason
 _PENDING = ("pending", "queued", "processing", "running", "in_progress",
             "submitted", "created")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -1194,11 +1195,11 @@ def _resolve_image(payload, transport, key, sleep, clock, poll_s, timeout_s):
                           "finish on Agnes' side." % (task_id, polls),
                           {"task_id": task_id, "polls": polls})
         if code in (401, 402, 403):
-            return None, (AGNES_IMAGE_DOWNLOAD_FAILED,
-                          "Agnes refused the task status check (HTTP %s)."
-                          % code,
-                          {"task_id": task_id, "host": API_HOST,
-                           "http_status": code, "polls": polls})
+            # dispatch_image routes this through _vendor_stop (the same door
+            # the video poll uses), so a 402 marks the quota day exhausted.
+            return None, (_IMAGE_STATUS_REFUSED, code,
+                          {"task_id": task_id, "polls": polls,
+                           "payload": done})
         if code == "failed":
             return None, (AGNES_IMAGE_TASK_FAILED,
                           "Agnes reported task %s as failed; nothing was "
@@ -1316,6 +1317,26 @@ def dispatch_image(request, *, save_dir, ledger_db, run_id, logical_key,
             timeout_s or (_WAIT_S.get("image") or 300))
         if data is None:
             reason, text, evidence = failure
+            if reason == _IMAGE_STATUS_REFUSED:
+                # 401 / 402 / 403 on the task status check: the vendor's own
+                # answer, handled exactly like the video poll (a 402 marks the
+                # quota day exhausted).
+                return _vendor_stop(ids, text, evidence.get("payload"),
+                                    ledger_db, owner, job_state, quota=quota)
+            if reason == AGNES_IMAGE_POLL_TIMEOUT:
+                # The task may still exist and charge on Agnes' side: never
+                # guess-settle the quota row and never free a retry to submit
+                # again (same rule as the video door).
+                quota_outcome = None
+                hold = _hold_unknown(ledger_db, run_id, logical_key,
+                                     attempt_id, owner,
+                                     {"stage": "poll",
+                                      "task_id": evidence.get("task_id"),
+                                      "remote_task_id": evidence.get("task_id"),
+                                      "polls": evidence.get("polls"),
+                                      "timed_out": True})
+                hold["command"] = TOOL_NAME
+                return hold
             return _image_failure(ids, ledger_db, owner, job_state, reason,
                                   text, evidence)
         _kind, ext = image_kind(data)

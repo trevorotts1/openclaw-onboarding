@@ -1014,11 +1014,58 @@ def test_a_pending_task_that_never_finishes_fails_by_name():
     clock.t = 0.0
     fake = ImageFake({"id": "task_1", "status": "pending"})
     env = image_env(fake, sleep=clock.sleep, clock=clock, timeout_s=40)
-    check("a never-finishing task fails by name",
-          env["outcome"] == "error"
-          and env["reason_code"] == "AGNES_IMAGE_POLL_TIMEOUT",
+    check("a never-finishing task is held as unknown, never retried",
+          env["outcome"] == "waiting"
+          and env["reason_code"] == "unknown-outcome-no-retry"
+          and env["evidence"].get("task_id") == "task_1"
+          and env["evidence"].get("resubmitted") is False,
           json.dumps(env, default=str)[:300])
+    check("the ledger row is unknown, not failed (a retry cannot submit again)",
+          env["_jobs"] and env["_jobs"][0][2] == "unknown"
+          and env["_jobs"][0][3] != "failed", repr(env["_jobs"]))
     check("nothing is saved", not env["_saved"])
+
+
+def test_a_poll_timeout_does_not_give_the_quota_unit_back():
+    closed = []
+    orig = A._close_quota
+    A._close_quota = lambda q, row, outcome: closed.append(outcome)
+    try:
+        clock = FakeClock()
+        clock.t = 0.0
+        image_env(ImageFake({"id": "task_1", "status": "pending"}),
+                  sleep=clock.sleep, clock=clock, timeout_s=40)
+    finally:
+        A._close_quota = orig
+    check("a timed-out poll never settles the quota row as failed",
+          closed == [None], repr(closed))
+
+
+def test_a_refused_status_check_goes_through_the_vendor_stop():
+    for code, reason in ((402, "AGNES_QUOTA_EXHAUSTED"),
+                         (401, "AGNES_KEY_REFUSED"),
+                         (403, "AGNES_KEY_REFUSED")):
+        clock = FakeClock()
+        clock.t = 0.0
+        marked = []
+        orig = A._record_vendor_402
+        A._record_vendor_402 = lambda q: marked.append(1) or "2026-12-01"
+        try:
+            fake = ImageFake({"task_id": "task_4", "status": "pending"},
+                             polls=[(code, {"error": {"code": "x",
+                                                      "message": "m"}})])
+            env = image_env(fake, sleep=clock.sleep, clock=clock,
+                            logical_key="refused-%d" % code)
+        finally:
+            A._record_vendor_402 = orig
+        check("a %d on the status check names %s" % (code, reason),
+              env["outcome"] == "rejected" and env["reason_code"] == reason,
+              json.dumps(env, default=str)[:300])
+        check("a 402 marks the quota day exhausted, others do not",
+              bool(marked) == (code == 402), repr(marked))
+        check("it is not reported as a download failure",
+              env["reason_code"] != "AGNES_IMAGE_DOWNLOAD_FAILED")
+        check("nothing is saved", not env["_saved"])
 
 
 def test_a_pending_task_that_fails_is_named():
