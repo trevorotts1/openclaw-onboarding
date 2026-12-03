@@ -1,0 +1,21 @@
+{
+  "id": "customer-success",
+  "label": "Customer Success",
+  "charter": "Support, client relationships, renewals and retention.",
+  "boundary": "Support owns the customer case. Finance retains authority over payment/refund execution.",
+  "specialties": [
+    "customer-support",
+    "account-management"
+  ],
+  "industry": [
+    "reviews-management",
+    "recurring-service"
+  ],
+  "library_only": [
+    "client-experience-booking",
+    "founding-member-concierge",
+    "client-meeting-intelligence",
+    "relationships"
+  ],
+  "compatibility": []
+}
