@@ -219,3 +219,23 @@ When relevant to what they are working on, say: "You have a pending skill setup 
 When user provides the key: save it to ~/.openclaw/workspace/secrets/.env and mark the entry Status: COMPLETE.
 Never nag - bring it up once per session max, only when relevant.
 ```
+
+---
+
+## Release One — AI Workforce Consolidation (Ten Departments)
+
+**What changed in release one:** the workforce is grouped into ten departments over the
+thirty kept specialties. A department is a grouping, never an alias: the posted
+identifier for routing, tickets, and SOPs stays the specialty. No workspace path
+changes in release one; client-created identities stay `custom`.
+
+**Registry (generated — never hand-edit):** `23-ai-workforce-blueprint/department-groups.json`
+is built from the ten fragments in `23-ai-workforce-blueprint/department-groups.d/`.
+- Regenerate: `python3 23-ai-workforce-blueprint/scripts/department_groups.py --regen`
+- Verify: `python3 23-ai-workforce-blueprint/scripts/department_groups.py --check`
+
+**Core files:** AGENTS.md gains rule N39 (departments are a grouping, never an alias;
+specialties stay the posted identifier). The specialty floor stays 30
+(`python3 23-ai-workforce-blueprint/scripts/list-canonical-departments.py --json`).
+The interview lists the ten departments once as cards and names specialties only when
+the owner asks or removes one.
