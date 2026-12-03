@@ -1,0 +1,16 @@
+{
+  "id": "sales-partnerships",
+  "label": "Sales & Partnerships",
+  "charter": "Qualifying leads, closing sales, referrals and commercial partnerships.",
+  "boundary": "One accountable revenue owner. Technology builds automation; Customer Success handles service conversations.",
+  "specialties": [
+    "sales"
+  ],
+  "industry": [
+    "brand-partnerships"
+  ],
+  "library_only": [
+    "linkedin-crm"
+  ],
+  "compatibility": []
+}
