@@ -7817,6 +7817,7 @@ X11EOF
     # the "132 loose files dumped into ~/.openclaw/skills/" flatten bug.
     # `cp -r "path/01-skill" dest/` (no trailing slash) copies the dir as a
     # named subdirectory, producing dest/01-skill/ as intended.
+    # Skill 23 department-groups.json and department-groups.d/ ship inside this wholesale per-skill copy.
     cp -R "${SKILL_DIR%/}" "$SKILLS_DIR/"
     oc_skill_box_state_restore "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
       if [ -n "$_x11_keep" ]; then
