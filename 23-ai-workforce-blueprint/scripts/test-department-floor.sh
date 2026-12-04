@@ -101,6 +101,22 @@ sys.exit(v["rc"])
 PYEOF
 }
 
+# Full verdict as JSON, so a T5 case can assert the verdict NAMES the failing
+# department/specialty instead of passing on any stray non-zero rc.
+verdict_json() { # <departments_dir> <build_state_json_or_empty> <core_answers_json_or_empty>
+  python3 - "$FLOOR" "$1" "$2" "$3" <<'PYEOF'
+import json, sys, importlib.util
+floor_path, dd, bs_raw, ca_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+spec = importlib.util.spec_from_file_location("department_floor", floor_path)
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+from pathlib import Path
+bs = json.loads(bs_raw) if bs_raw else {}
+ca = json.loads(ca_raw) if ca_raw else {}
+v = m.evaluate_floor(departments_dir=Path(dd), build_state=bs, core_answers=ca)
+print(json.dumps(v))
+PYEOF
+}
+
 echo "=== T1: full floor enforced (all mandatory + universal-primary present) ==="
 DD=$(mk_workspace t1 $FULL_FLOOR)
 if eval_floor "$DD" "" '{"industry":"general business"}'; then ok "T1a: all 28 depts on disk -> rc=0 (floor met)"; else bad "T1a: full floor on disk should PASS but rc!=0"; fi
@@ -192,24 +208,27 @@ PYEOF
 
 DD=$(mk_department_layout t5a)
 TEN_COUNT=$(find "$DD" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
-if [ "$TEN_COUNT" -eq 10 ] && eval_floor "$DD" "" '{"industry":"general business"}'; then
-  ok "T5a: ten department folders, each with its required specialties -> rc=0"
+V=$(verdict_json "$DD" "" '{"industry":"general business"}')
+if [ "$TEN_COUNT" -eq 10 ] && python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if v.get('rc')==0 and v.get('department_layout')=='ten' and v.get('expected_department_count')==10 else 1)" "$V"; then
+  ok "T5a: ten department folders, each with its required specialties -> rc=0 (layout=ten)"
 else
-  bad "T5a: ten department folders should PASS (found $TEN_COUNT top-level dirs) but rc!=0"
+  bad "T5a: ten department folders should PASS with layout=ten (found $TEN_COUNT top-level dirs) but verdict disagrees"
 fi
 
 DD=$(mk_department_layout t5b creative-media)
-if eval_floor "$DD" "" '{"industry":"general business"}'; then
-  bad "T5b: nine department folders should FAIL but rc=0 (ten-floor not enforced)"
+V=$(verdict_json "$DD" "" '{"industry":"general business"}')
+if python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if 'creative-media' in (v.get('missing_departments') or []) else 1)" "$V"; then
+  ok "T5b: nine department folders -> missing_departments=creative-media (ten-floor enforced)"
 else
-  ok "T5b: nine department folders -> rc=3 (ten-floor enforced)"
+  bad "T5b: nine department folders did not report missing_departments creative-media"
 fi
 
 DD=$(mk_department_layout t5c "" "creative-media:podcast")
-if eval_floor "$DD" "" '{"industry":"general business"}'; then
-  bad "T5c: ten folders missing a required specialty should FAIL but rc=0"
+V=$(verdict_json "$DD" "" '{"industry":"general business"}')
+if python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if 'creative-media/podcast' in (v.get('missing_specialties') or []) else 1)" "$V"; then
+  ok "T5c: ten folders, required specialty missing -> missing_specialties=creative-media/podcast"
 else
-  ok "T5c: ten folders, one required specialty missing -> rc=3"
+  bad "T5c: ten folders with creative-media/podcast missing did not report it in missing_specialties"
 fi
 
 echo "--------------------------------------------"

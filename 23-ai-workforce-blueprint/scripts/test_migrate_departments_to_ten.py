@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""WF-05: migrate-departments-to-ten.py — check mode, apply, receipt, refusal."""
+import importlib.util
+import json
+import pathlib
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+SCRIPT = str(HERE / "migrate-departments-to-ten.py")
+
+
+def _load_migrate():
+    spec = importlib.util.spec_from_file_location("migrate_departments_to_ten", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["migrate_departments_to_ten"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+migrate = _load_migrate()
+
+
+def _write(path, text="body\n"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class TestMigrateDepartmentsToTen(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.root = self.base / "departments"
+        _write(self.root / "marketing" / "roles" / "cmo.md", "cmo\n")
+        _write(self.root / "video" / "sops" / "editor.json", '{"a":1}\n')
+        _write(self.root / "billing" / "roles" / "controller.md", "cf\n")
+        self.log = self.base / "reindexed.log"
+        self.reindex = self.base / "fake_reindex.sh"
+        self.reindex.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$2"\n', encoding="utf-8")
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.receipt = self.base / "receipt.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(self.root),
+               "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                       shlex.quote(str(self.log))),
+               "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health)),
+               "--receipt", str(self.receipt)] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_default_receipt_does_not_change_the_completion_digest(self):
+        # R5-MIGRATE regression: a .json receipt inside the departments root is
+        # hashed by artifact_digest and would un-verify the finished build.
+        import workforce_completion as wc
+        before = wc.artifact_digest(self.root)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "--departments", str(self.root), "--apply",
+             "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                   shlex.quote(str(self.log))),
+             "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health))],
+            capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(wc.artifact_digest(self.root), before,
+                         "the migration must not un-verify the build")
+        self.assertTrue((self.root / ".migrate-departments-to-ten.receipt").is_file())
+
+    def test_hashed_receipt_inside_departments_is_refused(self):
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "--departments", str(self.root), "--apply",
+             "--reindex-cmd", "true {path}", "--embedding-health-cmd", "true",
+             "--receipt", str(self.root / "receipt.json")],
+            capture_output=True, text=True)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("digest", out.stderr)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")),
+                         snapshot)
+
+
+    def test_check_mode_is_default_and_touches_nothing(self):
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        out = self._run()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("marketing", out.stdout)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")),
+                         snapshot)
+        self.assertFalse(self.receipt.exists(), "check mode writes no receipt")
+
+    def test_apply_moves_links_reindexes_health_and_receipts(self):
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((self.root / "marketing-growth" / "marketing" / "roles" / "cmo.md").is_file())
+        self.assertTrue((self.root / "creative-media" / "video" / "sops" / "editor.json").is_file())
+        self.assertTrue((self.root / "finance-legal" / "billing" / "roles" / "controller.md").is_file())
+        for name, target in (("marketing", "marketing-growth/marketing"),
+                             ("video", "creative-media/video"),
+                             ("billing", "finance-legal/billing")):
+            link = self.root / name
+            self.assertTrue(link.is_symlink(), name)
+            self.assertEqual(str(link.readlink()), target, "link must stay relative")
+        self.assertEqual((self.root / "marketing" / "roles" / "cmo.md").read_text(), "cmo\n")
+
+        reindexed = [l for l in self.log.read_text().splitlines() if l]
+        self.assertEqual(len(reindexed), 3, "one re-index per moved folder")
+        self.assertEqual(sorted(p.rsplit("departments/", 1)[1] for p in reindexed),
+                         ["creative-media/video", "finance-legal/billing",
+                          "marketing-growth/marketing"])
+
+        receipt = json.loads(self.receipt.read_text())
+        self.assertTrue(receipt["ok"])
+        self.assertEqual(receipt["mode"], "apply")
+        self.assertEqual(sorted(m["specialty"] for m in receipt["moves"]),
+                         ["billing", "marketing", "video"])
+        self.assertEqual(receipt["embeddingHealth"]["returnCode"], 0)
+        self.assertEqual(len(receipt["digests"]["before"]), 3)
+        self.assertEqual(receipt["digests"]["before"], receipt["digests"]["after"])
+
+    def test_second_apply_is_a_no_op(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")),
+                         snapshot)
+
+    def test_refuses_and_changes_nothing_when_digests_differ(self):
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        original = migrate._apply_moves_to_copy
+
+        def broken(copy_root, moves):
+            original(copy_root, moves)
+            (pathlib.Path(copy_root) / "injected-after-move.md").write_text("x\n")
+
+        with mock.patch.object(migrate, "_apply_moves_to_copy", side_effect=broken):
+            rc = migrate.migrate(self.root, apply=True,
+                                 reindex_cmd="sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                      shlex.quote(str(self.log))),
+                                 health_cmd="sh %s" % shlex.quote(str(self.health)),
+                                 receipt_path=self.receipt)
+        self.assertEqual(rc, 2, "a digest change on the dry copy must refuse")
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")),
+                         snapshot, "refusal must not move anything")
+        self.assertFalse(self.log.exists(), "refusal must not re-index")
+        receipt = json.loads(self.receipt.read_text())
+        self.assertFalse(receipt["ok"])
+        self.assertTrue(receipt["refused"])
+
+
+if __name__ == "__main__":
+    unittest.main()
