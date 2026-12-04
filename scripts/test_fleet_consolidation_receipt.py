@@ -73,6 +73,14 @@ def main():
         (dept / "sops" / "SOP-1.md").write_text("artifact\n", encoding="utf-8")
 
         env = dict(os.environ, FCR_WORKSPACE=str(tmp))
+        # FX-07's compare also gates on the board (ten departments, no duplicated
+        # specialty), so give the fixture a groups source that satisfies it;
+        # otherwise two identical receipts could never compare MATCH.
+        groups = tmp / "department-groups.json"
+        groups.write_text(json.dumps({"departments": [
+            {"id": "dept-%d" % i, "specialties": ["spec-%d" % i]} for i in range(10)
+        ]}), encoding="utf-8")
+        env["FCR_GROUPS"] = str(groups)
         run = subprocess.run(["bash", str(RECEIPT)], env=env,
                              capture_output=True, text=True)
         out = run.stdout
