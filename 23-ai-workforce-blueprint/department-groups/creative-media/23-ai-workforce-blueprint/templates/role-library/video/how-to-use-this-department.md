@@ -1,5 +1,7 @@
 # How to Use the Video Department 🎬
 
+Part of the Creative & Media department
+
 **Department:** Video
 **Department head:** Director of Video
 **Folder:** `departments/video/`
