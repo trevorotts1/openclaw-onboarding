@@ -1,1 +1,1 @@
-../../../../department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/legal-compliance/employment-contract-specialist.md
+../../../../department-groups/finance-legal/_archive/stage1-drafts/legal-compliance/employment-contract-specialist.md
