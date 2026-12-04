@@ -198,9 +198,37 @@ def _anchor(repo_path):
     return repo_path[idx + 1:]
 
 
+def _load_move_aliases():
+    """{old_repo_path: new_repo_path} from every department MOVE-MAP.json.
+
+    The physical SOP move relocates a canonical file to department-groups/.
+    A moved path is NOT a retired artifact -- it must not enter _retired.json,
+    or a box would prune a staging copy of a role that is still live.
+    """
+    aliases = {}
+    dg = SKILL_DIR / "department-groups"
+    if dg.is_dir():
+        for mm in sorted(dg.glob("*/MOVE-MAP.json")):
+            try:
+                doc = json.loads(mm.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            for old, new in (doc.get("aliases") or {}).items():
+                aliases[old] = new
+    return aliases
+
+
+def _head_paths(repo):
+    """Every path present in HEAD, for move-destination liveness checks."""
+    out = _git(repo, "ls-tree", "-r", "--name-only", "HEAD") or ""
+    return {p.strip() for p in out.split("\n") if p.strip()}
+
+
 def compute_ledger(repo, hcm, prior_paths=None, prior_artifacts=None):
     head = (_git(repo, "rev-parse", "HEAD") or "").strip()
 
+    move_aliases = _load_move_aliases()
+    head_paths = _head_paths(repo)
     present, ever = set(), set()
     for tree in TRACKED_TREES:
         for line in (_git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", tree) or "").split("\n"):
@@ -239,6 +267,13 @@ def compute_ledger(repo, hcm, prior_paths=None, prior_artifacts=None):
     artifacts = []
     prior_by_path = {a.get("repo_path"): a for a in (prior_artifacts or [])}
     for rel in sorted(ever - present):
+        # A physical move re-homes a file under department-groups/: the old
+        # path leaves the tracked tree but the file is still live at its move
+        # destination. That is a MOVE, not a retirement -- skip it so the ledger
+        # never tells a box to prune a role that still exists.
+        _dest = move_aliases.get(rel)
+        if _dest and _dest in head_paths:
+            continue
         lib_path = _anchor(rel)
         if not lib_path:
             continue

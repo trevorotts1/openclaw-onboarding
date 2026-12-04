@@ -165,6 +165,37 @@ def _basename_elsewhere(head: str, path: str) -> str:
             return candidate
     return ""
 
+_TREE_LISTING_CACHE: dict = {}
+def _tree_listing(rev: str):
+    if rev not in _TREE_LISTING_CACHE:
+        _TREE_LISTING_CACHE[rev] = git_ok("ls-tree", "-r", rev, "--name-only").splitlines()
+    return _TREE_LISTING_CACHE[rev]
+
+def _blob_id(rev: str, path: str) -> str:
+    cp = git("rev-parse", "--verify", "--quiet", f"{rev}:{path}")
+    return cp.stdout.strip() if cp.returncode == 0 else ""
+
+def _content_twin(base: str, head: str, path: str) -> str:
+    """Base-side path with this file's exact bytes, when `path` is new on head.
+
+    The department-group physical MOVE re-adds a file's bytes at a new path.
+    `git diff --name-only` lists that new path; the per-path diff then reads the
+    whole file as ADDED and flags pre-existing skip/xfail lines as if this PR
+    introduced them. A byte-identical file already on the base side is a move,
+    not an addition -- nothing was added. Returns '' when `path` is not new or no
+    identical twin exists, so a genuinely new or edited file is still judged.
+    """
+    if _present(base, path):
+        return ""
+    target_blob = _blob_id(head, path)
+    if not target_blob:
+        return ""
+    name = path.rsplit("/", 1)[-1]
+    for cand in _tree_listing(base):
+        if cand.rsplit("/", 1)[-1] == name and _blob_id(base, cand) == target_blob:
+            return cand
+    return ""
+
 def _base_ancestor(base: str, head: str) -> bool:
     """True when `base` is an ancestor of `head` (the range is a real one)."""
     return git("merge-base", "--is-ancestor", base, head).returncode == 0
@@ -217,6 +248,13 @@ def check_no_check_weakened(spec, base, head) -> Result:
                         f"before, {landed_after} after -- a check was deleted"
                     )
                 continue
+        # A byte-identical file that merely moved to a new path adds nothing; the
+        # per-path diff below would otherwise read its whole body as added
+        # skip/xfail and fail a pure relocation.
+        twin = _content_twin(effective_base, head, path)
+        if twin:
+            moved.append(f"{path} <= {twin} (identical content; move, not an addition)")
+            continue
         if after < before:
             violations.append(
                 f"{path}: {before} asserting line(s) before, {after} after -- a check was deleted"

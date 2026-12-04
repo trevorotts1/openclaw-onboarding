@@ -406,7 +406,17 @@ def discover_dept_sops():
                 continue
             dept = sops_dir.parent.name
             for md in sorted(sops_dir.glob("*.md")):
-                rel = md.relative_to(_SKILL_DIR).as_posix()
+                # Canonical, PORTABLE path: the release-one role-library home,
+                # which the move keeps resolvable via a per-dept symlink. Store
+                # this even when the file was discovered under department-groups/
+                # so a sandbox or client install (which has role-library but not
+                # the group tree) still resolves it, and so a symlink + group
+                # discovery of the SAME file dedupes to one entry.
+                canonical = _LIBRARY_DIR / dept / "sops" / md.name
+                if canonical.is_file():
+                    rel = canonical.relative_to(_SKILL_DIR).as_posix()
+                else:
+                    rel = md.relative_to(_SKILL_DIR).as_posix()
                 if rel in seen:
                     continue
                 seen.add(rel)
