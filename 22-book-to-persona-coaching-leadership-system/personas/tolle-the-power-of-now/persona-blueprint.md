@@ -1,1 +1,0 @@
-../../../23-ai-workforce-blueprint/department-groups/quality-reliability/22-book-to-persona-coaching-leadership-system/personas/tolle-the-power-of-now/persona-blueprint.md
