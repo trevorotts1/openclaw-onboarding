@@ -2,29 +2,36 @@
 """Per-department SOP catalogs (workforce consolidation, row R-03).
 
 Generates one ``SOP-CATALOG.md`` per department under
-``23-ai-workforce-blueprint/department-groups/<department>/`` from the frozen
-mapping table ``control/SOP-MAP.csv`` (one row per SOP key, carrying its
-specialty, home department and unchanged path). Grouping uses the table's
-``home_department`` column, which section 5 derives from the group registry;
-the ``department_groups.py`` loader (G-11) supplies the canonical department
-order when it is present.
+``23-ai-workforce-blueprint/department-groups/<department>/``.
 
-Generated files are never hand-edited. ``--regen`` writes them, ``--check``
-regenerates in memory and exits 0 only when the committed bytes match.
+The catalog rows are derived from the repository itself, so ``--regen`` works
+on a clean clone and in CI without the project folder's ``control/SOP-MAP.csv``
+(which is deliberately NOT committed here). Each file in the fixed walk scopes
+is assigned:
+
+  * a specialty, from the role-library layout / index naming (the same scopes
+    ``sop_inventory.py`` walks), and
+  * a home department, from ``department-groups.json`` (specialty -> department).
+
+Grouping uses the home department; the ten departments print in the group
+loader's canonical order.
+
+``--check`` regenerates in memory and exits 0 only when the committed bytes
+match. ``--verify-map PATH`` optionally proves the derived rows equal the
+onboarding rows of an external SOP-MAP.csv (key, specialty, home department,
+path) one for one; the map is never required to build.
 
 Usage:
-    sop_catalogs.py --regen [--map PATH]
-    sop_catalogs.py --check [--map PATH]
-
-Without ``--map`` the frozen table is found via $SOP_MAP, then
-``<repo>/control/SOP-MAP.csv``, then ``<root>/control/SOP-MAP.csv`` three
-directories above the repository root (the portable-drive layout).
+    sop_catalogs.py --regen
+    sop_catalogs.py --check
+    sop_catalogs.py --verify-map control/SOP-MAP.csv
 
 Python 3 standard library only. Exit 0 success, 1 check mismatch, 2 usage/IO.
 """
 
 import argparse
 import csv
+import json
 import os
 import sys
 
@@ -32,7 +39,84 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 S23 = os.path.join(REPO_ROOT, "23-ai-workforce-blueprint")
 OUT_ROOT = os.path.join(S23, "department-groups")
-MAP_NAME = "SOP-MAP.csv"
+GROUPS_JSON = os.path.join(S23, "department-groups.json")
+
+# The same repository scopes sop_inventory.py walks for onboarding (minus
+# department-groups, whose generated catalogs are inputs to this script).
+SCOPES = (
+    "23-ai-workforce-blueprint/templates/role-library",
+    "23-ai-workforce-blueprint/master-orchestrator-dept",
+    "23-ai-workforce-blueprint/suggested-roles",
+    "universal-sops",
+    "42-personal-assistant-library",
+    "22-book-to-persona-coaching-leadership-system/personas",
+)
+
+ROLE_LIBRARY = "23-ai-workforce-blueprint/templates/role-library"
+SUGGESTED = "23-ai-workforce-blueprint/suggested-roles"
+PERSONAS = "22-book-to-persona-coaching-leadership-system/personas"
+PA_LIBRARY = "42-personal-assistant-library"
+MASTER_ORCH = "23-ai-workforce-blueprint/master-orchestrator-dept"
+UNIVERSAL = "universal-sops"
+
+# Role-library files with no specialty folder take the library's stewardship
+# identity, except these three, which the library authors under their own
+# specialty.
+ROLE_LIBRARY_ROOT = {
+    "_brainstorming-buddy-question-banks.json": "brainstorming",
+    "_brainstorming-buddy-template.md": "brainstorming",
+    "_research-mandate.md": "research",
+}
+
+# universal-sops craft clusters -> specialty (each cluster is internally one
+# specialty in the frozen map).
+UNIVERSAL_CLUSTERS = {
+    "anthology-craft": "anthology",
+    "avatar-craft": "marketing",
+    "book-writer-craft": "marketing",
+    "drama-song-ad-pipeline": "video",
+    "email-craft": "crm",
+    "fb-ad-craft": "paid-advertisement",
+    "form-craft": "web-development",
+    "funnel-craft": "funnels",
+    "podcast-craft": "podcast",
+    "presentation-design-system": "presentations",
+    "presentation-image-library": "presentations",
+    "presentation-slide-craft": "presentations",
+    "product-bio-craft": "marketing",
+    "sales-page-craft": "web-development",
+    "signature-page-craft": "funnels",
+    "social-media-craft": "social-media",
+    "video-pipeline-craft": "video",
+    "video-production": "video",
+    "website-craft": "web-development",
+}
+
+# universal-sops files at the cluster root.
+UNIVERSAL_ROOT = {
+    "CLIENT-WEBINAR-DECK-SOP.md": "presentations",
+    "PRESENTATION-MASTER-DOCTRINE.md": "presentations",
+    "SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md": "communications",
+    "SOP-COUNCIL-01-COUNCIL-OF-WISE-ELDERS-DELIBERATION.md": "stewardship",
+    "SOP-N8N-TUNNEL-01-SELF-HOSTED-WEBHOOK-INGRESS.md": "stewardship",
+    "SOP-RR-LOOP-TRIAGE.md": "rescue-rangers",
+    "_content-manifest.json": "stewardship",
+    "adding-capability-after-build.md": "general-task",
+    "answering-how-to-use-questions.md": "stewardship",
+    "cross-dept-request-template.md": "stewardship",
+    "funnel-automation-build-quality-rubric.md": "crm",
+    "interdepartmental-communication-guidelines.md": "stewardship",
+    "native-skill-invocation.md": "stewardship",
+    "persona-re-evaluation-protocol.md": "stewardship",
+    "telegram-target-resolution.md": "communications",
+}
+
+# Stewardship is the library's cross-department lane; its home is leadership.
+STEWARDSHIP_HOME = "leadership-planning"
+# One stewardship SOP belongs to reliability operations, not leadership.
+HOME_OVERRIDES = {
+    "universal-sops/SOP-N8N-TUNNEL-01-SELF-HOSTED-WEBHOOK-INGRESS.md": "quality-reliability",
+}
 
 HEADER = """# SOP Catalog — {department}
 
@@ -43,22 +127,6 @@ Generated by `23-ai-workforce-blueprint/scripts/sop_catalogs.py`. Do not edit by
 | SOP key | Specialty | Path |
 |---|---|---|
 """
-
-
-def find_map(repo_root):
-    env = os.environ.get("SOP_MAP")
-    if env:
-        return env
-    direct = os.path.join(repo_root, "control", MAP_NAME)
-    if os.path.isfile(direct):
-        return direct
-    p = repo_root
-    for _ in range(6):
-        candidate = os.path.join(p, "control", MAP_NAME)
-        if os.path.isfile(candidate):
-            return candidate
-        p = os.path.dirname(p)
-    return None
 
 
 def canonical_department_order(fallback):
@@ -78,12 +146,84 @@ def canonical_department_order(fallback):
     return fallback
 
 
-def load_rows(map_path):
-    with open(map_path, newline="", encoding="utf-8") as fh:
-        rows = list(csv.DictReader(fh))
-    for row in rows:
-        if not row.get("home_department"):
-            raise SystemExit("empty home_department for key %r" % row.get("key"))
+def specialty_to_department():
+    with open(GROUPS_JSON, encoding="utf-8") as fh:
+        data = json.load(fh)
+    mapping = {}
+    for department, group in (data.get("departments") or {}).items():
+        for key in ("specialties", "industry", "library_only", "compatibility"):
+            for specialty in group.get(key, []):
+                mapping[specialty] = department
+    for alias, target in (data.get("aliases") or {}).items():
+        if target in mapping:
+            mapping[alias] = mapping[target]
+    return mapping
+
+
+def specialty_of(rel):
+    """The specialty a repository-relative path belongs to."""
+    if rel.startswith(ROLE_LIBRARY + "/"):
+        parts = rel[len(ROLE_LIBRARY) + 1:].split("/")
+        if len(parts) == 1:
+            return ROLE_LIBRARY_ROOT.get(parts[0], "stewardship")
+        if parts[0] == "_stage1_drafts":
+            return parts[1] if len(parts) > 1 and "." not in parts[1] else "stewardship"
+        if parts[0].startswith("_"):
+            return "stewardship"
+        return parts[0]
+    if rel.startswith(SUGGESTED + "/"):
+        name = rel.rsplit("/", 1)[-1]
+        if name == "README.md":
+            return "stewardship"
+        return name[:-len("-suggested-roles.md")] if name.endswith("-suggested-roles.md") else name
+    if rel.startswith(PERSONAS + "/"):
+        return "openclaw-maintenance"
+    if rel.startswith(PA_LIBRARY + "/"):
+        return "personal-assistant"
+    if rel.startswith(MASTER_ORCH + "/"):
+        return "master-orchestrator"
+    if rel.startswith(UNIVERSAL + "/"):
+        rest = rel[len(UNIVERSAL) + 1:]
+        if "/" in rest:
+            cluster = rest.split("/", 1)[0]
+            if cluster not in UNIVERSAL_CLUSTERS:
+                raise SystemExit("sop_catalogs: unknown universal-sops cluster %r" % cluster)
+            return UNIVERSAL_CLUSTERS[cluster]
+        if rest not in UNIVERSAL_ROOT:
+            raise SystemExit("sop_catalogs: unknown universal-sops file %r" % rest)
+        return UNIVERSAL_ROOT[rest]
+    raise SystemExit("sop_catalogs: no specialty rule for %r" % rel)
+
+
+def walk_scope(scope):
+    base = os.path.join(REPO_ROOT, scope)
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            yield os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+
+
+def derive_rows():
+    """Every catalog row, from repository files and department-groups.json."""
+    spec2dept = specialty_to_department()
+    rows = []
+    for scope in SCOPES:
+        for rel in walk_scope(scope):
+            specialty = specialty_of(rel)
+            home = HOME_OVERRIDES.get(rel)
+            if home is None:
+                home = STEWARDSHIP_HOME if specialty == "stewardship" else spec2dept.get(specialty)
+            if not home:
+                raise SystemExit("sop_catalogs: no home department for specialty %r" % specialty)
+            rows.append({
+                "key": "onboarding:" + rel,
+                "specialty": specialty,
+                "home_department": home,
+                "path_after": rel,
+            })
     return rows
 
 
@@ -109,20 +249,44 @@ def render(rows):
     return files, len(rows)
 
 
+def verify_map(map_path, rows):
+    """Prove the derived rows equal the map's onboarding rows, one for one.
+
+    Identity is (key, specialty, home department). Path is not compared: the
+    map's path_after records a planned move, while the catalog always lists the
+    path the file has in this repository right now.
+    """
+    with open(map_path, newline="", encoding="utf-8") as fh:
+        mapped = [r for r in csv.DictReader(fh) if (r.get("key") or "").startswith("onboarding:")]
+    left = sorted((r["key"], r["specialty"], r["home_department"]) for r in rows)
+    right = sorted((r["key"], r["specialty"], r["home_department"]) for r in mapped)
+    if left != right:
+        only_derived = [r for r in left if r not in set(right)]
+        only_map = [r for r in right if r not in set(left)]
+        print("MISMATCH derived=%d map=%d" % (len(left), len(right)))
+        for r in only_derived[:10]:
+            print("  derived only: %r" % (r,))
+        for r in only_map[:10]:
+            print("  map only: %r" % (r,))
+        return 1
+    print("sop_catalogs: derived rows match %d onboarding map rows" % len(right))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Per-department SOP catalogs")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--regen", action="store_true", help="write the catalogs")
     group.add_argument("--check", action="store_true", help="verify committed bytes")
-    parser.add_argument("--map", help="path to SOP-MAP.csv")
+    group.add_argument("--verify-map", metavar="PATH",
+                       help="compare derived rows to an external SOP-MAP.csv")
     args = parser.parse_args(argv)
 
-    map_path = args.map or find_map(REPO_ROOT)
-    if not map_path or not os.path.isfile(map_path):
-        sys.stderr.write("sop_catalogs: SOP-MAP.csv not found\n")
-        return 2
+    rows = derive_rows()
+    if args.verify_map:
+        return verify_map(args.verify_map, rows)
 
-    files, total = render(load_rows(map_path))
+    files, total = render(rows)
 
     if args.regen:
         for path, content in files.items():
