@@ -532,7 +532,7 @@ def main(argv=None):
     spec.loader.exec_module(driver)
     for dept in before.get('expected_floor', []):
         expected = library_roster_for(dept)
-        present = driver.existing_role_keys(dd / dept)
+        present = driver.existing_role_keys(crw.resolve_dept_dir(dd, dept) or (dd / dept))
         if expected and any(driver.norm(role) not in present for role in expected) and dept not in missing:
             missing.append(dept)
 

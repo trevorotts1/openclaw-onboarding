@@ -84,6 +84,19 @@ from canonical_decline import (  # noqa: E402
     decision_coverage as _shared_decision_coverage,
 )
 
+# ── ONE LAYOUT WRITER (WF-10): new builds place a specialty at
+# departments/<department>/<specialty> and leave the old departments/<specialty>
+# path as a relative link, through department_layout.py. Best-effort: a build
+# never dies because the helper is absent; it falls back to the flat path.
+try:
+    from department_layout import (  # noqa: E402
+        ensure_specialty_dirs as _layout_ensure,
+        department_of as _layout_department_of,
+    )
+except Exception:  # noqa: BLE001
+    _layout_ensure = None
+    _layout_department_of = None
+
 # ── SHARED TRANSCRIPT READER (2026-07-30, U048 encrypted-transcript fix) ────
 # The Command Center encrypts workforce-interview-answers.md at rest
 # (chacha20-poly1305, .md.enc envelope — see blackceo-command-center
@@ -5726,7 +5739,10 @@ def create_department_workspace(dept_id, dept_info, interview_answers):
     - devils-advocate/SOUL.md (mission, tone, methodology)
     - devils-advocate/SOP.md (review process step-by-step)
     """
-    dept_dir = os.path.join(DEPARTMENTS_DIR, dept_id)
+    if _layout_ensure is not None:
+        dept_dir = str(_layout_ensure(DEPARTMENTS_DIR, dept_id))
+    else:
+        dept_dir = os.path.join(DEPARTMENTS_DIR, dept_id)
     os.makedirs(dept_dir, exist_ok=True)
     os.makedirs(os.path.join(dept_dir, "memory"), exist_ok=True)
     os.makedirs(os.path.join(dept_dir, "devils-advocate"), exist_ok=True)
@@ -7667,6 +7683,19 @@ def create_governing_personas_md(dept_id, dept_info, categories_data):
         # v2.6.2 (2026-07-16, operator ruling): "funnels" added as a mandatory
         # floor dept — see department-naming-map.json's mandatory.funnels entry.
         "funnels": ["strategy-innovation", "marketing", "productivity-systems"],
+        # --- WF-10 (2026-12-04): the TEN department ids, each the UNION of its
+        # specialties' domains, so a build that keys personas on a department
+        # (not a specialty) still gets a matched pool instead of ['leadership'].
+        "marketing-growth": ["marketing", "copywriting", "communication", "leadership", "strategy-innovation"],
+        "sales-partnerships": ["sales", "communication", "strategy-innovation"],
+        "finance-legal": ["finance", "operations", "communication", "strategy-innovation"],
+        "customer-success": ["communication", "coaching", "strategy-innovation"],
+        "creative-media": ["marketing", "communication", "copywriting"],
+        "technology-automation": ["strategy-innovation", "marketing", "productivity-systems", "sales", "communication", "operations", "software-craft"],
+        "operations-delivery": ["operations", "productivity-systems", "leadership"],
+        "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
+        "leadership-planning": ["strategy-innovation", "operations", "leadership"],
+        "personal-assistance": ["operations", "leadership", "productivity-systems"],
     }
 
     domains = dept_to_domains.get(dept_id, ["leadership"])
@@ -8339,6 +8368,19 @@ def generate_persona_matrix(departments, persona_categories, company_name):
         # v2.6.2 (2026-07-16, operator ruling): "funnels" added as a mandatory
         # floor dept — see department-naming-map.json's mandatory.funnels entry.
         "funnels": ["strategy-innovation", "marketing", "productivity-systems"],
+        # --- WF-10 (2026-12-04): the TEN department ids, each the UNION of its
+        # specialties' domains, so a build that keys personas on a department
+        # (not a specialty) still gets a matched pool instead of ['leadership'].
+        "marketing-growth": ["marketing", "copywriting", "communication", "leadership", "strategy-innovation"],
+        "sales-partnerships": ["sales", "communication", "strategy-innovation"],
+        "finance-legal": ["finance", "operations", "communication", "strategy-innovation"],
+        "customer-success": ["communication", "coaching", "strategy-innovation"],
+        "creative-media": ["marketing", "communication", "copywriting"],
+        "technology-automation": ["strategy-innovation", "marketing", "productivity-systems", "sales", "communication", "operations", "software-craft"],
+        "operations-delivery": ["operations", "productivity-systems", "leadership"],
+        "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
+        "leadership-planning": ["strategy-innovation", "operations", "leadership"],
+        "personal-assistance": ["operations", "leadership", "productivity-systems"],
     }
 
     content = f"""# Persona Matrix - {company_name}

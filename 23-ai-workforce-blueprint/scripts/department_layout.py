@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -103,6 +104,36 @@ def iter_specialties(departments_dir):
 
     return iter(sorted((department, specialty, real)
                        for (department, specialty), real in rows.items()))
+
+
+def new_specialty_path(departments_dir, specialty):
+    """The real folder a specialty lives in under the ten-department layout.
+
+    ``departments/<department>/<specialty>``; an unknown specialty reports
+    department ``custom``, the same fallback ``department_of`` uses.
+    """
+    return Path(departments_dir) / department_of(specialty) / specialty
+
+
+def ensure_specialty_dirs(departments_dir, specialty):
+    """Create the new-layout folder plus the old-path relative link; return it.
+
+    An old path that already holds anything (a migrated box's link, an
+    unmigrated real folder) is left untouched, so a re-run never clobbers a
+    tree. Only a specialty whose department differs from its own name gets a
+    link; a department container is never linked to itself.
+    """
+    root = Path(departments_dir)
+    department = department_of(specialty)
+    new = root / department / specialty
+    new.mkdir(parents=True, exist_ok=True)
+    old = root / specialty
+    if department != specialty and not old.exists() and not old.is_symlink():
+        try:
+            old.symlink_to(os.path.relpath(new, root), target_is_directory=True)
+        except OSError:
+            pass
+    return new
 
 
 def main(argv=None):
