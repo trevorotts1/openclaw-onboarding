@@ -330,7 +330,7 @@ process.stdout.write(JSON.stringify(out));})();'''
             if line and Path(line).suffix in ('.py', '.js', '.md')
         )
         self.assertEqual(carriers, [
-            './23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md',
+            './23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md',
             './AGENTS.md',
             './extensions/ceo-routing-doctrine/dist/index.js',
             './shared-utils/ceo_execution_policy.py',
