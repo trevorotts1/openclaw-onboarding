@@ -39,10 +39,10 @@ SCOPES = {
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
-        # Physical SOP move (SUP-1796395796): department homes hold the moved
-        # files at SOP-MAP.csv path_after. The old path stays as a symlink alias,
-        # which iter_files deliberately skips, so this scope is where the AFTER
-        # copy of every moved file lives.
+        # Physical SOP move (SUP-1796395796): department homes under
+        # department-groups/<dept>/ hold the moved files (sop_inventory.py
+        # scope); the old paths stay resolvable via symlinks (skipped by
+        # iter_files) and MOVE-MAP.json.
         "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
