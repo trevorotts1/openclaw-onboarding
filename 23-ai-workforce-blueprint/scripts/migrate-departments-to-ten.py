@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Move a client's departments folder to the ten-department layout, safely.
+
+Old layout: ``departments/<specialty>/``. New layout:
+``departments/<department>/<specialty>/`` with the old ``departments/<specialty>``
+left behind as a RELATIVE symbolic link, so every old path and every registered
+agent workspace path still opens.
+
+Check mode is the default: it prints the moves and exits 1 when any are pending,
+0 when the tree is already in the new layout. ``--apply`` performs the moves,
+re-indexes OpenClaw memory search once per moved folder, runs the embedding
+health check, and writes a receipt.
+
+Before touching anything, ``--apply`` copies the tree to a dry copy (files
+hardlinked where the filesystem allows it, symbolic links preserved), replays
+the same moves on the copy, and compares the completion digest of every version
+(1, 2, 3) before and after. If any version differs, the run REFUSES: it moves
+nothing, re-indexes nothing, and writes a receipt with ``refused: true``. That
+is the guarantee that no finished client is un-finished by the regroup.
+
+Idempotent: a second ``--apply`` finds no moves, changes nothing, and passes the
+same digest proof.
+
+The receipt itself must never enter the completion digest. Its default name has
+no ``.json``/``.md`` suffix, because ``artifact_digest`` hashes every file with
+one of those suffixes under the departments root; a receipt written as a
+``.json`` inside that root would un-verify a finished build on the next
+evaluation, which is the exact failure this migration exists to prevent. An
+explicit ``--receipt`` inside the departments root with a hashed suffix is
+refused for that reason.
+
+Usage::
+
+    migrate-departments-to-ten.py [--check|--apply] [--departments DIR]
+                                  [--reindex-cmd "openclaw memory index --path {path}"]
+                                  [--embedding-health-cmd "..."] [--receipt PATH] [--json]
+
+Exit codes: 0 done/clean, 1 moves pending (check mode), 2 refused, 3 failed
+(for example a move conflict or a failing health check).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import department_layout  # noqa: E402
+import workforce_completion as wc  # noqa: E402
+
+DIGEST_VERSIONS = (1, 2, 3)
+DEFAULT_REINDEX_CMD = "openclaw memory index --path {path}"
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _default_receipt(departments_root):
+    # No .json/.md suffix on purpose: artifact_digest hashes every .json/.md file
+    # under the departments root, and a receipt that changed the digest would
+    # un-verify the finished build this migration is protecting.
+    return Path(departments_root) / ".migrate-departments-to-ten.receipt"
+
+
+def _receipt_breaks_digest(departments_root, receipt_path):
+    """True when the receipt would be hashed into the completion digest."""
+    root = Path(departments_root).resolve()
+    receipt = Path(receipt_path).resolve()
+    if receipt.suffix not in ('.md', '.json'):
+        return False
+    return receipt == root or root in receipt.parents
+
+
+def _default_health_cmd():
+    candidate = SCRIPT_DIR.parent.parent / "shared-utils" / "embedding_health.py"
+    if candidate.is_file():
+        return "%s %s --json" % (shlex.quote(sys.executable), shlex.quote(str(candidate)))
+    return "python3 shared-utils/embedding_health.py --json"
+
+
+def plan_moves(departments_root):
+    """Every top-level real specialty folder and where it belongs."""
+    root = Path(departments_root)
+    ids = set(department_layout.department_ids())
+    moves = []
+    if not root.is_dir():
+        return moves
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if entry.name in ids:
+            continue
+        department = department_layout.department_of(entry.name)
+        moves.append({
+            "specialty": entry.name,
+            "department": department,
+            "from": str(entry),
+            "to": str(root / department / entry.name),
+            "relative_target": "%s/%s" % (department, entry.name),
+        })
+    return moves
+
+
+def find_conflicts(moves):
+    return [m for m in moves if Path(m["to"]).exists()]
+
+
+def _link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+        return dst
+    except OSError:
+        return shutil.copy2(src, dst)
+
+
+def _apply_moves_to_copy(copy_root, moves):
+    """Replay the moves on a dry copy (relative links, same shape as the real run)."""
+    root = Path(copy_root)
+    for move in moves:
+        src = root / move["specialty"]
+        dst = root / move["department"] / move["specialty"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(src, dst)
+        os.symlink(move["relative_target"], src)
+
+
+def _apply_moves(departments_root, moves):
+    root = Path(departments_root)
+    for move in moves:
+        src = root / move["specialty"]
+        dst = root / move["department"] / move["specialty"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(src, dst)
+        os.symlink(move["relative_target"], src)
+
+
+def digest_map(root, versions=DIGEST_VERSIONS):
+    return {str(v): wc.artifact_digest(root, v) for v in versions}
+
+
+def _dry_copy_digests(departments_root, moves, versions):
+    root = Path(departments_root)
+    parent = root.parent
+    with tempfile.TemporaryDirectory(prefix=".wf05-drycopy-", dir=str(parent)) as tmp:
+        copy = Path(tmp) / root.name
+        shutil.copytree(root, copy, symlinks=True, copy_function=_link_or_copy)
+        before = digest_map(copy, versions)
+        _apply_moves_to_copy(copy, moves)
+        after = digest_map(copy, versions)
+    return before, after
+
+
+def _run_command(template, path=None):
+    parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
+    try:
+        return subprocess.run(parts, capture_output=True, text=True, timeout=900).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 127
+
+
+def _write_receipt(receipt_path, receipt):
+    receipt_path = Path(receipt_path)
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+
+
+def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
+            receipt_path=None, versions=DIGEST_VERSIONS, json_out=False):
+    root = Path(departments_root)
+    if not root.is_dir():
+        print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
+        return 3
+
+    moves = plan_moves(root)
+    receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
+    if apply and _receipt_breaks_digest(root, receipt_path):
+        print("REFUSED: receipt %s would be hashed into the completion digest; "
+              "choose a path outside %s or drop the .json/.md suffix" % (receipt_path, root),
+              file=sys.stderr)
+        return 3
+
+    if not apply:
+        if json_out:
+            print(json.dumps({"mode": "check", "moves": moves}, indent=2))
+        else:
+            for move in moves:
+                print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
+            print("%d move(s) pending; run with --apply" % len(moves) if moves
+                  else "nothing to move: already in the ten-department layout")
+        return 1 if moves else 0
+
+    receipt = {
+        "version": 1,
+        "startedAt": _now(),
+        "mode": "apply",
+        "departmentsRoot": str(root),
+        "ok": False,
+        "refused": False,
+        "moves": moves,
+        "conflicts": [],
+        "reindexed": [],
+        "digests": {"before": {}, "after": {}},
+        "embeddingHealth": None,
+    }
+
+    conflicts = find_conflicts(moves)
+    if conflicts:
+        receipt["conflicts"] = [m["to"] for m in conflicts]
+        receipt["error"] = "destination already exists; refusing to merge or overwrite"
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        return 2
+
+    before, after = _dry_copy_digests(root, moves, versions)
+    receipt["digests"]["before"] = before
+    if before != after:
+        receipt["refused"] = True
+        receipt["error"] = "completion digest changes on a dry copy; nothing moved"
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        return 2
+
+    _apply_moves(root, moves)
+    receipt["digests"]["after"] = digest_map(root, versions)
+    if receipt["digests"]["after"] != before:
+        receipt["error"] = "completion digest changed after the real move"
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("FAILED: %s" % receipt["error"], file=sys.stderr)
+        return 3
+
+    reindex_cmd = reindex_cmd or DEFAULT_REINDEX_CMD
+    failed = False
+    for move in moves:
+        rc = _run_command(reindex_cmd, move["to"])
+        receipt["reindexed"].append({"path": move["to"], "returnCode": rc})
+        failed = failed or rc != 0
+
+    health_rc = _run_command(health_cmd or _default_health_cmd())
+    receipt["embeddingHealth"] = {"returnCode": health_rc}
+    failed = failed or health_rc != 0
+
+    receipt["ok"] = not failed
+    receipt["finishedAt"] = _now()
+    _write_receipt(receipt_path, receipt)
+
+    if json_out:
+        print(json.dumps(receipt, indent=2))
+    elif failed:
+        print("FAILED: %s" % (receipt.get("error") or "re-index or embedding health failed"),
+              file=sys.stderr)
+    else:
+        print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
+    return 3 if failed else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--departments", default="departments",
+                        help="the client's departments folder (default: ./departments)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="report pending moves (default)")
+    mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
+    parser.add_argument("--reindex-cmd", default=None,
+                        help="command template with {path} (default: %s)" % DEFAULT_REINDEX_CMD)
+    parser.add_argument("--embedding-health-cmd", default=None,
+                        help="embedding health command (default: shared-utils/embedding_health.py --json)")
+    parser.add_argument("--receipt", default=None, help="receipt path")
+    parser.add_argument("--json", action="store_true", help="JSON output")
+    args = parser.parse_args(argv)
+
+    return migrate(args.departments, apply=args.apply,
+                   reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
+                   receipt_path=args.receipt, json_out=args.json)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
