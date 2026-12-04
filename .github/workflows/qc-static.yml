@@ -2602,9 +2602,10 @@ jobs:
               # deliberate re-export shim and is excluded.
               "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/helpers/llm_score.py",
               "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/scripts/persona-selector-v2.py",
-              # WF-04 SOP move (SUP-1796407943): the same three files now also
-              # exist at their department-group home. Identical bytes, identical
-              # legacy ~/clawd loops; retire in lockstep with the entries above.
+              # SOP-MAP move: the creative-media department-group now carries physical
+              # copies of the same three PRES-053 vendored blobs below (byte-identical;
+              # locked by scripts/ci/fast-guards.d/presentations-lockstep.sh). Same legacy
+              # loops at their moved location — retired in lockstep with the canonicals.
               "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
               "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/helpers/llm_score.py",
               "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/scripts/persona-selector-v2.py",
