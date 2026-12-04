@@ -22,9 +22,13 @@ A negative control deletes ONE required answer from a copy of the fixture and
 asserts the lane-head gate asks for it, so the zero above cannot pass vacuously.
 
 Run: python3 -B scripts/test_wfc_resume_fixture.py
-Env: WFC_START_PIN overrides the start pin (default: START_PIN, the release's
-start pin 1fdaa68d). The pin must be present in this clone; a clone without it
-must fetch full history. Nothing is written outside the temporary folder.
+Env: WFC_START_PIN overrides the start pin. The default is the documented
+start commit (WFC_START_PIN_DEFAULT / START_PIN, the release's start pin
+1fdaa68d). It must not default to the merge-base of HEAD and the base branch:
+on main that is HEAD itself, the fixture is then built by the very code under
+test, and the invariant passes vacuously. The pin must be present in this
+clone; a clone without it must fetch full history. Nothing is written outside
+the temporary folder.
 """
 from __future__ import annotations
 
@@ -35,6 +39,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The workforce-consolidation start pin (Onboarding 1fdaa68d). The fixture must
+# be created by the gate as it shipped BEFORE this change.
+WFC_START_PIN_DEFAULT = "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf"
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -63,7 +71,7 @@ def git(*args: str) -> subprocess.CompletedProcess:
 
 
 def resolve_pin() -> str:
-    pin = os.environ.get("WFC_START_PIN", "").strip() or START_PIN
+    pin = os.environ.get("WFC_START_PIN", "").strip() or WFC_START_PIN_DEFAULT
     if git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
         raise RuntimeError("start pin commit is not in this clone; fetch full history")
     return pin
@@ -108,6 +116,8 @@ def main() -> int:
         print(f"FAIL {exc}")
         return 1
     print(f"PIN {pin}")
+    check("start pin differs from the lane head",
+          pin != git("rev-parse", "HEAD").stdout.strip())
 
     pin_registry_text = git("show", f"{pin}:{REGISTRY_REL}")
     pin_gate_text = git("show", f"{pin}:{S23_REL.as_posix()}/interview_gate.py")

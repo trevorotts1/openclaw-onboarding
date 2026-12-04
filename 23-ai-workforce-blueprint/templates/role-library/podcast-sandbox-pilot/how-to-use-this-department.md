@@ -1,5 +1,7 @@
 # How to Use the Podcast Sandbox Pilot Department 
 
+Part of the Quality & Reliability department
+
 **Department:** Podcast Sandbox Pilot
 **Department head:** Director of Podcast Sandbox Pilot
 **Folder:** `departments/podcast-sandbox-pilot/`

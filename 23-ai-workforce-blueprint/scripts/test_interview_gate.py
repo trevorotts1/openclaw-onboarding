@@ -192,6 +192,65 @@ def main() -> int:
         stored = (Gate(REGISTRY, d4).state["answers"].get("department_review") or {}).get("decisions")
         check("accepted decisions object is stored on the answer", stored == dec)
 
+        # I4 FOLLOW-UP (SUP-1796395900 MF-1) + FX-01: the Command Center sends `edited`
+        # with NO --decisions; DepartmentBoard writes the board's decisions into the
+        # workspace build state (canonicalReconciliation.decisions) BEFORE it answers.
+        # The gate accepts that non-empty record as the owner's edit. With nothing saved
+        # (empty or absent) the web team-screen Continue means "no change" and continues
+        # as keep-all (FX-01); Telegram has no team screen, so it still refuses.
+        # These runs use the EXACT argument list CC's runGate builds.
+        registry_questions = json.loads(REGISTRY.read_text(encoding="utf-8"))["questions"]
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k not in ("WORKFORCE_BUILD_STATE_FILE", "ZHC_STATE_FILE",
+                                  "WORKFORCE_BUILD_STATE_PATH")}
+
+        def seed_board_workspace(ws_dir: Path) -> Path:
+            sdir = ws_dir / "company-discovery"
+            sdir.mkdir(parents=True)
+            answers = {q["id"]: {"qid": q["id"], "value": "seeded", "at": "2026-01-01T00:00:00Z",
+                                 "source": "test"}
+                       for q in registry_questions if q["order"] < 18}
+            (sdir / STATE_NAME).write_text(json.dumps(
+                {"version": 1, "answers": answers, "skipped": [], "unsure": [], "attempts": {}}),
+                encoding="utf-8")
+            return sdir
+
+        def cc_edited(sdir: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, "-B", str(GATE), "--registry", str(REGISTRY),
+                 "--state-dir", str(sdir), "answer", "--qid", "department_review",
+                 "--text", "edited", "--source", "web"],
+                capture_output=True, text=True, env=clean_env)
+
+        ws5 = tmp_root / "cc-ws-decided"
+        sd5 = seed_board_workspace(ws5)
+        dec5 = {"sales-partnerships": {"decision": "no", "source": "owner-interview"}}
+        (ws5 / ".workforce-build-state.json").write_text(json.dumps(
+            {"canonicalReconciliation": {"decisions": dec5}}), encoding="utf-8")
+        p = cc_edited(sd5)
+        out = json.loads(p.stdout or "{}")
+        check("CC's exact 'edited' answer accepted from the build-state decisions",
+              p.returncode == 0 and out.get("accepted") is True)
+        stored5 = (Gate(REGISTRY, sd5).state["answers"].get("department_review") or {}).get("decisions")
+        check("build-state decisions object is stored on the answer", stored5 == dec5)
+
+        ws6 = tmp_root / "cc-ws-empty"
+        sd6 = seed_board_workspace(ws6)
+        (ws6 / ".workforce-build-state.json").write_text(json.dumps(
+            {"canonicalReconciliation": {"decisions": {}}}), encoding="utf-8")
+        p = cc_edited(sd6)
+        st6 = json.loads((sd6 / STATE_NAME).read_text(encoding="utf-8"))
+        check("web edited with an empty decisions object continues as keep-all (FX-01)",
+              p.returncode == 0
+              and (st6["answers"].get("department_review") or {}).get("value") == "keep-all")
+
+        sd7 = seed_board_workspace(tmp_root / "cc-ws-missing")
+        p = cc_edited(sd7)
+        st7 = json.loads((sd7 / STATE_NAME).read_text(encoding="utf-8"))
+        check("web edited with no build state continues as keep-all (FX-01)",
+              p.returncode == 0
+              and (st7["answers"].get("department_review") or {}).get("value") == "keep-all")
+
 
         # the platform workspace resolver: environment first, then $HOME/.openclaw/workspace
         p = subprocess.run([sys.executable, "-B", "-c",

@@ -1,5 +1,7 @@
 # How to Use the Sales Department 💰
 
+Part of the Sales & Partnerships department
+
 **Department:** Sales
 **Department head:** Director of Sales
 **Folder:** `departments/sales/`

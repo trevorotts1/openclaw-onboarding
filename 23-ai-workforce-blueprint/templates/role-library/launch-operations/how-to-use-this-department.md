@@ -1,5 +1,7 @@
 # How to Use the Launch Operations Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Launch Operations
 **Department head:** Director of Launch Operations
 **Folder:** `departments/launch-operations/`

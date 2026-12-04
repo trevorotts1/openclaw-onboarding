@@ -1,5 +1,7 @@
 # How to Use the Future Launches Department 
 
+Part of the Leadership & Planning department
+
 **Department:** Future Launches
 **Department head:** Director of Future Launches
 **Folder:** `departments/future-launches/`

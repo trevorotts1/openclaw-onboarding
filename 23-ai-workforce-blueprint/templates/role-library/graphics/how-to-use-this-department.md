@@ -1,5 +1,7 @@
 # How to Use the Graphics Department 🎨
 
+Part of the Creative & Media department
+
 **Department:** Graphics
 **Department head:** Director of Graphics
 **Folder:** `departments/graphics/`

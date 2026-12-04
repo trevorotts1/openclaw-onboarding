@@ -171,9 +171,10 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
         departments[focus]["kpis"] = ans("revenue_goal_12mo")
 
     # The owner's special procedure becomes their own SOP for the team they named
-    # first; with no team named it goes to general-task. The build's
-    # capture_custom_sops() reads build-state canonicalReconciliation.customSops
-    # and writes <specialty>/owner-procedures.md, so it is recorded there.
+    # first; with no team named, or when the owner declined that team, it goes to
+    # general-task (a team that will not be built has no owner-procedures.md).
+    # The build's capture_custom_sops() reads build-state
+    # canonicalReconciliation.customSops and writes <specialty>/owner-procedures.md.
     special = ans("special_procedure").strip()
     if special:
         record_custom_sop(state, focus if focus in departments else "general-task", special)

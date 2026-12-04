@@ -1,5 +1,7 @@
 # How to Use the Zero Human Workforce Department 
 
+Part of the Technology & Automation department
+
 **Department:** Zero Human Workforce
 **Department head:** Director of Zero Human Workforce
 **Folder:** `departments/zero-human-workforce/`

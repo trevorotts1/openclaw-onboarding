@@ -1,5 +1,7 @@
 # How to Use the Public Relations Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Public Relations
 **Department head:** Director of Public Relations
 **Folder:** `departments/public-relations/`

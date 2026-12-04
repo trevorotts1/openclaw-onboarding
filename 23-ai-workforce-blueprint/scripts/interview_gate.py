@@ -167,6 +167,27 @@ def parse_decisions(raw: str | None):
     return data, None
 
 
+def build_state_path(state_dir: Path) -> Path:
+    """The workspace build-state file, chosen the way the other skill-23 writers choose it.
+
+    WORKFORCE_BUILD_STATE_FILE / ZHC_STATE_FILE / WORKFORCE_BUILD_STATE_PATH win; otherwise
+    it is the workspace that holds this state dir (the Command Center passes
+    <workspace>/company-discovery as --state-dir, so the parent is <workspace>).
+    """
+    for name in ("WORKFORCE_BUILD_STATE_FILE", "ZHC_STATE_FILE", "WORKFORCE_BUILD_STATE_PATH"):
+        value = os.environ.get(name)
+        if value and value.strip():
+            return Path(value).expanduser()
+    return state_dir.parent / ".workforce-build-state.json"
+
+def dotted_get(data, dotted: str):
+    node = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
 class Gate:
     def __init__(self, registry_path: Path, state_dir: Path):
         self.registry = load_json(registry_path, "question registry")
@@ -279,6 +300,27 @@ class Gate:
         return True, "", ""
 
     # ---- commands -------------------------------------------------------------------------
+    def stored_board_decisions(self, q: dict, text: str, decisions: dict | None):
+        """I4 follow-up: the caller sent no --decisions, so read the question's own storeOn
+        target from the workspace build state.
+
+        The Command Center answers `edited` with no decisions object, but it writes the
+        board's per-department decisions into <workspace>/.workforce-build-state.json's
+        canonicalReconciliation.decisions BEFORE answering. That record IS the owner's
+        edit, so it satisfies I4; a missing or empty record still refuses.
+        """
+        if decisions or q.get("kind") != "board" or (text or "").strip() not in BOARD_VALUES:
+            return decisions
+        dotted = q.get("storeOn") or ""
+        if not dotted:
+            return decisions
+        try:
+            state = json.loads(build_state_path(self.state_dir).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return decisions
+        found = dotted_get(state, dotted)
+        return found if isinstance(found, dict) and found else decisions
+
     def cmd_next(self, team_name: str | None = None) -> tuple:
         q = self.current()
         if q is None:
@@ -321,9 +363,11 @@ class Gate:
         if q.get("kind") == "board" and (text or "").strip() == "edited" and not decisions:
             # The team screen saves each change to the build state (this question's storeOn)
             # before it answers, and never sends --decisions. Read the saved changes.
-            checked = self.board_decisions_on_file()
+            checked = self.board_decisions_on_file() or self.stored_board_decisions(q, text, decisions)
             if not checked and source == "web":
                 text = "keep-all"            # Continue with nothing changed: nothing was edited
+        if checked:
+            decisions = checked               # carry the resolved edit onto the stored answer
         stored = self.state["answers"].get(qid) or {}
         if (is_edit and stored.get("value") == (text or "").strip()
                 and (stored.get("decisions") or None) == (decisions or None)):
