@@ -29,6 +29,20 @@ universal-primary pack depts, so no integer is hardcoded as a gate. Below the
 floor is only ever reached by an EXPLICIT recorded decline (a mandatory dept, a
 universal-primary vertical, or a custom dept the owner declined in Phase 5.5).
 
+THE TEN DEPARTMENT FOLDERS (the hard floor SHAPE)
+Every mandatory and universal-primary specialty must arrive nested inside one of
+ten department folders - creative-media, customer-success, finance-legal,
+leadership-planning, marketing-growth, operations-delivery, personal-assistance,
+quality-reliability, sales-partnerships, technology-automation - read LIVE from
+department-groups.json. The specialty requirement itself is UNCHANGED and still
+gating; the ten folders are the shape it must arrive in. A box that has NOT been
+migrated (departments/<specialty>/ laid out flat) still PASSES, and a migrated
+box (departments/<department>/<specialty>/) also PASSES, so no unmigrated box
+fails. Nine department folders fail. Ten folders with one required specialty
+missing fail. The ten-folder check is applied only when a department folder with
+its specialties is actually present on disk; a flat tree keeps the specialty
+check alone.
+
 WHY THIS EXISTS (the bug it kills):
 Clients kept landing with HEAVILY-REDUCED workforces (one client 3 depts, others
 3-per-dept / 6-dept / legacy) DESPITE the repo carrying 216 role templates,
@@ -520,6 +534,77 @@ def _present(cid, present_norm):
     return False
 
 
+# ── TEN DEPARTMENT FOLDERS ───────────────────────────────────────────────────
+# department-groups.json is the ONE committed source of the ten department ids
+# and the specialties nested under each. Read live; never re-list them here.
+GROUP_MAP_PATH = SKILL_DIR / "department-groups.json"
+
+
+def load_department_groups():
+    """The ten departments -> fragment dict, or {} when the map is unreadable."""
+    try:
+        data = json.load(open(GROUP_MAP_PATH))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    depts = data.get("departments") if isinstance(data, dict) else None
+    return depts if isinstance(depts, dict) else {}
+
+
+def department_requirements(nm=None, groups=None):
+    """Return [(department_id, required_specialties, compatibility_aliases)].
+
+    required_specialties is restricted to the floor ids (mandatory +
+    universal-primary) so a library-only or industry specialty never gates.
+    """
+    nm = nm if nm is not None else load_naming_map()
+    groups = groups if groups is not None else load_department_groups()
+    floor_ids = set(mandatory_ids(nm)) | set(universal_primary_vertical_departments(nm))
+    out = []
+    for dep in sorted(groups):
+        data = groups[dep]
+        if not isinstance(data, dict):
+            continue
+        specs = [s for s in (data.get("specialties") or []) if s in floor_ids]
+        compat = [c for c in (data.get("compatibility") or []) if isinstance(c, str)]
+        out.append((dep, specs, compat))
+    return out
+
+
+def _dir_index(path):
+    """normalized name -> Path for every live (non-hidden, non-underscore) dir."""
+    index = {}
+    if not path or not path.is_dir():
+        return index
+    for d in sorted(path.iterdir(), key=lambda x: x.name):
+        if d.is_dir() and not d.name.startswith(".") and not d.name.startswith("_"):
+            index.setdefault(_norm(d.name), d)
+    return index
+
+
+def _department_dir(index, dep, compat):
+    """The on-disk directory for a department (own id first, then compatibility)."""
+    for name in [dep] + list(compat):
+        d = index.get(_norm(name))
+        if d is not None:
+            return d
+    return None
+
+
+def _child_names(directory):
+    names = set()
+    if directory is None or not directory.is_dir():
+        return names
+    for d in directory.iterdir():
+        if d.is_dir():
+            names.add(_norm(d.name))
+    return names
+
+
+def _has_specialty(directory, spec):
+    """True when `spec` (or a known variant) is a direct child dir of `directory`."""
+    return directory is not None and _present(spec, _child_names(directory))
+
+
 # ── C5: PHANTOM-DUPLICATE DEPARTMENT-TREE DETECTION ──────────────────────────
 # Two sibling directories under departments/ that normalize to the SAME canonical
 # slug (billing + billing-finance, legal + legal-compliance, Sales + sales) are a
@@ -727,6 +812,11 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
     from the live data so the reported floor ALWAYS equals what this function enforces.
     Additional keyword-matched pack departments are tracked but do NOT gate the floor.
 
+    The specialty set must arrive inside ten department folders (department-groups.json).
+    A flat tree (departments/<specialty>/) still passes, a migrated tree
+    (departments/<department>/<specialty>/) passes, nine department folders fail and
+    ten folders missing a required specialty fail.
+
     Returns a verdict dict:
       {
         "rc": 0|3|7,
@@ -738,6 +828,11 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
         "expected_floor": [...],         # mandatory(−declined) + universal primaries(−declined)
         "expected_floor_count": int,     # computed floor minus any explicit declines
         "on_disk_count": int,
+        "department_layout": "ten"|"flat"|None,  # which shape the verdict applied
+        "departments_required": [...],   # ten-folder ids required after declines
+        "expected_department_count": int,
+        "missing_departments": [...],    # required department folders absent
+        "missing_specialties": [...],    # "<department>/<specialty>" absent
         "missing_mandatory": [...],      # mandatory not found on disk (not declined)
         "missing_universal_primary": [...],  # universal-primary depts missing from disk
         "slug_collisions": [{"canonical": id, "dirs": [...]}],  # C5 phantom duplicates (informational)
@@ -760,6 +855,9 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
             "mandatory": [], "declined": [], "universal_primary_vertical": [],
             "matched_vertical_departments": [],
             "expected_floor": [], "expected_floor_count": 0, "on_disk_count": 0,
+            "department_layout": None, "departments_required": [],
+            "expected_department_count": 0, "missing_departments": [],
+            "missing_specialties": [],
             "missing_mandatory": [], "missing_universal_primary": [],
             "slug_collisions": [], "phantom_backup_dirs": [],
             "chosen_departments": [], "chosen_departments_source": "none",
@@ -773,24 +871,63 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
     universal_primaries = universal_primary_vertical_departments(nm)
     matched_verticals = matched_vertical_pack_departments(nm, core_answers)
     present = departments_on_disk(departments_dir)
+    dir_index = _dir_index(departments_dir)
+
+    group_reqs = department_requirements(nm)
+    # The shape check applies only when a department folder is actually laid out
+    # with at least one of its specialties inside. A flat tree keeps the old check.
+    ten_layout = False
+    for dep, specs, compat in group_reqs:
+        gd = _department_dir(dir_index, dep, compat)
+        if gd is not None and any(_present(s, _child_names(gd)) for s in specs):
+            ten_layout = True
+            break
 
     expected_mand = [c for c in mand if _norm(c) not in declined]
     # Floor gate: only the universal primaries (one per pack, not all keyword-matched extras).
     expected_universal_primary = [v for v in universal_primaries if _norm(v) not in declined]
     expected_floor = expected_mand + expected_universal_primary
 
-    missing_mandatory = [c for c in expected_mand if not _present(c, present)]
-    missing_universal_primary = [v for v in expected_universal_primary if not _present(v, present)]
+    departments_required = []
+    missing_departments = []
+    missing_specialties = []
+    effective_present = set(present)
+    if ten_layout:
+        # A specialty nested under a department folder counts exactly like a flat one.
+        for dep, specs, compat in group_reqs:
+            effective_present |= _child_names(_department_dir(dir_index, dep, compat))
+        for dep, specs, compat in group_reqs:
+            required = [s for s in specs if _norm(s) not in declined]
+            if not required:
+                continue
+            departments_required.append(dep)
+            gd = _department_dir(dir_index, dep, compat)
+            if gd is None and not any(_present(s, present) for s in required):
+                missing_departments.append(dep)
+                continue
+            if gd is None:
+                # Half-migrated: every required specialty is still flat.
+                continue
+            for s in required:
+                if not (_present(s, present) or _has_specialty(gd, s)):
+                    missing_specialties.append(f"{dep}/{s}")
 
-    floor_met = (not missing_mandatory) and (not missing_universal_primary)
+    missing_mandatory = [c for c in expected_mand if not _present(c, effective_present)]
+    missing_universal_primary = [v for v in expected_universal_primary
+                                 if not _present(v, effective_present)]
+
+    floor_met = ((not missing_mandatory) and (not missing_universal_primary)
+                 and (not missing_departments) and (not missing_specialties))
     rc = 0 if floor_met else 3
 
     # Reason string uses the live computed floor count - never a hardcoded integer.
     _expected_floor_count = len(expected_mand) + len(expected_universal_primary)
+    shape = (f" inside {len(departments_required)} department folders"
+             if ten_layout else " (flat specialty layout accepted)")
     reason = (
         f"floor met ({_expected_floor_count}-department standard: "
         f"{len(mand)} mandatory + {len(universal_primaries)} universal-primary-vertical"
-        f" − {len(declined)} declined)"
+        f" − {len(declined)} declined){shape}"
     )
     if not floor_met:
         bits = []
@@ -798,6 +935,10 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
             bits.append("missing mandatory: " + ", ".join(missing_mandatory))
         if missing_universal_primary:
             bits.append("missing universal-primary vertical: " + ", ".join(missing_universal_primary))
+        if missing_departments:
+            bits.append("missing department folders (need ten): " + ", ".join(missing_departments))
+        if missing_specialties:
+            bits.append("missing required specialties: " + ", ".join(missing_specialties))
         reason = " | ".join(bits)
 
     # C5: surface phantom-duplicate trees + backup dirs in the verdict. INFORMATIONAL
@@ -823,6 +964,11 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
         "expected_floor": expected_floor,
         "expected_floor_count": len(expected_floor),
         "on_disk_count": len(present),
+        "department_layout": "ten" if ten_layout else "flat",
+        "departments_required": departments_required,
+        "expected_department_count": len(departments_required),
+        "missing_departments": missing_departments,
+        "missing_specialties": missing_specialties,
         "missing_mandatory": missing_mandatory,
         "missing_universal_primary": missing_universal_primary,
         "slug_collisions": slug_collisions,
