@@ -154,8 +154,9 @@ def main() -> int:
             target = box / "zero-human-company" / "acme" / "departments"
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(depts, target, symlinks=True)
+            env = dict(os.environ, FCR_GROUPS=str(HERE.parent / "department-groups.json"))
             out = subprocess.run(["bash", str(receipt), "--workspace", str(box)],
-                                 capture_output=True, text=True, timeout=180)
+                                 capture_output=True, text=True, timeout=180, env=env)
             return [ln for ln in out.stdout.splitlines()
                     if ln.startswith(("departments_shown:", "specialties_reachable:",
                                       "specialties_duplicated:", "custom_departments:"))]
