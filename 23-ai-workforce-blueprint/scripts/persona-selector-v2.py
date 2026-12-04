@@ -473,9 +473,11 @@ DEPT_DOMAIN_TAGS = {
     # ── CANONICAL-SLUG COVERAGE SYNC (2026-07-03) ───────────────────────────
     # DEPT_DOMAIN_TAGS is looked up with the CANONICAL dept slug: main() runs
     # args.department through canonical_dept_slug() BEFORE Stage B does
-    # `raw_dept_tags = DEPT_DOMAIN_TAGS.get(department, [])`. The 34 live
-    # departments in templates/role-library/_index.json canonicalise to 33
-    # slugs; the entries ABOVE covered only 15 of them, so 18 live depts —
+    # `raw_dept_tags = DEPT_DOMAIN_TAGS.get(department, [])`. The 68 live
+    # departments in templates/role-library/_index.json (role-library
+    # v28.0.0) canonicalise to 68 slugs; at this sync there were 34 live
+    # departments / 33 slugs, and the entries ABOVE covered only 15 of those
+    # slugs, so 18 then-live depts —
     # INCLUDING presentations + social-media, the exact depts Skills 51/57 route
     # to — fell to raw_dept_tags=[] and Stage B lost dept pre-qualification.
     # The tag lists below MIRROR build-workforce.py generate_persona_matrix /
