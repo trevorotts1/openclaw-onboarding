@@ -1,0 +1,1 @@
+../../../../../../../templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md

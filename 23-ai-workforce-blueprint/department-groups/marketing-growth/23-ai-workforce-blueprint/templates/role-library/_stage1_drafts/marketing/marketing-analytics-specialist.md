@@ -1,0 +1,1 @@
+../../../../../../../templates/role-library/marketing/marketing-analytics-specialist.md

@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/paid-advertisement/qc-role--paid-advertisement.md

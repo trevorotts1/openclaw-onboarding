@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/marketing/funnel-strategist.md

@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/legal-compliance/vendor-contract-specialist.md

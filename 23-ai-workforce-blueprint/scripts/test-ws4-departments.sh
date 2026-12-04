@@ -59,7 +59,7 @@ for pack in (data.get("vertical_packs", {}) or {}).values():
     for dept in pack.get("auto_add_departments", []) or []:
         total += 1
         base = dept.get("base_suggested_roles", "")
-        if not base or not os.path.isfile(os.path.join(ROLES_DIR, base)):
+        if not base or not bw.resolve_suggested_roles_file(ROLES_DIR, base):
             missing.append((dept.get("id"), base))
 check(not missing, f"all {total} vertical-pack depts carry a base_suggested_roles file that exists (missing: {missing})")
 
@@ -70,7 +70,7 @@ for pack in (data.get("vertical_packs", {}) or {}).values():
     for dept in pack.get("auto_add_departments", []) or []:
         did = dept.get("id")
         f = m.get(did)
-        if not f or not os.path.isfile(os.path.join(ROLES_DIR, f)):
+        if not f or not bw.resolve_suggested_roles_file(ROLES_DIR, f):
             unresolved.append(did)
 check(not unresolved, f"build_dept_to_suggested_roles resolves every vertical-pack dept (unresolved: {unresolved})")
 

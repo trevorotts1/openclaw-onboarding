@@ -1,2 +1,1 @@
-content_sha256=bbab489e5ac44c354d7953c487499f88e278501b1d11e9588105df3d1766aacc
-generated=2026-11-15T12:34:24Z
+../../23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/presentation-slide-craft/MANIFEST-SOURCE.txt

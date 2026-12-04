@@ -386,18 +386,46 @@ def discover_dept_sops():
     role's content_sha), so only the dedicated dept-level sops/ dirs are scanned.
     """
     out = []
-    for sops_dir in sorted(_LIBRARY_DIR.glob("*/sops")):
-        if not sops_dir.is_dir():
-            continue
-        dept = sops_dir.parent.name
-        for md in sorted(sops_dir.glob("*.md")):
-            rel = md.relative_to(_SKILL_DIR).as_posix()
-            out.append({
-                "slug": md.stem,
-                "dept": dept,
-                "path": rel,
-                "abspath": md,
-            })
+    seen = set()
+    # Role-library is the release-one home; after a physical SOP move
+    # (SUP-1796395796) a dept's files live under
+    # department-groups/<group>/<top>/templates/role-library/<dept>/sops.
+    # Both roots are scanned so a moved SOP keeps its sops[] entry.
+    roots = [_LIBRARY_DIR]
+    _dg = _SKILL_DIR / "department-groups"
+    if _dg.is_dir():
+        for _grp in sorted(_dg.iterdir()):
+            if not _grp.is_dir():
+                continue
+            for _lib in sorted(_grp.glob("*/templates/role-library")):
+                if _lib.is_dir():
+                    roots.append(_lib)
+    for _root in roots:
+        for sops_dir in sorted(_root.glob("*/sops")):
+            if not sops_dir.is_dir():
+                continue
+            dept = sops_dir.parent.name
+            for md in sorted(sops_dir.glob("*.md")):
+                # Canonical, PORTABLE path: the release-one role-library home,
+                # which the move keeps resolvable via a per-dept symlink. Store
+                # this even when the file was discovered under department-groups/
+                # so a sandbox or client install (which has role-library but not
+                # the group tree) still resolves it, and so a symlink + group
+                # discovery of the SAME file dedupes to one entry.
+                canonical = _LIBRARY_DIR / dept / "sops" / md.name
+                if canonical.is_file():
+                    rel = canonical.relative_to(_SKILL_DIR).as_posix()
+                else:
+                    rel = md.relative_to(_SKILL_DIR).as_posix()
+                if rel in seen:
+                    continue
+                seen.add(rel)
+                out.append({
+                    "slug": md.stem,
+                    "dept": dept,
+                    "path": rel,
+                    "abspath": md,
+                })
     return out
 
 
