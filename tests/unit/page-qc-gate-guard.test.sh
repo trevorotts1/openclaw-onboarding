@@ -38,11 +38,17 @@ trap 'rm -rf "$TMP_TREE"' EXIT
 # pre-U117 tree reproduces the failure). Corrected to the full union of
 # every top-level dir any `$ROOT/...` reference in guard-fab-qc-gate.sh
 # resolves into, same derivation tests/unit/u117-comms-qc-guard.test.sh uses.
+# WF-04 SOP move (SUP-1796407943): universal-sops entries are now symlinks into
+# 23-ai-workforce-blueprint/department-groups/<dept>/, so that tree must travel
+# with the copy or every old-path link dangles inside the fixture.
 for d in universal-sops shared-utils scripts tests \
          06-ghl-install-pages 44-convert-and-flow-operator \
-         49-signature-funnel 22-book-to-persona-coaching-leadership-system; do
+         49-signature-funnel 22-book-to-persona-coaching-leadership-system \
+         23-ai-workforce-blueprint; do
   mkdir -p "$TMP_TREE/$d"
-  cp -a "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
+  # -L: dereference the department-move path aliases (old-path symlinks into
+  # 23-ai-workforce-blueprint/department-groups/) so the copy is self-contained.
+  cp -aL "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
 done
 
 # universal-sops/ is a symlink farm into 23-ai-workforce-blueprint/department-groups/
