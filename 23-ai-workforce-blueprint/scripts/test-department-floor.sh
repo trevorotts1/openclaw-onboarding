@@ -158,6 +158,60 @@ if eval_floor "$DD" "" "$RE_SIGNAL"; then ok "T4a: 28-dept base floor + real-est
 DD=$(mk_workspace t4b $KEEP_NO_PRES)
 if eval_floor "$DD" "" "$RE_SIGNAL"; then bad "T4b: missing universal-primary 'presentations' + real-estate should FAIL but rc=0"; else ok "T4b: missing universal-primary 'presentations' -> rc=3 (universal-primary IS gating)"; fi
 
+echo "=== T5: TEN department folders, each holding its required specialties ==="
+# The floor is ten department folders (department-groups.json). A migrated box
+# lays departments/<department>/<specialty>/ out; an unmigrated box still lays
+# departments/<specialty>/ out flat. BOTH pass. Nine folders fail. Ten folders
+# with one required specialty missing fail.
+DEPT_GROUPS="$SKILL_DIR/department-groups.json"
+
+mk_department_layout() { # <name> [omit_department] [omit_department:specialty]
+  local name="$1" omit_dept="${2:-}" omit_spec="${3:-}"
+  local dd="$TMP/zero-human-company/$name/departments"
+  rm -rf "$TMP/zero-human-company/$name"
+  mkdir -p "$dd"
+  python3 - "$DEPT_GROUPS" "$dd" "$omit_dept" "$omit_spec" "$MANDATORY" "$UNIVERSAL_PRIMARY" <<'PYEOF'
+import json, sys
+from pathlib import Path
+groups_path, dd, omit_dept, omit_spec, mandatory_raw, universal_raw = sys.argv[1:7]
+g = json.load(open(groups_path))["departments"]
+required = set(mandatory_raw.split()) | set(universal_raw.split())
+dd = Path(dd)
+for dep, data in g.items():
+    if dep == omit_dept:
+        continue
+    specs = [s for s in data.get("specialties", []) if s in required]
+    if omit_spec.startswith(dep + ":"):
+        gone = omit_spec.split(":", 1)[1]
+        specs = [s for s in specs if s != gone]
+    for s in specs:
+        (dd / dep / s).mkdir(parents=True)
+PYEOF
+  echo "$dd"
+}
+
+DD=$(mk_department_layout t5a)
+TEN_COUNT=$(find "$DD" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+if [ "$TEN_COUNT" -eq 10 ] && eval_floor "$DD" "" '{"industry":"general business"}'; then
+  ok "T5a: ten department folders, each with its required specialties -> rc=0"
+else
+  bad "T5a: ten department folders should PASS (found $TEN_COUNT top-level dirs) but rc!=0"
+fi
+
+DD=$(mk_department_layout t5b creative-media)
+if eval_floor "$DD" "" '{"industry":"general business"}'; then
+  bad "T5b: nine department folders should FAIL but rc=0 (ten-floor not enforced)"
+else
+  ok "T5b: nine department folders -> rc=3 (ten-floor enforced)"
+fi
+
+DD=$(mk_department_layout t5c "" "creative-media:podcast")
+if eval_floor "$DD" "" '{"industry":"general business"}'; then
+  bad "T5c: ten folders missing a required specialty should FAIL but rc=0"
+else
+  ok "T5c: ten folders, one required specialty missing -> rc=3"
+fi
+
 echo "--------------------------------------------"
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && { echo "ALL DEPARTMENT-FLOOR SMOKE TESTS PASSED"; exit 0; } || { echo "SMOKE TEST FAILURES"; exit 1; }
