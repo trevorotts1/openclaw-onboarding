@@ -161,6 +161,27 @@ There is no orchestrator classification step and no ambiguity fallback for the o
 
 > **Native skill invocation (Departments-That-Use-Skills).** The single-department table above is the same binding as the `SKILL_INTENT_ROUTING_REFLEX_V1` intent→department catalog injected into this AGENTS.md (generated from `23-ai-workforce-blueprint/skill-department-map.json`). When an owner message names a plain-language outcome a skill delivers ("make me ads", "write my nurture emails", "produce a video", "build my funnel") — even though the owner never names the skill — route to the OWNING department; the specialist there reaches for the skill (dept-scoped) after routing. Do NOT ask the owner "which skill?" and do NOT self-intake. Doctrine: `universal-sops/native-skill-invocation.md`. (Presentation/deck requests are already owned by the strict presentation reflex — REFLEX 0 — which fires first.)
 
+### Ten-department table (department → specialties)
+
+The CEO agent thinks in ten departments and dispatches to thirty specialties. This table is the
+CEO's map of which specialties belong to which department. **The identifier posted through
+`mc-route.sh task` stays the specialty**, never the department: Command Center's picker resolves
+the department from the specialty, and a department id sent as `department_slug` is refused or
+resolved, never silently unfiltered (G6).
+
+| Department id | Department | Specialties |
+|---------------|------------|-------------|
+| `leadership-planning` | Leadership & Planning | `research`, `project-architecture-office`, `master-orchestrator` |
+| `marketing-growth` | Marketing & Growth | `marketing`, `communications`, `social-media`, `paid-advertisement` |
+| `sales-partnerships` | Sales & Partnerships | `sales` |
+| `creative-media` | Creative & Media | `graphics`, `video`, `audio`, `presentations`, `podcast` |
+| `technology-automation` | Technology & Automation | `web-development`, `funnels`, `app-development`, `crm`, `engineering` |
+| `customer-success` | Customer Success | `customer-support`, `account-management` |
+| `operations-delivery` | Operations & Delivery | `general-task`, `scheduling-dispatch`, `logistics-fulfillment` |
+| `finance-legal` | Finance & Legal | `billing-finance`, `legal` |
+| `quality-reliability` | Quality & Reliability | `openclaw-maintenance`, `bugs`, `healer`, `quality-control` |
+| `personal-assistance` | Personal Assistance | `personal-assistant` |
+
 #### Inbound podcast job dispatch: Podcast Production Engine (routing only)
 
 The `podcast` department is a universal-floor department
