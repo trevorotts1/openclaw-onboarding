@@ -1,0 +1,23 @@
+{
+  "id": "leadership-planning",
+  "label": "Leadership & Planning",
+  "charter": "Company priorities, research, project design and oversight.",
+  "boundary": "Keep local research specialists in their teams. The master orchestrator retains its routing role.",
+  "specialties": [
+    "research",
+    "project-architecture-office",
+    "master-orchestrator"
+  ],
+  "industry": [
+    "local-market-intelligence",
+    "product-management"
+  ],
+  "library_only": [
+    "ai-ceo",
+    "brainstorming",
+    "future-launches"
+  ],
+  "compatibility": [
+    "daily-briefing"
+  ]
+}

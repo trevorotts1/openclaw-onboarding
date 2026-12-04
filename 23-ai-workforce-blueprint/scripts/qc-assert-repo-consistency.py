@@ -1402,6 +1402,73 @@ def evaluate_artifact_coverage(skill_dir):
     except Exception as e:  # noqa: BLE001
         add_row("MAP-CONSISTENCY", False, f"map-consistency check raised: {e}")
 
+    # ── DIMENSION: IDENTITY-HOME (row G-13) ──────────────────────────────────
+    # Every identity named by the three pre-existing sources of truth — the
+    # naming map (mandatory departments + vertical-pack additions), the role
+    # index (`dept` on every role and SOP), and skill-department-map.json
+    # (`roles[].dept`) — must have exactly ONE home among the ten department
+    # groups, and no department id may collide with an existing identity.
+    # Reads the fragments directly (not the generated file) so deleting one
+    # fragment entry is caught even before --regen.
+    try:
+        dg_script = repo.scripts / "department_groups.py"
+        dg_dir = repo.skill_dir / "department-groups.d"
+        if not (dg_script.is_file() and dg_dir.is_dir()):
+            add_row("IDENTITY-HOME", True,
+                    "skipped — minimal sandbox (no department groups registry)")
+            raise _SkipDimension()
+        dg = _load_module("department_groups", dg_script)
+        homes = {}
+        dept_ids = set()
+        duplicate = None
+        for frag_path in sorted(dg_dir.glob("*.json")):
+            frag = json.loads(frag_path.read_text(encoding="utf-8"))
+            dept_ids.add(frag["id"])
+            for list_name in dg.LISTS:
+                for identity in frag.get(list_name, []):
+                    if identity in homes and homes[identity] != frag["id"]:
+                        duplicate = (identity, homes[identity], frag["id"])
+                    homes[identity] = frag["id"]
+
+        identities = set(repo.naming_map.get("mandatory", {}))
+        for pack in repo.naming_map.get("vertical_packs", {}).values():
+            for added in pack.get("auto_add_departments", []):
+                if added.get("id"):
+                    identities.add(added["id"])
+        for kind in ("roles", "sops"):
+            for entry in repo.index.get(kind, []):
+                if entry.get("dept"):
+                    identities.add(entry["dept"])
+        map_file = repo.skill_dir / "skill-department-map.json"
+        if map_file.is_file():
+            skill_map = json.loads(map_file.read_text(encoding="utf-8"))
+            for skill in skill_map.get("skills", []):
+                for role in skill.get("roles", []):
+                    if role.get("dept"):
+                        identities.add(role["dept"])
+
+        homeless = sorted(i for i in identities
+                          if dg.ALIASES.get(i, i) not in homes)
+        collisions = sorted(dept_ids & identities)
+        if duplicate:
+            add_row("IDENTITY-HOME", False,
+                    f"identity {duplicate[0]!r} has two homes: "
+                    f"{duplicate[1]} and {duplicate[2]}")
+        elif homeless:
+            add_row("IDENTITY-HOME", False,
+                    f"identit(ies) with no home department: {homeless}")
+        elif collisions:
+            add_row("IDENTITY-HOME", False,
+                    f"department id(s) collide with an existing identity: {collisions}")
+        else:
+            add_row("IDENTITY-HOME", True,
+                    f"all {len(identities)} identities have exactly one home; "
+                    f"{len(dept_ids)} department ids collide with none")
+    except _SkipDimension:
+        pass  # minimal sandbox — IDENTITY-HOME row already added as a clean skip
+    except Exception as e:  # noqa: BLE001
+        add_row("IDENTITY-HOME", False, f"identity-home check raised: {e}")
+
     rc = 0 if not failures else 6
     summary = {
         "floor_count": len(floor_ids),
