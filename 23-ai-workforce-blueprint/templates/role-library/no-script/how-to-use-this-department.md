@@ -1,5 +1,7 @@
 # How to Use the No Script Department 
 
+Part of the Marketing & Growth department
+
 **Department:** No Script
 **Department head:** Director of No Script
 **Folder:** `departments/no-script/`

@@ -1,5 +1,7 @@
 # How to Use the Podcast Department 🎧
 
+Part of the Creative & Media department
+
 **Department:** Podcast
 **Department head:** Director of Podcast
 **Folder:** `departments/podcast/`

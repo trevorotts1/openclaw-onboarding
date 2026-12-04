@@ -1,5 +1,7 @@
 # How to Use the Linkedin Crm Department 
 
+Part of the Sales & Partnerships department
+
 **Department:** Linkedin Crm
 **Department head:** Director of Linkedin Crm
 **Folder:** `departments/linkedin-crm/`

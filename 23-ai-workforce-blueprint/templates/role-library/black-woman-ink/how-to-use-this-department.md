@@ -1,5 +1,7 @@
 # How to Use the Black Woman Ink Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Black Woman Ink
 **Department head:** Director of Black Woman Ink
 **Folder:** `departments/black-woman-ink/`

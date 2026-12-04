@@ -1,5 +1,7 @@
 # How to Use the Product Development Department 
 
+Part of the Technology & Automation department
+
 **Department:** Product Development
 **Department head:** Director of Product Development
 **Folder:** `departments/product-development/`

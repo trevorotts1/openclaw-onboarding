@@ -1,5 +1,7 @@
 # How to Use the Bugs Department 🐛
 
+Part of the Quality & Reliability department
+
 **Department:** Bugs
 **Department head:** Director of Bugs
 **Folder:** `departments/bugs/`
