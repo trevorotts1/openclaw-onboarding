@@ -1,5 +1,7 @@
 # How to Use the Legal Department ⚖️
 
+Part of the Finance & Legal department
+
 **Department:** Legal
 **Department head:** Director of Legal
 **Folder:** `departments/legal-compliance/`

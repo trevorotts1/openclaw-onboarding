@@ -117,10 +117,18 @@ def grab(text, marker):
     block = text[j:k + 1]
     return set(re.findall(r'"([^"]*)"', block) + re.findall(r"'([^']*)'", block))
 
+def grab_sh(text, var):
+    # SF-1 passes the exclusions to the embedded python as shell variables
+    # (EXCLUDE_DIRS="a b c"), so read the space-separated value between quotes.
+    i = text.index(var + '="')
+    j = i + len(var) + 2
+    k = text.index('"', j)
+    return set(text[j:k].split())
+
 a = grab(wc, "DEPT_RUNTIME_DIRS=frozenset(")
-b = grab(rc, "RUNTIME_DIRS = ")
+b = grab_sh(rc, "EXCLUDE_DIRS")
 c = grab(wc, "RUNTIME_FILE_NAMES=frozenset(")
-d = grab(rc, "RUNTIME_FILES = ")
+d = grab_sh(rc, "EXCLUDE_FILES")
 if a != b:
     print("runtime dirs differ: %s vs %s" % (sorted(a), sorted(b)), file=sys.stderr)
     sys.exit(1)

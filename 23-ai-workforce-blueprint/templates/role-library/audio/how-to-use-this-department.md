@@ -1,5 +1,7 @@
 # How to Use the Audio Department 🎙️
 
+Part of the Creative & Media department
+
 **Department:** Audio
 **Department head:** Director of Audio
 **Folder:** `departments/audio/`

@@ -1,5 +1,7 @@
 # How to Use the Courses Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Courses
 **Department head:** Director of Courses
 **Folder:** `departments/courses/`

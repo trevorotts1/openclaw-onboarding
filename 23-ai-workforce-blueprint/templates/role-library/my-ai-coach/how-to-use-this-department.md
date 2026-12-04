@@ -1,5 +1,7 @@
 # How to Use the My Ai Coach Department 
 
+Part of the Personal Assistance department
+
 **Department:** My Ai Coach
 **Department head:** Director of My Ai Coach
 **Folder:** `departments/my-ai-coach/`

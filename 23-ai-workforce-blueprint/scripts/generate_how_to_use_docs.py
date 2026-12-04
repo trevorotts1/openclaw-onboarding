@@ -100,12 +100,22 @@ def _dept_folders():
     return out
 
 
-def _write_one(dept, meta_table):
+def _expected_document(dept, meta_table):
+    """The exact bytes the writer produces and the checker compares against.
+
+    Both paths MUST build the document here. When the checker compared the raw
+    renderer output it did not include the "Part of the X department" line, so
+    writing one guide made --check report it STALE.
+    """
     md = htu.render_how_to_use(dept, meta_table=meta_table)
     line = _department_line(dept)
     if line:
         title, newline, rest = md.partition("\n")
         md = title + newline + newline + line + newline + rest
+    return md
+
+def _write_one(dept, meta_table):
+    md = _expected_document(dept, meta_table)
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
     with open(path, "w") as f:
         f.write(md)
@@ -137,7 +147,7 @@ def main(argv):
                 if not content.strip():
                     missing.append(dept)
                 continue
-            expected = htu.render_how_to_use(dept, meta_table=meta_table)
+            expected = _expected_document(dept, meta_table)
             with open(path) as f:
                 actual = f.read()
             if actual != expected:

@@ -1,5 +1,7 @@
 # How to Use the Ai Workforce Build Office Department 
 
+Part of the Technology & Automation department
+
 **Department:** Ai Workforce Build Office
 **Department head:** Director of Ai Workforce Build Office
 **Folder:** `departments/ai-workforce-build-office/`

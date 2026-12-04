@@ -1,5 +1,7 @@
 # How to Use the School Of Ai Department 
 
+Part of the Operations & Delivery department
+
 **Department:** School Of Ai
 **Department head:** Director of School Of Ai
 **Folder:** `departments/school-of-ai/`
