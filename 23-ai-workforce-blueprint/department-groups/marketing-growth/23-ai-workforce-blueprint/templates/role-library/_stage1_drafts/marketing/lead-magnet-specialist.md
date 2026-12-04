@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/marketing/lead-magnet-specialist.md

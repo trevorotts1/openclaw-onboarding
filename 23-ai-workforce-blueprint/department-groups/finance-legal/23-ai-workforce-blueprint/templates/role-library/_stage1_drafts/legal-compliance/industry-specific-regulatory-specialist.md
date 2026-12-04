@@ -1,0 +1,1 @@
+../../../../../../../templates/role-library/legal-compliance/industry-specific-regulatory-specialist.md

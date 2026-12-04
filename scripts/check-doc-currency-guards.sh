@@ -71,7 +71,7 @@ fi
 # ── 3. Coaching-persona count (TERMINOLOGY.md, MIGRATION.md) ───────────────
 PERSONA_DIR="22-book-to-persona-coaching-leadership-system/personas"
 if [ -d "$PERSONA_DIR" ]; then
-  REAL_PERSONA_COUNT=$(find "$PERSONA_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')
+  REAL_PERSONA_COUNT=$(find -L "$PERSONA_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')
 
   if [ -f TERMINOLOGY.md ]; then
     TERM_COUNT=$(grep -oE 'One of the [0-9]+ personas in the .coaching-personas. library' TERMINOLOGY.md | head -1 | grep -oE '[0-9]+' || echo "MISSING")

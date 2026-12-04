@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/marketing/qc-specialist--marketing.md

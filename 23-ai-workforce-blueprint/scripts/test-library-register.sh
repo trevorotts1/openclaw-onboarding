@@ -49,11 +49,14 @@ make_sandbox() {
   local sb; sb="$(mktemp -d)"
   mkdir -p "$sb/skill/scripts" "$sb/skill/templates" "$sb/shared-utils"
   cp "$SCRIPT_DIR"/*.py "$sb/skill/scripts/" 2>/dev/null
-  cp -R "$SKILL_DIR/templates/role-library" "$sb/skill/templates/role-library"
+  # -L: the department move makes role-library entries (and _index.json) symlinks
+  # into department-groups/<group>/...; dereference them so the fixture holds
+  # real files instead of dangling relative links into a tree that is not copied.
+  cp -RL "$SKILL_DIR/templates/role-library" "$sb/skill/templates/role-library"
   if [ -d "$SKILL_DIR/templates/persona-library" ]; then
-    cp -R "$SKILL_DIR/templates/persona-library" "$sb/skill/templates/persona-library"
+    cp -RL "$SKILL_DIR/templates/persona-library" "$sb/skill/templates/persona-library"
   fi
-  cp -R "$REPO_ROOT/shared-utils/." "$sb/shared-utils/" 2>/dev/null
+  cp -RL "$REPO_ROOT/shared-utils/." "$sb/shared-utils/" 2>/dev/null
   echo "$sb"
 }
 
