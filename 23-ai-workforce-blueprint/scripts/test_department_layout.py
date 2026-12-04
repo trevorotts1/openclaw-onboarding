@@ -60,16 +60,31 @@ class TestDepartmentLayout(unittest.TestCase):
         reals = [str(p) for _, _, p in rows]
         self.assertEqual(len(reals), len(set(reals)), "a symlink must not be yielded twice")
 
+    def test_interrupted_migration_yields_one_row(self):
+        # Both the stale old copy and the real new folder exist: one specialty.
+        _write(self.root / "marketing" / "roles" / "cmo.md")
+        _write(self.root / "marketing-growth" / "marketing" / "roles" / "cmo.md")
+        rows = self._rows()
+        self.assertEqual([(d, s) for d, s, _ in rows], [("marketing-growth", "marketing")])
+        self.assertEqual(rows[0][2], (self.root / "marketing-growth" / "marketing").resolve())
+
     def test_never_yields_department_folder_as_specialty(self):
         _write(self.root / "marketing-growth" / "marketing" / "roles" / "cmo.md")
         _write(self.root / "creative-media" / "video" / "roles" / "v.md")
         # empty department container must not become a specialty
         (self.root / "finance-legal").mkdir()
+        # a department container that is a link must still be a container
+        shared = self.root.parent / "sales-partnerships-real"
+        _write(shared / "sales" / "roles" / "s.md")
+        (self.root / "sales-partnerships").symlink_to(shared)
         rows = self._rows()
         ids = set(department_layout.department_ids())
         for _, specialty, _ in rows:
             self.assertNotIn(specialty, ids)
-        self.assertEqual(len(rows), 2)
+        self.assertEqual(sorted((d, s) for d, s, _ in rows),
+                         [("creative-media", "video"),
+                          ("marketing-growth", "marketing"),
+                          ("sales-partnerships", "sales")])
 
     def test_skips_regular_files(self):
         (self.root / "README.md").write_text("x\n", encoding="utf-8")
@@ -93,6 +108,14 @@ class TestDepartmentLayout(unittest.TestCase):
                          ("marketing-growth", "marketing"))
         self.assertEqual(pathlib.Path(rows[0]["real_path"]),
                          (self.root / "marketing").resolve())
+
+    def test_cli_missing_directory_fails(self):
+        script = str(HERE / "department_layout.py")
+        missing = subprocess.run([sys.executable, script, "--list",
+                                  str(self.root / "nope")],
+                                 capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("not a directory", missing.stderr)
 
 
 if __name__ == "__main__":

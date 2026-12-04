@@ -11,6 +11,8 @@ real_path)`` for all three shapes:
 
 * a department folder is never yielded as a specialty;
 * a symbolic link is never yielded twice (the resolved real folder is the key);
+* one specialty yields one row: if an interrupted move left both the stale old
+  folder and the real new one, the new-layout folder wins;
 * ``real_path`` is the resolved folder the specialty's files actually live in,
   so a caller can open it without caring which layout the box is in.
 
@@ -36,57 +38,71 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import department_groups  # noqa: E402
 
+department_of = department_groups.department_of
+
 _IDS = None
 
 
 def department_ids():
-    """The ten department ids, sorted; empty when the naming map is absent."""
+    """The ten department ids, sorted; raises when no naming map can be read."""
     global _IDS
     if _IDS is None:
         try:
             data = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))
-            _IDS = tuple(sorted((data.get("departments") or {}).keys()))
-        except (OSError, ValueError):
-            _IDS = ()
+            ids = (data.get("departments") or {}).keys()
+        except OSError:
+            ids = [json.loads(path.read_text(encoding="utf-8"))["id"]
+                   for path in sorted(department_groups.FRAGMENTS_DIR.glob("*.json"))]
+        _IDS = tuple(sorted(ids))
+        if not _IDS:
+            raise RuntimeError("department naming map is empty: %s" % department_groups.OUTPUT)
     return _IDS
 
 
-def department_of(identity):
-    return department_groups.department_of(identity)
+def _depth(root, real):
+    """Segments under root; a target outside root ranks below any inside one."""
+    try:
+        return len(real.relative_to(root).parts)
+    except ValueError:
+        return -1
 
 
 def iter_specialties(departments_dir):
     """Yield (department, specialty, real_path) for every specialty folder."""
-    root = Path(departments_dir)
+    root = Path(departments_dir).resolve()
     if not root.is_dir():
         return
     ids = set(department_ids())
-    seen = set()
-    rows = []
+    rows = {}   # (department, specialty) -> real path; new layout wins
+    seen = set()  # (department, specialty, real) emitted once
 
-    def emit(department, specialty, target):
-        key = str(target)
-        if key in seen:
+    def offer(department, specialty, target):
+        real = target.resolve()
+        key = (department, specialty)
+        if (department, specialty, real) in seen:
             return
-        seen.add(key)
-        rows.append((department, specialty, target))
+        seen.add((department, specialty, real))
+        previous = rows.get(key)
+        if previous is None or _depth(root, real) > _depth(root, previous):
+            rows[key] = real
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        # A department container is a container whether it is a folder or a link.
+        if entry.name in ids and entry.is_dir():
+            for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.is_dir():  # follows a link to a real folder
+                    offer(entry.name, child.name, child)
+            continue
         if entry.is_symlink():
-            target = entry.resolve()
-            if target.is_dir():
-                emit(department_of(entry.name), entry.name, target)
+            if entry.is_dir():
+                offer(department_of(entry.name), entry.name, entry)
             continue
         if not entry.is_dir():
             continue
-        if entry.name in ids:
-            for child in sorted(entry.iterdir(), key=lambda p: p.name):
-                if child.is_dir():  # follows a link to a real folder
-                    emit(entry.name, child.name, child.resolve())
-            continue
-        emit(department_of(entry.name), entry.name, entry.resolve())
+        offer(department_of(entry.name), entry.name, entry)
 
-    return iter(sorted(rows))
+    return iter(sorted((department, specialty, real)
+                       for (department, specialty), real in rows.items()))
 
 
 def main(argv=None):
