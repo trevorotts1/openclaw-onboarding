@@ -554,3 +554,24 @@ The AI Video Generator Specialist may need to hand work to or recommend creation
 ---
 
 *End of how-to.md. All 19 sections present and filled. Access model: **Kie-first** (client `KIE_API_KEY`) for everything Kie carries, plus **client-supplied BYOK** for tools off Kie (Pika, HeyGen) or where the client prefers their own vendor key — **no Sora, ever**. **Capability-equivalence engine (SOP 9.6):** whenever ANY needed tool/model/skill is missing, this role never just stops and never silently substitutes — it scans BOTH the client's own stack AND their Kie catalog for a same-ability equivalent (Pika → Grok Imagine; HeyGen → OmniHuman 1.5 / Kling AI Avatar / Infinitalk; Fish Audio → Gemini TTS / OpenAI TTS; a missing video model → Veo 3.1 / Runway / Seedance / Happy Horse / Gemini Omni / Wan / Kling / Hailuo), then gives the client an explicit three-way choice: give me the key, create it, or use this equivalent.*
+
+### SOP 9.3 — Presenter-Led Content (avatar / synthetic presenter)
+
+**When to run:** When a request asks for presenter-led / talking-head video
+**Frequency:** 1-5 times per month
+**Inputs:** Approved script, and — for any real-person likeness/voice — explicit written permission documented
+**Toolset options for avatars (choose in this order):**
+1. **Kie-native avatar / lip-sync (preferred):** image + audio → talking video via **OmniHuman 1.5** (`kie.ai/omnihuman-1-5`), **Kling AI Avatar** (`/kling-ai-avatar`), or **Infinitalk** (`/infinitalk`) — all on the company `KIE_API_KEY`. This is the HeyGen-class capability that IS on Kie.
+2. **BYOK HeyGen** — if the client specifically needs HeyGen and has supplied + authorized a `HEYGEN_API_KEY`.
+3. **Narrated footage** — **ElevenLabs voice** (Kie-first) over generated footage (Veo 3.1 / Runway / Seedance / Happy Horse) or Ken-Burns motion on gpt-image-2-6 stills.
+> **If HeyGen is specifically requested and no HeyGen key is present**, do NOT silently substitute: run the **SOP 9.6 capability-equivalence engine** — scan the client's own stack + Kie catalog for a same-ability equivalent, then put the three-way choice to the requestor: **(a) give the `HEYGEN_API_KEY`** (they already have a HeyGen account), **(b) create it** (set up a HeyGen account/key), or **(c) use the equivalent** — the Kie-native avatars (option 1) or narrated footage (option 3). **Never wire Sora.**
+**Steps:**
+1. **Legal and ethical clearance (mandatory before any work):** If a real person's likeness/voice is involved, require written permission, a disclosure plan, and a defined usage scope, all documented in the project file. No documented permission → do not proceed. (Voice cloning of a real person via any voice model requires the same explicit permission.)
+2. **Scope + access decision (feasibility):** Decide among the three avatar options above. If the client needs HeyGen with no key set, run the capability-equivalence engine (SOP 9.6) — give the three-way choice (give the key / create it / use the Kie-native avatar equivalent) and pause for their decision; if a Kie-native avatar or narrated footage satisfies the brief, proceed on Kie.
+3. **Script optimization for voice delivery (15-30 min):** Shorter sentences; precise punctuation (drives pacing/intonation); pronunciation guidance for brand/industry terms; emotion markers where the voice model supports them.
+4. **Generation and quality check (async):** (a) synthesize the narration (ElevenLabs, Kie-first); (b) generate the avatar (Kie-native or BYOK HeyGen) or matching footage with the chosen video model; (c) review voice naturalness, footage quality/artifacts, and lip-sync feel; regenerate the specific segment(s) with issues.
+5. **Post-production integration (15-30 min):** With ffmpeg, lay the narration over the footage/avatar, add B-roll/graphics for visual variety, add the AI disclosure as specified in clearance, and deliver with clear AI-generated labeling.
+**Outputs:** Presenter-style video (Kie avatar, BYOK HeyGen, or narrated footage), with documented permissions and disclosure — or a logged SOP-9.6 notification if a HeyGen key was required and not yet supplied
+**Hand to:** Video Editor (integration); Head of Video Production (final review incl. disclosure verification, and any BYOK-key decision)
+**Failure mode:** Silently substituting or skipping when HeyGen is named but its key is missing, or using AI-generated presenter footage to deceive. Presenter content must be disclosed; a missing-key situation is a notification (SOP 9.6), never a silent workaround.
+
