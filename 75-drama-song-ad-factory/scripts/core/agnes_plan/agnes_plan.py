@@ -17,6 +17,7 @@ Run: python3 -m pytest -q scripts/core/agnes_plan
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
@@ -359,7 +360,50 @@ def dominant_place(segment, blueprint, world):
     return place, min(a for a, _ in mine), max(z for _, z in mine)
 
 
-def still_plan(segment, blueprint, world=None):
+def plan_locations(blueprint, world, parts=None):
+    """``{clip_number: location_id}`` for the whole plan: each 10-second window's
+    dominant place, unless the clip's still part names its own place (the place the
+    picture is really written in wins, as ``still_prompts`` does). A window with no
+    place is left out."""
+    beats = _beats(blueprint)
+    end = max(float(b.get("end_s") or 0.0) for b in beats)
+    out = {}
+    for seg in segments(min(max(end, 1.0), AGNES_MAX_DELIVERED_S)):
+        n = seg["index"]
+        own = ((parts or {}).get("seg-%d-start" % n) or {}).get("location_id") \
+            or ((parts or {}).get("seg-%d-end" % n) or {}).get("location_id")
+        place = dominant_place(seg, blueprint, world) if world else None
+        loc = own or (place[0] if place else None)
+        if loc:
+            out[n] = loc
+    return out
+
+
+def check_location_limits(blueprint, world, constraints, parts=None):
+    """Refuse ``LOCATION_OVER_LIMIT`` when the plan uses a place in more clips than the
+    client's ``max_clips_per_location`` allows (still parts that name their own place
+    override the blueprint's)."""
+    from client_constraints import client_constraints as CC
+    bad = CC.check_locations(plan_locations(blueprint, world, parts), constraints)
+    if bad:
+        raise PlanError("LOCATION_OVER_LIMIT", "; ".join(str(b["detail"]) for b in bad))
+
+
+def lyrics_in_window(segment, lyric_map):
+    """``{"lyric_ids", "lyric_text"}``: the approved lines the lyric map places in this
+    clip's window (a line belongs to the clip that holds its start)."""
+    ids, texts = [], []
+    lo, hi = float(segment["start_s"]), float(segment["end_s"])
+    for b in (lyric_map or {}).get("story_beats") or []:
+        a = b.get("start_s")
+        if a is not None and lo <= float(a) < hi:
+            ids += [str(i) for i in b.get("lyric_ids") or []]
+            texts.append(str(b.get("lyric_text") or ""))
+    return {"lyric_ids": ids, "lyric_text": " / ".join(t for t in texts if t)}
+
+
+def still_plan(segment, blueprint, world=None, lyric_map=None, constraints=None,
+               parts=None):
     """The two pictures one clip needs: ``{"start": facts, "end": facts}``.
 
     The start picture is the story beat at the window's first second; the end
@@ -378,6 +422,8 @@ def still_plan(segment, blueprint, world=None):
         if key not in segment:
             raise _bad("segment needs %r; pass a window from segments()" % key)
     beats = _beats(blueprint)
+    if constraints and world:
+        check_location_limits(blueprint, world, constraints, parts)
     t_start = float(segment["start_s"])
     t_end = max(t_start, float(segment["end_s"]) - END_STEP_S)
     place = dominant_place(segment, blueprint, world) if world else None
@@ -387,6 +433,14 @@ def still_plan(segment, blueprint, world=None):
     out = {}
     for role, t in (("start", t_start), ("end", t_end)):
         beat = _beat_at(beats, t)
+        moment = None
+        if lyric_map:
+            # The beat of a picture is the one the approved line sung at this second
+            # belongs to; the draft blueprint only names the story stage of that line.
+            from lyric_map import lyric_map as LM
+            moment = LM.lyric_moment(lyric_map, t)
+            if moment and moment.get("start_s") is not None and moment.get("end_s") is not None:
+                beat = _beat_at(beats, (float(moment["start_s"]) + float(moment["end_s"])) / 2.0)
         out[role] = {
             "role": role, "segment": segment["index"], "t_s": round(t, 3),
             "story_beat_id": beat.get("story_beat_id") or "unknown",
@@ -396,11 +450,15 @@ def still_plan(segment, blueprint, world=None):
         }
         if place:
             out[role]["location_id"] = place[0]
+        if lyric_map:
+            out[role].update(lyrics_in_window(segment, lyric_map))
+            out[role]["moment_lyric_ids"] = [str(i) for i in (moment or {}).get("lyric_ids") or []]
     return out
 
 
 def still_prompts(segment, blueprint, lock, world=None, text_entry=None,
-                  root=None, parts=None, provider=None, brand_names=()):
+                  root=None, parts=None, provider=None, brand_names=(),
+                  lyric_map=None, constraints=None):
     """Both picture prompts for one clip, from the prompt templates.
 
     Returns ``{"start": {prompt, chars, stamp}, "end": {...}}``. Each shot
@@ -424,7 +482,7 @@ def still_prompts(segment, blueprint, lock, world=None, text_entry=None,
     from keyframes import picture_prompt as PP
     from keyframes import still_text as ST
     from prompt_templates import prompt_builder as PB
-    plan = still_plan(segment, blueprint, world)
+    plan = still_plan(segment, blueprint, world, lyric_map, constraints, parts)
     places = {(parts or {}).get("seg-%d-%s" % (segment["index"], r), {}).get("location_id")
               or plan[r].get("location_id") or segment.get("location_id")
               for r in ("start", "end")}
@@ -531,6 +589,108 @@ def _require_check_passed(idx, parts_doc, lock, check_doc):
                         "check (and have the writers redo what it names) first" % (idx, why))
 
 
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"RIFF", "webp"))
+_REF_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_REF_DIRS = ("", "character/reference", "character/references", "character")
+
+
+def _reference_path(base, asset_id):
+    """Where an approved reference asset id lives on the run: the id as a path, or a
+    file in the character folders whose name or stem is the id."""
+    aid = str(asset_id).strip()
+    for d in _REF_DIRS:
+        for name in [aid] + [aid + e for e in _REF_EXTS]:
+            cand = os.path.normpath(os.path.join(base, d, name))
+            if cand.startswith(base + os.sep) and os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _data_uri(path):
+    """The reference picture as ``data:image/...;base64,...``. Refused by name when the
+    file is empty or not a picture, so a bad file never goes out as a request body."""
+    import base64
+    import binascii
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    kind = next((k for m, k in _IMAGE_MAGIC if raw.startswith(m)), None)
+    if kind == "webp" and raw[8:12] != b"WEBP":
+        kind = None
+    if not raw or kind is None:
+        raise PlanError("REFERENCE_NOT_AN_IMAGE", "%s is not a png, jpeg or webp picture"
+                        % os.path.basename(path))
+    enc = base64.b64encode(raw).decode("ascii")
+    try:                      # the placeholder check runs on the encoded string itself
+        if base64.b64decode(enc, validate=True) != raw or "{{" in enc or "}}" in enc:
+            raise ValueError
+    except (binascii.Error, ValueError):
+        raise PlanError("REFERENCE_NOT_AN_IMAGE", "%s did not encode cleanly"
+                        % os.path.basename(path)) from None
+    return "data:image/%s;base64,%s" % (kind, enc)
+
+
+def reference_images(base, bible):
+    """Every approved reference asset id of every approved character, as data URIs
+    (request ``image[]``). ``[]`` when the bible names none; a named asset that is not
+    on the run refuses ``REFERENCE_ASSET_MISSING`` rather than being dropped."""
+    out, seen = [], set()
+    for c in (bible or {}).get("characters") or []:
+        for aid in (c or {}).get("approved_reference_asset_ids") or []:
+            if aid in seen:
+                continue
+            seen.add(aid)
+            path = _reference_path(base, aid)
+            if path is None:
+                raise PlanError("REFERENCE_ASSET_MISSING",
+                                "approved reference %r is on no character folder of this run; "
+                                "the picture would be made without the face the client approved"
+                                % (aid,))
+            out.append(_data_uri(path))
+    return out
+
+
+def check_plan_follows_lyrics(base, windows, lyric_map, parts):
+    """What is ON DISK must follow the approved lyrics: the run's own
+    ``storyboard/shot-seeds.json`` (what the shot stage wrote) and the still parts the
+    writers wrote (``lyric_ids`` of every part). Refuses by name; never reads a map it
+    just built to hold the map to itself.
+
+    * seeds on disk: ``LYRIC_NOT_APPROVED`` / ``LYRIC_ORDER`` / ``LYRIC_UNCOVERED``
+      (a seed made from draft blueprint cues carries text that is not an approved line);
+    * each part's ``lyric_ids`` must be the lines the map places in its clip's window
+      (``PARTS_NOT_FROM_LYRICS``), in lyric order, covering every line once the parts
+      of every clip are there."""
+    from lyric_map import lyric_map as LM
+    try:
+        fid = LM.check_lyric_fidelity(base)
+    except LM.LyricMapError as exc:
+        raise PlanError(exc.code, str(exc)) from None
+    if fid["outcome"] != "ok":
+        raise PlanError(fid["reason_code"], "storyboard/shot-seeds.json does not follow the "
+                        "approved lyrics: %s" % json.dumps(fid["errors"])[:600])
+    seeds, wrong, whole = [], [], True
+    for w in windows:
+        row = (parts or {}).get("seg-%d-start" % w["index"])
+        if not isinstance(row, dict):
+            whole = False
+            continue
+        want = lyrics_in_window(w, lyric_map)["lyric_ids"]
+        for role in ("start", "end"):
+            r = (parts or {}).get("seg-%d-%s" % (w["index"], role))
+            if isinstance(r, dict) and [str(i) for i in r.get("lyric_ids") or []] != want:
+                wrong.append("seg-%d-%s has lyric_ids %s, the approved lines in its window are %s"
+                             % (w["index"], role, r.get("lyric_ids"), want))
+        seeds.append({"shot_id": "seg-%d" % w["index"], "lyric_ids": row.get("lyric_ids") or []})
+    if wrong:
+        raise PlanError("PARTS_NOT_FROM_LYRICS", "the still parts were not written from the "
+                        "approved lyrics; write them again: " + "; ".join(wrong[:6]))
+    fid = LM.check_lyric_fidelity(base, seeds)
+    errs = [e for e in fid["errors"] if whole or e["code"] != "LYRIC_UNCOVERED"]
+    if errs:
+        raise PlanError(errs[0]["code"], "the still parts do not follow the approved lyrics: %s"
+                        % json.dumps(errs)[:600])
+
+
 def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None,
                       root=None):
     """Write one clip's two picture jobs: prompt text and request, per role.
@@ -550,7 +710,6 @@ def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None
     refuses by name and writes nothing. Returns ``{"role": {"prompt", "request",
     "chars"}}``.
     """
-    import json
     base = os.path.abspath(str(run_dir))
 
     def _read(rel):
@@ -595,10 +754,45 @@ def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None
     _require_check_passed(idx, parts_doc, lock, _read("storyboard/still-check.json"))
     brief = _read("brief.json") or {}
     brands = [brief[k] for k in ("offer", "brand", "product") if isinstance(brief.get(k), str)]
+    from client_constraints import client_constraints as CC
+    try:
+        constraints = CC.load(base)
+    except CC.ConstraintError as exc:
+        raise PlanError(exc.code, str(exc)) from None
+    lyric_map = None
+    if os.path.isfile(os.path.join(base, "creative", "lyrics.json")):
+        from lyric_map import lyric_map as LM
+        lyric_map = LM.load_lyric_map(base)
+        if lyric_map is None:
+            raise PlanError("LYRIC_MAP_MISSING", "creative/lyric-map.json is not on this run; "
+                            "build it with: python3 scripts/core/lyric_map/lyric_map.py build "
+                            "--run-dir RUN (add --words-json MEASURED when aligned-words.json "
+                            "is empty)")
+        check_plan_follows_lyrics(base, windows, lyric_map, parts_doc["parts"])
+    if constraints and world:
+        check_location_limits(blueprint, world, constraints, parts_doc["parts"])
     built = still_prompts(windows[idx - 1], blueprint, lock, world=world,
                           text_entry=_read("storyboard/text-record.json"),
                           root=root, parts=parts_doc["parts"],
-                          provider=PB.AGNES_IMAGE, brand_names=brands)
+                          provider=PB.AGNES_IMAGE, brand_names=brands,
+                          lyric_map=lyric_map, constraints=constraints)
+    screens = (constraints or {}).get("screens") or {}
+    for role in ("start", "end"):
+        if screens.get("%d/%s" % (idx, role)):
+            built[role]["prompt"] = built[role]["prompt"].rstrip() + "\n\n" + CC.SCREEN_BLOCK
+            built[role]["chars"] = len(built[role]["prompt"])
+    problems = []
+    for role in ("start", "end"):
+        problems += CC.check_prompt(
+            built[role]["prompt"], constraints, where="clip %d %s" % (idx, role),
+            screen=screens.get("%d/%s" % (idx, role)),
+            look_block=(lock.get("blocks") or {}).get("look"),
+            banned_words=lock.get("banned_words") or ())
+    if problems:
+        raise PlanError(CC.REFUSAL, "%d problem(s), nothing written: %s" % (
+            len(problems), "; ".join("%s %s %s" % (x["where"], x["problem"], x.get("detail", ""))
+                                     for x in problems[:8])))
+    images = reference_images(base, _read("character/bible.json"))
     receipt = _run_card(base, _read("control/card-receipt.json") or {})
     seg_dir = os.path.join(base, "generation", "segments")
     os.makedirs(seg_dir, exist_ok=True)
@@ -609,8 +803,14 @@ def write_still_files(run_dir, segment_index, total_clips=None, delivered_s=None
         req_path = os.path.join(seg_dir, "segment-%d-%s-req.json" % (idx, role))
         with open(prompt_path, "w", encoding="utf-8") as fh:
             fh.write(row["prompt"])
+        screen = screens.get("%d/%s" % (idx, role))
         request = {"segment": idx, "frame_role": role, "chars": row.get("chars"),
-                   "prompt_stamp": row.get("stamp"), "card_receipt": receipt}
+                   "prompt_stamp": row.get("stamp"), "card_receipt": receipt,
+                   "logical_key": "%s-seg-%d-%s" % ("plate" if screen else "keyframe", idx, role)}
+        if screen:
+            request["screen"] = screen
+        if images:
+            request["image"] = list(images)
         with open(req_path, "w", encoding="utf-8") as fh:
             json.dump(request, fh, indent=2, sort_keys=True)
         out[role] = {"prompt": prompt_path, "request": req_path,

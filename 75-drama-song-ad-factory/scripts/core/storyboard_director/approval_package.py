@@ -231,6 +231,120 @@ def _pairs_text(rows):
     return "\n".join(lines)
 
 
+CAPTION_NOT_FROM_PICTURE = "CAPTION_NOT_FROM_PICTURE"
+
+
+def clip_caption(clip, lyric_ids, lyrics, start_shows, end_shows):
+    """The one caption a clip may carry in a chat message: the clip's own approved
+    lyric lines plus what each of its two pictures really shows (the still part's own
+    ``shows`` text). Nothing is typed by hand and nothing is taken from the story's
+    twelve beats by position.
+
+    ``lyrics`` is ``{lyric_id: approved text}``. Refuses ``CAPTION_NOT_FROM_PICTURE``
+    when a lyric id is not approved or a picture has no ``shows`` text."""
+    ids = [str(i) for i in lyric_ids or []]
+    unknown = [i for i in ids if i not in (lyrics or {})]
+    if unknown:
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "clip %s names lyric ids that are not approved: %s" % (clip, unknown))
+    shows = [str(start_shows or "").strip(), str(end_shows or "").strip()]
+    if not all(shows):
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "clip %s: a picture has no 'shows' text to caption from" % (clip,))
+    words = " / ".join(lyrics[i] for i in ids)
+    head = "Clip %s" % (clip,) + (' - sings "%s"' % words if words else "")
+    return "%s. Start picture: %s. End picture: %s." % (
+        head, shows[0].rstrip("."), shows[1].rstrip("."))
+
+
+def clip_captions(clips, lyrics, parts):
+    """``[{"clip", "caption"}]`` for ``clips`` (``[{"clip": n, "lyric_ids": [...]}]``),
+    built from the still parts (``{"seg-N-start": {"shows": ...}, ...}``)."""
+    out = []
+    for c in clips:
+        n = c["clip"]
+        out.append({"clip": n, "caption": clip_caption(
+            n, c.get("lyric_ids"), lyrics,
+            (parts.get("seg-%s-start" % n) or {}).get("shows"),
+            (parts.get("seg-%s-end" % n) or {}).get("shows"))})
+    return out
+
+
+def check_caption(caption, clip, lyric_ids, lyrics, start_shows, end_shows):
+    """A caption about to be sent must be the one built from the picture; a
+    hand-typed or improvised caption refuses ``CAPTION_NOT_FROM_PICTURE``."""
+    want = clip_caption(clip, lyric_ids, lyrics, start_shows, end_shows)
+    if str(caption).strip() != want:
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "the caption for clip %s is not built from its lyric ids and its "
+                            "pictures' own 'shows' text" % (clip,))
+    return want
+
+
+def _run_json(run_dir, rel):
+    import json
+    import os
+    try:
+        with open(os.path.join(os.path.abspath(str(run_dir)), rel), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def run_captions(run_dir):
+    """The captions to send for a whole run, built from the run's own records:
+    ``creative/lyrics.json`` (approved lines), and ``storyboard/still-parts.json`` (each
+    clip's ``lyric_ids`` and what each picture shows: the part's own ``shows`` text, else
+    its ``picture_part``). This is the only supported source of a clip caption."""
+    lyr = _run_json(run_dir, "creative/lyrics.json") or {}
+    lyrics = {str(r.get("line_id")): str(r.get("text") or "")
+              for r in lyr.get("lines") or [] if isinstance(r, dict) and r.get("line_id")}
+    doc = _run_json(run_dir, "storyboard/still-parts.json") or {}
+    parts = doc.get("parts") if isinstance(doc, dict) else None
+    if not isinstance(parts, dict) or not parts:
+        raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                            "storyboard/still-parts.json is not on this run")
+    shows = {k: dict(v, shows=v.get("shows") or v.get("picture_part"))
+             for k, v in parts.items() if isinstance(v, dict)}
+    clips = sorted({int(v["clip"]) for v in shows.values() if v.get("clip") is not None})
+    rows = [{"clip": n, "lyric_ids": (shows.get("seg-%d-start" % n) or {}).get("lyric_ids") or []}
+            for n in clips]
+    return clip_captions(rows, lyrics, shows)
+
+
+def _caption_main(argv=None):
+    import argparse
+    import json
+    import sys
+    ap = argparse.ArgumentParser(
+        prog="approval_package.py",
+        description="Clip captions for the chat, built from the approved lyrics and the "
+                    "still parts; never typed by hand.")
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--check", default=None, metavar="CLIP=TEXT",
+                    help="check one caption about to be sent, e.g. --check '5=Clip 5 - ...'")
+    a = ap.parse_args(argv)
+    try:
+        rows = run_captions(a.run_dir)
+        if a.check:
+            n, _eq, text = a.check.partition("=")
+            want = {r["clip"]: r["caption"] for r in rows}.get(int(n))
+            if want is None or text.strip() != want:
+                raise ApprovalError(CAPTION_NOT_FROM_PICTURE,
+                                    "the caption for clip %s is not the one built from its "
+                                    "lyric ids and its pictures" % n)
+            rows = [{"clip": int(n), "caption": want}]
+        out = {"outcome": "ok", "captions": rows}
+        rc = 0
+    except ApprovalError as exc:
+        out = {"outcome": "rejected", "reason_code": getattr(exc, "code", None)
+               or CAPTION_NOT_FROM_PICTURE, "detail": str(exc)}
+        rc = 2
+    json.dump(out, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+    return rc
+
+
 def build(shots, contracts, stills, method=False, lock_token=None,
           breakthrough_s=None, platform_row=None, end_stills=None,
           start_only_shots=()):
@@ -519,3 +633,8 @@ def revise_shot(shots, contracts, stills, shot_id, changes, make_still,
                 end_stills=end_stills, start_only_shots=start_only_shots)
     e = next(i for i in pkg["items"] if i["shot_id"] == shot_id)
     return contracts, stills, "Updated shot %d.\n\n%s\n\n%s" % (e["n"], _text(e), FOOTER)
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(_caption_main())

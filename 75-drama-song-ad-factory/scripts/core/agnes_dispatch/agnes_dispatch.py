@@ -358,13 +358,87 @@ def _fill_card(gate_req, run_dir):
         return gate_req
 
 
+_KEYFRAME_KEY_RE = re.compile(r"^(?:keyframe|plate)-seg-(\d+)-(?:start|end)(?:-r\d+)?$")
+
+
+def check_image_paths(save_dir, logical_key):
+    """``None`` when an image job's logical key and save folder are where the video
+    stage looks, else a ``(reason_code, detail)`` pair.
+
+    Every reader (``frame_paths``, ``publish_frame_urls``) finds a picture only at
+    ``generation/segments/segment-N/keyframe-seg-N-ROLE.png``. An image job must
+    therefore use the logical key ``keyframe-seg-N-ROLE`` (or ``plate-seg-N-ROLE`` for
+    a green-screen plate; a retry may end ``-rN``) and the save folder
+    ``generation/segments/segment-N`` for the same N. Anything else would land a picture
+    where no reader looks, and burn a key that the ledger then refuses to reuse."""
+    m = _KEYFRAME_KEY_RE.match(str(logical_key or ""))
+    if not m:
+        return ("KEYFRAME_PATH_MISMATCH",
+                "logical key %r is not keyframe-seg-N-ROLE or plate-seg-N-ROLE" % (logical_key,))
+    parts = os.path.normpath(os.path.abspath(str(save_dir))).split(os.sep)
+    want = ["generation", "segments", "segment-%s" % m.group(1)]
+    if parts[-3:] != want:
+        return ("KEYFRAME_PATH_MISMATCH",
+                "save folder %r must end in %s so the video stage finds the picture"
+                % (str(save_dir), "/".join(want)))
+    return None
+
+
+_RETRY_SUFFIX_RE = re.compile(r"-r\d+$")
+
+
+def check_request_key(request, logical_key):
+    """``None`` when the request's own ``logical_key`` (the key the plan wrote it for: gate 0
+    decides plate or picture from it) is the key the job is saved under, else a
+    ``(reason_code, detail)`` pair. A retry suffix (``-rN``) is ignored. A request that
+    carries no ``logical_key`` is not held to one."""
+    want = request.get("logical_key") if isinstance(request, dict) else None
+    if not isinstance(want, str) or not want.strip():
+        return None
+    base = lambda k: _RETRY_SUFFIX_RE.sub("", str(k or ""))  # noqa: E731
+    if base(want) != base(logical_key):
+        return ("KEYFRAME_PATH_MISMATCH",
+                "the request was written for logical key %r but the job is saved as %r; a "
+                "green-screen plate must be dispatched as plate-seg-N-ROLE so it is never "
+                "saved where the video stage reads the finished picture"
+                % (want, logical_key))
+    return None
+
+
+def _without_data_uris(gate_req):
+    """The request with inline reference pictures (``data:image/...``) set aside: their
+    base64 text is not prose and must not be read for placeholder words."""
+    img = gate_req.get("image")
+    if not isinstance(img, list):
+        return gate_req
+    return dict(gate_req, image=[i for i in img
+                                 if not (isinstance(i, str) and i.startswith("data:image/"))])
+
+
 def gate_chain(kind, request, prompt, save_dir, run_dir, ids):
     """The imported gate chain in BUILD-PLAN order. -> None when all open."""
     model = VIDEO_MODEL if kind == "video" else IMAGE_MODEL
     gate_req = _gate_request(kind, request)
 
+    # 0. The client's recorded corrections: an image prompt is held to them before
+    #    anything is reserved or charged (image jobs only).
+    if kind == "image":
+        bad = check_request_key(request, ids.get("logical_key"))
+        if bad:
+            return _env(ids, "rejected", bad[0],
+                        bad[1] + "; nothing was reserved and nothing was sent.",
+                        evidence={"generated": False})
+        from client_constraints import client_constraints as CC
+        cc = CC.gate_zero(run_dir, prompt, request)
+        if cc:
+            return _env(ids, "rejected", cc["reason_code"],
+                        "%s Fix the prompt (or the client's recorded constraints) and "
+                        "dispatch again; nothing was reserved and nothing was sent."
+                        % cc["detail"],
+                        evidence={"problems": cc.get("problems") or [], "generated": False})
+
     # 1. F10: no unfilled placeholder reaches Agnes.
-    ph = _find_placeholder(dict(gate_req, prompt=prompt or ""))
+    ph = _find_placeholder(dict(_without_data_uris(gate_req), prompt=prompt or ""))
     if ph:
         return _env(ids, "rejected", "REQUEST_PLACEHOLDER",
                     "fill the placeholder at %s (%r) and dispatch again; "
@@ -1769,6 +1843,15 @@ def main(argv=None):
                   attempt_id=args.attempt_id, prompt=prompt,
                   aspect_ratio=args.aspect_ratio, run_dir=args.run_dir,
                   stage=args.stage)
+    if args.cmd == "image":
+        bad = check_image_paths(args.save_dir, args.logical_key)
+        if bad:
+            env = _env(_ids(args.run_id, args.logical_key, args.attempt_id), "rejected",
+                       bad[0], bad[1] + "; nothing was reserved and nothing was sent.",
+                       evidence={"generated": False})
+            json.dump(env, sys.stdout, indent=2, sort_keys=True, default=str)
+            sys.stdout.write("\n")
+            return EXIT.get(env["outcome"], 1)
     if args.cmd == "video":
         env = dispatch_video(request, seconds=args.seconds,
                              first_frame=args.first_frame,

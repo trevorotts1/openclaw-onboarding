@@ -44,7 +44,7 @@ PARTS_SCHEMA = "blackceo.skill75.still-parts/v1"
 PROMPTS_PER_WRITER = 2
 
 WRITER_INSTRUCTION = """You write the shot part of still-picture prompts for an image model.
-Use only the run's approved records in this message as sources: the story beat, the shot seed, the World Bible, the approved character bible, the look lock and the camera vocabulary. Never invent a person, a place, a prop, a name or an event the records do not hold. The only named person is the approved character; any other person the records mention is referred to as the records refer to them (for example "her mother"), never by an invented name.
+Use only the run's approved records in this message as sources: the story beat, the approved sung line(s) of the moment (lyric_text on each still, with lyric_ids; the picture shows what that line is about and never writes it), the shot seed, the World Bible, the approved character bible, the look lock and the camera vocabulary. Never invent a person, a place, a prop, a name or an event the records do not hold. The only named person is the approved character; any other person the records mention is referred to as the records refer to them (for example "her mother"), never by an invented name.
 For each still listed under STILLS, return one object:
   still_id: as given.
   location_id: exactly the location_id given on the still. Both stills of one clip use ONE place (the clip's main place); a change of place happens between clips, never inside one. Never describe another place.
@@ -127,6 +127,59 @@ def _scene_of(beat, world, AP):
     return None
 
 
+def _lyrics_and_constraints(run_dir):
+    """``(lyric_map, constraints)`` the writers read. A run with approved lyrics needs its
+    lyric map, and the shot seeds on disk must follow those lyrics, before any writer
+    is asked for a picture (``LYRIC_MAP_MISSING`` / the lyric fidelity code)."""
+    from client_constraints import client_constraints as CC
+    from lyric_map import lyric_map as LM
+    try:
+        constraints = CC.load(run_dir)
+    except CC.ConstraintError as exc:
+        raise WriterError(exc.code, str(exc)) from None
+    lyric_map = None
+    if os.path.isfile(os.path.join(run_dir, "creative", "lyrics.json")):
+        lyric_map = LM.load_lyric_map(run_dir)
+        if lyric_map is None:
+            raise WriterError("LYRIC_MAP_MISSING", "creative/lyric-map.json is not on this run; "
+                              "build it with scripts/core/lyric_map/lyric_map.py build "
+                              "--run-dir RUN before the writers start")
+        try:
+            fid = LM.check_lyric_fidelity(run_dir)
+        except LM.LyricMapError as exc:
+            raise WriterError(exc.code, str(exc)) from None
+        if fid["outcome"] != "ok":
+            raise WriterError(fid["reason_code"], "storyboard/shot-seeds.json does not follow the "
+                              "approved lyrics: %s" % json.dumps(fid["errors"])[:500])
+    return lyric_map, constraints
+
+
+def _seed_for(f, seeds, seed_list):
+    """The shot seed of one still. A blueprint run keys its seeds by the blueprint's
+    ``story_beat_id`` (SB-NN); a run with approved lyrics keys them by the lyric-map beat
+    (LB-NN). Then the seed is the one whose approved line the still is written to: among the
+    seeds that carry a line of the still's window (``lyric_ids``), the one the picture's
+    moment sits in (``moment_lyric_ids``) when there are several; with no line ids, the lyric
+    seed whose song window holds the picture's second. Otherwise the blueprint's own key."""
+    window = {str(i) for i in (f.get("lyric_ids") or [])}
+    moment = {str(i) for i in (f.get("moment_lyric_ids") or [])}
+    if window:
+        hits = [sd for sd in seed_list if window & {str(i) for i in sd.get("lyric_ids") or []}]
+        if len(hits) > 1:
+            hits = [sd for sd in hits if moment & {str(i) for i in sd.get("lyric_ids") or []}] \
+                or hits
+        if hits:
+            return hits[0]
+    t = f.get("t_s")
+    if isinstance(t, (int, float)) and not isinstance(t, bool):
+        for sd in seed_list:
+            a, z = sd.get("song_start"), sd.get("song_end")
+            if sd.get("lyric_source") == "lyric_map" and isinstance(a, (int, float)) \
+                    and isinstance(z, (int, float)) and a <= t < z:
+                return sd
+    return seeds.get(f.get("story_beat_id"))
+
+
 def packets(run_dir, delivered_s, root=None):
     """The writer packets: one per clip, every writer reading the same records."""
     from agnes_plan import agnes_plan as AP
@@ -140,8 +193,10 @@ def packets(run_dir, delivered_s, root=None):
     if not isinstance(blueprint, dict):
         raise WriterError("BLUEPRINT_MISSING", "creative/blueprint.json is not on this run")
     lock, world = LK.build_picture_lock(run_dir, root=root)
-    seeds = {s.get("shot_id"): s for s in ((_read(run_dir, os.path.join(
-        "storyboard", "shot-seeds.json")) or {}).get("seeds") or [])}
+    seed_list = [s for s in ((_read(run_dir, os.path.join(
+        "storyboard", "shot-seeds.json")) or {}).get("seeds") or []) if isinstance(s, dict)]
+    seeds = {s.get("shot_id"): s for s in seed_list}
+    lyric_map, constraints = _lyrics_and_constraints(run_dir)
     bible = _read(run_dir, LK.CHARACTER_BIBLE_RELPATH)
     floor, target, cap, band_src = PB.agnes_image_band()
     fixed = "\n\n".join("%s: %s" % (k.replace("_", " ").title(), v)
@@ -162,7 +217,7 @@ def packets(run_dir, delivered_s, root=None):
     }
     out = []
     for seg in AP.segments(delivered_s):
-        plan = AP.still_plan(seg, blueprint, world)
+        plan = AP.still_plan(seg, blueprint, world, lyric_map, constraints)
         stills = []
         for role in ("start", "end"):
             f = plan[role]
@@ -172,7 +227,9 @@ def packets(run_dir, delivered_s, root=None):
                            "window": [seg["start_s"], seg["end_s"]],
                            "beat": beats.get(f["story_beat_id"]),
                            "scene": _scene_of(beats.get(f["story_beat_id"]), world, AP),
-                           "shot_seed": (seeds.get(f["story_beat_id"]) or {}).get("contract")})
+                           "shot_seed": (_seed_for(f, seeds, seed_list) or {}).get("contract"),
+                           "lyric_ids": f.get("lyric_ids") or [],
+                           "lyric_text": f.get("lyric_text") or ""})
         out.append({"writer_id": "clip-%d" % seg["index"], "stills": stills, "common": common,
                     "_ctx": {"segment": seg, "blueprint": blueprint}})
     return out, lock, world
@@ -328,6 +385,7 @@ def dispatch_writer(run_dir, packet, call, attempt_id, record_lock, world, lock,
             "brief_prompt": ST.fix_light_join(brief["prompt"]), "brief": {k: brief[k] for k in (
                 "framing", "angle", "camera_move", "lens_mm", "f_number", "emotion",
                 "lighting", "eyeline")},
+            "lyric_ids": [str(i) for i in still.get("lyric_ids") or []],
             "picture_part": part["picture_part"].strip(), "sources": part.get("sources") or [],
             "attempt_id": attempt_id}
     _no_repeats_across(parts)

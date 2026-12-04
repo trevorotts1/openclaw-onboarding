@@ -89,6 +89,10 @@ def _problems(run_dir):
     r = SARC.validate_story(story, purpose=_purpose(run_dir, SARC))
     if r["outcome"] != "ok":
         out.append("story: %s" % r["reason_code"])
+    g = SARC.grounding_for_run(run_dir)
+    if g["outcome"] != "ok":
+        out.append("story: %s (%s)" % (g["reason_code"], "; ".join(
+            "%s %s" % (e.get("beat"), e.get("detail")) for e in g["errors"][:3])))
     brief = _load(os.path.join(run_dir, "brief.json"))
     if isinstance(lyr, dict) and isinstance(lyr.get("brief"), dict) and "lines" not in lyr \
             and isinstance(lyr.get("lyrics"), list):

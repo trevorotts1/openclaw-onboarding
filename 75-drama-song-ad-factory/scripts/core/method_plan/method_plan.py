@@ -299,8 +299,66 @@ def _contract(beat, cue):
     }
 
 
-def shot_seeds(blueprint, method=None):
+def _beat_covering(beats, t):
+    """The blueprint beat whose own window holds second ``t`` (else None)."""
+    for b in beats:
+        if not isinstance(b, dict):
+            continue
+        a, z = _num(b, "start_s"), _num(b, "end_s")
+        if a is not None and z is not None and a <= t < z:
+            return b
+    return None
+
+
+def _lyric_seeds(blueprint, method, lyric_map):
+    """Seeds built from the approved lyrics (``lyric_map.build_lyric_map``): the lyric
+    text, its ids and its times come from the map, never from a blueprint cue. The
+    blueprint still supplies the story stage and the 14.3 answers for the moment."""
+    purpose = _purpose(method)
+    beats = blueprint.get("story_beats") if isinstance(blueprint, dict) else None
+    beats = beats if isinstance(beats, list) else []
+    idx = _cue_index(blueprint)
+    turn_cues = {cue for _n, cue, _k in _turn_spec(purpose)}
+    resolved = ("shot_id", "song_start", "song_end", "story_stage",
+                "visual_objective", "product_visibility")
+    out = []
+    for lb in lyric_map.get("story_beats") or []:
+        a, z = _num(lb, "start_s"), _num(lb, "end_s")
+        mid = (a + z) / 2.0 if a is not None and z is not None else None
+        beat = (_beat_covering(beats, mid) if mid is not None else None) or {}
+        raw = beat.get("music_cue_ids")
+        cue_ids = [str(c) for c in raw if str(c).strip()] if isinstance(raw, list) else []
+        stage = _production_beat_for_cue(cue_ids[0], purpose) if cue_ids else None
+        contract = _contract(beat, idx.get(cue_ids[0]) if cue_ids else None)
+        contract["lyric_text"] = _text(lb.get("lyric_text")) or None
+        seed = {
+            "shot_id": str(lb.get("beat_id")),
+            "song_start": a, "song_end": z,
+            "story_stage": stage,
+            "visual_objective": _text(beat.get("viewer_understanding")) or None,
+            "cue_ids": cue_ids,
+            "beat_cut": any(c in turn_cues for c in cue_ids),
+            "product_visibility": (
+                "featured" if stage in PRODUCTION_BEATS
+                and PRODUCTION_BEATS.index(stage) >= PRODUCT_FIRST_BEAT else "none"),
+            "contract": contract,
+            "lyric_ids": [str(i) for i in lb.get("lyric_ids") or []],
+            "lyric_text": contract["lyric_text"],
+            "lyric_source": "lyric_map",
+            "timing_method": lyric_map.get("method"),
+        }
+        seed["unresolved"] = [f for f in _SHOT_FIELDS if f not in resolved] + \
+            [k for k in _CONTRACT_KEYS if seed["contract"].get(k) is None]
+        out.append(seed)
+    return out
+
+
+def shot_seeds(blueprint, method=None, lyric_map=None):
     """One seed per story beat, in ``shot_planner``'s own field names.
+
+    With ``lyric_map`` (the approved lyrics, in lyric order, with measured times)
+    the seeds are the map's beats: the lyric text and the times never come from the
+    draft blueprint cues. Without one, the blueprint is read as before.
 
     Only what the blueprint itself resolves is filled. ``story_stage`` is one
     of the twelve production beats, ``beat_cut`` marks a required musical turn
@@ -309,6 +367,8 @@ def shot_seeds(blueprint, method=None):
     location, camera, capability requests, cost, QC, status) -- never invented
     here.
     """
+    if isinstance(lyric_map, dict) and lyric_map.get("story_beats"):
+        return _lyric_seeds(blueprint, method, lyric_map)
     purpose = _purpose(method)
     beats = blueprint.get("story_beats") if isinstance(blueprint, dict) else None
     if not isinstance(beats, list):
@@ -345,7 +405,7 @@ def shot_seeds(blueprint, method=None):
     return out
 
 
-def storyboard_input(blueprint, method=None):
+def storyboard_input(blueprint, method=None, lyric_map=None):
     """The seeds as 14.1 storyboard cards: the gate needs a non-blank
     ``story_stage`` and ``viewer_understanding`` on every shot, and the 14.3
     contract beside it."""
@@ -354,7 +414,7 @@ def storyboard_input(blueprint, method=None):
               "viewer_understanding": s["visual_objective"],
               "contract": s["contract"],
               "turn": s["beat_cut"]}
-             for s in shot_seeds(blueprint, method)]
+             for s in shot_seeds(blueprint, method, lyric_map)]
     return {"cards": cards,
             "ready": bool(cards) and all(
                 c["story_stage"] and c["viewer_understanding"] for c in cards)}
@@ -375,14 +435,14 @@ def music_request_input(blueprint, method=None):
             "turns": musical_turns(blueprint, method)}
 
 
-def production_map(blueprint, method=None):
+def production_map(blueprint, method=None, lyric_map=None):
     """Every production projection in one record: the twelve-beat teaching map,
     the four turns, the shot seeds, the storyboard cards and the music inputs.
     The stage that needs one calls the function above; this is for a receipt."""
     return {"teaching_functions": teaching_map(_purpose(method)),
             "turns": musical_turns(blueprint, method),
-            "shot_seeds": shot_seeds(blueprint, method),
-            "storyboard": storyboard_input(blueprint, method),
+            "shot_seeds": shot_seeds(blueprint, method, lyric_map),
+            "storyboard": storyboard_input(blueprint, method, lyric_map),
             "music_request": music_request_input(blueprint, method)}
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 
 _CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,7 +41,8 @@ WORLD_BIBLE_LEGACY_RELPATH = os.path.join("world", "world-bible.json")
 
 #: Character-bible fields that are not identity text.
 _NOT_IDENTITY = frozenset({"id", "approved_reference_asset_ids", "wardrobe_rules",
-                           "accessories", "expression_range", "prohibited_drift"})
+                           "accessories", "expression_range", "prohibited_drift",
+                           "heritage_ethnicity"})
 #: The lock's text blocks that must carry no text invitation (``text_rules`` is the one
 #: block that talks about words, to ban them).
 TEXT_CHECKED_BLOCKS = ("look", "identity", "wardrobe", "expression", "negatives")
@@ -73,6 +75,57 @@ def read_world(run_dir):
         if isinstance(doc, dict):
             return doc, rel, sha
     return None, None, None
+
+
+def _no_photo(text):
+    """A look lock bans the word 'photo'. A bible line that points at 'the approved
+    reference photo' points at a picture the prompt never carries as text; it says
+    'approved face reference' instead (the reference rides on the request itself)."""
+    text = re.sub(r"(?i)\b(?:the\s+)?(?:approved\s+)?reference\s+photo(?:graph)?s?\b",
+                  "the approved face reference", text)
+    return re.sub(r"(?i)\bphoto(?:graph)?s?\b", "reference", text)
+
+
+def _article(word):
+    return "an" if str(word or "").strip()[:1].lower() in "aeiou" else "a"
+
+
+def _heritage_sentence(who, c):
+    """First sentence of a character's identity: age and the client's own heritage
+    words, e.g. 'X is a 50-year-old African American woman.' Empty when the bible
+    holds no heritage answer: nothing is invented."""
+    her = fact(c.get("heritage_ethnicity"))
+    if not her:
+        return ""
+    age = fact(c.get("age_band"))
+    body = ("%s %s" % (age, her)).strip()
+    return "%s is %s %s." % (who, _article(body), body)
+
+
+def _heritage_answers(run_dir, bible, approval):
+    """``{character_id: the client's own heritage words}`` from the intake answer
+    (``brief.json`` character_ethnicity, for the named lead) and the approval record."""
+    out = {}
+    chars = [c for c in bible.get("characters") or [] if isinstance(c, dict)]
+    brief, _ = _read(run_dir, "brief.json")
+    brief = brief if isinstance(brief, dict) else {}
+    ans = str(brief.get("character_ethnicity") or "").strip()
+    if ans and chars:
+        name = str(brief.get("character_name") or "").strip().lower()
+        lead = next((c for c in chars if str(c.get("name") or "").strip().lower() == name),
+                    chars[0])
+        out[lead.get("id")] = ans
+    for key in ("heritage_ethnicity", "character_ethnicity"):
+        rec = (approval or {}).get(key)
+        if isinstance(rec, dict):
+            out.update({k: str(v).strip() for k, v in rec.items() if str(v).strip()})
+        elif isinstance(rec, str) and rec.strip() and chars:
+            out.setdefault(chars[0].get("id"), rec.strip())
+    return out
+
+
+def _squash(text):
+    return " ".join(str(text or "").lower().split())
 
 
 def _label(key):
@@ -113,13 +166,14 @@ def _brands(run_dir):
             if isinstance(brief.get(k), str) and brief[k].strip()]
 
 
-def _negatives(world, bible, root=None, brands=(), owned=""):
+def _negatives(world, bible, root=None, brands=(), owned="", extra_bans=()):
     from prompt_templates import prompt_templates as PT
     h3 = PT.load("model", "minimax-h3", root=root)
     items = list((h3.get("fragments") or {}).get("BASE_NEGATIVES") or [])
     for c in bible["characters"]:
         items += ["no %s" % d for d in (c.get("prohibited_drift") or []) if str(d).strip()]
     items += [str(n).strip() for n in (world.get("never_list") or []) if str(n).strip()]
+    items += list(extra_bans or ())
     items = [t for t in (_ST.still_safe(i, brands) for i in items) if t]
     # One ban per clause (a compound item is split), a statement that talks about
     # words ("first-frame words stay exact", "no new writing", "no lettering") is not
@@ -152,7 +206,10 @@ def build_picture_lock(run_dir, root=None):
     if world is None:
         raise LockError("WORLD_BIBLE_MISSING", "%s is not on this run" % WORLD_BIBLE_RELPATH)
     bible, char_srcs = _approved_characters(run_dir)
+    approval_doc, _a = _read(run_dir, CHARACTER_APPROVAL_RELPATH)
     _check_cast(world, bible)
+    from client_constraints import client_constraints as CC
+    constraints = CC.load(run_dir) or {}
     brands = _brands(run_dir)
 
     # The palette sentence lives in the h3 block and again in look.palette: merge the
@@ -174,13 +231,30 @@ def build_picture_lock(run_dir, root=None):
         for k, v in c.items():
             if k in _NOT_IDENTITY:
                 continue
-            clauses = _ST.drop_restated([t.strip() for t in fact(v).split(";") if t.strip()], wr)
+            clauses = _ST.drop_restated([_no_photo(t.strip()) for t in fact(v).split(";")
+                                         if t.strip()], wr)
             if clauses:
                 fields.append("%s: %s" % (_label(k), "; ".join(clauses)))
-        identity.append(_ST.tidy("%s (approved character %s, bible revision %s). %s."
-                                 % (who, c.get("id"), bible.get("revision"), ". ".join(fields))))
+        identity.append(_ST.tidy("%s%s (approved character %s, bible revision %s). %s."
+                                 % (_heritage_sentence(who, c) + " " if _heritage_sentence(who, c)
+                                    else "", who, c.get("id"), bible.get("revision"),
+                                    ". ".join(fields))))
         if fact(c.get("expression_range")):
             expression.append(_ST.tidy("%s's expression range: %s." % (who, fact(c["expression_range"]))))
+    # A heritage the client stated (intake answer or approval record) must reach the
+    # identity block word for word; a record that drops it is refused.
+    for cid, said in _heritage_answers(run_dir, bible, approval_doc).items():
+        mine = [t for c, t in zip(bible["characters"], identity) if c.get("id") == cid]
+        if mine and _squash(said) not in _squash(mine[0]):
+            raise LockError("IDENTITY_HERITAGE_DROPPED",
+                            "the client said %r for character %r, and the identity block does "
+                            "not hold those words; put them in the bible's heritage_ethnicity"
+                            % (said, cid))
+    # The client's expression rules go into the expression block of every picture; a
+    # clause that names a forbidden expression word belongs on the AVOID line instead.
+    rule_pos, rule_neg = CC.split_expression_rules(constraints.get("expression_rules"))
+    if rule_pos:
+        expression.append(_ST.tidy("Expression rules: %s." % "; ".join(rule_pos)))
     # The lock carries no place block: nothing the World Bible says is true of every
     # still (its places differ, its light changes by place and hour, its set pieces and
     # time jumps belong to one still). Each still's place comes only from its own
@@ -189,7 +263,7 @@ def build_picture_lock(run_dir, root=None):
     blocks = {"look": _ST.tidy(look_text), "identity": " ".join(identity),
               "wardrobe": " ".join(wardrobe), "expression": " ".join(expression),
               "text_rules": AP.NO_TEXT_BLOCK,
-              "negatives": _negatives(world, bible, root, brands, owned)}
+              "negatives": _negatives(world, bible, root, brands, owned, rule_neg)}
     blocks = {k: v for k, v in blocks.items() if v}
     for k in TEXT_CHECKED_BLOCKS:       # the whole lock is checked, not only the shot part
         found = _ST.invitations(blocks.get(k, ""), brands)

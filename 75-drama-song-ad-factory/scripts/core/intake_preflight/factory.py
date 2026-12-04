@@ -2765,15 +2765,35 @@ def _seeds_into_storyboard(run_dir, method):
     mp = _core_mod("method_plan")
     if mp is None or not isinstance(method, dict) or not blueprint:
         return {"available": False}
+    lyric_map = None
+    if (Path(run_dir) / "creative" / "lyrics.json").is_file():
+        # The approved lyrics are the only source of what a clip says. A run that has
+        # them never writes seeds from the draft blueprint cues: the lyric map is
+        # loaded (or built from the picked song's word timing) first, else nothing
+        # is written and the stage says why.
+        lm = _core_mod("lyric_map")
+        if lm is None:
+            return {"available": False, "detail": "LYRIC_MAP_UNAVAILABLE: lyric_map module"}
+        lyric_map = lm.load_lyric_map(run_dir)
+        if lyric_map is None:
+            try:
+                lyric_map = lm.write_lyric_map(run_dir)
+            except Exception as exc:              # noqa: BLE001
+                return {"available": False,
+                        "detail": ("%s (shot seeds not written: draft blueprint cue lyrics "
+                                   "and times are never used when approved lyrics exist)"
+                                   % str(exc))[:400]}
     try:
-        seeds = mp.shot_seeds(blueprint, method)
+        seeds = mp.shot_seeds(blueprint, method, lyric_map)
     except Exception as exc:                      # noqa: BLE001
         return {"available": False, "detail": str(exc)[:200]}
     path = Path(run_dir) / "storyboard" / "shot-seeds.json"
-    out = {"available": True, "seeds": len(seeds)}
+    out = {"available": True, "seeds": len(seeds),
+           "lyric_source": "lyric_map" if lyric_map else "blueprint"}
     try:
         _write_json(path, {"seeds": seeds,
-                           "source": "method_plan.shot_seeds"})
+                           "source": ("method_plan.shot_seeds" if not lyric_map
+                                      else "method_plan.shot_seeds+lyric_map")})
         out["written"] = True
     except OSError:
         out["written"] = False
@@ -2824,11 +2844,85 @@ def _agnes_frame_path(run_dir, n, role):
     return Path(FP.picture_path(str(run_dir), int(n), role))
 
 
+def _screen_clips(run_dir):
+    """``({"N/role": "phone"|"laptop"}, error_code)``: the clips the client's recorded
+    constraints show a device on. An unreadable constraints file is an error code, never
+    "no screens"."""
+    cc = _core_mod("client_constraints")
+    if cc is None:
+        return {}, None
+    try:
+        doc = cc.load(run_dir)
+    except Exception as exc:                          # noqa: BLE001
+        return {}, str(getattr(exc, "code", None) or "CLIENT_CONSTRAINTS_UNREADABLE")
+    screens = (doc or {}).get("screens") if isinstance(doc, dict) else None
+    return (screens if isinstance(screens, dict) else {}), None
+
+
+def _segment_file(run_dir, n, stem, exts=(".png", ".jpg")):
+    """The saved picture ``stem`` of segment ``n`` (``.png`` first, then ``.jpg``), or None.
+    A picture saved under a retry name (``stem-r2``) counts too, the highest retry first,
+    as the dispatcher door accepts those keys."""
+    d = Path(run_dir) / "generation" / "segments" / ("segment-%d" % int(n))
+    retries = []
+    try:
+        for cand in d.iterdir():
+            m = re.fullmatch(re.escape(stem) + r"-r(\d+)", cand.stem)
+            if m and cand.suffix in exts:
+                retries.append((int(m.group(1)), exts.index(cand.suffix), cand))
+    except OSError:
+        pass
+    cands = [c for _, _, c in sorted(retries, key=lambda t: (-t[0], t[1]))]
+    cands += [Path(str(d / stem) + ext) for ext in exts]
+    for cand in cands:
+        try:
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _app_screen_file(run_dir, n, role, device):
+    """The client's own app screenshot for a clip's device: ``control/app-screens/seg-N-ROLE``
+    first, then ``control/app-screens/<device>`` (``.png`` or ``.jpg``); None when absent."""
+    base = Path(run_dir) / "control" / "app-screens"
+    for stem in ("seg-%d-%s" % (int(n), role), str(device)):
+        for ext in (".png", ".jpg", ".jpeg"):
+            cand = base / (stem + ext)
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _screen_composite_command(run_dir, n, role, device, plate, shot, replace_stale=False):
+    """The command that pastes the client's own screenshot onto the green plate and writes
+    ``keyframe-seg-N-ROLE.png`` (the file the video stage reads). Paths keep ``{RUN}``."""
+    run = str(Path(run_dir))
+
+    def rel(p):
+        p = str(p)
+        return "{RUN}" + p[len(run):] if p.startswith(run) else p
+    return shlex.join([
+        "python3", "scripts/core/screen_composite/screen_composite.py",
+        "--plate", rel(plate), "--screen", rel(shot),
+        "--out", "{RUN}/generation/segments/segment-%d/keyframe-seg-%d-%s.png" % (n, n, role),
+        "--orient", "portrait" if device == "phone" else "landscape"]
+        + (["--replace-stale"] if replace_stale else []))
+
+
 def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
-    """Two jobs per segment, start and end, skipping a picture already made."""
+    """Two jobs per segment, start and end, skipping a picture already made.
+
+    A clip the client's constraints show a device on is two steps, never one: the plate
+    (the job's own command, saved as ``plate-seg-N-ROLE``, the green screen left flat) and
+    then ``screen_composite``, which pastes the client's own app screenshot and writes
+    ``keyframe-seg-N-ROLE`` (the file the video stage reads). ``step`` names the one to run
+    now and ``steps`` lists both; the plate is never saved under the keyframe name."""
     jobs = []
     prepared = {}
     af = _approved_frames()
+    screens, screens_err = _screen_clips(run_dir)
     for n in range(1, int(total) + 1):
         if af is not None:
             af.adopt(run_dir, n)      # the approved pictures ARE the clip's pictures
@@ -2838,21 +2932,63 @@ def _agnes_keyframe_jobs(run_dir, total, command, delivered_s=None):
                 made = path.is_file() and path.stat().st_size > 0
             except OSError:
                 made = False
-            if made:
+            device = screens.get("%d/%s" % (n, role))
+            stale, stale_err = False, None
+            if made and device:
+                # A finished screen picture is a composited one. A picture under the
+                # keyframe name with no composite record and the green key area still in
+                # it is a raw plate: it is composited, never skipped as made.
+                try:
+                    sc = _core_mod("screen_composite")
+                    stale = bool(sc.needs_composite(path))
+                except Exception:                     # noqa: BLE001  cannot tell: never "made"
+                    stale, stale_err = True, "SCREEN_COMPOSITE_CHECK_UNAVAILABLE"
+            if made and not stale:
                 continue
-            job = {"segment": n, "role": role,
-                   "command": command.replace("{SEGMENT}", str(n))
-                                     .replace("{ROLE}", role),
+            plate_cmd = command.replace(
+                "keyframe-seg-{SEGMENT}-{ROLE}", "plate-seg-{SEGMENT}-{ROLE}"
+            ) if device else command
+            plate_cmd = plate_cmd.replace("{SEGMENT}", str(n)).replace("{ROLE}", role)
+            job = {"segment": n, "role": role, "command": plate_cmd,
                    "prepare": ("python3 scripts/core/agnes_plan/agnes_plan.py "
                                "still-files --run-dir \"$RUN\" --segment %d "
                                "--clips %d" % (n, int(total)))}
+            if device:
+                plate = _segment_file(run_dir, n, "plate-seg-%d-%s" % (n, role))
+                if stale and not plate:
+                    plate = path          # the raw plate under the keyframe name: no new picture
+                shot = _app_screen_file(run_dir, n, role, device)
+                out_here = Path(path).name == "keyframe-seg-%d-%s.png" % (n, role)
+                comp = (_screen_composite_command(run_dir, n, role, device, plate, shot,
+                                                  replace_stale=stale and out_here)
+                        if plate and shot else None)
+                job["screen"] = device
+                job["steps"] = [{"step": "plate", "command": plate_cmd,
+                                 "saves": "plate-seg-%d-%s" % (n, role)},
+                                {"step": "screen_composite", "command": comp,
+                                 "saves": "keyframe-seg-%d-%s" % (n, role)}]
+                if plate:
+                    job["step"] = "screen_composite"
+                    job["command"] = comp
+                    if not shot:
+                        job["held"] = "SCREEN_IMAGE_MISSING"   # the client's own screenshot
+                else:
+                    job["step"] = "plate"
+                if stale:
+                    job["stale_keyframe"] = True
+                if stale_err:
+                    job["held"] = stale_err
+                if screens_err:
+                    job["held"] = screens_err
+            elif screens_err:
+                job["held"] = screens_err
             # The prompt and request files this job reads are written from the
             # prompt templates, never by hand. A thin spec refuses by name and
             # the job is held rather than handed out with a hand-written prompt.
             if n not in prepared:
                 prepared[n] = _agnes_prepare_still_files(run_dir, n, total, delivered_s)
             err = prepared[n]
-            if err:
+            if err and job.get("step") != "screen_composite":
                 job["held"] = err      # do not run: the prompt files are not on disk
             if af is None:             # no binding module: refuse by name, never skip
                 job["held"] = AGNES_FRAME_BINDING_UNAVAILABLE
