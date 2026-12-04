@@ -36,6 +36,9 @@ SCOPES = {
         "23-ai-workforce-blueprint/templates/role-library",
         "23-ai-workforce-blueprint/master-orchestrator-dept",
         "23-ai-workforce-blueprint/suggested-roles",
+        # Physical SOP move (SUP-1796395796): files relocated into their
+        # department home must stay in the inventory the zero-loss gate walks.
+        "23-ai-workforce-blueprint/department-groups",
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
