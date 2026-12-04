@@ -1,1 +1,14 @@
-{"id":"personal-assistance","label":"Personal Assistance","charter":"The owner's inbox, calendar, errands, travel and personal support.","boundary":"Personal data and permissions remain separate from shared business operations.","specialties":["personal-assistant"],"industry":[],"library_only":["my-ai-coach"],"compatibility":[]}
+{
+  "id": "personal-assistance",
+  "label": "Personal Assistance",
+  "charter": "The owner's inbox, calendar, errands, travel and personal support.",
+  "boundary": "Personal data and permissions remain separate from shared business operations.",
+  "specialties": [
+    "personal-assistant"
+  ],
+  "industry": [],
+  "library_only": [
+    "my-ai-coach"
+  ],
+  "compatibility": []
+}

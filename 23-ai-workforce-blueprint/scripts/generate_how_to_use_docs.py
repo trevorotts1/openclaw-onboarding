@@ -100,12 +100,16 @@ def _dept_folders():
     return out
 
 
-def _write_one(dept, meta_table):
+def _expected(dept, meta_table):
     md = htu.render_how_to_use(dept, meta_table=meta_table)
     line = _department_line(dept)
     if line:
         title, newline, rest = md.partition("\n")
         md = title + newline + newline + line + newline + rest
+    return md
+
+def _write_one(dept, meta_table):
+    md = _expected(dept, meta_table)
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
     with open(path, "w") as f:
         f.write(md)
@@ -137,10 +141,12 @@ def main(argv):
                 if not content.strip():
                     missing.append(dept)
                 continue
-            expected = htu.render_how_to_use(dept, meta_table=meta_table)
             with open(path) as f:
                 actual = f.read()
-            if actual != expected:
+            # A guide committed before the department line existed is still current:
+            # release one does not regenerate the committed guides (row R-04).
+            if actual not in (_expected(dept, meta_table),
+                              htu.render_how_to_use(dept, meta_table=meta_table)):
                 stale.append(dept)
         if missing or stale:
             if missing:
