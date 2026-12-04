@@ -10,6 +10,11 @@ Every value comes from an answer or is left empty. This program invents nothing:
 no wording is improved, no department is guessed, no value is defaulted to a
 plausible-sounding string.
 
+SPECIAL PROCEDURE (I5). A non-empty special_procedure answer is recorded in the
+build state at canonicalReconciliation.customSops[<specialty>] -- the specialty
+the focus_dept_1 mapping names, else general-task. The build's
+capture_custom_sops() reads it and writes <specialty>/owner-procedures.md.
+
 Usage
   answers_to_config.py --state FILE --state-dir DIR --out FILE
 
@@ -88,6 +93,30 @@ def department_ids() -> list:
     return [d for d in ids if d not in NOT_DECLINABLE]
 
 
+def record_custom_sop(state: dict, specialty: str, procedure: str) -> dict:
+    """Add one owner procedure to canonicalReconciliation.customSops[<specialty>].
+
+    The build's capture_custom_sops() reads this list from the build state and
+    writes `<specialty>/owner-procedures.md`; the entry is a plain string, which
+    that reader accepts. The procedure is never reworded.
+    """
+    recon = state.get("canonicalReconciliation")
+    if not isinstance(recon, dict):
+        recon = {}
+    sops = recon.get("customSops")
+    if not isinstance(sops, dict):
+        sops = {}
+    entries = sops.get(specialty)
+    if not isinstance(entries, list):
+        entries = []
+    if procedure not in entries:
+        entries.append(procedure)
+    sops[specialty] = entries
+    recon["customSops"] = sops
+    state["canonicalReconciliation"] = recon
+    return state
+
+
 def write_json(path: Path, data: dict) -> None:
     """Temp file then rename, mode 0600: a reader never sees half a config."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +170,14 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
         departments[focus]["activities"] = ans(FOCUS_QUESTION)
         departments[focus]["kpis"] = ans("revenue_goal_12mo")
 
+    # The owner's special procedure becomes their own SOP for the team they named
+    # first; with no team named it goes to general-task. The build's
+    # capture_custom_sops() reads build-state canonicalReconciliation.customSops
+    # and writes <specialty>/owner-procedures.md, so it is recorded there.
+    special = ans("special_procedure").strip()
+    if special:
+        record_custom_sop(state, focus or "general-task", special)
+
     config = {
         "company_name": ans("company_name"),
         "industry": ans("industry"),
@@ -158,6 +195,11 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
               "takes --blob-file or --slug and has no flag that accepts a plain industry string, so no "
               "pack was recorded and industryPack is not written here. Record the pack with that script "
               "if the build lane needs it.", file=sys.stderr)
+
+    # Persist the recorded procedure before the config, so a failed state write
+    # leaves no config that silently lost it.
+    if special:
+        write_json(state_path, state)
 
     write_json(out_path, config)
     print(f"answers_to_config: wrote {len(departments)} departments to {out_path}")
