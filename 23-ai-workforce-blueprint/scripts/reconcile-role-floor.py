@@ -47,6 +47,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import create_role_workspaces as crw  # noqa: E402
+from department_layout import iter_specialties  # noqa: E402
 
 INDEX = SKILL_DIR / "templates" / "role-library" / "_index.json"
 NN = re.compile(r"^(\d+)[-_](.+)$")
@@ -113,10 +114,13 @@ def library_departments(departments, aliased):
     nm = df.load_naming_map()
     canon = lambda d: df.canonical_slug_for(d, nm) or d  # noqa: E731
     declined = df.declined_set(df.load_build_state())  # normalized ids
-    on_disk = {canon(p.name): p.name for p in departments.iterdir() if p.is_dir()}
+    specs = {}
+    for _department, specialty, real in iter_specialties(departments):
+        specs.setdefault(specialty, real.name)
+    on_disk = {canon(s): n for s, n in specs.items()}
     out = []
     for dept in sorted(json.loads(INDEX.read_text()).get("departments", {})):
-        if (departments / dept).is_dir() or {df._norm(dept), df._norm(canon(dept))} & declined:
+        if dept in specs or {df._norm(dept), df._norm(canon(dept))} & declined:
             continue
         if canon(dept) in on_disk:
             aliased[dept] = on_disk[canon(dept)]
@@ -139,15 +143,15 @@ def main(argv=None):
     cfg = config_text()
     report = {"apply": a.apply, "departments": str(departments), "renamed": {}, "conflicts": {}, "gap": {}}
     gap = {}
-    for dept_dir in sorted(p for p in departments.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))):
-        lib = library_roles(dept_dir.name)
+    for _department, dept_slug, dept_dir in iter_specialties(departments):
+        lib = library_roles(dept_slug)
         if not lib:
             continue
         renames, conflicts = plan_renames(dept_dir, lib, cfg)
         if renames:
-            report["renamed"][dept_dir.name] = [f"{s.name} -> {t.name}" for s, t in renames]
+            report["renamed"][dept_slug] = [f"{s.name} -> {t.name}" for s, t in renames]
         if conflicts:
-            report["conflicts"][dept_dir.name] = [f"{s} -> {t}: {why}" for s, t, why in conflicts]
+            report["conflicts"][dept_slug] = [f"{s} -> {t}: {why}" for s, t, why in conflicts]
         if a.apply:
             for src, dst in renames:
                 src.rename(dst)
@@ -155,13 +159,15 @@ def main(argv=None):
         present |= {key(dst.name) for _, dst in renames}
         missing = [s for s in lib if key(s) not in present]
         if missing:
-            gap[dept_dir.name] = {"kind": "roster", "missing_roles": missing}
+            gap[dept_slug] = {"kind": "roster", "missing_roles": missing}
     aliased = {}
     extra = []
     if a.add_library_departments:
         extra = library_departments(departments, aliased)
     elif a.add_floor_departments:
-        extra = [d for d in floor_departments(departments) if crw.resolve_dept_dir(departments, d) is None]
+        present_slugs = {s for _d, s, _r in iter_specialties(departments)}
+        extra = [d for d in floor_departments(departments)
+                 if d not in present_slugs and crw.resolve_dept_dir(departments, d) is None]
     for dept in extra:
         if library_roles(dept):
             gap[dept] = {"kind": "roster", "missing_roles": library_roles(dept)}
