@@ -45,6 +45,7 @@ SCOPES = {
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         # Physical SOP move (SUP-1796395796): department homes under
         # department-groups/<dept>/ hold the moved files; the old path keeps
         # a symlink alias (skipped here) and MOVE-MAP.json records old->new.
@@ -57,6 +58,8 @@ SCOPES = {
 >>>>>>> wfc/sopmove-personal-assistance
 =======
 >>>>>>> wfc/sopmove-quality-reliability
+=======
+>>>>>>> wfc/sopmove-sales-partnerships
         "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
