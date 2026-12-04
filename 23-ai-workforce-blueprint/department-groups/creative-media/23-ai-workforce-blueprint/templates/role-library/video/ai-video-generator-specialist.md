@@ -250,7 +250,7 @@ This role contributes to the company revenue cascade by: **enabling video conten
 **Hand to:** Video Editor (for timeline integration); Head of Video Production (for quality review)
 **Failure mode:** Accepting the first generation that looks "good enough" without running multiple variants or refining prompts. AI generation rewards iteration; invest in it (within the approved budget cap).
 
-### SOP 9.3 — Presenter-Led Content (avatar / synthetic presenter)
+### SOP 9.3 — AI Avatar/Synthetic Presenter Video Production
 
 **When to run:** When a request asks for presenter-led / talking-head video
 **Frequency:** 1-5 times per month
@@ -264,8 +264,8 @@ This role contributes to the company revenue cascade by: **enabling video conten
 1. **Legal and ethical clearance (mandatory before any work):** If a real person's likeness/voice is involved, require written permission, a disclosure plan, and a defined usage scope, all documented in the project file. No documented permission → do not proceed. (Voice cloning of a real person via any voice model requires the same explicit permission.)
 2. **Scope + access decision (feasibility):** Decide among the three avatar options above. If the client needs HeyGen with no key set, run the capability-equivalence engine (SOP 9.6) — give the three-way choice (give the key / create it / use the Kie-native avatar equivalent) and pause for their decision; if a Kie-native avatar or narrated footage satisfies the brief, proceed on Kie.
 3. **Script optimization for voice delivery (15-30 min):** Shorter sentences; precise punctuation (drives pacing/intonation); pronunciation guidance for brand/industry terms; emotion markers where the voice model supports them.
-4. **Generation and quality check (async):** (a) synthesize the narration (ElevenLabs, Kie-first); (b) generate the avatar (Kie-native or BYOK HeyGen) or matching footage with the chosen video model; (c) review voice naturalness, footage quality/artifacts, and lip-sync feel; regenerate the specific segment(s) with issues.
-5. **Post-production integration (15-30 min):** With ffmpeg, lay the narration over the footage/avatar, add B-roll/graphics for visual variety, add the AI disclosure as specified in clearance, and deliver with clear AI-generated labeling.
+4. **Avatar configuration + generation and quality check (async):** (a) configure the avatar — select or upload the approved presenter likeness, choose a brand-consistent background, set the framing (centered, eye-level, medium shot for most content), and configure the authorized voice (test it on a sample paragraph before the full run); (b) synthesize the narration (ElevenLabs, Kie-first); (c) generate the avatar (Kie-native or BYOK HeyGen) or matching footage with the chosen video model; (d) review voice naturalness, footage quality/artifacts, lip-sync feel, natural head/body movement, and emotional appropriateness; regenerate the specific segment(s) with issues.
+5. **Post-production integration (15-30 min):** With ffmpeg, lay the narration over the footage/avatar (export with transparency where the avatar tool supports it, or with the intended background), add B-roll/graphics for visual variety, add the AI disclosure as specified in clearance, and deliver with clear AI-generated labeling.
 **Outputs:** Presenter-style video (Kie avatar, BYOK HeyGen, or narrated footage), with documented permissions and disclosure — or a logged SOP-9.6 notification if a HeyGen key was required and not yet supplied
 **Hand to:** Video Editor (integration); Head of Video Production (final review incl. disclosure verification, and any BYOK-key decision)
 **Failure mode:** Silently substituting or skipping when HeyGen is named but its key is missing, or using AI-generated presenter footage to deceive. Presenter content must be disclosed; a missing-key situation is a notification (SOP 9.6), never a silent workaround.

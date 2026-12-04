@@ -1,0 +1,1 @@
+../../../../../templates/role-library/video/crm-specialist-video-version.md
