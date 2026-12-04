@@ -52,7 +52,7 @@ def make_run(choice="yes", *, governed=False):
     sb = os.path.join(run, "storyboard")
     os.makedirs(sb)
     os.makedirs(os.path.join(run, "control"))
-    shots, contracts, stills = [], {}, {}
+    shots, contracts, stills, ends = [], {}, {}, {}
     for i in range(3):
         sid = "s%d" % (i + 1)
         shots.append({"shot_id": sid, "song_start": i * 8.0, "song_end": i * 8.0 + 8.0,
@@ -72,9 +72,12 @@ def make_run(choice="yes", *, governed=False):
                           "visible_emotion": "stuck"}
         stills[sid] = os.path.join(sb, sid + ".png")
         open(stills[sid], "wb").write(b"png")
+        ends[sid] = os.path.join(sb, sid + "-end.png")
+        open(ends[sid], "wb").write(b"end-png")
     json.dump({"shots": shots}, open(os.path.join(sb, "shot-list.json"), "w"))
     json.dump(contracts, open(os.path.join(sb, "contracts.json"), "w"))
     json.dump(stills, open(os.path.join(sb, "stills.json"), "w"))
+    json.dump(ends, open(os.path.join(sb, "end-stills.json"), "w"))
     if governed:
         # The two factory-next assertions require a real production handoff,
         # legal stage transitions/artifacts and current whole-script decisions.
@@ -129,8 +132,8 @@ class World:
 
     def send(self, message, images):
         self.events.append(("message", message))
-        for n, img in images:
-            self.events.append(("image", n, img))
+        for n, img, *role in images:
+            self.events.append(("image", n, img, *role))
 
     def video_submit(self, run):
         gate = json.load(open(os.path.join(run, "storyboard", "gate.json")))
@@ -168,14 +171,16 @@ def nxt(run):
     return FACTORY.cmd_next(A)
 
 
-def test_yes_sends_card_and_three_images_before_any_video():
+def test_yes_sends_card_and_three_anchor_pairs_before_any_video():
     run, w = make_run("yes", governed=True), World()
     env = nxt(run)
     check("next refuses the video command before approval",
           env["outcome"] == "waiting" and env["reason_code"] == "storyboard-approval-required", env)
     r = AR.run(run, w.send)
-    check("message then 3 images, in shot order", w.kinds() == ["message", "image", "image", "image"]
-          and [e[1] for e in w.events[1:]] == [1, 2, 3], w.events)
+    assert w.kinds() == ["message"] + ["image"] * 6
+    assert [(e[1], e[3]) for e in w.events[1:]] == [(i, role) for i in (1, 2, 3)
+                                                   for role in ("start", "end")]
+    assert "end = shot" not in w.events[0][1], "Agnes clip mapping is not H3 routing"
     check("message carries every card", all(("line %d" % i) in w.events[0][1] for i in (1, 2, 3)))
     check("run recorded as waiting", r["action"] == "waiting" and not AR.gate_open(run)
           and json.load(open(os.path.join(run, "storyboard", "approval.json")))["state"] == "pending")
@@ -195,8 +200,9 @@ def test_yes_sends_card_and_three_images_before_any_video():
     n = len(w.events)
     r = AR.run(run, w.send, reply="shot 2: change standing at the sink", make_still=make_still)
     sent = w.events[n:]
-    check("edit re-sends exactly one shot: 1 message + 1 image", [e[0] for e in sent] == ["message", "image"]
-          and sent[1][1] == 2 and "standing at the sink" in sent[0][1] and "Shot 1 " not in sent[0][1], sent)
+    assert [e[0] for e in sent] == ["message", "image", "image"]
+    assert [e[1] for e in sent[1:]] == [2, 2] and "standing at the sink" in sent[0][1]
+    assert "Shot 1 " not in sent[0][1]
     check("still pending after edit", not AR.gate_open(run))
     # GO
     r = AR.run(run, w.send, reply="GO")
@@ -258,8 +264,7 @@ def test_card_answer_reaches_runner():
     run, w, r = card_then_run("1")
     rec = json.load(open(os.path.join(run, "control", "card-receipt.json")))
     check("card Yes -> receipt true", rec["storyboard_approval"] is True, rec)
-    check("card Yes -> message + 3 stills, gate closed", w.kinds() == ["message", "image", "image", "image"]
-          and not AR.gate_open(run), w.events)
+    assert w.kinds() == ["message"] + ["image"] * 6 and not AR.gate_open(run)
     run = make_run(None)
     AR.run(run, w.send)
     check("no receipt (old run) = Yes", not AR.gate_open(run))
@@ -286,16 +291,15 @@ def test_default_sender_uses_openclaw_message_send():
     finally:
         for obj, name, old in reversed(mp.saved):
             setattr(obj, name, old)
-    check("one message carries the card and all three stills",
-          len(sent) == 1 and [os.path.basename(m) for m in ATS.media(sent[0])] ==
-          ["s1.png", "s2.png", "s3.png"], sent)
+    assert len(sent) == 1 and [os.path.basename(m) for m in ATS.media(sent[0])] == [
+        name for i in (1, 2, 3) for name in ("s%d.png" % i, "s%d-end.png" % i)]
     check("no file path in the text", os.path.join(run, "storyboard") not in ATS.text(sent[0]),
           ATS.text(sent[0]))
 
 
 if __name__ == "__main__":
     test_default_sender_uses_openclaw_message_send()
-    test_yes_sends_card_and_three_images_before_any_video()
+    test_yes_sends_card_and_three_anchor_pairs_before_any_video()
     test_unapproved_video_is_blocked()
     test_no_auto_approves_silently()
     test_card_answer_reaches_runner()

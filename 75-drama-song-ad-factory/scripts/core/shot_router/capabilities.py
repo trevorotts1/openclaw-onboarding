@@ -7,8 +7,8 @@ table hard-coded in this file:
   locator ``prompt_limits.find_catalogs()``. Start-plus-end support is derived
   from the entry's own ``control_fields`` and ``max_reference_images``: a model
   takes both pictures in ONE request only when it declares a first-frame field
-  AND a last-frame field AND room for two reference images. H3 declares both
-  fields but one image, so it is derived as NOT supporting both -- never assumed.
+  AND a last-frame field AND room for two images. Official KIE H3 I2V
+  supports the pair; frame_support carries that verified contract.
 * A picture-provider capability record (``picture-providers.json`` beside this
   file), or the newest GPT-image entry of an image catalog when one is handed
   in. The record says whether the provider takes reference pictures and how many.

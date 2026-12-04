@@ -225,6 +225,12 @@ def _frame_plan(shot, per_clip, reason):
     if _is_lipsync(shot):
         return ([{"role": "start", "status": "planned"}], 1, False,
                 "END_FRAME_UNSUPPORTED:lip-sync (audio-driven from one picture)")
+    from frame_support import h3_reference_shot
+    if h3_reference_shot(shot):
+        # A composition picture can be shown in the storyboard; it is not a
+        # request start or end frame and is not an automatic tenth reference.
+        return ([{"role": "start", "status": "planned"}], 1, False,
+                "H3_REFERENCE_ROUTE: no start/end frames sent")
     if per_clip == 2:
         return ([{"role": r, "status": "planned"} for r in FRAME_ROLES],
                 2, True, None)
