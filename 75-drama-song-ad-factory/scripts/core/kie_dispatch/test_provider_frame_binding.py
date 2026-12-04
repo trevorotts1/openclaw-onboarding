@@ -274,8 +274,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
             self.run = self.run.parent / ("reference-run-%d" % count)
             refs = ["https://example.invalid/ref-%d.png" % i for i in range(count)]
             ref_model = "minimax-h3/reference-to-video"
-            self.prepare_run({"s1": {"model": ref_model, "route": "nine_picture",
-                                      "reference_image_urls": refs}})
+            self.prepare_run({"s1": {"route": ref_model, "reference_image_urls": refs}})
             approved = self.authority["approved_storyboard"]
             shot_json = json.loads(Path(approved["shot_list_path"]).read_text())
             from storyboard_director import approval_runner

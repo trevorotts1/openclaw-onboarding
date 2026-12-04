@@ -219,6 +219,22 @@ def test_yes_sends_card_and_three_anchor_pairs_before_any_video():
     check("second GO sends nothing", len(w.events) == n)
 
 
+def test_agnes_run_keeps_its_end_pictures_for_generic_editorial_routes():
+    run, world = make_run("yes"), World()
+    card = os.path.join(run, "control", "card-receipt.json")
+    with open(card, "w") as fh:
+        json.dump({"storyboard_approval": "yes", "agnes": {"answer": "yes"}}, fh)
+    board = os.path.join(run, "storyboard", "shot-list.json")
+    with open(board) as fh:
+        shots = json.load(fh)
+    shots["shots"][0]["route"] = "long_take"
+    with open(board, "w") as fh:
+        json.dump(shots, fh)
+    event = AR.run(run, world.send)
+    assert event["action"] == "waiting" and event["images"] == 6
+    assert "Clips sent to the video model" in world.events[0][1]
+
+
 def test_unapproved_video_is_blocked():
     run, w = make_run("yes"), World()
     AR.run(run, w.send)                        # pending, shots in gate.json do not exist yet
@@ -300,6 +316,7 @@ def test_default_sender_uses_openclaw_message_send():
 if __name__ == "__main__":
     test_default_sender_uses_openclaw_message_send()
     test_yes_sends_card_and_three_anchor_pairs_before_any_video()
+    test_agnes_run_keeps_its_end_pictures_for_generic_editorial_routes()
     test_unapproved_video_is_blocked()
     test_no_auto_approves_silently()
     test_card_answer_reaches_runner()

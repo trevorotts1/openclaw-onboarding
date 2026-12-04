@@ -232,6 +232,18 @@ def test_manifest_records_a_start_only_model_plainly():
     assert two["keyframes"][0]["frames_per_clip"] == 2
 
 
+def test_explicit_h3_references_do_not_change_an_agnes_pair():
+    source = _two_shots()[:1]
+    h3 = dict(source[0], route="minimax-h3/reference-to-video",
+              reference_image_urls=["https://example.invalid/ref.png"])
+    k = K.build_manifest([h3], model_id="minimax-h3/image-to-video")["keyframes"][0]
+    assert k["frames_per_clip"] == 1 and "H3_REFERENCE_ROUTE" in k["end_frame_reason"]
+    agnes = K.build_manifest([h3], model_id="agnes-video-2.5-flash")["keyframes"][0]
+    assert [f["role"] for f in agnes["frames"]] == ["start", "end"]
+    other = dict(source[0], route="long_take", model="agnes-video-2.5-flash")
+    assert K.build_manifest([other])["keyframes"][0]["frames_per_clip"] == 2
+
+
 def test_digest_changes_when_the_frames_change():
     one = K.build_manifest(_two_shots()[:1], model_id="happyhorse-1-1/image-to-video")
     two = K.build_manifest(_two_shots()[:1])

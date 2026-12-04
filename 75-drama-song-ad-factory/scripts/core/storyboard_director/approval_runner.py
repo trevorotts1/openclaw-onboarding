@@ -158,7 +158,7 @@ def end_frames_expected(run_dir):
     return None
 
 
-def _start_only(shots, contracts):
+def _start_only(shots, contracts, run_model=None):
     """Shots that do not use the storyboard end frame role."""
     from frame_support import h3_reference_shot
     out = set()
@@ -167,7 +167,7 @@ def _start_only(shots, contracts):
         flag = (s.get("lip_sync") or s.get("lipsync") or c.get("lip_sync")
                 or str(s.get("shot_type") or s.get("kind") or "").lower()
                 in ("lip_sync", "lipsync", "lip-sync"))
-        if flag or h3_reference_shot(s):
+        if flag or h3_reference_shot(s, run_model=run_model):
             out.add(s["shot_id"])
     return out
 
@@ -180,7 +180,9 @@ def _end_args(run_dir, shots, contracts):
     end = _load_end(run_dir)
     if end is None and expected:
         end = {}
-    start_only = _start_only(shots, contracts)
+    agnes = (_read(_p(run_dir, "control", "card-receipt.json"), {}) or {}).get("agnes")
+    run_model = "agnes-video-2.5-flash" if isinstance(agnes, dict) and agnes.get("answer") == "yes" else None
+    start_only = _start_only(shots, contracts, run_model)
     # Excluded routes must never acquire an end-frame revision from an
     # unrelated entry in a stale end-stills manifest.
     if end is not None:

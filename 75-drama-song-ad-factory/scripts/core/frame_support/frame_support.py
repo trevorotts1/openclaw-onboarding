@@ -57,16 +57,26 @@ def h3_https_url(value):
             and (port is None or 1 <= port <= 65535))
 
 
-def h3_reference_shot(shot):
-    """Recognize a storyboard's explicit H3 reference route, not a URL alone."""
+def h3_reference_shot(shot, run_model=None):
+    """Recognize a pinned H3 reference route, not a generic editing label alone."""
     if not isinstance(shot, dict):
         return False
-    if shot.get("model") == H3_REFERENCE_TO_VIDEO:
+    if run_model and run_model not in (H3_IMAGE_TO_VIDEO, H3_REFERENCE_TO_VIDEO, "minimax-h3/*"):
+        return False
+    # An explicit model is authoritative. Agnes and other models may share
+    # editorial labels such as long_take; those are not H3 request authority.
+    model = shot.get("model") or shot.get("model_id")
+    if model:
+        return model == H3_REFERENCE_TO_VIDEO
+    modes = {str(shot.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
+             for key in ("route", "video_route", "clip_route", "model_route",
+                         "picture_mode", "underlying_route")}
+    if modes & {"minimax_h3/reference_to_video", "h3_nine_picture", "h3_r2v"}:
         return True
-    modes = {"nine_picture", "9_picture", "h3_nine_picture", "h3_r2v",
-             "long_take", "reference_to_video", "reference_video"}
-    return any(str(shot.get(key) or "").strip().lower().replace("-", "_") in modes
-               for key in ("route", "picture_mode", "underlying_route"))
+    return ("reference_image_urls" in shot and bool(modes & {
+        "nine_picture", "ninepicture", "9_picture", "long_take",
+        "reference_to_video", "reference_video",
+    }))
 
 
 def h3_input_problem(model, inp):

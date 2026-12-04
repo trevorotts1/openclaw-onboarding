@@ -220,13 +220,13 @@ def _is_lipsync(shot):
         "lip_sync", "lipsync", "lip-sync")
 
 
-def _frame_plan(shot, per_clip, reason):
+def _frame_plan(shot, per_clip, reason, model_id=None):
     """(frames, frames_per_clip, end_supported, end_reason) for one shot."""
     if _is_lipsync(shot):
         return ([{"role": "start", "status": "planned"}], 1, False,
                 "END_FRAME_UNSUPPORTED:lip-sync (audio-driven from one picture)")
     from frame_support import h3_reference_shot
-    if h3_reference_shot(shot):
+    if h3_reference_shot(shot, run_model=model_id):
         # A composition picture can be shown in the storyboard; it is not a
         # request start or end frame and is not an automatic tenth reference.
         return ([{"role": "start", "status": "planned"}], 1, False,
@@ -270,7 +270,7 @@ def build_manifest(continuity, run_id=None, frames_per_clip=2, model_id=None):
         prev_end = b
         line_ids = list(shot.get("shows_line_ids") or shot.get("lyric_line_ids") or [])
         references = keyframe_references(shot)
-        frames, n_frames, end_ok, end_why = _frame_plan(shot, per_clip, why)
+        frames, n_frames, end_ok, end_why = _frame_plan(shot, per_clip, why, model_id)
         rows.append({
             "index": len(rows) + 1,
             "shot_id": sid,
