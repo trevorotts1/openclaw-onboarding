@@ -38,7 +38,12 @@ git -C "$repo" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 \
 git -C "$repo" rev-parse --verify --quiet "$head^{commit}" >/dev/null 2>&1 \
   || _die "cannot resolve head ref: $head"
 
-if ! diff_out="$(git -C "$repo" diff -U0 "$base...$head" 2>&1)"; then
+# Move/copy awareness: the department-group physical move re-adds a file's
+# existing bytes under a new path. With rename/copy detection those bytes are
+# a move, not an ADD, so a moved file's pre-existing host paths are not
+# re-flagged here. This does not weaken D-27: content that first appears in the
+# range (no identical twin on the base side) is still counted and judged.
+if ! diff_out="$(git -C "$repo" diff -U0 -M -C --find-copies-harder "$base...$head" 2>&1)"; then
   _die "git diff failed for $base...$head: $(printf '%s' "$diff_out" | head -2 | tr '\n' ' ')"
 fi
 
