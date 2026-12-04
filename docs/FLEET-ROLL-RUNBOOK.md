@@ -124,6 +124,37 @@ For **every** box, in this order, before applying any payload:
    vs. VPS Docker), the compose file path (VPS), the host-side `.env` path (VPS),
    the volume mounts carrying durable state, and the process manager (launchd vs.
    pm2). The payload path branches on this profile (Section 5).
+4. **Save the before receipt** (row F-02; read-only, prints hashes and booleans,
+   never a value):
+
+   ```bash
+   scripts/fleet-consolidation-receipt.sh --workspace "$HOME" \
+     > "<roll-dir>/receipts/<slug>.before.txt"
+   ```
+
+   After the payload and the health gate (Section 7) have both passed, save the
+   after receipt to `<slug>.after.txt` and compare:
+
+   ```bash
+   scripts/fleet-consolidation-receipt.sh --compare \
+     "<roll-dir>/receipts/<slug>.before.txt" \
+     "<roll-dir>/receipts/<slug>.after.txt"     # exit 0 = match
+   ```
+
+   The departments digest now uses the completion proof's own exclusion lists
+   (`DEPT_RUNTIME_DIRS`, `RUNTIME_FILE_NAMES` in
+   `23-ai-workforce-blueprint/scripts/workforce_completion.py`), so runtime
+   folders and the agents' memory/instruction files cannot report a false
+   mismatch on a live box.
+
+   **Wiring note.** `/big-fleet-roll` lives outside this repository
+   (`~/.claude/skills/big-fleet-roll` + `~/.claude/tools/bfr-roll.py`), so this
+   repo cannot call it. The per-box workflow that the skill runs must add these
+   two receipt calls around its payload, after
+   `preflight-credential-guard.sh snapshot` and before the payload, and before
+   the tool writes its JSON receipt. Until `bfr-roll.py` does that, run the two
+   commands above by hand on the box; the receipt is not a stop condition until
+   it is wired. Never edit a client box to add this.
 
 ---
 

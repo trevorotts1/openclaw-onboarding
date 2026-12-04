@@ -193,9 +193,19 @@ else
     label=$(basename "$(dirname "$root")")
     [ "$root" = "$WS/departments" ] && label="workspace"
     printf '\n[departments] %s\n' "$label"
-    python3 -I - "$root" <<'PY'
+    # Same exclusions as workforce_completion.py (DEPT_RUNTIME_DIRS and
+    # RUNTIME_FILE_NAMES): runtime folders and the agents' own memory and
+    # instruction files are rewritten by normal work and by every roll, so
+    # hashing them makes a live box report a false mismatch. Keep these two
+    # lists identical to the completion proof; test_fleet_consolidation_receipt.py
+    # asserts that they are.
+    EXCLUDE_DIRS="memory conversational-logs logs artifacts runs scripts intake fish-audio release-matrix contract"
+    EXCLUDE_FILES="MEMORY.md HEARTBEAT.md AGENTS.md TOOLS.md USER.md persona-matrix.md dept-default-models.json"
+    python3 -I - "$root" "$EXCLUDE_DIRS" "$EXCLUDE_FILES" <<'PY'
 import hashlib, os, sys
 root = sys.argv[1]
+ex_dirs = set(sys.argv[2].split())
+ex_files = set(sys.argv[3].split())
 rows = []
 for dirpath, dirnames, filenames in os.walk(root):
     dirnames.sort()
@@ -204,6 +214,13 @@ for dirpath, dirnames, filenames in os.walk(root):
         if os.path.islink(p) or not os.path.isfile(p):
             continue
         rel = os.path.relpath(p, root).replace(os.sep, "/")
+        parts = rel.split("/")
+        # parts[0] is the department; parts[1] is the subfolder (completion proof
+        # skips runtime subfolders at the same depth).
+        if len(parts) > 2 and parts[1].lower() in ex_dirs:
+            continue
+        if name in ex_files:
+            continue
         h = hashlib.sha256()
         with open(p, "rb") as f:
             for b in iter(lambda: f.read(1 << 20), b""):
