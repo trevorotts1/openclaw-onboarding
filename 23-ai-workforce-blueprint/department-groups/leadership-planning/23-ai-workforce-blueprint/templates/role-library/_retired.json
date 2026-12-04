@@ -1,0 +1,675 @@
+{
+  "schema": "openclaw/retired-artifacts@2",
+  "generated_at": "2026-11-15T00:14:09.564971+00:00",
+  "source_ref": "d397ab2a9f2807654bba496064b2cdd382e1b587",
+  "tracked_trees": [
+    "23-ai-workforce-blueprint/templates/role-library"
+  ],
+  "algo": {
+    "content_sha": "sha256 over hash-content-manifest.py normalize_canonical()"
+  },
+  "counts": {
+    "artifacts": 53,
+    "sops": 8,
+    "roles": 45,
+    "departments": 17
+  },
+  "artifacts": [
+    {
+      "lib_path": "templates/role-library/_stage1_drafts/openclaw-maintenance/system-health--uptime-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/openclaw-maintenance/system-health--uptime-specialist.md",
+      "dept": "_stage1_drafts",
+      "file": "system-health--uptime-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:0d99efa1933586e609ac3bab29f6c325d432498f14520331dced0dd6fcdb3a48"
+      ],
+      "retired_in": "1cc78bd6be4ed43f8170b76dcab0b2ac45ed70cf",
+      "retired_at": "2026-06-13T03:10:39-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/account-management/director-of-account-management.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management.md",
+      "dept": "account-management",
+      "file": "director-of-account-management.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:5b1a806f61170a3bce255bb871e0831498f546480e41400b19820f9b5366e80b"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/billing-finance/crm-specialist-phase2.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/billing-finance/crm-specialist-phase2.md",
+      "dept": "billing-finance",
+      "file": "crm-specialist-phase2.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:95ec440aae8d248163e6438397824c159cbe9e6a7cfb68c73d8ad3619f0df8a0"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/billing-finance/director-of-billing-finance.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/billing-finance/director-of-billing-finance.md",
+      "dept": "billing-finance",
+      "file": "director-of-billing-finance.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:7ab6832b443605e729fc6ce46368e755b501c1d3f281f8865bed5dec86d8ffa7"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/billing-finance/fp-a-forecasting-analyst-phase2.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/billing-finance/fp-a-forecasting-analyst-phase2.md",
+      "dept": "billing-finance",
+      "file": "fp-a-forecasting-analyst-phase2.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:cd1c56f49325cb61328f0e35b42049613b44236d16a868726a0cd7f0a8a7dfde"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/client-experience-booking/booking-coordinator.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator.md",
+      "dept": "client-experience-booking",
+      "file": "booking-coordinator.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:1db769045a833558c178d583550875030e229f2efd7b38ec2be5b1f25986219f"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/client-experience-booking/client-onboarding-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist.md",
+      "dept": "client-experience-booking",
+      "file": "client-onboarding-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:1f22d52a51300516f3a52889d8a15637fa9545ff73fe42013b740d9ec2b9264e"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/engineering/director-of-engineering.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering.md",
+      "dept": "engineering",
+      "file": "director-of-engineering.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:a0758baa9abeee1b674b9ad7d5b827025c621c6b2aeff1394016d959cc2f5635"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/engineering/qa-engineer.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer.md",
+      "dept": "engineering",
+      "file": "qa-engineer.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:20208068ea09266bb3916299ae84921a5e2568d9c19522aaefe3ad21ae6568f4"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/engineering/systems-engineer.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer.md",
+      "dept": "engineering",
+      "file": "systems-engineer.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:d3db37614ffdaa29b790b18296621044b2642ffd7748eb4badc3c6ed31e030e3"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/fish-audio/FISH-AUDIO-STRATEGIC-PLAN.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/fish-audio/FISH-AUDIO-STRATEGIC-PLAN.md",
+      "dept": "fish-audio",
+      "file": "FISH-AUDIO-STRATEGIC-PLAN.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:69223eb3fba8178ce884f175e9e00a32e01b0602bb35b312c2b9c54d172d1a53"
+      ],
+      "retired_in": "4256e87e4364c9c0049c4e3302bb42ea55790be0",
+      "retired_at": "2026-06-18T00:50:51-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/fish-audio/FISH-AUDIO-TAGS-MASTER.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/fish-audio/FISH-AUDIO-TAGS-MASTER.md",
+      "dept": "fish-audio",
+      "file": "FISH-AUDIO-TAGS-MASTER.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:ec744770fcac658c3b6864dc08f960a165f615a60cb4582699a6a09b420d87f9"
+      ],
+      "retired_in": "4256e87e4364c9c0049c4e3302bb42ea55790be0",
+      "retired_at": "2026-06-18T00:50:51-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/founding-member-concierge/concierge-lead.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead.md",
+      "dept": "founding-member-concierge",
+      "file": "concierge-lead.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:22d81388b83e6710b4e0f5ca575ec25dbb4c739a70935dcec222f378a3557719"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/founding-member-concierge/director-of-founding-member-concierge.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge.md",
+      "dept": "founding-member-concierge",
+      "file": "director-of-founding-member-concierge.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:b7ae8905800133122f8ac08fe594fdd3bcf27e366742c1162dd5f753b489d84b"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/founding-member-concierge/membership-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist.md",
+      "dept": "founding-member-concierge",
+      "file": "membership-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:8bd151315ee29bf2e63da7ba74c71fd60a2172f8f73fdd99a54896c2a9ed1ba0"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--asset-provenance-librarian.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--asset-provenance-librarian.md",
+      "dept": "graphics",
+      "file": "ROLE--asset-provenance-librarian.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:289a66e7e49854f3e2fc350f3f566f7e4ad11b2672fe4a02a3450af97bc71066"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--brand-systems-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--brand-systems-specialist.md",
+      "dept": "graphics",
+      "file": "ROLE--brand-systems-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:bfcecb30442b0c209628377746f14115b85de19d3eb18841163e193ba52d35af"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--deck-systems-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--deck-systems-specialist.md",
+      "dept": "graphics",
+      "file": "ROLE--deck-systems-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:cdf052ffc12d55ed25e17689b766aacaabcebdaff66284c11cf0ecb72aeed63d",
+        "sha256:0ce227cd0e0412c196afdaa5467e993dd1bf2f511d3c9ff3db2ee78944d06d0e"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--design-producer.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--design-producer.md",
+      "dept": "graphics",
+      "file": "ROLE--design-producer.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:24bdc9ff5667693de58db0db6a1021463efcdb273c25e09371ee26bcc11351f3"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--fidelity-tester.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--fidelity-tester.md",
+      "dept": "graphics",
+      "file": "ROLE--fidelity-tester.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:769569808b8deefef70de8e9a2ced8290a4e60190d5f0a241c28ba21c2516a87",
+        "sha256:45a1332fad4e08372ffcd163ecf3cfe259ec1f4e36eb64128ce58f8d9fbf1f41"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--generation-operator.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--generation-operator.md",
+      "dept": "graphics",
+      "file": "ROLE--generation-operator.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:3827ed8405457a002983d47f0b0b374752148cbb05e5c493dd82031addd19133"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--likeness-rights-officer.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--likeness-rights-officer.md",
+      "dept": "graphics",
+      "file": "ROLE--likeness-rights-officer.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:1f1076a010f48dcd98462e4b59a170069e2d690f0c9de593d883a199bbd06be3",
+        "sha256:996c529156ed17bdda7ccb32db37e9a95a8f296e6ade698571669d2d85330cba"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--motion-systems-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--motion-systems-specialist.md",
+      "dept": "graphics",
+      "file": "ROLE--motion-systems-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:0cbbe4a689525de825bdd657f5844379b53877d9f40fa2fde6fd950bbffba0b1"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--photo-shoot-director.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--photo-shoot-director.md",
+      "dept": "graphics",
+      "file": "ROLE--photo-shoot-director.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:781ca99cbb796a8be1da51d35d687a8e0ba6e88eedebf4b432653b30a702e4e5",
+        "sha256:1aa7f8938ee1d87e8c9312e1978ed01386f47d965b6a66456566d7435c940bfe"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--render-dispatcher.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--render-dispatcher.md",
+      "dept": "graphics",
+      "file": "ROLE--render-dispatcher.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:52d597d4870b4635bb1678f9ab0d1d27e25f319a4755fae5c6ebd596d76b8ba0"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--style-analyst.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--style-analyst.md",
+      "dept": "graphics",
+      "file": "ROLE--style-analyst.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:93b4315c7a31d5120ab28f97cead3b78410c7f69799cabfeb13221f636dc490e",
+        "sha256:c77ba3da9767a6b5f7b88f294dde173f24c4d45b083490386529ab422d816ba1",
+        "sha256:64fb28698fd221ebe2f94310b0269da81c5a5cf0d7a03e2001fe681800584046"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--style-librarian.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--style-librarian.md",
+      "dept": "graphics",
+      "file": "ROLE--style-librarian.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:ef0b09ebe0674c8ac89ee2778de2c923e6713cc644b4b082154f050211feb344",
+        "sha256:c5b3b3e497648b6eb37f2824a447c092f827e4302deb7ca4b5760f29a0306c0b"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/ROLE--style-steward.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/ROLE--style-steward.md",
+      "dept": "graphics",
+      "file": "ROLE--style-steward.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:fe2790684bf5d69c86a40a4e64bf885960c53c2d412c6c36a08c93cd520527e5"
+      ],
+      "retired_in": null,
+      "retired_at": null
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/chief-design-officer-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/chief-design-officer-sops.md",
+      "dept": "graphics",
+      "file": "chief-design-officer-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:fe89c47d9233bf77e8eb56da2f0d297cf3ba76fd68512636c5783a9b5737f148",
+        "sha256:37566ec6c5426a89a74f030d0acee7d9b165797cc0cd65485328de23c33c50fc"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/deck-systems-specialist-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/deck-systems-specialist-sops.md",
+      "dept": "graphics",
+      "file": "deck-systems-specialist-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:736bbf7311e9d13b8540a8c4ebef2ad3089dcd2e2b75ec4284c5fa7ddf967fbf",
+        "sha256:4eb66f0cad8436a641c53429b574945d6a955ac236487197dbf1b3df778a4fdd"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/fidelity-tester-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/fidelity-tester-sops.md",
+      "dept": "graphics",
+      "file": "fidelity-tester-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:bb4617921eebaec35d48c7fb26c631a3fe0d2afa515abe102cd1c19d375f8eb3",
+        "sha256:90111133b9e945ce2cb260322cec59fd184bc22b9dff82dd9966203be1d7ed22"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/generation-operator-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/generation-operator-sops.md",
+      "dept": "graphics",
+      "file": "generation-operator-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:959059a2b6d035ad70a614b059b3c8826b7d847040e70c1c526cd8a1a6a05164"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/healer-graphics-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/healer-graphics-sops.md",
+      "dept": "graphics",
+      "file": "healer-graphics-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:067559bcd5d21b7b80ccf78d34765c8ffa6158702f66f91dff2144e07b857f3c"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/photo-shoot-director-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/photo-shoot-director-sops.md",
+      "dept": "graphics",
+      "file": "photo-shoot-director-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:ccf120d7aaaadcdf92b323bf3bebf551383d4d96ab7e3d3cd2c3e5d38532c890"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/graphics/sops/style-analyst-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/graphics/sops/style-analyst-sops.md",
+      "dept": "graphics",
+      "file": "style-analyst-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:695961c6568d3d28b35b468931e52b791212ae2a8ce243be152810a68ec14e29",
+        "sha256:40893b559c6ef13c3a7205fb4ebb656be71292c637a41547b2316961853d5d1c"
+      ],
+      "retired_in": "34e4b6a3ab5205f7df590132b1353178cdde93ed",
+      "retired_at": "2026-07-05T11:33:49-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/launch-operations/director-of-launch-operations.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/launch-operations/director-of-launch-operations.md",
+      "dept": "launch-operations",
+      "file": "director-of-launch-operations.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:a428fd688a2dda8fdc5228793c2f37bca59dc3d86c8d6c3e1271949fc93f6447"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/launch-operations/go-to-market-specialist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/launch-operations/go-to-market-specialist.md",
+      "dept": "launch-operations",
+      "file": "go-to-market-specialist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:e8970273ff63ea9d7f3920599e18b6f3a7dd26a5dc4042a68a78c41206fa8cc8"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/launch-operations/launch-manager.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/launch-operations/launch-manager.md",
+      "dept": "launch-operations",
+      "file": "launch-manager.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:ef082e04181919bb006fca5163ddf4ad1ac45a0a8a003796858dfd125bb96d96"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/legal-compliance/qc-specialist---legal.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/legal-compliance/qc-specialist---legal.md",
+      "dept": "legal-compliance",
+      "file": "qc-specialist---legal.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:6207e75a791d76510d89b87db599955fbeddcf0fed2d8b5f65ba2c2fd3dfab66"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/legal/contract-drafter-phase2.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/legal/contract-drafter-phase2.md",
+      "dept": "legal",
+      "file": "contract-drafter-phase2.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:3c6c26d7ee732d7bf1e1b2cdebce182605f028157b26c3817af9aba63abffe52"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/legal/director-of-legal.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/legal/director-of-legal.md",
+      "dept": "legal",
+      "file": "director-of-legal.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:8fc62c74a4113de587155d0c750ef6b9d481554429f42fc3250aa6404d3387e5"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/listings/director-of-listings.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings.md",
+      "dept": "listings",
+      "file": "director-of-listings.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:d6d12281a6fb68cd3e8016e375488059ae807b6cd9a0ff672cc9fdf886acaf33"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/listings/listing-creator.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/listings/listing-creator.md",
+      "dept": "listings",
+      "file": "listing-creator.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:239ec6657b652629051dba2574e99f2b4c10195cb0e1455270d7aebc2bf889ee"
+      ],
+      "retired_in": "d47d2fd2904b006fcd9c90f5dcfe9a55bc59e3f3",
+      "retired_at": "2026-06-19T03:23:57-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/no-script-dept/director-of-no-script-dept.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/no-script-dept/director-of-no-script-dept.md",
+      "dept": "no-script-dept",
+      "file": "director-of-no-script-dept.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:cabbf1f8b3b92eccc9d4f1b21e6056620389d1844c984984cc15642cb04f5b69"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/personal-assistant/brainstorming-ideation-partner.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/personal-assistant/brainstorming-ideation-partner.md",
+      "dept": "personal-assistant",
+      "file": "brainstorming-ideation-partner.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:f552650bb9701c096c73d0232ed99d0fe8f89519c053c077478bec65c73aabe3"
+      ],
+      "retired_in": "08b4b4105270e14b9200f3966c31ccd1607fa1f5",
+      "retired_at": "2026-10-04T18:48:59-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/personal-assistant/study-partner-daily-learning.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/personal-assistant/study-partner-daily-learning.md",
+      "dept": "personal-assistant",
+      "file": "study-partner-daily-learning.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:6cd5f34df839637fa221187a3eff1f8b697c8a4a0ef432d3fb1d7d2b13d17cf3"
+      ],
+      "retired_in": "08b4b4105270e14b9200f3966c31ccd1607fa1f5",
+      "retired_at": "2026-10-04T18:48:59-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/podcast-sandbox-canary/director-of-podcast-sandbox-canary-phase2.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/podcast-sandbox-canary/director-of-podcast-sandbox-canary-phase2.md",
+      "dept": "podcast-sandbox-canary",
+      "file": "director-of-podcast-sandbox-canary-phase2.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:f3e80c6406da4bea64da8e9a1d4bca64ce36c207fa8746d5137c9379cf28c83b",
+        "sha256:4abca49b59bbcb7e8c91f337365ec65aab0927ebe26f54f47932ff38e3b92271",
+        "sha256:d36734e56c605bf33e95dee689c311d89a4feab56a4254d22b3d238b226856ea"
+      ],
+      "retired_in": "62210e178e6d22f6646b51da9e7b0c5379be3cad",
+      "retired_at": "2026-10-04T23:45:38-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/podcast-sandbox-canary/how-to-use-this-department.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/podcast-sandbox-canary/how-to-use-this-department.md",
+      "dept": "podcast-sandbox-canary",
+      "file": "how-to-use-this-department.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:b3fbfb096db87c6a40506fd828b59421614ae4fbef87857ec8d8e5725e0b37c3"
+      ],
+      "retired_in": "62210e178e6d22f6646b51da9e7b0c5379be3cad",
+      "retired_at": "2026-10-04T23:45:38-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/presentations/deck-discovery-strategist.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/presentations/deck-discovery-strategist.md",
+      "dept": "presentations",
+      "file": "deck-discovery-strategist.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:7ab39a9ad7f7b5d6e7e73d4d5146a15eed5bd1f8302033372c8f201e0cea1919"
+      ],
+      "retired_in": "f5942a6867316b41cda71111a5a5e79ec1be081a",
+      "retired_at": "2026-06-12T14:00:15-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/presentations/intake-miniapp/DEPLOY.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/presentations/intake-miniapp/DEPLOY.md",
+      "dept": "presentations",
+      "file": "DEPLOY.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:0dbba097abda5606237e291faf520ebb64cffc9b4fa637b9e46e96a2574c9f23",
+        "sha256:3ad6ab26166f5a243d7894f9cb714d06f3f0cfbe87a7b8a8bb70451300c21eb9",
+        "sha256:68182f3a516298b36810a08807da2c6b6eebd05f8080053920e2b7eec7aaac59"
+      ],
+      "retired_in": "689404ca2ade24c0d9371625e13dd87516028ad0",
+      "retired_at": "2026-10-15T16:05:00Z"
+    },
+    {
+      "lib_path": "templates/role-library/presentations/intake-miniapp/README.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/presentations/intake-miniapp/README.md",
+      "dept": "presentations",
+      "file": "README.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:254f5800fb792ec50f72f57772cdb71a5aaffb715c22c3f4016f9a2db29de4cd",
+        "sha256:c575a18a57ead7914f64dadddbb5233bd09b172f40922f2498221c800a1ffb63",
+        "sha256:1bde21968a322c952f4328ccccdf7fd29d49918fd29730f1b4786bc79d5d6a13",
+        "sha256:37d75063bd195b52fe60f3d63dd90471d0f8b797291fb60eba9e738ae8038cc8",
+        "sha256:ad0776fd0e49aeda36a7eee6960e3da703807a4110c3ac6cbd99e2331318be9a",
+        "sha256:6d765560f1dd2e2ec75662d2d1055a22c62863370c76fc7c7e7f1979a1c46a49"
+      ],
+      "retired_in": "689404ca2ade24c0d9371625e13dd87516028ad0",
+      "retired_at": "2026-10-15T16:05:00Z"
+    },
+    {
+      "lib_path": "templates/role-library/presentations/sops/deck-discovery-strategist-sops.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/presentations/sops/deck-discovery-strategist-sops.md",
+      "dept": "presentations",
+      "file": "deck-discovery-strategist-sops.md",
+      "kind": "sop",
+      "content_shas": [
+        "sha256:fd210b029d320e75bd88dd46a12d5cdf93ed54005bfa2a22cecb614a3f40974d"
+      ],
+      "retired_in": "f5942a6867316b41cda71111a5a5e79ec1be081a",
+      "retired_at": "2026-06-12T14:00:15-04:00"
+    },
+    {
+      "lib_path": "templates/role-library/school-of-ai-dept/director-of-school-of-ai-dept.md",
+      "repo_path": "23-ai-workforce-blueprint/templates/role-library/school-of-ai-dept/director-of-school-of-ai-dept.md",
+      "dept": "school-of-ai-dept",
+      "file": "director-of-school-of-ai-dept.md",
+      "kind": "role",
+      "content_shas": [
+        "sha256:c6387bcf738a1ea8cfa9d06a6f54cd53d8df064be5dd7835bf10d80921d0c416"
+      ],
+      "retired_in": "b71f4da017cf049f618048fbbfd2b075bf3fbee3",
+      "retired_at": "2026-10-04T18:42:50-04:00"
+    }
+  ]
+}
