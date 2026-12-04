@@ -1,5 +1,7 @@
 # How to Use the Automated Webinar Department 
 
+Part of the Technology & Automation department
+
 **Department:** Automated Webinar
 **Department head:** Director of Automated Webinar
 **Folder:** `departments/automated-webinar/`

@@ -1,5 +1,7 @@
 # How to Use the Content Clips Department 
 
+Part of the Creative & Media department
+
 **Department:** Content Clips
 **Department head:** Director of Content Clips
 **Folder:** `departments/content-clips/`

@@ -1,5 +1,7 @@
 # How to Use the Account Management Department 💼
 
+Part of the Customer Success department
+
 **Department:** Account Management
 **Department head:** Director of Account Management
 **Folder:** `departments/account-management/`

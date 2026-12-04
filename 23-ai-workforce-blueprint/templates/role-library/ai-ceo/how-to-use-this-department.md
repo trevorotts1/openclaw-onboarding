@@ -1,5 +1,7 @@
 # How to Use the Ai Ceo Department 
 
+Part of the Leadership & Planning department
+
 **Department:** Ai Ceo
 **Department head:** Director of Ai Ceo
 **Folder:** `departments/ai-ceo/`

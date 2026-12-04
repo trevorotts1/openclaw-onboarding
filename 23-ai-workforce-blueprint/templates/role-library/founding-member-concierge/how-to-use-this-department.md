@@ -1,5 +1,7 @@
 # How to Use the Founding Member Concierge Department 
 
+Part of the Customer Success department
+
 **Department:** Founding Member Concierge
 **Department head:** Director of Founding Member Concierge
 **Folder:** `departments/founding-member-concierge/`

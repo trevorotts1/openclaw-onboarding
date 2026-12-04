@@ -100,7 +100,13 @@ def _dept_folders():
     return out
 
 
-def _expected(dept, meta_table):
+def _expected_document(dept, meta_table):
+    """The exact bytes the writer produces and the checker compares against.
+
+    Both paths MUST build the document here. When the checker compared the raw
+    renderer output it did not include the "Part of the X department" line, so
+    writing one guide made --check report it STALE.
+    """
     md = htu.render_how_to_use(dept, meta_table=meta_table)
     line = _department_line(dept)
     if line:
@@ -109,7 +115,7 @@ def _expected(dept, meta_table):
     return md
 
 def _write_one(dept, meta_table):
-    md = _expected(dept, meta_table)
+    md = _expected_document(dept, meta_table)
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
     with open(path, "w") as f:
         f.write(md)
@@ -141,11 +147,12 @@ def main(argv):
                 if not content.strip():
                     missing.append(dept)
                 continue
+            expected = _expected_document(dept, meta_table)
             with open(path) as f:
                 actual = f.read()
             # A guide committed before the department line existed is still current:
             # release one does not regenerate the committed guides (row R-04).
-            if actual not in (_expected(dept, meta_table),
+            if actual not in (expected,
                               htu.render_how_to_use(dept, meta_table=meta_table)):
                 stale.append(dept)
         if missing or stale:

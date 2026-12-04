@@ -170,6 +170,23 @@ def main() -> int:
         check("a declined department is dropped", "video" not in (declined_cfg.get("departments") or {}))
         check("a decline leaves 28 department keys", len(declined_cfg.get("departments") or {}) == 28)
 
+        # ---- a declined focus team sends the special procedure to general-task ----------
+        focus_declined = tmp_root / "build-state-focus-declined.json"
+        focus_declined.write_text(json.dumps({"canonicalReconciliation": {"decisions": {
+            "marketing": {"decision": "no", "source": "owner-interview",
+                          "decidedAt": "2026-01-01T00:00:00Z", "decidedBy": "owner"}}}}), encoding="utf-8")
+        out_fd = tmp_root / "focus-declined.json"
+        p = run_config(focus_declined, sd, out_fd)
+        fd_cfg = json.loads(out_fd.read_text(encoding="utf-8")) if out_fd.is_file() else {}
+        fd_sops = ((json.loads(focus_declined.read_text(encoding="utf-8"))
+                    .get("canonicalReconciliation") or {}).get("customSops") or {})
+        check("the declined focus team is dropped from the config",
+              p.returncode == 0 and "marketing" not in (fd_cfg.get("departments") or {}))
+        check("the procedure falls back to general-task when the focus team was declined",
+              fd_sops.get("general-task") == [SPECIAL_PROCEDURE])
+        check("no procedure is recorded for the declined focus team",
+              "marketing" not in fd_sops)
+
         # ---- an incomplete interview writes nothing -------------------------------------
         short_sd = tmp_root / "incomplete"
         short_sd.mkdir()

@@ -1,5 +1,7 @@
 # How to Use the Signature Quotes Hooks Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Signature Quotes Hooks
 **Department head:** Director of Signature Quotes Hooks
 **Folder:** `departments/signature-quotes-hooks/`
