@@ -411,8 +411,10 @@ echo "[E3] the shipped templates that triggered the false failure are prose, not
 # template ever ships a genuine stub marker, this assertion fires.
 _LIB="$(cd "$SCRIPT_DIR/.." && pwd)/templates/role-library"
 if [[ -d "$_LIB" ]]; then
-  _prose_files=$(grep -rlF -- '[PENDING' "$_LIB" 2>/dev/null | wc -l | tr -d ' ')
-  _stub_files=$(grep -rlF -e 'FILL FROM LIBRARY' -e 'how-to.md (stub)' "$_LIB" 2>/dev/null | wc -l | tr -d ' ')
+  # find -L, not grep -r/-R: after the department move the library's files sit
+  # behind the old-path symlinks, and macOS grep does not traverse them.
+  _prose_files=$(find -L "$_LIB" -type f -exec grep -lF -- '[PENDING' {} + 2>/dev/null | wc -l | tr -d ' ')
+  _stub_files=$(find -L "$_LIB" -type f -exec grep -lF -e 'FILL FROM LIBRARY' -e 'how-to.md (stub)' {} + 2>/dev/null | wc -l | tr -d ' ')
   if [[ "$_prose_files" -gt 0 ]]; then
     ok "$_prose_files shipped template(s) contain '[PENDING' prose (the false-failure source)"
   else
@@ -422,7 +424,7 @@ if [[ -d "$_LIB" ]]; then
     ok "ZERO shipped templates carry a real stub signature — every '[PENDING' hit was prose"
   else
     bad "$_stub_files shipped template(s) carry a real stub signature — investigate before shipping"
-    grep -rlF -e 'FILL FROM LIBRARY' -e 'how-to.md (stub)' "$_LIB" 2>/dev/null | sed 's/^/        | /' >&2
+    find -L "$_LIB" -type f -exec grep -lF -e 'FILL FROM LIBRARY' -e 'how-to.md (stub)' {} + 2>/dev/null | sed 's/^/        | /' >&2
   fi
 else
   echo "  SKIP: role-library not found at $_LIB"
