@@ -39,6 +39,7 @@ SCOPES = {
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
+        "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
         "src/lib/sops-seed.ts",
