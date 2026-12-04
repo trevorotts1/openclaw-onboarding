@@ -388,7 +388,7 @@
       "kind": "board",
       "required": true,
       "prompt": "Here is your team. Keep it all, or remove what you do not need.",
-      "help": "Everything is kept unless you remove it. You can add a team that is missing.",
+      "help": "Your team is ten departments, listed once. Keep all, or tell me which to remove. A department's specialties are named only when you ask about one or remove it. Everything is kept unless you remove it.",
       "completeWhen": "the owner pressed Keep all, or changed at least one card, and no removal is waiting for its warning to be confirmed",
       "storeOn": "canonicalReconciliation.decisions",
       "choices": [
@@ -405,7 +405,7 @@
       "askIf": {
         "answered": "top_priority_90d"
       },
-      "prompt": "What is the first thing your {team} team should work on?",
+      "prompt": "What is the first thing your {team} department should work on?",
       "teamFrom": {
         "question": "top_priority_90d",
         "map": {

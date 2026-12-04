@@ -38,7 +38,7 @@ Exit codes (interface contract, 01-BUILD-SPEC.md section 2.5)
 
 Usage
   interview_gate.py [--registry R] [--state-dir D] next [--team-name "Marketing"]
-  interview_gate.py [--registry R] [--state-dir D] answer --qid company_name --text "Bright Path" [--source web|telegram] [--confirmed-from SRC]
+  interview_gate.py [--registry R] [--state-dir D] answer --qid company_name --text "Bright Path" [--source web|telegram] [--confirmed-from SRC] [--decisions JSON|@FILE]
   interview_gate.py [--registry R] [--state-dir D] skip --qid brand_logo
   interview_gate.py [--registry R] [--state-dir D] unsure --qid ideal_customer
   interview_gate.py [--registry R] [--state-dir D] status [--write-handoff]
@@ -145,6 +145,28 @@ def title_from_id(dept_id: str) -> str:
     return " ".join(w.capitalize() for w in dept_id.replace("_", "-").split("-") if w)
 
 
+def parse_decisions(raw: str | None):
+    """The team screen's decisions object: inline JSON or @FILE. None/empty -> {}.
+
+    Returns (decisions, error). error is a short reason for a caller mistake, never a crash.
+    """
+    if raw is None or not raw.strip():
+        return {}, None
+    text = raw
+    if raw.startswith("@"):
+        try:
+            text = Path(raw[1:]).read_text(encoding="utf-8")
+        except OSError:
+            return {}, "decisions-unreadable"
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}, "bad-decisions"
+    if not isinstance(data, dict):
+        return {}, "bad-decisions"
+    return data, None
+
+
 class Gate:
     def __init__(self, registry_path: Path, state_dir: Path):
         self.registry = load_json(registry_path, "question registry")
@@ -224,7 +246,7 @@ class Gate:
         return prompt
 
     # ---- validation (every rule comes from the registry) -----------------------------------
-    def validate(self, q: dict, text: str):
+    def validate(self, q: dict, text: str, decisions: dict | None = None):
         t = (text or "").strip()
         if not t:
             return False, "empty", "Please type an answer, or tap I am not sure."
@@ -240,7 +262,14 @@ class Gate:
             ok = t.lower().startswith(("http://", "https://", "uploaded:"))
             return (True, "", "") if ok else (False, "bad-link", "Paste a link that starts with https, or upload a picture.")
         if kind == "board":
-            return (True, "", "") if t in BOARD_VALUES else (False, "not-a-choice", "Please keep all, or change a team, on the team screen.")
+            if t not in BOARD_VALUES:
+                return False, "not-a-choice", "Please keep all, or change a team, on the team screen."
+            # I4: "edited" means the owner changed at least one team, so it is only a real
+            # answer when the change came with a non-empty decisions object. A bare "edited"
+            # would record an edit nobody made.
+            if t == "edited" and not (isinstance(decisions, dict) and decisions):
+                return False, "edited-needs-decisions", "Please change at least one team on the team screen."
+            return True, "", ""
         if kind == "color":
             return True, "", ""          # resolved by the caller (the page's color resolver)
         short = len(t) < int(q.get("minChars", 1)) or len(t.split()) < int(q.get("minWords", 1))
@@ -269,7 +298,8 @@ class Gate:
                         **self.counts()})
         return 0, payload
 
-    def cmd_answer(self, qid: str, text: str, source: str, confirmed_from: str | None) -> tuple:
+    def cmd_answer(self, qid: str, text: str, source: str, confirmed_from: str | None,
+                   decisions: dict | None = None) -> tuple:
         q = self.by_id.get(qid)
         if q is None:
             return 2, {"accepted": False, "reason": "unknown-question", "qid": qid}
@@ -278,14 +308,19 @@ class Gate:
         is_circle_back = qid in self.state["skipped"]
         if not (is_edit or is_circle_back or (cur and cur["id"] == qid)):
             return 2, {"accepted": False, "reason": "out-of-order", "expected": cur["id"] if cur else None}
-        if is_edit and self.state["answers"][qid].get("value") == (text or "").strip():
+        stored = self.state["answers"].get(qid) or {}
+        if (is_edit and stored.get("value") == (text or "").strip()
+                and (stored.get("decisions") or None) == (decisions or None)):
             return 0, {"accepted": True, "qid": qid, "duplicate": True,
-                       "shortAccepted": bool(self.state["answers"][qid].get("shortAccepted")), **self.counts()}
-        ok, reason, follow_up = self.validate(q, text)
+                       "shortAccepted": bool(stored.get("shortAccepted")), **self.counts()}
+        ok, reason, follow_up = self.validate(q, text, decisions)
         attempts = self.state["attempts"].get(qid, 0) + 1
         self.state["attempts"][qid] = attempts
         short_accepted = False
         if not ok:
+            if reason == "edited-needs-decisions":
+                atomic_write(self.state_path, self.state)
+                return 2, {"accepted": False, "reason": reason, "followUp": follow_up, "attempt": attempts}
             if reason == "too-short" and attempts >= 2:
                 short_accepted = True                      # one follow-up only, then accept
             else:
@@ -294,6 +329,9 @@ class Gate:
         entry = {"qid": qid, "value": text.strip(), "at": now_iso(), "source": source,
                  "shortAccepted": short_accepted, "confirmedFrom": confirmed_from,
                  "replaces": self.state["answers"].get(qid, {}).get("at")}
+        if decisions:
+            entry["decisions"] = decisions
+
         self.state_dir.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as fh:        # append-only truth, written FIRST
@@ -439,6 +477,7 @@ def main() -> int:
     n = sub.add_parser("next"); n.add_argument("--team-name")
     a = sub.add_parser("answer"); a.add_argument("--qid", required=True); a.add_argument("--text", required=True)
     a.add_argument("--source", default="web"); a.add_argument("--confirmed-from")
+    a.add_argument("--decisions", help="board decisions object: inline JSON or @FILE (I4: required for 'edited')")
     s = sub.add_parser("skip"); s.add_argument("--qid", required=True)
     u = sub.add_parser("unsure"); u.add_argument("--qid", required=True)
     st = sub.add_parser("status"); st.add_argument("--write-handoff", action="store_true")
@@ -455,7 +494,14 @@ def main() -> int:
             with GateLock(state_dir):
                 gate = Gate(registry, state_dir)
                 if args.cmd == "answer":
-                    rc, out = gate.cmd_answer(args.qid, args.text, args.source, args.confirmed_from)
+                    decisions, bad = parse_decisions(args.decisions)
+                    if bad:
+                        out = {"accepted": False, "reason": bad,
+                               "followUp": "Send the team screen's decisions as a JSON object."}
+                        print(json.dumps(out, ensure_ascii=False))
+                        return 2
+                    rc, out = gate.cmd_answer(args.qid, args.text, args.source, args.confirmed_from,
+                                              decisions or None)
                 elif args.cmd == "skip":
                     rc, out = gate.cmd_skip(args.qid, False)
                 elif args.cmd == "unsure":
