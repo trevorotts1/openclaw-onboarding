@@ -898,11 +898,11 @@
     },
     "23-ai-workforce-blueprint/department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/openclaw-maintenance/version-and-upgrade-manager-specialist.md": {
       "class": "non_caller",
-      "reason": "historical port mention in role template (canonical home after the quality-reliability SOP move)"
+      "reason": "historical port mention in role template (path after the ten-department move)"
     },
     "23-ai-workforce-blueprint/department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/openclaw-maintenance/sops/sop-furnace-watch-hourly.md": {
       "class": "non_caller",
-      "reason": "historical port mention in SOP (canonical home after the quality-reliability SOP move)"
+      "reason": "historical port mention in SOP (path after the ten-department move)"
     },
     "23-ai-workforce-blueprint/scripts/build-workforce.py": {
       "class": "non_caller",
