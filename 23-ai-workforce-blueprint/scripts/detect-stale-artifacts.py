@@ -79,6 +79,36 @@ try:
 except Exception:  # pragma: no cover - bundle without _qc_paths.py
     def _departments_root_for(workspace):
         return Path(workspace) / "departments"
+# WF-11: ONE reader for both layouts (flat specialty folders and the migrated
+# departments/<department>/<specialty>/ tree). Absent module => flat probes only,
+# exactly as before.
+try:
+    import department_layout as _department_layout  # type: ignore
+except Exception:  # pragma: no cover - bundle without department_layout.py
+    _department_layout = None
+
+_LAYOUT_CACHE = {}
+
+def _layout_dept_path(departments_root, slug):
+    """The specialty's real folder in either layout, or None."""
+    if _department_layout is None:
+        return None
+    root = str(departments_root)
+    if root not in _LAYOUT_CACHE:
+        try:
+            _LAYOUT_CACHE[root] = {spec: Path(real) for _dep, spec, real
+                                   in _department_layout.iter_specialties(root)}
+        except Exception:
+            _LAYOUT_CACHE[root] = {}
+    return _LAYOUT_CACHE[root].get(slug)
+
+def _resolve_dept_dir_any_layout(departments_root, dept_slug):
+    """Flat resolver first (unchanged), then the layout reader."""
+    found = _resolve_dept_dir(departments_root, dept_slug)
+    if found is not None:
+        return found
+    return _layout_dept_path(departments_root, dept_slug)
+
 try:
     from create_role_workspaces import resolve_dept_dir as _resolve_dept_dir  # type: ignore
 except Exception:  # pragma: no cover - exercised only on a bundle without the builder
@@ -338,7 +368,7 @@ def prune_absent_from_disk(workspace, built_from, present_keys, kind):
 
     def dept_scan(dept_id):
         if dept_id not in scan_cache:
-            d = _resolve_dept_dir(departments_root, dept_id)
+            d = _resolve_dept_dir_any_layout(departments_root, dept_id)
             scan_cache[dept_id] = (d, _scan_dept_dir(d)) if d is not None else (None, (set(), set()))
         return scan_cache[dept_id]
 
@@ -348,7 +378,7 @@ def prune_absent_from_disk(workspace, built_from, present_keys, kind):
             continue
         if "/" not in str(key):
             # department-level artifact: present iff its directory resolves.
-            if _resolve_dept_dir(departments_root, key) is None:
+            if _resolve_dept_dir_any_layout(departments_root, key) is None:
                 dropped.append(key)
             continue
         dept_id, artifact = str(key).split("/", 1)
@@ -397,8 +427,19 @@ def load_built_from_disk(workspace):
     depts_dir = _departments_root_for(workspace)
     if not depts_dir.is_dir():
         return built_from, untracked, present
-    for dept_dir in sorted(p for p in depts_dir.iterdir() if p.is_dir()):
-        dept = dept_dir.name
+    # WF-11: (department, specialty, real_path) for every specialty folder, so a
+    # migrated tree is scanned exactly like a flat one. Flat iterdir is the
+    # fallback when department_layout.py is absent.
+    dept_rows = None
+    if _department_layout is not None:
+        try:
+            dept_rows = list(_department_layout.iter_specialties(depts_dir))
+        except Exception:
+            dept_rows = None
+    if dept_rows is None:
+        dept_rows = [(p.name, p.name, p) for p in sorted(depts_dir.iterdir()) if p.is_dir()]
+    for _dep, dept, dept_dir in dept_rows:
+        dept_dir = Path(dept_dir)
         # Persona provenance: shared pool, recorded in each dept's governing-personas.md.
         gov = dept_dir / "governing-personas.md"
         if gov.is_file():

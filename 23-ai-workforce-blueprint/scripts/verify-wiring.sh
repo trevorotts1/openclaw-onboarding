@@ -339,11 +339,29 @@ _norm_dept_key() {
     | sed -e 's/^dept[-_]//' -e 's/[-_]dept$//' -e 's/_/-/g' \
           -e 's/--*/-/g' -e 's/^-//' -e 's/-$//'
 }
+# WF-11: ONE reader for both layouts. department_layout.py already knows the
+# flat tree (departments/<specialty>) and the migrated tree
+# (departments/<department>/<specialty>), so a specialty resolves to the folder
+# its files actually live in either way. Flat probes stay so a "-dept" suffixed
+# directory keeps resolving exactly as before.
+dept_layout_path() {  # <departments_dir> <specialty> -> real path or nothing
+  local root="$1" slug="$2" layout
+  layout="$SCRIPT_DIR/department_layout.py"
+  [[ -f "$layout" && -d "$root" ]] || return 0
+  python3 -B "$layout" --list "$root" 2>/dev/null \
+    | awk -F'\t' -v s="$slug" '$2==s {print $3; exit}'
+}
 resolve_one_dept() {
   local root="$1" slug="$2" target d
   [[ -d "$root" ]] || return 0
-  [[ -d "$root/$slug" ]]      && { printf '%s' "$root/$slug"; return 0; }
   [[ -d "$root/$slug-dept" ]] && { printf '%s' "$root/$slug-dept"; return 0; }
+  # The layout path is the REAL folder. Returning the old-path link instead makes
+  # `find -type d` see a symlink (find does not follow it from the start point) and
+  # read zero role dirs, so the link must never win over the real folder.
+  local _layout_path
+  _layout_path="$(dept_layout_path "$root" "$slug")"
+  [[ -n "$_layout_path" ]] && { printf '%s' "$_layout_path"; return 0; }
+  [[ -d "$root/$slug" ]]      && { printf '%s' "$root/$slug"; return 0; }
   target="$(_norm_dept_key "$slug")"
   [[ -z "$target" ]] && return 0
   for d in "$root"/*/; do

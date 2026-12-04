@@ -97,6 +97,37 @@ COMPANY_DIR=$(ls -dt "$ZHC"/*/ 2>/dev/null | head -1)
 [ -z "$COMPANY_DIR" ] && COMPANY_DIR=$(ls -dt "$ZHC_ALT"/*/ 2>/dev/null | head -1)
 COMPANY_DIR=${COMPANY_DIR%/}
 
+# ─── WF-11: ONE reader for a client's departments folder, in every layout ────
+# department_layout.py returns TSV "department<TAB>specialty<TAB>real_path" for
+# the flat tree (departments/<specialty>) AND the migrated tree
+# (departments/<department>/<specialty>). Every count below that used to assume a
+# specialty sat directly under departments/ now works from these rows, so an
+# old-layout box and a migrated box produce the same numbers. If the reader is
+# unavailable the script falls back to its original depth-based scans.
+DEPTS_DIR=""
+[ -n "$COMPANY_DIR" ] && DEPTS_DIR="$COMPANY_DIR/departments"
+LAYOUT_PY="$ROOT/23-ai-workforce-blueprint/scripts/department_layout.py"
+LAYOUT_TSV=""
+LAYOUT_OK=0
+if [ -d "$DEPTS_DIR" ] && [ -f "$LAYOUT_PY" ]; then
+  if LAYOUT_TSV="$(python3 -B "$LAYOUT_PY" --list "$DEPTS_DIR" 2>/dev/null)"; then
+    LAYOUT_OK=1
+  else
+    LAYOUT_TSV=""
+  fi
+fi
+_dept_rows() { [ "$LAYOUT_OK" = 1 ] && printf '%s\n' "$LAYOUT_TSV" | awk -F'\t' 'NF>=3'; }
+_dept_specialty_count() { _dept_rows | wc -l | tr -d ' '; }
+_dept_real_paths() { _dept_rows | awk -F'\t' '{print $3}'; }
+# Count of directories matching the old flat depth, per specialty real path.
+_dept_dir_count() {  # <mindepth> <maxdepth> <name-expr> [<type d|f>]
+  local mind="$1" maxd="$2" nexpr="$3" tflag="${4:-d}"
+  _dept_real_paths | while IFS= read -r r; do
+    [ -n "$r" ] && find "$r" -mindepth "$mind" -maxdepth "$maxd" -type "$tflag" \
+      ! -name "_*" ! -name ".*" -name "$nexpr" -print 2>/dev/null
+  done | wc -l | tr -d ' '
+}
+
 echo
 blue "══════════════════════════════════════════════════"
 blue "  OpenClaw System Integrity Check — v9.6.2"
@@ -133,7 +164,11 @@ blue "── CHECK 2: AI Workforce Skill Set (build phase) ──"
 if [ -f "$COMPANY_DIR/departments.json" ]; then
   # H2: inject path via env var so a quote in the directory name can't break the Python string literal
   EXPECTED=$(DEPT_JSON="$COMPANY_DIR/departments.json" python3 -c "import json,os; print(len(json.load(open(os.environ['DEPT_JSON']))))" 2>/dev/null)
-  ACTUAL=$(ls -d "$COMPANY_DIR/departments"/*/ 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$LAYOUT_OK" = 1 ]; then
+    ACTUAL=$(_dept_specialty_count)
+  else
+    ACTUAL=$(ls -d "$COMPANY_DIR/departments"/*/ 2>/dev/null | wc -l | tr -d ' ')
+  fi
   if [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ]; then
     green "  ✓ 2.1  Department count matches interview ($ACTUAL = $EXPECTED)"; PASS=$((PASS+1))
   else
@@ -145,8 +180,13 @@ else
   FAILURES+=("2.1|departments.json missing|Re-run Skill 23 build phase")
 fi
 # 2.2 — directors per dept
+if [ "$LAYOUT_OK" = 1 ]; then
+  DIR_SUBFOLDERS=$(_dept_dir_count 1 1 '00-*')
+else
+  DIR_SUBFOLDERS=$(find "$COMPANY_DIR/departments" -maxdepth 2 -type d -name '00-*' 2>/dev/null | wc -l | tr -d ' ')
+fi
 check "2.2" "Each dept has a director subfolder (00-*/)" \
-  "[ -d \"$COMPANY_DIR/departments\" ] && [ \$(find \"$COMPANY_DIR/departments\" -maxdepth 2 -type d -name '00-*' | wc -l) -gt 0 ]" \
+  "[ -d \"$COMPANY_DIR/departments\" ] && [ \"${DIR_SUBFOLDERS:-0}\" -gt 0 ]" \
   "Re-run build-workforce.py; create_role_workspace() failed"
 # 2.3 — symlink check (N29 amended 2026-07-31: real-file copies are canonical;
 # a symlink is rejected by the runtime's workspace-root boundary guard — see
@@ -220,7 +260,14 @@ fi
 # 2.7 — "no guessing" rule
 if [ -d "$COMPANY_DIR/departments" ]; then
   SOPS_TOTAL=$(find "$COMPANY_DIR/departments" -type f -name "0[1-9]-*.md" | wc -l | tr -d ' ')
-  SOPS_WITH_RULE=$(grep -l "DO NOT GUESS\|Guessing is forbidden\|no guessing" "$COMPANY_DIR/departments"/*/*/0[1-9]-*.md 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$LAYOUT_OK" = 1 ]; then
+    # specialty/role/0N-*.md in BOTH layouts (real paths, NUL-safe)
+    SOPS_WITH_RULE=$(_dept_real_paths | while IFS= read -r r; do
+        [ -n "$r" ] && find "$r" -mindepth 2 -maxdepth 2 -type f -name '0[1-9]-*.md' -print0
+      done | xargs -0 grep -l "DO NOT GUESS\|Guessing is forbidden\|no guessing" 2>/dev/null | wc -l | tr -d ' ')
+  else
+    SOPS_WITH_RULE=$(grep -l "DO NOT GUESS\|Guessing is forbidden\|no guessing" "$COMPANY_DIR/departments"/*/*/0[1-9]-*.md 2>/dev/null | wc -l | tr -d ' ')
+  fi
   if [ "$SOPS_TOTAL" -gt 0 ] && [ "$SOPS_WITH_RULE" = "$SOPS_TOTAL" ]; then
     green "  ✓ 2.7  All $SOPS_TOTAL SOPs contain the 'no guessing' rule"; PASS=$((PASS+1))
   elif [ "$SOPS_TOTAL" = "0" ]; then
@@ -251,17 +298,28 @@ LIB_INDEX="$HOME/.openclaw/skills/23-ai-workforce-blueprint/templates/role-libra
 # 2.11 — per-dept role-folder count vs library expected
 if [ -d "$COMPANY_DIR/departments" ] && [ -f "$LIB_INDEX" ]; then
   ROLE_COVERAGE=$(python3 - <<PYEOF 2>/dev/null
-import json, os
+import json, os, sys
 from pathlib import Path
+root = Path("$COMPANY_DIR/departments")
 idx = json.load(open("$LIB_INDEX"))
 expected = idx.get("departments", {})
 total_exp = 0
 total_have = 0
 gaps = []
-for dept_dir in sorted(Path("$COMPANY_DIR/departments").iterdir()):
-    if not dept_dir.is_dir() or dept_dir.name.startswith(("_", ".")):
+rows = None
+try:  # WF-11: same specialty rows in the flat tree and the migrated tree
+    sys.path.insert(0, "$ROOT/23-ai-workforce-blueprint/scripts")
+    import department_layout as _dl
+    rows = [(spec, Path(real))
+            for _dep, spec, real in _dl.iter_specialties(root)]
+except Exception:
+    rows = None
+if rows is None:
+    rows = [(p.name, p) for p in sorted(root.iterdir()) if p.is_dir()]
+for dept_name, dept_dir in rows:
+    if dept_dir.name.startswith(("_", ".")) or dept_name.startswith(("_", ".")):
         continue
-    exp = expected.get(dept_dir.name, {}).get("role_count", 0)
+    exp = expected.get(dept_name, {}).get("role_count", 0)
     have = sum(1 for r in dept_dir.iterdir() if r.is_dir() and not r.name.startswith(("_", ".")))
     total_exp += exp
     total_have += have
@@ -284,7 +342,11 @@ fi
 # 2.12 — per-dept library-fill provenance marker count
 if [ -d "$COMPANY_DIR/departments" ]; then
   LIB_FILLED=$(grep -rl "<!-- Filled from role-library v" "$COMPANY_DIR/departments" 2>/dev/null | wc -l | tr -d ' ')
-  ROLE_FOLDERS=$(find "$COMPANY_DIR/departments" -mindepth 2 -maxdepth 2 -type d \! -name "_*" \! -name ".*" 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$LAYOUT_OK" = 1 ]; then
+    ROLE_FOLDERS=$(_dept_dir_count 1 1 '*')
+  else
+    ROLE_FOLDERS=$(find "$COMPANY_DIR/departments" -mindepth 2 -maxdepth 2 -type d \! -name "_*" \! -name ".*" 2>/dev/null | wc -l | tr -d ' ')
+  fi
   if [ "$ROLE_FOLDERS" -gt 0 ]; then
     PCT_LIB=$(python3 -c "print(round(100.0 * $LIB_FILLED / $ROLE_FOLDERS, 1))" 2>/dev/null)
     if python3 -c "import sys; sys.exit(0 if float('${PCT_LIB:-0}') >= 75 else 1)" 2>/dev/null; then
@@ -298,8 +360,18 @@ fi
 
 # 2.13 — IDENTITY.md per role folder
 if [ -d "$COMPANY_DIR/departments" ]; then
-  ID_COUNT=$(find "$COMPANY_DIR/departments" -mindepth 3 -maxdepth 3 -type f -name "IDENTITY.md" 2>/dev/null | wc -l | tr -d ' ')
-  ROLE_FOLDERS=${ROLE_FOLDERS:-$(find "$COMPANY_DIR/departments" -mindepth 2 -maxdepth 2 -type d \! -name "_*" \! -name ".*" 2>/dev/null | wc -l | tr -d ' ')}
+  if [ "$LAYOUT_OK" = 1 ]; then
+    ID_COUNT=$(_dept_dir_count 2 2 'IDENTITY.md' f)
+  else
+    ID_COUNT=$(find "$COMPANY_DIR/departments" -mindepth 3 -maxdepth 3 -type f -name "IDENTITY.md" 2>/dev/null | wc -l | tr -d ' ')
+  fi
+  if [ -z "${ROLE_FOLDERS:-}" ]; then
+    if [ "$LAYOUT_OK" = 1 ]; then
+      ROLE_FOLDERS=$(_dept_dir_count 1 1 '*')
+    else
+      ROLE_FOLDERS=$(find "$COMPANY_DIR/departments" -mindepth 2 -maxdepth 2 -type d \! -name "_*" \! -name ".*" 2>/dev/null | wc -l | tr -d ' ')
+    fi
+  fi
   if [ "$ROLE_FOLDERS" -gt 0 ]; then
     PCT_ID=$(python3 -c "print(round(100.0 * $ID_COUNT / $ROLE_FOLDERS, 1))" 2>/dev/null)
     if python3 -c "import sys; sys.exit(0 if float('${PCT_ID:-0}') >= 95 else 1)" 2>/dev/null; then

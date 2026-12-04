@@ -183,6 +183,16 @@ except Exception as e:  # noqa: BLE001
     sys.exit(2)
 
 
+# WF-11: ONE reader for both layouts (flat specialty folders and the migrated
+# departments/<department>/<specialty>/ tree). Absent module => old scan only.
+_SCRIPTS_DIR = str(Path(FLOOR_PY).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+try:
+    import department_layout as _dept_layout  # type: ignore
+except Exception:
+    _dept_layout = None
+
 def _is_template_path(p: Path) -> bool:
     """A path is a TEMPLATE (never a materialized workspace) if it lives in a
     shipped role-library template tree OR inside a deployed skills/ tree. A
@@ -411,6 +421,15 @@ def find_dept_dir(canonical_id):
             continue
         if _norm(child.name) in wanted:
             return child
+    # WF-11: the specialty may live one level down in the migrated tree. The
+    # layout reader resolves it to the folder its files actually live in.
+    if _dept_layout is not None:
+        try:
+            for _dep, spec, real in _dept_layout.iter_specialties(departments_dir):
+                if _norm(spec) in wanted:
+                    return Path(real)
+        except Exception:
+            pass
     return None
 
 
