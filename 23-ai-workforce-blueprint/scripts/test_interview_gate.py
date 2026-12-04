@@ -192,11 +192,13 @@ def main() -> int:
         stored = (Gate(REGISTRY, d4).state["answers"].get("department_review") or {}).get("decisions")
         check("accepted decisions object is stored on the answer", stored == dec)
 
-        # I4 FOLLOW-UP (SUP-1796395900 MF-1): the Command Center sends `edited` with NO
-        # --decisions; DepartmentBoard writes the board's decisions into the workspace
-        # build state (canonicalReconciliation.decisions) BEFORE it answers. The gate
-        # must accept that record as the owner's edit, and still refuse when it is empty
-        # or absent. These runs use the EXACT argument list CC's runGate builds.
+        # I4 FOLLOW-UP (SUP-1796395900 MF-1) + FX-01: the Command Center sends `edited`
+        # with NO --decisions; DepartmentBoard writes the board's decisions into the
+        # workspace build state (canonicalReconciliation.decisions) BEFORE it answers.
+        # The gate accepts that non-empty record as the owner's edit. With nothing saved
+        # (empty or absent) the web team-screen Continue means "no change" and continues
+        # as keep-all (FX-01); Telegram has no team screen, so it still refuses.
+        # These runs use the EXACT argument list CC's runGate builds.
         registry_questions = json.loads(REGISTRY.read_text(encoding="utf-8"))["questions"]
         clean_env = {k: v for k, v in os.environ.items()
                      if k not in ("WORKFORCE_BUILD_STATE_FILE", "ZHC_STATE_FILE",
@@ -237,13 +239,17 @@ def main() -> int:
         (ws6 / ".workforce-build-state.json").write_text(json.dumps(
             {"canonicalReconciliation": {"decisions": {}}}), encoding="utf-8")
         p = cc_edited(sd6)
-        check("edited still refused when build-state decisions are empty",
-              p.returncode == 2 and json.loads(p.stdout or "{}").get("reason") == "edited-needs-decisions")
+        st6 = json.loads((sd6 / STATE_NAME).read_text(encoding="utf-8"))
+        check("web edited with an empty decisions object continues as keep-all (FX-01)",
+              p.returncode == 0
+              and (st6["answers"].get("department_review") or {}).get("value") == "keep-all")
 
         sd7 = seed_board_workspace(tmp_root / "cc-ws-missing")
         p = cc_edited(sd7)
-        check("edited still refused when the build state is missing",
-              p.returncode == 2 and json.loads(p.stdout or "{}").get("reason") == "edited-needs-decisions")
+        st7 = json.loads((sd7 / STATE_NAME).read_text(encoding="utf-8"))
+        check("web edited with no build state continues as keep-all (FX-01)",
+              p.returncode == 0
+              and (st7["answers"].get("department_review") or {}).get("value") == "keep-all")
 
 
         # the platform workspace resolver: environment first, then $HOME/.openclaw/workspace
@@ -269,6 +275,78 @@ def main() -> int:
         # nothing NEW was written into the HOME folder handed in by the acceptance run
         home_entries = sorted(p.name for p in home.iterdir()) if home.is_dir() else []
         check("HOME folder stays empty", home_entries == home_before)
+
+        # ---- the team screen's Continue (FX-01) ------------------------------------------
+        # Command Center sends `answer --qid department_review --text edited --source web`
+        # with no --decisions: the page saved each change to the build state first.
+        def board_answer(payload: dict) -> str:
+            kind = payload.get("kind", "text")
+            if kind in ("choice", "multi"):
+                return (payload.get("choices") or ["fixture"])[0]
+            if kind == "url":
+                return "https://example.com/fixture-logo.png"
+            if kind == "board":
+                return "keep-all"
+            if kind == "color":
+                return "other"
+            return "A fixture answer long enough for the gate to accept it."
+
+        base = tmp_root / "ws0" / "company-discovery"
+        base.mkdir(parents=True)
+        for _ in range(60):
+            p = run_gate("--state-dir", str(base), "next")
+            body = json.loads(p.stdout or "{}")
+            if body.get("done") or body.get("id") == "department_review":
+                break
+            ans = run_gate("--state-dir", str(base), "answer", "--qid", body["id"],
+                           "--text", board_answer(body), "--source", "test")
+            if ans.returncode not in (0, 3):
+                break
+
+        def board_box(name: str, decisions=None, unreadable: bool = False) -> Path:
+            folder = tmp_root / name / "company-discovery"
+            shutil.copytree(base, folder)
+            if unreadable:
+                (folder.parent / ".workforce-build-state.json").write_text("{ this is not json")
+            elif decisions is not None:
+                (folder.parent / ".workforce-build-state.json").write_text(json.dumps(
+                    {"canonicalReconciliation": {"decisions": decisions}}))
+            return folder
+
+        one_decision = {"video": {"decision": "no", "source": "owner-interview"}}
+        ws1 = board_box("ws1")
+        p = run_gate("--state-dir", str(ws1), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "web")
+        check("team screen Continue with no change exits 0", p.returncode == 0)
+        st = json.loads((ws1 / STATE_NAME).read_text(encoding="utf-8"))
+        check("team screen Continue with no change stores keep-all",
+              (st["answers"].get("department_review") or {}).get("value") == "keep-all")
+
+        ws2 = board_box("ws2")
+        p = run_gate("--state-dir", str(ws2), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        body = json.loads(p.stdout or "{}")
+        check("Telegram edited with no saved decision is refused",
+              p.returncode == 2 and body.get("reason") == "edited-needs-decisions")
+
+        ws3 = board_box("ws3", one_decision)
+        p = run_gate("--state-dir", str(ws3), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "web")
+        st = json.loads((ws3 / STATE_NAME).read_text(encoding="utf-8"))
+        nxt = json.loads(run_gate("--state-dir", str(ws3), "next").stdout or "{}")
+        check("team screen Continue with a saved change is accepted as edited",
+              p.returncode == 0 and (st["answers"].get("department_review") or {}).get("value") == "edited")
+        check("after the saved change next is focus_dept_1", nxt.get("id") == "focus_dept_1")
+
+        ws4 = board_box("ws4", one_decision)
+        p = run_gate("--state-dir", str(ws4), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        check("Telegram edited with a saved change is accepted", p.returncode == 0)
+
+        ws5 = board_box("ws5", unreadable=True)
+        p = run_gate("--state-dir", str(ws5), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        check("an unreadable build state refuses (exit 2), never a tooling error", p.returncode == 2)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 

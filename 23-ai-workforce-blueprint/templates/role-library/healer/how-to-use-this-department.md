@@ -1,5 +1,7 @@
 # How to Use the Healer Department
 
+Part of the Quality & Reliability department
+
 **Department:** Healer
 **Department head:** Chief Healer
 **Folder:** `departments/healer/`
