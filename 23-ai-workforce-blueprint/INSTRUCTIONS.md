@@ -39,7 +39,7 @@ The system uses Lean Six Sigma methodology INTERNALLY (standard work templates, 
 6. When `next` prints `done:true`, run `bash scripts/update-interview-state.sh --complete`. Exit 0 means finished. Exit 87 means the gate listed what is still open; ask those questions.
 7. On the web page the page itself asks the questions; if a message beginning `[INTERVIEW-HELPER]` arrives, answer only what it asks for.
 8. Do not present Options A, B, C when the gate has any accepted answer or when the message begins `[INTERVIEW-HELPER]`.
-9. Department choices are made on the team screen (web) or by the `department_review` question (Telegram: list the teams once, ask "Keep all, or tell me which to remove"). Do not pitch departments one by one.
+9. Department choices are made on the team screen (web) or by the `department_review` question (Telegram: list the ten departments once, ask "Keep all, or tell me which to remove"; name a department's specialties only when the owner asks about it or removes it). Do not pitch departments one by one.
 10. Saved answers are read with `python3 scripts/interview_gate.py status` and the file `company-discovery/interview-answers.jsonl`; never ask the owner to repeat them.
 
 ---
@@ -446,7 +446,7 @@ These arcs are framed as a conversation, not a checklist. **Every arc's purpose 
 
 **Which lane runs which steps (standard-first redesign, PHASE 7).** This phase has two lanes, chosen by `buildType` in `.workforce-build-state.json`:
 
-- **LEGACY lane** (`buildType` absent — every box that started onboarding before the standard-first cutover, plus every mid-interview box): Steps 1-6 EXACTLY as written below — compute COVERED / MISSING_MANDATORY / CUSTOM_KEEPS, show the canonical list, and pitch every missing department one by one. Byte-identical to before the redesign.
+- **LEGACY lane** (`buildType` absent — every box that started onboarding before the standard-first cutover, plus every mid-interview box): Steps 1-6 as written below, with the old per-department pitch loop QUARANTINED by rule 9 — compute COVERED / MISSING_MANDATORY / CUSTOM_KEEPS, show the canonical list ONCE, and let the owner keep all or name the ones to remove.
 - **STANDARD-FIRST lane** (`buildType == "standard-first"`): the canonical floor was ALREADY prebuilt before the interview began (`scripts/prebuild-standard-workforce.sh`, No-Work-During-Interview Gate exemption 2), so there IS no MISSING_MANDATORY — all floor departments are on disk, in the chosen artifact, and on the board. Steps 1-3 are replaced by the **Phase 5.5 (standard-first lane) — Review the Built Set** subsection below; Steps 3.5-3.9, 4 (hard rules), 5 (chunking), and 6 (library pointer) apply to BOTH lanes with the edits noted in that subsection.
 
 **Why this exists.** Phase 4 conversational arcs (D-1..D-13) bundle the canonical mandatory departments into themes. When an owner answers in terms of their *current* business language (e.g. *"I do bookkeeping, tax, government contracts, and compliance"*), the agent can lock in those phrases as the dept names and ship a workforce that diverges from the canonical set. An early reference build is the reference case: 9 departments shipped (Executive Office, Accounting, Tax, HR, Risk & Compliance, Operations, Gov Contracting, Marketing, Sales), missing many mandatory departments (Web Dev, App Dev, Graphics, Video, Audio, Research, Communications, CRM, OpenClaw Maintenance, Customer Support, Social Media, Paid Advertisement, Billing & Finance, Legal - run `scripts/list-canonical-departments.py` for the full current list). Clients have blind spots - they don't know they need Video Production, Graphics, CRM, or OpenClaw Maintenance until someone shows them the canonical list and asks.
@@ -476,7 +476,7 @@ Send ONE message to the owner that does FOUR things in this order:
 1. Names the canonical recommendation: *"Before we close out departments, I want to walk you through our canonical recommendation list  -  the departments every zero-human company gets by default, no matter the industry."* (Use the live count from `scripts/list-canonical-departments.py` — it prints the current mandatory + universal-primary floor and a ready-to-quote `floor_label`. Never hardcode a stale number; the floor changes as the naming map evolves.)
 2. Lists every canonical dept (`display_name` + `emoji` + `one_liner`), marking each as ALREADY-COVERED or NOT-YET-COVERED based on Step 1.
 3. Names the CUSTOM_KEEPS explicitly so the owner knows the agent isn't trying to delete them: *"You also asked for [Custom1], [Custom2]  -  those stay no matter what."*
-4. Closes with: *"Here are the [N] you do NOT have yet that I want you to consider. For each, I'll give you the one-sentence pitch. Ready to walk through them and decide what to add?"*
+4. Closes with: *"Here are the [N] you do NOT have yet. Keep all, or tell me which to remove."*
 
 The exact format (use real values, never the bracket placeholders):
 
@@ -485,29 +485,21 @@ The exact format (use real values, never the bracket placeholders):
 > *ALREADY COVERED by what you told me:*
 > *[for each COVERED: emoji DisplayName  -  one_liner]*
 >
-> *NOT YET COVERED  -  want me to walk you through these one at a time?*
+> *NOT YET COVERED  -  these are the departments you do not have yet:*
 > *[for each MISSING_MANDATORY: emoji DisplayName  -  one_liner]*
 >
 > *AND we're keeping these custom departments you asked for:*
 > *[for each CUSTOM_KEEPS: DisplayName]*
 >
-> *Ready? I'll pitch each missing one in a single sentence and you tell me YES, NO, or LATER."*
+> *Ready? Keep all, or tell me which to remove."*
 
 Wait for owner reply before continuing.
 
-#### Step 3  -  One-by-one pitch + decision loop
+#### Step 3  -  Record the decision from the single reply
 
-For EACH `MISSING_MANDATORY` dept, send a single message with:
-- The dept's `display_name` and `emoji`
-- The dept's `one_liner` (already written for non-technical owners)
-- A 1-2 sentence concrete example pitch grounded in the owner's actual business (NOT generic). Use what you learned in Phases 1-4 to make it specific.
-- Three explicit options: **YES, add it** / **NO, skip it** / **LATER (I'll build it now so it's ready, and you can retire it later if you never use it)**. There is NO deferral: a LATER department is BUILT NOW and counted in the final set, exactly like a YES. Only a NO removes a department.
+The owner answers the one list once: keep all, or name the departments to remove. Do NOT send a per-department message and do NOT re-pitch. Every department the owner did not remove is a KEEP recorded `--decision yes`; each department they removed is a NO, recorded only after the loss-warning flow below. This replaces the previous one-by-one pitch loop, which is quarantined.
 
-Example for a coaching client missing Video:
-
-> *"Video  -  production, editing, AI video, YouTube optimization. For your coaching business, this would handle your YouTube channel, course video editing, short-form clips for Reels/TikTok, and the video sales letters for your launches. YES, NO, or LATER?"*
-
-Record each decision by calling the recorder helper - **never hand-write a bare string** like `"video": "no"`. A bare-string decline carries no provenance, so the build enforcer (`_canonical_decline_set` in `scripts/build-workforce.py`, mirrored by `scripts/department-floor.py`) REJECTS it and force-adds the department back - the owner's opt-out is silently discarded and a smaller shop gets over-built. For EACH department, whether YES, NO, or LATER:
+Record each decision by calling the recorder helper - **never hand-write a bare string** like `"video": "no"`. A bare-string decline carries no provenance, so the build enforcer (`_canonical_decline_set` in `scripts/build-workforce.py`, mirrored by `scripts/department-floor.py`) REJECTS it and force-adds the department back - the owner's opt-out is silently discarded and a smaller shop gets over-built. For EACH department, whether YES or NO:
 
 ```bash
 bash 23-ai-workforce-blueprint/scripts/record-dept-decision.sh \
@@ -557,7 +549,7 @@ The `decisions` map now also carries opt-out for the universal-primary vertical 
 
 #### Phase 5.5 (standard-first lane)  -  Review the Built Set (BINDING - replaces Steps 1-3 when `buildType == "standard-first"`)
 
-**Why this inverts.** In standard-first onboarding the canonical floor ALREADY exists on disk — it was materialized by `scripts/prebuild-standard-workforce.sh` (No-Work-During-Interview Gate exemption 2) before the interview began. The blind-spot problem this phase exists to solve (the reference case that shipped 9 departments and missed 14 mandatory ones) is already solved by construction: a blind spot can no longer DELETE a department — only a provenanced, loss-warning-acknowledged, owner-confirmed decline can. So instead of computing a gap and pitching missing departments one by one, this lane walks the owner through the BUILT set and edits it.
+**Why this inverts.** In standard-first onboarding the canonical floor ALREADY exists on disk — it was materialized by `scripts/prebuild-standard-workforce.sh` (No-Work-During-Interview Gate exemption 2) before the interview began. The blind-spot problem this phase exists to solve (the reference case that shipped 9 departments and missed 14 mandatory ones) is already solved by construction: a blind spot can no longer DELETE a department — only a provenanced, loss-warning-acknowledged, owner-confirmed decline can. So instead of computing a gap and pitching misses, this lane walks the owner through the BUILT set and edits it.
 
 **Step 1 (standard-first) - Read the built set.** Load `standardPrebuild.prebuiltDepartments` from `.workforce-build-state.json` and the chosen artifact (`[ZHC]/[slug]/departments.json`). Run `scripts/list-canonical-departments.py` to confirm the live floor. Do NOT recompute COVERED/MISSING — there IS no MISSING_MANDATORY on this lane: every floor department is on disk, in the chosen artifact, and on the board.
 
@@ -626,7 +618,7 @@ python3 23-ai-workforce-blueprint/scripts/net-new-department.py \
 
 #### Step 4  -  Hard rules
 
-1. **NEVER skip Step 2.** Even if the owner already named every department by hand, show the full canonical list (run `scripts/list-canonical-departments.py` for the current count and its `floor_label`) and confirm coverage one by one. The point is to surface blind spots  -  you cannot surface a blind spot the owner doesn't know exists.
+1. **NEVER skip Step 2.** Even if the owner already named every department by hand, show the full canonical list (run `scripts/list-canonical-departments.py` for the current count and its `floor_label`) once, and ask them to keep all or name removals. The point is to surface blind spots  -  you cannot surface a blind spot the owner doesn't know exists.
 2. **NEVER auto-decide for the owner.** If they say *"whatever you think is best"*, respond: *"I'll bias toward YES on the whole canonical list  -  but I need you to say it. Want me to add all the missing ones, or do you want to skip something?"*
 3. **NEVER advance to Phase 6 with `MISSING_MANDATORY` items still in `pending` state, or with a flagged semantic overlap (Step 3.5) still un-decided.** Every canonical dept must have a recorded `yes` / `no` / `later` decision and every overlap a `merge` / `keep` decision before final review.
 4. **The canonical departments (minus NOs) + the owner's CUSTOM_KEEPS (minus merged/declined) + their YES *and* LATER decisions + any custom roles/SOPs they asked for** are the final department set passed to the post-interview build. Only NOs and merged customs are excluded. **LATER = BUILD NOW**: a LATER department is provisioned in this build and counted in the department set exactly like a YES — there is no deferral, no follow-up cron, and no reassessment file. The owner can retire an unused department later; the build never withholds one it was told LATER.

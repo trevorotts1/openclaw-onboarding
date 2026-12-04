@@ -22,9 +22,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "answers_to_config.py"
 REGISTRY = HERE.parent / "interview" / "questions.v2.json"
+SPECIAL_PROCEDURE = "Refunds within 24 hours, no questions asked."
 
 sys.path.insert(0, str(HERE))
 from interview_gate import Gate, LOG_NAME, STATE_NAME  # noqa: E402
+from answers_to_config import record_custom_sop  # noqa: E402
 
 FAILS = []
 CASES = 0
@@ -70,6 +72,7 @@ def completed_fixture(state_dir: Path) -> None:
     answer("customer_channels", "Instagram")
     answer("department_review", "keep-all")
     answer("focus_dept_1", "Twenty new leads a month")
+    answer("special_procedure", SPECIAL_PROCEDURE)
     rc, _out = g().cmd_complete_check()
     if rc != 0:
         raise SystemExit("fixture: the interview did not complete")
@@ -133,6 +136,27 @@ def main() -> int:
         check("no value is invented", all(isinstance(v, str) and v in allowed for v in leaves))
         check("no industryPack is written by hand", "industryPack" not in config)
         check("config is mode 0600", (os.stat(out).st_mode & 0o777) == 0o600)
+
+        # ---- the special procedure becomes the owner's SOP (I5) -------------------------
+        # The build's capture_custom_sops() reads canonicalReconciliation.customSops
+        # from the build state and writes <specialty>/owner-procedures.md.
+        recon = (json.loads(state.read_text(encoding="utf-8")).get("canonicalReconciliation") or {})
+        sops = recon.get("customSops") or {}
+        check("the special procedure is recorded for the focus team's specialty",
+              sops.get("marketing") == [SPECIAL_PROCEDURE])
+        check("each customSops entry is the answer string the build captures",
+              all(isinstance(e, str) for e in sops.get("marketing", [])))
+        # A second run must not add the same procedure twice.
+        run_config(state, sd, out)
+        sops_again = (json.loads(state.read_text(encoding="utf-8"))
+                      .get("canonicalReconciliation") or {}).get("customSops") or {}
+        check("re-running does not duplicate the recorded procedure",
+              sops_again.get("marketing") == [SPECIAL_PROCEDURE])
+        # With no team named, the procedure lands under general-task.
+        untargeted = record_custom_sop({}, "general-task", "Welcome call within one business day.")
+        check("no named team falls back to general-task",
+              (untargeted.get("canonicalReconciliation") or {}).get("customSops", {}).get("general-task")
+              == ["Welcome call within one business day."])
 
         # ---- a provenanced decline removes exactly that department -----------------------
         decline_state = tmp_root / "build-state-declined.json"
