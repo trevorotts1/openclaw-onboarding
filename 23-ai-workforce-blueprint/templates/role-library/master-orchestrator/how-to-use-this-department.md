@@ -1,5 +1,7 @@
 # How to Use the Master Orchestrator Department
 
+Part of the Leadership & Planning department
+
 **Department:** Master Orchestrator (CEO Office)
 **Department head:** Master Orchestrator
 **Folder:** `departments/master-orchestrator/`

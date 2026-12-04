@@ -1,1 +1,24 @@
-{"id":"technology-automation","label":"Technology & Automation","charter":"Websites, funnels, software, CRM and business automation.","boundary":"Preserve native payment components and capability-specific routing. Do not merge app-development into engineering via aliases.","specialties":["web-development","funnels","app-development","crm","engineering"],"industry":["devops"],"library_only":["ai-workforce-build-office","automated-webinar","product-development","quiz-builder","zero-human-workforce"],"compatibility":[]}
+{
+  "id": "technology-automation",
+  "label": "Technology & Automation",
+  "charter": "Websites, funnels, software, CRM and business automation.",
+  "boundary": "Preserve native payment components and capability-specific routing. Do not merge app-development into engineering via aliases.",
+  "specialties": [
+    "web-development",
+    "funnels",
+    "app-development",
+    "crm",
+    "engineering"
+  ],
+  "industry": [
+    "devops"
+  ],
+  "library_only": [
+    "ai-workforce-build-office",
+    "automated-webinar",
+    "product-development",
+    "quiz-builder",
+    "zero-human-workforce"
+  ],
+  "compatibility": []
+}
