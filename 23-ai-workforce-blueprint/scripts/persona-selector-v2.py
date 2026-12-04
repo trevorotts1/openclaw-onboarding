@@ -506,6 +506,55 @@ DEPT_DOMAIN_TAGS = {
     "quality-control": ["productivity-systems", "operations", "strategy-innovation"],
     "scheduling-dispatch": ["operations", "productivity-systems", "leadership"],
     "social-media": ["marketing", "communication", "copywriting"],
+    # ── SPECIALTY-KEY COVERAGE SYNC (2026-12-04, Trevor SUP-1796395908) ──────
+    # templates/role-library/_index.json now carries 68 department entries that
+    # canonicalise to 68 canonical slugs. The entries ABOVE cover 33 of them; the
+    # 35 identities below are SPECIALTY-level keys, not the ten consolidated
+    # departments — the selector map is specialty-keyed. 33 are library-only
+    # identities build-workforce.py does NOT key, so they mirror its own
+    # dept_to_domains.get(slug, ["leadership"]) fallback. The 2 floor specialties
+    # build-workforce.py DOES key — app-development and funnels — mirror their
+    # real pools EXACTLY (app-development: strategy-innovation + productivity-
+    # systems; funnels: strategy-innovation + marketing + productivity-systems).
+    # Same doctrine as the 2026-07-03 sync above: the matrix (pool authoring) and
+    # this selector (Stage B filter) pre-qualify the SAME persona pool per slug.
+    # To enrich any of the 33 fallback identities, add them to build-workforce.py
+    # dept_to_domains FIRST, then mirror here, so the two sides never re-diverge.
+    "ai-ceo": ["leadership"],
+    "ai-workforce-build-office": ["leadership"],
+    "anthology": ["leadership"],
+    "app-development": ["strategy-innovation", "productivity-systems"],
+    "automated-webinar": ["leadership"],
+    "black-woman-ink": ["leadership"],
+    "brainstorming": ["leadership"],
+    "client-meeting-intelligence": ["leadership"],
+    "coaching": ["leadership"],
+    "community-builder": ["leadership"],
+    "content-clips": ["leadership"],
+    "copywriting": ["leadership"],
+    "courses": ["leadership"],
+    "fleet-operations-and-rescue": ["leadership"],
+    "funnels": ["strategy-innovation", "marketing", "productivity-systems"],
+    "future-launches": ["leadership"],
+    "leadership-development": ["leadership"],
+    "linkedin-crm": ["leadership"],
+    "my-ai-coach": ["leadership"],
+    "no-script": ["leadership"],
+    "podcast-sandbox-pilot": ["leadership"],
+    "product-development": ["leadership"],
+    "public-relations": ["leadership"],
+    "publishing-studio": ["leadership"],
+    "quiz-builder": ["leadership"],
+    "relationships": ["leadership"],
+    "rescue-rangers": ["leadership"],
+    "school-of-ai": ["leadership"],
+    "signature-quotes-hooks": ["leadership"],
+    "speaker-engagements": ["leadership"],
+    "speeches-thought-leadership-studio": ["leadership"],
+    "spiritual-development": ["leadership"],
+    "trevors-books": ["leadership"],
+    "zero-human-workforce": ["leadership"],
+    "zoom-google-meetings": ["leadership"],
 }
 
 # Maps infer-task-category.py category slugs → set of persona domain tags.
