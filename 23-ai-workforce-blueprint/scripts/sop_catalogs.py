@@ -195,34 +195,73 @@ def specialty_of(rel):
     raise SystemExit("sop_catalogs: no specialty rule for %r" % rel)
 
 
+def rel_real(path):
+    """Repository-relative real path, or None when the move leaves the repo."""
+    rel = os.path.relpath(os.path.realpath(path), REPO_ROOT).replace(os.sep, "/")
+    return None if rel.startswith("../") else rel
+
+
+def walk_moved(scope):
+    """(key, path_after) from the moved tree, department-groups/<dept>/<scope>.
+
+    The key is the specialty's historical path, so specialty rules and the
+    external map keep matching after the physical move.
+    """
+    prefix = "23-ai-workforce-blueprint/department-groups/"
+    for department in sorted(os.listdir(OUT_ROOT)):
+        base = os.path.join(OUT_ROOT, department, scope)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+            dirnames.sort()
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                if "~" in name or not os.path.isfile(path):
+                    continue
+                rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+                yield rel[len(prefix) + len(department) + 1:], rel_real(path) or rel
+
+
 def walk_scope(scope):
+    """(key, path_after) from an old-path scope, following alias links."""
     base = os.path.join(REPO_ROOT, scope)
-    for dirpath, dirnames, filenames in os.walk(base):
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+        real_dir = os.path.realpath(dirpath)
+        if real_dir in seen:
+            dirnames[:] = []
+            continue
+        seen.add(real_dir)
         dirnames.sort()
         for name in sorted(filenames):
             path = os.path.join(dirpath, name)
-            if os.path.islink(path) or not os.path.isfile(path):
+            if "~" in name or not os.path.isfile(path):
                 continue
-            yield os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+            rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+            yield rel, rel_real(path) or rel
 
 
 def derive_rows():
     """Every catalog row, from repository files and department-groups.json."""
     spec2dept = specialty_to_department()
     rows = []
+    seen = set()
     for scope in SCOPES:
-        for rel in walk_scope(scope):
-            specialty = specialty_of(rel)
-            home = HOME_OVERRIDES.get(rel)
+        for key, path_after in list(walk_moved(scope)) + list(walk_scope(scope)):
+            if key in seen:
+                continue
+            seen.add(key)
+            specialty = specialty_of(key)
+            home = HOME_OVERRIDES.get(key)
             if home is None:
                 home = STEWARDSHIP_HOME if specialty == "stewardship" else spec2dept.get(specialty)
             if not home:
                 raise SystemExit("sop_catalogs: no home department for specialty %r" % specialty)
             rows.append({
-                "key": "onboarding:" + rel,
+                "key": "onboarding:" + key,
                 "specialty": specialty,
                 "home_department": home,
-                "path_after": rel,
+                "path_after": path_after,
             })
     return rows
 

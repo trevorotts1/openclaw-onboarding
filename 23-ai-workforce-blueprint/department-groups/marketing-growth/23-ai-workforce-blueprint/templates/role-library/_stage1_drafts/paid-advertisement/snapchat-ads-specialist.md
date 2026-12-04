@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/paid-advertisement/snapchat-ads-specialist.md

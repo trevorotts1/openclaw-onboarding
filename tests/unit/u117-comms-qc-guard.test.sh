@@ -44,11 +44,17 @@ echo "=== u117-comms-qc-guard.test.sh (U117/E6-3/G9 acceptance item e) ==="
 TMP_TREE="$(mktemp -d)"
 trap 'rm -rf "$TMP_TREE"' EXIT
 
+# WF-04 SOP move (SUP-1796407943): universal-sops entries are now symlinks into
+# 23-ai-workforce-blueprint/department-groups/<dept>/, so that tree must travel
+# with the copy or every old-path link dangles inside the fixture.
 for d in universal-sops shared-utils scripts tests \
          06-ghl-install-pages 44-convert-and-flow-operator \
-         49-signature-funnel 22-book-to-persona-coaching-leadership-system; do
+         49-signature-funnel 22-book-to-persona-coaching-leadership-system \
+         23-ai-workforce-blueprint; do
   mkdir -p "$TMP_TREE/$d"
-  cp -a "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
+  # -L: dereference the department-move path aliases (old-path symlinks into
+  # 23-ai-workforce-blueprint/department-groups/) so the copy is self-contained.
+  cp -aL "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
 done
 
 GUARD="$TMP_TREE/scripts/guard-fab-qc-gate.sh"

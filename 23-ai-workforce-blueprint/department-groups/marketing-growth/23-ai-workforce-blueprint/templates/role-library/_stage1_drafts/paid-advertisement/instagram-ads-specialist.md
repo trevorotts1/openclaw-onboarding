@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/paid-advertisement/instagram-ads-specialist.md

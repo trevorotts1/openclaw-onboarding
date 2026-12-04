@@ -1,0 +1,1 @@
+../../../../../_archive/stage1-drafts/paid-advertisement/bing--microsoft-ads-specialist.md

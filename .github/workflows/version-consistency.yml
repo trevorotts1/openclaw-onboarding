@@ -189,7 +189,7 @@ jobs:
           # name = "presentation-intake", and it is the deployed-r2 one.
           PRES_DIR="23-ai-workforce-blueprint/templates/role-library/presentations"
           EXPECTED="$PRES_DIR/intake/interview-app/deployed-r2/wrangler.toml"
-          MATCHES=$(grep -rl '^name[[:space:]]*=[[:space:]]*"presentation-intake"' "$PRES_DIR" --include=wrangler.toml 2>/dev/null || true)
+          MATCHES=$(grep -Rl '^name[[:space:]]*=[[:space:]]*"presentation-intake"' "$PRES_DIR" --include=wrangler.toml 2>/dev/null || true)
           COUNT=$(printf '%s\n' "$MATCHES" | grep -c .)
           if [ "$COUNT" -ne 1 ] || [ "$MATCHES" != "$EXPECTED" ]; then
             echo "FAIL: wrangler name collision - expected exactly one wrangler.toml with"

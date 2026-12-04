@@ -128,6 +128,15 @@ _REPO_ROOT = _SKILL_DIR.parent                        # repo root
 _LIBRARY_DIR = _SKILL_DIR / "templates" / "role-library"
 _PERSONA_LIBRARY_DIR = _SKILL_DIR / "templates" / "persona-library"
 _INDEX_PATH = _LIBRARY_DIR / "_index.json"
+_GROUPS_JSON = _SKILL_DIR / "department-groups.json"
+
+# WF-16: every Markdown file under the role library must belong to exactly one
+# indexed list. roles[] and sops[] are the canonical artifacts; these five lists
+# carry the library's guides, persona lists, supporting documents, root
+# templates and unresolved drafts so no Markdown file is invisible to the index.
+_LIBRARY_LIST_KEYS = ("guides", "persona_lists", "support_docs", "templates", "drafts")
+_LIBRARY_ROOT_DEPT = "leadership-planning"
+_LIBRARY_ROOT_SPECIALTY = "(library root)"
 
 MANIFEST_SCHEMA = "1.0"
 DEFAULT_CONTENT_VERSION = "1.0.0"
@@ -386,18 +395,46 @@ def discover_dept_sops():
     role's content_sha), so only the dedicated dept-level sops/ dirs are scanned.
     """
     out = []
-    for sops_dir in sorted(_LIBRARY_DIR.glob("*/sops")):
-        if not sops_dir.is_dir():
-            continue
-        dept = sops_dir.parent.name
-        for md in sorted(sops_dir.glob("*.md")):
-            rel = md.relative_to(_SKILL_DIR).as_posix()
-            out.append({
-                "slug": md.stem,
-                "dept": dept,
-                "path": rel,
-                "abspath": md,
-            })
+    seen = set()
+    # Role-library is the release-one home; after a physical SOP move
+    # (SUP-1796395796) a dept's files live under
+    # department-groups/<group>/<top>/templates/role-library/<dept>/sops.
+    # Both roots are scanned so a moved SOP keeps its sops[] entry.
+    roots = [_LIBRARY_DIR]
+    _dg = _SKILL_DIR / "department-groups"
+    if _dg.is_dir():
+        for _grp in sorted(_dg.iterdir()):
+            if not _grp.is_dir():
+                continue
+            for _lib in sorted(_grp.glob("*/templates/role-library")):
+                if _lib.is_dir():
+                    roots.append(_lib)
+    for _root in roots:
+        for sops_dir in sorted(_root.glob("*/sops")):
+            if not sops_dir.is_dir():
+                continue
+            dept = sops_dir.parent.name
+            for md in sorted(sops_dir.glob("*.md")):
+                # Canonical, PORTABLE path: the release-one role-library home,
+                # which the move keeps resolvable via a per-dept symlink. Store
+                # this even when the file was discovered under department-groups/
+                # so a sandbox or client install (which has role-library but not
+                # the group tree) still resolves it, and so a symlink + group
+                # discovery of the SAME file dedupes to one entry.
+                canonical = _LIBRARY_DIR / dept / "sops" / md.name
+                if canonical.is_file():
+                    rel = canonical.relative_to(_SKILL_DIR).as_posix()
+                else:
+                    rel = md.relative_to(_SKILL_DIR).as_posix()
+                if rel in seen:
+                    continue
+                seen.add(rel)
+                out.append({
+                    "slug": md.stem,
+                    "dept": dept,
+                    "path": rel,
+                    "abspath": md,
+                })
     return out
 
 
@@ -430,6 +467,164 @@ def discover_personas():
             "abspath": md,
         })
     return out
+
+
+# ─── LIBRARY DOCUMENT LISTS (WF-16) ──────────────────────────────────────────
+# roles[] covers canonical roles and sops[] covers dept-level sops. Everything
+# else under templates/role-library (department guides, governing-persona lists,
+# supporting documents, root templates, stage-1 drafts) used to live on disk
+# without an index entry (498 unindexed on main). These five lists index every
+# remaining Markdown file so the library is fully accounted for.
+
+def _library_markdown_paths():
+    """Every Markdown file under the role library as (abspath, skill-relative).
+
+    Mirrors sop_inventory.iter_files: os.walk does not follow symlinked
+    directories (the department move leaves folder aliases such as
+    role-library/social-media), and only files resolving inside the checkout
+    are read.
+    """
+    out = []
+    if not _LIBRARY_DIR.is_dir():
+        return out
+    real_root = os.path.realpath(_REPO_ROOT)
+    for dirpath, dirnames, filenames in os.walk(_LIBRARY_DIR):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if not name.endswith(".md"):
+                continue
+            fp = os.path.join(dirpath, name)
+            if not os.path.isfile(fp):
+                continue
+            real_fp = os.path.realpath(fp)
+            if not (real_fp == real_root or real_fp.startswith(real_root + os.sep)):
+                continue
+            out.append((fp, Path(fp).relative_to(_SKILL_DIR).as_posix()))
+    out.sort(key=lambda pair: pair[1])
+    return out
+
+
+def _specialty_department_map():
+    """{specialty: department} from department-groups.json (aliases resolved)."""
+    mapping = {}
+    try:
+        with open(_GROUPS_JSON, encoding="utf-8") as fh:
+            groups = json.load(fh)
+    except (OSError, ValueError):
+        return mapping
+    for dept, group in (groups.get("departments") or {}).items():
+        if not isinstance(group, dict):
+            continue
+        for key in ("specialties", "industry", "library_only", "compatibility"):
+            for specialty in group.get(key, []) or []:
+                mapping[specialty] = dept
+    for alias, target in (groups.get("aliases") or {}).items():
+        if target in mapping:
+            mapping[alias] = mapping[target]
+    return mapping
+
+
+def _classify_library_doc(rel_to_library, text):
+    """Return (list_key, department, specialty, status) for one library .md."""
+    parts = rel_to_library.split("/")
+    base = parts[-1]
+    spec_map = _specialty_department_map()
+
+    if parts[0] == "_stage1_drafts":
+        specialty = parts[1] if len(parts) > 2 else "_stage1_drafts"
+        dept = spec_map.get(specialty, _LIBRARY_ROOT_DEPT)
+        return ("drafts", dept, specialty, "draft")
+    if parts[0] == "_archive" and len(parts) > 2 and parts[1] == "stage1-drafts":
+        specialty = parts[2] if len(parts) > 3 else "stage1-drafts"
+        dept = spec_map.get(specialty, _LIBRARY_ROOT_DEPT)
+        return ("drafts", dept, specialty, "draft")
+    if len(parts) == 1:
+        status = ("real-sop" if _EMBEDDED_SOP_HEADING_RE.search(text)
+                  else "library-template")
+        return ("templates", _LIBRARY_ROOT_DEPT, _LIBRARY_ROOT_SPECIALTY, status)
+
+    specialty = parts[0]
+    dept = spec_map.get(specialty, "")
+    if len(parts) == 2 and base == "how-to-use-this-department.md":
+        return ("guides", dept, specialty, "department-guide")
+    if len(parts) == 2 and base == "governing-personas.md":
+        return ("persona_lists", dept, specialty, "persona-list")
+    return ("support_docs", dept, specialty, "supporting-document")
+
+
+def build_library_lists(data):
+    """Populate guides[]/persona_lists[]/support_docs[]/templates[]/drafts[].
+
+    Every Markdown file under the role library that is in neither roles[] nor
+    sops[] lands in exactly one list, with path, department, specialty, hash
+    and status. Rebuilt from disk on every stamp so it cannot go stale.
+    """
+    claimed = set()
+    for key in ("roles", "sops"):
+        for entry in data.get(key, []) or []:
+            rel = entry.get("path", "")
+            if rel:
+                claimed.add(rel)
+    lists = {key: [] for key in _LIBRARY_LIST_KEYS}
+    marker = "templates/role-library/"
+    for abspath, rel in _library_markdown_paths():
+        if rel in claimed:
+            continue
+        try:
+            text = Path(abspath).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        rel_to_library = rel.split(marker, 1)[-1]
+        key, dept, specialty, status = _classify_library_doc(rel_to_library, text)
+        lists[key].append({
+            "path": rel,
+            "department": dept,
+            "specialty": specialty,
+            "hash": content_sha_of_file(abspath)[0],
+            "status": status,
+        })
+    for key in _LIBRARY_LIST_KEYS:
+        lists[key].sort(key=lambda entry: entry["path"])
+    return lists
+
+
+def _check_library_lists(data):
+    """Coverage + integrity problems for the five library document lists."""
+    problems = []
+    indexed = set()
+    for key in ("roles", "sops") + _LIBRARY_LIST_KEYS:
+        for entry in data.get(key, []) or []:
+            rel = entry.get("path", "")
+            if rel:
+                indexed.add(rel)
+
+    # (a) every Markdown file under the role library is in SOME list
+    for _abspath, rel in _library_markdown_paths():
+        if rel not in indexed:
+            problems.append(
+                f"UNINDEXED LIBRARY DOC: {rel} is a Markdown file under the role "
+                f"library but in no _index.json list (run hash-content-manifest.py)")
+
+    # (b) every list entry is complete and its hash matches the live file
+    for key in _LIBRARY_LIST_KEYS:
+        for entry in data.get(key, []) or []:
+            rel = entry.get("path", "")
+            label = f"{key}[] {rel or '?'}"
+            missing = [f for f in ("path", "department", "specialty", "hash", "status")
+                       if not entry.get(f)]
+            if missing:
+                problems.append(f"{label}: MISSING field(s) {', '.join(missing)}")
+            if not rel:
+                continue
+            abspath = _SKILL_DIR / rel
+            if not abspath.is_file():
+                problems.append(f"{label}: file not found")
+                continue
+            fresh, _text = content_sha_of_file(abspath)
+            if entry.get("hash") and entry["hash"] != fresh:
+                problems.append(
+                    f"{label}: STALE hash — re-run hash-content-manifest.py")
+    return problems
 
 
 # ─── MAIN STAMPING ────────────────────────────────────────────────────────────
@@ -579,6 +774,16 @@ def stamp_manifest(data, do_render=True):
         stats["personas_hashed"] += 1
     data["personas"] = personas_out
 
+    # ── library document lists (WF-16) ─────────────────────────────────────────
+    # guides[]/persona_lists[]/support_docs[]/templates[]/drafts[] index every
+    # remaining Markdown file under the role library, so no library document is
+    # invisible to the index. Rebuilt deterministically from disk each stamp.
+    library_lists = build_library_lists(data)
+    for key in _LIBRARY_LIST_KEYS:
+        data[key] = library_lists[key]
+        stats.setdefault(f"{key}_indexed", 0)
+        stats[f"{key}_indexed"] = len(library_lists[key])
+
     # ── content_manifest{} self-describing header ──────────────────────────────
     data["content_manifest"] = {
         "algo": "sha256",
@@ -702,6 +907,11 @@ def check_manifest(data, do_render=True):
         if persona["path"] not in manifest_persona_paths:
             problems.append(f"persona {persona['slug']}: present on disk but ABSENT from manifest personas[]")
 
+    # WF-16: every Markdown file under the role library must be in SOME list,
+    # and every library-list entry must carry path/department/specialty/hash/
+    # status with a hash matching the live file.
+    problems.extend(_check_library_lists(data))
+
     return (len(problems) == 0), problems
 
 
@@ -739,10 +949,13 @@ def main(argv=None):
         n_roles = len(data.get("roles", []))
         n_sops = len(data.get("sops", []))
         n_personas = len(data.get("personas", []))
+        n_library = sum(len(data.get(key, [])) for key in _LIBRARY_LIST_KEYS)
         if ok:
             print(f"✓ content-manifest CHECK PASS — {n_roles} roles + {n_sops} sops "
-                  f"+ {n_personas} personas all carry content_sha/content_version; "
-                  f"every stored sha matches the live file; no token leaks.")
+                  f"+ {n_personas} personas + {n_library} library docs "
+                  f"(guides/persona_lists/support_docs/templates/drafts) all carry "
+                  f"their stamps; every stored sha matches the live file; every "
+                  f"library Markdown file is indexed; no token leaks.")
             return 0
         print(f"✗ content-manifest CHECK FAIL — {len(problems)} problem(s):", file=sys.stderr)
         for p in problems[:60]:
@@ -759,6 +972,8 @@ def main(argv=None):
     print(f"  dept content_shas:   {stats['depts_hashed']}")
     print(f"  dept-level sops:     {stats['sops_hashed']}")
     print(f"  personas hashed:     {stats['personas_hashed']}")
+    print("  library docs indexed: " + ", ".join(
+        f"{key}={stats.get(f'{key}_indexed', 0)}" for key in _LIBRARY_LIST_KEYS))
     print(f"  content_versions bumped (sha changed): {stats['roles_bumped']}")
     print(f"  roles below embedded-SOP floor ({EMBEDDED_SOP_FLOOR}): {stats['roles_below_sop_floor']}")
     if stats["roles_missing"]:

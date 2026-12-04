@@ -70,6 +70,69 @@ _SHARED_UTILS = _REPO_ROOT / "shared-utils"
 _LIBRARY_DIR = _SKILL_DIR / "templates" / "role-library"
 _PERSONA_DIR = _SKILL_DIR / "templates" / "persona-library"
 _INDEX_PATH = _LIBRARY_DIR / "_index.json"
+_DEPT_GROUPS_DIR = _SKILL_DIR / "department-groups"
+
+# ─── DEPARTMENT-GROUP MOVE RESOLUTION ─────────────────────────────────────────
+# The department move relocated whole departments to
+#   department-groups/<group>/<skill>/templates/role-library/<dept>/...
+# The legacy role-library paths stored in _index.json are the stable KEYS (they
+# do not change). Every path assertion here resolves through the move, so a
+# relocated file is still PRESENT while a genuinely missing one still fails —
+# this widens WHERE a file may live, never whether it must exist.
+_MOVE_ALIASES = None
+
+
+def _move_aliases():
+    """{old repo-relative: new repo-relative} from every MOVE-MAP.json, loaded
+    through the canonical resolver (scripts/sop_path_alias.py)."""
+    global _MOVE_ALIASES
+    if _MOVE_ALIASES is None:
+        _MOVE_ALIASES = {}
+        mod = _SCRIPT_DIR / "sop_path_alias.py"
+        if mod.is_file():
+            try:
+                _MOVE_ALIASES = _load_module("_sop_path_alias", mod).load_alias_map(str(_SKILL_DIR))
+            except Exception:  # noqa: BLE001 — resolver is best-effort; probe still applies
+                _MOVE_ALIASES = {}
+    return _MOVE_ALIASES
+
+
+def _group_library_roots():
+    """Every department-group <skill>/templates/role-library root, sorted."""
+    roots = []
+    if _DEPT_GROUPS_DIR.is_dir():
+        for group in sorted(_DEPT_GROUPS_DIR.iterdir()):
+            if not group.is_dir() or group.name.startswith("_"):
+                continue
+            rl = group / _SKILL_DIR.name / "templates" / "role-library"
+            if rl.is_dir():
+                roots.append(rl)
+    return roots
+
+
+def _resolved_file(rel):
+    """Path for a skill-relative library path, honoring the department move:
+    literal path, then the documented MOVE-MAP alias, then a probe of the
+    department-group homes for the same role-library tail. None only when the
+    file exists nowhere (fail-closed)."""
+    if not rel:
+        return None
+    p = _SKILL_DIR / rel
+    if p.is_file():
+        return p
+    target = _move_aliases().get(f"{_SKILL_DIR.name}/{rel}")
+    if target:
+        q = _REPO_ROOT / target if target.startswith(_SKILL_DIR.name + "/") else _SKILL_DIR / target
+        if q.is_file():
+            return q
+    marker = "templates/role-library/"
+    if marker in rel:
+        tail = rel.split(marker, 1)[1]
+        for rl in _group_library_roots():
+            q = rl / tail
+            if q.is_file():
+                return q
+    return None
 
 # Filenames directly under a <dept>/ that are NOT role docs (department-level
 # infra/scaffold). A canonical role is EITHER a folder `<dept>/<slug>/how-to.md`
@@ -195,54 +258,68 @@ def discover_role_files():
     folder-form role is recorded as duplicate-residue.
     """
     out = {}
-    if not _LIBRARY_DIR.is_dir():
-        return out
-    for dept_dir in sorted(_LIBRARY_DIR.iterdir()):
-        if not _is_dept_dir(dept_dir):
-            continue
-        dept = dept_dir.name
-        slugs = set()
-        # folder-form roles: <dept>/<slug>/how-to.md
-        for sub in sorted(dept_dir.iterdir()):
-            if sub.is_dir() and sub.name not in _NON_DEPT_DIRS and not sub.name.startswith("_"):
-                if (sub / "how-to.md").is_file():
-                    slugs.add(sub.name)
-        # flat-form roles: <dept>/<slug>.md (excluding infra docs)
-        for md in sorted(dept_dir.glob("*.md")):
-            if md.stem in _INFRA_STEMS:
+    # The hub role-library first (it wins any key collision), then every
+    # department-group home: a moved department's roles are discovered at its
+    # physical home but reported under the STABLE legacy role-library path the
+    # index stores, so disk<->index alignment survives the move.
+    roots = ([_LIBRARY_DIR] if _LIBRARY_DIR.is_dir() else []) + _group_library_roots()
+    for lib_root in roots:
+        for dept_dir in sorted(lib_root.iterdir()):
+            if not _is_dept_dir(dept_dir):
                 continue
-            slugs.add(md.stem)
-        for slug in sorted(slugs):
-            doc = _canonical_role_path(dept_dir, slug)
-            if doc is None:
-                continue
-            layout = "folder" if doc.name == "how-to.md" else "flat"
-            flat = dept_dir / f"{slug}.md"
-            flat_rel = flat.relative_to(_SKILL_DIR).as_posix() if flat.is_file() else None
-            out[(dept, slug)] = {
-                "dept": dept,
-                "slug": slug,
-                "path": doc.relative_to(_SKILL_DIR).as_posix(),
-                "abspath": doc,
-                "layout": layout,
-                "flat_path": flat_rel,
-                "is_triple_hyphen": bool(_TRIPLE_HYPHEN_RE.search(slug)),
-            }
+            dept = dept_dir.name
+            slugs = set()
+            # folder-form roles: <dept>/<slug>/how-to.md
+            for sub in sorted(dept_dir.iterdir()):
+                if sub.is_dir() and sub.name not in _NON_DEPT_DIRS and not sub.name.startswith("_"):
+                    if (sub / "how-to.md").is_file():
+                        slugs.add(sub.name)
+            # flat-form roles: <dept>/<slug>.md (excluding infra docs)
+            for md in sorted(dept_dir.glob("*.md")):
+                if md.stem in _INFRA_STEMS:
+                    continue
+                slugs.add(md.stem)
+            rel_base = Path("templates") / "role-library" / dept
+            for slug in sorted(slugs):
+                if (dept, slug) in out:
+                    continue
+                doc = _canonical_role_path(dept_dir, slug)
+                if doc is None:
+                    continue
+                layout = "folder" if doc.name == "how-to.md" else "flat"
+                flat = dept_dir / f"{slug}.md"
+                doc_rel = (rel_base / doc.relative_to(dept_dir)).as_posix()
+                flat_rel = (rel_base / f"{slug}.md").as_posix() if flat.is_file() else None
+                out[(dept, slug)] = {
+                    "dept": dept,
+                    "slug": slug,
+                    "path": doc_rel,
+                    "abspath": doc,
+                    "layout": layout,
+                    "flat_path": flat_rel,
+                    "is_triple_hyphen": bool(_TRIPLE_HYPHEN_RE.search(slug)),
+                }
     return out
 
 
 def discover_dept_sop_files():
-    """role-library/<dept>/sops/*.md -> list of {slug,dept,path}."""
+    """role-library/<dept>/sops/*.md (hub + department-group homes) ->
+    list of {slug,dept,path}, reported under the stable legacy path."""
     out = []
-    for sops_dir in sorted(_LIBRARY_DIR.glob("*/sops")):
-        if not sops_dir.is_dir():
-            continue
-        dept = sops_dir.parent.name
-        if dept.startswith("_") or dept in _NON_DEPT_DIRS:
-            continue
-        for md in sorted(sops_dir.glob("*.md")):
-            out.append({"slug": md.stem, "dept": dept,
-                        "path": md.relative_to(_SKILL_DIR).as_posix()})
+    seen = set()
+    for lib_root in ([_LIBRARY_DIR] if _LIBRARY_DIR.is_dir() else []) + _group_library_roots():
+        for sops_dir in sorted(lib_root.glob("*/sops")):
+            if not sops_dir.is_dir():
+                continue
+            dept = sops_dir.parent.name
+            if dept.startswith("_") or dept in _NON_DEPT_DIRS:
+                continue
+            for md in sorted(sops_dir.glob("*.md")):
+                rel = (Path("templates") / "role-library" / dept / "sops" / md.name).as_posix()
+                if rel in seen:
+                    continue
+                seen.add(rel)
+                out.append({"slug": md.stem, "dept": dept, "path": rel})
     return out
 
 
@@ -388,7 +465,7 @@ def reconcile(data, disk_roles):
     disk_keys = set(disk_roles.keys())
     for r in roles:
         rel = r.get("path", "")
-        if not (_SKILL_DIR / rel).is_file() and (r.get("dept"), r.get("slug")) not in disk_keys:
+        if _resolved_file(rel) is None and (r.get("dept"), r.get("slug")) not in disk_keys:
             report["missing_files"].append(rel)
 
     # 4. Rebuild departments{}.roles[] membership + counts from roles[].
@@ -418,7 +495,7 @@ def reconcile(data, disk_roles):
             sop_paths.add(sop["path"])
             report["added_sops"].append(sop["path"])
     # Drop dead SOP entries (file gone).
-    data["sops"] = [s for s in sops if (_SKILL_DIR / s.get("path", "")).is_file()]
+    data["sops"] = [s for s in sops if _resolved_file(s.get("path", "")) is not None]
 
     personas = data.setdefault("personas", [])
     persona_paths = {p.get("path") for p in personas}
@@ -427,7 +504,7 @@ def reconcile(data, disk_roles):
             personas.append({"slug": persona["slug"], "path": persona["path"]})
             persona_paths.add(persona["path"])
             report["added_personas"].append(persona["path"])
-    data["personas"] = [p for p in personas if (_SKILL_DIR / p.get("path", "")).is_file()]
+    data["personas"] = [p for p in personas if _resolved_file(p.get("path", "")) is not None]
 
     # 6. Recompute global totals.
     data["total_roles"] = sum(len(d.get("roles", [])) for d in depts.values())
@@ -462,7 +539,7 @@ def check(data, disk_roles):
     # (b) every roles[] entry's file exists
     for r in roles:
         rel = r.get("path", "")
-        if rel and not (_SKILL_DIR / rel).is_file():
+        if rel and _resolved_file(rel) is None:
             problems.append(f"DEAD ENTRY: roles[] {r.get('dept')}/{r.get('slug')} -> "
                             f"{rel} (file missing)")
 
@@ -501,7 +578,7 @@ def check(data, disk_roles):
                             f"ABSENT from _index.json sops[]")
     for s in data.get("sops", []):
         rel = s.get("path", "")
-        if rel and not (_SKILL_DIR / rel).is_file():
+        if rel and _resolved_file(rel) is None:
             problems.append(f"DEAD SOP ENTRY: sops[] {rel} (file missing)")
 
     # (f) every persona file registered in personas[] + WIRED (declares a Domain
@@ -527,7 +604,7 @@ def check(data, disk_roles):
                     f"header — the persona-selector cannot route any dept/task to it")
     for p in data.get("personas", []):
         rel = p.get("path", "")
-        if rel and not (_SKILL_DIR / rel).is_file():
+        if rel and _resolved_file(rel) is None:
             problems.append(f"DEAD PERSONA ENTRY: personas[] {rel} (file missing)")
 
     # (g) C9 fix: reported SOP linkage matches disk reality — every registered
