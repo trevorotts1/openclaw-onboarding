@@ -1,1 +1,1 @@
-../../../../department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/legal-compliance/industry-specific-regulatory-specialist.md
+../../legal-compliance/industry-specific-regulatory-specialist.md
