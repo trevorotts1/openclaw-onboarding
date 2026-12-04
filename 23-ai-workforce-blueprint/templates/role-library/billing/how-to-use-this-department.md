@@ -1,5 +1,7 @@
 # How to Use the Billing & Finance Department 🧾
 
+Part of the Finance & Legal department
+
 **Department:** Billing & Finance
 **Department head:** Director of Finance
 **Folder:** `departments/billing/`

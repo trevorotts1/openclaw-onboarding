@@ -1,5 +1,7 @@
 # How to Use the Rescue Rangers Department 🚑
 
+Part of the Quality & Reliability department
+
 **Department:** Rescue Rangers
 **Department head:** Director of Rescue Rangers (Dispatcher)
 **Folder:** `departments/rescue-rangers/`

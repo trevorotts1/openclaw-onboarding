@@ -1,5 +1,7 @@
 # How to Use the Scheduling & Dispatch Department 📅
 
+Part of the Operations & Delivery department
+
 **Department:** Scheduling & Dispatch
 **Department head:** Director of Scheduling & Dispatch
 **Folder:** `departments/scheduling-dispatch/`

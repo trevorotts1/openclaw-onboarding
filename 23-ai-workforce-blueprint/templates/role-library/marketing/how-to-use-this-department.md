@@ -1,5 +1,7 @@
 # How to Use the Marketing Department 📣
 
+Part of the Marketing & Growth department
+
 **Department:** Marketing
 **Department head:** Director of Marketing
 **Folder:** `departments/marketing/`

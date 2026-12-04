@@ -1,5 +1,7 @@
 # How to Use the Social Media Department 📲
 
+Part of the Marketing & Growth department
+
 **Department:** Social Media
 **Department head:** Director of Social Media
 **Folder:** `departments/social-media/`

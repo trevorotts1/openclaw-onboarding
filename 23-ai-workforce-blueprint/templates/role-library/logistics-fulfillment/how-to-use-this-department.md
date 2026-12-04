@@ -1,5 +1,7 @@
 # How to Use the Logistics & Fulfillment Department 📦
 
+Part of the Operations & Delivery department
+
 **Department:** Logistics & Fulfillment
 **Department head:** Director of Logistics & Fulfillment
 **Folder:** `departments/logistics-fulfillment/`

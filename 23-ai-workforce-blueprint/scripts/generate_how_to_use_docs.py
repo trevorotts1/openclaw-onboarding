@@ -100,12 +100,22 @@ def _dept_folders():
     return out
 
 
-def _write_one(dept, meta_table):
+def _expected_text(dept, meta_table):
+    """The one canonical body for a rendered guide.
+
+    Both the writer and --check go through this function, so the department
+    label can never be present in a written guide and absent from the text
+    --check compares against (Fable SF-2 / R-04).
+    """
     md = htu.render_how_to_use(dept, meta_table=meta_table)
     line = _department_line(dept)
     if line:
         title, newline, rest = md.partition("\n")
         md = title + newline + newline + line + newline + rest
+    return md
+
+def _write_one(dept, meta_table):
+    md = _expected_text(dept, meta_table)
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
     with open(path, "w") as f:
         f.write(md)
@@ -122,30 +132,38 @@ def main(argv):
     if check:
         missing = []
         stale = []
+        unlabeled = []
         for dept in _dept_folders():
             path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
             if not os.path.isfile(path):
                 missing.append(dept)
                 continue
-            # Static-seed departments: existence check only. Their guides are
-            # hand-crafted (the renderer produces degenerate specialist sections
-            # for them) and must not be overwritten by --write. A committed file
-            # is considered current as long as it is present and non-empty.
+            # Static-seed departments: existence + department-label check only.
+            # Their guides are hand-crafted (the renderer produces degenerate
+            # specialist sections for them) and must not be overwritten by
+            # --write. A committed file is current as long as it is present,
+            # non-empty, and carries the department label when it has one.
             if dept in STATIC_SEED_DEPTS:
                 with open(path) as f:
                     content = f.read()
                 if not content.strip():
                     missing.append(dept)
+                elif _department_line(dept) and _department_line(dept) not in content:
+                    unlabeled.append(dept)
                 continue
-            expected = htu.render_how_to_use(dept, meta_table=meta_table)
+            expected = _expected_text(dept, meta_table=meta_table)
             with open(path) as f:
                 actual = f.read()
             if actual != expected:
                 stale.append(dept)
-        if missing or stale:
+        if missing or stale or unlabeled:
             if missing:
                 print("MISSING how-to-use-this-department.md:", file=sys.stderr)
                 for d in missing:
+                    print(f"  - {d}", file=sys.stderr)
+            if unlabeled:
+                print("MISSING department label (static-seed):", file=sys.stderr)
+                for d in unlabeled:
                     print(f"  - {d}", file=sys.stderr)
             if stale:
                 print("STALE (regenerate needed):", file=sys.stderr)
@@ -166,14 +184,26 @@ def main(argv):
     for dept in depts:
         if dept in STATIC_SEED_DEPTS:
             path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
-            if os.path.isfile(path):
-                print(f"[how-to-use] skipping static-seed dept {dept} "
-                      f"(hand-crafted guide already present)")
-            else:
+            if not os.path.isfile(path):
                 print(f"[how-to-use] WARNING: static-seed dept {dept} has no "
                       f"guide -- seed it from feat/how-to-use-this-department-docs "
                       f"or author one; renderer produces degenerate output for it.",
                       file=sys.stderr)
+                continue
+            # Keep the hand-crafted body; only ensure the department label is
+            # present, inserted after the title exactly as _expected_text does.
+            line = _department_line(dept)
+            with open(path) as f:
+                content = f.read()
+            if line and line not in content:
+                title, newline, rest = content.partition("\n")
+                content = title + newline + newline + line + newline + rest
+                with open(path, "w") as f:
+                    f.write(content)
+                print(f"[how-to-use] added department label to static-seed {dept}")
+            else:
+                print(f"[how-to-use] skipping static-seed dept {dept} "
+                      f"(hand-crafted guide already present and labeled)")
             continue
         path, _ = _write_one(dept, meta_table)
         print(f"[how-to-use] wrote {path}")

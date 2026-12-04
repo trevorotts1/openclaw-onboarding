@@ -1,5 +1,7 @@
 # How to Use the Zoom Google Meetings Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Zoom Google Meetings
 **Department head:** Director of Zoom Google Meetings
 **Folder:** `departments/zoom-google-meetings/`

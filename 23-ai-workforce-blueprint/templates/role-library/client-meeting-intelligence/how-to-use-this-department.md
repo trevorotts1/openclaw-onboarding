@@ -1,5 +1,7 @@
 # How to Use the Client Meeting Intelligence Department 
 
+Part of the Customer Success department
+
 **Department:** Client Meeting Intelligence
 **Department head:** Director of Client Meeting Intelligence
 **Folder:** `departments/client-meeting-intelligence/`

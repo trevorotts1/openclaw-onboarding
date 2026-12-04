@@ -1,5 +1,7 @@
 # How to Use the Communications Department 📨
 
+Part of the Marketing & Growth department
+
 **Department:** Communications
 **Department head:** Director of Communications
 **Folder:** `departments/communications/`

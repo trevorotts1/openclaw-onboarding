@@ -1,5 +1,7 @@
 # How to Use the Research Department 🔬
 
+Part of the Leadership & Planning department
+
 **Department:** Research
 **Department head:** Director of Research
 **Folder:** `departments/research/`

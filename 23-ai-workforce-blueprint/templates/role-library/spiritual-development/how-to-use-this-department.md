@@ -1,5 +1,7 @@
 # How to Use the Spiritual Development Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Spiritual Development
 **Department head:** Director of Spiritual Development
 **Folder:** `departments/spiritual-development/`

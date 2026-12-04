@@ -1,5 +1,7 @@
 # How to Use the Speaker Engagements Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Speaker Engagements
 **Department head:** Director of Speaker Engagements
 **Folder:** `departments/speaker-engagements/`
