@@ -1,5 +1,7 @@
 # How to Use the App Development Department 📱
 
+Part of the Technology & Automation department
+
 **Department:** App Development
 **Department head:** Director of App Development
 **Folder:** `departments/app-development/`

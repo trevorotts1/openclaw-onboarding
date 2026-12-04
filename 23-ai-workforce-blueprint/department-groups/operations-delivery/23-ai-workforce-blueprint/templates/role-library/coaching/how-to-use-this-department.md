@@ -1,5 +1,7 @@
 # How to Use the Coaching Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Coaching
 **Department head:** Director of Coaching
 **Folder:** `departments/coaching/`

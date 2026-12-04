@@ -1,5 +1,7 @@
 # How to Use the Publishing Studio Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Publishing Studio
 **Department head:** Director of Publishing Studio
 **Folder:** `departments/publishing-studio/`
