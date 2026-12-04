@@ -11409,42 +11409,42 @@
       "path": "templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:5dd359977c55c7b5f112c9f2304e572c9b20ad82d12ea4dcc8114d7a448ee9b6",
+      "hash": "sha256:33aebdd9c5abd20ff210f29040097eecd5ce5d6af7d591ff92d9f3841a09105e",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:718e456ce137e23f3c4f6f5d2d3e505087d21db99a584093da1c6cd702cf260d",
+      "hash": "sha256:67866c4f4aac7e65ecc69c522f5382f45f742b6c2a0fd9017a947ba8e58a1c63",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:540e77b7bef4759a378aacc9ad8435a2d3c76d0f5d0c7469edc690a401688f79",
+      "hash": "sha256:604767b6c936d59238a69620320b036ba57e13ff188737cc63b92a5a141b8f7f",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:c964128b6d516598761a28483a437c34cb14e9b3651394c42f410915eca65b1d",
+      "hash": "sha256:ab93e58b0ebf928d9a0cfa72d127942b58d000ad59e569e2d2a43d81f1e91162",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:6f753ebcae7776416a5c266f9d42ff32c073afa2b171b3ddb953d47744355fa0",
+      "hash": "sha256:10de7e44e730ad3be07f135b91c0f12bca195d031f710511744bdb88875e9c18",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:1a639260911d790b2dbd0902da031db01850ed0804a3783c0356b07450cfc763",
+      "hash": "sha256:9baf2d5b0c7a1db7440c7d0f9e578a2facb3f50abdd405390a098f5ed9f12e1a",
       "status": "draft"
     },
     {
@@ -11458,14 +11458,14 @@
       "path": "templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:febcbc5670494b195be2d07f5345b8bc76ee6bdb8764099ab4f95a707371d40a",
+      "hash": "sha256:9e4b727640ee8e73c75131a0732804b7f94cf12e8cdde90cb87e29fe5bb2977e",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:cd584fa5344f27cd94c1ccf01fbf39b4702ffeba3ebcd63913be2079bef04b8a",
+      "hash": "sha256:cf46c776985645119371902a0e61db91c690189a91bbe39e98e96fc3902513ee",
       "status": "draft"
     },
     {
@@ -11479,7 +11479,7 @@
       "path": "templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
       "department": "customer-success",
       "specialty": "customer-support",
-      "hash": "sha256:0f18b991bac428b9c3d7e670fdb9ccfadcb7732b2bfbb81ddef2392d0c140b28",
+      "hash": "sha256:c5d8631d62a71a9cbbdff05669c34ac5598a84a7860f72d98105a3e11203f860",
       "status": "draft"
     },
     {
@@ -11696,84 +11696,84 @@
       "path": "templates/role-library/_stage1_drafts/master-orchestrator/master-orchestrator.md",
       "department": "leadership-planning",
       "specialty": "master-orchestrator",
-      "hash": "sha256:b28e1f5013785457fe0e70ae1ed9f76cc3dc19d4564844c4a9b344cd8e267a29",
+      "hash": "sha256:4f2c42d36d7004342e8ef4709cafdb98a116fc53d147cd4093898829fd8cca15",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/backup-and-recovery-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:ba7a44b05c28561e0111f0e74b7b91450b8c17463bdbf623aa18e7c35d6e7dd7",
+      "hash": "sha256:ccdbaa8e80cc0e9b3d3e10bdcdec7cfbef7402b2d8ef9ae2261d34eb21c56015",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/deep-research-role--openclaw-maintenance.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:36107765d444e776f20b5602e03803d6bf5ff2e3eb0c38744532bef2f0b2fdd9",
+      "hash": "sha256:01b831ef8109da01e7a464ccf5fcf66d9717aa78c23009094ed0621337dc7e08",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/director-of-openclaw-maintenance.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:f99bc3e4f188de16c7951d52ce307989fb018fdc0052d75c4aca66b7c0d70ab5",
+      "hash": "sha256:b5edf1afb8b7048a14b0d01cb3a180694b2b216c800f0235acaeadb7c8188a74",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/disaster-recovery-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:4e8705bfcaf22c261b53a5798d3a1905323a272ef2d37537b862205a0db06c89",
+      "hash": "sha256:75f0fe149bee0626b43b48e96e038c957c9a28cff4dc49ecbdda4574dc151201",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/integration--mcp-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:db347a2f45e067b97339e93bc412a9b04355ad7773558f3ccb58a5769f5d93b3",
+      "hash": "sha256:a268e058693727fa304d91c708393c1396582969db2296d58474674fe044b7ab",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/memory-hygiene-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:6f9b48c29e310447b39d4a644195df4ea98b437b9b057f2238af9388a340d0f2",
+      "hash": "sha256:d0690bbfdb6e0ad40a2dac17ed046f52b2a45402be21c75a0d3c1a270314423a",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/monitoring--observability-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:bb890baec51859f70dc1f798c0a4bf861db271f9a5897de47d90e756887fc4ea",
+      "hash": "sha256:712d743b0fa73db6f8ac07d4ecddaf1e2c1aabdd8fa8125bf05ada188ba2107c",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/performance-tuning-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:1478a2d6165a37b55f7fa5a229f214321ce9e1e84fc577a041ebc7dc7b56cd78",
+      "hash": "sha256:0d372f3f307507c19bbbd22647cf9f83bb0eb91bf7ed856df86db16521862db0",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/qc-role--openclaw-maintenance.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:67622be654c82bdf2c087e5376c036ed876cd29ae644d66cf613aabceeaeb159",
+      "hash": "sha256:536669163c0850f4644969a61071c630e53abacc547f05cbd8106c029f43cef8",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/security-and-secrets-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:710b4a07c524ec28bb2731f3f58876ad3fc077a1be6fb73e9bd75fd86c281023",
+      "hash": "sha256:e9f6189d72c4ba79efd70a729a0a93d709c736eae6eeab2196e57c982361c09e",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/skill-update-and-patch-specialist.md",
       "department": "quality-reliability",
       "specialty": "openclaw-maintenance",
-      "hash": "sha256:4a336bebacb4fec01f70eea752ae929b806f1256684786688a3dca0b0aa11c6f",
+      "hash": "sha256:c8dbcb40fbc94889f2664f81329972d42a99225978c159c58b5317d7d0de1a27",
       "status": "draft"
     },
     {
@@ -11787,21 +11787,21 @@
       "path": "templates/role-library/_stage1_drafts/research/competitive-intelligence-specialist.md",
       "department": "leadership-planning",
       "specialty": "research",
-      "hash": "sha256:04e00bae5e9ded49b5423d8de16e2da81e675661095b0987e20f9cffc7e72ded",
+      "hash": "sha256:0ae3c4af3596688256b20c3cdafe95a1b9ecf35b6f556e8ef9f89a2a211689c4",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/research/customer-research-specialist.md",
       "department": "leadership-planning",
       "specialty": "research",
-      "hash": "sha256:cfce950040568d57350478f7248e7d49c9826ab63ea82af12f51f85e8f8dbb0a",
+      "hash": "sha256:8a90508acf5523da70a73054ae16ad0bfbdac633d2db3186f65c0348a4c16c80",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/research/data-analysis-specialist.md",
       "department": "leadership-planning",
       "specialty": "research",
-      "hash": "sha256:7183fb17864bb2f0ca805cf93dfffc78802d73dc4edc21a84d0dd0cef7553203",
+      "hash": "sha256:21d8f29a3c1f27fd5fdfdfc42dd03f1ef86eb2e4ab77c4ebd40dfd441c012428",
       "status": "draft"
     },
     {
@@ -11822,7 +11822,7 @@
       "path": "templates/role-library/_stage1_drafts/research/persona-research-specialist.md",
       "department": "leadership-planning",
       "specialty": "research",
-      "hash": "sha256:405b1154304fa5aa66a0e0049dd1cada196b47c15f9f80443dfbf0f292039ffc",
+      "hash": "sha256:d4d98e6a5c8dc5699f7eff780ed9987c497eae60c2ee128745e810896f1a8554",
       "status": "draft"
     },
     {
@@ -11836,98 +11836,98 @@
       "path": "templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md",
       "department": "leadership-planning",
       "specialty": "research",
-      "hash": "sha256:2942ef728d63d3a9a2740a76885f37649944f0d2bede05d8f5612f8a816ebdad",
+      "hash": "sha256:fe40332ffd470bee5bc06d4ae37a5af5f02f67cb31d122b35c658622f1aec553",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/account-executive-full-cycle.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:58c62449aca9a379a8c7f8e464b8b6a12ffca82c17b3b61afe5ae76293c898bd",
+      "hash": "sha256:f117bee1a93aef559224bda71477470f3809e292a6455df8313d0c2bd8772b2a",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/account-manager-post-sale.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:cbeb404ad757be347823bd3105ea87318abaa759b6865b64d3455467491c153f",
+      "hash": "sha256:1798ba9983c8f55e27d5bdc750d84d4160c89424d088b8212c8d2df7fe95be45",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/appointment-setter.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:acd45a072be9172f422dbf46feb2684795b634c252ef1710b41de6637a22eee1",
+      "hash": "sha256:a6dfb0efe4e3fb48f8a6b487983044aa9aebbc65a4f4a7fa04b7d5904ded3091",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/chief-sales-officer.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:77cbed1b8649aaa77ff2dfb4d0e8cfbe2c893a23eec11b11a8125c4d94bcd200",
+      "hash": "sha256:abad71119f8778141e34c3b0f68d5bc296ef4fdc5e8869e2cef82556ed0ea7d9",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/closer.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:5dc86a586c42dcf092afa6e1c4a480c9a86dfd6b6cf3eb4af26caafdd5f27be2",
+      "hash": "sha256:b6fd8c041418e8ea34f59861cb8c2093e7d0728d23ff00cea292135b77da862e",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/crm-specialist-sales-version.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:b3d68dfa578d319135e25878f000bb8c61b1ad58e514a57fe98c6d02eb3ac708",
+      "hash": "sha256:2643ab0b39635ffe4fce9fddacea102d49cf3b3d38fca830db8c77b656711c20",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/deep-research-specialist-sales.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:6209175b0181a64f1fc5cd48f850e7e4bdcaeb3c2391b91a519ec5d5e48a019b",
+      "hash": "sha256:746dbf90fd9a1d4219015751336f59485e464d1f4252910eef5e440bf1d51afb",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/discovery-call-specialist.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:008ce348114ebe2e1461f51b13c17cda8b3e5824927cf120275e2ce72aae0431",
+      "hash": "sha256:81f55febe554817dad3d5e62e60661650288c1ae3e3b4a9a642554080cbc5260",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/follow-up-sequence-specialist.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:60e12fa9e4bcf9ee6b386522fceb36f5adc604d81e34e6cff58ed371d676145a",
+      "hash": "sha256:c6d3c442616b490f581a214c7e2ae12bd09e790d41592392851745ac493210ca",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/proposal-and-quote-specialist.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:9df391de968b9dfacc3578b87d16a1c5b21619101376966186a091e9d5c91067",
+      "hash": "sha256:bc05aeca3ed7d9b10af7c988bc45baf9fba3abafee547f6c28bda89d37fa91c2",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:9d5d7f924971c7085e473485e05060c6138ad7dbf16405ee7e8c2be0a573c1e0",
+      "hash": "sha256:3d03756e04d2d3ce137b5cc1a171f03c22d1f9bf0616312044c816fe3f202871",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:a108df9fe09d24f5a16af59cc546b4746fd3af90e5e4ece6703df0be26821fa0",
+      "hash": "sha256:e4b13f39afbb588342df9bd047a1439a37f44bd6876f5fcc4a28eed265e3ce35",
       "status": "draft"
     },
     {
       "path": "templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:c83935db453ff0c136692d971361dff166737a07b396719e2c26daf5a91dc042",
+      "hash": "sha256:daa78a394bd46d65dc0e18dee8f62fc96a04975f0e3e8232e50552c8b1c79ab1",
       "status": "draft"
     },
     {
