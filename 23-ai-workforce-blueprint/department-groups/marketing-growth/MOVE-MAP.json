@@ -1,0 +1,2321 @@
+{
+ "department": "marketing-growth",
+ "generated_at": "2026-12-04T09:59:56-0500",
+ "source": "control/SOP-MAP.csv",
+ "note": "Old paths still resolve: sop_path_alias.resolve_path(old) returns the department-home path. SOP keys are unchanged.",
+ "counts": {
+  "rows": 231,
+  "moved": 227,
+  "cc_slug_rows_not_moved": 4
+ },
+ "aliases": {
+  "23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/marketing-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/marketing-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/paid-advertisement-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/paid-advertisement-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/social-media-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/social-media-suggested-roles.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/brand-messaging-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/brand-messaging-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/chief-communications-officer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/chief-communications-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/crisis-communications-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/crisis-communications-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/deep-research-specialist-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/deep-research-specialist-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/internal-communications-manager.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/internal-communications-manager.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/investor--stakeholder-comms-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/investor--stakeholder-comms-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/media-pitching-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/media-pitching-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/op-ed-ghostwriter.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/op-ed-ghostwriter.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/press-release-statement-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/press-release-statement-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/qc-specialist-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/qc-specialist-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/speech--talking-points-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/speech--talking-points-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/brand-positioning-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/brand-positioning-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/chief-marketing-officer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/chief-marketing-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-marketing-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-marketing-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/customer-journey-architect.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/customer-journey-architect.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/deep-research-specialist--marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/deep-research-specialist--marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/email-campaign-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/email-campaign-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/funnel-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/funnel-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/lead-magnet-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/lead-magnet-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/qc-specialist--marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/qc-specialist--marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/webinar-event-marketing-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/webinar-event-marketing-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/audience-research-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/audience-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/bing--microsoft-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/bing--microsoft-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/conversion-tracking-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/conversion-tracking-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/creative-testing--a-b-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/creative-testing--a-b-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/cross-platform-attribution-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/cross-platform-attribution-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/director-of-paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/director-of-paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/facebook-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/facebook-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/google-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/google-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/instagram-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/instagram-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/linkedin-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/linkedin-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/native-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/native-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/pinterest-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/pinterest-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/qc-role--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/qc-role--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/retargeting-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/retargeting-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/snapchat-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/snapchat-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/spotify-audio-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/spotify-audio-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/tiktok-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/tiktok-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/twitter-x-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/twitter-x-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/youtube-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/youtube-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/bluesky-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/bluesky-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/community-manager.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/community-manager.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/director-of-social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/director-of-social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/discord-community-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/discord-community-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/facebook-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/facebook-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/instagram-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/instagram-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/linkedin-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/linkedin-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/pinterest-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/pinterest-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/qc-role--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/qc-role--social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/quora-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/quora-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/reddit-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/reddit-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/threads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/threads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/tiktok-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/tiktok-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/twitter-x-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/twitter-x-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/youtube-channel-specialist-organic-only.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/youtube-channel-specialist-organic-only.md",
+  "23-ai-workforce-blueprint/templates/role-library/anthology/director-of-anthology.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/director-of-anthology.md",
+  "23-ai-workforce-blueprint/templates/role-library/anthology/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/anthology/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/director-of-black-woman-ink.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/director-of-black-woman-ink.md",
+  "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/brand-messaging-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/brand-messaging-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/chief-communications-officer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/chief-communications-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/connection-manifest.json": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/connection-manifest.json",
+  "23-ai-workforce-blueprint/templates/role-library/communications/crisis-communications-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/crisis-communications-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/deep-research-specialist-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/deep-research-specialist-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/devils-advocate--communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/devils-advocate--communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/director-of-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/director-of-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/healer-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/healer-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/internal-communications-manager.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/internal-communications-manager.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/investor--stakeholder-comms-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/investor--stakeholder-comms-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/media-pitching-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/media-pitching-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/op-ed-ghostwriter.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/op-ed-ghostwriter.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/pr--media-relations-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/pr--media-relations-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/press-release-statement-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/press-release-statement-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/qc-specialist-communications.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/qc-specialist-communications.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/sop-writer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/communications/speech--talking-points-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/speech--talking-points-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/copywriting/director-of-copywriting.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/director-of-copywriting.md",
+  "23-ai-workforce-blueprint/templates/role-library/copywriting/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/copywriting/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/deep-research-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/deep-research-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings/how-to.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/listing-creator/how-to.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/listing-creator/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/marketplace-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/marketplace-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/listings/qc-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/qc-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/affiliate--referral-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/affiliate--referral-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/brainstorming-buddy-marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/brainstorming-buddy-marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/brand-positioning-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/brand-positioning-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/chief-marketing-officer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/chief-marketing-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/connection-manifest.json": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/connection-manifest.json",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/content-marketing-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/content-marketing-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/content-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/content-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/conversion-copywriter.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/conversion-copywriter.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/customer-journey-architect.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/customer-journey-architect.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/deep-research-specialist--marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/deep-research-specialist--marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/devils-advocate--marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/devils-advocate--marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/director-of-marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/director-of-marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/email-campaign-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/email-campaign-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/funnel-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/funnel-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/healer-marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/healer-marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/influencer-marketing-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/influencer-marketing-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/lead-magnet-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/lead-magnet-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/marketing-analytics-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/marketing-analytics-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/qc-specialist--marketing.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/qc-specialist--marketing.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/sales-page-assets-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/sales-page-assets-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/signature-funnel-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/signature-funnel-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/sop-writer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/marketing/webinar-event-marketing-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/webinar-event-marketing-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/no-script/director-of-no-script-dept.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/director-of-no-script-dept.md",
+  "23-ai-workforce-blueprint/templates/role-library/no-script/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/no-script/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/audience-research-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/audience-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/bing--microsoft-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/bing--microsoft-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/conversion-tracking-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/conversion-tracking-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/creative-testing--a-b-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/creative-testing--a-b-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/cross-platform-attribution-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/cross-platform-attribution-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/devils-advocate--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/devils-advocate--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/direct-response-ad-copywriter.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/direct-response-ad-copywriter.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/director-of-paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/director-of-paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/google-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/google-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/healer-paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/healer-paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/instagram-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/instagram-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/linkedin-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/linkedin-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/native-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/native-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/pinterest-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/pinterest-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/qc-role--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/qc-role--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/retargeting-strategist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/retargeting-strategist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/snapchat-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/snapchat-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/sop-writer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/spotify-audio-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/spotify-audio-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/tiktok-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/tiktok-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/twitter-x-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/twitter-x-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/youtube-ads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/youtube-ads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/public-relations/director-of-public-relations.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/director-of-public-relations.md",
+  "23-ai-workforce-blueprint/templates/role-library/public-relations/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/public-relations/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/publishing-studio/director-of-publishing-studio.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/director-of-publishing-studio.md",
+  "23-ai-workforce-blueprint/templates/role-library/publishing-studio/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/publishing-studio/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/publishing-studio/sop-writer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/director-of-signature-quotes-hooks.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/director-of-signature-quotes-hooks.md",
+  "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/bluesky-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/bluesky-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/community-manager.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/community-manager.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/deep-research-role--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/deep-research-role--social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/devils-advocate--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/devils-advocate--social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/director-of-social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/director-of-social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/discord-community-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/discord-community-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/facebook-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/facebook-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/healer-social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/healer-social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/instagram-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/instagram-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/linkedin-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/linkedin-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/pinterest-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/pinterest-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/quora-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/quora-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/reddit-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/reddit-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/sop-writer.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/sops/SOP-SOCIAL-00-CLUSTER-INDEX-AND-WIRING.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/sops/SOP-SOCIAL-00-CLUSTER-INDEX-AND-WIRING.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/threads-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/threads-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/tiktok-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/tiktok-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/twitter-x-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/twitter-x-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/social-media/youtube-channel-specialist-organic-only.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/youtube-channel-specialist-organic-only.md",
+  "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/director-of-speaker-engagements.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/director-of-speaker-engagements.md",
+  "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/trevors-books/director-of-trevors-books.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/director-of-trevors-books.md",
+  "23-ai-workforce-blueprint/templates/role-library/trevors-books/governing-personas.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/trevors-books/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/how-to-use-this-department.md",
+  "universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md",
+  "universal-sops/anthology-craft/SOP-ANTHOLOGY-01-ENGINE-RUNBOOK.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-01-ENGINE-RUNBOOK.md",
+  "universal-sops/anthology-craft/SOP-ANTHOLOGY-02-CLIENT-ONBOARDING.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-02-CLIENT-ONBOARDING.md",
+  "universal-sops/anthology-craft/SOP-ANTHOLOGY-03-APPROVALS-AND-GATES.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-03-APPROVALS-AND-GATES.md",
+  "universal-sops/anthology-craft/SOP-ANTHOLOGY-04-ASSEMBLY.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-04-ASSEMBLY.md",
+  "universal-sops/anthology-craft/SOP-ANTHOLOGY-05-CREDIT-HEALTH-AND-QUEUE.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-05-CREDIT-HEALTH-AND-QUEUE.md",
+  "universal-sops/avatar-craft/README.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/avatar-craft/README.md",
+  "universal-sops/avatar-craft/SOP-AVATAR-01-BRAND-INTELLIGENCE-PACKAGE.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/avatar-craft/SOP-AVATAR-01-BRAND-INTELLIGENCE-PACKAGE.md",
+  "universal-sops/book-writer-craft/README.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/book-writer-craft/README.md",
+  "universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md",
+  "universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json",
+  "universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/fb-ad-craft/README.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/README.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-01-INTAKE.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-02-OVERLAYS.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-02-OVERLAYS.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-03-PICK-10.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-03-PICK-10.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-05-HEADLINES.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-05-HEADLINES.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-07-TARGETING.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-07-TARGETING.md",
+  "universal-sops/fb-ad-craft/SOP-FBAD-08-DELIVERY.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-08-DELIVERY.md",
+  "universal-sops/product-bio-craft/README.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/product-bio-craft/README.md",
+  "universal-sops/product-bio-craft/SOP-PRODBIO-01-MASTER-BRAIN-BIO.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/product-bio-craft/SOP-PRODBIO-01-MASTER-BRAIN-BIO.md",
+  "universal-sops/social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/social-media-craft/README.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/README.md",
+  "universal-sops/social-media-craft/SOCIAL-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOCIAL-PIPELINE-MANIFEST.json",
+  "universal-sops/social-media-craft/SOP-SOCIAL-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-01-INTAKE.md",
+  "universal-sops/social-media-craft/SOP-SOCIAL-02-RUN.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-02-RUN.md",
+  "universal-sops/social-media-craft/SOP-SOCIAL-03-CREATIVE-INTERJECTION.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-03-CREATIVE-INTERJECTION.md",
+  "universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md",
+  "universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md",
+  "universal-sops/telegram-target-resolution.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/telegram-target-resolution.md"
+ },
+ "rows": [
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md",
+   "sha256": "1e710971278296762a01c25143569624c050957e6b701da819597d55a46a97d8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md",
+   "sha256": "bb9285373eb2eb9dc0d101b53bc4655e7946cfe226e5aef29bd7bcc4a25e5410",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/marketing-suggested-roles.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/suggested-roles/marketing-suggested-roles.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/marketing-suggested-roles.md",
+   "sha256": "28dc4d4afab181fd0be2a1f404d05a629f0fefdd70965c6aebc008d3553ec1bd",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/paid-advertisement-suggested-roles.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/suggested-roles/paid-advertisement-suggested-roles.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/paid-advertisement-suggested-roles.md",
+   "sha256": "a656f90dfef016f326c3fd151cac8ab0cf792382ac2b74ac64f0aec1d35e4477",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/social-media-suggested-roles.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/suggested-roles/social-media-suggested-roles.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/social-media-suggested-roles.md",
+   "sha256": "fd3b473c1d17d378ed622a539a41c3ccbf9d1e03dd86f2be9c5f1a43834fc9fa",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/brand-messaging-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/brand-messaging-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/brand-messaging-specialist.md",
+   "sha256": "95a83df3868b909864bd5e63871ae4468b27a1fae97d16fe1495d064082f8102",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/chief-communications-officer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/chief-communications-officer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/chief-communications-officer.md",
+   "sha256": "821b329a3878a99623e9cf71a9722580e8a1ddfabf6ffdb61ac7663a5f10e45d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/crisis-communications-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/crisis-communications-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/crisis-communications-specialist.md",
+   "sha256": "39cd105368e8ead3fcd32ec5a151c36725f8f5ab18be8c9a3df62a03382846ab",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/deep-research-specialist-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/deep-research-specialist-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/deep-research-specialist-communications.md",
+   "sha256": "06f6df6752e837b0699a52248635407b6d465ebf078ceb300bcdb1cc017c993b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/internal-communications-manager.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/internal-communications-manager.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/internal-communications-manager.md",
+   "sha256": "b4ea95780eacd6aaf535ed7d32ca8ae6af2c2d947f7b0cf155a570c284c3a733",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/investor--stakeholder-comms-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/investor--stakeholder-comms-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/investor--stakeholder-comms-specialist.md",
+   "sha256": "da0409027c7903c485eb1e0e84a0bbbfc7691bf46a8581685cbd8b37ae2770fe",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/media-pitching-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/media-pitching-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/media-pitching-specialist.md",
+   "sha256": "023876a730f14c829a06a534db06d99031f9e2d5266577ce458a7d4137b37f76",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/op-ed-ghostwriter.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/op-ed-ghostwriter.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/op-ed-ghostwriter.md",
+   "sha256": "3130f4caec809421a03cd79f9f1c7e0f93dc373ee0b00ec1ec9b6493a4b26e91",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md",
+   "sha256": "569153c147a97276b26e954c0af8ec5dbbdcd8badc39282001393041d27176f3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/press-release-statement-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/press-release-statement-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/press-release-statement-specialist.md",
+   "sha256": "8ae97dde2561d076624fd79b892f984c8396c7f2b1625eb5be49f9fb0471d69a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/qc-specialist-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/qc-specialist-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/qc-specialist-communications.md",
+   "sha256": "c836e1652e5154a2f1a3d99c57532c1789bdb7e77d7e3ec353498677fb234cb2",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/speech--talking-points-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/speech--talking-points-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/speech--talking-points-specialist.md",
+   "sha256": "2769526dfad3881b7fcc5e8f51c87492a3a33d3dbaeac6a3a0cc543fbf257636",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md",
+   "sha256": "9054b033311041a31f83fa7088fe7c97d6c7bb532317ea70ed95b5c4f2bb02cc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/brand-positioning-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/brand-positioning-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/brand-positioning-specialist.md",
+   "sha256": "5995a0099b0cab11fd417c91656c365745e318389076e57d8681ca63d791a42a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/chief-marketing-officer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/chief-marketing-officer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/chief-marketing-officer.md",
+   "sha256": "67e9f19a6f3a464339b359217796fd17c71108244456a48b084d6b59d5ccd9da",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-marketing-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-marketing-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-marketing-strategist.md",
+   "sha256": "fcfb74c7d72fb1c24ce3b4cacd82417dd9cbd341410ed6e0ec17205d08c3c508",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/content-strategist.md",
+   "sha256": "6fff545fa5d3c3f0b9e6e3c24f1b15f9e65d2ab02284c02581e9cfa6b87deb83",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/customer-journey-architect.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/customer-journey-architect.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/customer-journey-architect.md",
+   "sha256": "e6c6c93c1699125140c25c201d3fd450302af36cb2b5b0af33283135dd3c4044",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/deep-research-specialist--marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/deep-research-specialist--marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/deep-research-specialist--marketing.md",
+   "sha256": "1b5d4d8b8ec2eef709f8570d3cb35abc3d03da5324290dfdd0800b06469a4de9",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/email-campaign-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/email-campaign-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/email-campaign-strategist.md",
+   "sha256": "9f10009ec8450462f29aeec4c76fa65d353038e834064721d04a442cb4e20611",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/funnel-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/funnel-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/funnel-strategist.md",
+   "sha256": "8d6b767d24bf77aadb5441931ad6b481e5629ff3d1b62d4e12881ce03d06cee6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md",
+   "sha256": "7c27e3f942792783189f3bc04c8874c674fd0aa0fff96e8bdb2c51b604c54df4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/lead-magnet-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/lead-magnet-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/lead-magnet-specialist.md",
+   "sha256": "23661b3ab8cb5296511509b16ca8afa9c7ccc21ac58285989889d44d913c245b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md",
+   "sha256": "1554ab5e4095b4d55ae644178617a13b4d10b95be82cda5635ce10f297f004fc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/qc-specialist--marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/qc-specialist--marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/qc-specialist--marketing.md",
+   "sha256": "4add1b664327a01f960d3462bd7f28616b134585fd5137ff2a061171c6061f06",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/webinar-event-marketing-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/webinar-event-marketing-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/webinar-event-marketing-specialist.md",
+   "sha256": "c3f3a28938be9619c8f299eb57586d3ea4116098461c198880401e98b1724e65",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/audience-research-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/audience-research-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/audience-research-specialist.md",
+   "sha256": "b2d9bd084a9d8d9106c9f5587b1af27dbae02c87121c03aec555a29b42a68919",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "sha256": "0da575836d25015bc1084f22e9ba06212846403f11432b1f9002d37f06671330",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/conversion-tracking-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/conversion-tracking-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/conversion-tracking-specialist.md",
+   "sha256": "3e1680166f2c0108b1244c2ea17d70307fb829cb65ee94194a0485ca24d8f022",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/creative-testing--a-b-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/creative-testing--a-b-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/creative-testing--a-b-specialist.md",
+   "sha256": "63bb5abb4a6aff1d0414cdfc951176b8430fdde744b62ae147fbff12bd049e79",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/cross-platform-attribution-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/cross-platform-attribution-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/cross-platform-attribution-specialist.md",
+   "sha256": "ee07fab64e5b3d855b8d3616e04f8266847ccdb8942ef80500f71e80ac63348b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "sha256": "a54f0b8f8054a1f120f7553a3d69d8cd044e85a826fda7603537d7a813af33c2",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/director-of-paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/director-of-paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/director-of-paid-advertisement.md",
+   "sha256": "d49ed4fe42edf3d217208f46e86f8df1b04c04cff1ce83f2ceca847c74ca11b6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/facebook-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/facebook-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/facebook-ads-specialist.md",
+   "sha256": "26f409d2958c01abf59a39d94139c40bec713382d1d5d61617bb85ca6bad7868",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/google-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/google-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/google-ads-specialist.md",
+   "sha256": "b6e253f8083dc6faff1bcc20a97a51b5451478edff59852d9db500a5d16e7324",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/instagram-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/instagram-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/instagram-ads-specialist.md",
+   "sha256": "81b075bc88b8704e73a853386f7072c649662fd759782281c235ecadd745dbcd",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/linkedin-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/linkedin-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/linkedin-ads-specialist.md",
+   "sha256": "7115b6786aa597350200b089e3181d57bf3f2b4751717759ace73b75e1d56742",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/native-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/native-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/native-ads-specialist.md",
+   "sha256": "f03b960f752722ac2da37411bc8508c7890dc15d1de78dbb0df51f4dced66ba4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/pinterest-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/pinterest-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/pinterest-ads-specialist.md",
+   "sha256": "9f518bd473d1077586e9f453455a8f6c706d7978e4c149b797255f0b6d183d76",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/qc-role--paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/qc-role--paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/qc-role--paid-advertisement.md",
+   "sha256": "835274771927de46637dcd002d31dfd2b7aa643c774d8f70d1d5604b85a52e8f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/retargeting-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/retargeting-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/retargeting-strategist.md",
+   "sha256": "bd0546824983cfc8210ed8bd2347bb7a93f398f6e56b525051617bd0ca8119ea",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/snapchat-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/snapchat-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/snapchat-ads-specialist.md",
+   "sha256": "0b4f6d19d379e5a965372b04719ee18a3a0853d28ac07eb72f8bb99c52ea5cba",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/spotify-audio-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/spotify-audio-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/spotify-audio-ads-specialist.md",
+   "sha256": "3e3eb2b123cb274fd0c852c15049a32f143492ee37a7044708c75cbcf67e5135",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/tiktok-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/tiktok-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/tiktok-ads-specialist.md",
+   "sha256": "3345a4bb20b721b8cbb986d555945a3109bc2803182ac09254a98903decccde8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/twitter-x-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/twitter-x-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/twitter-x-ads-specialist.md",
+   "sha256": "8e13d9b18f87fe78a355041b173a2ffb73f03cdd5cf6a90836e1de4f3d8592f0",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/youtube-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/youtube-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/youtube-ads-specialist.md",
+   "sha256": "dbdc0448ca7a0cd3d00214d608b1512d1e1e25b1fe0e11427a4b15144fcb5bda",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/bluesky-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/bluesky-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/bluesky-specialist.md",
+   "sha256": "42860e081fe073947ed0f396d97510f505a73f2c9fea42e246e46e4da2b0581c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/community-manager.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/community-manager.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/community-manager.md",
+   "sha256": "8bf72b2cf94de7ae5a06925095505d3908d92bde99e79b0a9c0691baba82cea1",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md",
+   "sha256": "e5000f942721035e91925b106c0702c31bbcac8ea0078bf792bc1f6bbb169a1f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/director-of-social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/director-of-social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/director-of-social-media.md",
+   "sha256": "e04659f9699866e858f58498809fa9d40ead5f454766a374dd12b8630edcb3a3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/discord-community-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/discord-community-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/discord-community-specialist.md",
+   "sha256": "d232c0de346aebe7a026fb94fdf6208e40616c101ba208210486fb3d4a9c6ff5",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/facebook-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/facebook-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/facebook-specialist.md",
+   "sha256": "f85a250e423fafdfb55341a27ca5fa11969dd8722a5e9a12872d8b2e7a46ba02",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/instagram-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/instagram-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/instagram-specialist.md",
+   "sha256": "8169f81dd3790a7a5a030d040c39657150580a4d569a7db1a73674035a67ad76",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/linkedin-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/linkedin-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/linkedin-specialist.md",
+   "sha256": "9abb349ce06e2711ac20ca0a9501165cdb484124c319a033843e5b6e45085931",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/pinterest-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/pinterest-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/pinterest-specialist.md",
+   "sha256": "fb6d90cc311e2dcd5b64421a5b74180e5cfd4b1506c5691ccaf2d178e461c7c0",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/qc-role--social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/qc-role--social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/qc-role--social-media.md",
+   "sha256": "7bbd1a4557300ff47751eed614563919d5af0f3bb8ee1e7a33d1064c297fc0e6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/quora-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/quora-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/quora-specialist.md",
+   "sha256": "017a9640508c6801e94714582dd83d2281f9b8d5d4095a06e2551df9c6128018",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/reddit-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/reddit-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/reddit-specialist.md",
+   "sha256": "62e83b59c96140ce90d987b2c1410b42e91acd50b1cbfbeee2eaa7781829c77c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/threads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/threads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/threads-specialist.md",
+   "sha256": "76b257c9cc6acbdfb4d6b4e86f165ed9b4e7e3396ca929aea7fb0d3adfe1bf0b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/tiktok-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/tiktok-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/tiktok-specialist.md",
+   "sha256": "66456d98ef91cc087311c5560696b2deaabae48d6a5a6563c765373225c99b20",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/twitter-x-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/twitter-x-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/twitter-x-specialist.md",
+   "sha256": "344e33d698658f80c0709e2750cd6a55c378eacdfb47c83e75d4ca6d0b649bae",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/youtube-channel-specialist-organic-only.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/youtube-channel-specialist-organic-only.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/youtube-channel-specialist-organic-only.md",
+   "sha256": "96f4dc6e48a65208da3959247111287d55e4d51e96807a90c5f897a62a497e34",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/anthology/director-of-anthology.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/anthology/director-of-anthology.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/director-of-anthology.md",
+   "sha256": "66568a48c45daa67a3ae882cc78641bf27972d2fa6029f30092284f0bac010fc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/anthology/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/anthology/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/governing-personas.md",
+   "sha256": "1df4b8b90168ea3f19e57e17cfb9d63a37ac8dbd94d97cd2db8ac9ca3abf7515",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/anthology/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/anthology/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/anthology/how-to-use-this-department.md",
+   "sha256": "3855c6de9685eb640dbe64dd8a940dba851de85788cb1d9e218f912b9f9f5a56",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/black-woman-ink/director-of-black-woman-ink.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/director-of-black-woman-ink.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/director-of-black-woman-ink.md",
+   "sha256": "50265221ae7a9f2f82aaf1c295f63eb0c5300da4b6f9cdd062ff43b281f6c364",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/black-woman-ink/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/governing-personas.md",
+   "sha256": "a9fc3cef68d9eb15ba60ad5fee69786468a7413d851fcdb607f3029675ec1804",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/black-woman-ink/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/black-woman-ink/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/black-woman-ink/how-to-use-this-department.md",
+   "sha256": "5c1998425c5f1006a57006304c4948210c3df8e42be104a749ecbadfe7e4fcbc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/brand-messaging-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/brand-messaging-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/brand-messaging-specialist.md",
+   "sha256": "6da0d9d7c3c3f0a7ca3edf679b13d08c27c91c09c5371aa62b6856d4bca7ea54",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/chief-communications-officer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/chief-communications-officer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/chief-communications-officer.md",
+   "sha256": "ee34d4a422fe6958416235f25474b6b8bc89ea9294517022deddcbb40221ce58",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/connection-manifest.json",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/connection-manifest.json",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/connection-manifest.json",
+   "sha256": "68c6f1c3abe2932b7cc78fe4429bb04212d81231ee2d6fdfc77b6ed0e4c2a52d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/crisis-communications-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/crisis-communications-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/crisis-communications-specialist.md",
+   "sha256": "4e4a98466e19494302c3d833fccc97f85d0a354c0df600eacce67d421f5058ec",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/deep-research-specialist-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/deep-research-specialist-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/deep-research-specialist-communications.md",
+   "sha256": "f16857fd7cac60a5100cbd040efaecc86f5223c5356bd73c3908c6d51c8e3bd0",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/devils-advocate--communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/devils-advocate--communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/devils-advocate--communications.md",
+   "sha256": "2206ac4654841e3d74983819537745514dc7c47099f42ff9daddf80404d9734c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/director-of-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/director-of-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/director-of-communications.md",
+   "sha256": "db5df1ed990d13d63c825895ed90dbca0a99d16a14ead11f57769abb61569b29",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/governing-personas.md",
+   "sha256": "06b607871f5e0459112ed442de727b0fd81ebeea9333f330dcffdab469137a4c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/healer-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/healer-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/healer-communications.md",
+   "sha256": "c6e1e1cfab82f1b5397e618d7f09259a3b5251ebb3679963f8a0e56501e503a7",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/how-to-use-this-department.md",
+   "sha256": "3b2f01e92316f423bfd8035a223d3cb87a5f02f0ccdec661091c8715c35cda0d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/internal-communications-manager.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/internal-communications-manager.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/internal-communications-manager.md",
+   "sha256": "f0b4dd9649353f6b870281cd1767af335e3f7ca3794a946437eec54f5fda733a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/investor--stakeholder-comms-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/investor--stakeholder-comms-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/investor--stakeholder-comms-specialist.md",
+   "sha256": "b95256f55f6aead7d41a50317f8c6f7bf04ae695225d459c69d8a09612b48c45",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/media-pitching-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/media-pitching-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/media-pitching-specialist.md",
+   "sha256": "0ab9e6c105f3fc794b234acae83293e11d6fc3ddf707bbaf30ce1df65d3206fc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/op-ed-ghostwriter.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/op-ed-ghostwriter.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/op-ed-ghostwriter.md",
+   "sha256": "6d1cd563bf6fef2afc72b7a7a3895907c49dd89b4f1c580947d2b7c917689060",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/pr--media-relations-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/pr--media-relations-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/pr--media-relations-specialist.md",
+   "sha256": "569153c147a97276b26e954c0af8ec5dbbdcd8badc39282001393041d27176f3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/press-release-statement-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/press-release-statement-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/press-release-statement-specialist.md",
+   "sha256": "71fe37120c0e54bdea9d381d4974aa4c31bc21370ff3a4d46382a84edf3961ee",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/qc-specialist-communications.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/qc-specialist-communications.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/qc-specialist-communications.md",
+   "sha256": "6d38fa819444dc6a5dd10d4e4172186816bacb31c640952a003496d3645f1586",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/sop-writer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/sop-writer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/sop-writer.md",
+   "sha256": "cc28bad746178d995bfadd655e01d2b85352682a213cbf0a96f658e6b99e3ae3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/communications/speech--talking-points-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/communications/speech--talking-points-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/communications/speech--talking-points-specialist.md",
+   "sha256": "2ce1e5d67d2a68974400dac5d64a42a8d9fdc7ed5df06a3c782d5b5d477690e2",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/copywriting/director-of-copywriting.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/copywriting/director-of-copywriting.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/director-of-copywriting.md",
+   "sha256": "f6f2c34bb3146bdf0243887e0b3c5b4960f8882c5feb3659e6501b130b46edde",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/copywriting/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/copywriting/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/governing-personas.md",
+   "sha256": "3bcb0754e3f2760bfc4f9cd9546ae4a5e2f46180370871558679abcb553cdbfa",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/copywriting/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/copywriting/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/copywriting/how-to-use-this-department.md",
+   "sha256": "2f9e664d907b79327487eb91a36148ba747e1085b9bb5702cf145a47ddb216ee",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/deep-research-specialist/how-to.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/deep-research-specialist/how-to.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/deep-research-specialist/how-to.md",
+   "sha256": "31b4ef73ed94969b730c05958ecde5b793184c4aca8fe5f6fee39e4523de7a9c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings/how-to.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings/how-to.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/director-of-listings/how-to.md",
+   "sha256": "95879cbea8e5b77a1ce4a5d20912c13f9517abe497d257a383bd377a29843d76",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/governing-personas.md",
+   "sha256": "4d9162b6a7c6edbbb11150c1d776d3c9ebe925e9310e8a62f5e0be2e5791fe8e",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "sha256": "d78abc9373018e4b5391246d45e2e229b2adec7de4a8f31219b7d8bd6eb44d5b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/listing-creator/how-to.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/listing-creator/how-to.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/listing-creator/how-to.md",
+   "sha256": "1c8a36c215bb09a01f0db1ae878c85ddda1150413951d6136b0b32db27490b74",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/marketplace-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/marketplace-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/marketplace-specialist.md",
+   "sha256": "3f5fe8066f6456c18e5ad0c3a48ee78488efea66c50d6e2437faacfd713eedd5",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/listings/qc-specialist/how-to.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/listings/qc-specialist/how-to.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/listings/qc-specialist/how-to.md",
+   "sha256": "0d82f50fbedafc826232c81edc6cf44ae0bc033354e85dad6db482bded5a4e79",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/affiliate--referral-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/affiliate--referral-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/affiliate--referral-specialist.md",
+   "sha256": "9054b033311041a31f83fa7088fe7c97d6c7bb532317ea70ed95b5c4f2bb02cc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/brainstorming-buddy-marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/brainstorming-buddy-marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/brainstorming-buddy-marketing.md",
+   "sha256": "e2b6299e612c74516a9d857eb212ab3f8057fcb3b4cc2fb662ec7e92c412f38a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/brand-positioning-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/brand-positioning-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/brand-positioning-specialist.md",
+   "sha256": "93ce7a5bc2632fe2fb30ead8d42db03748c76516415cfb2d6d746f768ae824a7",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/chief-marketing-officer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/chief-marketing-officer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/chief-marketing-officer.md",
+   "sha256": "c898ed27f01cdc7ee4d8c810a92d2dd3d6bf15aeb7de3e5579e4db3498b32258",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/connection-manifest.json",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/connection-manifest.json",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/connection-manifest.json",
+   "sha256": "c3eef2d9134efadb4817e02ad7c5dc76b91f2645b160f4a784c4c58fcd016e6a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/content-marketing-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/content-marketing-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/content-marketing-strategist.md",
+   "sha256": "c7a6d2f8410615d2eefdbd48e8b24d5e41d01665f89f68403ce03d8a25c6a14c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/content-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/content-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/content-strategist.md",
+   "sha256": "1607cdca99a191809be542ea5c46bbc517b080a3c301ae19afcb9e32a14b1f17",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/conversion-copywriter.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/conversion-copywriter.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/conversion-copywriter.md",
+   "sha256": "3e33577cb0237625358cc431c944dcb5b7a9e91a73a5c9315b2786fa722ac1bf",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/customer-journey-architect.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/customer-journey-architect.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/customer-journey-architect.md",
+   "sha256": "94f4f06649067019f9c76f01320ecb2f393f4075bb47aae9e870463c2fcf9ba4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/deep-research-specialist--marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/deep-research-specialist--marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/deep-research-specialist--marketing.md",
+   "sha256": "8c7c4833194e3455dd4509bf9ad04fd3f7d61d371f5e7761a4ed470f3eb276a6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/devils-advocate--marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/devils-advocate--marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/devils-advocate--marketing.md",
+   "sha256": "81bb05dc0efa96d99a6b341c5559310c9998245fa8aac19fe4b463a59df55929",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/director-of-marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/director-of-marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/director-of-marketing.md",
+   "sha256": "c6300a87384b610c9fdec59413bad80af753c1d172ceb563fdb6775555f7ed51",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/email-campaign-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/email-campaign-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/email-campaign-strategist.md",
+   "sha256": "f8f7e9a39b2c3df87ba80ff6bbed8dbf0a2a6a673d4dd8dd341571c9e571a565",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/funnel-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/funnel-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/funnel-strategist.md",
+   "sha256": "8dc0d534b98e2bec0a3fe7dd1d0982bf9567cc6ddbce62b1dc5073153b9403ae",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/governing-personas.md",
+   "sha256": "74cdab071a0b5346378be06863f93d67fba3c6c754301a1aea2d11e0aa3c1cd8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/healer-marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/healer-marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/healer-marketing.md",
+   "sha256": "b54ee1ee6f5497799c77d21ddbd5647cf530f4214d98413013c9e2f52650e5e6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/how-to-use-this-department.md",
+   "sha256": "69a76c026a611ab569906f5fd6606da23838c11e386e1a8723675c4474579ecc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/influencer-marketing-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/influencer-marketing-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/influencer-marketing-specialist.md",
+   "sha256": "7c27e3f942792783189f3bc04c8874c674fd0aa0fff96e8bdb2c51b604c54df4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/lead-magnet-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/lead-magnet-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/lead-magnet-specialist.md",
+   "sha256": "4cadad6d4d2d3f561d41229869de9b735d5b2fa758d8dd2e4c7ccc4c8faedbd8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/marketing-analytics-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/marketing-analytics-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/marketing-analytics-specialist.md",
+   "sha256": "1554ab5e4095b4d55ae644178617a13b4d10b95be82cda5635ce10f297f004fc",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/qc-specialist--marketing.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/qc-specialist--marketing.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/qc-specialist--marketing.md",
+   "sha256": "79e44aaa4ecfd12cb87c29af4ae69f1129d54e2cdfc5e951f69aae39108cc63a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/sales-page-assets-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/sales-page-assets-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/sales-page-assets-specialist.md",
+   "sha256": "0f5ada8084f5e0cb0f6abd4634db8aaaadc5bc1bd1442fa6bb11460ab063c25e",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/signature-funnel-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/signature-funnel-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/signature-funnel-specialist.md",
+   "sha256": "306f16fd67a689deec528eace46c05123b6d91f25751e57f2ff745cba9ff9fb4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/sop-writer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/sop-writer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/sop-writer.md",
+   "sha256": "0d5ad8c9787d6f943c6c22dea1d1573d9ffb1e0441ced3a22a496314c40bc24f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/marketing/webinar-event-marketing-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/marketing/webinar-event-marketing-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/marketing/webinar-event-marketing-specialist.md",
+   "sha256": "e814f8fb1bca7188bb6845ae7689d41c3da5e26eb304f8bf7513e3126c5d857d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/no-script/director-of-no-script-dept.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/no-script/director-of-no-script-dept.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/director-of-no-script-dept.md",
+   "sha256": "c5422656740ef419f892c74bf13042de336a90e99a012f5c39965dd48790d0e3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/no-script/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/no-script/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/governing-personas.md",
+   "sha256": "da11bfb79f61f0b9f8ec7a40e37bd9623f658b1672bca91e4fd6d68a53bfd381",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/no-script/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/no-script/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/no-script/how-to-use-this-department.md",
+   "sha256": "d67f0858a6f8ecbf92976c5bcfe62cbbac4def52319b79761418f6202f943dd4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/audience-research-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/audience-research-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/audience-research-specialist.md",
+   "sha256": "ae216d17c6f98de49ccad9195418aa393fa0fd2084c2252ccd998371e6d15639",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/bing--microsoft-ads-specialist.md",
+   "sha256": "5ecedf67bd660acf1f289e3b7b45364dc803ac59986a90fc2ed8dde85f3035a8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/conversion-tracking-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/conversion-tracking-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/conversion-tracking-specialist.md",
+   "sha256": "541228efadafd4fa1b1476be81786185d087befa8d31ed7d3b18770ace1ab8f7",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/creative-testing--a-b-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/creative-testing--a-b-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/creative-testing--a-b-specialist.md",
+   "sha256": "0c536ddb92be703d31e62d5f0c677d1a9226edbe316d7089d2d1d4838fb40eb7",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/cross-platform-attribution-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/cross-platform-attribution-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/cross-platform-attribution-specialist.md",
+   "sha256": "aa739763527a2f46d8e377a5b2d4c899629fc0bd4a8d77a6645e596ffa24cae2",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/deep-research-role--paid-advertisement.md",
+   "sha256": "a54f0b8f8054a1f120f7553a3d69d8cd044e85a826fda7603537d7a813af33c2",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/devils-advocate--paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/devils-advocate--paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/devils-advocate--paid-advertisement.md",
+   "sha256": "1ea5d6c19331e43d6472b8f4485bf3467a4c658ecc372cc2927456dfdfbedfc8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/direct-response-ad-copywriter.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/direct-response-ad-copywriter.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/direct-response-ad-copywriter.md",
+   "sha256": "436b073e293251bdaacba5038b507e153d63a4ee4d6addb6fdf9d428e77ac553",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/director-of-paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/director-of-paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/director-of-paid-advertisement.md",
+   "sha256": "de97de5edba9fd366b616d1785c8829bbae1369df086f1eb54efa96088975f25",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-ads-specialist.md",
+   "sha256": "9e4b604b78a313ab0fc4e27949a75ade34757edb7363759778e39dfb37b82d2a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md",
+   "sha256": "eae615ae0717c5113ab00d42e389e4261a0072c694463a9594cab45e9416e1bf",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/google-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/google-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/google-ads-specialist.md",
+   "sha256": "308e63bbbe024b875412b113139fdbbf35b8838a19a199e61d766b2a59c74a12",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/governing-personas.md",
+   "sha256": "bbf19d5ca941a0a5123a50e6ea479a2a661f6fc1ba4d512a5e29415246bf5c4f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/healer-paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/healer-paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/healer-paid-advertisement.md",
+   "sha256": "642d604ddafe0a707bb8f330f9653d5b21ecaf3563b981031407645d6abe8404",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/how-to-use-this-department.md",
+   "sha256": "71807496c25bf2feab8b48fe2cd9545081572a2bb7ecc51c9d40dd49f542891c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/instagram-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/instagram-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/instagram-ads-specialist.md",
+   "sha256": "f456e7ea3ee4b98dbaf19eb32e1044c408015c565942066fa5799aaa4f556929",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/linkedin-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/linkedin-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/linkedin-ads-specialist.md",
+   "sha256": "22f688e33011baf8ed52bef7ed7b50511d47de37fe595babbfa78b8c112aa78a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/native-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/native-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/native-ads-specialist.md",
+   "sha256": "80b86fe408596af5ad7d3958d46dee49b0880343db5bf543157fee07676629af",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/pinterest-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/pinterest-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/pinterest-ads-specialist.md",
+   "sha256": "4e5ed2d538f94ee1c9c26d5c93958ec73c20ed8e3a15901d7c6bb13763b55fbb",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/qc-role--paid-advertisement.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/qc-role--paid-advertisement.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/qc-role--paid-advertisement.md",
+   "sha256": "060f7f74f5ef54e683e8345916f3893294592ec1039e8582e46e3e259c0cc939",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/retargeting-strategist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/retargeting-strategist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/retargeting-strategist.md",
+   "sha256": "bca33deba6956eb1b22044d27bcd4551680528c38ba1cd0957451c3839cd6f9f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/snapchat-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/snapchat-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/snapchat-ads-specialist.md",
+   "sha256": "b6919d52768bec74202719fe15aecf713219287ee507ed24f7443af7cf65bc17",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/sop-writer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/sop-writer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/sop-writer.md",
+   "sha256": "0cacde0a8799de6c9f86efd218335b438a6c2279c2de5f6a98a274913d7da0d6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/spotify-audio-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/spotify-audio-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/spotify-audio-ads-specialist.md",
+   "sha256": "9216949de592fcffe39550545e571544263ee2c292443fef172bc4eaf750c4f6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/tiktok-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/tiktok-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/tiktok-ads-specialist.md",
+   "sha256": "e94c1f98c3f7292d82012fa6c0e8b67c05c1c4e54d62c0b2bca6e43ae9e3a918",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/twitter-x-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/twitter-x-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/twitter-x-ads-specialist.md",
+   "sha256": "9beb15d286565f92a7a5f60f83a7f0eb5e1b529dec970558038e1375ec2031ea",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/paid-advertisement/youtube-ads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/youtube-ads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/youtube-ads-specialist.md",
+   "sha256": "100da235842195d5ca9ab8d7d9d6e24688809492b3a344a02e4647b6015f555b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/public-relations/director-of-public-relations.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/public-relations/director-of-public-relations.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/director-of-public-relations.md",
+   "sha256": "c02122d62ca9b65f822a5d2f7828990fc7054429b0855e4e58c84b6ee609e916",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/public-relations/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/public-relations/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/governing-personas.md",
+   "sha256": "416e4dbaa7b67400c49df7d2fac8fb382256daa2fad593e50e68e64b0215ab52",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/public-relations/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/public-relations/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/public-relations/how-to-use-this-department.md",
+   "sha256": "87dfc226cc2dcd9c9810590f04c320c37503971f94aac739bcf043cd76be07c1",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/publishing-studio/director-of-publishing-studio.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/publishing-studio/director-of-publishing-studio.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/director-of-publishing-studio.md",
+   "sha256": "6e3378d98a1efb16261bad30ff9f6fdeeb7db0c79f4cd94fd1ab2c0b798a01ca",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/publishing-studio/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/publishing-studio/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/governing-personas.md",
+   "sha256": "d6cb93242a44efb4f717f710dee2e78777321b7128bbdd81bd17b88eee0e6f6f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/publishing-studio/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/publishing-studio/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/how-to-use-this-department.md",
+   "sha256": "054b2fa5c08f382c504db3118d6403dbbfb99bbb50c82e8727801d3a582fdc0a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/publishing-studio/sop-writer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/publishing-studio/sop-writer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/publishing-studio/sop-writer.md",
+   "sha256": "4c008b12f115d69bf174ca3ff212f45a0e1853a0eb286e9526a90f4569208858",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/director-of-signature-quotes-hooks.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/director-of-signature-quotes-hooks.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/director-of-signature-quotes-hooks.md",
+   "sha256": "7e807cb557b2befc0738d172e36d3ac263e162806ac3119926b65930a3bffc47",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/governing-personas.md",
+   "sha256": "18dd48e6ddb563ef19f8c6ab5968dcae6d16c06c2fd6fa1bc493758e6b2c8134",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md",
+   "sha256": "6583273a47b4b83c9f8d5796ecc0d99816ae73a1f0073eaf6c45c70aa2a891e5",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/bluesky-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/bluesky-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/bluesky-specialist.md",
+   "sha256": "7422e28f044487f01a79113e977892f35ceb5242ae36d6db6d56e252c8b71b00",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/community-manager.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/community-manager.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/community-manager.md",
+   "sha256": "21798e021f4da010617af1a78d940394ff676b20595a9f811b5c5f4c9095a68c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/deep-research-role--social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/deep-research-role--social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/deep-research-role--social-media.md",
+   "sha256": "e5000f942721035e91925b106c0702c31bbcac8ea0078bf792bc1f6bbb169a1f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/devils-advocate--social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/devils-advocate--social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/devils-advocate--social-media.md",
+   "sha256": "6a1346d874a274f6a6b307b49dc48f9185b209529bc05680028c6f273eafdd46",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/director-of-social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/director-of-social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/director-of-social-media.md",
+   "sha256": "442f9b7a6a4775f51d806a9e0d3f581f00d974f2a075cd77ce7dba98c7c3db24",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/discord-community-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/discord-community-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/discord-community-specialist.md",
+   "sha256": "c29593f72c1a6ccd033b74e9169fc6fa3e691931c601926c253c59b5a3f0874c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/facebook-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/facebook-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/facebook-specialist.md",
+   "sha256": "86d34e375948dbf9729cde0e40e84bd871df547766ce6a86e4f33600a4aad220",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/governing-personas.md",
+   "sha256": "39ff191ed205293f461352ca765249180bc723183bb7ae9debb7af9a4727d0a3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/healer-social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/healer-social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/healer-social-media.md",
+   "sha256": "d22cf240ee69ffc59a73fa0ad80f64b171acdd2068438dfb5981e8fa749fc1c1",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/how-to-use-this-department.md",
+   "sha256": "9eeb57c66976a327de280205019e8ed3375071077a8c5888f909a2f94aafe418",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/instagram-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/instagram-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/instagram-specialist.md",
+   "sha256": "0eb13a041b02acbead644337c56782976da81a6088b1ab5c2e14733d518e7fb6",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/linkedin-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/linkedin-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/linkedin-specialist.md",
+   "sha256": "f4358b0e4d94864f6a97f2f48e7b7f986b789b10822594ad6c1ae041255cc53c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/pinterest-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/pinterest-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/pinterest-specialist.md",
+   "sha256": "e0e3cda84be586a7258fc459ac5e5e5ab8c96852af7acf8982aeb8428402d4ba",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md",
+   "sha256": "cbaff0f6c333f86597a34099cff7b98f7220375e61c685f3b5009ee809898d3f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/quora-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/quora-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/quora-specialist.md",
+   "sha256": "c45c27de486d2d67f6c8c2894d0228a7aa69e44700b3799ec284f9b2d290370c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/reddit-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/reddit-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/reddit-specialist.md",
+   "sha256": "dac60db87f32c08af6f2bd20c8b7f1c94874f28ae2af3124307e51657bf80e0e",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/sop-writer.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/sop-writer.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/sop-writer.md",
+   "sha256": "6f4c035433d6e3baaf84847c57caaf7f7c49d22c8012850b318ccf3e8d0db093",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/sops/SOP-SOCIAL-00-CLUSTER-INDEX-AND-WIRING.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/sops/SOP-SOCIAL-00-CLUSTER-INDEX-AND-WIRING.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/sops/SOP-SOCIAL-00-CLUSTER-INDEX-AND-WIRING.md",
+   "sha256": "f4c1f9f10a0c18be0443bb481a551629ce29a9edda414624a58ff2b0b1a3751d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/threads-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/threads-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/threads-specialist.md",
+   "sha256": "de3f09d2df184a40286b6828441c9c88c299a1fceb92db4e5cc558ba65166261",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/tiktok-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/tiktok-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/tiktok-specialist.md",
+   "sha256": "c7e82ec3fcf98fa88a64cd497cd03aa06cab1fe3c44eecb861d9e82c615ea4e1",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/twitter-x-specialist.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/twitter-x-specialist.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/twitter-x-specialist.md",
+   "sha256": "191d8ed3c9da5a43fd60ecba40e9c0517214fb8204d6133ec953babc50ebb59a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/social-media/youtube-channel-specialist-organic-only.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/social-media/youtube-channel-specialist-organic-only.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/youtube-channel-specialist-organic-only.md",
+   "sha256": "b0a3dcb144ec674a7918244893e539b82bea7fdfb1ddfba4aca9f063f7728ca4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/speaker-engagements/director-of-speaker-engagements.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/director-of-speaker-engagements.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/director-of-speaker-engagements.md",
+   "sha256": "5df65d659e10c4ca8e6e204eb287582bf4c7a4402ed3376cff383cf98d96fb51",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/speaker-engagements/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/governing-personas.md",
+   "sha256": "2f8946eb0d4a4697cebfbd2087ca55159d1d179b7434e10f9c1e83e183afddf8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/speaker-engagements/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/speaker-engagements/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/speaker-engagements/how-to-use-this-department.md",
+   "sha256": "81f2ba47e1f2d679f580c967016ec241ae36ef216642562b89ab682701d6cc1a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/trevors-books/director-of-trevors-books.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/trevors-books/director-of-trevors-books.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/director-of-trevors-books.md",
+   "sha256": "c47412a3997924cfadb5504c783af1477581c13a0e77c99a4eb0dc148ccfa20a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/trevors-books/governing-personas.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/trevors-books/governing-personas.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/governing-personas.md",
+   "sha256": "37c879908ee491c51aa47ec7f9c7ba3ca8948b12955f3271818b6c58aff6b3fe",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/trevors-books/how-to-use-this-department.md",
+   "repo": "onboarding",
+   "path_before": "23-ai-workforce-blueprint/templates/role-library/trevors-books/how-to-use-this-department.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/trevors-books/how-to-use-this-department.md",
+   "sha256": "01d8f8b3416d5f403480c8d11e1639f74e0bbd848a80a52a3711f16ab38210ee",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md",
+   "sha256": "5a560ba13ee88feeae23d6f98145a14ec84872adf2ff6b29792cfa0eda966563",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/anthology-craft/SOP-ANTHOLOGY-01-ENGINE-RUNBOOK.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/anthology-craft/SOP-ANTHOLOGY-01-ENGINE-RUNBOOK.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-01-ENGINE-RUNBOOK.md",
+   "sha256": "12634197d99f7b3bb23b09aad8e563677447139352531610717aa46e7c275bad",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/anthology-craft/SOP-ANTHOLOGY-02-CLIENT-ONBOARDING.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/anthology-craft/SOP-ANTHOLOGY-02-CLIENT-ONBOARDING.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-02-CLIENT-ONBOARDING.md",
+   "sha256": "3f0217aea3e6e71bdb2494bea1a7dac4ba340d3b01defa1f9324edd97c530c8d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/anthology-craft/SOP-ANTHOLOGY-03-APPROVALS-AND-GATES.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/anthology-craft/SOP-ANTHOLOGY-03-APPROVALS-AND-GATES.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-03-APPROVALS-AND-GATES.md",
+   "sha256": "5f1016e6c18230611660004b72fd87caa2583f8f3cc4498689879acf6916369d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/anthology-craft/SOP-ANTHOLOGY-04-ASSEMBLY.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/anthology-craft/SOP-ANTHOLOGY-04-ASSEMBLY.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-04-ASSEMBLY.md",
+   "sha256": "1553216031883594c4fe5a0f76eaaa4b7691bb69ab3597226d480f32fb96656d",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/anthology-craft/SOP-ANTHOLOGY-05-CREDIT-HEALTH-AND-QUEUE.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/anthology-craft/SOP-ANTHOLOGY-05-CREDIT-HEALTH-AND-QUEUE.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/anthology-craft/SOP-ANTHOLOGY-05-CREDIT-HEALTH-AND-QUEUE.md",
+   "sha256": "95bfce4bc1275dc3cde32225c0986d4ac3d751934345ef6ac7f6c419a84ce60f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/avatar-craft/README.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/avatar-craft/README.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/avatar-craft/README.md",
+   "sha256": "e27ba2921247f387eaf89e3f2469833501c2c5adf2a601515f3d5994f9ef00ec",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/avatar-craft/SOP-AVATAR-01-BRAND-INTELLIGENCE-PACKAGE.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/avatar-craft/SOP-AVATAR-01-BRAND-INTELLIGENCE-PACKAGE.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/avatar-craft/SOP-AVATAR-01-BRAND-INTELLIGENCE-PACKAGE.md",
+   "sha256": "716237d76d7f625f702f2c390b5db62d27d53309a6137fb843d42f5cdd1481df",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/book-writer-craft/README.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/book-writer-craft/README.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/book-writer-craft/README.md",
+   "sha256": "2b2f7b8f69f0a89470596906bd0855381305968e3c27c5f8a28ad221416c89cb",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md",
+   "sha256": "48dfec5841569081ed7e498d888340a6ad4be91b60f66444e407a88d8db26dee",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json",
+   "sha256": "4215416f94b75d8acc0d39095437b39eda4d4bdf7657062c68d8a7b177d46c67",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md",
+   "sha256": "78f5ae473efe51e89ebfbbbada00d01abea77ab6c9dd6bdc728da8058d3f2da3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/README.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/README.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/README.md",
+   "sha256": "1797f343117c9872fa1097a7f481841161ab13901ffe4f61c75f46f1981ba9b0",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-01-INTAKE.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-01-INTAKE.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-01-INTAKE.md",
+   "sha256": "6bf9d3a040c53fc7158f0c6cee00e22e038e6a43ad483486d92d9cd12c3e2969",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-02-OVERLAYS.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-02-OVERLAYS.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-02-OVERLAYS.md",
+   "sha256": "b00f9ff3f153f9a79a91351e00954b58a5186ab85c19e9365aab3aba9350266c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-03-PICK-10.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-03-PICK-10.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-03-PICK-10.md",
+   "sha256": "e158baf724a278b5fa08f49cc4e338763f7f4e05e6d6133fb598a65e9fea6cf8",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md",
+   "sha256": "94cfea3dfec5434440bc7ba744525a7092ae079fcec5a52a5b506e63b49fa08a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-05-HEADLINES.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-05-HEADLINES.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-05-HEADLINES.md",
+   "sha256": "8775de7e17de1a31371f9e972c84d78af9daf49c19e29994b88aee5e26fc55da",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md",
+   "sha256": "5eb422bdff9b86e67b7d9678b6e0cc56e369edb52e22f3aea7f4cc09dde74631",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-07-TARGETING.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-07-TARGETING.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-07-TARGETING.md",
+   "sha256": "8a53df23a821d3558bb88d647a73e025f45d69dbf2981abd166375b91e4d132c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/fb-ad-craft/SOP-FBAD-08-DELIVERY.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/fb-ad-craft/SOP-FBAD-08-DELIVERY.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/SOP-FBAD-08-DELIVERY.md",
+   "sha256": "db8359f8d4bc65b92d37173864230193ec27e42d3913df303339c2522fb7afba",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/product-bio-craft/README.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/product-bio-craft/README.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/product-bio-craft/README.md",
+   "sha256": "e9776de5172089bb334c97c62f5fa49ed33956d4449f546227390ef138691943",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/product-bio-craft/SOP-PRODBIO-01-MASTER-BRAIN-BIO.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/product-bio-craft/SOP-PRODBIO-01-MASTER-BRAIN-BIO.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/product-bio-craft/SOP-PRODBIO-01-MASTER-BRAIN-BIO.md",
+   "sha256": "ae0049feff8e52d3fb5808f4015781402e5522aa1125d64e56ca2b604428010a",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md",
+   "sha256": "a75217bafc536232eb846326159b0ef25954bc2a555f1b91582c15d79a600efa",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/README.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/README.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/README.md",
+   "sha256": "040c56d82fd8550970035751f9648c56ff76266985551a79e88310f8e893d69e",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOCIAL-PIPELINE-MANIFEST.json",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOCIAL-PIPELINE-MANIFEST.json",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOCIAL-PIPELINE-MANIFEST.json",
+   "sha256": "6d8dbd74aa5e082780e9d8be90911e386c903566a222097f7b30cfe8d8edce6c",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOP-SOCIAL-01-INTAKE.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOP-SOCIAL-01-INTAKE.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-01-INTAKE.md",
+   "sha256": "432784f3689fdd467dce02708696394af9f47bd6dc46608c46e0a670b7e9ad2b",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOP-SOCIAL-02-RUN.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOP-SOCIAL-02-RUN.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-02-RUN.md",
+   "sha256": "05f77ad8b9af7663cc54f4f0e76f50fb1a09a086dd3a37f6c315a2508a0f9986",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOP-SOCIAL-03-CREATIVE-INTERJECTION.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOP-SOCIAL-03-CREATIVE-INTERJECTION.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-03-CREATIVE-INTERJECTION.md",
+   "sha256": "dbea37a7141069da6d776dfada63c838cc6480d08a5bb3d49d78600ab355195f",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md",
+   "sha256": "0cac2b43595cf0a45e0051749ed6016c7ff3fbc1df501e6aefd29d2539f7fce1",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md",
+   "sha256": "bd47dbb6bee7b26a9810961151a3900889c31ddbdf205cfde29828eb00b924d3",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "onboarding:universal-sops/telegram-target-resolution.md",
+   "repo": "onboarding",
+   "path_before": "universal-sops/telegram-target-resolution.md",
+   "path_after": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/telegram-target-resolution.md",
+   "sha256": "d2066ad219471c6a8cd2052b5ae0d5e788ad331366231722a0adb4b90e9ba4e4",
+   "action": "keep",
+   "moved": true
+  },
+  {
+   "key": "marketing-campaign-launch",
+   "repo": "cc",
+   "path_before": "src/lib/sops-seed.ts",
+   "path_after": "src/lib/sops-seed.ts",
+   "sha256": "2b2d1a9bbe6d47fd539148a8a00ca165037967257bc7521c2a9ff2bc474dd268",
+   "action": "keep",
+   "moved": false
+  },
+  {
+   "key": "comms-internal-announcement",
+   "repo": "cc",
+   "path_before": "src/lib/sops-seed.ts",
+   "path_after": "src/lib/sops-seed.ts",
+   "sha256": "2b2d1a9bbe6d47fd539148a8a00ca165037967257bc7521c2a9ff2bc474dd268",
+   "action": "keep",
+   "moved": false
+  },
+  {
+   "key": "social-content-pillar-week",
+   "repo": "cc",
+   "path_before": "src/lib/sops-seed.ts",
+   "path_after": "src/lib/sops-seed.ts",
+   "sha256": "2b2d1a9bbe6d47fd539148a8a00ca165037967257bc7521c2a9ff2bc474dd268",
+   "action": "keep",
+   "moved": false
+  },
+  {
+   "key": "paid-ads-meta-campaign",
+   "repo": "cc",
+   "path_before": "src/lib/sops-seed.ts",
+   "path_after": "src/lib/sops-seed.ts",
+   "sha256": "2b2d1a9bbe6d47fd539148a8a00ca165037967257bc7521c2a9ff2bc474dd268",
+   "action": "keep",
+   "moved": false
+  }
+ ]
+}

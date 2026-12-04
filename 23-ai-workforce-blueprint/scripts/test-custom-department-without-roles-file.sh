@@ -81,6 +81,22 @@ def fresh_tree(name):
     if os.path.isdir(dst):
         shutil.rmtree(dst)
     shutil.copytree(ROLES_SRC, dst)
+    # The department physical move relocated some rosters under
+    # department-groups/<dept>/; materialize each alias target back under its
+    # legacy basename so this scratch tree still represents "file present".
+    _aspec = importlib.util.spec_from_file_location(
+        "sop_path_alias", os.path.join(SKILL, "scripts", "sop_path_alias.py"))
+    _amod = importlib.util.module_from_spec(_aspec)
+    _aspec.loader.exec_module(_amod)
+    prefix = "23-ai-workforce-blueprint/suggested-roles/"
+    for old, new in _amod.load_alias_map(SKILL).items():
+        if not old.startswith(prefix):
+            continue
+        target = os.path.join(os.path.dirname(SKILL), new) \
+            if new.startswith("23-ai-workforce-blueprint/") else os.path.join(SKILL, new)
+        dest = os.path.join(dst, os.path.basename(old))
+        if os.path.isfile(target) and not os.path.isfile(dest):
+            shutil.copyfile(target, dest)
     return master, dst
 
 # ── sandbox every path BEFORE the module is imported ────────────────────────

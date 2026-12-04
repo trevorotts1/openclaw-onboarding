@@ -6292,6 +6292,38 @@ def _platform_department_norms():
     return norms
 
 
+def resolve_suggested_roles_file(roles_dir, filename):
+    """Return an existing suggested-roles path for `filename`, or None.
+
+    Checks roles_dir/filename first. When the department physical move relocated
+    the file under department-groups/<dept>/, follows the MOVE-MAP.json alias
+    contract (sop_path_alias.load_alias_map) so the same roster still ships
+    without reverting the move or copying files back.
+    """
+    direct = os.path.join(roles_dir, filename)
+    if os.path.isfile(direct):
+        return direct
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "sop_path_alias",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "sop_path_alias.py"))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        skill_dir = os.path.dirname(roles_dir)
+        aliases = _mod.load_alias_map(skill_dir)
+    except Exception:
+        return None
+    new_rel = aliases.get("23-ai-workforce-blueprint/suggested-roles/" + filename)
+    if not new_rel:
+        return None
+    prefix = "23-ai-workforce-blueprint/"
+    if new_rel.startswith(prefix):
+        new_rel = new_rel[len(prefix):]
+    cand = os.path.join(skill_dir, new_rel)
+    return cand if os.path.isfile(cand) else None
+
+
 def assert_dept_map_resolves(dept_ids):
     """
     BUILD-TIME HARD ASSERTION (v10.15.18): every platform-owned dept id we are
@@ -6333,8 +6365,8 @@ def assert_dept_map_resolves(dept_ids):
         if not fname:
             # Exact filename only. The old substring/fuzzy match handed one
             # department another department's roster (WF-086).
-            cand = os.path.join(roles_dir, f"{did}-suggested-roles.md")
-            if os.path.isfile(cand):
+            cand = resolve_suggested_roles_file(roles_dir, f"{did}-suggested-roles.md")
+            if cand:
                 resolved[did] = cand
                 continue
             if _decline_norm(did) not in platform_norms:
@@ -6342,8 +6374,8 @@ def assert_dept_map_resolves(dept_ids):
                 continue
             unresolved.append(f"{did} (no map entry, no {did}-suggested-roles.md)")
             continue
-        path = os.path.join(roles_dir, fname)
-        if not os.path.isfile(path):
+        path = resolve_suggested_roles_file(roles_dir, fname)
+        if not path:
             unresolved.append(f"{did} -> {fname} (FILE MISSING)")
         else:
             resolved[did] = path
@@ -6507,8 +6539,8 @@ def parse_suggested_roles(dept_id):
         print(f"[ROLE-WORKSPACE WARNING] No suggested-roles directory found for {dept_id}", file=sys.stderr)
         return []
 
-    filepath = os.path.join(suggested_roles_dir, filename)
-    if not os.path.isfile(filepath):
+    filepath = resolve_suggested_roles_file(suggested_roles_dir, filename)
+    if not filepath:
         # WF-086: an owner-added custom department has no roster file of its own.
         # Never borrow one by substring match — that shipped another department's
         # roles into the custom department. No file means no roster roles; the
