@@ -1,0 +1,15 @@
+{
+  "id": "finance-legal",
+  "label": "Finance & Legal",
+  "charter": "Billing, accounting, contracts and compliance.",
+  "boundary": "Finance, accounting and legal keep separate roles, credentials, approvals and procedure scopes.",
+  "specialties": [
+    "billing-finance",
+    "legal"
+  ],
+  "industry": [],
+  "library_only": [],
+  "compatibility": [
+    "accounting"
+  ]
+}

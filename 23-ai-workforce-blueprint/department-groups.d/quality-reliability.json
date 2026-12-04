@@ -1,0 +1,23 @@
+{
+  "id": "quality-reliability",
+  "label": "Quality & Reliability",
+  "charter": "System upkeep, security, defect tracking, repair and quality standards.",
+  "boundary": "Keep independent QC sign-off and local QC slots. Maintenance ownership is different from business execution ownership.",
+  "specialties": [
+    "openclaw-maintenance",
+    "bugs",
+    "healer",
+    "quality-control"
+  ],
+  "industry": [],
+  "library_only": [
+    "rescue-rangers",
+    "fleet-operations-and-rescue",
+    "podcast-sandbox-pilot"
+  ],
+  "compatibility": [
+    "security",
+    "it-tech",
+    "it"
+  ]
+}

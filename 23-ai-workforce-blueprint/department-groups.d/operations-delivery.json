@@ -1,0 +1,35 @@
+{
+  "id": "operations-delivery",
+  "label": "Operations & Delivery",
+  "charter": "Scheduling, fulfillment, service delivery and business task coordination.",
+  "boundary": "General Task stays available as the business catch-all. Client training programs remain opt-in service modules.",
+  "specialties": [
+    "general-task",
+    "scheduling-dispatch",
+    "logistics-fulfillment"
+  ],
+  "industry": [
+    "client-coaches",
+    "course-creator",
+    "showings",
+    "closing-coordinator",
+    "field-operations",
+    "project-management"
+  ],
+  "library_only": [
+    "launch-operations",
+    "product-production",
+    "coaching",
+    "community-builder",
+    "courses",
+    "leadership-development",
+    "spiritual-development",
+    "zoom-google-meetings",
+    "school-of-ai"
+  ],
+  "compatibility": [
+    "operations",
+    "hr-people",
+    "hr"
+  ]
+}

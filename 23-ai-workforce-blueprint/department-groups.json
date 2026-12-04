@@ -1,0 +1,231 @@
+{
+  "aliases": {
+    "billing": "billing-finance",
+    "legal-compliance": "legal"
+  },
+  "departments": {
+    "creative-media": {
+      "boundary": "Retain presentation, video, audio and podcast specialist identities and procedure filters.",
+      "charter": "Graphics, slides, video, audio and podcast production.",
+      "compatibility": [
+        "creative"
+      ],
+      "id": "creative-media",
+      "industry": [],
+      "label": "Creative & Media",
+      "library_only": [
+        "content-clips",
+        "speeches-thought-leadership-studio"
+      ],
+      "specialties": [
+        "graphics",
+        "video",
+        "audio",
+        "presentations",
+        "podcast"
+      ]
+    },
+    "customer-success": {
+      "boundary": "Support owns the customer case. Finance retains authority over payment/refund execution.",
+      "charter": "Support, client relationships, renewals and retention.",
+      "compatibility": [],
+      "id": "customer-success",
+      "industry": [
+        "reviews-management",
+        "recurring-service"
+      ],
+      "label": "Customer Success",
+      "library_only": [
+        "client-experience-booking",
+        "founding-member-concierge",
+        "client-meeting-intelligence",
+        "relationships"
+      ],
+      "specialties": [
+        "customer-support",
+        "account-management"
+      ]
+    },
+    "finance-legal": {
+      "boundary": "Finance, accounting and legal keep separate roles, credentials, approvals and procedure scopes.",
+      "charter": "Billing, accounting, contracts and compliance.",
+      "compatibility": [
+        "accounting"
+      ],
+      "id": "finance-legal",
+      "industry": [],
+      "label": "Finance & Legal",
+      "library_only": [],
+      "specialties": [
+        "billing-finance",
+        "legal"
+      ]
+    },
+    "leadership-planning": {
+      "boundary": "Keep local research specialists in their teams. The master orchestrator retains its routing role.",
+      "charter": "Company priorities, research, project design and oversight.",
+      "compatibility": [
+        "daily-briefing"
+      ],
+      "id": "leadership-planning",
+      "industry": [
+        "local-market-intelligence",
+        "product-management"
+      ],
+      "label": "Leadership & Planning",
+      "library_only": [
+        "ai-ceo",
+        "brainstorming",
+        "future-launches"
+      ],
+      "specialties": [
+        "research",
+        "project-architecture-office",
+        "master-orchestrator"
+      ]
+    },
+    "marketing-growth": {
+      "boundary": "Books and anthology retain current Marketing execution ownership in the first release. Separate production transfer can follow later.",
+      "charter": "Demand, campaigns, public messaging and audience growth.",
+      "compatibility": [],
+      "id": "marketing-growth",
+      "industry": [
+        "community-management",
+        "listings",
+        "lead-generation",
+        "open-house",
+        "merchandising"
+      ],
+      "label": "Marketing & Growth",
+      "library_only": [
+        "anthology",
+        "black-woman-ink",
+        "copywriting",
+        "public-relations",
+        "publishing-studio",
+        "signature-quotes-hooks",
+        "speaker-engagements",
+        "trevors-books",
+        "no-script"
+      ],
+      "specialties": [
+        "marketing",
+        "communications",
+        "social-media",
+        "paid-advertisement"
+      ]
+    },
+    "operations-delivery": {
+      "boundary": "General Task stays available as the business catch-all. Client training programs remain opt-in service modules.",
+      "charter": "Scheduling, fulfillment, service delivery and business task coordination.",
+      "compatibility": [
+        "operations",
+        "hr-people",
+        "hr"
+      ],
+      "id": "operations-delivery",
+      "industry": [
+        "client-coaches",
+        "course-creator",
+        "showings",
+        "closing-coordinator",
+        "field-operations",
+        "project-management"
+      ],
+      "label": "Operations & Delivery",
+      "library_only": [
+        "launch-operations",
+        "product-production",
+        "coaching",
+        "community-builder",
+        "courses",
+        "leadership-development",
+        "spiritual-development",
+        "zoom-google-meetings",
+        "school-of-ai"
+      ],
+      "specialties": [
+        "general-task",
+        "scheduling-dispatch",
+        "logistics-fulfillment"
+      ]
+    },
+    "personal-assistance": {
+      "boundary": "Personal data and permissions remain separate from shared business operations.",
+      "charter": "The owner's inbox, calendar, errands, travel and personal support.",
+      "compatibility": [],
+      "id": "personal-assistance",
+      "industry": [],
+      "label": "Personal Assistance",
+      "library_only": [
+        "my-ai-coach"
+      ],
+      "specialties": [
+        "personal-assistant"
+      ]
+    },
+    "quality-reliability": {
+      "boundary": "Keep independent QC sign-off and local QC slots. Maintenance ownership is different from business execution ownership.",
+      "charter": "System upkeep, security, defect tracking, repair and quality standards.",
+      "compatibility": [
+        "security",
+        "it-tech",
+        "it"
+      ],
+      "id": "quality-reliability",
+      "industry": [],
+      "label": "Quality & Reliability",
+      "library_only": [
+        "rescue-rangers",
+        "fleet-operations-and-rescue",
+        "podcast-sandbox-pilot"
+      ],
+      "specialties": [
+        "openclaw-maintenance",
+        "bugs",
+        "healer",
+        "quality-control"
+      ]
+    },
+    "sales-partnerships": {
+      "boundary": "One accountable revenue owner. Technology builds automation; Customer Success handles service conversations.",
+      "charter": "Qualifying leads, closing sales, referrals and commercial partnerships.",
+      "compatibility": [],
+      "id": "sales-partnerships",
+      "industry": [
+        "brand-partnerships"
+      ],
+      "label": "Sales & Partnerships",
+      "library_only": [
+        "linkedin-crm"
+      ],
+      "specialties": [
+        "sales"
+      ]
+    },
+    "technology-automation": {
+      "boundary": "Preserve native payment components and capability-specific routing. Do not merge app-development into engineering via aliases.",
+      "charter": "Websites, funnels, software, CRM and business automation.",
+      "compatibility": [],
+      "id": "technology-automation",
+      "industry": [
+        "devops"
+      ],
+      "label": "Technology & Automation",
+      "library_only": [
+        "ai-workforce-build-office",
+        "automated-webinar",
+        "product-development",
+        "quiz-builder",
+        "zero-human-workforce"
+      ],
+      "specialties": [
+        "web-development",
+        "funnels",
+        "app-development",
+        "crm",
+        "engineering"
+      ]
+    }
+  }
+}
