@@ -45,6 +45,17 @@ for d in universal-sops shared-utils scripts tests \
   cp -a "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
 done
 
+# universal-sops/ is a symlink farm into 23-ai-workforce-blueprint/department-groups/
+# <dept>/universal-sops/ (SOP-MAP move). `cp -a` preserves each link verbatim, so
+# without its target in the copy the guard reads a dangling path ("MISSING rubric").
+# Copy exactly the directories those links resolve into — same real files, no strawman.
+for d in "$REPO_ROOT"/23-ai-workforce-blueprint/department-groups/*/universal-sops; do
+  [[ -d "$d" ]] || continue
+  rel="${d#"$REPO_ROOT"/}"
+  mkdir -p "$TMP_TREE/$rel"
+  cp -a "$d/." "$TMP_TREE/$rel/"
+done
+
 GUARD="$TMP_TREE/scripts/guard-fab-qc-gate.sh"
 [[ -f "$GUARD" ]] || { echo "FAIL: guard copy missing at $GUARD"; exit 1; }
 chmod +x "$GUARD"
