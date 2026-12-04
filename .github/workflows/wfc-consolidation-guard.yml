@@ -35,3 +35,29 @@ jobs:
           fi
       - name: Fleet consolidation receipt
         run: bash scripts/test-fleet-consolidation-receipt.sh
+
+  # WF-19 (Fable plan, SUP-1796425481): the one end-to-end proof and the guard.
+  # The fixture job builds an old-layout workforce at start pin 1fdaa68d,
+  # finalises it, migrates it, and asserts plan section 7. The guard job runs the
+  # repo-level bar: zero-loss, alias, catalog, guide, index and duplicate checks.
+  wfc-consolidation-e2e:
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: wfc-consolidation-e2e
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: End-to-end migration proof (fixture only)
+        run: bash scripts/test-consolidation-end-to-end.sh --fixture
+      - name: Consolidation guards
+        # The frozen SOP baseline is deliberately not committed. Set the repository
+        # variable WFC_CONTROL_DIR to the folder holding SOP-MAP.csv,
+        # SOP-INVENTORY-BEFORE.jsonl, SOP-CHANGES.csv and DUPLICATE-GROUPS-43.csv
+        # to arm the zero-loss and known-duplicate checks; without it they report
+        # SKIP with that reason, never a silent pass.
+        env:
+          WFC_CONTROL_DIR: ${{ vars.WFC_CONTROL_DIR }}
+        run: bash scripts/test-consolidation-end-to-end.sh --repo-guards
