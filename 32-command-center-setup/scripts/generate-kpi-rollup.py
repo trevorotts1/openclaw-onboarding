@@ -65,6 +65,17 @@ from pathlib import Path
 
 HOME = Path.home()
 
+# One reader for departments/<specialty> (old) and departments/<department>/<specialty>
+# (new, with the old path a relative link). WF-12 / Fable plan, SUP-1796414607.
+for _cand in (
+    Path(__file__).resolve().parents[2] / "23-ai-workforce-blueprint" / "scripts",
+    Path.home() / ".openclaw" / "skills" / "23-ai-workforce-blueprint" / "scripts",
+    Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+import department_layout  # noqa: E402
+
 # PRD 1.9: import get_openclaw_paths for canonical root.
 _SHARED_UTILS = Path(__file__).resolve().parent.parent.parent / "shared-utils"
 sys.path.insert(0, str(_SHARED_UTILS))
@@ -139,10 +150,9 @@ def main():
 
     # ─── Collect dept-level KPIs ─────────────────────────────────────────────
     dept_data = {}
-    for dept_dir in sorted(departments_dir.iterdir()):
-        if not dept_dir.is_dir() or dept_dir.name.startswith("."):
+    for _department, dept_id, dept_dir in department_layout.iter_specialties(departments_dir):
+        if dept_id.startswith("."):
             continue
-        dept_id = dept_dir.name
         dc_path = dept_dir / "department-config.json"
         if not dc_path.exists():
             # No config = no KPIs yet; mark as INDETERMINATE

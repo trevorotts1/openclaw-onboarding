@@ -36,6 +36,10 @@ USAGE
 EXIT CODES
     0 — success (or already registered, idempotent)
     1 — error (dept not found in naming map, bad JSON, write failure)
+
+WF-12 (SUP-1796414607): this registers a slug from the naming map into the
+sidecar ledger; it never scans the departments folder, so the old and the new
+departments layouts are read identically.
 """
 
 import argparse

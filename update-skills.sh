@@ -5506,6 +5506,64 @@ frontdoor_final_verdict() {
   return "$_FD_EARLY_RC"
 }
 
+# WF-12 (Fable plan, SUP-1796414607): read the OLD departments layout and the
+# NEW ten-department layout, and apply the move ONLY inside this roll. Check
+# mode first; --apply only when the check reports pending moves. Never blocks a
+# roll: a missing helper or company tree is a logged no-op.
+oc_migrate_departments_to_ten() {
+  local py dept_root cand out rc
+  py=""
+  for cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py"; do
+    if [ -f "$cand" ]; then py="$cand"; break; fi
+  done
+  if [ -z "$py" ]; then
+    echo "  [departments] migrate-departments-to-ten.py not found -- nothing to do"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { echo "  [departments] python3 unavailable -- skipped"; return 0; }
+
+  # The client's company folder: explicit env first, else the usual roots.
+  dept_root=""
+  for cand in \
+    "${ZERO_HUMAN_COMPANY_DIR:-}" \
+    "${OC_CONFIG:-$HOME/.openclaw}/workspace/zero-human-company"/* \
+    "$HOME/clawd/zero-human-company"/* \
+    "$HOME/clawd/zhc"/*; do
+    [ -n "$cand" ] || continue
+    if [ -d "$cand/departments" ]; then dept_root="$cand/departments"; break; fi
+  done
+  if [ -z "$dept_root" ]; then
+    echo "  [departments] no company departments tree on this box -- skipped"
+    return 0
+  fi
+
+  rc=0
+  out="$(python3 "$py" --check --departments "$dept_root" 2>&1)" || rc=$?
+  case "$rc" in
+    0) echo "  [departments] already in the ten-department layout"; return 0 ;;
+    1) : ;;  # moves pending
+    *) echo "  [departments] CHECK failed rc=$rc -- leaving the tree untouched" >&2
+       printf '%s\n' "$out" | sed 's/^/    /' >&2
+       return 0 ;;
+  esac
+
+  echo "  [departments] applying the ten-department layout to $dept_root"
+  mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
+  rc=0
+  out="$(python3 "$py" --apply --departments "$dept_root" \
+        --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  if [ "$rc" -ne 0 ]; then
+    echo "  ⚠ [departments] migration returned rc=$rc (moves may be applied; see receipt). Roll continues." >&2
+  else
+    echo "  ✓ [departments] ten-department layout applied"
+  fi
+  return 0
+}
+
 main() {
   # ----------------------------------------------------------
   # U001 — MUTEX (MUST stay the first action in main): take the global
@@ -7632,7 +7690,9 @@ print(state + " " + str(len(headers)))
       fi
       echo "  Creating backup: $BACKUP_DIR"
       mkdir -p "$BACKUP_DIR"
-      cp -r "$SKILLS_DIR"/* "$BACKUP_DIR/" 2>/dev/null || true
+      # -R preserves the old-SOP-path symlinks so a rollback restores the move,
+      # not a de-linked copy (BSD cp -r dereferences them).
+      cp -R "$SKILLS_DIR"/* "$BACKUP_DIR/" 2>/dev/null || true
       # Prune ONLY after the new backup exists — never delete the only good one.
       if [ -d "$BACKUP_DIR" ]; then
         oc_backup_prune "$_SKILLS_BACKUP_ROOT" "skills-backup-" "$BACKUP_DIR"
@@ -8067,6 +8127,11 @@ X11EOF
     # legitimately rewritten later in the run must not block the fleet.
     [ -n "$_OC_TREE_DIFFERS" ] && echo "  ! universal-sops content differences:${_OC_TREE_DIFFERS}" || true
   fi
+
+  # WF-12: read the old layout and the new ten-department layout, and apply the
+  # move HERE — only after the skills tree and universal-sops have landed, and
+  # never in a standalone --check. Non-fatal by construction.
+  oc_migrate_departments_to_ten
 
   # ----------------------------------------------------------
   # A2.5: EARLY CONTENT-GATE — assert the copy landed, RIGHT HERE.

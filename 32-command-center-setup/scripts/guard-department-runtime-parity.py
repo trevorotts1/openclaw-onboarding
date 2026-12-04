@@ -92,6 +92,10 @@ EXIT CODES:
       under any of the 6 slug variants above ("no_specialist_runtime" class).
   2 — mission-control.db has workspaces rows but openclaw.json is missing,
       unreadable, or malformed — cannot verify ANY department (fail-closed).
+
+WF-12 (SUP-1796414607): this guard reads workspaces rows and openclaw.json,
+never the departments folder, so the old and the new departments layouts are
+read identically.
 """
 import argparse
 import json

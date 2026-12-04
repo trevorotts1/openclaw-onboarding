@@ -55,6 +55,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+# One reader for the old and new departments layouts. WF-12 / SUP-1796414607.
+for _cand in (
+    Path(__file__).resolve().parents[2] / "23-ai-workforce-blueprint" / "scripts",
+    Path.home() / ".openclaw" / "skills" / "23-ai-workforce-blueprint" / "scripts",
+    Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+import department_layout  # noqa: E402
+
 
 def _seeder():
     spec = importlib.util.spec_from_file_location("seed_workspaces_repair", HERE / "seed-workspaces.py")
@@ -119,9 +129,9 @@ def department_set(seeder, state):
     root = state.get("companyRoot") or os.environ.get("ZERO_HUMAN_COMPANY_DIR")
     ddir = Path(root) / "departments" if root else None
     if ddir and ddir.is_dir():
-        for p in sorted(ddir.iterdir()):
-            if p.is_dir() and not p.name.startswith((".", "_")):
-                add(p.name)
+        for _department, _specialty, _real in department_layout.iter_specialties(ddir):
+            if not _specialty.startswith((".", "_")):
+                add(_specialty)
     return out
 
 
