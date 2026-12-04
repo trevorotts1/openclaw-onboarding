@@ -1,407 +1,70 @@
 {
-  "schema": "sop-move-map/1",
-  "department": "customer-success",
-  "lane": "SOP-MOVE-customer-success",
-  "generated_at": "2026-12-04T14:56:22.472164+00:00",
-  "alias_mechanism": "relative symlink at path_before resolving to path_after (git mode 120000)",
-  "key_policy": "SOP keys are unchanged (onboarding:<path_before>); sha256 unchanged; bytes unchanged",
-  "digest_note": "Completion digest (workforce_completion.artifact_digest) hashes rel-path+bytes of each client's OWN built workspace under buildArtifactVerification.root, not this repo; no client workspace is touched, so no completion digest migration is required and no interviewComplete client can un-complete from this move. input_digest covers state keys only, not SOP paths.",
-  "moves": [
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/account-management-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/account-management-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/suggested-roles/account-management-suggested-roles.md",
-      "sha256": "1c5930c06b7870229527b69aeda0117ec586b9da085ddf6f7cb58b38f030c7bd"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/customer-support-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/customer-support-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/suggested-roles/customer-support-suggested-roles.md",
-      "sha256": "7835424d40992a0fe9636eb14af2766e5bdf5b94be6141fd67abf542cc05f699"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md",
-      "sha256": "c2e012199ba91c19abaa8e0ff528a01ae4ab025ff352f856ce081ac09cc18bdf"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
-      "sha256": "f5052350f7f2d887016c4339a29479865a54599a88464b3735034510df82e3ac"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
-      "sha256": "ef80a86a3861d2dbb7aa1c1bdc60de36cce590e260135f987768b181e24588a6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
-      "sha256": "477985572c4e35a58e236286310d693e1fa6791da92edfc98897d9607c619ad4"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
-      "sha256": "e36c78e7d11761fc1fd739169be6414c4d557603181d7119c0ec027ab5f6c52f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
-      "sha256": "cbc296ebd478b6b0a19e0746ef18b861c391ca6488e2bf57aea9f974ed394589"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
-      "sha256": "a267b5be9f4b00bf8f869edb63d3680f7245688bbbcec29b76e34d0bd871b4d2"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md",
-      "sha256": "49b0641d6d9ff1e938070ee98c83dbe78ac110e6126f25c949ff76da11df7541"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
-      "sha256": "47277714da1ba2d3d592ca55b88cff18fd2855dad58985c8f657c589de6d45ac"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
-      "sha256": "b785adcf5497c3aa05c2c1285737f6d60688fef96738476472af3f64df610659"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md",
-      "sha256": "fba6a535c8422dee84cf438e9c80ef01eb84fc384e734634cd79e473abd3e3f9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
-      "sha256": "89f3f970ca12cab6d22e0996d82f1dbfe4305abea3fbf816e3396e514eeb4be6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md",
-      "sha256": "9bcdb9d5a8a77d1969bf07728d663ede320442e759196919ad7f8de734db868d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/client-relationship-manager.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/client-relationship-manager.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/client-relationship-manager.md",
-      "sha256": "a5f0c6db60340261d380487d00951378457cc4224370e38d01303d0042e52a0b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/deep-research-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/deep-research-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/deep-research-specialist/how-to.md",
-      "sha256": "95879cbea8e5b77a1ce4a5d20912c13f9517abe497d257a383bd377a29843d76"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/devils-advocate/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/devils-advocate/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/devils-advocate/how-to.md",
-      "sha256": "33677533ebb459210732a8f92d7271f2fd6a10e3262fc8608902bcf5c17e42de"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management/how-to.md",
-      "sha256": "f90f244f9731b9b3501256d91ec1c953b78b3181009b33e0ee747e89fefda618"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/governing-personas.md",
-      "sha256": "450e580d4bcb582aad35254e752b5887011ea4aaefb7e25f846a2a0e160b086b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/how-to-use-this-department.md",
-      "sha256": "75afe436ccc5d8290255af2330661a0edab255792239ac930cd6e34d6021976a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/qc-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/qc-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/qc-specialist/how-to.md",
-      "sha256": "1c8a36c215bb09a01f0db1ae878c85ddda1150413951d6136b0b32db27490b74"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/account-management/retention-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/account-management/retention-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/retention-specialist.md",
-      "sha256": "6ffa1336d9ca90d66c7cd356ee0b836699e2cb0770351b413f30efe6eccfab8e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator/how-to.md",
-      "sha256": "6cb49aa7a8bca8ce8fdbb3b31870934dba23104bfd8cf36f926cf562c18306dc"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist/how-to.md",
-      "sha256": "4ef47bdedeb1295405f82d63626d5ea6f6fe821a00c231262a0745a95320a044"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/deep-research-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/deep-research-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/deep-research-specialist/how-to.md",
-      "sha256": "2ed456ff118c6dc3d9a133aaf4988824025326108b5749ecadcf1cc0dc06efeb"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/devils-advocate/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/devils-advocate/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/devils-advocate/how-to.md",
-      "sha256": "59ee6ccda7371a2f24c98846e410fa907256a267005a041d1d2130c5a38780fd"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/director-of-client-experience-booking.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/director-of-client-experience-booking.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/director-of-client-experience-booking.md",
-      "sha256": "e7930b929d69c350f0ff29e11932e5f421335ff9063bd2d84faceb5191fffd74"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/governing-personas.md",
-      "sha256": "f71274722d39390c304cce8a00c60ff0520c90b6ae2576b64666f66082da8155"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/how-to-use-this-department.md",
-      "sha256": "085c09c1974533c5ba9cc7621d657ce6741a1b2a1a1d318df34049f4bf543107"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/post-session-followup-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/post-session-followup-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/post-session-followup-specialist.md",
-      "sha256": "23e876bab1d8f6b6ba7616c2f417f9ef688503db3a168855fac3bfdada899592"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-experience-booking/qc-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/qc-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/qc-specialist/how-to.md",
-      "sha256": "7fc3d3bfdc107ee207031b762bb6c037849c4c4ca087932006c27f116d6994b3"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/director-of-client-meeting-intelligence.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/director-of-client-meeting-intelligence.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/director-of-client-meeting-intelligence.md",
-      "sha256": "e91df482af615f59dd080795e868149ac803f286fa37e4ded69bcd8a477a3d9f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/governing-personas.md",
-      "sha256": "630ab77eea77ac9da84dac02a5e757aa940fc044acb72ce78850138b402f8458"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/how-to-use-this-department.md",
-      "sha256": "262083086f910e8e30ef062feb9118ab3236caeb46601f762f186f313517467b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-phase2.md",
-      "sha256": "c8bd5b2995e56099d3c00b03773f42bc2431883635b87703cbd1641f801ac8be"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-proactive.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-proactive.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-proactive.md",
-      "sha256": "c2e012199ba91c19abaa8e0ff528a01ae4ab025ff352f856ce081ac09cc18bdf"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/churn-prevention-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/churn-prevention-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/churn-prevention-specialist.md",
-      "sha256": "109b74cade70f82a3b8bf57a2e41c6b8f7f908a606aa8bf5ded2042d11062113"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/connection-manifest.json",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/connection-manifest.json",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/connection-manifest.json",
-      "sha256": "009d6afac6daf3d89c2bb6001f15093063d16961d03d7abce70b156393c5efd3"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/deep-research-specialist--customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/deep-research-specialist--customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/deep-research-specialist--customer-support.md",
-      "sha256": "4c9af69e6ae6487880c5490394f108f94cb570d4d91af1fee04f1231ef36b1fa"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/devils-advocate--customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/devils-advocate--customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/devils-advocate--customer-support.md",
-      "sha256": "0b38934e10df25ea9d7c78dc872b8c3cfbf94e3a02ce787d168a51fea36e14d6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/governing-personas.md",
-      "sha256": "efe44846616302671c0765666cc8c35794114b8a0cefa1814a9eb7547b556634"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/head-of-customer-success.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/head-of-customer-success.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/head-of-customer-success.md",
-      "sha256": "f96e5f89acc5e98efd6e98bbde3efc21b30f84df82ca90f4a82f0a53beaffcf7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/healer-customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/healer-customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/healer-customer-support.md",
-      "sha256": "443f90504af8caa33459586e56997a23058e1376fb8b4a0212793c82ba0986c8"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/how-to-use-this-department.md",
-      "sha256": "ba78f6ccfa3da16b4029732a627be88435c8032dc36df2920e8954760633fcfd"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/knowledge-base-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/knowledge-base-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/knowledge-base-specialist.md",
-      "sha256": "28a7d568afbeb6cf0a833612368406fde7deb1f662f26f9944a827c3edd13ae6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/live-chat-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/live-chat-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/live-chat-specialist.md",
-      "sha256": "7f177e6bfd4778fc824a2e0dc0af46268917f4272c9dd50ba98c02f57246308b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/onboarding-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/onboarding-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/onboarding-specialist.md",
-      "sha256": "697d12e90ded7e666b41c38d58d856049229a65f428c94e37f7112584dd3bcba"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/qc-specialist--customer-support.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/qc-specialist--customer-support.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/qc-specialist--customer-support.md",
-      "sha256": "49b0641d6d9ff1e938070ee98c83dbe78ac110e6126f25c949ff76da11df7541"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/refunds-and-disputes-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/refunds-and-disputes-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/refunds-and-disputes-specialist.md",
-      "sha256": "03f34e9318089b52f20218d4a819b5796f4aa08eef3cd564ce682c3bf7ae8ebd"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/retention-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/retention-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/retention-specialist.md",
-      "sha256": "f6624e256107873fdce4eca9af2a8c976f857c2502816becbbb4f2a2b69797bb"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/sop-writer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/sop-writer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/sop-writer.md",
-      "sha256": "47646de48167f3a52c140c8e6dcc6de387cac575cf091cf92c892ad73b4276e6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/tier-1-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/tier-1-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/tier-1-support-specialist.md",
-      "sha256": "fba6a535c8422dee84cf438e9c80ef01eb84fc384e734634cd79e473abd3e3f9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/tier-2-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/tier-2-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/tier-2-support-specialist.md",
-      "sha256": "85fad78dd96ddeafaca88932e6bfeabec06a875ff5b3dc42cf695b8452018dd1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/customer-support/voice--phone-support-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/customer-support/voice--phone-support-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/voice--phone-support-specialist.md",
-      "sha256": "9bcdb9d5a8a77d1969bf07728d663ede320442e759196919ad7f8de734db868d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead/how-to.md",
-      "sha256": "78285992010461659d494fead97555cf9dd243d96cf90f5ca3b37194be7c98be"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/deep-research-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/deep-research-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/deep-research-specialist/how-to.md",
-      "sha256": "af84b5622f16a3954059af47cce7d71ee23aadeae1dd45991ab1f3b3e5b65a9a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/devils-advocate/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/devils-advocate/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/devils-advocate/how-to.md",
-      "sha256": "baeb71074a963752cfcc08b4e661c6c444dcc1a1a50a4af2e1b459335c2e393c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge/how-to.md",
-      "sha256": "98759dcb37094bf60fc513b60a8d29ed0500642d7d29922c92b7d8266c0552bc"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/governing-personas.md",
-      "sha256": "18c486720cba4593859a2f5142ece6bbcdbc5daea34bac3c45c38854257e5cb9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/how-to-use-this-department.md",
-      "sha256": "b043a8b67f9f7a300329ebdd167be4af9c1e82052761c5576c1975d64022ee8c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist/how-to.md",
-      "sha256": "e6c58ec4d45df72e4918f469d1db97a738c4b7f98200e6baf7fafd937523184d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/qc-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/qc-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/qc-specialist/how-to.md",
-      "sha256": "eb0caf723757f00fd3c8019e58c81c11ebe3ef84a118cdab9e81aaa954db5b0f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/relationships/director-of-relationships.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/relationships/director-of-relationships.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/director-of-relationships.md",
-      "sha256": "0eb0ef92cf0b667cd666967de7ac5aa67918cdef7a9c39fbcae43e15c1e20434"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/relationships/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/relationships/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/governing-personas.md",
-      "sha256": "9270bbb6ad877a754b12f1ca6d284af9cd9c15d1109e664c75ea49b53cc1cf65"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/relationships/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/relationships/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/how-to-use-this-department.md",
-      "sha256": "d48f5679909ebce8d2932753b8a4082b2e79b9e52190de4f2ab7763006d686eb"
-    }
-  ]
+ "aliases": {
+  "23-ai-workforce-blueprint/suggested-roles/account-management-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/suggested-roles/account-management-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/customer-support-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/suggested-roles/customer-support-suggested-roles.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/retention-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/client-relationship-manager.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/client-relationship-manager.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/deep-research-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/deep-research-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/devils-advocate/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/devils-advocate/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/director-of-account-management/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/qc-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/qc-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/account-management/retention-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/account-management/retention-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/booking-coordinator/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/client-onboarding-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/deep-research-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/deep-research-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/devils-advocate/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/devils-advocate/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/director-of-client-experience-booking.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/director-of-client-experience-booking.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/post-session-followup-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/post-session-followup-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-experience-booking/qc-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-experience-booking/qc-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/director-of-client-meeting-intelligence.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/director-of-client-meeting-intelligence.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/client-meeting-intelligence/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-phase2.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-proactive.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/account-health-monitor-proactive.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/churn-prevention-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/churn-prevention-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/connection-manifest.json": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/connection-manifest.json",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/deep-research-specialist--customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/deep-research-specialist--customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/devils-advocate--customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/devils-advocate--customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/head-of-customer-success.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/head-of-customer-success.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/healer-customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/healer-customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/knowledge-base-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/knowledge-base-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/live-chat-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/live-chat-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/onboarding-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/onboarding-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/qc-specialist--customer-support.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/qc-specialist--customer-support.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/refunds-and-disputes-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/refunds-and-disputes-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/retention-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/retention-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/sop-writer.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/tier-1-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/tier-1-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/tier-2-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/tier-2-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/customer-support/voice--phone-support-specialist.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/customer-support/voice--phone-support-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/concierge-lead/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/deep-research-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/deep-research-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/devils-advocate/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/devils-advocate/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/director-of-founding-member-concierge/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/membership-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/qc-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/founding-member-concierge/qc-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/relationships/director-of-relationships.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/director-of-relationships.md",
+  "23-ai-workforce-blueprint/templates/role-library/relationships/governing-personas.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/relationships/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/relationships/how-to-use-this-department.md"
+ }
 }
