@@ -1,5 +1,7 @@
 # How to Use the Listings Management Department 🏘️
 
+Part of the Marketing & Growth department
+
 **Department:** Listings Management
 **Department head:** Director of Listings Management
 **Folder:** `departments/listings/`

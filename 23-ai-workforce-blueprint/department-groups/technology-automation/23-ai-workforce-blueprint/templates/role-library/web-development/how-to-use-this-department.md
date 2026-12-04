@@ -1,5 +1,7 @@
 # How to Use the Web Development Department 🌐
 
+Part of the Technology & Automation department
+
 **Department:** Web Development
 **Department head:** Director of Web Development
 **Folder:** `departments/web-development/`

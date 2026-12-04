@@ -1,5 +1,7 @@
 # How to Use the Community Builder Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Community Builder
 **Department head:** Director of Community Builder
 **Folder:** `departments/community-builder/`

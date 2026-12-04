@@ -1,5 +1,7 @@
 # How to Use the Trevors Books Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Trevors Books
 **Department head:** Director of Trevors Books
 **Folder:** `departments/trevors-books/`

@@ -1,5 +1,7 @@
 # How to Use the General Task Department 🗂️
 
+Part of the Operations & Delivery department
+
 **Department:** General Task
 **Department head:** Head of General Task
 **Folder:** `departments/general-task/`

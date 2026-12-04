@@ -1,5 +1,7 @@
 # How to Use the Funnels Department 🔻
 
+Part of the Technology & Automation department
+
 **Department:** Funnels
 **Department head:** Director of Funnels
 **Folder:** `departments/funnels/`

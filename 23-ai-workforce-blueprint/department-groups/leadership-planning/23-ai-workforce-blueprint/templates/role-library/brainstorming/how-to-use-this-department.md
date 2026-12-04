@@ -1,5 +1,7 @@
 # How to Use the Brainstorming Department 
 
+Part of the Leadership & Planning department
+
 **Department:** Brainstorming
 **Department head:** Director of Brainstorming
 **Folder:** `departments/brainstorming/`

@@ -1,5 +1,7 @@
 # How to Use the Personal Assistant Department 🙋
 
+Part of the Personal Assistance department
+
 **Department:** Personal Assistant
 **Department head:** Director of Personal Assistance
 **Folder:** `departments/personal-assistant/`

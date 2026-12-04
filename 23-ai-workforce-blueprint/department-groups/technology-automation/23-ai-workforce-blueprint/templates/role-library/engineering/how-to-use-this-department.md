@@ -1,5 +1,7 @@
 # How to Use the Software Development / Engineering Department ⚙️
 
+Part of the Technology & Automation department
+
 **Department:** Software Development / Engineering
 **Department head:** Director of Software Development / Engineering
 **Folder:** `departments/engineering/`
