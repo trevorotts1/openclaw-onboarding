@@ -144,6 +144,53 @@ def main() -> int:
                             "--state-dir", str(d3), "next"], capture_output=True, text=True)
         check("missing registry -> exit 1", p.returncode == 1)
 
+        # I4: the board answer "edited" is accepted ONLY with a non-empty decisions object.
+        # At the start pin a bare "edited" was accepted (rc 0) and --decisions did not exist,
+        # so this block fails there and passes on the fix.
+        d4 = tmp_root / "board"
+        d4.mkdir()
+
+        def g4() -> Gate:
+            return Gate(REGISTRY, d4)
+
+        for k, v in (("company_name", "Acme"), ("industry", "coaching"), ("what_you_sell", "Stuff")):
+            g4().cmd_answer(k, v, "test", None)
+        g4().cmd_answer("what_you_sell", "Stuff", "test", None)   # second short answer accepted
+        for k, v in {"business_stage": "Steady customers", "ideal_customer": "New managers at mid-size firms",
+                     "unique_differentiator": "I did their job for ten years", "customer_feeling": "Relieved",
+                     "brand_descriptors": "Honest, fast, friendly"}.items():
+            g4().cmd_answer(k, v, "test", None)
+        for opt in ("brand_evokes", "brand_voice", "brand_primary_color", "brand_logo"):
+            g4().cmd_skip(opt, False)
+        for k, v in {"revenue_goal_12mo": "Up to $100,000", "top_priority_90d": "Get more leads",
+                     "time_drain": "Chasing invoices", "tools_used": "Stripe|Canva",
+                     "customer_channels": "Instagram"}.items():
+            g4().cmd_answer(k, v, "test", None)
+        rc, n = g4().cmd_next()
+        check("board question reached for the edited rule", n["id"] == "department_review")
+
+        rc, r = g4().cmd_answer("department_review", "edited", "test", None)
+        check("edited refused without a decisions object", rc == 2 and r.get("reason") == "edited-needs-decisions")
+        p = subprocess.run([sys.executable, "-B", str(GATE), "--registry", str(REGISTRY),
+                            "--state-dir", str(d4), "answer", "--qid", "department_review",
+                            "--text", "edited", "--source", "test", "--decisions", "{}"],
+                           capture_output=True, text=True)
+        check("edited refused with an empty decisions object",
+              p.returncode == 2 and json.loads(p.stdout or "{}").get("reason") == "edited-needs-decisions")
+        rc, r = g4().cmd_answer("department_review", "keep-all", "test", None)
+        check("keep-all still accepted with no decisions object", rc == 0)
+
+        dec = {"sales-partnerships": {"decision": "no", "source": "owner-interview"}}
+        p = subprocess.run([sys.executable, "-B", str(GATE), "--registry", str(REGISTRY),
+                            "--state-dir", str(d4), "answer", "--qid", "department_review",
+                            "--text", "edited", "--source", "test", "--decisions", json.dumps(dec)],
+                           capture_output=True, text=True)
+        out = json.loads(p.stdout or "{}")
+        check("edited accepted with a non-empty decisions object (CLI)", p.returncode == 0 and out.get("accepted"))
+        stored = (Gate(REGISTRY, d4).state["answers"].get("department_review") or {}).get("decisions")
+        check("accepted decisions object is stored on the answer", stored == dec)
+
+
         # the platform workspace resolver: environment first, then $HOME/.openclaw/workspace
         p = subprocess.run([sys.executable, "-B", "-c",
                             "import sys; sys.path.insert(0, sys.argv[1]); import interview_gate as g;"
