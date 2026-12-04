@@ -60,17 +60,39 @@ DEPT_RUNTIME_DIRS=frozenset({'memory','conversational-logs','logs','artifacts','
 # the agent rewrites them as it works, and they are state, not build artifacts.
 DIGEST_VERSION=3
 RUNTIME_FILE_NAMES=frozenset({'MEMORY.md','HEARTBEAT.md','AGENTS.md','TOOLS.md','USER.md','persona-matrix.md','dept-default-models.json'})
+# WF-05: a department folder above the specialty is not part of a file's
+# identity. Dropping it for EVERY version makes the digest of a regrouped tree
+# equal the digest before the regroup, so no finished client is un-finished and
+# nothing has to be re-stamped. Fail-closed: an unreadable naming map drops
+# nothing, which is the pre-WF-05 behaviour.
+_DEPARTMENT_IDS=None
+
+def department_ids():
+    global _DEPARTMENT_IDS
+    if _DEPARTMENT_IDS is None:
+        try:
+            data=json.loads((Path(__file__).resolve().parent.parent/'department-groups.json').read_text(encoding='utf-8'))
+            _DEPARTMENT_IDS=frozenset((data.get('departments') or {}).keys())
+        except (OSError,ValueError):
+            _DEPARTMENT_IDS=frozenset()
+    return _DEPARTMENT_IDS
 
 def artifact_digest(root,version=DIGEST_VERSION):
     if not root or not Path(root).is_dir():
         return None
-    digest=hashlib.sha256(); count=0
-    for path in sorted(Path(root).rglob('*')):
+    entries=[]
+    for path in Path(root).rglob('*'):
         if path.is_file() and not path.is_symlink() and path.suffix in ('.md','.json'):
             rel=path.relative_to(root)
+            if rel.parts and rel.parts[0] in department_ids():rel=Path(*rel.parts[1:])
             if version>=2 and len(rel.parts)>2 and rel.parts[1].lower() in DEPT_RUNTIME_DIRS:continue
             if version>=3 and path.name in RUNTIME_FILE_NAMES:continue
-            digest.update(str(rel).encode());digest.update(path.read_bytes());count+=1
+            entries.append((str(rel),path))
+    digest=hashlib.sha256(); count=0
+    # Sorted by canonical path so a regrouped tree hashes in the same order as the
+    # old layout; the real path breaks ties so duplicate canonical names stay stable.
+    for rel,path in sorted(entries,key=lambda entry:(entry[0],str(entry[1]))):
+        digest.update(rel.encode());digest.update(path.read_bytes());count+=1
     return digest.hexdigest() if count else None
 
 # v1 hashed whole canonicalReconciliation and interviewProgress objects, so a
