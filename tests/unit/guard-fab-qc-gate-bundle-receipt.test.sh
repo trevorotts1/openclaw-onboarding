@@ -34,7 +34,9 @@ new_tree() {
            49-signature-funnel \
            22-book-to-persona-coaching-leadership-system; do
     mkdir -p "$dir/$d"
-    cp -a "$REPO_ROOT/$d/." "$dir/$d/"
+    # -L: dereference the department-move path aliases (old-path symlinks into
+    # 23-ai-workforce-blueprint/department-groups/) so the copy is self-contained.
+    cp -aL "$REPO_ROOT/$d/." "$dir/$d/"
   done
   echo "$dir"
 }
