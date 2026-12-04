@@ -22,8 +22,10 @@ A negative control deletes ONE required answer from a copy of the fixture and
 asserts the lane-head gate asks for it, so the zero above cannot pass vacuously.
 
 Run: python3 -B scripts/test_wfc_resume_fixture.py
-Env: WFC_START_PIN overrides the start pin (default: merge-base of HEAD and the
-base branch). Nothing is written outside the temporary folder.
+Env: WFC_START_PIN overrides the start pin. The default is the documented
+start commit (WFC_START_PIN_DEFAULT). It must not default to the merge-base of
+HEAD and the base branch: on main that is HEAD itself, the fixture is then
+built by the very code under test, and the invariant passes vacuously.
 """
 from __future__ import annotations
 
@@ -34,6 +36,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The workforce-consolidation start pin (Onboarding 1fdaa68d). The fixture must
+# be created by the gate as it shipped BEFORE this change.
+WFC_START_PIN_DEFAULT = "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf"
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -64,6 +70,8 @@ def resolve_pin() -> str:
     explicit = os.environ.get("WFC_START_PIN", "").strip()
     if explicit:
         return explicit
+    if git("cat-file", "-e", WFC_START_PIN_DEFAULT + "^{commit}").returncode == 0:
+        return WFC_START_PIN_DEFAULT
     for base in ("origin/main", "main", "origin/HEAD"):
         merged = git("merge-base", "HEAD", base)
         if merged.returncode == 0 and merged.stdout.strip():
@@ -110,6 +118,8 @@ def main() -> int:
         print(f"FAIL {exc}")
         return 1
     print(f"PIN {pin}")
+    check("start pin differs from the lane head",
+          pin != git("rev-parse", "HEAD").stdout.strip())
 
     pin_registry_text = git("show", f"{pin}:{REGISTRY_REL}")
     pin_gate_text = git("show", f"{pin}:{S23_REL.as_posix()}/interview_gate.py")
