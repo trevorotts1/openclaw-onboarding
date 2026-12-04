@@ -19,6 +19,7 @@ Usage:
   python3 generate_how_to_use_docs.py <dept>      # write one department
 """
 
+import json
 import os
 import sys
 
@@ -26,9 +27,47 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
 ROLE_LIBRARY = os.path.join(SKILL_DIR, "templates", "role-library")
 DOC_NAME = "how-to-use-this-department.md"
+GROUPS_JSON = os.path.join(SKILL_DIR, "department-groups.json")
 
 sys.path.insert(0, HERE)
 import how_to_use_department as htu  # noqa: E402
+
+try:
+    import department_groups as _groups  # G-11 loader (same directory)
+except ImportError:
+    _groups = None
+
+_groups_data_cache = None
+
+
+def _groups_data():
+    global _groups_data_cache
+    if _groups_data_cache is None:
+        try:
+            with open(GROUPS_JSON, encoding="utf-8") as f:
+                _groups_data_cache = json.load(f)
+        except (OSError, ValueError):
+            _groups_data_cache = {}
+    return _groups_data_cache
+
+
+def _department_of(dept):
+    if _groups is not None:
+        return _groups.department_of(dept)
+    data = _groups_data()
+    identity = data.get("aliases", {}).get(dept, dept)
+    for dept_id, group in data.get("departments", {}).items():
+        for key in ("specialties", "industry", "library_only", "compatibility"):
+            if identity in group.get(key, []):
+                return dept_id
+    return "custom"
+
+
+def _department_line(dept):
+    group = _groups_data().get("departments", {}).get(_department_of(dept))
+    if not group:
+        return ""
+    return "Part of the %s department" % group["label"]
 
 # Departments whose how-to-use guide is authored as a static seed file rather
 # than rendered from the specialist index. These departments exist in the role
@@ -63,6 +102,10 @@ def _dept_folders():
 
 def _write_one(dept, meta_table):
     md = htu.render_how_to_use(dept, meta_table=meta_table)
+    line = _department_line(dept)
+    if line:
+        title, newline, rest = md.partition("\n")
+        md = title + newline + newline + line + newline + rest
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
     with open(path, "w") as f:
         f.write(md)
