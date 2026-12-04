@@ -5,7 +5,7 @@ IMPOSSIBLE for a department / role / SOP / persona to ship inconsistent.
 
 WHY THIS EXISTS (the bug it kills)
 ----------------------------------
-The repo carries SIX independent sources of truth that, until now, NOTHING
+The repo carries SEVEN independent sources of truth that, until now, NOTHING
 cross-checked:
 
   1. FLOOR              department-naming-map.json `.mandatory` (24, one of
@@ -35,6 +35,16 @@ cross-checked:
                         pool — wrong personas, no error.
   6. ORPHANS            a roster with no floor/library home, or a floor dept the
                         library can't reach.
+  7. TEN DEPARTMENTS    department-groups.json (generated from department-groups.d/)
+                        is the ONE committed source of the ten department folders.
+                        Every floor specialty — the 23 mandatory, the 6 universal-
+                        primary verticals and master-orchestrator — must have
+                        EXACTLY ONE home in some department's `specialties` list,
+                        and each of the ten departments must have a real folder
+                        under department-groups/. Nine departments, a specialty
+                        with no home, or a specialty with two homes is drift.
+                        The specialty layer is UNCHANGED (still gated); the ten
+                        folders are the SHAPE it must arrive in.
 
 Six departments once shipped UNBUILDABLE because no gate cross-checked floor vs
 rosters vs library vs persona maps. This gate HARD-ASSERTS every relationship
@@ -117,6 +127,8 @@ class Repo:
         self.scripts = self.skill_dir / "scripts"
         self.lib = self.skill_dir / "lib"
         self.naming_map_path = self.skill_dir / "department-naming-map.json"
+        self.department_groups_path = self.skill_dir / "department-groups.json"
+        self.department_groups_dir = self.skill_dir / "department-groups"
         self.index_path = self.skill_dir / "templates" / "role-library" / "_index.json"
         self.rosters_dir = self.skill_dir / "suggested-roles"
         self.repo_root = self.skill_dir.parent
@@ -186,6 +198,24 @@ class Repo:
         ]
         ups = self.floor_mod.universal_primary_vertical_departments(nm)
         return mandatory, ups
+
+    # ── TEN DEPARTMENT GROUPS ─────────────────────────────────────────────────
+    def load_department_groups(self):
+        """The ten departments -> fragment dict, or None when unreadable.
+
+        department-groups.json is THE committed source of the ten department ids
+        and the specialties nested under each (department_groups.py regenerates it
+        from department-groups.d/). Read it directly so this gate stays independent
+        of which other scripts are mid-change; a missing/unreadable map is a
+        consistency failure, never a silent pass.
+        """
+        try:
+            data = json.loads(
+                self.department_groups_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        depts = data.get("departments") if isinstance(data, dict) else None
+        return depts if isinstance(depts, dict) else None
 
     # ── ROSTER FILENAME RESOLUTION ─────────────────────────────────────────────
     def roster_filename_for(self, dept_id):
@@ -465,6 +495,50 @@ def evaluate(skill_dir):
     rows = []
     failures = []  # list of (dept, category, detail)
 
+    # (0) TEN DEPARTMENTS — the hard floor SHAPE. Every floor specialty (23
+    # mandatory + 6 universal-primary verticals + master-orchestrator) must have
+    # EXACTLY ONE home among the ten department groups, and each of the ten must
+    # have a real folder under department-groups/. The specialty layer itself is
+    # unchanged and still gated below; the ten folders are the shape it arrives in.
+    ten_groups = repo.load_department_groups()
+    ten_department_ids = []
+    specialties_homed = 0
+    specialty_homes = {}
+    if ten_groups is None:
+        failures.append(("(ten)", "TEN-DEPARTMENTS",
+                         "department-groups.json missing or unreadable — the "
+                         "ten-department shape cannot be verified"))
+    else:
+        ten_department_ids = sorted(ten_groups)
+        if len(ten_department_ids) != 10:
+            failures.append(("(ten)", "TEN-DEPARTMENTS",
+                             f"{len(ten_department_ids)} department group(s), "
+                             f"expected 10: {ten_department_ids}"))
+        for dep, info in ten_groups.items():
+            if not isinstance(info, dict):
+                continue
+            for sid in (info.get("specialties") or []):
+                specialty_homes.setdefault(sid, []).append(dep)
+        for sid in sorted(set(mandatory) | set(ups) | {"master-orchestrator"}):
+            homes = specialty_homes.get(sid, [])
+            if not homes:
+                failures.append((sid, "TEN-SPECIALTY-HOME",
+                                 f"floor specialty '{sid}' has no home among the "
+                                 f"ten departments"))
+            else:
+                specialties_homed += 1
+            if len(homes) > 1:
+                failures.append((sid, "TEN-SPECIALTY-HOME",
+                                 f"floor specialty '{sid}' has {len(homes)} homes "
+                                 f"(must be exactly one): {homes}"))
+        if repo.department_groups_dir.is_dir():
+            missing_dirs = [d for d in ten_department_ids
+                            if not (repo.department_groups_dir / d).is_dir()]
+            if missing_dirs:
+                failures.append(("(ten)", "TEN-DEPARTMENTS",
+                                 f"department-groups/ has no folder for: "
+                                 f"{missing_dirs}"))
+
     for dept_id in floor:
         is_mandatory = dept_id in mandatory
         # (a) ROSTER resolves + PARSES
@@ -652,6 +726,11 @@ def evaluate(skill_dir):
         "floor_count": len(floor),
         "mandatory_count": len(mandatory),
         "universal_primary_count": len(ups),
+        "ten_department_count": len(ten_department_ids),
+        "ten_departments": ten_department_ids,
+        "specialties_homed": specialties_homed,
+        "specialties_expected": len(set(mandatory) | set(ups)
+                                    | {"master-orchestrator"}),
         "depts_ok": sum(1 for r in rows if r["status"] == "OK"),
         "depts_drift": sum(1 for r in rows if r["status"] == "DRIFT"),
         "total_roster_roles": sum(r["roles"] for r in rows),
@@ -1516,6 +1595,8 @@ def _print_table(verdict):
     print(f"naming-map v{s.get('naming_map_version')}  |  role-library index "
           f"v{s.get('index_version')}  |  floor = {s['mandatory_count']} mandatory "
           f"+ {s['universal_primary_count']} universal-primary = {s['floor_count']}")
+    print(f"department groups: {s['ten_department_count']}/10  |  floor specialties "
+          f"homed: {s['specialties_homed']}/{s['specialties_expected']}")
     print("=" * 110)
     hdr = (f"{'DEPT':<30}{'ROSTER':<7}{'LIBRARY':<9}{'INSTANTIATE':<14}"
            f"{'SOP':<6}{'PERSONA':<9}{'STATUS'}")

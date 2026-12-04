@@ -28,6 +28,10 @@
 #   T8. LATER-DEFERRAL LITERAL FAILS — re-introduce the "ask me again in 90 days"
 #                                  deferral promise in a sandbox → exit 7
 #                                  (forbidden-literal guard, #7 regression).
+#   T9. TEN-DEPARTMENT SHAPE      — (a) delete one of the ten department groups
+#                                  from department-groups.json → exit 5 (nine);
+#                                  (b) remove a floor specialty from its group's
+#                                  `specialties` list → exit 5 (homeless specialty).
 #
 # Each negative test breaks exactly ONE invariant in an isolated sandbox copy so
 # we know the gate bites on THAT specific drift, not on incidental noise.
@@ -186,6 +190,34 @@ printf '\n> If you say LATER, no problem — I will ask me again in 90 days.\n' 
   >> "$sb/INSTRUCTIONS.md"
 rc="$(run_gate "$sb" consistency)"
 if [ "$rc" -eq 7 ]; then ok "'ask me again in 90 days' deferral literal -> exit 7"; else bad "deferral literal should exit 7, got rc=$rc"; fi
+
+echo "=== T9a: NINE DEPARTMENT GROUPS FAILS (ten-department reality) ==="
+sb="$(make_sandbox | head -1)"
+# Drop one of the ten department groups from the committed source. The floor is
+# ten department folders (department-groups.json); nine must FAIL the gate.
+python3 - "$sb/department-groups.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["departments"].pop("creative-media", None)
+json.dump(d, open(p, "w"), indent=2)
+PY
+rc="$(run_gate "$sb" consistency)"
+if [ "$rc" -eq 5 ]; then ok "nine department groups -> exit 5"; else bad "nine department groups should exit 5, got rc=$rc"; fi
+
+echo "=== T9b: FLOOR SPECIALTY WITH NO DEPARTMENT HOME FAILS ==="
+sb="$(make_sandbox | head -1)"
+# Remove a mandatory floor specialty ("funnels") from its department's specialties
+# list. Every floor specialty must have exactly one home among the ten.
+python3 - "$sb/department-groups.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["departments"]["technology-automation"]["specialties"].remove("funnels")
+json.dump(d, open(p, "w"), indent=2)
+PY
+rc="$(run_gate "$sb" consistency)"
+if [ "$rc" -eq 5 ]; then ok "floor specialty with no department home -> exit 5"; else bad "homeless floor specialty should exit 5, got rc=$rc"; fi
 
 echo
 echo "--------------------------------------------"
