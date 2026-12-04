@@ -1,5 +1,7 @@
 # How to Use the Paid Advertisement Department 🎯
 
+Part of the Marketing & Growth department
+
 **Department:** Paid Advertisement
 **Department head:** Director of Paid Advertisement
 **Folder:** `departments/paid-advertisement/`

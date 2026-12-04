@@ -1,5 +1,7 @@
 # How to Use the Relationships Department 
 
+Part of the Customer Success department
+
 **Department:** Relationships
 **Department head:** Director of Relationships
 **Folder:** `departments/relationships/`

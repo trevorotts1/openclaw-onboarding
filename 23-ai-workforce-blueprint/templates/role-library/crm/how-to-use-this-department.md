@@ -1,5 +1,7 @@
 # How to Use the CRM Department 🔗
 
+Part of the Technology & Automation department
+
 **Department:** CRM
 **Department head:** Director of CRM
 **Folder:** `departments/crm/`

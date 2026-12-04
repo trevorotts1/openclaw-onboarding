@@ -1,5 +1,7 @@
 # How to Use the Project Architecture Office Department 🏛️
 
+Part of the Leadership & Planning department
+
 **Department:** Project Architecture Office
 **Department head:** Chief Project Architect
 **Folder:** `departments/project-architecture-office/`

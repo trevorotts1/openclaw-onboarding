@@ -1,5 +1,7 @@
 # How to Use the Product Production Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Product Production
 **Department head:** Director of Product Production
 **Folder:** `departments/product-production/`
