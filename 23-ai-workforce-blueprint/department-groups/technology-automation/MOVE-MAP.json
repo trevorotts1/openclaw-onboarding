@@ -1,1035 +1,171 @@
 {
-  "alias_mechanism": "relative symlink committed at path_before -> path_after (old paths resolve; inventory walk skips symlinks)",
-  "department": "technology-automation",
-  "move_count": 167,
-  "moves": [
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/app-development-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/app-development-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/app-development-suggested-roles.md",
-      "sha256": "99f05b4767780103ae4fcdfb5f49e8e065abcda4b9d72850eee0583aeb3a4584"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/crm-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/crm-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/crm-suggested-roles.md",
-      "sha256": "7f52624abfbbf9525df88d201fe5be81d712b160cf316f08d158fceffb57a0c7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/engineering-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/engineering-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/engineering-suggested-roles.md",
-      "sha256": "055342169af188f7c9f02edd27fe77b5a494e2afb679ff6569c1324e9cbb70eb"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/funnels-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/funnels-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/funnels-suggested-roles.md",
-      "sha256": "65da9840a2c2930215f8d02f188426dc6f629427c1488dfa80e4680aca57b982"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/suggested-roles/web-development-suggested-roles.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/web-development-suggested-roles.md",
-      "path_before": "23-ai-workforce-blueprint/suggested-roles/web-development-suggested-roles.md",
-      "sha256": "a42b9253c5ebf03ef4dc54f28f26b3c53a444fbc7038fa3d667f37e97a238a6b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/android-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/android-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/android-specialist.md",
-      "sha256": "096270781221c107701428069957566cbf61c14667b6b2446f7865fbe2931db7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md",
-      "sha256": "0b6fcd4c12a6904ad09b8183cff26c28d5987b8f795dacb2cc0208a8664b4453"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md",
-      "sha256": "ace23aa50b755b135f8aa6a6a73ebe40f3a5a9513bfee4fba9d7e061eb138650"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md",
-      "sha256": "5e173de6183c331fb488a2df7e7e8d4c23f775b2add4f76195998804d967e10d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md",
-      "sha256": "afbf63e4104a2f936b7d8f0f3e2e9e4b30eb8474d2a1a23146623b44781ac958"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md",
-      "sha256": "628c77d36e5b6e57f955d428da23502194e80655042d55dbce72f3061b7acf3a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md",
-      "sha256": "f7d4f7608a4e7bdcbc060efcd193617f954e0423775c9ae415e66fe9c7510faf"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/head-of-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/head-of-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/head-of-app-development.md",
-      "sha256": "31e3294bbcfc67e30084477e8fbfce5ddabfb047d1e281b3d64ea0d06945fd4d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ios-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ios-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ios-specialist.md",
-      "sha256": "bd26f4890f07e05add44e868476a2283378297141b2520dfde00c86163ee1322"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md",
-      "sha256": "fd566569109a44d0fee65e879c76cb992e1790bf70f85a6a1066c0a8ff6945f0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qa-tester-app.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qa-tester-app.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qa-tester-app.md",
-      "sha256": "2595ff06bc1d90fbf920cc257ced4c9e5cd4ef4a7ade7f6b2b9bbf70bc62aeea"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md",
-      "sha256": "a39d286ec3eb5a1cb0632e42f09e5e4830592e63d7d40b81589b3cbaf887f778"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md",
-      "sha256": "e1a5df0008ab7f0c5697ec7a39a77adb863add468bc9b4431f4e78f02e728a56"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md",
-      "sha256": "879c69eb750d7e3e2c799c34bc258602ef9c7bf4b353c8ddf07e81dc07e34475"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md",
-      "sha256": "602e3152125039eebfe8a69ebf522bcad9e135fe7c023953abc051e46bab5297"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md",
-      "sha256": "184bcb99fa50b15484663c23bbbfa9f71c0428b78480ba586a20794d5e27dfaa"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/director-of-crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/director-of-crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/director-of-crm.md",
-      "sha256": "dae3f0d4dd0a489586443ba9dc383299edc4b1d45e70a916f0a055c28b129f74"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md",
-      "sha256": "51d2d4b2d1d6c9191e4def734f0cbb5778f74c872808d424311742bf22c67d55"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md",
-      "sha256": "6c8671dc07ff8d58587994835e0822435ca234ccdc4cc1f5705d02c9556ea2e9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/qc-role--crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/qc-role--crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/qc-role--crm.md",
-      "sha256": "b785b00c1303d3c453a12748c2b82f29a0beffd57077419de467f471378a26c1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "sha256": "9d852b76ef31b166d8401616b635af6ad4eba56dea5c4349b07e9393f707f981"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md",
-      "sha256": "536d7f00cceff6e180d3d10a49d186b084622162cb8d14a400fa588ac8c5fcbe"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md",
-      "sha256": "19f6f5f2d852f068903227f3813100c7d259f3b7f46bf3470526e83ede94d1a7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md",
-      "sha256": "2483d5c85dde2eeffbd764c0365476ebcf5731bf1cf976b2a98aa9049067acad"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md",
-      "sha256": "8a7f4b40b6aca07648fa9870e8495fa1b8185093063cd00e40e510183896fcf6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md",
-      "sha256": "34fed42e08340e6a6dce707e627b7568dbad29ff00c410cf9ffb2a5c604e8d65"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/head-of-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/head-of-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/head-of-web-development.md",
-      "sha256": "907a1c09ee6c2a593c3ab795b3c475bc52c0a038a1015cf35afbb99dc5a87935"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md",
-      "sha256": "b931c7868c766a5d2fbd547975a7cdcc11ecc60021b57a238dc095cf2d279334"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md",
-      "sha256": "9992383093384e7923e09d7ef78b5a56c13d818262447021df5669b59fa5f8d0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md",
-      "sha256": "32b31dfc6385dc0724f2c26913c4a1d9ce7d52e13b5cbc2e197fc0bc8d344123"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md",
-      "sha256": "765b735ab3e8828d23b45c8dcf08f224bcf4c063da94e97349681225a2112a64"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md",
-      "sha256": "ebc62114279397f477968a90fdb0b328b8619cd5c629af739a5d336e50f0ca34"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md",
-      "sha256": "81a071ab19fdff7f653795acbc28f67240ce9044341206d0063af4271517172a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-designer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-designer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-designer.md",
-      "sha256": "bc68add8fc0c5aee5f502a2b8246cdaf06f640382df467637e5dcad3ec02eb42"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-security-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-security-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-security-specialist.md",
-      "sha256": "1d62a8eb6790c620c582798007b4ac84b43822ca301cea1cd7cd0c82f6dc20ca"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md",
-      "sha256": "95c7f3a4a24858c2cd354d36f70ab74da1bb5503dbc2a7c595f597e3f0b4f1b3"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/director-of-ai-workforce-build-office.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/director-of-ai-workforce-build-office.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/director-of-ai-workforce-build-office.md",
-      "sha256": "9333a8c583744e30677c6cddfe679ec52e57bc842791068ada4d39c88a82ec41"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/governing-personas.md",
-      "sha256": "248f74eb815967541ff27b5896d3d33f3818489ca3c71dc4912f49b36d9cd6e2"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/how-to-use-this-department.md",
-      "sha256": "7edad8162f9b7e29de44932eaa4827057de0ce3a63015d214a6c59e0e2abe86f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/android-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/android-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/android-specialist.md",
-      "sha256": "7e64661b953129f674497425a0b48f25e01aad837434f8479d631164ac1072bd"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/api-backend-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/api-backend-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/api-backend-specialist.md",
-      "sha256": "0b6fcd4c12a6904ad09b8183cff26c28d5987b8f795dacb2cc0208a8664b4453"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/app-analytics-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-analytics-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/app-analytics-specialist.md",
-      "sha256": "c113ab15fed425c99577d291d7cda408b859e43755947475c03ae6eca0e76b17"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-aso-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-aso-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-aso-specialist.md",
-      "sha256": "46b36f6809fbb884436232d149dfa0cbca9580b4231b0d7f2f5809ca3fbb8cc6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-specialist-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-specialist-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-specialist-phase2.md",
-      "sha256": "d3fcf065f08d3eb99db3b1e0dad2cfe27771463efab3492661ff535d33ca6385"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/brainstorming-buddy-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/brainstorming-buddy-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/brainstorming-buddy-app-development.md",
-      "sha256": "3de5effcb9f30fc900e6fbb2a70f6bd2a881d7ead1beecc5197b54d92e1b04b0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/cloud-infrastructure-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/cloud-infrastructure-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/cloud-infrastructure-specialist.md",
-      "sha256": "6f12a634cdc5b658d95d0c51ce060cbff2d6cd36546a6d60719c91306055a2ff"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/deep-research-specialist-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/deep-research-specialist-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/deep-research-specialist-app-development.md",
-      "sha256": "3fa80aaacdc1b7928879dae30c363027d11eaa30781f39bb1516ff57a8dca30a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/desktop-app-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/desktop-app-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/desktop-app-specialist.md",
-      "sha256": "abe9ff9235cc26c149e209bb8e058e8b54983d491753bd2130f6c768bb1ca017"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/devils-advocate--app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/devils-advocate--app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/devils-advocate--app-development.md",
-      "sha256": "30c66d15dc55e22322139525eac0f83f54a440371a9cfec1188cb3cddd3bdd07"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/governing-personas.md",
-      "sha256": "b508e70b9ebc9e15543c60dd0fc50a8194db269946d1c6fbc6973590dbb3ba80"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/head-of-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/head-of-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/head-of-app-development.md",
-      "sha256": "15f733b8766cedb8398b25af2c40b93dde82cfa5ce1106bb41d9b0e3e8e9a663"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/healer-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/healer-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/healer-app-development.md",
-      "sha256": "c880feefb20957466433bba810cb6f59376d33bb17325b26f4527c3da2d5a600"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/how-to-use-this-department.md",
-      "sha256": "26d1a4dbb80095c5da3abf6e8b7a4a4f60a00c8fb01bbf9d1c32e587ec0d5073"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/ios-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/ios-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/ios-specialist.md",
-      "sha256": "bd26f4890f07e05add44e868476a2283378297141b2520dfde00c86163ee1322"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/pwa-progressive-web-app-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/pwa-progressive-web-app-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/pwa-progressive-web-app-specialist.md",
-      "sha256": "8014d10f35df5f345b4724b1e09af13d21a8f6a02c667688949d495e52851c1d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/pwa-specialist-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/pwa-specialist-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/pwa-specialist-phase2.md",
-      "sha256": "66703417f8b2864775cbb362a813b8b4b17ded3c83148fb794c25dd761b2ce98"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-app.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-app.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-app.md",
-      "sha256": "a4877ce87a7232e495f97e1d3b92e406446320ac65e5b5b94469fe58552b1e37"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-phase2.md",
-      "sha256": "066c25e402be83a00e34d26ad950efd21e35fc3c2bc7ac77437fe6dd450e7ab7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/qc-specialist-app-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qc-specialist-app-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/qc-specialist-app-development.md",
-      "sha256": "fb7148c081ceffe27f057977aa011d0a2866442d2cc67ac2469e3c065e41ea1a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/sop-writer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/sop-writer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/sop-writer.md",
-      "sha256": "1d8f566196629989e16f5f1fdf3efc0ee5f57d5709bc847e10c86e1e898edeac"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/app-development/ux-ui-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/ux-ui-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/app-development/ux-ui-specialist.md",
-      "sha256": "e1a5df0008ab7f0c5697ec7a39a77adb863add468bc9b4431f4e78f02e728a56"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/automated-webinar/director-of-automated-webinar.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/director-of-automated-webinar.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/automated-webinar/director-of-automated-webinar.md",
-      "sha256": "2deebd79f5cda0f6054b0283a0e8504d18064c329d810f340aa56f8ab3725ca1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/automated-webinar/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/automated-webinar/governing-personas.md",
-      "sha256": "6b2e63e1820cca58447643e55810a93049603d8fa465222e1ef2bce58adc919c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/automated-webinar/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/automated-webinar/how-to-use-this-department.md",
-      "sha256": "df27d9424aa1a97302ec0d931aa4e8315e46bc23c88054d62f1d9dd7f1d4a82a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/automation-workflow-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/automation-workflow-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/automation-workflow-specialist.md",
-      "sha256": "47c374c01ed9b2b80d253dfbe725b6ae83132b2af005c9912876d5fd1f12bd50"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/crm-platform-administrator.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/crm-platform-administrator.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/crm-platform-administrator.md",
-      "sha256": "768ba260ace3bd5d0507deb4d147f83a9d15deab1c8a868c6383f819d57fc8fb"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/deep-research-role--crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/deep-research-role--crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/deep-research-role--crm.md",
-      "sha256": "883e8cc0a4d24bcc3534ce47146e2337131e1210e6d5ee3924e73953ea02a81c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/devils-advocate--crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/devils-advocate--crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/devils-advocate--crm.md",
-      "sha256": "8978509b16510c27f5e5c5515d8d1205511dbe6d059b4195adf808450bf45085"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/director-of-crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/director-of-crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/director-of-crm.md",
-      "sha256": "7aacc2928aaadfdf7f5bc68f7240f9ad64369331f1f1e7c13ec38ce81c945d6a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/email-deliverability-optimization-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/email-deliverability-optimization-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/email-deliverability-optimization-specialist.md",
-      "sha256": "f25950041a308762c43a3f55846cb33ad1a8355adefc0f510e50e277016bcc5e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/governing-personas.md",
-      "sha256": "b5d7ab3afbe59660bbea9f7222ebf3a9260792b372fb26bce9bba25ca3c3f6dc"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/healer-crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/healer-crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/healer-crm.md",
-      "sha256": "92f89734959d7320109a3e92fc1a3fb5900a458eba9c6a087c9e86ade6c85929"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/how-to-use-this-department.md",
-      "sha256": "7e41949fb6bc3ceebda03580c0e3370ac35e6b0d4f9a67c72d5f4923cc1c8bd0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/pipeline-stage-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/pipeline-stage-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/pipeline-stage-specialist.md",
-      "sha256": "6c8671dc07ff8d58587994835e0822435ca234ccdc4cc1f5705d02c9556ea2e9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/qc-role--crm.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/qc-role--crm.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/qc-role--crm.md",
-      "sha256": "b785b00c1303d3c453a12748c2b82f29a0beffd57077419de467f471378a26c1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/sms--whatsapp--dm-sequence-specialist.md",
-      "sha256": "3d30e7765d4a0ee599c9d90f999e64c6401c57ed31b5ae299af918b27afb06b1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/sop-writer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/sop-writer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/sop-writer.md",
-      "sha256": "8cbf1065a0c9bc2ce25618f029fc1d95f4735cbe5996be0dd819624ae4ed10c6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/crm/tag--segmentation-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/tag--segmentation-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/crm/tag--segmentation-specialist.md",
-      "sha256": "a178ce3720a54237a607446ef7d5cc9f0b5255260caf5d624459eadf4f4cc6a0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/deep-research-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/deep-research-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/deep-research-specialist/how-to.md",
-      "sha256": "31b4ef73ed94969b730c05958ecde5b793184c4aca8fe5f6fee39e4523de7a9c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/devils-advocate/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/devils-advocate/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/devils-advocate/how-to.md",
-      "sha256": "f10b1b2cd95d2de9fd4145188546e3bd2d6d914849651d3d7c60c2b94a633575"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering/how-to.md",
-      "sha256": "b757ff4b4fcbb198830cbefd132ef2483bab9660d5105422a2da0958d8ee023d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/governing-personas.md",
-      "sha256": "995778ae0c0e2ec34d954b8d4024e1b9cf2108251d924a1207d0417340c0361d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/how-to-use-this-department.md",
-      "sha256": "2e125e7de04dd8717bf142651f836c37e4e819e8ecf775336d9632a4f398267f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer/how-to.md",
-      "sha256": "2a8d6f1b0ec1aaf1b4d946e6c1a21c3471c7579e5016aca65a88a8aaf5e744c7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/qc-specialist/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/qc-specialist/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/qc-specialist/how-to.md",
-      "sha256": "0d82f50fbedafc826232c81edc6cf44ae0bc033354e85dad6db482bded5a4e79"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer/how-to.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer/how-to.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer/how-to.md",
-      "sha256": "98127dabc5be332f6b7bfac09d6e5fa84ca53e2a749bdf6c53635862a8cf8155"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/funnels/director-of-funnels.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/director-of-funnels.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/funnels/director-of-funnels.md",
-      "sha256": "341fc56c21ddf1f64709870e9a758ff9ed92c4632008ec587dca8756faceedfa"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/funnels/funnel-qa-conversion-verification-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/funnel-qa-conversion-verification-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/funnels/funnel-qa-conversion-verification-specialist.md",
-      "sha256": "7078c70c21ba882bc8809179af01bf74e19297d5e786185ec8960368b7cfcf83"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/funnels/ghl-funnel-build-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/ghl-funnel-build-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/funnels/ghl-funnel-build-specialist.md",
-      "sha256": "407b347c2dccef89daced7c147ce205cad0e8b3b183bd76cfee7a74c5671b12c"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/funnels/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/funnels/governing-personas.md",
-      "sha256": "471dbacf0df7e67895fd5a04dd22f1b634ffa76878376350899d75b877878eb6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/funnels/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/funnels/how-to-use-this-department.md",
-      "sha256": "abd81fb89e8eb52e419ec883b78f1587354406e660931aa919d9e7daa1a19596"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/product-development/director-of-product-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/director-of-product-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/product-development/director-of-product-development.md",
-      "sha256": "e333621acb89ca63db7b6e009aa2f5bf3ce7a0a834134107eef22a87dc01f39e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/product-development/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/product-development/governing-personas.md",
-      "sha256": "806c8bd6bdd4e0b2c9049d57c768b87c836d8dee2a60b9678763f178437cc3e8"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/product-development/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/product-development/how-to-use-this-department.md",
-      "sha256": "576f8896b2eb7aa6b100682f6493735bd3cec76015aaa59f6368621ddeec4534"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/quiz-builder/director-of-quiz-builder.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/director-of-quiz-builder.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/quiz-builder/director-of-quiz-builder.md",
-      "sha256": "c59b51de8a717bf7b08613d015fe63264246173fb53a47e20e1087882da786c1"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/quiz-builder/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/quiz-builder/governing-personas.md",
-      "sha256": "06aa67e5bc036846227de4a36e4b4ad3bab9ac2bad9c008061a8f3a41dacf6c6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/quiz-builder/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/quiz-builder/how-to-use-this-department.md",
-      "sha256": "99410c3edca09da3579b329fa17166407eb7fe30b90dc066160b41f6a1987f82"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/brainstorming-buddy-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/brainstorming-buddy-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/brainstorming-buddy-web-development.md",
-      "sha256": "473610d25bf6e89030c68edde64da1a15cd01ba4acb3f14e1cace79adc96934e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-cro-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-cro-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-cro-specialist.md",
-      "sha256": "a7f5ff1a2ac34e61d71738630f8e0d6660fd16bf948758fb2f518afb2942397a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-specialist-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-specialist-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-specialist-phase2.md",
-      "sha256": "aced8eb1a8fead414f395fbe8526d6b4e34182a975ad089533a8fb45db7e579e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/deep-research-specialist-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/deep-research-specialist-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/deep-research-specialist-web-development.md",
-      "sha256": "a4a941e6ce9edc34c6936f9f34b462bff26d3d55e5d91a29c878b55eaf80c1f3"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/devils-advocate--web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/devils-advocate--web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/devils-advocate--web-development.md",
-      "sha256": "5e9ffee4aec01ed6c033ae2cb5712b736fb9f36ae48942a5cdd43ce2404db716"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/frontend--javascript--react-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/frontend--javascript--react-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/frontend--javascript--react-specialist.md",
-      "sha256": "0b5ac66ea47db2e22f3d9ada9a4e6395f83da64531cde854146bc00164b580c4"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/funnel-builder-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/funnel-builder-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/funnel-builder-specialist.md",
-      "sha256": "56fd2218459b0beac9c76173d18cb11fd141e934a01e801a729979a143c24100"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/governing-personas.md",
-      "sha256": "a0e1020d30e33af6cadc8ba549a05277f6f5c6e5c4519ca35c391a8c226129a0"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/head-of-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/head-of-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/head-of-web-development.md",
-      "sha256": "36e10e4ad2e6a2d614d697396ec43e323f35b1c459b596ed7bb0c59ed8f40335"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/healer-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/healer-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/healer-web-development.md",
-      "sha256": "e369a1849d83812db0364903d4635a4de987f615601582591445d13a9dcfa4db"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/how-to-use-this-department.md",
-      "sha256": "99c20634253b76a38ddf0f041d0d52ffcdb1f09dc65a7119c0e115eb028b62ef"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/landing-page-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/landing-page-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/landing-page-specialist.md",
-      "sha256": "cba63d132f5a93f18a526c248febbb275040956df1b6c89f3b39d66b8f67b153"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/member-area--membership-site-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/member-area--membership-site-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/member-area--membership-site-specialist.md",
-      "sha256": "f56cd03a690e4c3f4a99affb8b488b473d0a00dd413259a69ba31707af0e835b"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/qc-specialist-web-development.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/qc-specialist-web-development.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/qc-specialist-web-development.md",
-      "sha256": "fec807f69a58773195239c975a4c4476fc4dbe9a4491ec477bb6762eb0282140"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/sales-page-assets-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/sales-page-assets-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/sales-page-assets-specialist.md",
-      "sha256": "1bd60c4ffb58cd1fb5081e6d936b7de37d4b5b2ba36a29b8941568440e21f44f"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-organic-search.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-organic-search.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-organic-search.md",
-      "sha256": "e2a1178e36e13a444b54f65f2821a9b9c115e7cb247e4fe6ea9dbc9990254f8a"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-phase2.md",
-      "sha256": "09b321a9e7e2acca72d457602fd016a1985ddc8b12f84e6d23cf2d0665c62c1e"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/signature-funnel-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/signature-funnel-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/signature-funnel-specialist.md",
-      "sha256": "6f4a229828aba6f03f71e60bf0d7f4d8dd1a2ad8543b8a836150f8b7e486d3e5"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/sop-writer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/sop-writer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/sop-writer.md",
-      "sha256": "2da501c166a6994ead09a58f271babe11c350d3bd70c02c222c2385c1c1e1d26"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/technical-seo-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/technical-seo-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/technical-seo-specialist.md",
-      "sha256": "9b7ddd198f50a91d9c8971723a6d501581cbbe6b3fef59c11e7bc9ce3ae757e7"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist-phase2.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist-phase2.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist-phase2.md",
-      "sha256": "a89cebb1a4ba3449bf62361a06c8aa97cad3c1763fd2db390c77c60219807d30"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist.md",
-      "sha256": "8eca2d231ea150c5f828e95f6e8432fd3f3798b613c063f09cd6e06b7be47282"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/web-designer.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-designer.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/web-designer.md",
-      "sha256": "db607af2404c2d86c65c5108bb61128bd2f769af1b48e41ff95a0f63f1c02464"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/web-security-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-security-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/web-security-specialist.md",
-      "sha256": "5aca6c5eadca4afb48235d0fc076dae7e49610f62a97112b0ad8b10f535986e9"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/web-development/wordpress-specialist.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/wordpress-specialist.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/web-development/wordpress-specialist.md",
-      "sha256": "264aca9442b1aac5be80966e66834db9ddf0b4da4071b4ca84491c2953f8c84d"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/director-of-zero-human-workforce.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/director-of-zero-human-workforce.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/director-of-zero-human-workforce.md",
-      "sha256": "3bee9687538ceaa728728271541c029c701444b8849038d31bf30354fba2b968"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/governing-personas.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/governing-personas.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/governing-personas.md",
-      "sha256": "0f3af81a81a5b0e877fd07c77c697d705e18af67e6ab28211fe3477402fe10e6"
-    },
-    {
-      "key": "onboarding:23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/how-to-use-this-department.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/how-to-use-this-department.md",
-      "path_before": "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/how-to-use-this-department.md",
-      "sha256": "5f16e6cb3f5a350c8f6d698ca4b7695dcdb1c5d7b3a8f7eb73e11cc4202ef845"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/EMAIL-PIPELINE-MANIFEST.json",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/EMAIL-PIPELINE-MANIFEST.json",
-      "path_before": "universal-sops/email-craft/EMAIL-PIPELINE-MANIFEST.json",
-      "sha256": "fe95c2abed7eba019eb0891fd457cb42a8fc11112b092c216849a47a2c3e52ee"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/MASTER-EMAIL-QC-AUTOFAIL-RULESET.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/MASTER-EMAIL-QC-AUTOFAIL-RULESET.md",
-      "path_before": "universal-sops/email-craft/MASTER-EMAIL-QC-AUTOFAIL-RULESET.md",
-      "sha256": "ab2d1686ec89bc46bed78e0a4e3affb50fd7a821c3b0a17d2315b6791324daa5"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/README.md",
-      "path_before": "universal-sops/email-craft/README.md",
-      "sha256": "bba99b551460c412c0202a8ce8ed5892a614a9b669ce7b0c0beac32e3113db71"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/SOP-EMAIL-01-INTAKE.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-01-INTAKE.md",
-      "path_before": "universal-sops/email-craft/SOP-EMAIL-01-INTAKE.md",
-      "sha256": "77cf82e181803d518055f6a82445146ac6b1c05ad5eead8200c2bf1773b98086"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/SOP-EMAIL-02-SELECT.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-02-SELECT.md",
-      "path_before": "universal-sops/email-craft/SOP-EMAIL-02-SELECT.md",
-      "sha256": "4ade4c8a10a762b212093833007f8e2f4793bd54388eba737e6a6399a35edcc2"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/SOP-EMAIL-03-GENERATE.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-03-GENERATE.md",
-      "path_before": "universal-sops/email-craft/SOP-EMAIL-03-GENERATE.md",
-      "sha256": "68c280ef0f82d625cac75f993fb5b63e836df1ec20d499a952ad54b4116a6da2"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/SOP-EMAIL-04-QC.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-04-QC.md",
-      "path_before": "universal-sops/email-craft/SOP-EMAIL-04-QC.md",
-      "sha256": "3576dd701c2284d25a7bf1d4d7ef81edc9fe19b5fb9da277ea8ab6ec8a20fe70"
-    },
-    {
-      "key": "onboarding:universal-sops/email-craft/SOP-EMAIL-05-DEPLOY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-05-DEPLOY.md",
-      "path_before": "universal-sops/email-craft/SOP-EMAIL-05-DEPLOY.md",
-      "sha256": "7fd1fea5f038450c5d812363f1510fabfec378341885b4df1e101002a32104c4"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/FORM-PIPELINE-MANIFEST.json",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/FORM-PIPELINE-MANIFEST.json",
-      "path_before": "universal-sops/form-craft/FORM-PIPELINE-MANIFEST.json",
-      "sha256": "f5fa3da222d8751c2b8f8ce6911475eb531595731e01f2bf6ff1d0b14eeda73f"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/MASTER-FORM-QC-AUTOFAIL-RULESET.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/MASTER-FORM-QC-AUTOFAIL-RULESET.md",
-      "path_before": "universal-sops/form-craft/MASTER-FORM-QC-AUTOFAIL-RULESET.md",
-      "sha256": "0bd13d1ba8729c5f27f557a97ecb573bd00f2a490de93e9e73705e6271da8f2c"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/README.md",
-      "path_before": "universal-sops/form-craft/README.md",
-      "sha256": "88f9829cc4f8ff1fd7c69bd9b7c2630c022ceebd642f1bf26d9e8d72e419be00"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/SOP-FORM-01-INTAKE.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-01-INTAKE.md",
-      "path_before": "universal-sops/form-craft/SOP-FORM-01-INTAKE.md",
-      "sha256": "a32d22a91322528970b8f81697a89fe3ca7545c680678a63c2f9cc97ae60af0f"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/SOP-FORM-02-FIELDS.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-02-FIELDS.md",
-      "path_before": "universal-sops/form-craft/SOP-FORM-02-FIELDS.md",
-      "sha256": "c1c733f471bc28aa7a820ea9fa654c6f71b3a6d79e15049b6a3243b224a131c6"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/SOP-FORM-03-DEPENDENCIES.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-03-DEPENDENCIES.md",
-      "path_before": "universal-sops/form-craft/SOP-FORM-03-DEPENDENCIES.md",
-      "sha256": "ea9ae7476cd1bcc4ceeafc4decdfcd4a203213ed57da28bfd48ddfd59d9e75d2"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/SOP-FORM-04-BUILD.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-04-BUILD.md",
-      "path_before": "universal-sops/form-craft/SOP-FORM-04-BUILD.md",
-      "sha256": "2f4b3113769744135575ed0a46fa0938479dbae4ddf8d96ddd865f56ec9381aa"
-    },
-    {
-      "key": "onboarding:universal-sops/form-craft/SOP-FORM-05-CERTIFY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-05-CERTIFY.md",
-      "path_before": "universal-sops/form-craft/SOP-FORM-05-CERTIFY.md",
-      "sha256": "0bfa0d07770d6b19377e6a94dbd2f8bbd67a3addffb9623fe89ac96770f8ee31"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-automation-build-quality-rubric.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-automation-build-quality-rubric.md",
-      "path_before": "universal-sops/funnel-automation-build-quality-rubric.md",
-      "sha256": "31b21a024db92aac834b9ac76685f54b82f985dcc234f485173a1bcd0bb1bb43"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/FUNNEL-PIPELINE-MANIFEST.json",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/FUNNEL-PIPELINE-MANIFEST.json",
-      "path_before": "universal-sops/funnel-craft/FUNNEL-PIPELINE-MANIFEST.json",
-      "sha256": "863e41b53cff26dcf1441eb610474b7a902ba1b9c07223cd89550f05ce291d08"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/MASTER-FUNNEL-QC-AUTOFAIL-RULESET.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/MASTER-FUNNEL-QC-AUTOFAIL-RULESET.md",
-      "path_before": "universal-sops/funnel-craft/MASTER-FUNNEL-QC-AUTOFAIL-RULESET.md",
-      "sha256": "3ba263c192258c47fcaec998d9a111f957e5b04b1bd332aa2008a7ae5364e2f9"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/README.md",
-      "path_before": "universal-sops/funnel-craft/README.md",
-      "sha256": "f00ae5ecfa9f11b2df3d48bf7c8844784719386db6e6646682fa76dd84e1487f"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/SOP-FUNNEL-01-INTAKE.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-01-INTAKE.md",
-      "path_before": "universal-sops/funnel-craft/SOP-FUNNEL-01-INTAKE.md",
-      "sha256": "cdb549b858cf2b831b2c69675d404dacce45baebd148b8831c87f18805256221"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/SOP-FUNNEL-02-COPY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-02-COPY.md",
-      "path_before": "universal-sops/funnel-craft/SOP-FUNNEL-02-COPY.md",
-      "sha256": "ff2f1e2f554a7767dcd5b44a3a30e95a846e2f20c386a49b25742c7b63050d8f"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/SOP-FUNNEL-03-PROMPTS-IMAGES.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-03-PROMPTS-IMAGES.md",
-      "path_before": "universal-sops/funnel-craft/SOP-FUNNEL-03-PROMPTS-IMAGES.md",
-      "sha256": "cf3750f97cedfd170d8aa30644ec5ac5e60821caa4b7f6ece32949dbe6bb2a85"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/SOP-FUNNEL-04-BUILD.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-04-BUILD.md",
-      "path_before": "universal-sops/funnel-craft/SOP-FUNNEL-04-BUILD.md",
-      "sha256": "e3da69a90c2f0e104779bccc2e414149e852764bf34b3f37484a624a34c42ba5"
-    },
-    {
-      "key": "onboarding:universal-sops/funnel-craft/SOP-FUNNEL-05-CERTIFY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-05-CERTIFY.md",
-      "path_before": "universal-sops/funnel-craft/SOP-FUNNEL-05-CERTIFY.md",
-      "sha256": "7906cbc52f3e045ff0da9f334ce074200ab909fe98c196d2c112b641ccb18cb4"
-    },
-    {
-      "key": "onboarding:universal-sops/sales-page-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/sales-page-craft/README.md",
-      "path_before": "universal-sops/sales-page-craft/README.md",
-      "sha256": "1106766174ae0b4c8f7f22139d76f1ca7a70a39aa5d9dbc43d1cd36414eb87e9"
-    },
-    {
-      "key": "onboarding:universal-sops/sales-page-craft/SOP-SALESPAGE-01-DR-ASSET-STACK.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/sales-page-craft/SOP-SALESPAGE-01-DR-ASSET-STACK.md",
-      "path_before": "universal-sops/sales-page-craft/SOP-SALESPAGE-01-DR-ASSET-STACK.md",
-      "sha256": "d2767eb5d9f2e160df95cabc31410c8aec63f39545e8dfde77c8adf570febae6"
-    },
-    {
-      "key": "onboarding:universal-sops/signature-page-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/README.md",
-      "path_before": "universal-sops/signature-page-craft/README.md",
-      "sha256": "58139e984f29a9e2f637b7f36a3f7fe8aa7e4ce52c80c64b904fb600d52a42b8"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md",
-      "path_before": "universal-sops/website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md",
-      "sha256": "78cd2377f66433fbe6b77d4e1564d83ab1bc39e07a2dc06e65ca679bba6bb6d2"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/README.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/README.md",
-      "path_before": "universal-sops/website-craft/README.md",
-      "sha256": "34d7d7a0ff0fb141b7fec80c8fb33abfb881d4b4855ee7aadd8a47c9c2e43693"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/SOP-WEB-01-INTAKE.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-01-INTAKE.md",
-      "path_before": "universal-sops/website-craft/SOP-WEB-01-INTAKE.md",
-      "sha256": "862e9251f246c916ef194c90c77d12701b6336587a5e488e6866bcc0507655d8"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/SOP-WEB-02-COPY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-02-COPY.md",
-      "path_before": "universal-sops/website-craft/SOP-WEB-02-COPY.md",
-      "sha256": "a322d536c5009b4f975c0920855ae399776188df40469684aebc3377157c7c91"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/SOP-WEB-03-PROMPTS-IMAGES.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-03-PROMPTS-IMAGES.md",
-      "path_before": "universal-sops/website-craft/SOP-WEB-03-PROMPTS-IMAGES.md",
-      "sha256": "2ef24e8044dc1b13afa5a41db90d4d6c9d42fb6c0748eac60963a646c2b5ba8b"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/SOP-WEB-04-BUILD.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-04-BUILD.md",
-      "path_before": "universal-sops/website-craft/SOP-WEB-04-BUILD.md",
-      "sha256": "eb69b3e94e34c54d563f65e7567247d7a40a11ae189df4af3d17974b2103348f"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/SOP-WEB-05-CERTIFY.md",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-05-CERTIFY.md",
-      "path_before": "universal-sops/website-craft/SOP-WEB-05-CERTIFY.md",
-      "sha256": "2e8614c0e089f9c109f1fbda858a265bca353a8011d1e022bc455dafe60c687d"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/WEBSITE-PIPELINE-MANIFEST.json",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/WEBSITE-PIPELINE-MANIFEST.json",
-      "path_before": "universal-sops/website-craft/WEBSITE-PIPELINE-MANIFEST.json",
-      "sha256": "77b4df83299207c2bd9f3fc24f69604aa8be9525c806be3510397ae8507fccd7"
-    },
-    {
-      "key": "onboarding:universal-sops/website-craft/prove_web_pages.py",
-      "path_after": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/prove_web_pages.py",
-      "path_before": "universal-sops/website-craft/prove_web_pages.py",
-      "sha256": "d71da0b7642ff186e0c9a29e477387ce028d97d3791bb2947c3e7027f813c09c"
-    }
-  ],
-  "out_of_checkout": [
-    {
-      "key": "999:universal-sops/signature-page-craft/README.md",
-      "note": "999 repository copy; not moved from the onboarding checkout",
-      "repo": "999"
-    },
-    {
-      "key": "webdev-feature-ship",
-      "note": "starter record inside one CC seed file; keyed by slug, no file move",
-      "path_before": "src/lib/sops-seed.ts",
-      "repo": "cc"
-    },
-    {
-      "key": "appdev-mobile-release",
-      "note": "starter record inside one CC seed file; keyed by slug, no file move",
-      "path_before": "src/lib/sops-seed.ts",
-      "repo": "cc"
-    },
-    {
-      "key": "crm-pipeline-hygiene",
-      "note": "starter record inside one CC seed file; keyed by slug, no file move",
-      "path_before": "src/lib/sops-seed.ts",
-      "repo": "cc"
-    }
-  ],
-  "row": "SOP-MOVE-technology-automation"
+ "aliases": {
+  "23-ai-workforce-blueprint/suggested-roles/app-development-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/app-development-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/crm-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/crm-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/engineering-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/engineering-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/funnels-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/funnels-suggested-roles.md",
+  "23-ai-workforce-blueprint/suggested-roles/web-development-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/suggested-roles/web-development-suggested-roles.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/android-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/android-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/head-of-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/head-of-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ios-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ios-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qa-tester-app.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qa-tester-app.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/director-of-crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/director-of-crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/qc-role--crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/qc-role--crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/head-of-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/head-of-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-designer.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-designer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-security-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/web-security-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/director-of-ai-workforce-build-office.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/director-of-ai-workforce-build-office.md",
+  "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/ai-workforce-build-office/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/android-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/android-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/api-backend-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/api-backend-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/app-analytics-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-analytics-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-aso-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-aso-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-specialist-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/app-store-optimization-specialist-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/brainstorming-buddy-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/brainstorming-buddy-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/cloud-infrastructure-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/cloud-infrastructure-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/deep-research-specialist-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/deep-research-specialist-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/desktop-app-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/desktop-app-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/devils-advocate--app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/devils-advocate--app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/head-of-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/head-of-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/healer-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/healer-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/ios-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/ios-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/pwa-progressive-web-app-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/pwa-progressive-web-app-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/pwa-specialist-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/pwa-specialist-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-app.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-app.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qa-tester-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/qc-specialist-app-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/qc-specialist-app-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/sop-writer.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/app-development/ux-ui-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/app-development/ux-ui-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/automated-webinar/director-of-automated-webinar.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/director-of-automated-webinar.md",
+  "23-ai-workforce-blueprint/templates/role-library/automated-webinar/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/automated-webinar/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/automated-webinar/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/automation-workflow-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/automation-workflow-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/crm-platform-administrator.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/crm-platform-administrator.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/deep-research-role--crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/deep-research-role--crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/devils-advocate--crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/devils-advocate--crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/director-of-crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/director-of-crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/email-deliverability-optimization-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/email-deliverability-optimization-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/healer-crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/healer-crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/pipeline-stage-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/pipeline-stage-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/qc-role--crm.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/qc-role--crm.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/sms--whatsapp--dm-sequence-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/sms--whatsapp--dm-sequence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/sop-writer.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/crm/tag--segmentation-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/crm/tag--segmentation-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/deep-research-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/deep-research-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/devils-advocate/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/devils-advocate/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/director-of-engineering/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/qa-engineer/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/qc-specialist/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/qc-specialist/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer/how-to.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/engineering/systems-engineer/how-to.md",
+  "23-ai-workforce-blueprint/templates/role-library/funnels/director-of-funnels.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/director-of-funnels.md",
+  "23-ai-workforce-blueprint/templates/role-library/funnels/funnel-qa-conversion-verification-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/funnel-qa-conversion-verification-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/funnels/ghl-funnel-build-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/ghl-funnel-build-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/funnels/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/funnels/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/funnels/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/product-development/director-of-product-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/director-of-product-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/product-development/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/product-development/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/product-development/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/quiz-builder/director-of-quiz-builder.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/director-of-quiz-builder.md",
+  "23-ai-workforce-blueprint/templates/role-library/quiz-builder/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/quiz-builder/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/quiz-builder/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/brainstorming-buddy-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/brainstorming-buddy-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-cro-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-cro-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-specialist-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/conversion-rate-optimization-specialist-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/deep-research-specialist-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/deep-research-specialist-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/devils-advocate--web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/devils-advocate--web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/frontend--javascript--react-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/frontend--javascript--react-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/funnel-builder-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/funnel-builder-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/head-of-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/head-of-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/healer-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/healer-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/how-to-use-this-department.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/landing-page-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/landing-page-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/member-area--membership-site-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/member-area--membership-site-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/qc-specialist-web-development.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/qc-specialist-web-development.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/sales-page-assets-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/sales-page-assets-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-organic-search.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-organic-search.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/seo-specialist-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/signature-funnel-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/signature-funnel-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/sop-writer.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/sop-writer.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/technical-seo-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/technical-seo-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist-phase2.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist-phase2.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-accessibility-a11y-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/web-designer.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-designer.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/web-security-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/web-security-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/web-development/wordpress-specialist.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/web-development/wordpress-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/director-of-zero-human-workforce.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/director-of-zero-human-workforce.md",
+  "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/governing-personas.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/governing-personas.md",
+  "23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/zero-human-workforce/how-to-use-this-department.md",
+  "universal-sops/email-craft/EMAIL-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/EMAIL-PIPELINE-MANIFEST.json",
+  "universal-sops/email-craft/MASTER-EMAIL-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/MASTER-EMAIL-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/email-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/README.md",
+  "universal-sops/email-craft/SOP-EMAIL-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-01-INTAKE.md",
+  "universal-sops/email-craft/SOP-EMAIL-02-SELECT.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-02-SELECT.md",
+  "universal-sops/email-craft/SOP-EMAIL-03-GENERATE.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-03-GENERATE.md",
+  "universal-sops/email-craft/SOP-EMAIL-04-QC.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-04-QC.md",
+  "universal-sops/email-craft/SOP-EMAIL-05-DEPLOY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/email-craft/SOP-EMAIL-05-DEPLOY.md",
+  "universal-sops/form-craft/FORM-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/FORM-PIPELINE-MANIFEST.json",
+  "universal-sops/form-craft/MASTER-FORM-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/MASTER-FORM-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/form-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/README.md",
+  "universal-sops/form-craft/SOP-FORM-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-01-INTAKE.md",
+  "universal-sops/form-craft/SOP-FORM-02-FIELDS.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-02-FIELDS.md",
+  "universal-sops/form-craft/SOP-FORM-03-DEPENDENCIES.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-03-DEPENDENCIES.md",
+  "universal-sops/form-craft/SOP-FORM-04-BUILD.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-04-BUILD.md",
+  "universal-sops/form-craft/SOP-FORM-05-CERTIFY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/form-craft/SOP-FORM-05-CERTIFY.md",
+  "universal-sops/funnel-automation-build-quality-rubric.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-automation-build-quality-rubric.md",
+  "universal-sops/funnel-craft/FUNNEL-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/FUNNEL-PIPELINE-MANIFEST.json",
+  "universal-sops/funnel-craft/MASTER-FUNNEL-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/MASTER-FUNNEL-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/funnel-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/README.md",
+  "universal-sops/funnel-craft/SOP-FUNNEL-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-01-INTAKE.md",
+  "universal-sops/funnel-craft/SOP-FUNNEL-02-COPY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-02-COPY.md",
+  "universal-sops/funnel-craft/SOP-FUNNEL-03-PROMPTS-IMAGES.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-03-PROMPTS-IMAGES.md",
+  "universal-sops/funnel-craft/SOP-FUNNEL-04-BUILD.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-04-BUILD.md",
+  "universal-sops/funnel-craft/SOP-FUNNEL-05-CERTIFY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/funnel-craft/SOP-FUNNEL-05-CERTIFY.md",
+  "universal-sops/sales-page-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/sales-page-craft/README.md",
+  "universal-sops/sales-page-craft/SOP-SALESPAGE-01-DR-ASSET-STACK.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/sales-page-craft/SOP-SALESPAGE-01-DR-ASSET-STACK.md",
+  "universal-sops/signature-page-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/README.md",
+  "universal-sops/website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md",
+  "universal-sops/website-craft/README.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/README.md",
+  "universal-sops/website-craft/SOP-WEB-01-INTAKE.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-01-INTAKE.md",
+  "universal-sops/website-craft/SOP-WEB-02-COPY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-02-COPY.md",
+  "universal-sops/website-craft/SOP-WEB-03-PROMPTS-IMAGES.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-03-PROMPTS-IMAGES.md",
+  "universal-sops/website-craft/SOP-WEB-04-BUILD.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-04-BUILD.md",
+  "universal-sops/website-craft/SOP-WEB-05-CERTIFY.md": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/SOP-WEB-05-CERTIFY.md",
+  "universal-sops/website-craft/WEBSITE-PIPELINE-MANIFEST.json": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/WEBSITE-PIPELINE-MANIFEST.json",
+  "universal-sops/website-craft/prove_web_pages.py": "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/website-craft/prove_web_pages.py"
+ }
 }
