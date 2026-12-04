@@ -58,6 +58,35 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
                "--receipt", str(self.receipt)] + list(args)
         return subprocess.run(cmd, capture_output=True, text=True)
 
+    def test_default_receipt_does_not_change_the_completion_digest(self):
+        # R5-MIGRATE regression: a .json receipt inside the departments root is
+        # hashed by artifact_digest and would un-verify the finished build.
+        import workforce_completion as wc
+        before = wc.artifact_digest(self.root)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "--departments", str(self.root), "--apply",
+             "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                   shlex.quote(str(self.log))),
+             "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health))],
+            capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(wc.artifact_digest(self.root), before,
+                         "the migration must not un-verify the build")
+        self.assertTrue((self.root / ".migrate-departments-to-ten.receipt").is_file())
+
+    def test_hashed_receipt_inside_departments_is_refused(self):
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "--departments", str(self.root), "--apply",
+             "--reindex-cmd", "true {path}", "--embedding-health-cmd", "true",
+             "--receipt", str(self.root / "receipt.json")],
+            capture_output=True, text=True)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("digest", out.stderr)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")),
+                         snapshot)
+
+
     def test_check_mode_is_default_and_touches_nothing(self):
         snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
         out = self._run()

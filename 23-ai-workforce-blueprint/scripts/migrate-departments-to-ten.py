@@ -21,6 +21,14 @@ is the guarantee that no finished client is un-finished by the regroup.
 Idempotent: a second ``--apply`` finds no moves, changes nothing, and passes the
 same digest proof.
 
+The receipt itself must never enter the completion digest. Its default name has
+no ``.json``/``.md`` suffix, because ``artifact_digest`` hashes every file with
+one of those suffixes under the departments root; a receipt written as a
+``.json`` inside that root would un-verify a finished build on the next
+evaluation, which is the exact failure this migration exists to prevent. An
+explicit ``--receipt`` inside the departments root with a hashed suffix is
+refused for that reason.
+
 Usage::
 
     migrate-departments-to-ten.py [--check|--apply] [--departments DIR]
@@ -59,7 +67,19 @@ def _now():
 
 
 def _default_receipt(departments_root):
-    return Path(departments_root) / ".migrate-departments-to-ten.json"
+    # No .json/.md suffix on purpose: artifact_digest hashes every .json/.md file
+    # under the departments root, and a receipt that changed the digest would
+    # un-verify the finished build this migration is protecting.
+    return Path(departments_root) / ".migrate-departments-to-ten.receipt"
+
+
+def _receipt_breaks_digest(departments_root, receipt_path):
+    """True when the receipt would be hashed into the completion digest."""
+    root = Path(departments_root).resolve()
+    receipt = Path(receipt_path).resolve()
+    if receipt.suffix not in ('.md', '.json'):
+        return False
+    return receipt == root or root in receipt.parents
 
 
 def _default_health_cmd():
@@ -164,6 +184,11 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     moves = plan_moves(root)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
+    if apply and _receipt_breaks_digest(root, receipt_path):
+        print("REFUSED: receipt %s would be hashed into the completion digest; "
+              "choose a path outside %s or drop the .json/.md suffix" % (receipt_path, root),
+              file=sys.stderr)
+        return 3
 
     if not apply:
         if json_out:
