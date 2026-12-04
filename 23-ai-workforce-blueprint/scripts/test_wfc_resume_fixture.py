@@ -23,9 +23,12 @@ asserts the lane-head gate asks for it, so the zero above cannot pass vacuously.
 
 Run: python3 -B scripts/test_wfc_resume_fixture.py
 Env: WFC_START_PIN overrides the start pin. The default is the documented
-start commit (WFC_START_PIN_DEFAULT). It must not default to the merge-base of
-HEAD and the base branch: on main that is HEAD itself, the fixture is then
-built by the very code under test, and the invariant passes vacuously.
+start commit (WFC_START_PIN_DEFAULT / START_PIN, the release's start pin
+1fdaa68d). It must not default to the merge-base of HEAD and the base branch:
+on main that is HEAD itself, the fixture is then built by the very code under
+test, and the invariant passes vacuously. The pin must be present in this
+clone; a clone without it must fetch full history. Nothing is written outside
+the temporary folder.
 """
 from __future__ import annotations
 
@@ -47,6 +50,7 @@ LANE_GATE = HERE / "interview_gate.py"
 LANE_REGISTRY = HERE.parent / "interview" / "questions.v2.json"
 S23_REL = HERE.relative_to(REPO)                       # 23-ai-workforce-blueprint/scripts
 REGISTRY_REL = (LANE_REGISTRY.relative_to(REPO)).as_posix()
+START_PIN = "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf"
 
 FAILS = []
 CASES = 0
@@ -67,16 +71,10 @@ def git(*args: str) -> subprocess.CompletedProcess:
 
 
 def resolve_pin() -> str:
-    explicit = os.environ.get("WFC_START_PIN", "").strip()
-    if explicit:
-        return explicit
-    if git("cat-file", "-e", WFC_START_PIN_DEFAULT + "^{commit}").returncode == 0:
-        return WFC_START_PIN_DEFAULT
-    for base in ("origin/main", "main", "origin/HEAD"):
-        merged = git("merge-base", "HEAD", base)
-        if merged.returncode == 0 and merged.stdout.strip():
-            return merged.stdout.strip()
-    raise RuntimeError("cannot resolve the start pin: no base branch ref; set WFC_START_PIN")
+    pin = os.environ.get("WFC_START_PIN", "").strip() or WFC_START_PIN_DEFAULT
+    if git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
+        raise RuntimeError("start pin commit is not in this clone; fetch full history")
+    return pin
 
 
 def gate_run(gate: Path, registry: Path, state_dir: Path, *args: str) -> subprocess.CompletedProcess:
