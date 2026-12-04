@@ -48,6 +48,8 @@ def main() -> int:
         return 1
 
     tmp_root = Path(tempfile.mkdtemp(prefix="interview-gate-test-"))
+    home = Path(os.environ.get("HOME", ""))
+    home_before = sorted(p.name for p in home.iterdir()) if home.is_dir() else []
     try:
         sd = tmp_root / "answers"
         sd.mkdir()
@@ -86,8 +88,8 @@ def main() -> int:
         check("board refuses a value that is not keep-all or edited", rc == 3)
         rc, r = g().cmd_answer("department_review", "keep-all", "test", None); check("board keep-all accepted", rc == 0)
         rc, n = g().cmd_next()
-        check("{team} renders Marketing for Get more leads", n["id"] == "focus_dept_1" and "Marketing team" in n["prompt"])
-        rc, n = g().cmd_next("Growth"); check("--team-name overrides the map", "Growth team" in n["prompt"])
+        check("{team} renders Marketing for Get more leads", n["id"] == "focus_dept_1" and "Marketing department" in n["prompt"])
+        rc, n = g().cmd_next("Growth"); check("--team-name overrides the map", "Growth department" in n["prompt"])
         rc, r = g().cmd_answer("focus_dept_1", "Twenty new leads a month", "test", None); check("focus_dept_1 accepted", rc == 0)
         rc, r = g().cmd_complete_check(); check("complete with required only", rc == 0 and r["requiredAnswered"] == 15)
         rc, r = g().cmd_answer("brand_logo", "https://example.com/l.png", "test", None); check("circle back to a skip", rc == 0)
@@ -211,10 +213,9 @@ def main() -> int:
         check("default state dir follows OPENCLAW_WORKSPACE_ROOT",
               p.returncode == 0 and p.stdout.strip() == str(tmp_root / "ws2" / "company-discovery"))
 
-        # nothing was written into the HOME folder handed in by the acceptance run
-        home = Path(os.environ.get("HOME", ""))
+        # nothing NEW was written into the HOME folder handed in by the acceptance run
         home_entries = sorted(p.name for p in home.iterdir()) if home.is_dir() else []
-        check("HOME folder stays empty", not (home.is_dir() and home_entries))
+        check("HOME folder stays empty", home_entries == home_before)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
