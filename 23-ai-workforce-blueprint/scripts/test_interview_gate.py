@@ -216,6 +216,78 @@ def main() -> int:
         # nothing NEW was written into the HOME folder handed in by the acceptance run
         home_entries = sorted(p.name for p in home.iterdir()) if home.is_dir() else []
         check("HOME folder stays empty", home_entries == home_before)
+
+        # ---- the team screen's Continue (FX-01) ------------------------------------------
+        # Command Center sends `answer --qid department_review --text edited --source web`
+        # with no --decisions: the page saved each change to the build state first.
+        def board_answer(payload: dict) -> str:
+            kind = payload.get("kind", "text")
+            if kind in ("choice", "multi"):
+                return (payload.get("choices") or ["fixture"])[0]
+            if kind == "url":
+                return "https://example.com/fixture-logo.png"
+            if kind == "board":
+                return "keep-all"
+            if kind == "color":
+                return "other"
+            return "A fixture answer long enough for the gate to accept it."
+
+        base = tmp_root / "ws0" / "company-discovery"
+        base.mkdir(parents=True)
+        for _ in range(60):
+            p = run_gate("--state-dir", str(base), "next")
+            body = json.loads(p.stdout or "{}")
+            if body.get("done") or body.get("id") == "department_review":
+                break
+            ans = run_gate("--state-dir", str(base), "answer", "--qid", body["id"],
+                           "--text", board_answer(body), "--source", "test")
+            if ans.returncode not in (0, 3):
+                break
+
+        def board_box(name: str, decisions=None, unreadable: bool = False) -> Path:
+            folder = tmp_root / name / "company-discovery"
+            shutil.copytree(base, folder)
+            if unreadable:
+                (folder.parent / ".workforce-build-state.json").write_text("{ this is not json")
+            elif decisions is not None:
+                (folder.parent / ".workforce-build-state.json").write_text(json.dumps(
+                    {"canonicalReconciliation": {"decisions": decisions}}))
+            return folder
+
+        one_decision = {"video": {"decision": "no", "source": "owner-interview"}}
+        ws1 = board_box("ws1")
+        p = run_gate("--state-dir", str(ws1), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "web")
+        check("team screen Continue with no change exits 0", p.returncode == 0)
+        st = json.loads((ws1 / STATE_NAME).read_text(encoding="utf-8"))
+        check("team screen Continue with no change stores keep-all",
+              (st["answers"].get("department_review") or {}).get("value") == "keep-all")
+
+        ws2 = board_box("ws2")
+        p = run_gate("--state-dir", str(ws2), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        body = json.loads(p.stdout or "{}")
+        check("Telegram edited with no saved decision is refused",
+              p.returncode == 2 and body.get("reason") == "edited-needs-decisions")
+
+        ws3 = board_box("ws3", one_decision)
+        p = run_gate("--state-dir", str(ws3), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "web")
+        st = json.loads((ws3 / STATE_NAME).read_text(encoding="utf-8"))
+        nxt = json.loads(run_gate("--state-dir", str(ws3), "next").stdout or "{}")
+        check("team screen Continue with a saved change is accepted as edited",
+              p.returncode == 0 and (st["answers"].get("department_review") or {}).get("value") == "edited")
+        check("after the saved change next is focus_dept_1", nxt.get("id") == "focus_dept_1")
+
+        ws4 = board_box("ws4", one_decision)
+        p = run_gate("--state-dir", str(ws4), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        check("Telegram edited with a saved change is accepted", p.returncode == 0)
+
+        ws5 = board_box("ws5", unreadable=True)
+        p = run_gate("--state-dir", str(ws5), "answer", "--qid", "department_review",
+                     "--text", "edited", "--source", "telegram")
+        check("an unreadable build state refuses (exit 2), never a tooling error", p.returncode == 2)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 

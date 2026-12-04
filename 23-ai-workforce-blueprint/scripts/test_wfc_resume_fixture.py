@@ -22,8 +22,9 @@ A negative control deletes ONE required answer from a copy of the fixture and
 asserts the lane-head gate asks for it, so the zero above cannot pass vacuously.
 
 Run: python3 -B scripts/test_wfc_resume_fixture.py
-Env: WFC_START_PIN overrides the start pin (default: merge-base of HEAD and the
-base branch). Nothing is written outside the temporary folder.
+Env: WFC_START_PIN overrides the start pin (default: START_PIN, the release's
+start pin 1fdaa68d). The pin must be present in this clone; a clone without it
+must fetch full history. Nothing is written outside the temporary folder.
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ LANE_GATE = HERE / "interview_gate.py"
 LANE_REGISTRY = HERE.parent / "interview" / "questions.v2.json"
 S23_REL = HERE.relative_to(REPO)                       # 23-ai-workforce-blueprint/scripts
 REGISTRY_REL = (LANE_REGISTRY.relative_to(REPO)).as_posix()
+START_PIN = "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf"
 
 FAILS = []
 CASES = 0
@@ -61,14 +63,10 @@ def git(*args: str) -> subprocess.CompletedProcess:
 
 
 def resolve_pin() -> str:
-    explicit = os.environ.get("WFC_START_PIN", "").strip()
-    if explicit:
-        return explicit
-    for base in ("origin/main", "main", "origin/HEAD"):
-        merged = git("merge-base", "HEAD", base)
-        if merged.returncode == 0 and merged.stdout.strip():
-            return merged.stdout.strip()
-    raise RuntimeError("cannot resolve the start pin: no base branch ref; set WFC_START_PIN")
+    pin = os.environ.get("WFC_START_PIN", "").strip() or START_PIN
+    if git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
+        raise RuntimeError("start pin commit is not in this clone; fetch full history")
+    return pin
 
 
 def gate_run(gate: Path, registry: Path, state_dir: Path, *args: str) -> subprocess.CompletedProcess:

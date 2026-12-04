@@ -176,7 +176,7 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
     # and writes <specialty>/owner-procedures.md, so it is recorded there.
     special = ans("special_procedure").strip()
     if special:
-        record_custom_sop(state, focus or "general-task", special)
+        record_custom_sop(state, focus if focus in departments else "general-task", special)
 
     config = {
         "company_name": ans("company_name"),

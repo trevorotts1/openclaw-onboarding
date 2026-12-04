@@ -268,7 +268,7 @@ class Gate:
             # answer when the change came with a non-empty decisions object. A bare "edited"
             # would record an edit nobody made.
             if t == "edited" and not (isinstance(decisions, dict) and decisions):
-                return False, "edited-needs-decisions", "Please change at least one team on the team screen."
+                return False, "edited-needs-decisions", "Tell me which team to remove, or say keep all."
             return True, "", ""
         if kind == "color":
             return True, "", ""          # resolved by the caller (the page's color resolver)
@@ -298,6 +298,15 @@ class Gate:
                         **self.counts()})
         return 0, payload
 
+    def board_decisions_on_file(self) -> dict:
+        """canonicalReconciliation.decisions from <workspace>/.workforce-build-state.json, or {}."""
+        try:
+            data = json.loads((self.state_dir.parent / ".workforce-build-state.json").read_text(encoding="utf-8"))
+            found = (data.get("canonicalReconciliation") or {}).get("decisions")
+        except (OSError, ValueError, AttributeError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
     def cmd_answer(self, qid: str, text: str, source: str, confirmed_from: str | None,
                    decisions: dict | None = None) -> tuple:
         q = self.by_id.get(qid)
@@ -308,12 +317,19 @@ class Gate:
         is_circle_back = qid in self.state["skipped"]
         if not (is_edit or is_circle_back or (cur and cur["id"] == qid)):
             return 2, {"accepted": False, "reason": "out-of-order", "expected": cur["id"] if cur else None}
+        checked = decisions
+        if q.get("kind") == "board" and (text or "").strip() == "edited" and not decisions:
+            # The team screen saves each change to the build state (this question's storeOn)
+            # before it answers, and never sends --decisions. Read the saved changes.
+            checked = self.board_decisions_on_file()
+            if not checked and source == "web":
+                text = "keep-all"            # Continue with nothing changed: nothing was edited
         stored = self.state["answers"].get(qid) or {}
         if (is_edit and stored.get("value") == (text or "").strip()
                 and (stored.get("decisions") or None) == (decisions or None)):
             return 0, {"accepted": True, "qid": qid, "duplicate": True,
                        "shortAccepted": bool(stored.get("shortAccepted")), **self.counts()}
-        ok, reason, follow_up = self.validate(q, text, decisions)
+        ok, reason, follow_up = self.validate(q, text, checked)
         attempts = self.state["attempts"].get(qid, 0) + 1
         self.state["attempts"][qid] = attempts
         short_accepted = False

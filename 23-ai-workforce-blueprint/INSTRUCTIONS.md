@@ -39,7 +39,7 @@ The system uses Lean Six Sigma methodology INTERNALLY (standard work templates, 
 6. When `next` prints `done:true`, run `bash scripts/update-interview-state.sh --complete`. Exit 0 means finished. Exit 87 means the gate listed what is still open; ask those questions.
 7. On the web page the page itself asks the questions; if a message beginning `[INTERVIEW-HELPER]` arrives, answer only what it asks for.
 8. Do not present Options A, B, C when the gate has any accepted answer or when the message begins `[INTERVIEW-HELPER]`.
-9. Department choices are made on the team screen (web) or by the `department_review` question (Telegram: list the ten departments once, ask "Keep all, or tell me which to remove"; name a department's specialties only when the owner asks about it or removes it). Do not pitch departments one by one.
+9. Department choices are made on the team screen (web) or by the `department_review` question (Telegram: list the ten departments once, ask "Keep all, or tell me which to remove"; name a department's specialties only when the owner asks about it or removes it). Do not pitch departments one by one. On Telegram, record each removal first with scripts/record-dept-decision.sh (--dept <specialty> --decision no, with --confirm-loss after the owner confirms the warning), then answer department_review with edited. With nothing removed, answer keep-all.
 10. Saved answers are read with `python3 scripts/interview_gate.py status` and the file `company-discovery/interview-answers.jsonl`; never ask the owner to repeat them.
 
 ---
