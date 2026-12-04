@@ -135,9 +135,21 @@ def resolve(ref: str) -> str:
 
 
 # --- tree laws -------------------------------------------------------------------
-def _show(rev: str, path: str) -> str:
+def _show(rev: str, path: str, seen: tuple = ()) -> str:
     cp = git("show", f"{rev}:{path}")
-    return cp.stdout if cp.returncode == 0 else ""
+    if cp.returncode != 0:
+        return ""
+    # A symlink entry is the alias mechanism of the physical move: its blob is
+    # the target path, not the file. Follow it inside the same commit, so a
+    # linked test is graded on the assertions it really carries.
+    mode = git("ls-tree", rev, "--", path).stdout.split("\t", 1)[0].split(" ")[0]
+    if mode == "120000" and path not in seen:
+        target = os.path.normpath(
+            os.path.join(os.path.dirname(path), cp.stdout.strip())
+        )
+        if not target.startswith("..") and target not in seen:
+            return _show(rev, target, seen + (path,))
+    return cp.stdout
 
 
 def _assert_count(text: str) -> int:
