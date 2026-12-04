@@ -534,6 +534,45 @@ _ensure_health_cron() {
   return 1
 }
 
+# FULL-READ, NO-SKIP RULE keeper cron (registrar 12). VPS / Docker / Contabo only:
+# a Mac box is kept by the com.openclaw.full-read-pin LaunchAgent (WatchPaths +
+# 300s). COMMAND kind, no model, no announce: runs scripts/full-read-pin-tick.sh
+# every 5 minutes. On an older CLI with no --command support the only fallback is
+# an agent-message job that would spend model tokens every 5 minutes, so it is
+# SKIPPED (the pin at roll time still applies).
+_ensure_full_read_pin() {
+  local name="agents-md-full-read-pin"
+  if oc_cron_tombstoned "$name"; then
+    _log "SKIP $name -- TOMBSTONED (deliberately removed). NOT re-registering."
+    return 0
+  fi
+  if [[ "$(uname -s 2>/dev/null)" == "Darwin" && ! -d /data/.openclaw ]]; then
+    _log "SKIP $name -- Mac box: the com.openclaw.full-read-pin LaunchAgent keeps the rule pinned"
+    return 0
+  fi
+  if _cron_present "$name" || [[ $? -eq 2 ]]; then
+    _log "OK  $name cron already present"
+    return 0
+  fi
+  if ! _cli_supports_command; then
+    _log "SKIP $name -- this CLI has no cron --command support; the only fallback costs model tokens every 5 minutes. Relying on the pin at roll time."
+    return 0
+  fi
+  local script
+  script="$(_find_health_script "full-read-pin-tick.sh")" || true
+  if [[ -z "${script:-}" ]]; then
+    _log "SKIP $name -- full-read-pin-tick.sh not found in persistent scripts dir (older bundle)"
+    return 1
+  fi
+  chmod +x "$script" 2>/dev/null || true
+  if _register_command_cron "$name" "*/5 * * * *" "$script"; then
+    _log "DONE $name cron registered (*/5, command mode, no model, no announce)"
+    return 0
+  fi
+  _log "FAIL $name cron creation failed (openclaw cron add rc!=0 or name not in cron list)"
+  return 1
+}
+
 # Resolve a non-operator owner Telegram target (for the MESSAGE-mode cron only).
 # Prints the chat id on stdout, or empty string if none / operator-only.
 # Mirrors the three-layer resolver in install.sh + update-skills.sh.
@@ -941,6 +980,8 @@ MANAGED_RECONCILE_CRONS=(
   # (scripts/agent-transcript-cleanup.py). Listed here so an existing copy born
   # announce+last is silenced, in lockstep with the registrar and the audit list.
   "agent-transcript-cleanup"
+  # FULL-READ, NO-SKIP RULE keeper (VPS / Docker / Contabo; COMMAND kind, no model).
+  "agents-md-full-read-pin"
 )
 
 # Emit one TSV row per managed cron that currently exists, with the fields the
@@ -1329,6 +1370,9 @@ main() {
   # A missing script (Skill 44 not installed) is a SKIP (advisory, not fatal).
   _ensure_ghl_token_liveness || fails=$((fails + 1))
 
+  # 12. FULL-READ, NO-SKIP RULE keeper (VPS / Docker / Contabo; Mac uses launchd).
+  _ensure_full_read_pin || fails=$((fails + 1))
+
   # ── RECONCILE PASS (v14.1.1) ────────────────────────────────────────────────
   # Repair the DELIVERY/KIND/SCHEDULE of any pre-existing managed cron that the
   # presence-only registrars above left in the old announce+last (and agentTurn
@@ -1344,7 +1388,7 @@ main() {
   for _n in "workforce-build-resume" "interview-nudge" "closeout-readiness-watchdog" "closeout-resume" \
             "index-model-drift-check" "orphan-temp-sweep" "disk-usage-alert" "pre-july14-embed-migrate" \
             "toolsearch-drift-guard" "agent-browser-reaper" "ghl-token-liveness" \
-            "bootstrap-validate-daily" "bootstrap-compact-weekly" "memory-guard" "agent-transcript-cleanup"; do
+            "bootstrap-validate-daily" "bootstrap-compact-weekly" "memory-guard" "agent-transcript-cleanup" "agents-md-full-read-pin"; do
     _cron_present "$_n" && present="${present}${_n} "
   done
   present="${present% }"  # trim trailing space

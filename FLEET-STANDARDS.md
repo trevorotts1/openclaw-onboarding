@@ -372,6 +372,42 @@ Configuration verified against:
 - docs.openclaw.ai/providers/ollama (Ollama "Cloud + Local" hybrid flow, §5)
 - Live test on OpenClaw 2026.5.28 (a Mac mini client box, session logs)
 
+## FULL-READ, NO-SKIP RULE (pinned first and last in every AGENTS.md)
+
+Every agent on the fleet must read a whole skill or SOP, and every dependency it
+names, before using it, and must follow every step in order unless the client
+gives an explicit yes to skip or change one. The rule text lives in
+`shared-utils/full-read-no-skip-rule.md` (a byte-identical copy ships beside the
+pinner as `scripts/full-read-no-skip-rule.md`). It is client-neutral: no client
+name appears in the repo.
+
+- **Placement: first block and last block, always.** The rule is the FIRST block
+  (`<!-- FULL-READ-NO-SKIP TOP BEGIN -->` ... `TOP END`) and the LAST block
+  (`<!-- FULL-READ-NO-SKIP BOTTOM BEGIN -->` ... `BOTTOM END`) of every agent's
+  AGENTS.md. Other content added later goes between them. Per-box blocks
+  (`CLIENT-IS-FINAL`, skill blocks, `ROLE_DISCIPLINE_V1`, ...) are never touched.
+- **Pinner:** `scripts/pin-full-read-rule.py` (`--file PATH`, `--all`, `--check`,
+  `--list`). Idempotent: an already-pinned file is not written and gets no backup.
+  Writes atomically onto the real path (a symlinked AGENTS.md keeps its link),
+  never creates an AGENTS.md, skips `skills/`, `*.bak*`, hidden folders,
+  `node_modules`, `workflows/*/agents/*` and `departments-archive`.
+  Prints `full-read-pin: PINNED|ALREADY|REFUSED|UNPINNED <path>`.
+- **When it runs:** before the shared-core copy, again after the UPDATE PENDING
+  flag (the last AGENTS.md writer of a roll; a pre-gate pin and check run before
+  the content-completeness gate reads its status, so an unpinned file fails the gate;
+  the final re-pin after the flag is logged), in the convergence fast path, at the end of
+  `apply-fleet-standards.sh`, and after the install.sh Step 10 flag.
+- **Keepers between rolls:** Mac uses the LaunchAgent `com.openclaw.full-read-pin`
+  (`platform/mac/full-read-pin/`, WatchPaths plus every 300 seconds). VPS, Docker
+  and Contabo use the command cron `agents-md-full-read-pin` (`*/5 * * * *`, no
+  model, no announce), registered only when the CLI supports `--command`.
+- **Not the same as `FULL_READ_GUARD_V1`:** that older one-line `read_skill`
+  rule and the `full-read-guard` plugin stay. This rule is the full seven-point
+  text.
+- **Truncation:** a box whose core files pass about 400,000 characters is cut off
+  silently, which can lose the BOTTOM copy. The pinner warns above 380,000 bytes.
+  TOP survives truncation.
+
 ## Activation
 
 Run `scripts/apply-fleet-standards.sh` during onboarding or update. The script:

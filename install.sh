@@ -26,7 +26,7 @@
 #  because VPS container re-exec uses conditional commands that may fail.
 # ============================================================
 
-ONBOARDING_VERSION="v28.0.0"
+ONBOARDING_VERSION="v28.0.1"
 
 # ----------------------------------------------------------
 # Platform detection + bootstrap (MUST run before set -euo pipefail)
@@ -4706,6 +4706,16 @@ for SCRIPT in index-model-drift-check.sh orphan-temp-sweep.sh disk-usage-alert.s
     fi
 done
 
+# FULL-READ, NO-SKIP RULE: the pinner, its rule text, and the cron tick wrapper.
+# update-skills.sh ships the whole scripts/ tree; install.sh copies by name.
+for SCRIPT in pin-full-read-rule.py full-read-no-skip-rule.md full-read-pin-tick.sh; do
+    if [ -f "$ONBOARDING_DIR/scripts/$SCRIPT" ]; then
+        cp -f "$ONBOARDING_DIR/scripts/$SCRIPT" "$SCRIPTS_DIR/"
+        chmod +x "$SCRIPTS_DIR/$SCRIPT" 2>/dev/null || true
+        success "Installed FULL-READ pin script: $SCRIPT"
+    fi
+done
+
 # LEAN BOOTSTRAP (docs/COMPACT-CORE-SOP.md): the daily measure, the weekly
 # compaction, the engine they both drive and the validator that owns the lean
 # targets. Persisted to the same dir for the same reason as the block above —
@@ -6623,7 +6633,7 @@ except Exception:
     text = ""
 pattern = re.compile(
     r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING|ONBOARDING COMPLETE)[^\n]*\n'
-    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',
+    r'(?:(?!^##\s)(?!^[ \t]*<!--[^\n]*\b(?:BEGIN|END)\b).*\n?)*',
 )
 new = re.sub(r'\n{3,}', '\n\n', pattern.sub("", text))
 open(p, "w", encoding="utf-8").write(new)
@@ -7056,7 +7066,13 @@ if grep -q "UPDATE PENDING" "$AGENTS_FILE" 2>/dev/null; then
     AGENTS_SIZE=$(wc -c < "$AGENTS_FILE" 2>/dev/null | tr -d ' ')
     success "UPDATE PENDING flag written to $AGENTS_FILE (file is now $AGENTS_SIZE bytes)"
     note "Verify your AGENT reads from $AGENTS_FILE. If it reads a DIFFERENT path, the flag is invisible to it."
-    note "Quick test: ask your agent 'What is the size of your AGENTS.md and what's the last section?' — should report $AGENTS_SIZE bytes ending with 'UPDATE PENDING' section."
+    # FULL-READ, NO-SKIP RULE: pin it first and last now that the flag (the last
+    # AGENTS.md writer of this step) is in place. Advisory: never fails the install.
+    if [ -f "$SCRIPTS_DIR/pin-full-read-rule.py" ] && command -v python3 >/dev/null 2>&1; then
+        python3 "$SCRIPTS_DIR/pin-full-read-rule.py" --all 2>&1 | tee -a "$LOG_FILE" || true
+        AGENTS_SIZE=$(wc -c < "$AGENTS_FILE" 2>/dev/null | tr -d ' ')
+    fi
+    note "Quick test: ask your agent 'What is the size of your AGENTS.md and what is the last section?' — should report $AGENTS_SIZE bytes, starting AND ending with the 'FULL-READ, NO-SKIP RULE' block (the UPDATE PENDING section sits just above the closing copy of the rule)."
     note "Tier-3 backup: identical payload also saved to $UPDATE_PENDING_FILE — use for cat+paste recovery if AGENTS.md is ever wrong."
 
     # v10.13.5: Fire the Telegram kickoff message NOW — the moment the
@@ -10053,6 +10069,22 @@ fi
 # equivalent is platform/vps/service-selfheal/install-host-watchdog-cron.sh, which the operator
 # runs ON THE DOCKER HOST (install.sh re-execs INTO the container, so it cannot
 # install a host cron itself). Idempotent, fail-soft — never blocks the install.
+if [ "$OC_PLATFORM" = "mac" ]; then
+    step "Installing Mac FULL-READ rule keeper (com.openclaw.full-read-pin)"
+    _FRP_INSTALLER="$ONBOARDING_DIR/platform/mac/full-read-pin/install-full-read-pin.sh"
+    if [ -f "$_FRP_INSTALLER" ]; then
+        bash "$_FRP_INSTALLER" 2>&1 | tee -a "$LOG_FILE" || warn "install-full-read-pin.sh returned non-zero — keeper not confirmed (re-run manually: bash $_FRP_INSTALLER)"
+    else
+        note "full-read-pin installer not in bundle — skipping (older onboarding bundle, harmless)"
+    fi
+else
+    # VPS / Docker / Contabo: the keeper is the agents-md-full-read-pin command cron.
+    # It is registered by scripts/ensure-pipeline-crons.sh (_ensure_full_read_pin), the
+    # SAME registrar update-skills.sh uses, in the "Backfilling pipeline trigger crons"
+    # step below, after full-read-pin-tick.sh has been staged into $SCRIPTS_DIR above.
+    # So a fresh box has a between-rolls keeper at the end of install, not after the first roll.
+    note "FULL-READ rule keeper on this platform = agents-md-full-read-pin cron, registered by ensure-pipeline-crons.sh at the end of install"
+fi
 if [ "$OC_PLATFORM" = "mac" ]; then
     step "Installing Mac service self-heal + gateway-health watchdog (com.openclaw.service-remediate)"
     _SELFHEAL_INSTALLER="$ONBOARDING_DIR/platform/mac/service-selfheal/install-service-remediate.sh"

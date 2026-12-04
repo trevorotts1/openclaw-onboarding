@@ -313,3 +313,12 @@ and does not require an upstream fix. Issue #6 (qwen-mm-plugins collision) is a 
 in how OpenClaw core derives a skill id from a directory basename; the affected content
 itself lives in a third-party upstream repo we do not control, so the fixup script is the
 durable remediation until OpenClaw derives skill ids from the manifest instead of the path.
+
+## FULL-READ, NO-SKIP RULE BOTTOM copy lost on very large core files
+
+Boxes whose injected core files exceed about 400,000 characters are truncated silently by the
+runtime (around character 399,999). The TOP copy of the FULL-READ, NO-SKIP RULE survives; the
+BOTTOM copy can be cut off. `scripts/pin-full-read-rule.py` prints a WARN when a pinned AGENTS.md
+passes 380,000 bytes. Remedy: run the weekly bootstrap compaction (`scripts/compact-bootstrap.py`)
+so the file shrinks below the ceiling. The compactor treats both rule blocks as script-owned and
+never moves them.

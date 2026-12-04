@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.0"
+ONBOARDING_VERSION="v28.0.1"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2016,7 +2016,7 @@ else:
 # including stale ones left by earlier waves, not just the newest.
 pattern = re.compile(
     r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'   # the header
-    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',                                         # body until next "## "
+    r'(?:(?!^##\s)(?!^[ \t]*<!--[^\n]*\b(?:BEGIN|END)\b).*\n?)*',                                         # body until next "## "
 )
 # Measured in BYTES, because it is compared against byte sizes below. Counting
 # CHARACTERS here under-counted every non-ASCII character in a removed section
@@ -2514,7 +2514,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.0 - safe_json_edit
+# v28.0.1 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -2886,6 +2886,44 @@ migrate_backups_out_of_departments() {
     *) echo "  [backups-out] WARN: finished with rc=$_rc (see the lines above); the roll continues" ;;
   esac
   return 0
+}
+
+# ---------------------------------------------------------------------------
+# FULL-READ, NO-SKIP RULE pin (2026-12-01). The rule is the FIRST and the LAST
+# block of every agent AGENTS.md. scripts/pin-full-read-rule.py does the work
+# (idempotent: an already-pinned file is not touched). Every function here is
+# advisory -- a failure is logged and the roll continues; the step gate decides.
+# ---------------------------------------------------------------------------
+_full_read_pin_script() {
+  local _c
+  for _c in "${EXTRACTED_DIR:-}/scripts/pin-full-read-rule.py" "${OC_CONFIG:-}/scripts/pin-full-read-rule.py" "${_SCRIPT_DIR:-}/scripts/pin-full-read-rule.py"; do
+    if [ -n "$_c" ] && [ -f "$_c" ]; then echo "$_c"; return 0; fi
+  done
+  return 1
+}
+# _full_read_pin_apply [--file PATH ... | --all]  -> runs the pinner, never fails the roll
+_full_read_pin_apply() {
+  local _frp
+  _frp="$(_full_read_pin_script)" || { echo "  [FULL-READ-PIN] pinner not in this bundle -- skipped"; return 0; }
+  command -v python3 >/dev/null 2>&1 || { echo "  [FULL-READ-PIN] python3 missing -- skipped"; return 0; }
+  # Hand the pinner the SAME root the roll resolved (Contabo /home/node/.openclaw,
+  # custom state dirs): the pinner's own guess only knows $HOME and /data.
+  OC_ROOT="${OC_CONFIG:-${OC_ROOT:-}}" python3 "$_frp" "$@" 2>&1 | sed 's/^/  /' || true
+  return 0
+}
+# _full_read_pin_probe -> 0 every AGENTS.md pinned, 1 one is not, 2 NOT JUDGED
+# (pinner/python3 missing, or zero files found: that is never reported as a pass).
+_full_read_pin_probe() {
+  local _frp
+  _frp="$(_full_read_pin_script)" || return 2
+  command -v python3 >/dev/null 2>&1 || return 2
+  local _rc=0
+  OC_ROOT="${OC_CONFIG:-${OC_ROOT:-}}" python3 "$_frp" --all --check >/dev/null 2>&1 || _rc=$?
+  case "$_rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 link_shared_core_files() {
@@ -7348,6 +7386,7 @@ print(state + " " + str(len(headers)))
       _persona_index_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }persona-index sentinel"
       _weekly_cron_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }weekly-onboarding-update cron registration"
       _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
+      _full_read_pin_probe || [ "$?" -ne 1 ] || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
       _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
       _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
 
@@ -7502,6 +7541,9 @@ print(state + " " + str(len(headers)))
           echo "    [fast-path] running AGENTS.md hygiene..."
           bash "${EXTRACTED_DIR:-}/scripts/apply-fleet-standards.sh" >/dev/null 2>&1 && echo "    [fast-path] AGENTS.md hygiene complete." || echo "    [fast-path] AGENTS.md hygiene reported non-zero (rc=$?) — full pass will retry."
         fi
+        # --- FULL-READ, NO-SKIP RULE pin -------------------------------------
+        echo "    [fast-path] pinning the FULL-READ, NO-SKIP RULE..."
+        _full_read_pin_apply --all
         # --- PENDING flag ----------------------------------------------------
         for _fast_pending in "${PENDING_PATHS[@]:-}"; do
           [ -n "$_fast_pending" ] || continue
@@ -7518,6 +7560,7 @@ print(state + " " + str(len(headers)))
         _persona_index_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }persona-index sentinel"
         _weekly_cron_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }weekly-onboarding-update cron registration"
         _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
+      _full_read_pin_probe || [ "$?" -ne 1 ] || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }FULL-READ, NO-SKIP RULE pin"
         _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
         _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
         if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
@@ -8307,6 +8350,7 @@ PYEOF
   _D5_AGENT_COUNT=0
   _D5_DEPT_STATE="skipped"
   _STEP_GATE_FAILS=""
+  _FULLREADPIN_STATUS="ok"      # FULL-READ, NO-SKIP RULE pin (assigned by the pre-gate pin below, BEFORE the gate reads it)
   _WORKFORCE_INCOMPLETE_NOTES=""  # workforce-provisioning advisories -- surfaced, NEVER stamp-gating
   # GHL MCP Tier-2 RUNTIME conformance latch (DEFECT 2). Declared here, with the
   # other latches, so it is `set -u` safe on every path — including the ones that
@@ -10449,6 +10493,9 @@ else:
   # ----------------------------------------------------------
   echo ""
   echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
+  # FULL-READ-NO-SKIP: pin the canonical AGENTS.md BEFORE it is copied so the
+  # per-agent copies carry the rule (and match its hash).
+  _full_read_pin_apply --all
   if link_shared_core_files; then
     :
   else
@@ -10715,6 +10762,21 @@ if isinstance(n, int) and n > 0:
   fi
   if [ "${_SHAREDCORE_STATUS:-ok}" != "ok" ]; then
     _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - shared core file unification (link_shared_core_files): incomplete\n"
+  fi
+  # >>> FULL-READ-PIN-PREGATE-BEGIN
+  # Pin and verify BEFORE the gate reads _FULLREADPIN_STATUS. Later AGENTS.md
+  # writers (fleet standards, the UPDATE PENDING flag) are re-pinned by the
+  # FULL-READ-PIN block after the flag lifecycle; this one decides the gate.
+  _full_read_pin_apply --all
+  _frp_rc=0; _full_read_pin_probe || _frp_rc=$?
+  case "$_frp_rc" in
+    0) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: PASS" ;;
+    1) _FULLREADPIN_STATUS="fail"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: FAIL (an AGENTS.md is still unpinned)" ;;
+    *) _FULLREADPIN_STATUS="ok"; echo "  [FULL-READ-PIN] pre-gate full-read-pin: NOT JUDGED (pinner or python3 missing, or no AGENTS.md found under ${OC_CONFIG:-the box root}); not a pass, not a gate failure" ;;
+  esac
+  # <<< FULL-READ-PIN-PREGATE-END
+  if [ "${_FULLREADPIN_STATUS:-ok}" != "ok" ]; then
+    _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - FULL-READ, NO-SKIP RULE pin (pin-full-read-rule.py --check): an AGENTS.md is not pinned first and last\n"
   fi
   if [ "${_SHAREDUTILS_STATUS:-ok}" != "ok" ]; then
     _STEP_GATE_FAILS="${_STEP_GATE_FAILS}  - shared-utils refresh (cp -r shared-utils): incomplete — source files missing from box (recursive check); not covered by the A3 numbered-skill gate\n"
@@ -11082,6 +11144,27 @@ with open('${_MANIFEST_TMP}', 'w') as f:
     echo "  [GATEWAY-WATCHDOG] state=$_GWWD_STATE"
   fi
   # ---- END gateway-watchdog converge ----
+
+  # ---- FULL-READ, NO-SKIP RULE keeper (Mac LaunchAgent com.openclaw.full-read-pin) ----
+  # Regenerated every roll so WatchPaths follows the registered workspaces. VPS /
+  # Docker / Contabo boxes get the command cron from ensure-pipeline-crons.sh.
+  if [ "${OPENCLAW_PLATFORM:-}" = "mac" ] && [ ! -d "/data/.openclaw" ] && [ "$(id -u)" != "0" ]; then
+    _FRP_DIR="$EXTRACTED_DIR/platform/mac/full-read-pin"
+    if [ -f "$_FRP_DIR/install-full-read-pin.sh" ]; then
+      _FRP_STAGED="$OC_CONFIG/scripts/full-read-pin"
+      mkdir -p "$_FRP_STAGED" 2>/dev/null || true
+      cp -f "$_FRP_DIR/install-full-read-pin.sh" "$_FRP_DIR/com.openclaw.full-read-pin.plist.template" "$_FRP_STAGED/" 2>/dev/null || true
+      if bash "$_FRP_DIR/install-full-read-pin.sh" >>"$LOG_FILE" 2>&1; then
+        echo "  [FULL-READ-PIN] keeper state=installed (com.openclaw.full-read-pin: WatchPaths + every 300s)"
+      else
+        echo "  [FULL-READ-PIN] keeper state=warn (install-full-read-pin.sh returned non-zero, see $LOG_FILE)"
+      fi
+    else
+      echo "  [FULL-READ-PIN] keeper installer not in this bundle (older bundle) -- skipped"
+    fi
+    unset _FRP_DIR _FRP_STAGED
+  fi
+  # ---- END FULL-READ-NO-SKIP keeper ----
 
   # ----------------------------------------------------------
   # LAYER E: Mac RESCUE-TUNNEL reboot-stale watchdog + sshd enable (root).
@@ -13841,6 +13924,20 @@ PY
     clear_update_pending_flag
   fi
   # <<< UPDATE-PENDING-FLAG-LIFECYCLE-END
+
+  # >>> FULL-READ-PIN-BEGIN
+  # The pending flag above is the LAST AGENTS.md writer of a roll. Re-pin every
+  # AGENTS.md so the FULL-READ, NO-SKIP RULE is the first and the last block.
+  echo ""
+  echo "  Pinning the FULL-READ, NO-SKIP RULE first and last in every AGENTS.md..."
+  _full_read_pin_apply --all
+  _frp_rc=0; _full_read_pin_probe || _frp_rc=$?
+  case "$_frp_rc" in
+    0) echo "  [FULL-READ-PIN] full-read-pin: PASS" ;;
+    1) echo "  [FULL-READ-PIN] full-read-pin: FAIL (an AGENTS.md is still unpinned after the final re-pin; the keeper re-pins it within 5 minutes)" ;;
+    *) echo "  [FULL-READ-PIN] full-read-pin: NOT JUDGED (no AGENTS.md found or pinner unavailable)" ;;
+  esac
+  # <<< FULL-READ-PIN-END
 
   # ----------------------------------------------------------
   # v17.0.21: make roll-time activation SELF-HEALING. When this roll left work

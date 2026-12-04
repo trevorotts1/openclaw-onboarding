@@ -5875,5 +5875,55 @@
     "paths": null
    }
   }
+ },
+ {
+  "name": "full-read-pin-guard",
+  "was": "(new, full-read-pin-guard)",
+  "script": "scripts/ci/fast-guards.d/full-read-pin-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/pin-full-read-rule.py",
+     "scripts/full-read-no-skip-rule.md",
+     "shared-utils/full-read-no-skip-rule.md",
+     "scripts/full-read-pin-tick.sh",
+     "platform/mac/full-read-pin/**",
+     "scripts/ensure-pipeline-crons.sh",
+     "scripts/compact-bootstrap.py",
+     "scripts/apply-fleet-standards.sh",
+     "update-skills.sh",
+     "install.sh",
+     "AGENTS.md",
+     "tests/unit/test_pin_full_read_rule.py",
+     "tests/unit/full-read-pin-integration.test.sh",
+     "scripts/ci/fast-guards.d/full-read-pin-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/pin-full-read-rule.py",
+     "scripts/full-read-no-skip-rule.md",
+     "shared-utils/full-read-no-skip-rule.md",
+     "scripts/full-read-pin-tick.sh",
+     "platform/mac/full-read-pin/**",
+     "scripts/ensure-pipeline-crons.sh",
+     "scripts/compact-bootstrap.py",
+     "scripts/apply-fleet-standards.sh",
+     "update-skills.sh",
+     "install.sh",
+     "AGENTS.md",
+     "tests/unit/test_pin_full_read_rule.py",
+     "tests/unit/full-read-pin-integration.test.sh",
+     "scripts/ci/fast-guards.d/full-read-pin-guard.sh"
+    ]
+   }
+  }
  }
 ]

@@ -61,6 +61,7 @@ from pathlib import Path
 SCRIPT_OWNED_BLOCK_MARKERS = [
     r'^BEGIN\s+skill[:\-]',                 # <!-- BEGIN skill:44-...:agents -->
     r'^BEGIN\s+SKILL38:',                   # <!-- BEGIN SKILL38: STEP_1_30_... -->
+    r'^FULL-READ-NO-SKIP (TOP|BOTTOM) BEGIN$',   # the FULL-READ, NO-SKIP RULE pin (pin-full-read-rule.py)
     r'^BEGIN\s+REF\s',                      # reference-file fence written by the roll
     r'^N3\d+$',                             # <!-- N34 -->
     # Every apply-fleet-standards.sh sentinel is NAME_Vn. Listing them one by one
