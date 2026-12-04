@@ -125,12 +125,32 @@ def main() -> int:
         check("every department shares the one tools string",
               all(d.get("tools") == "Stripe, Canva" for d in departments.values()))
 
+        # ---- the saved config records the TEN departments with their kept specialties ---
+        expected_groups = json.loads((HERE.parent / "department-groups.json").read_text(encoding="utf-8"))
+        expected = expected_groups.get("departments") or {}
+        groups = config.get("departmentGroups")
+        check("the saved config records the ten departments", isinstance(groups, list) and len(groups) == 10)
+        ordered = [g.get("id") for g in (groups or []) if isinstance(g, dict)]
+        check("the ten departments are in the committed department-groups.json order",
+              ordered == list(expected.keys()))
+        check("each department carries its kept specialties",
+              all(isinstance(g, dict) and g.get("specialties") == expected[g["id"]]["specialties"]
+                  for g in (groups or []) if isinstance(g, dict) and g.get("id") in expected))
+        kept = [s for g in (groups or []) if isinstance(g, dict) for s in (g.get("specialties") or [])]
+        check("the ten departments carry all 30 floor specialties", len(kept) == 30)
+        check("no specialty is lost or duplicated across the ten departments",
+              len(set(kept)) == 30)
+        check("every department card carries its plain label",
+              all(isinstance(g, dict) and g.get("label") == expected[g["id"]]["label"]
+                  for g in (groups or []) if isinstance(g, dict) and g.get("id") in expected))
+
         # nothing invented: every leaf is an answer string, an empty string, true, or "A"
+        # (departmentGroups is canonical structure from department-groups.json, not an answer)
         gate_state = json.loads((sd / STATE_NAME).read_text(encoding="utf-8"))
         answers = {entry["value"] for entry in gate_state["answers"].values()}
         allowed = answers | {v.replace("|", ", ") for v in answers}
         allowed |= {"", "A", "answers_to_config.py", str(sd / LOG_NAME)}
-        leaves = [v for k, v in config.items() if k != "departments"]
+        leaves = [v for k, v in config.items() if k not in ("departments", "departmentGroups")]
         for dept in departments.values():
             leaves.extend(v for k, v in dept.items() if k != "enabled")
         check("no value is invented", all(isinstance(v, str) and v in allowed for v in leaves))
@@ -169,6 +189,15 @@ def main() -> int:
         check("a declined department exits 0", p.returncode == 0)
         check("a declined department is dropped", "video" not in (declined_cfg.get("departments") or {}))
         check("a decline leaves 28 department keys", len(declined_cfg.get("departments") or {}) == 28)
+        # the ten department cards remain, and the declined specialty is gone from its card
+        dgroups = declined_cfg.get("departmentGroups")
+        check("the ten departments remain after a specialty decline",
+              isinstance(dgroups, list) and len(dgroups) == 10)
+        creative = next((g for g in (dgroups or []) if isinstance(g, dict) and g.get("id") == "creative-media"), None)
+        check("a declined specialty leaves its department and its siblings' home intact",
+              isinstance(creative, dict)
+              and "video" not in (creative.get("specialties") or [])
+              and "graphics" in (creative.get("specialties") or []))
 
         # ---- a declined focus team sends the special procedure to general-task ----------
         focus_declined = tmp_root / "build-state-focus-declined.json"
