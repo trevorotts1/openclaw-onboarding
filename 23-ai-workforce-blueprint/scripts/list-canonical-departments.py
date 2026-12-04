@@ -40,6 +40,10 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 NAMING_MAP = SKILL_DIR / "department-naming-map.json"
+DEPARTMENT_GROUPS = SKILL_DIR / "department-groups.json"
+
+sys.path.insert(0, str(SCRIPT_DIR))
+import department_groups  # noqa: E402
 
 
 def load_naming_map():
@@ -99,6 +103,19 @@ def get_universal_primaries(nm):
     return result
 
 
+def get_groups():
+    """Return the ten departments with their specialties, in the committed
+    department-groups.json order; specialties come from the G-11 loader."""
+    groups_data = json.loads(DEPARTMENT_GROUPS.read_text())
+    groups = []
+    for dept_id, dept in (groups_data.get("departments") or {}).items():
+        groups.append({
+            "id": dept_id,
+            "label": dept.get("label", dept_id),
+            "specialties": department_groups.specialties_of(dept_id),
+        })
+    return groups
+
 def main(argv):
     as_json = "--json" in argv
     nm = load_naming_map()
@@ -117,6 +134,7 @@ def main(argv):
             "universal_primary_vertical": universal_primaries,
             "floor": floor,
             "floor_label": f"{len(mandatory)} mandatory + {len(universal_primaries)} universal-primary vertical = {floor}",
+            "groups": get_groups(),
         }
         print(json.dumps(output, indent=2))
     else:
