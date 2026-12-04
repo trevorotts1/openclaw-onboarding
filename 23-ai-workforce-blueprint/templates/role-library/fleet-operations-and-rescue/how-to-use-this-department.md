@@ -1,5 +1,7 @@
 # How to Use the Fleet Operations And Rescue Department 
 
+Part of the Quality & Reliability department
+
 **Department:** Fleet Operations And Rescue
 **Department head:** Director of Fleet Operations And Rescue
 **Folder:** `departments/fleet-operations-and-rescue/`

@@ -1,5 +1,7 @@
 # How to Use the Presentations Department 🖼️
 
+Part of the Creative & Media department
+
 **Department:** Presentations
 **Department head:** Director of Presentations
 **Folder:** `departments/Presentations/`

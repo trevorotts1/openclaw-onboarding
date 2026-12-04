@@ -1,5 +1,7 @@
 # How to Use the Customer Support Department 🤝
 
+Part of the Customer Success department
+
 **Department:** Customer Support
 **Department head:** Director of Customer Support
 **Folder:** `departments/customer-support/`

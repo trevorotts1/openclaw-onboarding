@@ -1,5 +1,7 @@
 # How to Use the Quiz Builder Department 
 
+Part of the Technology & Automation department
+
 **Department:** Quiz Builder
 **Department head:** Director of Quiz Builder
 **Folder:** `departments/quiz-builder/`

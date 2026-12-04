@@ -1,5 +1,7 @@
 # How to Use the Speeches Thought Leadership Studio Department 
 
+Part of the Creative & Media department
+
 **Department:** Speeches Thought Leadership Studio
 **Department head:** Director of Speeches Thought Leadership Studio
 **Folder:** `departments/speeches-thought-leadership-studio/`

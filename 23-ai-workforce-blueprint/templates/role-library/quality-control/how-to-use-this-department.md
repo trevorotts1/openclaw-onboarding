@@ -1,5 +1,7 @@
 # How to Use the Quality Control Department 🔎
 
+Part of the Quality & Reliability department
+
 **Department:** Quality Control
 **Department head:** Director of Quality Control
 **Folder:** `departments/quality-control/`
