@@ -1,0 +1,31 @@
+{
+  "id": "marketing-growth",
+  "label": "Marketing & Growth",
+  "charter": "Demand, campaigns, public messaging and audience growth.",
+  "boundary": "Books and anthology retain current Marketing execution ownership in the first release. Separate production transfer can follow later.",
+  "specialties": [
+    "marketing",
+    "communications",
+    "social-media",
+    "paid-advertisement"
+  ],
+  "industry": [
+    "community-management",
+    "listings",
+    "lead-generation",
+    "open-house",
+    "merchandising"
+  ],
+  "library_only": [
+    "anthology",
+    "black-woman-ink",
+    "copywriting",
+    "public-relations",
+    "publishing-studio",
+    "signature-quotes-hooks",
+    "speaker-engagements",
+    "trevors-books",
+    "no-script"
+  ],
+  "compatibility": []
+}

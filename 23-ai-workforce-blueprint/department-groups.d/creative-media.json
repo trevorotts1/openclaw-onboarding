@@ -1,0 +1,21 @@
+{
+  "id": "creative-media",
+  "label": "Creative & Media",
+  "charter": "Graphics, slides, video, audio and podcast production.",
+  "boundary": "Retain presentation, video, audio and podcast specialist identities and procedure filters.",
+  "specialties": [
+    "graphics",
+    "video",
+    "audio",
+    "presentations",
+    "podcast"
+  ],
+  "industry": [],
+  "library_only": [
+    "content-clips",
+    "speeches-thought-leadership-studio"
+  ],
+  "compatibility": [
+    "creative"
+  ]
+}
