@@ -472,7 +472,7 @@ def build_request(model, prompt, duration, aspect_ratio="9:16", first_frame_url=
     n, reason = FS.frames_per_clip(kid)
     field = FS.end_field(kid)
     if kid == FS.H3_IMAGE_TO_VIDEO and (not first_frame_url or not last_frame_url):
-        raise ValueError("MiniMax H3 image-to-video needs both approved start and end links.")
+        raise ValueError("Image-to-video needs both approved start and end links for this model.")
     if n == 2 and field and last_frame_url:
         inp[field] = last_frame_url
     elif n == 1:
