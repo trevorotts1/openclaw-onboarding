@@ -39,6 +39,9 @@ SCOPES = {
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
+        # Physical SOP move (SOP-MAP.csv path_after): moved SOPs live in their
+        # department home; the old path keeps a symlink alias (skipped here).
+        "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
         "src/lib/sops-seed.ts",
