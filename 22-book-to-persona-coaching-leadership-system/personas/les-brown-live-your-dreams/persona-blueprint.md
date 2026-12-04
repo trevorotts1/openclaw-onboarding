@@ -1,1 +1,0 @@
-../../../23-ai-workforce-blueprint/department-groups/quality-reliability/22-book-to-persona-coaching-leadership-system/personas/les-brown-live-your-dreams/persona-blueprint.md

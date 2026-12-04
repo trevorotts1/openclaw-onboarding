@@ -1,0 +1,1 @@
+../../23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md

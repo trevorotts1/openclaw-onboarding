@@ -1,0 +1,1 @@
+../../23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/book-writer-craft/SOP-BOOK-01-TWELVE-CHAPTER-BOOK.md

@@ -1,0 +1,1 @@
+../23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/SOP-CONV-AI-01-OPERATING-THE-CONVERSATIONAL-AI-SYSTEM.md

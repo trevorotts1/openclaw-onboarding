@@ -1,0 +1,1 @@
+../../../department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/signature-quotes-hooks/how-to-use-this-department.md

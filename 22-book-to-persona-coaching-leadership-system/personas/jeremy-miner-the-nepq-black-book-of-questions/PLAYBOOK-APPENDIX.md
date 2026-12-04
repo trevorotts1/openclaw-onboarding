@@ -1,1 +1,0 @@
-../../../23-ai-workforce-blueprint/department-groups/quality-reliability/22-book-to-persona-coaching-leadership-system/personas/jeremy-miner-the-nepq-black-book-of-questions/PLAYBOOK-APPENDIX.md
