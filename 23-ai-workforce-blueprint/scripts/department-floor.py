@@ -214,9 +214,11 @@ CANONICAL_VARIANT_SLUGS = {
     "paid-advertisement": ["paid-ads", "paid-advertising", "ads", "advertising", "paid-media"],
     "social-media": ["social", "smm", "social-media-management"],
     "crm": ["crm-ops", "customer-relationship-management"],
-    "communications": ["comms", "communication", "pr", "public-relations"],
+    # public-relations and podcast are real identities of their own; do NOT
+    # alias them many-to-one under communications / audio (Fable R5, SUP-1796396048).
+    "communications": ["comms", "communication"],
     "video": ["video-production", "video-content", "video-editing"],
-    "audio": ["audio-production", "audio-content", "sound", "podcast"],
+    "audio": ["audio-production", "audio-content", "sound"],
 }
 
 

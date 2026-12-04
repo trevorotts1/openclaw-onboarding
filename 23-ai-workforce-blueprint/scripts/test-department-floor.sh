@@ -121,8 +121,8 @@ if eval_floor "$DD" "$SEED" '{"industry":"coaching"}'; then bad "T2: 3-dept disk
 
 echo "=== T3: provenanced decline honored; fabrication vector BLOCKED ==="
 # Drop 'bugs' from disk (no variant conflict) and test all decline forms.
-# Note: do NOT use 'audio' since its variant 'podcast' is a universal primary and
-# would satisfy the audio requirement even with the audio folder absent.
+# podcast is its own identity, not an 'audio' variant (Fable R5), so the old
+# reason to avoid 'audio' here no longer applies.
 KEEP_NO_BUGS_FULL=$(for d in $FULL_FLOOR; do [ "$d" != "bugs" ] && printf '%s ' "$d"; done)
 DD=$(mk_workspace t3 $KEEP_NO_BUGS_FULL)
 
