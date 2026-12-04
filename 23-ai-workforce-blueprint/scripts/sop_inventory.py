@@ -43,6 +43,7 @@ SCOPES = {
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
 <<<<<<< HEAD
+<<<<<<< HEAD
         # Physical SOP move (SUP-1796395796): department homes under
         # department-groups/<dept>/ hold the moved files; the old path keeps
         # a symlink alias (skipped here) and MOVE-MAP.json records old->new.
@@ -51,6 +52,8 @@ SCOPES = {
         # keeps its record only if the new home is in the walk; the release-one
         # path_after row points here, and the old path is a symlink (not walked).
 >>>>>>> wfc/sopmove-operations-delivery
+=======
+>>>>>>> wfc/sopmove-personal-assistance
         "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
@@ -100,10 +103,26 @@ def sections(data):
     return out
 
 
+def _resolves_inside(root, fp):
+    """True for a regular file, or a symlink whose target resolves under root.
+
+    Alias-aware since the department move (SUP-1796395796): each moved SOP
+    keeps a relative symlink at its pre-move path so old paths still resolve.
+    Only in-tree aliases count; a link escaping the checkout is never read.
+    """
+    if not os.path.isfile(fp):
+        return False
+    if not os.path.islink(fp):
+        return True
+    real_root = os.path.realpath(root)
+    real_fp = os.path.realpath(fp)
+    return real_fp == real_root or real_fp.startswith(real_root + os.sep)
+
+
 def iter_files(root, relscope):
-    """Yield regular files (never symlinks) under root/relscope, sorted."""
+    """Yield regular files and in-tree symlink aliases under root/relscope, sorted."""
     target = os.path.join(root, relscope)
-    if os.path.isfile(target) and not os.path.islink(target):
+    if _resolves_inside(root, target) and not os.path.isdir(target):
         yield target
         return
     if not os.path.isdir(target):
@@ -112,7 +131,7 @@ def iter_files(root, relscope):
         dirnames.sort()
         for name in sorted(filenames):
             fp = os.path.join(dirpath, name)
-            if os.path.isfile(fp) and not os.path.islink(fp):
+            if _resolves_inside(root, fp):
                 yield fp
 
 
