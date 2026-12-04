@@ -29,10 +29,13 @@ echo "=== guard-fab-qc-gate-bundle-receipt.test.sh (B-U8/U22 acceptance (a)) ===
 
 new_tree() {
   local dir; dir="$(mktemp -d)"
+  # WF-04 SOP move (SUP-1796407943): universal-sops entries are symlinks into
+  # 23-ai-workforce-blueprint/department-groups/<dept>/; copy that tree too.
   for d in universal-sops shared-utils scripts tests \
            06-ghl-install-pages 44-convert-and-flow-operator \
            49-signature-funnel \
-           22-book-to-persona-coaching-leadership-system; do
+           22-book-to-persona-coaching-leadership-system \
+           23-ai-workforce-blueprint; do
     mkdir -p "$dir/$d"
     cp -a "$REPO_ROOT/$d/." "$dir/$d/"
   done
