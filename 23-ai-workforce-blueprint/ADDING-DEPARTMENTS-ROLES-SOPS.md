@@ -52,6 +52,26 @@ gate is a real build failure, not a lint opinion.
 
 ---
 
+## Department groups: one fragment per identity
+
+The ten canonical departments are also grouped as ten fragments in
+`department-groups.d/<department-id>.json` (`id`, `label`, `charter`, `boundary`,
+`specialties`, `industry`, `library_only`, `compatibility`), read by
+`scripts/department_groups.py` and compiled into `department-groups.json`.
+
+**New identities must add themselves to exactly one fragment in
+`department-groups.d/`.** Every identity (any name in `specialties`, `industry`,
+`library_only`, or `compatibility`) has exactly one home; the same identity in two
+fragments makes the loader fail with `identity '<name>' has two homes`. Add the
+name to the fragment of the department that owns it, then rebuild and verify:
+
+```bash
+python3 23-ai-workforce-blueprint/scripts/department_groups.py --regen
+python3 23-ai-workforce-blueprint/scripts/department_groups.py --check
+```
+
+---
+
 ## The artifact-coverage gate (complete check for everything)
 
 The 5-dimension gate proves every floor dept is internally consistent. The
