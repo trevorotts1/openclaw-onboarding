@@ -10988,5 +10988,3053 @@
       "content_version": "1.0.0",
       "content_hashed_at": "2026-12-04T22:03:48.560760+00:00"
     }
+  ],
+  "templates": [
+    {
+      "path": "templates/role-library/MODEL-SELECTION-FRAMEWORK.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:3e6a5058ac09ebd01a5902f7deb59a45125a8ae77a649090881d01d3d8334f48",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_brainstorming-buddy-template.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:39ebea9e3ca5f19d400eaaf4d86bfc08134d1ee3ffe19af5b8189bfb01785e41",
+      "status": "real-sop"
+    },
+    {
+      "path": "templates/role-library/_director-scaffold.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:aa510a4989078f3a58d1ed53e8d5dba02d7488d1366e68b10e9b5cbae21d4155",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_qc-summary.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:6b098afbef56b3616430499b4f20338bff839ec0e127e0a899d54ce29a7b8239",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_research-mandate.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:d722ce2e2f8445555e22335b9a70b43b86f3fff34a4ad6a41600299305c94530",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_rubric.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:f93825bad069afd611a4c51b35302d3cc4638340ff0d6577b865e7bddb60d6e9",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_section-19-template.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:b2bc9aaffedc69e6b048b3c485b66334bfa59cb1ac84a82693deac2f1655b846",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_sop-writer.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:c2b1e80e089faca6ab1d8edce64ee7fbffbc293c5ba2a592bd096b6f5a7df284",
+      "status": "real-sop"
+    },
+    {
+      "path": "templates/role-library/_stricter-prompt-templates.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:e18650ef9dc37d583601a2b5606b1e3d8fc9889f6585047126f978ec377ae9e6",
+      "status": "library-template"
+    },
+    {
+      "path": "templates/role-library/_token-reference.md",
+      "department": "leadership-planning",
+      "specialty": "(library root)",
+      "hash": "sha256:cc35a7077bb107120a91988919651f69a78fac1e9d8e8b1742a67b00e68c6743",
+      "status": "library-template"
+    }
+  ],
+  "drafts": [
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/android-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:8f936aec78067e86e46aa75d6ebda9ab5a251b822c16c9c1d60bb7c7aa2f335a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/api-backend-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:1ce5dac7cfa4a3bb7f475a32e151d6805f8c4e48f359f307ad056927b8a42043",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/app-analytics-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:012e6365750ca8ecf9a6ad3cf30f931ce4f03b3a05e90f7a37b619966156c2d5",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/app-store-optimization-aso-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:471e0bc5e09a4ec0b94a1ec31fef9b9c5c40bf7d6bf53c84d3494f39ee523a89",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/cloud-infrastructure-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:a7a096c7daab891b1f40e394276e98394e830633edbfee873925f018d497b330",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:64f4406509132c1f963682d8d1102763b937e9838176262cffa567cce288a4b7",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/desktop-app-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:1f1a98ff610495aebf7da953734c04e3b1af4e0d5b5af8699c5225192e9b5ea9",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/head-of-app-development.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:69daf1b57b43ab3527975ac830be0bbd0fc3b246911b0c5cada084fc7faddc5e",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/ios-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:31a521a3ef6670f2b262a47adee9b886526750fb1df27691a03c64144c3b8380",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/pwa-progressive-web-app-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:73414c554f8d9b6da70b99b52eaa074929c4cc6c37bfbdcfee94b211aa9d4087",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/qa-tester-app.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:5544e658e470672f43a22e5d01c435a00d332c4e35269077e12f1d2705d93e9a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/qc-specialist-app-development.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:06eb02ed8eac51684bc2a0a43cd1e8153f688124e46e879bc06fbb58643eb1bf",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:efbd5edd5460fbbcfb5d1429ebe38d749e1176299c8666cc7c2310cc505563c8",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/ai-voice-specialist-11-labs-play.ht.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:17ebb87a4fd88f6a98348ce76850b28388a8070972d310ba8b696dcd97f74b94",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/audio-mastering-specialist.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:e1290f04a79a5f5ad882148cd29fe70a1c0d48a6788f55380713bc0e818f82b5",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/audiobook-production-specialist.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:8741d7b78b1f6482091356e917c10552d8f17e3c683d7141445ca8215af938ed",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/crm-specialist-audio-version.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:4249f4643b5fef8d5bb6f45c48e0b5facb6a3a804714587c4d45d1992d4060b7",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/deep-research-specialist-audio.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:159fa42786865be36f0ba38779f2b74388ad6329db6a8e2c4141aaaa08195472",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/head-of-audio-production.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:1fa5ff1288d0f979950e248c61cadbf0c5c359f0d95bd23677b45cebe22977ca",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/music-and-audio-producer.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:eb3b4b61a627577a98dd26822088b9b9d5f9be4bd4f0f46328927bd7dc19c80d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/podcast-editor.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:47ceda9ece125ed72203b0b219ba27f134fc7bf28ceb2e6e9a02e04bebb7e1b4",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/podcast-producer.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:0199381c9a00b5f857c15c4378e0f90f7c5b83d1afcee26eae8e55297eea5d69",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/qc-specialist-audio.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:a601aeec701ec9e4e6ba313229cfbb9678609e54a6d677205b2095451386d884",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/sound-design-sfx-specialist.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:91ff7eb62f0e9ba2c952d578937bd695f9f219c4f6ab24c0d39c166e8718b573",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/speech-writing-specialist.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:3936e125fbca58371f98f157ca1bb1579817e09c29169eccd0758e6e6f34a673",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/transcription-specialist.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:3f7134838877f64f6e58c37647faa2220032dbad2002ead9ad1ef9e6bcb23e70",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/audio/voice-agent-builder.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:8a67609eaccb2042930f2f19025753cd13d80a75b3f2785d9fbc85b8b0da6e11",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/bookkeeping-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:e4c9f42bf6d97ef2ceba0d2afef0e98e510dd09b0ca560b60098ea3dabc86c30",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/cash-flow-forecasting-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:b5c71a1b1b46f64a42d6f0d697bf0339c50f8b5203ff5478de0a65bb24f5be9d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/chief-financial-officer.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:33deb0ba4d7e7123926f897688d00a627cde5a8b64416fdff6a426e11b4a2284",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/collections-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:69d78b77bbaff614c22ed482af989b4374aceb38a8adcf37e55fa094d48f9681",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/crm-specialist-billing-version.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:828adc099a41af9c4e33a4c7c44d47be37a8dc379fc38c9fe6e291a7f5e8cddd",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/deep-research-specialist---billing.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:66bb3db7aac05f6635455dc2049d679f415af1922f5580c867ca38f4a03293c0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/financial-reporting-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:1658d62a855aa48d6f59b5e1c60b249a1b4aee30672f737bf7167ed2266bff1c",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/fpanda--forecasting-analyst.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:c8e582c7f169cc808bef95ca24d3ae152248e8c3ce8c943c243aade7264b2970",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/invoicing-and-ar-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:6fc78ab663ddedfba1fd9357c8a2c55bf75a2d9f009b475ec5a3a1dc83741592",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/qc-specialist---billing.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:5b07230a0309bb27d7b15f03e2420bc50706f5c59e81856ef0953b35516697db",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/subscription--recurring-revenue-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:265f1721339c62204244d02fbd80246f0c7b1844bd687bfe02a6a66f53b589c2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/billing/tax-liaison-specialist.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:cfd9f72859b61e2fcd80e479bdcf00eb23cedd1d4147aaa515e3041dded69424",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/automation-workflow-specialist.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:8e738842aacdc5ab53b5aa421a34106de0ae31f8a24804b4921ef2bb2e49304e",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/crm-platform-administrator.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:498a1e93cd5e845fadb68180b9937b17375e1e63a453a6613ae43b93727975cc",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/deep-research-role--crm.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:a72a768f0f6f804408bb6b7bdcb4b968c2b18e6ceb1235bd83f65eb063faa3af",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/director-of-crm.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:2ee463b3f4a8b166cb1f6d134480d309ad47e336da63fdd097498b619435c812",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/email-deliverability-optimization-specialist.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:b455f6083252d2dd899709a69d4b52f0a9939a1275231c77cae55dc932e9763a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/pipeline-stage-specialist.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:c9aeb3ff91ffc4f968e0fdf293ae1c0157825db52bd36a23111f759abde12f4b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/qc-role--crm.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:7ceaf0567cad2f6af8b32c5f0f7b056ba4483c005df7cdf2420fd7c540f8f9bf",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/sms--whatsapp--dm-sequence-specialist.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:90f54843e800d75cc07cc413f962feec370faba5b38222a19d14b7b5ba67fbf2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/crm/tag--segmentation-specialist.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:b8bda7ded07575f792a76fda5518170b21f7e67b654e131b775c9a2c6030f258",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/account-health-monitor-proactive.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:94024d3e04c27b1ff7d31934a2841dbd30071ed4fded5df505481dc119660451",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/churn-prevention-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:5dd359977c55c7b5f112c9f2304e572c9b20ad82d12ea4dcc8114d7a448ee9b6",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/deep-research-specialist--customer-support.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:718e456ce137e23f3c4f6f5d2d3e505087d21db99a584093da1c6cd702cf260d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:540e77b7bef4759a378aacc9ad8435a2d3c76d0f5d0c7469edc690a401688f79",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/knowledge-base-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:c964128b6d516598761a28483a437c34cb14e9b3651394c42f410915eca65b1d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:6f753ebcae7776416a5c266f9d42ff32c073afa2b171b3ddb953d47744355fa0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/onboarding-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:1a639260911d790b2dbd0902da031db01850ed0804a3783c0356b07450cfc763",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/qc-specialist--customer-support.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:bc30036ae716395113d1f53baa55ed24053c09b56e2f43f032bee599fc1f5daa",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/refunds-and-disputes-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:febcbc5670494b195be2d07f5345b8bc76ee6bdb8764099ab4f95a707371d40a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/retention-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:cd584fa5344f27cd94c1ccf01fbf39b4702ffeba3ebcd63913be2079bef04b8a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/tier-1-support-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:7c64f783c2e06098eeb05ccba936a21796a42c6e0f2891aed042f4d23bfea58b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/tier-2-support-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:0f18b991bac428b9c3d7e670fdb9ccfadcb7732b2bfbb81ddef2392d0c140b28",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:6512f02c483a011dc2ae418e6558431506f1532a3915c09bd678c63d32a6ef81",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "_stage1_drafts",
+      "hash": "sha256:12a33d1e918975d9dddb75b4eeccdb7cbc23a62a2e78d05253da4a42da80dd2b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/ad-creative-specialist.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:fe65e0f8094e4f3a6ef5545d72ef0f795ad2ff528f0689ecbd7a1ef4d6a47995",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/ai-image-generator-specialist.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:80e0b5e0a5f964f48ffc328aea20db37fbf1a185593d179af159b9d823dc9a38",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/book-cover-designer.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:3ec65b83a867487a4690ce39be078ff84fb77c545ad2b14ad53657a946e8bb50",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/brand-identity-specialist-logo-color-type.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:af62fca41df5aa3115521fd2f5e92e60056c09e051a0241a5a2b2d47348c165a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/chief-design-officer.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:80a633a448cd7cc10f470ef3d4f1224ea75112604a5b50dfefc825fe8f073777",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/course-slide-designer.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:01ebb76e8a400d5ca5d61eac3b863bb5157816e56cec58b50c14f9ef3468b450",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/deep-research-specialist--graphics.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:87ca968bdd6963031c92ded62ca35b8693a62f982b40d8f55b95b35354435295",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/email-designer.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:41f36cbbc9a234f71d5db5509de65c8559f745c16ef9d660ef3e9967b6e61c37",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/infographic-specialist.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:9e4232d3331f4b018f84ae8ac4014e4dc6194b84d11e22ab2653ae6f9550f27a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/presentation-designer-slides-decks.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:f76c937a93439de7875c1c1f37b53f143c5e0b2edd24c7269a3a7e807be26aac",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/print--asset-design-specialist.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:4a3c74bbec8377d1699edccc4a9f45ea58967c6d8bfdddfe018d176d6b313720",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/qc-specialist--graphics.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:e243ec7e9a59f11988557808933811ad7fa32f664afaa9176b9404ac71f2b94c",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/social-media-graphics-specialist.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:808cc59437e67e3ad4ad8b7e61c5ba71b94be8257c342fa08f478c46ed0307f0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/graphics/thumbnail--cover-designer.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:0fdf88b9536d6503eba43be44602a3ed3a45a38fdf73bf35732777befa1f401e",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/affiliate-agreement-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:0321750cfd9e2de46e5b46db813f611a882a9147034e277e1077ad288686babf",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/chief-legal-officer.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:0173e8205e74ea1f68b8f21172d87ef2eb8723e1c074d0f2b7cb4ed003b2bc46",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/compliance-monitor--specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:a9098e4942b1618bb49f32eecee5f34e2c0c3efdfe66af6b610ced0adcaa870e",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/contract-drafter-client-agreements.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:70489806c418e9ae0f18883147e3231847832c173e853bdab5c23b8bce3df65d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/customer-agreement-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:9af0163099b59bd28de761f83f9761063b7e58a81e655c8e1b124fc69b22f569",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/deep-research-specialist---legal.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:877151619d69e0e604b7d019eed204138f26c6075cb4de040f8c701410502f73",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/dispute-resolution-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:39c74ceffe0d16fe9656486a45d94595050fdcc78c83b6187f480b56461203b5",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/employment-contract-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:aac451dac474d0ce62ee2411a047f4c9bbbd584c3d09925567b03f79f45c91c3",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/industry-specific-regulatory-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:677580aa95c196d55bc2f3f4a104d51517394995299333ecec5e97040bab4da2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/ip--trademark-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:9da4ff275f580ea69353bb7437ec8e0fa76e2a098b9d31751c973cec75233cb7",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/qc-specialist---legal.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:d465b31c3ab6f52824a31857adb88814f4ac44f9487bb4480383807521846279",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/qc-specialist-legal.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:85b62882deff4c833fa907eb42bdbe2f5ae56f26098d762b4bd68e6a9fdf4d47",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/terms--privacy-policy-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:978a5da3f77dcb7ba007126aa1913e5c2b90c26290e30caef470e0bd841698e2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/legal-compliance/vendor-contract-specialist.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:ba504516f4fecfddaff10167d27d0eedca2956e8651fe89c921d469d7fac0ef7",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/master-orchestrator/master-orchestrator.md",
+      "department": "leadership-planning",
+      "specialty": "master-orchestrator",
+      "hash": "sha256:b28e1f5013785457fe0e70ae1ed9f76cc3dc19d4564844c4a9b344cd8e267a29",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/backup-and-recovery-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:ba7a44b05c28561e0111f0e74b7b91450b8c17463bdbf623aa18e7c35d6e7dd7",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/deep-research-role--openclaw-maintenance.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:36107765d444e776f20b5602e03803d6bf5ff2e3eb0c38744532bef2f0b2fdd9",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/director-of-openclaw-maintenance.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:f99bc3e4f188de16c7951d52ce307989fb018fdc0052d75c4aca66b7c0d70ab5",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/disaster-recovery-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:4e8705bfcaf22c261b53a5798d3a1905323a272ef2d37537b862205a0db06c89",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/integration--mcp-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:db347a2f45e067b97339e93bc412a9b04355ad7773558f3ccb58a5769f5d93b3",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/memory-hygiene-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:6f9b48c29e310447b39d4a644195df4ea98b437b9b057f2238af9388a340d0f2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/monitoring--observability-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:bb890baec51859f70dc1f798c0a4bf861db271f9a5897de47d90e756887fc4ea",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/performance-tuning-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:1478a2d6165a37b55f7fa5a229f214321ce9e1e84fc577a041ebc7dc7b56cd78",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/qc-role--openclaw-maintenance.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:67622be654c82bdf2c087e5376c036ed876cd29ae644d66cf613aabceeaeb159",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/security-and-secrets-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:710b4a07c524ec28bb2731f3f58876ad3fc077a1be6fb73e9bd75fd86c281023",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/openclaw-maintenance/skill-update-and-patch-specialist.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:4a336bebacb4fec01f70eea752ae929b806f1256684786688a3dca0b0aa11c6f",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/chief-research-officer.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:ece581dc82407bfeeadcfc9c51f2a6b1630a0c03bbdd7029f223e055a2a8bdba",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/competitive-intelligence-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:04e00bae5e9ded49b5423d8de16e2da81e675661095b0987e20f9cffc7e72ded",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/customer-research-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:cfce950040568d57350478f7248e7d49c9826ab63ea82af12f51f85e8f8dbb0a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/data-analysis-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:7183fb17864bb2f0ca805cf93dfffc78802d73dc4edc21a84d0dd0cef7553203",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/industry-analysis-specialist-mckinsey-style.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:31c4e00ec916e178a972f76d79f1a59a72cbf66aa12646f545cdb5fb1f00b3ad",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/market-trends-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:8703476a3dbb3005515a3f60813e69ebe3cd2890de4b05329d552904e8b8808c",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/persona-research-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:405b1154304fa5aa66a0e0049dd1cada196b47c15f9f80443dfbf0f292039ffc",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/qc-specialist---research.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:24e03081cfdb116097ba06fd38755145e0e0c0bbdf41ba7565df852c0ee0a022",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:2942ef728d63d3a9a2740a76885f37649944f0d2bede05d8f5612f8a816ebdad",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/account-executive-full-cycle.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:58c62449aca9a379a8c7f8e464b8b6a12ffca82c17b3b61afe5ae76293c898bd",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/account-manager-post-sale.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:cbeb404ad757be347823bd3105ea87318abaa759b6865b64d3455467491c153f",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/appointment-setter.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:acd45a072be9172f422dbf46feb2684795b634c252ef1710b41de6637a22eee1",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/chief-sales-officer.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:77cbed1b8649aaa77ff2dfb4d0e8cfbe2c893a23eec11b11a8125c4d94bcd200",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/closer.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:5dc86a586c42dcf092afa6e1c4a480c9a86dfd6b6cf3eb4af26caafdd5f27be2",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/crm-specialist-sales-version.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:b3d68dfa578d319135e25878f000bb8c61b1ad58e514a57fe98c6d02eb3ac708",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/deep-research-specialist-sales.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:6209175b0181a64f1fc5cd48f850e7e4bdcaeb3c2391b91a519ec5d5e48a019b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/discovery-call-specialist.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:008ce348114ebe2e1461f51b13c17cda8b3e5824927cf120275e2ce72aae0431",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/follow-up-sequence-specialist.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:60e12fa9e4bcf9ee6b386522fceb36f5adc604d81e34e6cff58ed371d676145a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/proposal-and-quote-specialist.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:9df391de968b9dfacc3578b87d16a1c5b21619101376966186a091e9d5c91067",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:9d5d7f924971c7085e473485e05060c6138ad7dbf16405ee7e8c2be0a573c1e0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:a108df9fe09d24f5a16af59cc546b4746fd3af90e5e4ece6703df0be26821fa0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:c83935db453ff0c136692d971361dff166737a07b396719e2c26daf5a91dc042",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/ai-video-generator-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:e21296e6d0aaf2e9e2ceb22adf86e74701cc0d8293c332a6e336172e2ddbd68a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/animation-specialist-2d-3d-whiteboard.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:d5e6b8f417a38435bc307b9ec2ed50026b40c39bf017e62e34d324c5d19d2e6b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/captioning--subtitling-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:d53e7f50643273c2545347a3da76f7d53952c41908f725bc5d2e49ac8c83d31d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/color-grading-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:210d1b3d195374e76c9fedf35983a6dbce1302eb130dff9e447d25eb34e2ac9c",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/crm-specialist-video-version.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:4740dae960e19ca69ba1c8f8f147d19d85faa73417d99ec2640f66414eb15128",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/deep-research-specialist-video.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:8f9cee82e9f680d1f7169466be3e4d4de358699254be2f7d85e71a2020e6c19a",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/head-of-video-production.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:6053e14c1e7dec6f9ee9a155c0a11741325b55a80d8a6add3423c431ff1c90ef",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/live-streaming-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:1b001d4a6ab33ad1d4524606fa684165694f9ccd9bdd960373e56f502bd69940",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/long-form-video-specialist-youtube-courses-sales-videos.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:0d592fa748fa0a48ee12e43ebd61d005c62176b63642c802fb810962aaa813f4",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/motion-graphics-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:3d68506f706405dc93893522df84d7f0cb9c18a0b89465106f6a04e235604962",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/qc-specialist-video.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:2e2fb34dd9d0f666079de701b2014e884af108daebc2c00862a3d1d4ecaa90db",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/short-form-video-specialist-reels-shorts-tiktok.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:3aa6b96b5cf347094f84424cb31775928c265213c38cb70a7e48372f1986bf66",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/storyboard-pre-production-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:c6a6f7f4297a52239b59b62fe87b3f0366a0886c03cf2b7a73ac732a4670374d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/video-editor.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:38deaafe79512a3cc1d01bfbf437c03637b5761918373e8c49f2b7d38c89f047",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/video-seo-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:71064ade4c4f3ab8cd98037f1a7378bc2089beffbd534acf43062cdbbe54a609",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/video/vsl-video-sales-letter-specialist.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:2c7e4db60a845005eb9200525ceb4cb6009fc5dd9ef4e6126dfd28a4356c1fcc",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/conversion-rate-optimization-cro-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:c41276472b927372ea6adeff3fd34fa1ce7b9dffd10655abb520bb1bb68a4bbf",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/deep-research-specialist-web-development.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:cdb977a94b7f216c209276def4a6b536e4bb3d6d98adf35015b6148c8e4f950f",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/frontend--javascript--react-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:09d83c6cfb8c9d5725a931c5c9cc8cf118114c5784071173fe1edf003041d0fa",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/funnel-builder-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:0bbc9dc3f2fd65e1950a95b2e1102f896dd4ddc5ec009805f415c3e3da8b5ff3",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/head-of-web-development.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:6d699b137306419036b5360ae37308b3e38eefc6845ffe5a4d0df1ed9deb4aac",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/landing-page-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:f72926be66d43842725fc09d41176636753643d2e0750f08a68d13f645cb21c0",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/member-area--membership-site-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:54e5f5de4b3644547eb7f6df78d966baa9b08cdd3fa76dea09afbdb3f25a05f6",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/qc-specialist-web-development.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:b4f19cd0a2fe412552fd3e8564ec31c85a1572b2875a084dffa57de969ac1603",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/seo-specialist-organic-search.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:6be38503accf65b2ea72952b21d2b05db9e93d490b7b34dd51d7c058c1afda83",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/technical-seo-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:c0e0f01b9fd2a1ea3745d19120e249a606a66dbd934773c572108abef50cd06d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/web-accessibility-a11y-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:3380502363c5deed728407756fc2e1532eb19d3592f8d5c51c4eda8be5ce816b",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/web-designer.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:c6fcea0d9d811567e6a0304981f9a5fdaff207163b1e2e35223981806d51b09d",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/web-security-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:045a6e2414ddc5f9c235232f4b6ea0a57658dfb41366dfd07d2d6dceae6d82af",
+      "status": "draft"
+    },
+    {
+      "path": "templates/role-library/_stage1_drafts/web-development/wordpress-specialist.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:dedca3a1721963588186d45c19c332c33f39c1dc64f15809a720f7976660c24d",
+      "status": "draft"
+    }
+  ],
+  "support_docs": [
+    {
+      "path": "templates/role-library/personal-assistant/personal-coach/SOP/01-goal-setting-and-clarification.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:25f4107ccde0f4cd2fa5769e97c223f858a4f601a678a20f6cadf3daa819a0cb",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/personal-coach/SOP/02-accountability-and-progress-check.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:1ee3e70b836145b6dadbbea4e798f6758f24928772078cfdd3e3709632a90d7c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/personal-coach/SOP/03-obstacle-diagnosis.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:a6c852cc32506826da0c010055d94651b96c34180479743435c925aa809ad0b7",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/personal-coach/SOP/04-reflection-and-review.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:0ce36f87cbc194e2e0203afc3033fdee129cbbf415278940b0e10f8e7fa0659b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/task-priority-manager/SOP/01-task-capture.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:9906cefe66220ba705ca16e39ad937a4d812cc37f587822469441a9731e6da5d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/task-priority-manager/SOP/02-daily-top-3-selection.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:e5b36f67a591f4df5197580c302efe0968a8d5fb3358c95184d44b10a9a01660",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/task-priority-manager/SOP/03-deadline-tracking-alerts.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:99f2011cd2b2454d0d3271447bb352cc4b55c8de733787abe7f551fb24e0dc55",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/task-priority-manager/SOP/04-delegation-routing.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:5461c2cfe61b990eda1a1ac3e8e38b4fdd6b094f599d33a2f47f38fbf05d77f9",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/travel-logistics-specialist/SOP/01-trip-planning-and-itinerary.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:04ce18fd18bce10e1974f3f0b2e9f89da09322795be96077fbf73f82484840a2",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/travel-logistics-specialist/SOP/02-booking-and-confirmation.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:a7f7b0a2ecf9d6ca526112814b1f5107cc1279640ef345c96287b5a9a6a90ea2",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/travel-logistics-specialist/SOP/03-in-trip-support-and-disruption.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:c1ee1995fbaf0fed5bfa13c32c37d792702f4b7cf72e10bd15353ca7de37d00b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/travel-logistics-specialist/SOP/04-post-trip-review-and-expenses.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:ef38cccd02088e48f8ea15ce12b7f162e74f51a26337b27d884c7fbe0678ea0b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/00-START-HERE.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:b60b904b7566441b4fba258667fd16c2c7320355d934d324140d0f30442609d2",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/BUILDER-PROMPT.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:ea0b8eb725f38b50abaf8d1512d38564d8931b2d87cdf8c5b4c9eeb404304537",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/DECISION-2026-10-14-KIE-COMPLETION-POLLING.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:2021e92ba3e8f5d64692fdc195c0c189361e86b7424eabed4d9d4953c2598442",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/DEPARTMENT-COUNTS-CANONICAL.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:086cef114e71ff0c72373a4b4012376ba2aef7dd81faa6d6181494919128758d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/IDENTITY.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4cabadf15dcec23be4a3667e1c6d803b5a07f40d65094b4d357ae1459f39d3cb",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/SOUL.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c9a7537428631002017f81b620acf0c8bbd7b576adf75c1ca850ba21e9778dde",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/TOOLS.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:14469d280aac5bd62a721bb49eb33235f278966d05095fd1be152cd9c91b4a8e",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/archive/vsl-gauntlet/README.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:1a311491a6ffd2667cafb627d9aca4a34c54ebfbb0c3b0d58e826c38efccbeb0",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/fish-audio/FISH-AUDIO-STRATEGIC-PLAN.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:68f7fea8149fe7110bdbe1833e60182b833605322adfa60cc36cfd4993015ea6",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/fish-audio/FISH-AUDIO-TAGS-MASTER.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:569d753fd5c305004dc45952269d0223cc4aae97b96a2d26c449be41c7cbd6cd",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/fish-audio/FISH-READER-TAG-LIBRARY.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:3e2b8edef5e27b9d01cc26c01115b2fbad63dbc1f676029613092610dc464961",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/intake/interview-app/README.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:be820caed11dccb1c0deee562d9bbdd464c6a6d286d6c5187c393690c22c49b5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/intake/interview-app/deployed-r2/README.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4696737ca84e1b70d3d9eb9855c6cbffbbfdd85d5d4e9ef4c7fbd6684d8b853c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/roles/infographic-checklist.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:98811b7b51013c3c23fcf7454db21511961794a0b6b7c408136b2add93b8665c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c7406fe40c9813090e14b21ad8ff4352d1805279e7e13fd0fd93e4c295a68c93",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/acuff-miner-new-model-of-selling/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:0bf018938fcd0e5a66005efa04ff86a983c7aa3ee0de1350090d5b892a6887a5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/aliche-get-good-with-money/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f9b24c1776f398316b0d93b67311c6a60ca205572f46773517c855940e174789",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/allan-dib-the-1-page-marketing-plan/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:080e57701ea21bbf9733c1f81e91870424516662619dbd684fea85f0a0c8845f",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/attwood-passion-test/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c8f2b1266befeaf438361dae9e50fb79205973a8c68ddf9be30dfd7cd72bb231",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/berger-contagious/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:2eb1993038e597cd9035da1c81bd2aae9b3d99a61f87cea6446b8cde48f39d43",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/blackceo-house-voice/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:fd0a1207468b1703966ff5ae80f90bf0d73df40a595af397955335ae6a6d0171",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/bly-copywriters-handbook/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:54d60c1d25268461771a3219f5e75acfcbbe9b8fe0406436d804b357ff0573ea",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/brian-mark-10-million-instagram-funnel/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f9d9964ee5fd0fe5a0b11d248b016cad9705cdec7b16d8fbe1c10fb2500e9a10",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/brown-atlas-of-heart/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:5bdaa5006c8a8aa464e7665f301c386b103a629ae1d1cccfdb6043ddcdeae774",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/brunson-marketing-secrets-blackbook/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:892997a7c185dbcbc78847ea84fe85589de20a17bd64d77a247e6ba0f47a0730",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/brunson-network-marketing-secrets/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:101fd82ce4707f3b589301d92865806a572eaa7b08e63fb838d6e66e0b86e229",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/budelmann-brand-identity-essentials/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:3d2a8c3b4196a8d60da5687261dcba706726e0939309a73435097b85531893e3",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/butow-instagram-facebook-all-in-one/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:3958771ee802273e09878a07a5893424a91ad7780ed429f078e3de9e598aceb3",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/butow-ultimate-guide-social-media-marketing/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:d9c411db2262d37ba2989964fb1675be0535aadfc0f073c13d70ff9ed6700bed",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/cancel-conversational-marketing/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:568f7909df7fd973c1091a0bbd4a159a6175371f11d76b8ca30a8da43cb1c8b0",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/carnegie-how-to-win-friends-digital-age/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:cee866a66227c4d8009062f299697f4164a76b0ecabf0c7b9a408296bee1de9e",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/charvet-words-change-minds/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:37e17a4692f0aee469bf9ee8520f7a9f00f6639869499031a9628df5c439c3e8",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/charvet-words-that-change-minds/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:e9fbcfcaa57cae23ed7f8d1177e615be3b01f5f23ec554e83d2aabce634ee9ed",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/cialdini-influence/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:b22ff54faa0c4c370da48720d0b3979286e2815d1ba4a2de352827110c158557",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/cialdini-pre-suasion/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c7e81ceb35525a8cb59d8b5c50f402eaca3420a80bb2a7aefd2fa56a7f0f36a3",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/clear-atomic-habits/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:0666f34f65f5fbb312604c93ca0bd758645969e24c04d9da2d2cf5180ff9487c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/collins-good-to-great-summary/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:250048c0490a13798856e35d04a1aa0f7072fa6f44a293c80cd6078fce34649c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/collins-good-to-great/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:1738db9d428624a3b8bea797a1fa1010673b42cca61e870104569eaa33dd65d5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/collins-turning-the-flywheel/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:dd7054cf0b643a1a78f76d9402d726017a0d428e9b88422992a345935bab83b1",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/covey-7-habits/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:cab4bd84ada04c9be46c9c58eee789d8a1db6c5b7b9c7a46af7c8a2ef8d6447a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/deziel-content-fuel-framework/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:6de51fc96930cccf369ac72c9a080268176cb5a5ac192a80c4ff587d4bb407f0",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/duckworth-grit/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:8d38dd59243b2849e30a835655a09fda4eebe87691af30f98c551388a1bb9258",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/duhigg-power-of-habit/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:614dd398355fe4f5219e3d41121ce349add2cddc3ba3902bdacebdef9a089a9f",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/duhigg-smarter-faster-better/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:2f40645eaa4debf3d1e031fd65517ab72c7a045038a20b720e6d3b96f3bd8821",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/duhigg-supercommunicators/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:9d2dd6c053b665b85f9c0d00630271a326e97c921197023f08779e96b0396e50",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/edwards-copywriting-secrets/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:a4220806d51ecfeeb54ecb419e252c7f6e8666ed0ea50d1bc4db30d47dfd444a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/erikson-surrounded-by-idiots/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:7a6d91a68565542fd5f37c40d1a324fa408533185c7b63c43dda7501380df68d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/ferri-growth-marketing/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:532fb4572ae8786ae8ef1bb5dbb9696abc2dcd6d1c95a5e4240214e1b3a9acf7",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/flynn-superfans/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:bca40ace34b83ef8c1b4b11ae8f70d70c32fe11b062c05516e8053a1425a9deb",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/forte-building-second-brain/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:a7ea0b3bd648b191a15bdfa4ada1c4ddf6946f63093bb5013390727b8b1fafc9",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/forte-para-method/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:01a3f47110ca834c9bd188fb3065191a58b60608fded3f4e493e2115d2271243",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/gallo-talk-like-ted/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4f3a7598199858e621462e8307459fbd6e800f06cdf26c3c5ebe7babf3ab474a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/gitomer-sales-bible/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4f375262bfd7628680a5bfdc788d682c3d4bd7a841389e04f642df8909f443e8",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/godin-this-is-marketing/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:bae216b9fb94c83e4ab2709843649846b6aecd39bc143ad927f04f9fcee53324",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/goggins-cant-hurt-me/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:94b73679599d797969ce228afc0609589fcc45250a507c97d4b117335591c380",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/grenny-crucial-conversations/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c2c9ef5238d3e8796c9095552768dfd841db3ea15c94f5a980850285d32cf4b5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/grover-relentless/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c60702c783e4e9c22e336b60650c29ef7c66e1141b1ccfb306a6824d9b59e372",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/hormozi-100m-leads/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f4d20d05a79a675fda016f9a3cf8665c537813b84b994824c28d5b2e34fd95ad",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/hormozi-100m-offers/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f6517112e97bda4fa39a1b86b2520700443f954014c58b1fdc1d80e28f9670fe",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/hunt-thomas-pragmatic-programmer/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:33558738dedae80b83c3b9c506d13c3586f126fdcb6f5f4f15489c79a3cd8b15",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/jakes-instinct/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:afed426490b53028a4ef94a809cbb04aa20034ab41b0946c7be9962cc3808498",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/jeremy-miner-the-nepq-black-book-of-questions/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f0dd3a3c8ae9643438d4869e82d6e9a99d40e24287085defef8d9c1b57a9ef7d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/jones-exactly-what-to-say/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:84ae2a8c21bf9a269bd8d4f51e6f73a480967af718bd28df9b654e70b9660d5b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kahneman-thinking-fast-and-slow/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:5bc5e3e05dedfa6ca45de71564edbd823ac611b0e19f4de5e403df5b8343eacc",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kane-hook-point/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:3cb6611db9fc6472756a28c0983a955dedf37660909b72e1b3128b3be01af10b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kane-one-million-followers/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4d9fef8e5a21cc10f44c990283cb996b17abd18f4ebe94c7d48947fb9889fa3d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kaufman-personal-mba/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:9ed0637f538f2bb4feab944236226e7ffd571ecbd2a5c9c781ff4676af6d612b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kimbro-the-wealth-choice/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:cbe58f89a7774cae406e5ca0a2481c4330357e976d86a886807b1e99b00f08c3",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kimbro-what-makes-great-great/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:a31138082ec4be4bebe252efd08f241ae040731a36340de71ed98ebf3afd56f7",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/king-read-people-like-a-book/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:46dc831e65bb28fe31f2d07c1fe1e001684e8e2d2fec11851f1b20b96d18e605",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/king-the-art-of-witty-banter/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:debb1ce83c98321cd6cc87b89e779176b049a7c08084412dc39023dcac32cd2e",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/kleon-show-your-work/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:752d7df0116daadf746698eb2bffca48077d6487292ba3298d09e98115f40a21",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/lakhiani-extraordinary-mind/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:55e845b4e52362b7aa741c9d9cac85989b4d9e4e15856521db6a74b1f950d9dc",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/landing-page-conversion-essentials/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:669d7a2f061fdd445263b41941f1c1f801700608b61f72f7b6d0fa7e313ca187",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/leland-brand-mapping-strategy/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:2adf398574e4fc45377414f0e3467348050b3e1ea6a07b13af0cd85122b29c27",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/michalowicz-clockwork/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:ee65d5ee95a17fd5c80a17b8acde35f5399931166df4e22290f82feac9068e9c",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/michalowicz-profit-first/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:d11912a315753e8d86cffe7c8d76894e5230cba74411a975ae2e1faf2ae6d490",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/miller-building-storybrand/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f724a6b624c1fe01b9cbad0a0b20a4dff3ad37c9fd7fae91f289b877c439e70e",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/miller-coach-builder/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f90950c1585a26bb1d250bce7e10fec2ce0de055e126f6acef5a97410746c151",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/miller-marketing-made-simple/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:69ade9f762319d3658f4971814f101e06f5f276b67c23d0516f5f04c551d8018",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/moran-12-week-year/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:798c2ca37fbb12cc439e03302e8367edbde3a2f131e0c97f5f7ee1055625764b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/obama-becoming/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:fb17a7cd1373cddefed6d763f14d2a71053ec3c8f590fe42a9df3a79fb552f08",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/obama-light-we-carry/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:66f75301e51a2ae66e7d297ecbe6b1ce1a9dfb40f055f41347ffefc28396cc3a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/opara-color-works/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:7d255458ff34c4c2662136c0a837f7ea95eedf7f7a71b528143e3c252ef94ebe",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/pedro-adao-challenge-secrets-masterclass/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:72a6528400e3af9d515e82286416337163d33f2f39f5edda261412568d4e0925",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/pink-drive/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:178ef187e33250d963b26383b23c95c652549d687d3810c1dc45101b7cddd6d2",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/pink-to-sell-is-human/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:cb505166a91281faa969123a78a9b1a23d068b50cf2d69403b111ef737ab482b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/pink-when/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:cb82166ee3f6b3b9e1a70f28f31929b2d885a06768c3804e3d487ee666d2714b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/priestley-oversubscribed/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:7a8157be250ccc96e8ff7facd63786d1f3044e5d43a6f9697f47649f28582fb9",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/rackham-spin-selling/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:fd447b9af8f2bbea8816c970e1ff03eab479e70f62df67690cdb1f42f2415a4a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/ries-lean-startup/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:6381c79d37e1ae59cecb57dc87c6fd11ee67dba3813c17fb0da888f62e805a51",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/robbins-five-second-rule/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:d570bc4515ef529c07c27059900492b8667c60bc437eba8af306eb3ac3243bbe",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/robbins-let-them-theory/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:711e4d9b60dea7545768480b2c9b4cf520e6f821dc0b9d856de5ade74231c565",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/rohde-the-sketchnote-workbook/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:79d3dcbb07c259ca2d7578dc6145be2c8f6d2dfcd7622adddbd274b991595362",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/russell-brunson-lead-funnels/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:91e0e541a05220eed2b397e7dbd2cb483531505a49339d3797f0f33b90a04cf9",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/russell-brunson-the-funnel-hackers-cookbook/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:aa76e7f8c5c1840e19b0fc0ae3593a69817fa5a147c57c073705015074d3e112",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/russell-brunson-traffic-secrets/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:06d71f33e4348cc18dd8f59627ca243393cd11fe24312fe933584d170282b9f9",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/samit-disrupt-yourself/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:c2de016d8fe369abd20c75576f58bbd3533b69e15fdef9bf0580620b4ea2209a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/sharma-5am-club/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:4a5d2cb02e75ea7ff493ed188f6c086ca9fa96110f05f70b4cd9785aecbf6e3e",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/sinek-find-your-why/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:5b7d9000083b4547747dc905fc0fc620dc40acabe9f6823c67eedda04441542d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/sinek-start-with-why/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:548604e3296687e83ff7863272529511278a6351f23459512cdf543c9baa562b",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/suby-sell-like-crazy/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:435dc133906ae6429b581e19e68f293a8c952075d07ad2b3048285288068dc6d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/tawwab-set-boundaries-find-peace/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:2892eb5837ef028f57e10f20f943a8de530a671c5af559481ad3d148c3c96168",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/thiel-zero-to-one/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:f50218ceef4454b82e67286aa9a40d5d039e517dac27baf889fb0b0203e1b052",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/thomas-instagram-performance-marketing/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:389bd7e088632bc26022fa676d055fdccac579f0ef26f7fa4c5805729db5c246",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/thorne-youtube-unlocked/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:b04d00f8d987ae8d6a6c698d9ab825de4f38dd8954366aa1aa333e7149279b25",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/tolle-the-power-of-now/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:38f5682b0b798b357273cf340de73887a0057026bc20a1aade424969ca3cf102",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/video-funnels/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:65d7f66c291165bfbcfa0b621aad60964fdaf89e630b3d5b3c1f6c2ad76e550d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/voss-never-split-difference/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:8fe327cdbaf24f943e634f1c34bec08493614d5288073a6817d1afaa7b86df47",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/vsevolod-pudovkin-film-technique/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:277e597c075637de924d62830aeb51425fd8009fb5d21dcff5c7ec27f6b259a2",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/walker-launch/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:69c0b59d8d09cf7006565a7609ba03d422ea66589e45464215c2f4ab80b66abe",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/wickman-rocket-fuel/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:103e5f4c0d1bf42b9b6c8a5ba91820fd9486c0ea08d35a241c648665025bf596",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/wickman-traction/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:248a14bd5aee1db83226054d33efafd182389a458e2e63c9e57f3e483efbed6a",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/presentation_job/persona_service/resources/personas/personas/wiebe-copy-hackers/persona-blueprint.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:40479ee1ebd3451ecb80b5d65c76f45c2c551846e67bb101268f6a8afe4c29c5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/presentations/scripts/templates/NAMED-STYLES.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:34f654de185af0edbc1ffecdca7f9b52eb02a446788aba4a5ae00da7fef3405d",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/quality-control/00-START-HERE.md",
+      "department": "quality-reliability",
+      "specialty": "quality-control",
+      "hash": "sha256:689049684b83a4e7b98dfbbf32b0d7ea31c8eaaf5944195d70a47fa6a7635269",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/CHANGELOG-RESCUE-DEPT.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:2f226ad09c4d6f0cc72508552dbf170d166744f9ab50b8aa9356a13537b746ab",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/RELAY-BRAIN-PATCH.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:7b4e8fc34fbcc44d7d0a3cec370ed2581d2b6e360d49a4e0711de031c139e117",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/TOOLS.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:f62986eb98ac0f847a2302e51a515845751e83708a14c3287eaad8abb28827d0",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/contract/HEARTBEAT-TRUTH-CONTRACT.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:81a7d07af531026fa3810b87fb7b34e3eafd820d1a9bfe1120838b6248283821",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/contract/IDENTITY-ADMISSION-CONTRACT.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:422006f2fdaf73341b6daac5a82acee91a7eac2a925f3a4e9b7c7489862e8ba4",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/contract/PROVIDER-CAPACITY-CONTRACT.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:134724a93b0a711fc00f40f8cf4c76f459f148be4bd234bb9f1a9ea295e57aa5",
+      "status": "supporting-document"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/contract/PUBLIC-CLIENT-CONTRACT.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:afe44e8773cca0184ba089d7fdf8761ba212f694fb2bba9073b7ff556917e36b",
+      "status": "supporting-document"
+    }
+  ],
+  "guides": [
+    {
+      "path": "templates/role-library/account-management/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "account-management",
+      "hash": "sha256:b87e017d7a0328736c47cda35c95231687c7cfa81066e5623894519866ea5824",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/ai-ceo/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "ai-ceo",
+      "hash": "sha256:90a9e399a24b08ddce8a57dfa5aa6e6a46a942a909ae0a7b6c201653c55c0bdd",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/ai-workforce-build-office/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "ai-workforce-build-office",
+      "hash": "sha256:03853a3f9d1f2f5116e21d8ef99a800252b1569b2f28a158a3adecad669f09a1",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/anthology/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "anthology",
+      "hash": "sha256:df36ed4a1d6bcb5e082b829bccf996f52e7c4533fabff7e139512c6c483da359",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/app-development/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:c832102b02f26b3b0987f25dead04db281d31320ce918e858d1073a25c7f2cfe",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/audio/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:4b8fa8458d9a46ae9660ff8b106e4228fcf55d6d830df41fbef22fc0942931cd",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/automated-webinar/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "automated-webinar",
+      "hash": "sha256:78576a5c1028f7a38fa63f2b01033abaa2c292753b4844696f1a7fd121f3769d",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/billing/how-to-use-this-department.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:545b28ccf38886cad017bb95a416bcf817402de56721280e725d2ed3c00df085",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/black-woman-ink/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "black-woman-ink",
+      "hash": "sha256:e05d599930bb8e03ce462b77e102fff76d1482b1e6d7ff8cad8f8e15c3a0d549",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/brainstorming/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "brainstorming",
+      "hash": "sha256:926c9701069f8a88f79b01aa70a442f48db7834c30f19fa29bfb14350e220c6e",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/bugs/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "bugs",
+      "hash": "sha256:32b167ba3a69a0df1b9b85fdd4a78ef1d8da42cb8b8abbd24292e8e3a41bce7c",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/client-experience-booking/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "client-experience-booking",
+      "hash": "sha256:b5e8dd8b4f0359d566fab98f410893faf216c5e6059354daea17df7ce7f5359f",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/client-meeting-intelligence/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "client-meeting-intelligence",
+      "hash": "sha256:a7ede547254de31f03cda9aa39c039ea3edff00d35b7ad8d3be7fb4a1a9f2a56",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/coaching/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "coaching",
+      "hash": "sha256:ee21f5c6f9abb2d5fe1f878fcba3ce730e8332b0eef8526ba74838c63ae546e5",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/communications/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "communications",
+      "hash": "sha256:600f403c74da67381ae0eeabdde8ffbc634c21b31b828f63858b55eb3b18930f",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/community-builder/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "community-builder",
+      "hash": "sha256:80c1d164bdb1e8f030547d0d714b742b8c2d628f7a55b0795a0b9501d1aace8e",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/content-clips/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "content-clips",
+      "hash": "sha256:0e97289e7b300b8ad14880bc38bcabbb5459c7b281ccfaad6031a44abbf13dc1",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/copywriting/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "copywriting",
+      "hash": "sha256:d43d6cb428e6024f921b78b34ad3e35a574980735d01da92f88a64caa1932784",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/courses/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "courses",
+      "hash": "sha256:93fccaca3ccac239fc385769aeeec89041925e05d7b7708226ed5e1ee34b210a",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/crm/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:91e3310919236d8a1dcae5d4d846778494fa7492880b8add42361e489b1de165",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/customer-support/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:93b559d44747cfa723c5564798cbe029539a175b49a04af7d0a9480b9375737d",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/engineering/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "engineering",
+      "hash": "sha256:e7ce4f73a12eca0fb3d7ad074b896535cdc757b24de714d1f7a653d55cf2f1f0",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/fleet-operations-and-rescue/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "fleet-operations-and-rescue",
+      "hash": "sha256:f48ad105ce3fdc6707d4f09cfdaa2a3850f4ee9980820e94a4fb4f2025b9d505",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/founding-member-concierge/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "founding-member-concierge",
+      "hash": "sha256:97702c9673ba68d609ffdfb703abdec3bd0e4e708c50f753ab380646992a3d6e",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/funnels/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "funnels",
+      "hash": "sha256:2deca107ff526724addf9db4a4a5281cf909046b78d5ce09faf8b47248075e2c",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/future-launches/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "future-launches",
+      "hash": "sha256:9e1f620ab1495be9f6722b0e2c41c5e2dc7fb4d79c00e74726f2c47d11d7fc15",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/general-task/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "general-task",
+      "hash": "sha256:890c9959a89ddfcda5301e59172f37edfaf324ebafe322de6faa6dda98e95127",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/graphics/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:8107578b1977aceb2aa33cdf0c5bbe09fde9ef5a0399ec41bd66041df180e42e",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/healer/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "healer",
+      "hash": "sha256:1d75317f28ab271619066c19e9d6216389b0d4a501b0b155f502443ba1bb335d",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/launch-operations/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "launch-operations",
+      "hash": "sha256:8b84b29735958dbbd432d969aef20d61f520eebe55c8774ea6ae3c7a2221c7b6",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/leadership-development/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "leadership-development",
+      "hash": "sha256:7bcca51f6d80bc8406b0f32d6781d930e51bd408a4b6af0839f37b328c0b4920",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/legal-compliance/how-to-use-this-department.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:153755ff3ead863cee71fb449ec8b305566b905b5edc3f9db0c5ae3c13a162d6",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/linkedin-crm/how-to-use-this-department.md",
+      "department": "sales-partnerships",
+      "specialty": "linkedin-crm",
+      "hash": "sha256:0914984a7ac43e7d0ebc9bfe70e445e96c8769a7b80b48fb2261d167ac922a04",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/listings/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "listings",
+      "hash": "sha256:9c4b45ec51ae11938ab29409268e99434fad8297a8afd42b74138e1af90854e4",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/logistics-fulfillment/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "logistics-fulfillment",
+      "hash": "sha256:fda0125f4ce48d6117758dbc04f81df1c88feed525e33f3c52974c4968ba7f47",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/marketing/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "marketing",
+      "hash": "sha256:5414c76a8f81f377548f804c9bfa42d18d4d77456d3279099e46277d3e6b1ab4",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/master-orchestrator/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "master-orchestrator",
+      "hash": "sha256:69ccfd3a4f733fa83992929dc5607d0e761f11720eb7a8f2bde4592c9e8a5655",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/my-ai-coach/how-to-use-this-department.md",
+      "department": "personal-assistance",
+      "specialty": "my-ai-coach",
+      "hash": "sha256:057d0a67d5f4da16b98b85af2afea9dac722eee47bd94d4f323b765d7d863fe4",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/no-script/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "no-script",
+      "hash": "sha256:32037861b36d0ab89243a27d52d3dced13048c02f4df75cf3744e1e908c715e6",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/openclaw-maintenance/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:8907e8e81b30819cafb522da75855810e49db3363a8e0f9deb3f1d1dbf51db5e",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/paid-advertisement/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "paid-advertisement",
+      "hash": "sha256:4534f6d816af59fb8c924575226dd56a023e0b0d4fbae8ed3f0de1d1ccac535c",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/how-to-use-this-department.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:e1505dc8eb5d424f5bfbec258aed55d1828134886121ed46c23677df9f8c54ca",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/podcast-sandbox-pilot/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "podcast-sandbox-pilot",
+      "hash": "sha256:2707979b00914068180f3773428577907c9cfc55effa5cdcd4d580d07e7a181f",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/podcast/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "podcast",
+      "hash": "sha256:6a42b8bfe3553b1d50f2f56fe5bffbf5c714f3b05562b1a5a0e007e17ea671d3",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/presentations/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:08e7b4486673276452678d963b5ea91af01310c84566ca1d87d62895ae2b2e56",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/product-development/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "product-development",
+      "hash": "sha256:4d397e426ca7e0413362da11b7e63f501f6b33f0839370b97a619383b6a14589",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/product-production/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "product-production",
+      "hash": "sha256:5e958709bebefe1cb6d141397646a24864c4b15d1ce24861c5ea195ed5ccafbe",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/project-architecture-office/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "project-architecture-office",
+      "hash": "sha256:e26ff9925b3f04e8d5347d819541d851c014f70d05555c77c557b7d66b41df91",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/public-relations/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "public-relations",
+      "hash": "sha256:a3491e12a917598aafb580b080ee1dc19b5c5c3cb4549e06c8cb5bd892816ea3",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/publishing-studio/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "publishing-studio",
+      "hash": "sha256:fd33f5042e3e1982bf9ca85dd0c3563eb6aff0adf7376b3bac83bc71cc782c50",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/quality-control/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "quality-control",
+      "hash": "sha256:b9efb558f4632dea8413922ef6093c2332613924fef89ce0d897ed13102faef6",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/quiz-builder/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "quiz-builder",
+      "hash": "sha256:29dd01cdd1427e8337c9e8fbadc8db4ce23d5b025d0cad01d3a2a28bb20a4e50",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/relationships/how-to-use-this-department.md",
+      "department": "customer-success",
+      "specialty": "relationships",
+      "hash": "sha256:7c20430fe47c0a510f47d62b2ae8584eb603f08b534c75850bca5bc45d018137",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/how-to-use-this-department.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:f3da23dd950387ec68a76711f8ec1bb5e0287fd8ca9a4dc942e73308111effc7",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/research/how-to-use-this-department.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:505152032d8bab285b2d9523eaf75ae0948523c51eddb934200a2e9d0057707f",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/sales/how-to-use-this-department.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:a50f4c8e72b79a8728bd96dd438aead58b0298177b097e9daff1992e80ae0845",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/scheduling-dispatch/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "scheduling-dispatch",
+      "hash": "sha256:036a002c824db090c913a3fccb9e7d3a05d95ed55549955018dbb373d0ef9c11",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/school-of-ai/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "school-of-ai",
+      "hash": "sha256:632b839227308f60b0b0e6049f2dcecc7992ffc24e3a8b71441f7f08849b20e6",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/signature-quotes-hooks/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "signature-quotes-hooks",
+      "hash": "sha256:22ee85c3e55f9f429568c6bea106f9b549d70633dcf427c3d49689105ae8a7b1",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/speaker-engagements/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "speaker-engagements",
+      "hash": "sha256:993adeb48eb2538062cd176cef78a18cb9c0223152688c5d50eee7679744d470",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/speeches-thought-leadership-studio/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "speeches-thought-leadership-studio",
+      "hash": "sha256:296fdd7c69f0e1191e2a40078e1a4b8b35fbed3e970895d0c8bf1316b14447ad",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/spiritual-development/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "spiritual-development",
+      "hash": "sha256:7e5e3eaaf3d1f440f4bc7b2878fc0d0c7172460db1620e6ddbb4eb75c58300e2",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/trevors-books/how-to-use-this-department.md",
+      "department": "marketing-growth",
+      "specialty": "trevors-books",
+      "hash": "sha256:c0bc6b68d392657890fe5b0cab33fda258c7a382f9dc64d3bddb1aa16e689b8d",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/video/how-to-use-this-department.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:432719ade932dfd78c0ee0553b1987adee9c3ff526dea932fed138400006f491",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/web-development/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:60e7647cd7e8f81049427fcc551c504e04b54073864f0f7fb74d5c61f2b29594",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/zero-human-workforce/how-to-use-this-department.md",
+      "department": "technology-automation",
+      "specialty": "zero-human-workforce",
+      "hash": "sha256:07c28b8c4296919d13d18bfa36d5d6d7d9ea8ecf2eceef435ea1187b020da12b",
+      "status": "department-guide"
+    },
+    {
+      "path": "templates/role-library/zoom-google-meetings/how-to-use-this-department.md",
+      "department": "operations-delivery",
+      "specialty": "zoom-google-meetings",
+      "hash": "sha256:9af6e73661426ec2e1a9a707b51a3fc467aba05ce16ccc6f26b30e65c18bb79c",
+      "status": "department-guide"
+    }
+  ],
+  "persona_lists": [
+    {
+      "path": "templates/role-library/account-management/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "account-management",
+      "hash": "sha256:3b217e2dfb75eb7b19c9368ed821043e8198f02c283f09ad67cc95898df646dc",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/ai-ceo/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "ai-ceo",
+      "hash": "sha256:2f6cf090b5f225b31ea213ed10093153073f3fc3a0f05b56822883195a8fb373",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/ai-workforce-build-office/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "ai-workforce-build-office",
+      "hash": "sha256:040825e162b5a8d3d5fbd35477420595219776433801698eae550095d8f49a06",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/anthology/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "anthology",
+      "hash": "sha256:2bff848d9f47a15199f8ca922d2b872cf6a026a300925f8639c7929a8a09615d",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/app-development/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "app-development",
+      "hash": "sha256:20f6606c4c7329d2b4520681fd636ddfacf6c1c2c67ba781672e62f7e89cc2b7",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/audio/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "audio",
+      "hash": "sha256:813987b151d1b3ba4b9b21eedcedde787f2d9d02c9e6955977430d92c311f36b",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/automated-webinar/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "automated-webinar",
+      "hash": "sha256:d21ea6167d9b7d85658b15ab58d723d73a51d4a98ff298a50640670482bea92a",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/billing/governing-personas.md",
+      "department": "finance-legal",
+      "specialty": "billing",
+      "hash": "sha256:237e7bf652bcc50ad15095ad05301ad0c7ea8c8d2e45eb8dc4f43c2e779ea18a",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/black-woman-ink/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "black-woman-ink",
+      "hash": "sha256:da43f784d49c61ccad1137affec553c90605f61b9857f3970e892c54149a7656",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/brainstorming/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "brainstorming",
+      "hash": "sha256:7e40b0fc14aff7d6a8f8f8e476f4ae2e953d24d2bce128795e2cf082677275fa",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/bugs/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "bugs",
+      "hash": "sha256:db87035a0514ca3117f3c37eb411ed97df2d48139d62c636e0bacad0dc232e4c",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/client-experience-booking/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "client-experience-booking",
+      "hash": "sha256:2e0805449066a538aa91c8a3586833a28a5da3b01fd598f547d5b1574ebf69eb",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/client-meeting-intelligence/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "client-meeting-intelligence",
+      "hash": "sha256:01c5fbdb1ad271df57756502451c86cfe07d011203b401cd9a161b8aa19422d1",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/coaching/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "coaching",
+      "hash": "sha256:4c90b06d9155ee4995a93fbcccbfae0f2c4b28c443adce102372b61fea5007c0",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/communications/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "communications",
+      "hash": "sha256:27d31e0edb62042993251255d616aceb67338f973065118397194a599d681a56",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/community-builder/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "community-builder",
+      "hash": "sha256:4aec3deb05a8ce3f9ad7ef21080c74d421682ab8c0ac01138901159d8210568f",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/content-clips/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "content-clips",
+      "hash": "sha256:bfc770c65f4cb1a1bd80cfc3dc58091f817fd5053cfd5aaf7ef84539df6a731a",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/copywriting/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "copywriting",
+      "hash": "sha256:77f0a1e4a2bec54c7989e4daec0c48dfc3dffe25df212a54229679eea8e054d1",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/courses/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "courses",
+      "hash": "sha256:41fcc63ee48128c5635c95f38ed3f84286d07a615cfeb53205e89e40bb30de9b",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/crm/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "crm",
+      "hash": "sha256:007545a4c5cc220439003b5cabfa99ca36bc0832f0c8da100a74d0ebea3a5d9b",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/customer-support/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "customer-support",
+      "hash": "sha256:51f62dc9f02a0ab8a759533e77878ef352a6eec6d2af014fd83c6f4114becd73",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/engineering/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "engineering",
+      "hash": "sha256:b2635c622a87e401c1585c8698ee96037c1db85f29d64fafeb76090e5b7000de",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/fleet-operations-and-rescue/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "fleet-operations-and-rescue",
+      "hash": "sha256:fc688d72ad1d6976c675eab715895e97587c97dc407879bd85bcba2665f43590",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/founding-member-concierge/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "founding-member-concierge",
+      "hash": "sha256:2d3fb0ed0b4c84e0a255ad03d2198c66acde519b986e53113ca1b4c9cb8a2b92",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/funnels/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "funnels",
+      "hash": "sha256:53f16c0e27e591f138845c3430f2cd0177bbe8cf317f1bc70f4595cd1636301f",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/future-launches/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "future-launches",
+      "hash": "sha256:399d4094a0ee2450b90b02f06a144d82fa2a5f9fb6ebb2039410f27405e5eed5",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/general-task/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "general-task",
+      "hash": "sha256:0cfac830ba935fae462e9e01044fbb67c9ab025a0995c33a54cef45edbfa5e2f",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/graphics/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "graphics",
+      "hash": "sha256:ae77a59c193ccb230e84b289fd01f8937a1904d34e9afd4c17e3b1fc5d992671",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/healer/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "healer",
+      "hash": "sha256:9920c04629119d18e7fc24a11251dfb9b09ce8a58a9d67db881ab9e594119c35",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/launch-operations/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "launch-operations",
+      "hash": "sha256:a9a4302d554d2370481e118c457b8fa1cadff00e43af4e68dc07948f3c1e4377",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/leadership-development/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "leadership-development",
+      "hash": "sha256:a6076f04652bddda0413da92126c4427fe3a0d01ab67200c8ecd04beac0e5722",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/legal-compliance/governing-personas.md",
+      "department": "finance-legal",
+      "specialty": "legal-compliance",
+      "hash": "sha256:ef29d0b35373597bc9adcf152db0190ac5762e45c56ec6e8c075c9574bdd5198",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/linkedin-crm/governing-personas.md",
+      "department": "sales-partnerships",
+      "specialty": "linkedin-crm",
+      "hash": "sha256:2c701fabd06857609b70894c80778d1bc76d5de32109071026d4ca5cd2c8ea36",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/listings/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "listings",
+      "hash": "sha256:7eb0b6503e90255d5346d8020e8d52431fcf871c4ba262c5125728358eedcd90",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/logistics-fulfillment/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "logistics-fulfillment",
+      "hash": "sha256:de9ebd481beb6938d03f356ac8e5cde4201183518e51dd79530ad74560a09032",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/marketing/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "marketing",
+      "hash": "sha256:94ab63f0dd5314374d65ede29aa33c3ce3974e71d81d7cee3b4cf36db99be3e0",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/master-orchestrator/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "master-orchestrator",
+      "hash": "sha256:e8e1fef20f1579010273a06a6e9a85bdb957dcb2a27103435932f0bbf7e62041",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/my-ai-coach/governing-personas.md",
+      "department": "personal-assistance",
+      "specialty": "my-ai-coach",
+      "hash": "sha256:36286454ebb4d61b4b3d7bc8092bff779df4de8410b95cc8433e53dfa8fd7400",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/no-script/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "no-script",
+      "hash": "sha256:6f51fb8b2b8233840c964835e351c93cd97969370117f5573434065c3d7eba59",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/openclaw-maintenance/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "openclaw-maintenance",
+      "hash": "sha256:46b0341e76126f9f436e2eed3bc580f75d0083e444527eacf0c5032932e7a08b",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/paid-advertisement/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "paid-advertisement",
+      "hash": "sha256:932a9d10d092ba902c2a60ebe0bcad7218cefddfe5ec8b293476e13a1645b00e",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/personal-assistant/governing-personas.md",
+      "department": "personal-assistance",
+      "specialty": "personal-assistant",
+      "hash": "sha256:de92357a8131fa5bfb6cf0470a524b90ff6cc83b2fb77ad0176efde026b00f20",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/podcast-sandbox-pilot/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "podcast-sandbox-pilot",
+      "hash": "sha256:7feaa7f82c37285f88c7d704a7bff387f886525e7105d36ae053a834189f9dab",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/podcast/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "podcast",
+      "hash": "sha256:63000433d57fc22f0aee62b6155dc3ec1edf4a9fd200d6a665f25d1d53c35558",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/presentations/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "presentations",
+      "hash": "sha256:edbc87a54b8a8978e9346e2629b1a378930588c35ce26e7bb859fbf1bae54912",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/product-development/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "product-development",
+      "hash": "sha256:e64b8eefb438664d5cd321f3f3145c6af5f37c74ea31fb3f761b56351b5db2ee",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/product-production/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "product-production",
+      "hash": "sha256:ab1e04b6e521cc393e92479fa398512b7dd64bfc27be54e2ca4abacc9b2c25bf",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/project-architecture-office/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "project-architecture-office",
+      "hash": "sha256:8b623c7a2c62374e1e9462d5fd942899fcbc99f768419326de50ec6d7491651a",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/public-relations/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "public-relations",
+      "hash": "sha256:0d409619649fa05630d3c6e673ae5def73c3d798d4c9e799e5ca2795d9db6980",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/publishing-studio/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "publishing-studio",
+      "hash": "sha256:52c437247b10f71d96f2be6acd4e35c342718011a7453e4287c5b03ab586b01b",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/quality-control/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "quality-control",
+      "hash": "sha256:16d3b1241bc5ce2fcec6e6e8ddfdd4eea5f82d2922b973ebb46fce31087d69f6",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/quiz-builder/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "quiz-builder",
+      "hash": "sha256:590e133c6a7eb7ad294a7c1465e92015e60c5bb9ffd8abdd3bbd1fb6804d7ccb",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/relationships/governing-personas.md",
+      "department": "customer-success",
+      "specialty": "relationships",
+      "hash": "sha256:499cda5c41c2751a45511484ef3ee5fc3835673f4cd2ea7bdc72386189ad57cd",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/rescue-rangers/governing-personas.md",
+      "department": "quality-reliability",
+      "specialty": "rescue-rangers",
+      "hash": "sha256:b27224dc04c52e7bd1117b1210a111b18f3167df35e7d420324facdb338083ca",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/research/governing-personas.md",
+      "department": "leadership-planning",
+      "specialty": "research",
+      "hash": "sha256:31d5e4679bd5ae6355db93ed938b23bd6807816410b45b6e889088383fa3fe6a",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/sales/governing-personas.md",
+      "department": "sales-partnerships",
+      "specialty": "sales",
+      "hash": "sha256:853193836751d0f388d49051248d31ea6cb8a68397b6a12a7e528018f6f681e2",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/scheduling-dispatch/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "scheduling-dispatch",
+      "hash": "sha256:e2fd91beced112bee5d6bbabc419e2f4bc2daebcc62407e8f4693a94f2ebef2e",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/school-of-ai/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "school-of-ai",
+      "hash": "sha256:8cd24c3f04daac24a196f959273377ddf6cdbf4664ed8fe7aae1502dcdf1e6ae",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/signature-quotes-hooks/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "signature-quotes-hooks",
+      "hash": "sha256:665831acac781100eca59b37febb361f26ac7dba73a17000f0c5312e8b80a272",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/speaker-engagements/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "speaker-engagements",
+      "hash": "sha256:81cec264752fbc832e6ec48dd33cb8b107391effebaab1844d7fb568506cdc9d",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/speeches-thought-leadership-studio/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "speeches-thought-leadership-studio",
+      "hash": "sha256:83de7c3d816a7ec4d4c86cf5e2d9282fa7b67183f9cc1fbec96ebe28b847c2fe",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/spiritual-development/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "spiritual-development",
+      "hash": "sha256:1579f1212b72ccc8c88bc9838de1fe6d2abb0d8175c227e7a623da11471a2bc2",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/trevors-books/governing-personas.md",
+      "department": "marketing-growth",
+      "specialty": "trevors-books",
+      "hash": "sha256:234118fc3454388481689cfd7be4d7c8d51e55f28447ebad6877f5aa7c5726a2",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/video/governing-personas.md",
+      "department": "creative-media",
+      "specialty": "video",
+      "hash": "sha256:536ec0efecee35ea7effb499e6a9a1fe890904f5eedaa663ac751da5bea2c204",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/web-development/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "web-development",
+      "hash": "sha256:edd2e79f63f64766fc01c6b8431bb5e3fe035e590d1ade3f8989a597230cbed7",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/zero-human-workforce/governing-personas.md",
+      "department": "technology-automation",
+      "specialty": "zero-human-workforce",
+      "hash": "sha256:a4f18cc37848bb1924a5545ea2da5d503cf6f34fe528eed1c4dbe5f815f92b8c",
+      "status": "persona-list"
+    },
+    {
+      "path": "templates/role-library/zoom-google-meetings/governing-personas.md",
+      "department": "operations-delivery",
+      "specialty": "zoom-google-meetings",
+      "hash": "sha256:1a09a08c213ff13465c09e2eb43471f0d13fac369a1f935f4fd343115912ef02",
+      "status": "persona-list"
+    }
   ]
 }
