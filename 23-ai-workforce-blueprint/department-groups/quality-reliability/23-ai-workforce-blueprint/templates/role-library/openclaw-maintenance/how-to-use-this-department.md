@@ -1,5 +1,7 @@
 # How to Use the OpenClaw Maintenance Department 🛠️
 
+Part of the Quality & Reliability department
+
 **Department:** OpenClaw Maintenance
 **Department head:** Director of OpenClaw Maintenance
 **Folder:** `departments/openclaw-maintenance/`

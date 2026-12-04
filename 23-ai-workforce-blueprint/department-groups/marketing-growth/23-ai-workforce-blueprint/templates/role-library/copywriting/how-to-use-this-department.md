@@ -1,5 +1,7 @@
 # How to Use the Copywriting Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Copywriting
 **Department head:** Director of Copywriting
 **Folder:** `departments/copywriting/`

@@ -1,5 +1,7 @@
 # How to Use the Anthology Department 
 
+Part of the Marketing & Growth department
+
 **Department:** Anthology
 **Department head:** Director of Anthology
 **Folder:** `departments/anthology/`

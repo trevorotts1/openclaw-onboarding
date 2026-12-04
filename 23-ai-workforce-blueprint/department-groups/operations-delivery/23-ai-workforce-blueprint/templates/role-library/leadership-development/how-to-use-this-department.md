@@ -1,5 +1,7 @@
 # How to Use the Leadership Development Department 
 
+Part of the Operations & Delivery department
+
 **Department:** Leadership Development
 **Department head:** Director of Leadership Development
 **Folder:** `departments/leadership-development/`

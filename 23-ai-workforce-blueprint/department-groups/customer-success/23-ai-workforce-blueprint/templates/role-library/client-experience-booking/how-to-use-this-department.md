@@ -1,5 +1,7 @@
 # How to Use the Client Experience Booking Department 
 
+Part of the Customer Success department
+
 **Department:** Client Experience Booking
 **Department head:** Director of Client Experience Booking
 **Folder:** `departments/client-experience-booking/`
