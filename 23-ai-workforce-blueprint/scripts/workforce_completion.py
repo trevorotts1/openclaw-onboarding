@@ -60,17 +60,31 @@ DEPT_RUNTIME_DIRS=frozenset({'memory','conversational-logs','logs','artifacts','
 # the agent rewrites them as it works, and they are state, not build artifacts.
 DIGEST_VERSION=3
 RUNTIME_FILE_NAMES=frozenset({'MEMORY.md','HEARTBEAT.md','AGENTS.md','TOOLS.md','USER.md','persona-matrix.md','dept-default-models.json'})
+# The ten department folders the consolidated blueprint groups specialties under.
+# artifact_digest() hashes the relative path WITHOUT a leading department segment,
+# in every version, so regrouping departments/<specialty> to
+# departments/<department>/<specialty> leaves recorded evidence (v1, v2 and v3)
+# and already-issued closeout receipts unchanged.
+DEPARTMENT_IDS=frozenset({'creative-media','customer-success','finance-legal','leadership-planning',
+                          'marketing-growth','operations-delivery','personal-assistance',
+                          'quality-reliability','sales-partnerships','technology-automation'})
 
 def artifact_digest(root,version=DIGEST_VERSION):
     if not root or not Path(root).is_dir():
         return None
-    digest=hashlib.sha256(); count=0
-    for path in sorted(Path(root).rglob('*')):
+    entries=[]
+    for path in Path(root).rglob('*'):
         if path.is_file() and not path.is_symlink() and path.suffix in ('.md','.json'):
             rel=path.relative_to(root)
+            if rel.parts and rel.parts[0].lower() in DEPARTMENT_IDS:rel=Path(*rel.parts[1:])
             if version>=2 and len(rel.parts)>2 and rel.parts[1].lower() in DEPT_RUNTIME_DIRS:continue
             if version>=3 and path.name in RUNTIME_FILE_NAMES:continue
-            digest.update(str(rel).encode());digest.update(path.read_bytes());count+=1
+            entries.append((rel,path))
+    digest=hashlib.sha256(); count=0
+    # Hash in canonical-path order: an old-layout tree sorts the same way it always
+    # did, and a regrouped tree sorts the same way after the department segment is dropped.
+    for rel,path in sorted(entries,key=lambda entry:(str(entry[0]),str(entry[1]))):
+        digest.update(str(rel).encode());digest.update(path.read_bytes());count+=1
     return digest.hexdigest() if count else None
 
 # v1 hashed whole canonicalReconciliation and interviewProgress objects, so a
