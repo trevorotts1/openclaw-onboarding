@@ -42,9 +42,15 @@ SCOPES = {
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
+<<<<<<< HEAD
         # Physical SOP move (SUP-1796395796): department homes under
         # department-groups/<dept>/ hold the moved files; the old path keeps
         # a symlink alias (skipped here) and MOVE-MAP.json records old->new.
+=======
+        # Canonical department homes (SUP-1796395796). A physical SOP/role move
+        # keeps its record only if the new home is in the walk; the release-one
+        # path_after row points here, and the old path is a symlink (not walked).
+>>>>>>> wfc/sopmove-operations-delivery
         "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
