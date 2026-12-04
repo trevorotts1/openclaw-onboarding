@@ -16,7 +16,7 @@ Interview Answers
        │
        ▼
 ┌─────────────────────────┐
-│ Stage 1: Canonical Floor │  ← 23 mandatory departments (standard-unless-declined)
+│ Stage 1: Canonical Floor │  ← 23 mandatory departments + 6 universal-primary = 29 declinable (30 on-disk)
 │ reconcile_canonical_floor│
 └──────────┬──────────────┘
            │
@@ -47,7 +47,7 @@ Interview Answers
 
 ## Stage 1: Canonical Floor (`reconcile_canonical_floor`)
 
-The canonical floor is the set of 23 mandatory departments defined in `department-naming-map.json` . These are included by default unless the client explicitly declined them during the interview.
+The canonical floor is the set of 23 declinable mandatory departments plus the 6 universal-primary departments defined in `department-naming-map.json` — 29 declinable specialties, 30 on-disk (the 24th mandatory specialty, the Master Orchestrator, has no decline path and is provisioned at box setup). The declinable set is included by default unless the client explicitly declined it during the interview.
 
 **Logic:**
 ```
@@ -62,7 +62,7 @@ final = (all canonical MINUS explicit "no" in build-state) UNION client customs
 - Client custom (non-canonical) departments are always preserved.
 - Idempotent: re-running never duplicates a folder and never overwrites a client-authored description.
 
-**Canonical department IDs (23 mandatory):**
+**Canonical department IDs (23 mandatory):** the 23 declinable mandatory specialties — plus the 6 universal-primary departments that are also declinable (29 declinable total, 30 on-disk with the Master Orchestrator):
 ```
 marketing, sales, billing-finance, customer-support, web-development,
 funnels, app-development, graphics, video, audio, research,
@@ -72,6 +72,35 @@ project-architecture-office, bugs, healer, quality-control
 ```
 
 **Decline mechanism:** During the interview, the client can decline any canonical department. The decline is recorded in `build-state.canonicalReconciliation.decisions` with a provenance record. Declined departments are excluded from the final set.
+
+---
+
+## The Ten Departments (grouping layer over thirty specialties)
+
+The ten departments below are a grouping and membership layer, not new dispatch
+identifiers. Every shipped identity keeps its specialty identifier (the posted
+`department_slug`), and each specialty belongs to exactly one department. A department
+is never an alias: never route a department id through the canonical-slug/alias table,
+and never treat it as a replacement for a specialty identifier. Only an identity a
+client created on their own box resolves to `custom`; a `custom` identity is never
+moved, re-parented, renamed, or auto-classified into General Task.
+
+| # | Department id | Label | Standard specialties (unchanged, still the posted identifiers) |
+|---|---|---|---|
+| 1 | `leadership-planning` | Leadership & Planning | research, project-architecture-office, master-orchestrator |
+| 2 | `marketing-growth` | Marketing & Growth | marketing, communications, social-media, paid-advertisement |
+| 3 | `sales-partnerships` | Sales & Partnerships | sales |
+| 4 | `creative-media` | Creative & Media | graphics, video, audio, presentations, podcast |
+| 5 | `technology-automation` | Technology & Automation | web-development, funnels, app-development, crm, engineering |
+| 6 | `customer-success` | Customer Success | customer-support, account-management |
+| 7 | `operations-delivery` | Operations & Delivery | general-task, scheduling-dispatch, logistics-fulfillment |
+| 8 | `finance-legal` | Finance & Legal | billing-finance, legal |
+| 9 | `quality-reliability` | Quality & Reliability | openclaw-maintenance, bugs, healer, quality-control |
+| 10 | `personal-assistance` | Personal Assistance | personal-assistant |
+
+The floor is unchanged: 30 specialties (24 mandatory + 6 universal-primary). The
+machine-readable registry — including industry-only, library-only and compatibility
+identities — is `department-groups.json` (fragments in `department-groups.d/`).
 
 ---
 
@@ -121,7 +150,7 @@ Every custom department must carry a provenanced yes/no/later decision. If any c
 During the interview flow, after completing Phase 5.5 reconciliation, the operator renders the full 4-stage pipeline output before the owner confirms the final department set. This is a new Phase 5.6 step -- it shows the actual computed result of running Stages 1-4 against the owner's answers, not just a description of what will happen.
 
 ### 1. Canonical Floor Report (Stage 1 output)
-- Every canonical department (23 mandatory) with its status:
+- Every canonical department (23 declinable mandatory + 6 universal-primary = 29 declinable) with its status:
   - `INCLUDED` -- part of the final set (not declined)
   - `DECLINED` -- owner explicitly said no (with decline provenance)
   - `COVERED` -- owner already named this department in Phase 4
@@ -153,7 +182,7 @@ The operator renders the preview as a single structured message to the owner:
 ```
 === DEPARTMENT DECISION-TREE PREVIEW ===
 
-STAGE 1 -- CANONICAL FLOOR (23 mandatory)
+STAGE 1 -- CANONICAL FLOOR (23 declinable mandatory + 6 universal-primary = 29 declinable; 30 on-disk)
   INCLUDED (N):
     [list each with display_name + one_liner]
   DECLINED (N):
