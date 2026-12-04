@@ -88,15 +88,18 @@ done
 if [ "$MODE" = compare ]; then
   [ -f "$A" ] || die "before receipt not found: $A"
   [ -f "$B" ] || die "after receipt not found: $B"
-  if cmp -s "$A" "$B"; then
-    printf 'MATCH\n'
-    exit 0
+  rc=0
+  if ! cmp -s <(sed '/^\[board\]$/,$d' "$A") <(sed '/^\[board\]$/,$d' "$B"); then
+    printf 'DIFFER\n' >&2
+    diff -u <(sed '/^\[board\]$/,$d' "$A") <(sed '/^\[board\]$/,$d' "$B") 2>/dev/null | head -n 40 >&2 || true
+    rc=1
   fi
-  printf 'DIFFER\n' >&2
-  if command -v diff >/dev/null 2>&1; then
-    diff -u "$A" "$B" 2>/dev/null | head -n 40 >&2 || true
+  if ! grep -qx 'departments_shown: 10' "$B" || ! grep -qx 'specialties_duplicated: 0' "$B"; then
+    printf 'BOARD: the after receipt does not show ten departments with no duplicated specialty\n' >&2
+    rc=1
   fi
-  exit 1
+  [ $rc -eq 0 ] && printf 'MATCH\n'
+  exit $rc
 fi
 
 # ---------- resolve paths ----------
@@ -196,6 +199,9 @@ else
     python3 -I - "$root" <<'PY'
 import hashlib, os, sys
 root = sys.argv[1]
+# Runtime and tooling names, copied from workforce_completion.py (rows F-02).
+RUNTIME_DIRS = {"memory","conversational-logs","logs","artifacts","runs","scripts","intake","fish-audio","release-matrix","contract"}
+RUNTIME_FILES = {"MEMORY.md","HEARTBEAT.md","AGENTS.md","TOOLS.md","USER.md","persona-matrix.md","dept-default-models.json"}
 rows = []
 for dirpath, dirnames, filenames in os.walk(root):
     dirnames.sort()
@@ -204,6 +210,9 @@ for dirpath, dirnames, filenames in os.walk(root):
         if os.path.islink(p) or not os.path.isfile(p):
             continue
         rel = os.path.relpath(p, root).replace(os.sep, "/")
+        parts = rel.split("/")
+        if (len(parts) > 2 and parts[1].lower() in RUNTIME_DIRS) or name in RUNTIME_FILES:
+            continue
         h = hashlib.sha256()
         with open(p, "rb") as f:
             for b in iter(lambda: f.read(1 << 20), b""):
@@ -227,27 +236,20 @@ if [ -z "$STATE" ]; then
 else
   printf '\n[state] %s\n' "$STATE"
   python3 -I - "$STATE" <<'PY'
-import hashlib, json, sys
+import json, sys
 p = sys.argv[1]
-with open(p, "rb") as f:
-    raw = f.read()
-file_sha = hashlib.sha256(raw).hexdigest()
 try:
-    data = json.loads(raw.decode("utf-8"))
+    with open(p, encoding="utf-8") as f:
+        data = json.load(f)
 except Exception:
     print("interviewComplete: unreadable")
-    print("completion_digest: sha256:%s" % file_sha)
+    print("completion_digest: absent")
     sys.exit(0)
 ic = data.get("interviewComplete") if isinstance(data, dict) else None
 print("interviewComplete: " + ("true" if ic is True else "false" if ic is False else "absent"))
-digest = None
-if isinstance(data, dict):
-    for key in ("completionDigest", "completion_digest", "buildDigest"):
-        v = data.get(key)
-        if isinstance(v, str) and v:
-            digest = v
-            break
-print("completion_digest: " + (digest if digest else "sha256:" + file_sha))
+bav = data.get("buildArtifactVerification") if isinstance(data, dict) else None
+digest = bav.get("digest") if isinstance(bav, dict) else None
+print("completion_digest: " + (digest if isinstance(digest, str) and digest else "absent"))
 PY
 fi
 
@@ -341,6 +343,9 @@ else:
             if isinstance(data.get(key), list):
                 items = [x for x in data[key] if isinstance(x, dict)]
                 break
+            if isinstance(data.get(key), dict):
+                items = [x for x in data[key].values() if isinstance(x, dict)]
+                break
         else:
             items = [v for v in data.values() if isinstance(v, dict)]
     elif isinstance(data, list):
@@ -348,10 +353,22 @@ else:
 
 ids = []
 specialties = []
+shipped = set()
 for it in items:
     gid = it.get("id") or it.get("department") or it.get("slug")
     if gid:
         ids.append(gid)
+    for key in ("specialties", "industry", "library_only", "compatibility"):
+        val = it.get(key) or []
+        if isinstance(val, dict):
+            val = list(val.keys())
+        for x in val:
+            if isinstance(x, str):
+                shipped.add(x)
+            elif isinstance(x, dict):
+                v = x.get("id") or x.get("slug") or x.get("name")
+                if v:
+                    shipped.add(v)
     sp = it.get("specialties") or []
     if isinstance(sp, dict):
         sp = list(sp.keys())
@@ -371,7 +388,7 @@ print("specialties_duplicated: %d" % len(dupes))
 if dept_root and os.path.isdir(dept_root):
     dirs = sorted(d for d in os.listdir(dept_root)
                   if os.path.isdir(os.path.join(dept_root, d)))
-    custom = [d for d in dirs if d not in ids]
+    custom = [d for d in dirs if d not in ids and d not in shipped]
     extra = (" (" + ", ".join(custom) + ")") if custom else ""
     print("custom_departments: %d%s" % (len(custom), extra))
 else:

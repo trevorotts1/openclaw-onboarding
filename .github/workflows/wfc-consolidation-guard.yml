@@ -1,0 +1,30 @@
+name: wfc-consolidation-guard
+
+# FX-09: the consolidation checks run on every pull request and on main.
+# The resume fixture needs full history for its start pin, so checkout fetches it.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  wfc-consolidation-guard:
+    name: wfc-consolidation-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Interview gate
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_interview_gate.py
+      - name: Resume fixture
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_wfc_resume_fixture.py
+      - name: Answers to config
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_answers_to_config.py
+      - name: Department groups
+        run: python3 23-ai-workforce-blueprint/scripts/department_groups.py --check
+      - name: Guide writer and checker agree
+        run: bash 23-ai-workforce-blueprint/scripts/test-how-to-use-writer-check-agree.sh
+      - name: Fleet consolidation receipt
+        run: bash scripts/test-fleet-consolidation-receipt.sh
