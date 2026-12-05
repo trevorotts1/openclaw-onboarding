@@ -66,12 +66,12 @@ def presented_run(tmp):
     return run
 
 
-def clear_redos(run, shot_ids):
-    """The runner's own redo contract: a redone still lands before the reply."""
+def clear_redos(run, shot_ids, end=False):
+    """The runner's own redo contract: each expected role lands before reply."""
     redo = Path(run) / "storyboard" / "redo"
     redo.mkdir(exist_ok=True)
     for sid in shot_ids:
-        (redo / (sid + ".png")).write_bytes(b"png")
+        (redo / (sid + ("-end.png" if end else ".png"))).write_bytes(b"png")
 
 
 def contracts(run):
@@ -147,16 +147,33 @@ def test_next_drains_the_queued_notes_after_the_stills_land():
     """`next` itself resumes the queue -- no new client answer is needed."""
     with TS.tmpdir("ds-state-") as tmp:
         run = TS.make_state_run(tmp, "video-generation")
+        storyboard = Path(run) / "storyboard"
+        ends = {}
+        for sid in ("s1", "s2", "s3"):
+            end = storyboard / (sid + "-end.png")
+            end.write_bytes(("end-" + sid).encode())
+            ends[sid] = str(end)
+        (storyboard / "end-stills.json").write_text(json.dumps(ends), "utf-8")
         (Path(run) / "control" / "studio-order.json").write_text(json.dumps(
             {"order_id": "o-1", "base_url": "https://studio.example"}), "utf-8")
-        with TS.bridge():
-            TS.F.cmd_storyboard(TS.ns(run_dir=str(run)))
-        with TS.bridge(answer=TWO_NOTES):
-            TS.F.cmd_next(TS.ns(run_dir=str(run)))
+        with TS.bridge() as first:
+            shown = TS.F.cmd_storyboard(TS.ns(run_dir=str(run)))
+        assert first.published, (shown.get("reason_code"), shown)
+        assert [Path(p).name for p in first.published[0]["files"]] == [
+            name for sid in ("s1", "s2", "s3") for name in (sid + ".png", sid + "-end.png")]
+        with TS.bridge(answer=TWO_NOTES) as second:
+            applied = TS.F.cmd_next(TS.ns(run_dir=str(run)))
+        assert second.answered, applied
+        assert (Path(run) / "control" / "studio-shot-notes.json").is_file(), applied
         queued = json.loads((Path(run) / "control" / "studio-shot-notes.json")
                             .read_text(encoding="utf-8"))
         assert queued[0] == "shot 2: tighter close-up", queued
         clear_redos(run, ("s2", "s3"))
+        with TS.bridge():                       # start-only remains pending
+            missing_end = TS.F.cmd_next(TS.ns(run_dir=str(run)))
+        assert missing_end["outcome"] == "waiting", missing_end
+        assert (storyboard / "redo" / "s2-end.json").is_file(), missing_end
+        clear_redos(run, ("s2", "s3"), end=True)
         with TS.bridge():                       # no new answer: the run owes these
             TS.F.cmd_next(TS.ns(run_dir=str(run)))
         got = json.loads((Path(run) / "storyboard" / "contracts.json")

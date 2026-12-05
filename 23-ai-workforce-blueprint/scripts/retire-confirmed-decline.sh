@@ -472,9 +472,19 @@ if [[ -z "$WS_DEPTS" && "$_SCRATCH_STATE" -eq 0 ]]; then
   WS_DEPTS="$(dirname "$STATE_FILE")/departments"
 fi
 if [[ -n "$COMPANY_DIR" && -d "$COMPANY_DIR/departments" ]]; then
+  _LAYOUT_PY="$SCRIPT_DIR/department_layout.py"
+  [[ -f "$_LAYOUT_PY" ]] || _LAYOUT_PY="$REPO_ROOT/23-ai-workforce-blueprint/scripts/department_layout.py"
   while IFS= read -r SLUG; do
     [[ -z "$SLUG" ]] && continue
     SRC="$COMPANY_DIR/departments/$SLUG"
+    # One reader for every layout: on a migrated box departments/<slug> is a
+    # link into departments/<department>/<slug>; archiving the link would leave
+    # the real folder (and the declined department) in place. Resolve first.
+    if [[ -f "$_LAYOUT_PY" ]]; then
+      _real="$(python3 "$_LAYOUT_PY" --list "$COMPANY_DIR/departments" 2>/dev/null \
+               | awk -F'\t' -v s="$SLUG" '$2==s {print $3; exit}')"
+      [[ -n "$_real" && -d "$_real" ]] && SRC="$_real"
+    fi
     if [[ ! -d "$SRC" ]]; then
       echo "[retire-confirmed-decline] step 2: '$SLUG' — no tree at $SRC (nothing to archive; continuing)" >&2
       continue

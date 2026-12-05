@@ -15,6 +15,12 @@ build state at canonicalReconciliation.customSops[<specialty>] -- the specialty
 the focus_dept_1 mapping names, else general-task. The build's
 capture_custom_sops() reads it and writes <specialty>/owner-procedures.md.
 
+TEN DEPARTMENTS (WF-17). The build config also records `departmentGroups`: the
+ten committed departments (department-groups.json, emitted as `groups` by
+list-canonical-departments.py --json) with the specialties the owner kept under
+each. The 22 questions, their order and the registry file are unchanged; the
+flat `departments` build map keeps exactly today's shape.
+
 Usage
   answers_to_config.py --state FILE --state-dir DIR --out FILE
 
@@ -70,8 +76,8 @@ def load_build_state(path: Path) -> dict:
     return data
 
 
-def department_ids() -> list:
-    """The live canonical department ids, in the naming map's order, minus the undeclinable ones."""
+def canonical_data() -> dict:
+    """The live canonical department object from list-canonical-departments.py --json."""
     script = HERE / "list-canonical-departments.py"
     proc = subprocess.run([sys.executable, "-B", str(script), "--json"],
                           capture_output=True, text=True)
@@ -84,6 +90,11 @@ def department_ids() -> list:
         raise interview_gate.GateError(f"list-canonical-departments.py printed no JSON ({exc})")
     if not isinstance(data, dict):
         raise interview_gate.GateError("list-canonical-departments.py printed a non-object")
+    return data
+
+
+def department_ids(data: dict) -> list:
+    """The live canonical department ids, in the naming map's order, minus the undeclinable ones."""
     ids = []
     for group in ("mandatory", "universal_primary_vertical"):
         for dept in data.get(group) or []:
@@ -91,6 +102,24 @@ def department_ids() -> list:
             if did and did not in ids:
                 ids.append(did)
     return [d for d in ids if d not in NOT_DECLINABLE]
+
+
+def department_groups(data: dict, declined: set) -> list:
+    """The ten departments with the specialties the owner kept under each.
+
+    The committed department-groups.json decides the ten cards and their
+    specialties (list-canonical-departments.py --json emits them as `groups`); a
+    specialty the owner provenance-declined is dropped from its card. All ten
+    cards are recorded in committed order, even one whose every specialty was
+    declined (present with no kept specialties -- the interview's three-state
+    card). The record is canonical structure, not an invented answer.
+    """
+    groups = []
+    for group in data.get("groups") or []:
+        kept = [s for s in (group.get("specialties") or [])
+                if canonical_decline.norm(s) not in declined]
+        groups.append({"id": group.get("id"), "label": group.get("label"), "specialties": kept})
+    return groups
 
 
 def record_custom_sop(state: dict, specialty: str, procedure: str) -> dict:
@@ -156,12 +185,17 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
     tools = ans("tools_used").replace("|", ", ")
     state = load_build_state(state_path)
     declined = canonical_decline.canonical_decline_set(state)   # normalized ids
+    data = canonical_data()
 
     departments = {}
-    for did in department_ids():
+    for did in department_ids(data):
         if canonical_decline.norm(did) in declined:
             continue
         departments[did] = {"enabled": True, "activities": "", "kpis": "", "tools": tools, "challenges": ""}
+
+    # The ten departments the interview shows, each with the specialties the
+    # owner kept under it (declined specialties removed; all ten cards kept).
+    groups = department_groups(data, declined)
 
     # The team the owner named as most important gets the two answers about it.
     spec = (gate.by_id.get(FOCUS_QUESTION) or {}).get("teamFrom") or {}
@@ -187,6 +221,7 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
         "biggest_challenge": ans("time_drain"),
         "option": "A",
         "departments": departments,
+        "departmentGroups": groups,
         "_source": "answers_to_config.py",
         "_answersLog": str(state_dir / interview_gate.LOG_NAME),
     }

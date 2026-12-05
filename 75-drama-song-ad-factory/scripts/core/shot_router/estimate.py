@@ -25,6 +25,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from frame_support import H3_REFERENCE_MAX, h3_reference_cost_credits
+
 from .common import ShotRouterError, as_number, ceil_seconds
 
 HERE = Path(__file__).resolve().parent
@@ -143,7 +145,7 @@ def estimate_shot(record, *, rates=None, picture_rates=None, provider_record=Non
         codes.append(PRICE_MISSING)
         clip_minutes = _minutes(book.get("h3_time_seconds") or {}, seconds, codes)
     else:
-        is_nine = route in ("nine_picture", "long_take")
+        is_nine = model == "minimax-h3/reference-to-video"
         credit_table = book.get("h3_nine_picture" if is_nine
                                 else "h3_image_to_video") or {}
         time_table = book.get("h3_nine_picture_time_seconds" if is_nine
@@ -151,7 +153,15 @@ def estimate_shot(record, *, rates=None, picture_rates=None, provider_record=Non
         whole = int(ceil_seconds(seconds))
         if str(whole) not in credit_table:
             codes.append("TIME_UNMEASURED_LENGTH")
-        value, whole = _h3_credits(route, seconds, book)
+        if is_nine:
+            selected_count = record.get("reference_image_count")
+            if selected_count is None:
+                # Before routing pins an exact set, budget for up to nine.
+                selected_count = H3_REFERENCE_MAX
+                codes.append("REFERENCE_COUNT_ESTIMATED")
+            value = h3_reference_cost_credits(whole, record.get("resolution", "2K"), selected_count)
+        else:
+            value, whole = _h3_credits(route, seconds, book)
         if value is None:
             codes.append(PRICE_MISSING)
         else:
@@ -167,6 +177,8 @@ def estimate_shot(record, *, rates=None, picture_rates=None, provider_record=Non
         "pictures": picture_rows,
         "picture_credits": pictures_credits,
         "clip_credits": clip_credits,
+        **({"reference_image_count": selected_count}
+           if model == "minimax-h3/reference-to-video" and route != "lip_sync" else {}),
         "credits": credits,
         "usd": round(credits * USD_PER_CREDIT, 4),
         "minutes": clip_minutes,

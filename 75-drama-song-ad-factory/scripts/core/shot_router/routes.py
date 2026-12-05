@@ -21,6 +21,7 @@ import json
 import re
 
 from .common import SCHEMA_VERSION, TOOL_VERSION, ShotRouterError, as_number
+from frame_support import H3_REFERENCE_MAX, h3_reference_shot
 
 def _norm(value):
     """Lower, one-word-normalised role/label spelling (``lead-in-choir`` -> role)."""
@@ -55,7 +56,7 @@ DEFAULT_LIPSYNC_MODEL = "omnihuman-2-0"
 
 MIN_STORY_SHOT_S = 2.5
 MIN_STORY_CLIP_S = 4
-NINE_PICTURE_MAX = 9
+NINE_PICTURE_MAX = H3_REFERENCE_MAX
 KEYFRAME_CANDIDATES = 2
 
 #: Rule order from 3E.2; used only to break a picture-count tie (N-82).
@@ -299,13 +300,14 @@ def _wants_long_take(shot):
     )
 
 
-def _pick_route(shot):
+def _pick_route(shot, story_model):
     """Pick among the fitting rules: more pictures wins, then rule order (N-82)."""
     if shot.get("readable_writing"):
-        # T-1 on routing: writing is correct only in a checked still.
-        return "one_picture"
+        # T-1: never route readable writing to a loose reference shot.
+        # Check both endpoint pictures on H3; other models keep their rule.
+        return "two_picture" if story_model == DEFAULT_STORY_CLIP_MODEL else "one_picture"
     candidates = ["one_picture"]
-    if _wants_nine_picture(shot):
+    if _wants_nine_picture(shot) or h3_reference_shot(shot):
         candidates.append("nine_picture")
     if _wants_long_take(shot):
         candidates.append("long_take")
@@ -313,7 +315,8 @@ def _pick_route(shot):
         candidates.append("merged")
     # Trevor 2026-12-01: a story clip's default is a START and an END picture
     # (frames_per_clip == 2); ending_exact still asks for one explicitly.
-    if shot.get("ending_exact") or shot.get("frames_per_clip") == 2:
+    if (story_model == DEFAULT_STORY_CLIP_MODEL or shot.get("ending_exact")
+            or shot.get("frames_per_clip") == 2):
         candidates.append("two_picture")
     return min(
         candidates,
@@ -346,13 +349,13 @@ def route_shot(shot, ctx=None):
             "known character" % shot_id,
         )
 
+    choices = _owner_choices(ctx)
+    story_model, _ = _model_for("two_picture", choices)
     lip_chosen = bool(shot.get("lipsync_chosen")) and label in LIPSYNC_ROLES
     if lip_chosen:
         route = "lip_sync"
     else:
-        route = _pick_route(shot)
-
-    choices = _owner_choices(ctx)
+        route = _pick_route(shot, story_model)
 
     if route == "merged":
         # A merged clip carries the pictures its shots already had.
@@ -369,6 +372,8 @@ def route_shot(shot, ctx=None):
             "model": inner["model"],
             "model_role": inner["model_role"],
             "underlying_route": inner["route"],
+            **({"two_picture_mode": inner["two_picture_mode"]}
+               if "two_picture_mode" in inner else {}),
             "merged_from": list(shot.get("merge_group_shots") or []),
             "pictures": inner["pictures"],
             "readable_writing": readable,
@@ -409,10 +414,20 @@ def route_shot(shot, ctx=None):
         }
         notes.append("lip-sync is OmniHuman 2.0 on every run; no option menu")
 
+    if route in ("nine_picture", "long_take"):
+        reference_urls = shot.get("reference_image_urls")
+        if model == DEFAULT_REFERENCE_MODEL and isinstance(reference_urls, list):
+            record["reference_image_urls"] = list(reference_urls)
+            record["reference_image_count"] = len(reference_urls)
+        else:
+            record["reference_image_count"] = len(pictures[0]["refs"])
+        record["reference_image_limit"] = NINE_PICTURE_MAX
+
     if route == "two_picture":
         mode = (
             "single_request"
-            if supports_start_plus_end(model, ctx.get("video_capabilities"))
+            if (model == DEFAULT_STORY_CLIP_MODEL or
+                supports_start_plus_end(model, ctx.get("video_capabilities")))
             else "chained"
         )
         record["two_picture_mode"] = mode
@@ -474,7 +489,12 @@ def apply_adjustments(records, shots):
             for picture in record.get("pictures") or []:
                 refs = picture.get("refs")
                 if refs is not None and token not in refs:
+                    if (record.get("route") in ("nine_picture", "long_take", "merged")
+                            and len(refs) >= NINE_PICTURE_MAX):
+                        continue  # location reference must not create a tenth input
                     refs.append(token)
+            if "reference_image_count" in record:
+                record["reference_image_count"] = len(record["pictures"][0]["refs"])
             record.setdefault("notes", []).append(
                 "location appears in %d shots; one location reference added"
                 % counts[loc]

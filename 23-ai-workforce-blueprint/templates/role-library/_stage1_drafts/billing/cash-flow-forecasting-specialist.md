@@ -1,1 +1,1 @@
-../../../../department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/cash-flow-forecasting-specialist.md
+../../billing/cash-flow-forecasting-specialist.md

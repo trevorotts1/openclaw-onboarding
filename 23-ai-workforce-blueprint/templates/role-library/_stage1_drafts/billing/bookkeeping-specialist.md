@@ -1,1 +1,1 @@
-../../../../department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/bookkeeping-specialist.md
+../../billing/bookkeeping-specialist.md
