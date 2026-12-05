@@ -1,4 +1,8 @@
 {
+ "_header": {
+  "superseded_draft_rule": "A superseded draft - an old _stage1_drafts path whose role was promoted to a final role file - aliases to that final role file, never to its archived copy; the archive copy is recorded in archived_as under the old path. A draft with no final role file aliases to its archive copy. Every alias target must exist and realpath(old) == realpath(new).",
+  "alias_contract": "python3 23-ai-workforce-blueprint/scripts/sop_path_alias.py --check <repo-root>"
+ },
  "aliases": {
   "23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/communications-suggested-roles.md",
   "23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/23-ai-workforce-blueprint/suggested-roles/listings-suggested-roles.md",
@@ -227,5 +231,13 @@
   "universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-04-VERIFY.md",
   "universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/social-media-craft/SOP-SOCIAL-05-ENGAGE-REPORT.md",
   "universal-sops/telegram-target-resolution.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/telegram-target-resolution.md"
+ },
+ "archived_as": {
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/communications/pr--media-relations-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/communications/pr--media-relations-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/affiliate--referral-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/marketing/affiliate--referral-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/influencer-marketing-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/marketing/influencer-marketing-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/marketing/marketing-analytics-specialist.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/marketing/marketing-analytics-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/paid-advertisement/deep-research-role--paid-advertisement.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/paid-advertisement/deep-research-role--paid-advertisement.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/social-media/deep-research-role--social-media.md": "23-ai-workforce-blueprint/department-groups/marketing-growth/_archive/stage1-drafts/social-media/deep-research-role--social-media.md"
  }
 }

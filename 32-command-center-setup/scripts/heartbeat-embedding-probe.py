@@ -152,7 +152,11 @@ def _current_asset_release() -> str | None:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if data.get("asset_rebuild_required") is True:
+    # asset_rebuild_required=true normally means the published asset is not a
+    # trustworthy "current" (release unknown). D-02 adds one honest exception:
+    # role_vectors_missing > 0 means the published release is still the current
+    # one and only some role rows have no vector, so the release stays known.
+    if data.get("asset_rebuild_required") is True and not data.get("role_vectors_missing"):
         return None
     return data.get("release_tag") or None
 

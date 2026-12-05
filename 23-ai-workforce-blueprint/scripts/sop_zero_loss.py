@@ -28,6 +28,14 @@ repository the checkout belongs to it proves:
   * AFTER file count is not below BEFORE;
   * the map has no empty ``home_department`` and no ``action`` other than keep.
 
+The change list is the UNION of the frozen ``SOP-CHANGES.csv`` (``.gz``) and every
+plain-text fragment in a ``SOP-CHANGES.d/`` folder beside it, read in sorted
+filename order (SOP-CHANGES-D). Each PR appends its own ``<unit>.csv`` fragment and
+never edits the binary baseline, so two PRs that change different files no longer
+conflict at batch merge (#4023, #4033). A fragment only ADDS listed changes; the
+frozen rows are always read, so a lost byte still fails unless the union names it.
+Rows identical in every column across sources collapse to one, never double-counted.
+
 Deletions are forbidden in release one. Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
 
@@ -50,6 +58,13 @@ BASELINE_FILES = {
     "map": "SOP-MAP.csv",
     "changes": "SOP-CHANGES.csv",
 }
+# Per-PR change fragments (SOP-CHANGES-D). The frozen .gz is the baseline and is
+# never edited again, so two PRs that both change bytes used to conflict at batch
+# merge on one binary file (#4023, #4033). Each PR now appends its own plain-text
+# fragment here, named after its unit; the gate UNIONS the baseline with every
+# fragment. A fragment can only ADD a listed change, never remove one, so the
+# union is never looser than the frozen baseline alone.
+CHANGES_FRAGMENTS_DIR = "SOP-CHANGES.d"
 
 
 def open_baseline(path):
@@ -152,6 +167,68 @@ def read_changes(path):
         return [r for r in csv.DictReader(fh) if any(v not in (None, "") for v in r.values())]
 
 
+def _fragment_fingerprint(row):
+    """Identity of one change row, for collapsing identical rows across sources.
+
+    Two fragments (or a fragment and the .gz) may legitimately carry the same
+    row; counting it twice would be silent double counting. Anything differing in
+    any column stays a distinct row and is judged separately, so nothing is
+    loosened by the collapse.
+    """
+    return tuple(sorted((k, (v or "").strip()) for k, v in row.items()))
+
+
+def read_changes_union(changes_path, fragments_dirs=()):
+    """Frozen SOP-CHANGES rows UNION every SOP-CHANGES.d/<unit>.csv fragment.
+
+    The frozen ``.gz`` baseline is read exactly as before. Each fragment in each
+    ``SOP-CHANGES.d`` folder is read in sorted filename order with the same
+    header and the same non-empty-row rule, and identical rows (same values in
+    every column) collapse to one. Returned rows are the .gz rows first, then the
+    fragments' new rows, so a caller that walks the list in order sees the
+    frozen baseline unchanged. A folder reached twice (the default sibling and
+    the checkout's committed one) is read once.
+
+    A fragment only ever ADDS a listed change. A row that the .gz carries cannot
+    be un-listed by a fragment, so this union is never looser than the .gz alone:
+    a lost byte still fails unless some row in the union names it.
+    """
+    rows = read_changes(changes_path)
+    expected_header = None
+    if os.path.isfile(changes_path):
+        with open_baseline(changes_path) as fh:
+            expected_header = csv.DictReader(fh).fieldnames
+    seen = set(_fragment_fingerprint(r) for r in rows)
+    walked = set()
+    for fragments_dir in fragments_dirs:
+        if not fragments_dir or not os.path.isdir(fragments_dir):
+            continue
+        real = os.path.realpath(fragments_dir)
+        if real in walked:
+            continue
+        walked.add(real)
+        for name in sorted(os.listdir(fragments_dir)):
+            if not name.endswith(".csv"):
+                continue
+            path = os.path.join(fragments_dir, name)
+            if not os.path.isfile(path):
+                continue
+            # A fragment with a different header would contribute rows the gate can
+            # never match, which reads as "listed" while changing nothing. Fail loudly.
+            with open_baseline(path) as fh:
+                header = csv.DictReader(fh).fieldnames
+            if expected_header and header != expected_header:
+                raise SystemExit("error: %s header %r is not the SOP-CHANGES header %r"
+                                 % (path, header, expected_header))
+            for row in read_changes(path):
+                fp = _fragment_fingerprint(row)
+                if fp in seen:
+                    continue
+                seen.add(fp)
+                rows.append(row)
+    return rows
+
+
 def map_repository(row):
     key = (row.get("key") or "").strip()
     if ":" in key:
@@ -212,7 +289,18 @@ def main(argv):
 
     before_all = read_before(base["before"])
     map_rows = read_map(base["map"])
-    change_rows = read_changes(base["changes"])
+    # SOP-CHANGES-D: the change list is the frozen .gz UNION the per-PR fragments.
+    # Two folders are read, both beside a SOP-CHANGES.csv so an explicit --changes
+    # override keeps working: the sibling of the changes file (a WFC_CONTROL_DIR
+    # copy can carry fragments too) and the checkout's own committed _baseline,
+    # which is where a PR appends its <unit>.csv fragment. A duplicate folder is
+    # walked once, so a checkout whose --changes IS the committed baseline reads
+    # its fragments exactly once.
+    fragments_dirs = [
+        os.path.join(os.path.dirname(os.path.abspath(base["changes"])), CHANGES_FRAGMENTS_DIR),
+        os.path.join(os.path.abspath(args.repo_root), BASELINE_DIR, CHANGES_FRAGMENTS_DIR),
+    ]
+    change_rows = read_changes_union(base["changes"], fragments_dirs)
     mod = load_inventory_module()
 
     losses = []
