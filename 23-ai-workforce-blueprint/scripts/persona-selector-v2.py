@@ -820,6 +820,7 @@ PERSPECTIVE_BONUS_PER_TAG = 0.025 # per overlapping lens, summed then capped
 # overturn a strong task-fit or specialty signal. The full library stays in the
 # pool either way.
 SHORTLIST_FAVOR_BONUS = 0.02
+HOME_DEPT_FAVOR_BONUS = 0.03  # D-05: favor-only nudge for the team's own domains
 
 # Maps each perspectiveTags vocab entry → task-text trigger phrases. Only the lens
 # a task EXPLICITLY invokes earns a bonus; no match → 0.0 for everyone.
@@ -2706,6 +2707,27 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
                 s["shortlist_favor_bonus"] = round(sbonus, 4)
                 s["base_score"] = round(s["base_score"] + sbonus, 4)
                 s["score"] = round(s["score"] + sbonus, 4)
+
+    # ── D-05 home-department domain FAVOR — additive-only, never-to-zero ──────
+    # With the NO-SHRINK pools (unfiltered teams keep the full library) the
+    # team's own craft domains no longer pre-qualify anyone, so a generic
+    # persona can win a craft task on a near-tie. Nudge personas whose domains
+    # overlap the team's home-department tags up by a small, CAPPED amount.
+    # It FAVORS, it never limits: no persona is removed, filtered or zero-scored.
+    _home_tags = {_norm_tag(t) for t in _dept_tags(department)}
+    _pc_home = paths.get("persona_categories")
+    if _home_tags and _pc_home and Path(_pc_home).exists():
+        try:
+            _home_meta = json.loads(Path(_pc_home).read_text(encoding="utf-8")).get("personas", {}) or {}
+        except Exception:
+            _home_meta = {}
+        for s in scored:
+            _info = _home_meta.get(s["persona_id"], {}) or {}
+            _ptags = {_norm_tag(t) for t in (_info.get("domain") or [])}
+            if _ptags & _home_tags:
+                s["home_dept_favor_bonus"] = HOME_DEPT_FAVOR_BONUS
+                s["base_score"] = round(s["base_score"] + HOME_DEPT_FAVOR_BONUS, 4)
+                s["score"] = round(s["score"] + HOME_DEPT_FAVOR_BONUS, 4)
 
     # ── Specialty (custom-tag) specialist bonus — DEPARTMENT-AGNOSTIC, additive-only ──
     # Reward the persona whose DISTINCTIVE custom[] specialty tags the task explicitly
