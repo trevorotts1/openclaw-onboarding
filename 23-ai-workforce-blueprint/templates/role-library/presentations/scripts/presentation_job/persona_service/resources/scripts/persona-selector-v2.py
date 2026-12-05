@@ -49,6 +49,7 @@ Usage:
         --format json
 """
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -493,70 +494,42 @@ DEPT_DOMAIN_TAGS = {
     "account-management": ["communication", "coaching", "strategy-innovation"],
     "billing-finance": ["finance", "operations"],
     "bugs": ["productivity-systems", "strategy-innovation", "operations"],
-    "client-experience-booking": ["leadership"],
     "crm": ["sales", "communication", "operations"],
-    "founding-member-concierge": ["leadership"],
     "healer": ["coaching", "personal-development", "mindset"],
-    "launch-operations": ["leadership"],
     "listings": ["marketing", "sales", "copywriting"],
     "logistics-fulfillment": ["operations", "productivity-systems"],
     "master-orchestrator": ["leadership"],
     "openclaw-maintenance": ["productivity-systems", "strategy-innovation", "operations"],
     "podcast": ["copywriting", "communication", "marketing"],
     "presentations": ["copywriting", "marketing", "communication"],
-    "product-production": ["leadership"],
     "quality-control": ["productivity-systems", "operations", "strategy-innovation"],
     "scheduling-dispatch": ["operations", "productivity-systems", "leadership"],
     "social-media": ["marketing", "communication", "copywriting"],
     # ── SPECIALTY-KEY COVERAGE SYNC (2026-12-04, Trevor SUP-1796395908) ──────
     # templates/role-library/_index.json now carries 68 department entries that
     # canonicalise to 68 canonical slugs. The entries ABOVE cover 33 of them; the
-    # 35 identities below are SPECIALTY-level keys, not the ten consolidated
-    # departments — the selector map is specialty-keyed. 33 are library-only
-    # identities build-workforce.py does NOT key, so they mirror its own
-    # dept_to_domains.get(slug, ["leadership"]) fallback. The 2 floor specialties
-    # build-workforce.py DOES key — app-development and funnels — mirror their
-    # real pools EXACTLY (app-development: strategy-innovation + productivity-
-    # systems; funnels: strategy-innovation + marketing + productivity-systems).
-    # Same doctrine as the 2026-07-03 sync above: the matrix (pool authoring) and
-    # this selector (Stage B filter) pre-qualify the SAME persona pool per slug.
-    # To enrich any of the 33 fallback identities, add them to build-workforce.py
-    # dept_to_domains FIRST, then mirror here, so the two sides never re-diverge.
+    # rest are SPECIALTY-level keys, not the ten consolidated departments — the
+    # selector map is specialty-keyed.
+    #
+    # P-01 (Fable review 2026-12-05, R-01/R-05): the 38 ["leadership"]-only
+    # entries that used to sit here narrowed a craft team's pool from 104 to the
+    # 36 leadership personas — 23 of 24 copywriting personas, 41 of 46 marketing
+    # personas and 32 of 40 sales personas became unreachable. Those 38 are
+    # DELETED; `_dept_tags()` now resolves such a team to its HOME department's
+    # union in department-groups.json (public-relations -> marketing-growth,
+    # copywriting -> marketing-growth, ...), so the team inherits a real craft
+    # pool. The FOUR kept below are deliberate leadership pools whose home group
+    # is leadership-planning or the orchestrator floor:
+    #   ai-ceo, brainstorming, future-launches, master-orchestrator.
+    # The two floor specialties build-workforce.py DOES key — app-development and
+    # funnels — mirror their real pools EXACTLY. Same doctrine as the 2026-07-03
+    # sync above: the matrix (pool authoring) and this selector (Stage B filter)
+    # pre-qualify the SAME persona pool per slug.
     "ai-ceo": ["leadership"],
-    "ai-workforce-build-office": ["leadership"],
-    "anthology": ["leadership"],
     "app-development": ["strategy-innovation", "productivity-systems"],
-    "automated-webinar": ["leadership"],
-    "black-woman-ink": ["leadership"],
     "brainstorming": ["leadership"],
-    "client-meeting-intelligence": ["leadership"],
-    "coaching": ["leadership"],
-    "community-builder": ["leadership"],
-    "content-clips": ["leadership"],
-    "copywriting": ["leadership"],
-    "courses": ["leadership"],
-    "fleet-operations-and-rescue": ["leadership"],
     "funnels": ["strategy-innovation", "marketing", "productivity-systems"],
     "future-launches": ["leadership"],
-    "leadership-development": ["leadership"],
-    "linkedin-crm": ["leadership"],
-    "my-ai-coach": ["leadership"],
-    "no-script": ["leadership"],
-    "podcast-sandbox-pilot": ["leadership"],
-    "product-development": ["leadership"],
-    "public-relations": ["leadership"],
-    "publishing-studio": ["leadership"],
-    "quiz-builder": ["leadership"],
-    "relationships": ["leadership"],
-    "rescue-rangers": ["leadership"],
-    "school-of-ai": ["leadership"],
-    "signature-quotes-hooks": ["leadership"],
-    "speaker-engagements": ["leadership"],
-    "speeches-thought-leadership-studio": ["leadership"],
-    "spiritual-development": ["leadership"],
-    "trevors-books": ["leadership"],
-    "zero-human-workforce": ["leadership"],
-    "zoom-google-meetings": ["leadership"],
     # ── TEN DEPARTMENT IDENTIFIERS (Fable plan WF-07, SUP-1796414607) ──────────
     # A task may arrive with a department identifier instead of a specialty. Each
     # identifier's pool is the UNION of its specialties' domain tags, so such a
@@ -577,6 +550,71 @@ DEPT_DOMAIN_TAGS = {
     "sales-partnerships": ["sales", "communication", "strategy-innovation", "marketing"],
     "technology-automation": ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
 }
+
+# ── P-01: explicit map entry WINS, otherwise the team's HOME department union ──
+# department-groups.json (one folder up from scripts/) is the single source the
+# ten departments are generated from. A team that is not itself a key inherits
+# the domain union of the department that owns it, so a craft team keeps a craft
+# pool instead of falling to the generic [] (which made Stage B a no-op) or to
+# ["leadership"] (which cut its pool to the 36 leadership personas).
+# Cached: the file is read at most once per process. A missing/unreadable file
+# returns {} so every lookup falls back to [] — never a crash, never a write.
+_DEPT_HOME_INDEX = None
+
+
+def _dept_home_index() -> dict:
+    """identity -> home department id, from department-groups.json.
+
+    Every specialty, library_only, compatibility and industry identity of a
+    department maps to that department's id; a department id maps to itself.
+    First home wins (the ten groups do not overlap by contract; the mirror test
+    T9 proves it anyway).
+    """
+    global _DEPT_HOME_INDEX
+    if _DEPT_HOME_INDEX is not None:
+        return _DEPT_HOME_INDEX
+    index: dict = {}
+    try:
+        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        data = json.loads(groups_path.read_text(encoding="utf-8"))
+        for dept_id, group in (data.get("departments") or {}).items():
+            if not isinstance(group, dict):
+                continue
+            index.setdefault(dept_id, dept_id)
+            for key in ("specialties", "library_only", "compatibility", "industry"):
+                for identity in (group.get(key) or []):
+                    if isinstance(identity, str):
+                        index.setdefault(identity, dept_id)
+    except Exception:
+        index = {}
+    _DEPT_HOME_INDEX = index
+    return index
+
+
+def _dept_tags(department: str) -> list:
+    """Domain tags for a department slug (P-01, Fable review R-01/R-05).
+
+    Resolution order:
+      1. an explicit DEPT_DOMAIN_TAGS entry wins;
+      2. otherwise the team's home department in department-groups.json, and
+         THAT department's explicit entry;
+      3. otherwise [] (the historical generic fallback — Stage B then keys off
+         the task category alone).
+    A missing department-groups.json returns [] rather than raising: the
+    selector must keep working on a partially installed box.
+    """
+    if not department:
+        return []
+    explicit = DEPT_DOMAIN_TAGS.get(department)
+    if explicit:
+        return list(explicit)
+    home = _dept_home_index().get(department)
+    if home and home != department:
+        inherited = DEPT_DOMAIN_TAGS.get(home)
+        if inherited:
+            return list(inherited)
+    return []
+
 
 # Maps infer-task-category.py category slugs → set of persona domain tags.
 # Only maps to domains that ACTUALLY EXIST in persona-categories.json:
@@ -653,6 +691,14 @@ def _norm_tag(s: str) -> str:
 # tiebreaker, never a dominant scoring term.
 PERSPECTIVE_BONUS_MAX = 0.05      # hard cap on the total perspective bonus
 PERSPECTIVE_BONUS_PER_TAG = 0.025 # per overlapping lens, summed then capped
+
+# P-04 (Fable review 2026-12-05, R-04): a department shortlist FAVORS, it never
+# LIMITS. One small, fixed, capped nudge for a persona named by the department's
+# own governing-personas.md — deliberately below the SOP-hint cap (0.30) and the
+# specialty cap (0.40), so a shortlist can break a near-tie upward but can never
+# overturn a strong task-fit or specialty signal. The full library stays in the
+# pool either way.
+SHORTLIST_FAVOR_BONUS = 0.02
 
 # Maps each perspectiveTags vocab entry → task-text trigger phrases. Only the lens
 # a task EXPLICITLY invokes earns a bonus; no match → 0.0 for everyone.
@@ -1083,6 +1129,71 @@ def _find_gemini_search() -> "Path | None":
     return None
 
 
+def _looks_like_persona_id(token: str) -> bool:
+    """True when `token` is shaped like a catalog persona id (author-book-slug)."""
+    import re as _re
+    return bool(_re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", token or ""))
+
+
+def _shortlist_candidates(paths: dict, department: str) -> list:
+    """P-04 (Fable review 2026-12-05, R-04): a department's shortlist FAVORS, it
+    does not LIMIT. Trevor did not choose, so the default build is apply.
+
+    Read `governing-personas.md` from the paths the builder actually writes:
+      company_dir/departments/<team>/governing-personas.md
+      company_dir/departments/<department>/<team>/governing-personas.md
+    and accept a persona id whether it is wrapped in backticks (what
+    create_role_workspaces.py writes) or plain. Only identifiers that exist in
+    the catalog count. Nothing is ever written to — a client's departments
+    shortlist file is part of the completion digest and stays untouched.
+
+    Returns [] when no usable file exists; the caller then behaves exactly as
+    before this change (the full pool is always kept either way).
+    """
+    import re as _re
+    company_dir = paths.get("company_dir")
+    if not company_dir:
+        return []
+    roots = [Path(company_dir)]
+    legacy = paths.get("company_root")
+    if legacy and Path(legacy) != Path(company_dir):
+        roots.append(Path(legacy))
+    candidates = []
+    for root in roots:
+        candidates += [
+            root / "departments" / department / "governing-personas.md",
+            root / "departments" / department / department / "governing-personas.md",
+            root / department / "governing-personas.md",
+        ]
+    catalog = set()
+    pc_file = paths.get("persona_categories")
+    if pc_file and Path(pc_file).exists():
+        try:
+            catalog = set((json.loads(Path(pc_file).read_text(
+                encoding="utf-8")).get("personas") or {}))
+        except Exception:
+            catalog = set()
+    for dept_path in candidates:
+        try:
+            if not dept_path.is_file():
+                continue
+            text = dept_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        tokens = []
+        # Backticked identifiers first (the builder's markdown-table form).
+        tokens += _re.findall(r"`([^`\s]+)`", text)
+        # Then plain identifiers (author names simply do not match the shape).
+        tokens += _re.findall(r"(?:^|[\s|,(])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=$|[\s|,).])",
+                              text, _re.MULTILINE)
+        ids = {t for t in tokens if _looks_like_persona_id(t)}
+        if catalog:
+            ids &= catalog
+        if ids:
+            return sorted(ids)
+    return []
+
+
 def _load_governing_personas(paths: dict, department: str) -> "list | None":
     """
     Stage A: load governing-personas.md for the department and return the
@@ -1139,8 +1250,9 @@ def _category_filter(candidates: list, department: str, task_text: str,
     if not categories_data:
         return candidates  # never-to-zero: Skill 22 not yet run
 
-    # Build normalised department tag set
-    raw_dept_tags = DEPT_DOMAIN_TAGS.get(department, [])
+    # Build normalised department tag set (P-01: explicit entry, else the team's
+    # home department union — see _dept_tags()).
+    raw_dept_tags = _dept_tags(department)
     dept_tags = {_norm_tag(t) for t in raw_dept_tags}
 
     # Add task-category-derived domain tags (Defect 3)
@@ -1296,16 +1408,17 @@ def build_candidate_pool(task_text: str, department: str, all_personas: list,
         except Exception:
             categories_data = {}
 
-    # Stage A — governing pool or full library (never-to-zero)
-    governing = _load_governing_personas(paths, department)
-    if governing:
-        pool_a = [p for p in governing if p in all_personas]
-        if not pool_a:
-            pool_a = all_personas  # governing list references personas not yet installed
-        pool_note = "governing-personas.md"
+    # Stage A — the FULL library, always (P-04: a department shortlist FAVORS, it
+    # does not LIMIT — the builder's own wording says the selector "may still draw
+    # a candidate from outside this pool", and limiting would pin a custom
+    # department to five personas). The shortlist is read for its FAVORED set and
+    # reported; it can never shrink the pool.
+    pool_a = list(all_personas)
+    shortlist = _shortlist_candidates(paths, department)
+    if shortlist:
+        pool_note = "all (governing-personas.md favors %d)" % len(shortlist)
     else:
-        pool_a = list(all_personas)
-        pool_note = "all (no governing-personas.md)"  # PRD literal — dashboard greps for this
+        pool_note = "all (no usable governing-personas.md)"
 
     # Stage B — category-tag filter (Defects 1-3 fixed; task_text feeds infer_task_category)
     pool_b = _category_filter(pool_a, department, task_text, categories_data)
@@ -1374,6 +1487,7 @@ def build_candidate_pool(task_text: str, department: str, all_personas: list,
         "hinted": len(hinted),
         "pool_source": pool_note,
         "semantic_engine": semantic_note,
+        "shortlist_favored": shortlist,
     }
     return candidates, funnel, semantic_order
 
@@ -2321,7 +2435,10 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     #     STAGE_D_LLM_FINALIST_CAP, LLM-score only the top-cap survivors by
     #     semantic rank (most task-relevant first).
     effective_scoring_mode = SCORING_MODE
-    governing_pool_exists = funnel.get("pool_source") == "governing-personas.md"
+    # P-04: the shortlist FAVORS but never limits, so it cannot bound LLM fan-out.
+    # Only a real semantic ranking can; otherwise the gate below still downgrades
+    # an unbounded fresh box to the cheap heuristic path.
+    governing_pool_exists = False
     have_semantic_rank = bool(semantic_order)
     funnel["scoring_mode_requested"] = SCORING_MODE
     if SCORING_MODE == "llm" and LLM_AVAILABLE:
@@ -2414,6 +2531,21 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
                     s["appendix_completeness_bonus"] = round(abonus, 4)
                     s["base_score"] = round(s["base_score"] + abonus, 4)
                     s["score"] = round(s["score"] + abonus, 4)
+
+    # ── P-04 shortlist FAVOR bonus — additive-only, never-to-zero ─────────────
+    # A department shortlist (governing-personas.md) nudges its personas up by a
+    # small, CAPPED amount. It never limits the pool (the full library stays a
+    # candidate) and never eliminates or zero-scores anyone. Inert when the
+    # department has no usable shortlist, so every existing box behaves exactly
+    # as before.
+    shortlist_ids = set(funnel.get("shortlist_favored") or [])
+    if shortlist_ids:
+        for s in scored:
+            if s["persona_id"] in shortlist_ids:
+                sbonus = SHORTLIST_FAVOR_BONUS
+                s["shortlist_favor_bonus"] = round(sbonus, 4)
+                s["base_score"] = round(s["base_score"] + sbonus, 4)
+                s["score"] = round(s["score"] + sbonus, 4)
 
     # ── Specialty (custom-tag) specialist bonus — DEPARTMENT-AGNOSTIC, additive-only ──
     # Reward the persona whose DISTINCTIVE custom[] specialty tags the task explicitly
@@ -2509,6 +2641,48 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
 
     top = picked  # selected persona (may not be score-rank #1 if sampled)
 
+    # ── P-05 (Fable review 2026-12-05, R-06): HONEST TIE HANDLING ─────────────
+    # The fallback scorer is flat: on a legal / presentation / bookkeeping task
+    # many personas tie at ~0.59, and the alphabetical first one used to win with
+    # no signal that the answer was arbitrary. When the top three are within 0.01
+    # AND there is no meaning ranking (Stage C produced nothing), say so:
+    #   tie: true + warning LOW_CONFIDENCE_SELECTION;
+    # and break the tie deterministically by the number of the persona's domain
+    # tags that overlap this department's pool, then by a stable hash of the task
+    # text + persona id (so equal-overlap picks are reproducible run to run, and
+    # never depend on alphabetical order).
+    tie_reported = False
+    if not have_semantic_rank and len(scored) >= 2:
+        top_score = scored[0]["score"]
+        contenders = [s for s in scored if (top_score - s["score"]) <= 0.01]
+        if len(contenders) >= 2:
+            tie_reported = True
+            personas_meta_tie: dict = {}
+            pc_file_tie = paths.get("persona_categories")
+            if pc_file_tie and Path(pc_file_tie).exists():
+                try:
+                    personas_meta_tie = (json.loads(
+                        Path(pc_file_tie).read_text(encoding="utf-8")).get("personas") or {})
+                except Exception:
+                    personas_meta_tie = {}
+            dept_tag_set = {_norm_tag(t) for t in _dept_tags(department)}
+            task_hash = hashlib.sha256((task or "").encode("utf-8")).hexdigest()
+
+            def _tie_key(s):
+                info = personas_meta_tie.get(s["persona_id"], {}) or {}
+                ptags = {_norm_tag(t) for t in (info.get("domain") or [])}
+                overlap = len(ptags & dept_tag_set)
+                stable = hashlib.sha256(
+                    (task_hash + s["persona_id"]).encode("utf-8")).hexdigest()
+                return (-overlap, stable)
+
+            tied_top = sorted(contenders, key=_tie_key)[0]
+            if tied_top["persona_id"] != top["persona_id"]:
+                top = tied_top
+                picked = tied_top
+                picked_idx = scored.index(tied_top)
+                was_sampled = False
+
     result = {
         "persona_id": top["persona_id"],
         "persona_name": top["persona_id"].replace("-", " ").title(),
@@ -2536,7 +2710,18 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
         },
         "breakdown": {"top_3": scored[:3]},
     }
-    if top["score"] < 0.5:
+    # P-05: the tie is reported on the selection itself (not only in the warning),
+    # so a caller can treat an honest tie differently from a confident pick even
+    # when the score is above 0.5.
+    if tie_reported:
+        result["tie"] = True
+        result.setdefault("tie_contenders", [c["persona_id"] for c in contenders])
+        if "warning" not in result:
+            result["warning"] = "LOW_CONFIDENCE_SELECTION"
+            result["message"] = (
+                "Top personas are within 0.01 and no meaning ranking was available "
+                "(tie broken by team-tag overlap, then a stable hash of the task).")
+    if top["score"] < 0.5 and not tie_reported:
         result["warning"] = "LOW_CONFIDENCE_SELECTION"
         result["message"] = f"Best persona scored {top['score']:.2f}. Consider adding more personas via Skill 22."
     return result
