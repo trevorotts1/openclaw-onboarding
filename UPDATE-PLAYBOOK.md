@@ -541,6 +541,55 @@ re-verifies. Run it with `--json` for the fleet ledger.
 
 ---
 
+## How to put a box back (ten-department migration)
+
+The Sunday roll may move a client's `departments/<specialty>/` folders into the
+ten-department layout (`departments/<department>/<specialty>/`, with the old
+path left behind as a relative link). The migration is digest-proved before it
+touches anything, so a refused run changes nothing. This section is for putting
+a box back if a move was applied and the client needs the old shape again.
+
+**Every command below runs with the real HOME — this is the client's own box.**
+
+1. Find the receipt. The updater writes it where the roll keeps its logs:
+
+   ```
+   ~/.openclaw/logs/migrate-departments-to-ten.receipt
+   ```
+
+   A manual run defaults to `departments/.migrate-departments-to-ten.receipt`
+   inside the tree. The receipt records every move and the completion digest of
+   versions 1, 2 and 3 BEFORE the migration.
+
+2. Roll back. This removes each old-path link, renames every folder back,
+   removes department folders left empty, and then proves the completion digest
+   equals the receipt's `before`:
+
+   ```
+   python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py \
+     --rollback --receipt ~/.openclaw/logs/migrate-departments-to-ten.receipt \
+     --departments <the company's departments tree>
+   ```
+
+   Exit 0 means the tree is back and the digest is proven equal. Exit 3 means it
+   could not prove the digest — **stop, read the message, do not hand-edit the
+   tree**; the receipt still holds the before values for a second attempt.
+
+3. Running the same rollback a second time is a no-op: it prints "nothing to
+   roll back" and exits 0. That is how you confirm the first run finished.
+
+4. A half-migrated box (folder moved, old-path link missing) is repaired, not
+   rolled back:
+
+   ```
+   ... --check --departments <tree>     # exits 1 and lists WOULD REPAIR lines
+   ... --apply --departments <tree>     # creates each missing link
+   ```
+
+   The link stays relative, so the tree keeps working if it is copied or moved.
+
+---
+
 ## Update Log
 After every update, append to ~/.openclaw/skills/.update-log:
 - Date and time

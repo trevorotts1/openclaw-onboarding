@@ -160,6 +160,112 @@ def plan_moves(departments_root, preserved=None, refused=None):
     return moves
 
 
+def plan_repairs(departments_root):
+    """F-04: every specialty inside a department whose old path is missing.
+
+    A box that was half-migrated (the folder moved into the ten-department
+    layout but the old-path link was never created, or was deleted) still opens
+    every new path but breaks every registered agent workspace that points at
+    ``departments/<specialty>``. Each such specialty is a repair, not a move.
+    """
+    root = Path(departments_root)
+    repairs = []
+    if not root.is_dir():
+        return repairs
+    for department, specialty, real in department_layout.iter_specialties(root):
+        if department == "custom":
+            continue
+        old = root / specialty
+        if old.exists() or old.is_symlink():
+            continue
+        # iter_specialties yields RESOLVED paths; the link must be relative to
+        # the tree as the client spells it, so rebuild it from the layout.
+        relative = "%s/%s" % (department, specialty)
+        repairs.append({"specialty": specialty, "department": department,
+                        "from": str(old), "to": str(real), "relative_target": relative})
+    return repairs
+
+
+def apply_repairs(departments_root, repairs):
+    """Create each missing old-path link; returns the ones actually created."""
+    root = Path(departments_root)
+    created = []
+    for repair in repairs:
+        old = Path(repair["from"])
+        if old.exists() or old.is_symlink():
+            continue
+        try:
+            old.symlink_to(repair["relative_target"], target_is_directory=True)
+        except OSError:
+            continue
+        created.append(repair)
+    return created
+
+
+def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
+    """F-04: put the box back exactly as the receipt's ``before`` digest saw it.
+
+    For each recorded move: remove the old-path link, rename the folder back,
+    then remove any department folder left empty (and the container marker).
+    Proves the completion digest equals the receipt's ``before``. Running it
+    twice is a no-op.
+    """
+    root = Path(departments_root)
+    receipt_file = Path(receipt_path)
+    try:
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print("ROLLBACK FAILED: cannot read receipt %s: %s" % (receipt_file, exc), file=sys.stderr)
+        return 3
+    moves = receipt.get("moves") or []
+    before = (receipt.get("digests") or {}).get("before") or {}
+
+    reverted = []
+    for move in reversed(moves):
+        specialty = move.get("specialty")
+        department = move.get("department")
+        if not specialty or not department:
+            continue
+        old = root / specialty
+        new = root / department / specialty
+        if old.is_symlink():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        if new.exists() and not old.exists():
+            try:
+                os.rename(new, old)
+                reverted.append({"specialty": specialty, "department": department})
+            except OSError as exc:
+                print("ROLLBACK FAILED: could not move %s back: %s" % (new, exc), file=sys.stderr)
+                return 3
+        # remove a now-empty department folder and its marker
+        container = root / department
+        if container.is_dir() and not container.is_symlink():
+            try:
+                if not any(container.iterdir()):
+                    container.rmdir()
+                else:
+                    marker = container / department_layout.CONTAINER_MARKER
+                    if marker.is_file() and len(list(container.iterdir())) == 1:
+                        marker.unlink()
+                        container.rmdir()
+            except OSError:
+                pass
+
+    after = {str(v): wc.artifact_digest(root, v) for v in versions}
+    if before and after != before:
+        print("ROLLBACK FAILED: digest after rollback does not equal the receipt's before\n"
+              "  before=%s\n  after =%s" % (before, after), file=sys.stderr)
+        return 3
+    if reverted:
+        print("rolled back %d department folder(s); digest equals the receipt's before" % len(reverted))
+    else:
+        print("nothing to roll back: already in the pre-migration layout")
+    return 0
+
+
 def find_conflicts(moves):
     return [m for m in moves if Path(m["to"]).exists()]
 
@@ -302,6 +408,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     preserved = []
     refused_departments = []
     moves = plan_moves(root, preserved, refused_departments)
+    repairs = plan_repairs(root)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
@@ -312,6 +419,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
+                              "repairs": repairs,
                               "preservedInPlace": preserved,
                               "refusedDepartments": refused_departments}, indent=2))
         else:
@@ -321,16 +429,19 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                 print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
             for refused_entry in refused_departments:
                 print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
-            print("%d move(s) pending; run with --apply" % len(moves) if moves
+            for repair in repairs:
+                print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
+            pending = len(moves) + len(repairs)
+            print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
             # pending job even when the folders are already in place.
-            if not moves and _receipt_says_reindex_pending(receipt_path):
+            if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
-        if not moves and _receipt_says_reindex_pending(receipt_path):
+        if not moves and not repairs and _receipt_says_reindex_pending(receipt_path):
             return 4
-        return 1 if moves else 0
+        return 1 if (moves or repairs) else 0
 
     receipt = {
         "version": 1,
@@ -340,6 +451,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "ok": False,
         "refused": False,
         "moves": moves,
+        "repairs": repairs,
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
         "conflicts": [],
@@ -368,6 +480,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
 
     _apply_moves(root, moves)
+    receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:
         receipt["error"] = "completion digest changed after the real move"
@@ -424,6 +537,8 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="report pending moves (default)")
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
+    mode.add_argument("--rollback", action="store_true",
+                      help="undo a recorded migration: remove links, move folders back, prove the digest")
     parser.add_argument("--reindex-cmd", default=None,
                         help="re-index command, run once (default: %s)" % DEFAULT_REINDEX_CMD)
     parser.add_argument("--reindex-timeout", type=int, default=DEFAULT_REINDEX_TIMEOUT_SECONDS,
@@ -434,6 +549,11 @@ def main(argv=None):
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
+
+    if args.rollback:
+        if not args.receipt:
+            parser.error("--rollback needs --receipt <path> from the run being undone")
+        return rollback(args.departments, args.receipt)
 
     return migrate(args.departments, apply=args.apply,
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
