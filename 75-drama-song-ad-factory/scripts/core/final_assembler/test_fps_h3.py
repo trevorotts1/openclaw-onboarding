@@ -86,9 +86,21 @@ class TestPolicy(unittest.TestCase):
         fc = argv[argv.index("-filter_complex") + 1]
         self.assertNotIn("minterpolate", fc)
         self.assertIn("fps=24", fc)      # Kling drops to the master rate
-        # The H3 chain (second segment) is a pure pass-through.
+        # The H3 chain (second segment) is a pure pass-through: its source is
+        # already 24, so the chain's `fps=24` is an identity copy (one output
+        # frame per input frame, nothing dropped or invented). The master
+        # rate is declared on EVERY chain because ffmpeg 7.1's xfade refuses
+        # a link whose declared rate is 1/0 (trim+settb leave it unknown):
+        # "The inputs needs to be a constant frame rate; current rate of 1/0
+        # is invalid". ffmpeg 8/9 dropped that check, so the assertion that
+        # once held here (no fps filter on the H3 chain) is the wrong
+        # contract -- the real one is: the H3 segment declares source 24 ->
+        # output 24 and never interpolates.
         segs = fc.split(";")
-        self.assertNotIn("fps=", segs[1])
+        self.assertEqual(plan["segments"][1]["source_fps"], 24.0)
+        self.assertEqual(plan["segments"][1]["output_fps"], 24.0)
+        self.assertNotIn("minterpolate", segs[1])
+        self.assertIn("fps=24", segs[1])
 
 
 class TestSegmentDupCheck(unittest.TestCase):
