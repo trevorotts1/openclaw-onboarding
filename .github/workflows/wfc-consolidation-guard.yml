@@ -52,6 +52,10 @@ jobs:
         run: bash tests/unit/wf12-scripts-both-layouts.test.sh
       - name: WF-12 install preserves SOP symlinks
         run: bash tests/unit/wf12-install-preserves-sop-symlinks.test.sh
+      # P-08 (R-11): the eight review examples through the real selector, each
+      # filed under its team and its department.
+      - name: Double persona routing
+        run: python3 -B tests/unit/test_double_persona_routing.py
       # F-13: later items add tests by file name only; no workflow edit needed.
       # An empty pattern is a failure, never a silent pass.
       - name: Every pattern-discovered wfc test
