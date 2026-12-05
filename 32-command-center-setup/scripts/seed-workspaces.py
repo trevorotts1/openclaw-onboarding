@@ -37,6 +37,15 @@ for _su in (Path.home() / ".openclaw" / "skills" / "shared-utils",
             Path("/data/.openclaw/skills/shared-utils")):
     if _su.is_dir() and str(_su) not in sys.path:
         sys.path.append(str(_su))
+# One reader for the old and new departments layouts. WF-12 / SUP-1796414607.
+for _cand in (
+    Path(__file__).resolve().parents[2] / "23-ai-workforce-blueprint" / "scripts",
+    Path.home() / ".openclaw" / "skills" / "23-ai-workforce-blueprint" / "scripts",
+    Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+import department_layout  # noqa: E402
 try:
     from resolve_db import find_dashboard_db as _shared_find_dashboard_db  # type: ignore
     _HAS_SHARED_RESOLVER = True
@@ -381,12 +390,12 @@ def scan_skill23_workspaces():
             continue
         # Store parent folder name as potential company name
         parent_folder_name = ws_dir.parent.name if ws_dir.name == "command-center" else ws_dir.name
-        for folder in sorted(ws_dir.iterdir()):
-            if folder.is_dir() and not folder.name.startswith('.'):
+        for _department, _name, folder in department_layout.iter_specialties(ws_dir):
+            if not _name.startswith('.'):
                 # PRD 1.5: use the shared canonical_dept_slug normaliser so the folder-
                 # scanning path and the departments.json path produce identical ids.
                 # Handles "dept-" prefix, "-dept" suffix, spaces, underscores, mixed case.
-                dept_id = _canonical_dept_slug(folder.name)
+                dept_id = _canonical_dept_slug(_name)
                 if not dept_id:
                     continue
                 dept_name = dept_id.replace('-', ' ').replace('_', ' ').title()

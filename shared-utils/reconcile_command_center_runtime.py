@@ -9,6 +9,10 @@ This helper repairs only those unpopulated states from this box's durable Skill
 * identity: ``.workforce-build-state.json`` and the matching ZHC
   ``company-config.json``.
 
+WF-12 (SUP-1796414607): this helper reads departments.json, never the
+departments folder, so both the old and the new departments layouts are read
+identically; no department_layout.py walk is needed here.
+
 It never selects a different company's most-recent file, never invents a
 company name, and never overwrites a non-empty departments list, a non-template
 company name, or a non-empty logo URL. Writes are atomic and re-running is a

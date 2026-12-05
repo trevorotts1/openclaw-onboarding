@@ -34,6 +34,17 @@ SHARED_UTILS = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared-utils")
 )
 
+# One reader for the old and new departments layouts. WF-12 / SUP-1796414607.
+for _cand in (
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                 "23-ai-workforce-blueprint", "scripts"),
+    os.path.expanduser("~/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+    "/data/.openclaw/skills/23-ai-workforce-blueprint/scripts",
+):
+    if os.path.isdir(_cand) and _cand not in sys.path:
+        sys.path.insert(0, _cand)
+import department_layout  # noqa: E402
+
 
 def load_json(path: str) -> dict:
     try:
@@ -92,15 +103,8 @@ def collect_departments(company_root: str) -> list:
     base = os.path.join(company_root, "departments") if company_root else ""
     if not base or not os.path.isdir(base):
         return []
-    try:
-        slugs = sorted(os.listdir(base))
-    except OSError:
-        return []
     departments = []
-    for slug in slugs:
-        dept_dir = os.path.join(base, slug)
-        if not os.path.isdir(dept_dir):
-            continue
+    for _department, slug, dept_dir in department_layout.iter_specialties(base):
         roles = 0
         try:
             entries = sorted(os.listdir(dept_dir))

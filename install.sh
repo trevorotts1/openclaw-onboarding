@@ -4000,7 +4000,10 @@ if [ ! -d "$TEMP_EXTRACT/openclaw-onboarding-main" ]; then
     exit 1
 fi
 
-cp -r "$TEMP_EXTRACT/openclaw-onboarding-main/"* "$ONBOARDING_DIR/"
+# -R (NOT -r): the move keeps every old SOP path as a relative symbolic link, and
+# BSD cp -r dereferences links while cp -R preserves them. -R also preserves them
+# on GNU cp. WF-12 / Fable plan, SUP-1796414607.
+cp -R "$TEMP_EXTRACT/openclaw-onboarding-main/"* "$ONBOARDING_DIR/"
 rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
 
 success "Extracted to $ONBOARDING_DIR"
@@ -4185,11 +4188,9 @@ X11EOF
                 # Skip core .md files - handled surgically
                 ;;
             *)
-                if [ -d "$ITEM" ]; then
-                    cp -r "$ITEM" "$SKILLS_DIR/$SKILL_NAME/"
-                else
-                    cp "$ITEM" "$SKILLS_DIR/$SKILL_NAME/"
-                fi
+                # -R preserves the relative symlink that keeps an old SOP path
+                # open (cp -r / plain cp dereference it into a real copy).
+                cp -R "$ITEM" "$SKILLS_DIR/$SKILL_NAME/"
                 ;;
         esac
     done
@@ -4289,7 +4290,7 @@ fi
 
 # Copy scripts folder
 if [ -d "$ONBOARDING_DIR/scripts" ]; then
-    cp -r "$ONBOARDING_DIR/scripts" "$SKILLS_DIR/../"
+    cp -R "$ONBOARDING_DIR/scripts" "$SKILLS_DIR/../"
 fi
 
 # >>> GHL-MCP-RETIREMENT-SCRIPTS-BEGIN
@@ -4396,7 +4397,7 @@ fi
 # v10.5.1: Install shared-utils to skills root for v2.1 helper imports
 if [ -d "$ONBOARDING_DIR/shared-utils" ]; then
     mkdir -p "$SKILLS_DIR/shared-utils"
-    cp -r "$ONBOARDING_DIR/shared-utils/." "$SKILLS_DIR/shared-utils/"
+    cp -R "$ONBOARDING_DIR/shared-utils/." "$SKILLS_DIR/shared-utils/"
     chmod +x "$SKILLS_DIR/shared-utils/"*.sh 2>/dev/null || true
     chmod +x "$SKILLS_DIR/shared-utils/"*.py 2>/dev/null || true
     success "shared-utils installed to $SKILLS_DIR/shared-utils"
@@ -4475,7 +4476,7 @@ fi
 # wiring FAILed with a FATAL looking for funnel/presentation/video/ad SOPs.
 if [ -d "$ONBOARDING_DIR/universal-sops" ]; then
     mkdir -p "$SKILLS_DIR/universal-sops"
-    cp -r "$ONBOARDING_DIR/universal-sops/." "$SKILLS_DIR/universal-sops/"
+    cp -R "$ONBOARDING_DIR/universal-sops/." "$SKILLS_DIR/universal-sops/"
     success "universal-sops installed to $SKILLS_DIR/universal-sops"
 fi
 

@@ -51,6 +51,10 @@ ponytail: caller-roster-driven rank_roles/accept_role scoring lands here when
 a roster rides the wire for ROLE selection; the refusal is the truthful v1,
 not a stub.
 """
+# WF-12 (SUP-1796414607): no filesystem department walk here. Departments come
+# from the caller's catalog, the role index or the standard floor, so the old
+# departments/<specialty> and the new departments/<department>/<specialty>
+# layouts are already read identically; department_layout.py is not needed.
 
 from __future__ import annotations
 
