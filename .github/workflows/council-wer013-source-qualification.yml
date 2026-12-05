@@ -6,7 +6,9 @@ on:
     paths:
       - "77-council-of-wise-elders/runtime/src/sources/**"
       - "22-book-to-persona-coaching-leadership-system/persona-categories.json"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json"
       - "22-book-to-persona-coaching-leadership-system/personas/**"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**"
       - "77-council-of-wise-elders/runtime/scripts/audit-advisor-sources.ts"
       - "77-council-of-wise-elders/runtime/tests/wer013-primary-coverage.test.ts"
       - "77-council-of-wise-elders/runtime/tests/wer013-skill22-preservation.test.ts"

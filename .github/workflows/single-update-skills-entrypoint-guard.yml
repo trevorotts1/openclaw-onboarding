@@ -32,6 +32,7 @@ on:
       - "UPDATE-PLAYBOOK.md"
       - "Start Here.md"
       - "22-book-to-persona-coaching-leadership-system/INSTALL.md"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md"
       - "32-command-center-setup/CORE_UPDATES.md"
       - ".github/workflows/single-update-skills-entrypoint-guard.yml"
   pull_request:
@@ -47,6 +48,7 @@ on:
       - "UPDATE-PLAYBOOK.md"
       - "Start Here.md"
       - "22-book-to-persona-coaching-leadership-system/INSTALL.md"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md"
       - "32-command-center-setup/CORE_UPDATES.md"
       - ".github/workflows/single-update-skills-entrypoint-guard.yml"
 

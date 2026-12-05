@@ -11,10 +11,15 @@ on:
     branches: [main]
     paths:
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py
       - 51-signature-presentation/intake/sp-8-questions.json
       - 51-signature-presentation/scripts/intake_trace_check.py
       - tests/unit/u054-interview-a11y.test.sh
@@ -24,10 +29,15 @@ on:
     branches: [main]
     paths:
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json
       - 23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py
       - 51-signature-presentation/intake/sp-8-questions.json
       - 51-signature-presentation/scripts/intake_trace_check.py
       - tests/unit/u054-interview-a11y.test.sh

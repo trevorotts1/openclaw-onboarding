@@ -39,6 +39,7 @@ on:
       - 'shared-utils/signature_launch*/**'
       - 'shared-utils/client_intake/**'
       - 'universal-sops/funnel-craft/**'
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/funnel-craft/**"
       - 'scripts/bump-version.sh'
       - 'scripts/check-doc-currency-guards.sh'
       - '.github/workflows/launch-family-seams.yml'

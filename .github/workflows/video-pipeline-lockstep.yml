@@ -44,9 +44,13 @@ on:
       - "47-movie-producer/Dockerfile"
       - "47-movie-producer/preflight.sh"
       - "universal-sops/video-pipeline-craft/VIDEO-PIPELINE-MANIFEST.json"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/video-pipeline-craft/VIDEO-PIPELINE-MANIFEST.json"
       - "universal-sops/video-pipeline-craft/MASTER-VIDEO-QC-AUTOFAIL-RULESET.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/video-pipeline-craft/MASTER-VIDEO-QC-AUTOFAIL-RULESET.md"
       - "23-ai-workforce-blueprint/templates/role-library/video/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/video/*.md"
       - "23-ai-workforce-blueprint/templates/role-library/video/sops/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/video/sops/*.md"
       - ".github/workflows/video-pipeline-lockstep.yml"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -68,9 +72,13 @@ on:
       - "47-movie-producer/Dockerfile"
       - "47-movie-producer/preflight.sh"
       - "universal-sops/video-pipeline-craft/VIDEO-PIPELINE-MANIFEST.json"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/video-pipeline-craft/VIDEO-PIPELINE-MANIFEST.json"
       - "universal-sops/video-pipeline-craft/MASTER-VIDEO-QC-AUTOFAIL-RULESET.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/video-pipeline-craft/MASTER-VIDEO-QC-AUTOFAIL-RULESET.md"
       - "23-ai-workforce-blueprint/templates/role-library/video/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/video/*.md"
       - "23-ai-workforce-blueprint/templates/role-library/video/sops/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/video/sops/*.md"
       - ".github/workflows/video-pipeline-lockstep.yml"
 
 concurrency:

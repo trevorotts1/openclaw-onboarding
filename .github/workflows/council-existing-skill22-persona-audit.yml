@@ -5,7 +5,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "22-book-to-persona-coaching-leadership-system/personas/**"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**"
       - "22-book-to-persona-coaching-leadership-system/persona-categories.json"
+      - "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json"
       - "77-council-of-wise-elders/runtime/src/contracts/enums.ts"
       - "77-council-of-wise-elders/SKILL.md"
       - "77-council-of-wise-elders/scripts/audit-skill22-personas.mjs"
