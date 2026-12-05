@@ -7616,6 +7616,51 @@ def get_personas_for_category(categories_data, domain_tag):
     return matches
 
 
+def _dept_home_index() -> dict:
+    """identity -> home department id, from department-groups.json (P-01).
+    Every specialty / library_only / compatibility / industry identity of a
+    department maps to that department's id; a department id maps to itself.
+    Cached per process. A missing or unreadable file returns {} so every lookup
+    falls back to the caller's own default — never a crash, never a write.
+    """
+    global _DEPT_HOME_INDEX_BW
+    if _DEPT_HOME_INDEX_BW is not None:
+        return _DEPT_HOME_INDEX_BW
+    index: dict = {}
+    try:
+        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        data = json.loads(groups_path.read_text(encoding="utf-8"))
+        for dept_id, group in (data.get("departments") or {}).items():
+            if not isinstance(group, dict):
+                continue
+            index.setdefault(dept_id, dept_id)
+            for key in ("specialties", "library_only", "compatibility", "industry"):
+                for identity in (group.get(key) or []):
+                    if isinstance(identity, str):
+                        index.setdefault(identity, dept_id)
+    except Exception:
+        index = {}
+    _DEPT_HOME_INDEX_BW = index
+    return index
+
+
+_DEPT_HOME_INDEX_BW = None
+
+
+def _dept_domains_with_home(dept_to_domains: dict, dept_id: str,
+                            default: list) -> list:
+    """Resolve a department's domain list the way persona-selector-v2._dept_tags
+    does (P-01): explicit key wins; otherwise the team's HOME department entry in
+    department-groups.json; otherwise `default`. Keeps the persona matrix and the
+    selector pre-qualifying the SAME pool per slug."""
+    if dept_id in dept_to_domains:
+        return dept_to_domains[dept_id]
+    home = _dept_home_index().get(dept_id)
+    if home and home != dept_id and home in dept_to_domains:
+        return dept_to_domains[home]
+    return default
+
+
 def create_governing_personas_md(dept_id, dept_info, categories_data):
     """
     Create governing-personas.md for a department.
@@ -7686,19 +7731,38 @@ def create_governing_personas_md(dept_id, dept_info, categories_data):
         # --- WF-10 (2026-12-04): the TEN department ids, each the UNION of its
         # specialties' domains, so a build that keys personas on a department
         # (not a specialty) still gets a matched pool instead of ['leadership'].
-        "marketing-growth": ["marketing", "copywriting", "communication", "leadership", "strategy-innovation"],
-        "sales-partnerships": ["sales", "communication", "strategy-innovation"],
-        "finance-legal": ["finance", "operations", "communication", "strategy-innovation"],
-        "customer-success": ["communication", "coaching", "strategy-innovation"],
-        "creative-media": ["marketing", "communication", "copywriting"],
-        "technology-automation": ["strategy-innovation", "marketing", "productivity-systems", "sales", "communication", "operations", "software-craft"],
-        "operations-delivery": ["operations", "productivity-systems", "leadership"],
+        # P-01 (2026-12-05): these values are now BYTE-IDENTICAL to
+        # persona-selector-v2.py DEPT_DOMAIN_TAGS — the selector's ten entries are
+        # the exact unions of the specialty entries above, and the mirror test T5
+        # fails if the matrix authors a domain the selector cannot see.
+        "marketing-growth": ["marketing", "copywriting", "communication", "sales", "strategy-innovation"],
+        "sales-partnerships": ["sales", "communication", "strategy-innovation", "marketing"],
+        "finance-legal": ["finance", "operations", "strategy-innovation", "leadership"],
+        "customer-success": ["communication", "operations", "coaching", "strategy-innovation"],
+        "creative-media": ["copywriting", "communication", "marketing", "video", "editing", "montage", "visual-storytelling"],
+        "technology-automation": ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
+        "operations-delivery": ["leadership", "strategy-innovation", "productivity-systems", "operations"],
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
-        "leadership-planning": ["strategy-innovation", "operations", "leadership"],
-        "personal-assistance": ["operations", "leadership", "productivity-systems"],
+        "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
+        "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # P-01: the four deliberate leadership pools that stay explicit (their home
+        # group is leadership-planning / the orchestrator floor). Mirrored here so
+        # matrix and selector agree exactly.
+        "ai-ceo": ["leadership"],
+        "brainstorming": ["leadership"],
+        "future-launches": ["leadership"],
+        "master-orchestrator": ["leadership"],
     }
 
-    domains = dept_to_domains.get(dept_id, ["leadership"])
+    # P-01 (Fable review 2026-12-05, R-01/R-05): the 38 ["leadership"]-only
+    # specialty entries that used to sit in this table (and its twin in
+    # generate_persona_matrix) narrowed a craft team's pool to the 36 leadership
+    # personas. They are DELETED; a team that is not a key now inherits the
+    # domain union of its HOME department in department-groups.json, exactly as
+    # persona-selector-v2.py `_dept_tags()` does, so the two sides still mirror.
+    # The four deliberate leadership pools (ai-ceo, brainstorming,
+    # future-launches, master-orchestrator) stay as explicit keys.
+    domains = _dept_domains_with_home(dept_to_domains, dept_id, ["leadership"])
     all_matches = []
     seen = set()
 
@@ -8371,16 +8435,27 @@ def generate_persona_matrix(departments, persona_categories, company_name):
         # --- WF-10 (2026-12-04): the TEN department ids, each the UNION of its
         # specialties' domains, so a build that keys personas on a department
         # (not a specialty) still gets a matched pool instead of ['leadership'].
-        "marketing-growth": ["marketing", "copywriting", "communication", "leadership", "strategy-innovation"],
-        "sales-partnerships": ["sales", "communication", "strategy-innovation"],
-        "finance-legal": ["finance", "operations", "communication", "strategy-innovation"],
-        "customer-success": ["communication", "coaching", "strategy-innovation"],
-        "creative-media": ["marketing", "communication", "copywriting"],
-        "technology-automation": ["strategy-innovation", "marketing", "productivity-systems", "sales", "communication", "operations", "software-craft"],
-        "operations-delivery": ["operations", "productivity-systems", "leadership"],
+        # P-01 (2026-12-05): these values are now BYTE-IDENTICAL to
+        # persona-selector-v2.py DEPT_DOMAIN_TAGS — the selector's ten entries are
+        # the exact unions of the specialty entries above, and the mirror test T5
+        # fails if the matrix authors a domain the selector cannot see.
+        "marketing-growth": ["marketing", "copywriting", "communication", "sales", "strategy-innovation"],
+        "sales-partnerships": ["sales", "communication", "strategy-innovation", "marketing"],
+        "finance-legal": ["finance", "operations", "strategy-innovation", "leadership"],
+        "customer-success": ["communication", "operations", "coaching", "strategy-innovation"],
+        "creative-media": ["copywriting", "communication", "marketing", "video", "editing", "montage", "visual-storytelling"],
+        "technology-automation": ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
+        "operations-delivery": ["leadership", "strategy-innovation", "productivity-systems", "operations"],
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
-        "leadership-planning": ["strategy-innovation", "operations", "leadership"],
-        "personal-assistance": ["operations", "leadership", "productivity-systems"],
+        "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
+        "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # P-01: the four deliberate leadership pools that stay explicit (their home
+        # group is leadership-planning / the orchestrator floor). Mirrored here so
+        # matrix and selector agree exactly.
+        "ai-ceo": ["leadership"],
+        "brainstorming": ["leadership"],
+        "future-launches": ["leadership"],
+        "master-orchestrator": ["leadership"],
     }
 
     content = f"""# Persona Matrix - {company_name}
@@ -8409,7 +8484,10 @@ Catalog version: {(persona_categories or {}).get('version', 'unversioned')}.
 """
 
     for dept_id, dept_info in departments.items():
-        domains = dept_to_domains.get(dept_id, [])
+        # P-01: explicit key, else the team's HOME department union (same rule as
+        # persona-selector-v2._dept_tags), so the matrix never authors a pool the
+        # selector cannot see.
+        domains = _dept_domains_with_home(dept_to_domains, dept_id, [])
         matched_personas = []
 
         if persona_categories and "personas" in persona_categories:

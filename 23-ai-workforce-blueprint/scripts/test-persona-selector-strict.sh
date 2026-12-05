@@ -97,6 +97,37 @@ else
   fail "--strict + healthy match -> exit $rc persona_id=$pid (expected exit 0 + a persona)"
 fi
 
+# ── P-05 (Fable review 2026-12-05, R-06): HONEST TIE HANDLING ─────────────────
+# On the flat fallback scorer a legal contract task puts the top three within
+# 0.01 with no meaning ranking. The selector must now SAY SO (tie: true plus the
+# LOW_CONFIDENCE_SELECTION warning) and must break the tie by team-tag overlap,
+# then a stable hash of the task — never by alphabetical order. The three
+# formerly-colliding cases (legal / presentation / bookkeeping) must no longer
+# all return the same persona.
+out_legal="$(run_seeded "Review the legal contract question about liability" legal 2>/dev/null)"
+tie="$(printf '%s' "$out_legal" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tie"))' 2>/dev/null)"
+lwarn="$(printf '%s' "$out_legal" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("warning"))' 2>/dev/null)"
+p_legal_1="$(printf '%s' "$out_legal" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("persona_id"))' 2>/dev/null)"
+[ "$tie" = "True" ] && pass "P-05 tied legal task reports tie:true" \
+                    || fail "P-05 tied legal task tie=$tie (expected True)"
+[ "$lwarn" = "LOW_CONFIDENCE_SELECTION" ] && pass "P-05 tied legal task warns LOW_CONFIDENCE_SELECTION" \
+                    || fail "P-05 tied legal task warning=$lwarn (expected LOW_CONFIDENCE_SELECTION)"
+
+# Determinism: the same task must pick the same persona twice (stable-hash break).
+p_legal_2="$(run_seeded "Review the legal contract question about liability" legal 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("persona_id"))' 2>/dev/null)"
+[ -n "$p_legal_1" ] && [ "$p_legal_1" = "$p_legal_2" ] \
+  && pass "P-05 tie-break is deterministic across two runs ($p_legal_1)" \
+  || fail "P-05 tie-break NOT deterministic: $p_legal_1 vs $p_legal_2"
+
+p_pres="$(run_seeded "Build a presentation deck for the quarterly review" presentations 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("persona_id"))' 2>/dev/null)"
+p_book="$(run_seeded "Do the monthly bookkeeping and reconcile the bank statement" billing-finance 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("persona_id"))' 2>/dev/null)"
+if [ -n "$p_legal_1" ] && [ -n "$p_pres" ] && [ -n "$p_book" ] \
+   && [ "$p_legal_1" != "$p_pres" ] && [ "$p_pres" != "$p_book" ] && [ "$p_legal_1" != "$p_book" ]; then
+  pass "P-05 legal/presentation/bookkeeping no longer collide ($p_legal_1 / $p_pres / $p_book)"
+else
+  fail "P-05 legal/presentation/bookkeeping still collide or empty ($p_legal_1 / $p_pres / $p_book)"
+fi
+
 echo ""
 echo "========================================"
 echo "RESULTS: $PASS passed, $FAIL failed"
