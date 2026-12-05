@@ -32,6 +32,7 @@ figures out who handles it and routes it for you.
 
 Reach for this department when you want any of the following:
 
+- You own the go-to-market motion for every launch: positioning and offer framing.
 - Operational engine that keeps every active launch on track  -  tracking every milestone, chasing every owner.
 
 If you are not sure whether a request belongs here, ask anyway. The department
@@ -69,14 +70,14 @@ and it will pick the right one, or you can ask for a specialist by name.
 
 | Specialist | What it is for |
 | --- | --- |
-| **Go To Market Specialist** | Owns the Go To Market Specialist work. |
+| **Go To Market Specialist** | You own the go-to-market motion for every launch: positioning and offer framing, audience and channel selection. |
 | **Launch Manager** | Operational engine that keeps every active launch on track  -  tracking every milestone, chasing every owner. |
 
 ### What each specialist is for
 
 **Go To Market Specialist**
 
-- *What it is for:* Owns the Go To Market Specialist work.
+- *What it is for:* You own the go-to-market motion for every launch: positioning and offer framing, audience and channel selection.
 
 **Launch Manager**
 

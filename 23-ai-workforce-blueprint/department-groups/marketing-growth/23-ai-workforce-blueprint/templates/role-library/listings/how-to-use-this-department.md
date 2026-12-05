@@ -32,6 +32,7 @@ figures out who handles it and routes it for you.
 
 Reach for this department when you want any of the following:
 
+- You author new listings end to end: title, description, keywords, bullet points, and the imagery brief.
 - Distribution and platform-operations engine of the Listings department.
 
 If you are not sure whether a request belongs here, ask anyway. The department
@@ -69,14 +70,14 @@ and it will pick the right one, or you can ask for a specialist by name.
 
 | Specialist | What it is for |
 | --- | --- |
-| **Listing Creator** | Owns the Listing Creator work. |
+| **Listing Creator** | You author new listings end to end: title, description, keywords, bullet points, and the imagery brief. |
 | **Marketplace Specialist** | Distribution and platform-operations engine of the Listings department. |
 
 ### What each specialist is for
 
 **Listing Creator**
 
-- *What it is for:* Owns the Listing Creator work.
+- *What it is for:* You author new listings end to end: title, description, keywords, bullet points, and the imagery brief.
 
 **Marketplace Specialist**
 
