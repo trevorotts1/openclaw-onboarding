@@ -69,6 +69,138 @@ REINDEX_PROBE_ARGS = ("memory", "index", "--help")
 REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
 
 
+def _workspace_dirs():
+    """Every OpenClaw workspace this box may hold a company tree under."""
+    dirs = []
+    explicit = os.environ.get("OC_CONFIG", "").strip()
+    if explicit:
+        dirs.append(Path(explicit) / "workspace")
+    home = Path.home()
+    dirs.append(home / ".openclaw" / "workspace")
+    if Path("/data/.openclaw").is_dir():
+        dirs.append(Path("/data/.openclaw") / "workspace")
+    seen, unique = set(), []
+    for d in dirs:
+        if str(d) not in seen:
+            seen.add(str(d)); unique.append(d)
+    return unique
+
+
+def resolve_departments_trees():
+    """F-05: every DISTINCT departments tree on this box, in the plan's order.
+
+    Sources, in order:
+      1. buildArtifactVerification.root from .workforce-build-state.json
+      2. _qc_paths.resolve_live_departments_dir
+      3. shared-utils/detect_platform.py known_company_roots -> <root>/<slug>/departments
+      4. $ZERO_HUMAN_COMPANY_DIR
+      5. <openclaw>/workspace/zero-human-company/*/departments
+      6. <openclaw>/workspace/departments
+      7. ~/clawd/zero-human-company/*/departments
+      8. ~/clawd/zhc/*/departments
+    With nothing found, `searched` names every place above.
+    """
+    found, searched = [], []
+
+    def add(path, source):
+        try:
+            p = Path(path)
+        except (TypeError, ValueError):
+            return
+        if not p.is_dir():
+            return
+        resolved = str(p.resolve())
+        for existing in found:
+            if str(Path(existing["path"]).resolve()) == resolved:
+                return
+        found.append({"path": str(p), "source": source})
+
+    # 1. the build state's own root
+    state_files = []
+    explicit_state = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip()
+    if explicit_state:
+        state_files.append(Path(explicit_state))
+    for workspace in _workspace_dirs():
+        state_files.append(workspace / ".workforce-build-state.json")
+    for state_file in state_files:
+        searched.append(str(state_file))
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        root = (state.get("buildArtifactVerification") or {}).get("root")
+        if isinstance(root, str) and root.strip():
+            add(root, "buildArtifactVerification.root")
+
+    # 2. the one live-departments resolver
+    try:
+        import _qc_paths  # noqa: E402
+        for workspace in _workspace_dirs():
+            searched.append("_qc_paths.resolve_live_departments_dir(%s)" % workspace)
+            try:
+                state = json.loads((workspace / ".workforce-build-state.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            live, _reason = _qc_paths.resolve_live_departments_dir(state, workspace)
+            if live is not None:
+                add(live, "_qc_paths.resolve_live_departments_dir")
+    except Exception:  # noqa: BLE001 - a missing helper must not stop the search
+        searched.append("_qc_paths (unavailable)")
+
+    # 3. detect_platform.known_company_roots
+    try:
+        sys.path.insert(0, str(SCRIPT_DIR.parent.parent / "shared-utils"))
+        import detect_platform  # noqa: E402
+        platform = "vps" if Path("/data/.openclaw").is_dir() else "mac"
+        for workspace in _workspace_dirs():
+            for root in detect_platform.known_company_roots(platform, workspace):
+                searched.append(str(root))
+                try:
+                    companies = sorted(p for p in Path(root).iterdir() if p.is_dir())
+                except OSError:
+                    continue
+                for company in companies:
+                    add(company / "departments", "known_company_roots")
+    except Exception:  # noqa: BLE001
+        searched.append("detect_platform.known_company_roots (unavailable)")
+
+    # 4. explicit override
+    zhc = os.environ.get("ZERO_HUMAN_COMPANY_DIR", "").strip()
+    searched.append("$ZERO_HUMAN_COMPANY_DIR")
+    if zhc:
+        add(Path(zhc) / "departments", "$ZERO_HUMAN_COMPANY_DIR")
+
+    # 5 and 6. workspace
+    for workspace in _workspace_dirs():
+        patterns = ((workspace / "zero-human-company", "workspace/zero-human-company/*"),
+                    (workspace, "workspace/departments"))
+        for base, source in patterns:
+            searched.append(str(base))
+            if source.endswith("/*"):
+                try:
+                    companies = sorted(p for p in base.iterdir() if p.is_dir())
+                except OSError:
+                    continue
+                for company in companies:
+                    add(company / "departments", source)
+            else:
+                add(base / "departments", source)
+
+    # 7 and 8. legacy clawd trees
+    home = Path.home()
+    for base, source in ((home / "clawd" / "zero-human-company", "~/clawd/zero-human-company/*"),
+                         (home / "clawd" / "zhc", "~/clawd/zhc/*")):
+        searched.append(str(base))
+        try:
+            companies = sorted(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for company in companies:
+            add(company / "departments", source)
+
+    return found, searched
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -539,6 +671,8 @@ def main(argv=None):
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
     mode.add_argument("--rollback", action="store_true",
                       help="undo a recorded migration: remove links, move folders back, prove the digest")
+    mode.add_argument("--resolve", action="store_true",
+                      help="print every distinct departments tree on this box (or the places searched)")
     parser.add_argument("--reindex-cmd", default=None,
                         help="re-index command, run once (default: %s)" % DEFAULT_REINDEX_CMD)
     parser.add_argument("--reindex-timeout", type=int, default=DEFAULT_REINDEX_TIMEOUT_SECONDS,
@@ -549,6 +683,19 @@ def main(argv=None):
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
+
+    if args.resolve:
+        trees, searched = resolve_departments_trees()
+        if args.json:
+            print(json.dumps({"trees": trees, "searched": searched}, indent=2))
+        elif trees:
+            for tree in trees:
+                print("%s\t%s" % (tree["path"], tree["source"]))
+        else:
+            print("no departments tree found; searched:", file=sys.stderr)
+            for place in searched:
+                print("  %s" % place, file=sys.stderr)
+        return 0
 
     if args.rollback:
         if not args.receipt:
