@@ -271,7 +271,7 @@ live KIE registry, Skill 67 `models.json` and the Agnes vendor page.
 
 | Start picture only | Why |
 |---|---|
-| `minimax-h3/image-to-video` | takes `first_frame_url` OR `last_frame_url`, never both (`END_FRAME_UNSUPPORTED`) |
+| `minimax-h3/image-to-video` | approved `first_frame_url` AND `last_frame_url` together; never mix with reference-to-video |
 | `happyhorse-1-1/image-to-video`, `happyhorse/image-to-video`, `runway`, `hailuo/2-3-image-to-video-*` | one image only |
 | `omnihuman-2-0` (lip-sync) | audio-driven from one picture |
 | `kling-3.0-omni/image-to-video`, `pixverse-v6/image-to-video`, `gemini-omni-video` | UNDETERMINED: the catalogs disagree; one picture until settled (`END_FRAME_UNDETERMINED`) |
