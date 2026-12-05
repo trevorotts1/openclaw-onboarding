@@ -278,6 +278,7 @@ def check_group_walk(DEPT, groups):
                          f"narrow to the leadership books")
     return probs
 
+
 def check_one_selector_sha(repo: Path):
     """Every tracked persona-selector-v2.py resolves to ONE sha256.
 

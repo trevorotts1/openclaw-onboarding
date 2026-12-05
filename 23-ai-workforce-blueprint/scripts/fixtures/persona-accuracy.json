@@ -1,0 +1,718 @@
+{
+  "schema": 1,
+  "item": "D-05 (FABLE-PERSONA-DESIGN-ANSWERS-20261205)",
+  "notes": [
+    "Labeled persona-accuracy set. Each case is a real-shaped request, the team (canonical department slug) it arrives on, and the SET of persona domain tags that are acceptable answers for that work.",
+    "Acceptable sets are derived from what the work IS, not from what any selector currently picks. They use only domain tags that exist in 22-book-to-persona-coaching-leadership-system/persona-categories.json.",
+    "craft=true marks a craft/specialist team: a pool containing ONLY leadership personas is a defect for that case (leadership-only pool metric).",
+    "Grow this set from real board history; never tune an acceptable set to make one pick pass."
+  ],
+  "floor_percent_with_acceptable": 91.0,
+  "cases": [
+    {
+      "id": "C01",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Write a press release announcing our new product launch",
+      "acceptable": [
+        "copywriting",
+        "communication",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C02",
+      "team": "public-relations",
+      "craft": true,
+      "request": "Draft the crisis communications statement for the outage",
+      "acceptable": [
+        "communication",
+        "copywriting",
+        "marketing",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C03",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Write the sales page headline and the offer bullets",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "sales"
+      ]
+    },
+    {
+      "id": "C04",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Write a five-email welcome sequence for new subscribers",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "sales"
+      ]
+    },
+    {
+      "id": "C05",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Rewrite the landing page copy so the promise is clearer",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "sales"
+      ]
+    },
+    {
+      "id": "C06",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Write the thank-you page copy for the new buyer",
+      "acceptable": [
+        "copywriting",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C07",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Write an SEO blog post about small business cash flow",
+      "acceptable": [
+        "copywriting",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C08",
+      "team": "copywriting",
+      "craft": true,
+      "request": "Draft the upsell page copy for the advanced package",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "sales"
+      ]
+    },
+    {
+      "id": "C09",
+      "team": "podcast",
+      "craft": true,
+      "request": "Plan and outline next week's podcast episode",
+      "acceptable": [
+        "copywriting",
+        "communication",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C10",
+      "team": "podcast",
+      "craft": true,
+      "request": "Write the podcast show notes and the episode summary",
+      "acceptable": [
+        "copywriting",
+        "communication",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C11",
+      "team": "podcast",
+      "craft": true,
+      "request": "Draft the guest outreach email for a podcast interview",
+      "acceptable": [
+        "communication",
+        "marketing",
+        "sales",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C12",
+      "team": "presentations",
+      "craft": true,
+      "request": "Design the slides for the investor deck",
+      "acceptable": [
+        "copywriting",
+        "communication",
+        "marketing",
+        "visual-storytelling"
+      ]
+    },
+    {
+      "id": "C13",
+      "team": "presentations",
+      "craft": true,
+      "request": "Write the speaker notes for the leadership workshop deck",
+      "acceptable": [
+        "communication",
+        "copywriting",
+        "leadership",
+        "coaching"
+      ]
+    },
+    {
+      "id": "C14",
+      "team": "graphics",
+      "craft": true,
+      "request": "Design a sketchnote summary of our strategy session",
+      "acceptable": [
+        "visual-storytelling",
+        "visual-communication",
+        "communication",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C15",
+      "team": "graphics",
+      "craft": true,
+      "request": "Create the thumbnail concept for the YouTube video",
+      "acceptable": [
+        "visual-storytelling",
+        "visual-communication",
+        "marketing",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C16",
+      "team": "video",
+      "craft": true,
+      "request": "Edit the montage for the product launch video",
+      "acceptable": [
+        "editing",
+        "montage",
+        "video",
+        "visual-storytelling"
+      ]
+    },
+    {
+      "id": "C17",
+      "team": "video",
+      "craft": true,
+      "request": "Write the script for the two-minute explainer video",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "communication"
+      ]
+    },
+    {
+      "id": "C18",
+      "team": "audio",
+      "craft": true,
+      "request": "Mix and master the voiceover for the ad spot",
+      "acceptable": [
+        "video",
+        "editing",
+        "montage",
+        "copywriting",
+        "communication"
+      ]
+    },
+    {
+      "id": "C19",
+      "team": "social-media",
+      "craft": true,
+      "request": "Write this week's LinkedIn posts about the new offer",
+      "acceptable": [
+        "marketing",
+        "communication",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C20",
+      "team": "social-media",
+      "craft": true,
+      "request": "Plan the Instagram content calendar for next month",
+      "acceptable": [
+        "marketing",
+        "communication",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C21",
+      "team": "marketing",
+      "craft": true,
+      "request": "Build the campaign brief for the Black Friday promotion",
+      "acceptable": [
+        "marketing",
+        "copywriting",
+        "strategy-innovation",
+        "sales"
+      ]
+    },
+    {
+      "id": "C22",
+      "team": "marketing",
+      "craft": true,
+      "request": "Define the brand positioning statement for the new line",
+      "acceptable": [
+        "marketing",
+        "strategy-innovation",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C23",
+      "team": "marketing",
+      "craft": true,
+      "request": "Design the referral program for existing customers",
+      "acceptable": [
+        "marketing",
+        "sales",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C24",
+      "team": "sales",
+      "craft": true,
+      "request": "Draft a cold outreach email to a qualified prospect",
+      "acceptable": [
+        "sales",
+        "copywriting",
+        "marketing",
+        "communication"
+      ]
+    },
+    {
+      "id": "C25",
+      "team": "sales",
+      "craft": true,
+      "request": "Write the discovery call question list for enterprise buyers",
+      "acceptable": [
+        "sales",
+        "communication",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C26",
+      "team": "sales",
+      "craft": true,
+      "request": "Handle the pricing objection on the proposal call",
+      "acceptable": [
+        "sales",
+        "communication",
+        "strategy-innovation",
+        "finance"
+      ]
+    },
+    {
+      "id": "C27",
+      "team": "sales",
+      "craft": true,
+      "request": "Write the partnership pitch to the distribution partner",
+      "acceptable": [
+        "sales",
+        "strategy-innovation",
+        "communication",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C28",
+      "team": "customer-support",
+      "craft": true,
+      "request": "Reply to a frustrated customer asking for a refund",
+      "acceptable": [
+        "communication",
+        "operations",
+        "coaching"
+      ]
+    },
+    {
+      "id": "C29",
+      "team": "customer-support",
+      "craft": true,
+      "request": "Write the churn analysis summary for last quarter",
+      "acceptable": [
+        "strategy-innovation",
+        "operations",
+        "marketing",
+        "communication"
+      ]
+    },
+    {
+      "id": "C30",
+      "team": "account-management",
+      "craft": true,
+      "request": "Prepare the quarterly business review agenda for a key client",
+      "acceptable": [
+        "communication",
+        "coaching",
+        "strategy-innovation",
+        "sales"
+      ]
+    },
+    {
+      "id": "C31",
+      "team": "billing-finance",
+      "craft": true,
+      "request": "Reconcile the monthly bookkeeping and the unpaid invoices",
+      "acceptable": [
+        "finance",
+        "operations"
+      ]
+    },
+    {
+      "id": "C32",
+      "team": "billing-finance",
+      "craft": true,
+      "request": "Review the vendor contract renewal terms before signing",
+      "acceptable": [
+        "finance",
+        "operations",
+        "strategy-innovation",
+        "leadership"
+      ]
+    },
+    {
+      "id": "C33",
+      "team": "billing-finance",
+      "craft": true,
+      "request": "Draft the refund policy for the subscription product",
+      "acceptable": [
+        "finance",
+        "operations",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C34",
+      "team": "scheduling-dispatch",
+      "craft": true,
+      "request": "Build the dispatch schedule for next week's service calls",
+      "acceptable": [
+        "operations",
+        "productivity-systems",
+        "leadership"
+      ]
+    },
+    {
+      "id": "C35",
+      "team": "logistics-fulfillment",
+      "craft": true,
+      "request": "Plan the inventory reorder for the fulfillment center",
+      "acceptable": [
+        "operations",
+        "productivity-systems"
+      ]
+    },
+    {
+      "id": "C36",
+      "team": "personal-assistant",
+      "craft": true,
+      "request": "Triage the inbox and draft replies for the urgent messages",
+      "acceptable": [
+        "communication",
+        "productivity-systems",
+        "operations"
+      ]
+    },
+    {
+      "id": "C37",
+      "team": "personal-assistant",
+      "craft": true,
+      "request": "Build the travel itinerary for the conference trip",
+      "acceptable": [
+        "communication",
+        "productivity-systems",
+        "operations"
+      ]
+    },
+    {
+      "id": "C38",
+      "team": "research",
+      "craft": true,
+      "request": "Research competitors and summarize the findings for the strategy memo",
+      "acceptable": [
+        "strategy-innovation",
+        "productivity-systems",
+        "operations"
+      ]
+    },
+    {
+      "id": "C39",
+      "team": "research",
+      "craft": true,
+      "request": "Write the customer interview synthesis for product discovery",
+      "acceptable": [
+        "strategy-innovation",
+        "communication",
+        "operations"
+      ]
+    },
+    {
+      "id": "C40",
+      "team": "healer",
+      "craft": true,
+      "request": "Coach me through a difficult conversation with my team lead",
+      "acceptable": [
+        "coaching",
+        "personal-development",
+        "mindset",
+        "communication"
+      ]
+    },
+    {
+      "id": "C41",
+      "team": "healer",
+      "craft": true,
+      "request": "Build a daily mindset routine to stop overthinking",
+      "acceptable": [
+        "mindset",
+        "personal-development",
+        "coaching"
+      ]
+    },
+    {
+      "id": "C42",
+      "team": "bugs",
+      "craft": true,
+      "request": "Fix the bug in the scheduling cron job that skips runs",
+      "acceptable": [
+        "productivity-systems",
+        "strategy-innovation",
+        "operations"
+      ]
+    },
+    {
+      "id": "C43",
+      "team": "bugs",
+      "craft": true,
+      "request": "Debug why the webhook retry loop keeps firing",
+      "acceptable": [
+        "productivity-systems",
+        "strategy-innovation",
+        "operations"
+      ]
+    },
+    {
+      "id": "C44",
+      "team": "quality-control",
+      "craft": true,
+      "request": "Write the QA checklist for the release review",
+      "acceptable": [
+        "productivity-systems",
+        "operations",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C45",
+      "team": "engineering",
+      "craft": true,
+      "request": "Design the automation workflow for invoice ingestion",
+      "acceptable": [
+        "software-craft",
+        "productivity-systems",
+        "strategy-innovation",
+        "operations"
+      ]
+    },
+    {
+      "id": "C46",
+      "team": "app-development",
+      "craft": true,
+      "request": "Write the feature spec for the new mobile app screen",
+      "acceptable": [
+        "strategy-innovation",
+        "productivity-systems",
+        "software-craft"
+      ]
+    },
+    {
+      "id": "C47",
+      "team": "funnels",
+      "craft": true,
+      "request": "Map the sales funnel stages and the conversion goals",
+      "acceptable": [
+        "strategy-innovation",
+        "marketing",
+        "productivity-systems",
+        "sales"
+      ]
+    },
+    {
+      "id": "C48",
+      "team": "crm",
+      "craft": true,
+      "request": "Clean up the CRM pipeline stages and the deal fields",
+      "acceptable": [
+        "sales",
+        "operations",
+        "communication"
+      ]
+    },
+    {
+      "id": "C49",
+      "team": "communications",
+      "craft": true,
+      "request": "Write the internal memo about the new operating cadence",
+      "acceptable": [
+        "communication",
+        "operations",
+        "leadership",
+        "copywriting"
+      ]
+    },
+    {
+      "id": "C50",
+      "team": "communications",
+      "craft": true,
+      "request": "Prepare the press interview talking points for the founder",
+      "acceptable": [
+        "communication",
+        "copywriting",
+        "leadership",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C51",
+      "team": "general-task",
+      "craft": true,
+      "request": "Write the SOP for onboarding a new client",
+      "acceptable": [
+        "operations",
+        "productivity-systems",
+        "communication"
+      ]
+    },
+    {
+      "id": "C52",
+      "team": "general-task",
+      "craft": true,
+      "request": "Plan the quarterly planning offsite agenda",
+      "acceptable": [
+        "strategy-innovation",
+        "leadership",
+        "operations",
+        "productivity-systems"
+      ]
+    },
+    {
+      "id": "C53",
+      "team": "leadership-planning",
+      "craft": false,
+      "request": "Review the company KPIs and decide the next quarter's bets",
+      "acceptable": [
+        "strategy-innovation",
+        "leadership",
+        "operations",
+        "productivity-systems"
+      ]
+    },
+    {
+      "id": "C54",
+      "team": "master-orchestrator",
+      "craft": false,
+      "request": "Decide which department owns the new product launch",
+      "acceptable": [
+        "leadership",
+        "strategy-innovation",
+        "operations"
+      ]
+    },
+    {
+      "id": "C55",
+      "team": "ai-ceo",
+      "craft": false,
+      "request": "Set the company direction for the next two quarters",
+      "acceptable": [
+        "leadership",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C56",
+      "team": "brainstorming",
+      "craft": false,
+      "request": "Brainstorm ten new offer ideas for the coaching business",
+      "acceptable": [
+        "leadership",
+        "strategy-innovation",
+        "marketing",
+        "personal-development"
+      ]
+    },
+    {
+      "id": "C57",
+      "team": "marketing-growth",
+      "craft": true,
+      "request": "Write the webinar script for the live launch event",
+      "acceptable": [
+        "copywriting",
+        "marketing",
+        "communication"
+      ]
+    },
+    {
+      "id": "C58",
+      "team": "creative-media",
+      "craft": true,
+      "request": "Produce the storyboard for the brand commercial",
+      "acceptable": [
+        "video",
+        "visual-storytelling",
+        "copywriting",
+        "communication",
+        "marketing"
+      ]
+    },
+    {
+      "id": "C59",
+      "team": "sales-partnerships",
+      "craft": true,
+      "request": "Draft the sponsorship deck for the industry conference",
+      "acceptable": [
+        "sales",
+        "marketing",
+        "copywriting",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C60",
+      "team": "operations-delivery",
+      "craft": true,
+      "request": "Plan the logistics for the live workshop event",
+      "acceptable": [
+        "operations",
+        "productivity-systems",
+        "communication"
+      ]
+    },
+    {
+      "id": "C61",
+      "team": "finance-legal",
+      "craft": true,
+      "request": "Summarize the cash flow forecast for the next six months",
+      "acceptable": [
+        "finance",
+        "operations",
+        "strategy-innovation"
+      ]
+    },
+    {
+      "id": "C62",
+      "team": "technology-automation",
+      "craft": true,
+      "request": "Design the n8n workflow that syncs new leads to the CRM",
+      "acceptable": [
+        "productivity-systems",
+        "strategy-innovation",
+        "operations",
+        "software-craft"
+      ]
+    }
+  ]
+}
