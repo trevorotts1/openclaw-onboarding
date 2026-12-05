@@ -86,6 +86,7 @@ import re
 import socket
 import sqlite3
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -242,6 +243,23 @@ AGNES_FALLBACK_MODEL = "agnes-2.5-flash"
 DEEPSEEK_DIRECT_MODEL = "deepseek-flash"
 
 CACHE_TTL_SECONDS = 30 * 24 * 60 * 60   # 30 days
+
+#: D-07 counters. Process-local, reset by the caller around one selection.
+#: "requests" counts scoring requests that actually reached the network;
+#: "cache_hits" counts layer results served from the 30-day cache.
+STATS = {"requests": 0, "cache_hits": 0}
+_STATS_LOCK = threading.Lock()
+
+
+def reset_stats() -> None:
+    with _STATS_LOCK:
+        STATS["requests"] = 0
+        STATS["cache_hits"] = 0
+
+
+def _stat(key: str, n: int = 1) -> None:
+    with _STATS_LOCK:
+        STATS[key] = STATS.get(key, 0) + n
 
 #: PER-STEP HTTP budget. A scoring call that has not answered in 20s is worth
 #: less than the next step in the chain: every model above was measured at
@@ -1006,7 +1024,7 @@ def deepseek_direct_api_keys() -> list:
 
 def _attempt_chat(provider: str, model: str, prompt: str, url: str, keys: list,
                   extra_headers: dict = None, extra_body: dict = None,
-                  model_fallback: str = "") -> dict:
+                  model_fallback: str = "", max_tokens: int = 200) -> dict:
     """ONE chain step. -> {ok, score, reasoning, model} | {ok: False, error, model}
 
     `model` in the returned dict is always the STEP LABEL, "<provider>/<model>"
@@ -1050,7 +1068,7 @@ def _attempt_chat(provider: str, model: str, prompt: str, url: str, keys: list,
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.2,
-        "max_tokens": 200,
+        "max_tokens": max_tokens,
     }
     if extra_body:
         body.update(extra_body)
@@ -1101,18 +1119,19 @@ def _attempt_chat(provider: str, model: str, prompt: str, url: str, keys: list,
         parsed = _parse_score_json(text)
         if parsed["score"] is None:
             return {"ok": False, "error": f"unparseable: {parsed['reasoning']}",
-                    "model": label}
+                    "model": label, "raw": text}
         return {"ok": True, "score": parsed["score"],
-                "reasoning": parsed["reasoning"], "model": label}
+                "reasoning": parsed["reasoning"], "model": label, "raw": text}
     return outcome
 
 
-def _step_ollama_cloud(prompt: str, model: str) -> dict:
+def _step_ollama_cloud(prompt: str, model: str, max_tokens: int = 200) -> dict:
     return _attempt_chat("ollama-cloud", model, prompt,
-                         ollama_cloud_chat_url(), ollama_cloud_api_keys())
+                         ollama_cloud_chat_url(), ollama_cloud_api_keys(),
+                         max_tokens=max_tokens)
 
 
-def _step_openrouter(prompt: str, model: str) -> dict:
+def _step_openrouter(prompt: str, model: str, max_tokens: int = 200) -> dict:
     return _attempt_chat(
         "openrouter", model, prompt, OPENROUTER_CHAT_URL, openrouter_api_keys(),
         extra_headers={
@@ -1125,20 +1144,23 @@ def _step_openrouter(prompt: str, model: str) -> dict:
         # extension, so it is not sent to the other three surfaces, where an
         # unknown body field is a 400 waiting to happen.
         extra_body={"reasoning": {"exclude": True}},
+        max_tokens=max_tokens,
     )
 
 
-def _step_agnes(prompt: str, model: str) -> dict:
+def _step_agnes(prompt: str, model: str, max_tokens: int = 200) -> dict:
     return _attempt_chat(
         "agnes", model, prompt,
         AGNES_BASE_URL.rstrip("/") + "/chat/completions", agnes_api_keys(),
         model_fallback=AGNES_FALLBACK_MODEL if model == AGNES_MODEL else "",
+        max_tokens=max_tokens,
     )
 
 
-def _step_deepseek_direct(prompt: str, model: str) -> dict:
+def _step_deepseek_direct(prompt: str, model: str, max_tokens: int = 200) -> dict:
     return _attempt_chat("deepseek-direct", model, prompt,
-                         DEEPSEEK_DIRECT_CHAT_URL, deepseek_direct_api_keys())
+                         DEEPSEEK_DIRECT_CHAT_URL, deepseek_direct_api_keys(),
+                         max_tokens=max_tokens)
 
 
 #: provider name -> step runner. The ONLY place a provider name is legal,
@@ -1272,6 +1294,7 @@ def score_layer(
     if use_cache:
         cached = _cache_get(key)
         if cached is not None:
+            _stat("cache_hits")
             return {**cached, "fallback": False}
 
     prompt = _build_prompt(layer, persona_id, persona_blueprint_summary, context)
@@ -1283,6 +1306,7 @@ def score_layer(
     for provider, model in scoring_chain():
         result = _STEP_RUNNERS[provider](prompt, model)
         if result.get("ok"):
+            _stat("requests")
             if verbose:
                 print(f"[llm_score] {layer}/{persona_id} via {result['model']} → {result['score']:.2f}",
                       file=sys.stderr)
@@ -1306,6 +1330,177 @@ def score_layer(
         "cached": False,
         "fallback": True,
     }
+
+
+# ───────────────────────────────────────────────────────────────────────
+# D-06: batch scoring — four layers in ONE request per persona
+#
+# The selector asks for mission / owner_values / company_kpis / dept_kpis per
+# finalist. Four separate score_layer() calls mean four requests (each with
+# its own prompt carrying the same persona summary). score_layers_batch asks
+# for all four scores in one request and writes each score under the SAME
+# cache key score_layer() would have used for that layer, so a warm box is
+# served identically whether it warmed through the batch path or the old path
+# and no cache is ever invalidated by switching.
+#
+# FAILURE DISCIPLINE: any reply we cannot read as four scores (bad JSON, a
+# missing layer, an out-of-range number) falls back to the four separate
+# calls for that persona. A batch is an optimisation, never a new failure
+# mode.
+#
+# SHIPS OFF: PERSONA_SCORE_BATCH must be "1" for the selector to use it.
+# ───────────────────────────────────────────────────────────────────────
+
+BATCH_LAYERS = ("mission", "owner_values", "company_kpis", "dept_kpis")
+
+BATCH_SCORING_INSTRUCTIONS = """You are a persona-fit evaluator for a zero-human company.
+Score this ONE persona on FOUR dimensions, each on a 0.0-1.0 continuous scale:
+  0.0-0.3 = poor fit (philosophy clashes, wrong domain, or actively counterproductive)
+  0.4-0.6 = neutral / generic fit (could work, no strong signal either way)
+  0.7-0.85 = good fit (clear alignment, persona advances this dimension)
+  0.86-1.0 = excellent fit (this persona is a top-tier match for this dimension)
+
+Return ONLY a JSON object — no markdown, no preamble — with EXACTLY these keys:
+{"mission": {"score": <float>, "reasoning": "<one sentence>"},
+ "owner_values": {"score": <float>, "reasoning": "<one sentence>"},
+ "company_kpis": {"score": <float>, "reasoning": "<one sentence>"},
+ "dept_kpis": {"score": <float>, "reasoning": "<one sentence>"}}
+
+Do NOT default to 0.7 when uncertain. If signal is genuinely weak in both
+directions, return 0.5 with reasoning="insufficient signal".
+"""
+
+
+def _build_batch_prompt(persona_id: str, persona_summary: str, contexts: dict) -> str:
+    """One prompt holding all four layer contexts, one question per layer."""
+    parts = [BATCH_SCORING_INSTRUCTIONS,
+             f"Persona: {persona_id}",
+             f"Persona summary:\n{persona_summary[:2000]}", ""]
+    for layer in BATCH_LAYERS:
+        parts.append(f"--- {layer} ---")
+        parts.append(f"Question: {LAYER_PROMPTS[layer]}")
+        parts.append(f"Context:\n{contexts.get(layer, '')[:1500]}")
+        parts.append("")
+    return "\n".join(parts)
+
+
+def _parse_batch_scores(text: str) -> dict:
+    """{layer: {score, reasoning}} for ALL four layers, or {} if unreadable.
+
+    All-or-nothing on purpose: a partial reply is not worth guessing about,
+    and the caller's fallback (four separate calls) is always correct.
+    """
+    if not text:
+        return {}
+    obj = None
+    try:
+        obj = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if match:
+            try:
+                obj = json.loads(match.group(0))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                obj = None
+    if not isinstance(obj, dict):
+        return {}
+    out = {}
+    for layer in BATCH_LAYERS:
+        entry = obj.get(layer)
+        if isinstance(entry, dict):
+            raw_score, reasoning = entry.get("score"), entry.get("reasoning", "")
+        else:
+            raw_score, reasoning = entry, ""
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError):
+            return {}
+        if not (0.0 <= score <= 1.0):
+            return {}
+        out[layer] = {"score": score, "reasoning": str(reasoning)[:500]}
+    return out
+
+
+def _batch_request(prompt: str) -> dict:
+    """Walk the SAME scoring chain as score_layer, with a bigger token budget.
+
+    Returns {"ok", "text", "model"} or {"ok": False, "error", "model"} — the
+    chain step that answered, so the caller can name the same model label the
+    per-layer path would have cached.
+    """
+    last_error = "no step ran: the scoring chain resolved to zero steps"
+    for provider, model in scoring_chain():
+        result = _STEP_RUNNERS[provider](prompt, model, max_tokens=600)
+        if result.get("ok"):
+            return {"ok": True, "text": result.get("raw", ""), "model": result["model"]}
+        last_error = f"{result['model']}: {result.get('error', 'unknown')}"
+    return {"ok": False, "error": last_error, "model": "fallback"}
+
+
+def score_layers_batch(
+    persona_id: str,
+    persona_summary: str,
+    contexts: dict,
+    use_cache: bool = True,
+    verbose: bool = False,
+) -> dict:
+    """Score the four persona layers in ONE request (D-06).
+
+    contexts: {layer: context_string} for every layer in BATCH_LAYERS — the
+    SAME strings the caller would pass to score_layer() one at a time.
+
+    D-07 counters: the module-level STATS dict is incremented — one "requests"
+    for a batch, four for a batch that fell back (score_layer counts its own),
+    and "cache_hits" for every layer served from the 30-day cache.
+
+    Returns: {layer: {score, reasoning, model, cached, fallback}} for all four
+    layers, with each layer's result stored under the SAME cache key
+    score_layer() uses, so a warm box behaves exactly as before.
+
+    Fast path: if EVERY layer is already cached, no request is made and each
+    layer comes back cached=True. If the batch reply cannot be read, this
+    degrades to four score_layer() calls (identical results to today).
+    """
+    keys = {layer: _cache_key(persona_id, layer, persona_summary,
+                              contexts.get(layer, ""))
+            for layer in BATCH_LAYERS}
+
+    if use_cache:
+        cached_all = {layer: _cache_get(keys[layer]) for layer in BATCH_LAYERS}
+        if all(c is not None for c in cached_all.values()):
+            _stat("cache_hits", len(BATCH_LAYERS))
+            return {layer: {**cached_all[layer], "fallback": False}
+                    for layer in BATCH_LAYERS}
+
+    prompt = _build_batch_prompt(persona_id, persona_summary, contexts)
+    attempt = _batch_request(prompt)
+    _stat("requests")
+    parsed = _parse_batch_scores(attempt.get("text", "")) if attempt.get("ok") else {}
+
+    if not parsed:
+        if verbose:
+            print(f"[llm_score] batch unreadable for {persona_id} "
+                  f"({attempt.get('error', 'no four scores')}) — falling back "
+                  f"to {len(BATCH_LAYERS)} separate calls", file=sys.stderr)
+        return {layer: score_layer(persona_id, layer, persona_summary,
+                                   contexts.get(layer, ""), use_cache=use_cache,
+                                   verbose=verbose)
+                for layer in BATCH_LAYERS}
+
+    out = {}
+    for layer in BATCH_LAYERS:
+        entry = parsed[layer]
+        _cache_put(keys[layer], entry["score"], entry["reasoning"], attempt["model"])
+        out[layer] = {"score": entry["score"],
+                      "reasoning": entry["reasoning"],
+                      "model": attempt["model"],
+                      "cached": False,
+                      "fallback": False}
+    if verbose:
+        print(f"[llm_score] batch {persona_id} via {attempt['model']} -> "
+              + ", ".join(f"{l}={out[l]['score']:.2f}" for l in BATCH_LAYERS),
+              file=sys.stderr)
+    return out
 
 
 def summarize_persona_blueprint(persona_id: str, max_chars: int = 2000) -> str:

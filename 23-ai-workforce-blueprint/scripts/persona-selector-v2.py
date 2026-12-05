@@ -56,6 +56,7 @@ import random
 import re
 import sqlite3
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -133,6 +134,44 @@ except ImportError:
     def summarize_persona_blueprint(persona_id: str, max_chars: int = 2000) -> str:  # type: ignore
         return f"(no blueprint summary — llm_score module not available)"
 
+# D-06: batch layer scoring. Ships OFF — PERSONA_SCORE_BATCH=0 (or unset)
+# keeps today's four-calls-per-persona behaviour exactly. The import is
+# optional so a partially-updated shared-utils still runs the old path.
+try:
+    from llm_score import score_layers_batch as SCORE_LAYERS_BATCH  # type: ignore
+except ImportError:
+    SCORE_LAYERS_BATCH = None
+PERSONA_SCORE_BATCH = os.environ.get("PERSONA_SCORE_BATCH", "0").strip() == "1"
+
+# D-07: per-selection call counters live in the modules that own the calls.
+try:
+    from llm_score import STATS as _LLM_STATS, reset_stats as _reset_llm_stats  # type: ignore
+except ImportError:
+    _LLM_STATS, _reset_llm_stats = None, None
+
+
+def _reset_call_stats() -> None:
+    """Zero the counters before one selection (D-07). Never raises."""
+    if _reset_llm_stats is not None:
+        try:
+            _reset_llm_stats()
+        except Exception:
+            pass
+    try:
+        reset_embed_stats()
+    except Exception:
+        pass
+
+
+def _call_stats() -> dict:
+    """{"llm_calls", "llm_cache_hits", "embed_calls"} for the funnel block."""
+    llm = _LLM_STATS or {}
+    return {
+        "llm_calls": int(llm.get("requests", 0)),
+        "llm_cache_hits": int(llm.get("cache_hits", 0)),
+        "embed_calls": int(EMBED_STATS.get("embed_calls", 0)),
+    }
+
 try:
     from semantic_task_fit import semantic_task_fit  # type: ignore
     SEMANTIC_AVAILABLE = True
@@ -140,6 +179,14 @@ except ImportError:
     SEMANTIC_AVAILABLE = False
     def semantic_task_fit(persona_id, task_text, paths, persona_summary=""):  # type: ignore
         return {"score": 0.6, "method": "module_missing", "detail": "semantic_task_fit not importable"}
+
+# D-07: embed call counter, owned by semantic_task_fit itself.
+try:
+    from semantic_task_fit import EMBED_STATS, reset_embed_stats  # type: ignore
+except ImportError:
+    EMBED_STATS = {"embed_calls": 0}
+    def reset_embed_stats():  # type: ignore
+        EMBED_STATS["embed_calls"] = 0
 
 try:
     # G13: in-process Stage-C retrieval that shares ONE task embedding with
@@ -2217,6 +2264,11 @@ def _llm_layer_scores(persona_id: str, task_text: str, owner_profile: str,
     LLM-backed scoring for Layers 1-4 (Wave 3). Each layer is one cached LLM
     call to the client's chosen scoring model, or their configured default
     (Ollama Cloud primary, OpenRouter fallback; resolution in llm_score.py).
+
+    D-06: when PERSONA_SCORE_BATCH=1 and the batch API is importable, the four
+    layers are asked in ONE request (score_layers_batch), each score stored
+    under the SAME 30-day cache key the per-layer path uses. An unreadable
+    reply, or the switch off, runs the four separate calls unchanged.
     """
     persona_summary = summarize_persona_blueprint(persona_id, max_chars=2000)
 
@@ -2227,21 +2279,18 @@ def _llm_layer_scores(persona_id: str, task_text: str, owner_profile: str,
         f"Company mission: {cc.get('mission') or '(none stated)'}\n"
         f"Workspace SOUL.md excerpt: {soul_excerpt}"
     )
-    mission_res = score_layer(persona_id, "mission", persona_summary, mission_ctx)
 
     values_list = _kpi_labels(cc.get("owner_values"))
     values_ctx = (
         f"Stated owner values: {', '.join(values_list) if values_list else '(none stated)'}\n\n"
         f"Owner behavioral profile (USER.md excerpt):\n{owner_profile[:1500] if owner_profile else '(no profile)'}"
     )
-    values_res = score_layer(persona_id, "owner_values", persona_summary, values_ctx)
 
     company_kpis = _kpi_labels(cc.get("company_kpis"))
     company_kpi_ctx = (
         f"Company-level KPIs: {', '.join(company_kpis) if company_kpis else '(none defined)'}\n"
         f"Company industry: {cc.get('industry') or '(unspecified)'}"
     )
-    company_kpi_res = score_layer(persona_id, "company_kpis", persona_summary, company_kpi_ctx)
 
     dept_kpis_map = cc.get("dept_kpis") or {}
     dept_kpis = _kpi_labels(dept_kpis_map.get(department_id) or dept_kpis_map.get(f"dept-{department_id}"))
@@ -2249,7 +2298,21 @@ def _llm_layer_scores(persona_id: str, task_text: str, owner_profile: str,
         f"Department: {department_id}\n"
         f"Department KPIs: {', '.join(dept_kpis) if dept_kpis else '(none defined)'}"
     )
-    dept_kpi_res = score_layer(persona_id, "dept_kpis", persona_summary, dept_kpi_ctx)
+
+    contexts = {"mission": mission_ctx, "owner_values": values_ctx,
+                "company_kpis": company_kpi_ctx, "dept_kpis": dept_kpi_ctx}
+
+    if PERSONA_SCORE_BATCH and SCORE_LAYERS_BATCH is not None:
+        _batch = SCORE_LAYERS_BATCH(persona_id, persona_summary, contexts)
+        mission_res = _batch["mission"]
+        values_res = _batch["owner_values"]
+        company_kpi_res = _batch["company_kpis"]
+        dept_kpi_res = _batch["dept_kpis"]
+    else:
+        mission_res = score_layer(persona_id, "mission", persona_summary, mission_ctx)
+        values_res = score_layer(persona_id, "owner_values", persona_summary, values_ctx)
+        company_kpi_res = score_layer(persona_id, "company_kpis", persona_summary, company_kpi_ctx)
+        dept_kpi_res = score_layer(persona_id, "dept_kpis", persona_summary, dept_kpi_ctx)
 
     # Layer 5 (Task Fit) — semantic similarity via Gemini Embedding 2.
     # Replaces the v10.7.0 text-length heuristic per v2.0 audit Phase 16 PM1.
@@ -2420,9 +2483,18 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     mt = match_text if (match_text is not None and str(match_text).strip()) else task
     hinted_ids = [h for h in (sop_hints or []) if h]
 
+    # D-07: per-step timings and call counts for THIS selection. t0 is taken
+    # right before the funnel so funnel_ms covers Stages A-C; scoring is timed
+    # separately below. Counts come from the modules that own the calls
+    # (llm_score STATS for scoring requests/cache hits; semantic_task_fit's
+    # embed counter for embeddings) so nothing here can drift from reality.
+    _t_start = time.perf_counter()
+    _reset_call_stats()
+
     # Stages A-C: build candidate pool via funnel (SOP hints UNIONed in)
     personas, funnel, semantic_order = build_candidate_pool(mt, department, all_personas,
                                                             paths, sop_hints=hinted_ids)
+    _t_funnel = time.perf_counter()
 
     # ─── G13: bound LLM fan-out BEFORE Stage-D scoring (token-furnace guard) ──
     # Enforced here at the scoring gate (a rule not enforced does not exist):
@@ -2465,6 +2537,20 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     # the SAME string Stage-C embedded — so the shared cache stays at one embed.
     scored = score_personas(personas, mt, owner_profile, department, weights,
                             paths, db_path, scoring_mode=effective_scoring_mode)
+    _t_scored = time.perf_counter()
+
+    # D-07: the four fields Fable's plan asks for, on the existing funnel block.
+    # timings_ms holds {funnel (Stages A-C), scoring (Stage D)}; the counters
+    # are read AFTER scoring so they describe the whole selection.
+    _stats = _call_stats()
+    funnel["timings_ms"] = {
+        "funnel": round((_t_funnel - _t_start) * 1000.0, 2),
+        "scoring": round((_t_scored - _t_funnel) * 1000.0, 2),
+        "total": round((_t_scored - _t_start) * 1000.0, 2),
+    }
+    funnel["llm_calls"] = _stats["llm_calls"]
+    funnel["llm_cache_hits"] = _stats["llm_cache_hits"]
+    funnel["embed_calls"] = _stats["embed_calls"]
 
     task_category = infer_task_category(mt)
 
