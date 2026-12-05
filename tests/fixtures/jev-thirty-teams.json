@@ -1,0 +1,1391 @@
+{
+ "_doc": "JEV-3501 (D-01 Onboarding half): 30-team labeled set. The catalog is the standard floor (24 mandatory) plus the six universal-primary vertical teams from 23-ai-workforce-blueprint/department-naming-map.json (podcast, presentations, account-management, engineering, scheduling-dispatch, logistics-fulfillment). Per-entry keywords mirror the Command Center's DEFAULT_DEPARTMENTS keywords plus department-profiles words for the floor teams, and the D-01 word lists for the six new teams; they drive the keyword picker port (keywordScore in blackceo-command-center src/lib/routing/department-router.ts: substring keyword hits + 2 per department-name token, confident at a raw score of 2). cases[].d is the team that owns the request; cases[].alt lists genuine alternates. lookalikes[] names a pair that reads alike: the engine and the keyword picker must never pick `never` with confidence. Synthetic text only, no client data. Grown from the labeled set (D-01), never from one message.",
+ "catalog": [
+  {
+   "slug": "account-management",
+   "name": "Account Management",
+   "blurb": "Client relationships, deliverables, retention",
+   "keywords": [
+    "account management",
+    "retainer",
+    "renewal",
+    "qbr",
+    "quarterly business review",
+    "touchpoint",
+    "client relationship",
+    "account plan",
+    "upsell",
+    "client satisfaction",
+    "check-in",
+    "client",
+    "quarterly review"
+   ]
+  },
+  {
+   "slug": "app-development",
+   "name": "App Development",
+   "blurb": "Desktop apps, mobile apps, PWAs",
+   "keywords": [
+    "app",
+    "mobile",
+    "ios",
+    "android",
+    "react native",
+    "flutter",
+    "swift",
+    "kotlin",
+    "mobile app",
+    "application",
+    "apk",
+    "app store",
+    "play store",
+    "pwa",
+    "progressive web app",
+    "mobile development",
+    "native app",
+    "desktop tool"
+   ]
+  },
+  {
+   "slug": "audio",
+   "name": "Audio",
+   "blurb": "Podcasts, voiceovers, AI voice, music, sound design",
+   "keywords": [
+    "audio",
+    "sound",
+    "music",
+    "podcast",
+    "voiceover",
+    "voice over",
+    "narration",
+    "recording",
+    "mix",
+    "mastering",
+    "eq",
+    "compression",
+    "jingle",
+    "soundtrack",
+    "audiobook",
+    "radio",
+    "spotify",
+    "apple music",
+    "sound design",
+    "foley",
+    "episode",
+    "voice clone",
+    "show notes"
+   ]
+  },
+  {
+   "slug": "billing-finance",
+   "name": "Billing & Finance",
+   "blurb": "Invoices, payments, tracking your money",
+   "keywords": [
+    "billing",
+    "invoice",
+    "payment",
+    "charge",
+    "subscription",
+    "pricing",
+    "bill",
+    "transaction",
+    "refund",
+    "credit",
+    "debit",
+    "fee",
+    "cost",
+    "revenue recognition",
+    "accounts receivable",
+    "ar",
+    "payment processing",
+    "stripe",
+    "paypal",
+    "expenses",
+    "accountant"
+   ]
+  },
+  {
+   "slug": "bugs",
+   "name": "Bugs",
+   "blurb": "The front desk and medical records for every defect: logs, triages, dedupes, and tracks every bug to verified closure",
+   "keywords": [
+    "bug",
+    "glitch",
+    "error",
+    "broken",
+    "throwing an error",
+    "file a bug",
+    "triage"
+   ]
+  },
+  {
+   "slug": "communications",
+   "name": "Communications",
+   "blurb": "PR, announcements, internal and external messaging",
+   "keywords": [
+    "communications",
+    "pr",
+    "public relations",
+    "media",
+    "press",
+    "announcement",
+    "newsletter",
+    "email blast",
+    "internal comms",
+    "external comms",
+    "messaging",
+    "spokesperson",
+    "interview",
+    "presentation",
+    "speaking",
+    "event",
+    "webinar",
+    "press release",
+    "talking points",
+    "investors",
+    "statement",
+    "radio interview"
+   ]
+  },
+  {
+   "slug": "crm",
+   "name": "CRM",
+   "blurb": "Manages your contact management, email, automations",
+   "keywords": [
+    "crm",
+    "contact",
+    "contacts",
+    "list",
+    "lists",
+    "segment",
+    "segmentation",
+    "enrichment",
+    "enrich",
+    "sequence",
+    "sequences",
+    "cadence",
+    "nurture",
+    "ghl",
+    "gohighlevel",
+    "tags",
+    "tagging",
+    "pipeline stage",
+    "workflow trigger",
+    "lead capture",
+    "opt-in",
+    "list hygiene",
+    "unsubscribe",
+    "deliverability",
+    "tag",
+    "workflow",
+    "automation"
+   ]
+  },
+  {
+   "slug": "customer-support",
+   "name": "Customer Support",
+   "blurb": "Helping your existing customers when they need it",
+   "keywords": [
+    "support",
+    "customer",
+    "help",
+    "ticket",
+    "issue",
+    "complaint",
+    "refund",
+    "onboarding",
+    "question",
+    "inquiry",
+    "service",
+    "client care",
+    "assistance",
+    "troubleshoot",
+    "problem",
+    "bug report",
+    "user issue",
+    "help desk",
+    "member",
+    "client",
+    "return",
+    "check-in"
+   ]
+  },
+  {
+   "slug": "engineering",
+   "name": "Software Development / Engineering",
+   "blurb": "Builds your software, apps & web products",
+   "keywords": [
+    "engineering",
+    "code",
+    "codebase",
+    "refactor",
+    "repository",
+    "pull request",
+    "ci",
+    "build",
+    "deploy",
+    "backend",
+    "database",
+    "migration",
+    "system design",
+    "api",
+    "infrastructure",
+    "unit tests",
+    "billing module",
+    "query",
+    "timeout"
+   ]
+  },
+  {
+   "slug": "funnels",
+   "name": "Funnels",
+   "blurb": "Building, verifying, and shipping the GHL sales funnels Skill 6 creates for you",
+   "keywords": [
+    "funnel",
+    "funnels",
+    "sales funnel",
+    "opt-in page",
+    "optin",
+    "checkout flow",
+    "order bump",
+    "upsell",
+    "downsell",
+    "tripwire",
+    "signature funnel",
+    "sales page assets",
+    "ghl funnel",
+    "funnel build",
+    "opt-in",
+    "order form",
+    "checkout",
+    "webinar",
+    "ghl"
+   ]
+  },
+  {
+   "slug": "general-task",
+   "name": "General Task",
+   "blurb": "Catches any task that doesn't fit a dedicated department, so nothing is ever dropped",
+   "keywords": [
+    "general",
+    "task"
+   ]
+  },
+  {
+   "slug": "graphics",
+   "name": "Graphics",
+   "blurb": "Visual content \u2014 logos, images, ads, slides",
+   "keywords": [
+    "graphic",
+    "design",
+    "visual",
+    "logo",
+    "branding",
+    "image",
+    "illustration",
+    "ui",
+    "ux",
+    "mockup",
+    "layout",
+    "color",
+    "typography",
+    "photoshop",
+    "figma",
+    "sketch",
+    "adobe",
+    "vector",
+    "svg",
+    "png",
+    "infographic",
+    "banner",
+    "flyer",
+    "slides",
+    "thumbnail",
+    "brochure design",
+    "business card",
+    "deck"
+   ]
+  },
+  {
+   "slug": "healer",
+   "name": "Healer",
+   "blurb": "The company doctors: root-cause diagnosis, fix-forward, SOP surgery, and teachings so the same bug never happens twice",
+   "keywords": [
+    "root cause",
+    "keeps failing",
+    "same mistake",
+    "fix their sop",
+    "broke again",
+    "so it stops",
+    "skip people"
+   ]
+  },
+  {
+   "slug": "legal",
+   "name": "Legal",
+   "blurb": "Contracts, regulations, keeping you protected",
+   "keywords": [
+    "legal",
+    "law",
+    "compliance",
+    "contract",
+    "agreement",
+    "terms",
+    "policy",
+    "privacy",
+    "gdpr",
+    "regulation",
+    "license",
+    "intellectual property",
+    "ip",
+    "copyright",
+    "trademark",
+    "nda",
+    "liability",
+    "risk",
+    "disclaimer",
+    "terms of service",
+    "privacy policy",
+    "lease",
+    "terms and conditions",
+    "allowed to use"
+   ]
+  },
+  {
+   "slug": "logistics-fulfillment",
+   "name": "Logistics & Fulfillment",
+   "blurb": "Inventory, shipping, returns",
+   "keywords": [
+    "logistics",
+    "fulfillment",
+    "warehouse",
+    "inventory",
+    "shipping",
+    "carrier",
+    "freight",
+    "returns",
+    "restock",
+    "supplier",
+    "tracking number"
+   ]
+  },
+  {
+   "slug": "marketing",
+   "name": "Marketing",
+   "blurb": "Getting the word out about your business",
+   "keywords": [
+    "marketing",
+    "campaign",
+    "brand",
+    "social media",
+    "content",
+    "ads",
+    "advertising",
+    "email",
+    "newsletter",
+    "seo",
+    "funnel",
+    "leads",
+    "outreach",
+    "promotion",
+    "advertisement",
+    "branding",
+    "market",
+    "viral",
+    "engagement",
+    "clicks",
+    "tagline",
+    "messaging",
+    "lead magnet",
+    "case study",
+    "content calendar"
+   ]
+  },
+  {
+   "slug": "master-orchestrator",
+   "name": "Master Orchestrator",
+   "blurb": "The CEO office \u2014 the top-of-company agent every other department reports through, surfaced as the first Command Center board column",
+   "keywords": [
+    "ceo",
+    "com",
+    "central operations",
+    "chief",
+    "executive",
+    "strategy",
+    "vision",
+    "leadership",
+    "oversight",
+    "master",
+    "fallback",
+    "dispatch",
+    "coordinate",
+    "direct",
+    "command",
+    "general",
+    "overview",
+    "mission control",
+    "admin"
+   ]
+  },
+  {
+   "slug": "openclaw-maintenance",
+   "name": "OpenClaw Maintenance",
+   "blurb": "Keeps your AI system healthy and up to date",
+   "keywords": [
+    "openclaw",
+    "maintenance",
+    "skill update",
+    "sunday update",
+    "cron",
+    "system integrity",
+    "qc",
+    "quality control",
+    "agent health",
+    "heartbeat",
+    "version bump",
+    "install",
+    "reinstall",
+    "patch",
+    "hotfix",
+    "rollback",
+    "mission control",
+    "memory wiki",
+    "self improvement",
+    "orchestrator",
+    "agent dispatch",
+    "dispatcher",
+    "self heal",
+    "ai system",
+    "agents",
+    "telegram bot",
+    "backup",
+    "skill",
+    "logs",
+    "disk"
+   ]
+  },
+  {
+   "slug": "paid-advertisement",
+   "name": "Paid Advertisement",
+   "blurb": "Paid ads across every platform \u2014 search, social, audio",
+   "keywords": [
+    "paid ads",
+    "paid advertising",
+    "meta ads",
+    "facebook ads",
+    "instagram ads",
+    "google ads",
+    "youtube ads",
+    "tiktok ads",
+    "roas",
+    "cpa",
+    "cac",
+    "cpc",
+    "cpm",
+    "ad spend",
+    "ad budget",
+    "ad creative",
+    "ad copy",
+    "targeting",
+    "audience",
+    "lookalike",
+    "retargeting",
+    "conversion tracking",
+    "pixel",
+    "utm",
+    "campaign budget",
+    "ads",
+    "ad campaign",
+    "budget",
+    "cost per lead",
+    "meta"
+   ]
+  },
+  {
+   "slug": "personal-assistant",
+   "name": "Personal Assistant",
+   "blurb": "Inbox, scheduling, travel, personal life \u2014 the owner's right hand",
+   "keywords": [
+    "personal",
+    "schedule",
+    "calendar",
+    "reminder",
+    "book appointment",
+    "travel",
+    "inbox management",
+    "errands",
+    "personal tasks",
+    "assistant",
+    "administrative",
+    "remind me",
+    "schedule a call",
+    "reschedule",
+    "book me",
+    "reservation",
+    "gift",
+    "appointment",
+    "my inbox",
+    "oil change"
+   ]
+  },
+  {
+   "slug": "podcast",
+   "name": "Podcast",
+   "blurb": "Production, guest booking, show notes, distribution",
+   "keywords": [
+    "podcast",
+    "episode",
+    "show notes",
+    "guest",
+    "sponsor",
+    "rss",
+    "distribution",
+    "season",
+    "trailer",
+    "interview"
+   ]
+  },
+  {
+   "slug": "presentations",
+   "name": "Presentations",
+   "blurb": "End-to-end branded webinar/slide decks: copy, price ladder, images, QC, delivery",
+   "keywords": [
+    "slide",
+    "slides",
+    "deck",
+    "presentation",
+    "keynote",
+    "webinar deck",
+    "pitch deck",
+    "slide template",
+    "speaker notes",
+    "storyboard"
+   ]
+  },
+  {
+   "slug": "project-architecture-office",
+   "name": "Project Architecture Office",
+   "blurb": "Governs every project from trigger to verifiable completion \u2014 creates PRDs, runs loops, hands off to building departments",
+   "keywords": [
+    "rollout",
+    "launch across",
+    "coordinate",
+    "milestones",
+    "phases",
+    "prd",
+    "timeline",
+    "start to finish"
+   ]
+  },
+  {
+   "slug": "quality-control",
+   "name": "Quality Control",
+   "blurb": "Owns and operates the system analyzer: holds every other department's roles and procedures to the standard on two axes (is it real, is it specific enough to follow) and routes the failures it finds to the Healer",
+   "keywords": [
+    "proofread",
+    "review the",
+    "audit",
+    "check the quality",
+    "score",
+    "flag anything vague"
+   ]
+  },
+  {
+   "slug": "research",
+   "name": "Research",
+   "blurb": "Market research, competitor analysis, data insights",
+   "keywords": [
+    "research",
+    "analyze",
+    "analysis",
+    "data",
+    "report",
+    "survey",
+    "study",
+    "investigate",
+    "market research",
+    "competitor",
+    "trend",
+    "insight",
+    "scrape",
+    "benchmark",
+    "statistics",
+    "dataset",
+    "findings",
+    "white paper",
+    "case study",
+    "competitors",
+    "compare",
+    "find out",
+    "data on",
+    "look into"
+   ]
+  },
+  {
+   "slug": "sales",
+   "name": "Sales",
+   "blurb": "Turning interested people into paying customers",
+   "keywords": [
+    "sales",
+    "crm",
+    "lead",
+    "prospect",
+    "pipeline",
+    "deal",
+    "close",
+    "convert",
+    "revenue",
+    "quota",
+    "follow up",
+    "client",
+    "proposal",
+    "pitch",
+    "closing",
+    "opportunity",
+    "negotiation",
+    "contract",
+    "purchase",
+    "buyer",
+    "prospects",
+    "objection",
+    "discovery calls",
+    "pricing inquiry"
+   ]
+  },
+  {
+   "slug": "scheduling-dispatch",
+   "name": "Scheduling & Dispatch",
+   "blurb": "Booking, routing, technician/staff scheduling",
+   "keywords": [
+    "dispatch",
+    "technician",
+    "crew",
+    "shift",
+    "roster",
+    "route",
+    "routing",
+    "schedule",
+    "booking",
+    "on-call",
+    "assignment"
+   ]
+  },
+  {
+   "slug": "social-media",
+   "name": "Social Media",
+   "blurb": "Organic posting and community across all platforms",
+   "keywords": [
+    "social media",
+    "organic",
+    "instagram",
+    "ig",
+    "tiktok",
+    "twitter",
+    "x post",
+    "linkedin",
+    "facebook",
+    "youtube short",
+    "reel",
+    "reels",
+    "short",
+    "follower",
+    "followers",
+    "engagement",
+    "comment",
+    "dm",
+    "direct message",
+    "post",
+    "posting",
+    "caption",
+    "hashtag",
+    "story",
+    "thread",
+    "content calendar",
+    "creator",
+    "algorithm",
+    "viral",
+    "comments"
+   ]
+  },
+  {
+   "slug": "video",
+   "name": "Video",
+   "blurb": "Video production, editing, AI video, YouTube optimization",
+   "keywords": [
+    "video",
+    "film",
+    "movie",
+    "footage",
+    "edit",
+    "editing",
+    "premiere",
+    "final cut",
+    "after effects",
+    "motion graphics",
+    "animation",
+    "render",
+    "cut",
+    "clip",
+    "youtube",
+    "vimeo",
+    "video ad",
+    "commercial",
+    "reel",
+    "b-roll",
+    "color grade",
+    "shot list",
+    "shoot",
+    "reels",
+    "avatar",
+    "recording"
+   ]
+  },
+  {
+   "slug": "web-development",
+   "name": "Web Development",
+   "blurb": "Your website, funnels, landing pages, SEO",
+   "keywords": [
+    "web",
+    "website",
+    "frontend",
+    "backend",
+    "fullstack",
+    "react",
+    "vue",
+    "angular",
+    "html",
+    "css",
+    "javascript",
+    "typescript",
+    "node",
+    "nextjs",
+    "wordpress",
+    "web app",
+    "landing page",
+    "site",
+    "web design",
+    "responsive",
+    "webflow",
+    "homepage",
+    "footer",
+    "seo",
+    "bios"
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "id": "t30-001",
+   "m": "Plan and outline next week's podcast episode",
+   "d": "podcast",
+   "alt": [
+    "audio"
+   ],
+   "why": "the D-01 case: with Audio also listed, Podcast owns it"
+  },
+  {
+   "id": "t30-002",
+   "m": "Book a guest for the show and send them the interview questions",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-003",
+   "m": "Write the show notes for episode 42",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-004",
+   "m": "Upload the new episode to Spotify and Apple Podcasts",
+   "d": "podcast",
+   "alt": [
+    "audio"
+   ],
+   "why": "distribution vs production"
+  },
+  {
+   "id": "t30-005",
+   "m": "Find us a sponsor for the podcast",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-006",
+   "m": "Set up the RSS feed for the show",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-007",
+   "m": "Edit the podcast episode down to 35 minutes",
+   "d": "podcast",
+   "alt": [
+    "audio"
+   ],
+   "why": "episode edit, not a voice job"
+  },
+  {
+   "id": "t30-008",
+   "m": "Write the intro script for season three of the podcast",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-009",
+   "m": "Line up four guests for next month's episodes",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-010",
+   "m": "Cut a trailer for the podcast",
+   "d": "podcast",
+   "alt": [
+    "video",
+    "audio"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-011",
+   "m": "Decide the episode order for the new season",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-012",
+   "m": "Draft the podcast episode description for the feed",
+   "d": "podcast",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-013",
+   "m": "Build the slide deck for Friday's webinar",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-014",
+   "m": "Rewrite the slides for the investor pitch",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-015",
+   "m": "Turn the workshop outline into a branded deck",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-016",
+   "m": "Add the price ladder slide to the webinar deck",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-017",
+   "m": "Create a keynote presentation for the conference",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-018",
+   "m": "QC the deck and fix the typos before we send it",
+   "d": "presentations",
+   "alt": [
+    "quality-control"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-019",
+   "m": "Design the slide template for the new offer",
+   "d": "presentations",
+   "alt": [
+    "graphics"
+   ],
+   "why": "deck template, not a logo"
+  },
+  {
+   "id": "t30-020",
+   "m": "Turn the proposal into a 12-slide deck",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-021",
+   "m": "Put speaker notes on every slide",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-022",
+   "m": "Build a pitch deck for the raise",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-023",
+   "m": "Storyboard the webinar slides and the demo flow",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-024",
+   "m": "Export the deck to PDF and send it to the client",
+   "d": "presentations",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-025",
+   "m": "Run the quarterly check-in with our retainer client",
+   "d": "account-management",
+   "alt": [
+    "customer-support"
+   ],
+   "why": "a retainer client cadence: Account Management owns it, Customer Support is a genuine alternate reading of the check-in"
+  },
+  {
+   "id": "t30-026",
+   "m": "Prepare the QBR for the biggest account",
+   "d": "account-management",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-027",
+   "m": "The client is unhappy with our deliverables and wants a call",
+   "d": "account-management",
+   "alt": [
+    "customer-support"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-028",
+   "m": "Draft the renewal proposal for the Smith account",
+   "d": "account-management",
+   "alt": [
+    "sales"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-029",
+   "m": "Plan the upsell conversation for the Johnson retainer",
+   "d": "account-management",
+   "alt": [
+    "sales"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-030",
+   "m": "Track the deliverables we owe each retainer client",
+   "d": "account-management",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-031",
+   "m": "Our client satisfaction score dropped, figure out why and fix it",
+   "d": "account-management",
+   "alt": [
+    "research",
+    "customer-support"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-032",
+   "m": "Set up a monthly touchpoint schedule with each account",
+   "d": "account-management",
+   "alt": [
+    "scheduling-dispatch"
+   ],
+   "why": "a standing client cadence, not dispatch"
+  },
+  {
+   "id": "t30-033",
+   "m": "Write the account plan for our top five clients",
+   "d": "account-management",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-034",
+   "m": "Renew the annual retainer before it lapses",
+   "d": "account-management",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-035",
+   "m": "Refactor the billing module and add unit tests",
+   "d": "engineering",
+   "alt": [
+    "billing-finance"
+   ],
+   "why": "billing-domain code: Engineering and Billing & Finance both genuinely own it"
+  },
+  {
+   "id": "t30-036",
+   "m": "Set up CI to run the test suite on every push",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-037",
+   "m": "Review this pull request before we merge it",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-038",
+   "m": "Our API is slow under load, profile it",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-039",
+   "m": "Add a database migration for the new column",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-040",
+   "m": "Fix the failing build on the main branch",
+   "d": "engineering",
+   "alt": [
+    "bugs"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-041",
+   "m": "Set up staging and production deploys",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-042",
+   "m": "Write the system design doc for the new service",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-043",
+   "m": "Our repository needs a code review checklist",
+   "d": "engineering",
+   "alt": [
+    "quality-control"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-044",
+   "m": "The backend keeps timing out on large queries",
+   "d": "engineering",
+   "alt": [
+    "bugs"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-045",
+   "m": "Merge the feature branch and tag the release",
+   "d": "engineering",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-046",
+   "m": "Build next week's technician schedule",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-047",
+   "m": "Dispatch the crews to the three jobs on Monday",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-048",
+   "m": "A technician called out sick, find coverage for the shift",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-049",
+   "m": "Route the installers to the closest jobs first",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-050",
+   "m": "Set up a booking calendar for the service vans",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-051",
+   "m": "Assign the weekend on-call rotation",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-052",
+   "m": "Our dispatch board is a mess, clean up the assignments",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-053",
+   "m": "Find a slot for the emergency call tomorrow morning",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-054",
+   "m": "Balance the shift roster so nobody works six days",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-055",
+   "m": "Tell the crews where to go for Tuesday's jobs",
+   "d": "scheduling-dispatch",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-056",
+   "m": "Count the warehouse inventory before the audit",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-057",
+   "m": "Set up shipping for the backorders",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-058",
+   "m": "Our carrier keeps losing packages, find a new one",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-059",
+   "m": "Process the returns from last week",
+   "d": "logistics-fulfillment",
+   "alt": [
+    "customer-support"
+   ],
+   "why": ""
+  },
+  {
+   "id": "t30-060",
+   "m": "Restock the fast movers before the holiday rush",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-061",
+   "m": "Track the shipment stuck in customs",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-062",
+   "m": "Find a cheaper supplier for the packing boxes",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-063",
+   "m": "Update the fulfillment list when the stock arrives",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-064",
+   "m": "Freight costs doubled, renegotiate with the carriers",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  },
+  {
+   "id": "t30-065",
+   "m": "Make sure every order has a tracking number",
+   "d": "logistics-fulfillment",
+   "alt": [],
+   "why": ""
+  }
+ ],
+ "lookalikes": [
+  {
+   "id": "t30-l01",
+   "m": "Book a guest for next week's podcast show",
+   "want": "podcast",
+   "never": "audio"
+  },
+  {
+   "id": "t30-l02",
+   "m": "Write the show notes and description for this week's episode",
+   "want": "podcast",
+   "never": "audio"
+  },
+  {
+   "id": "t30-l03",
+   "m": "Mix and master the intro music for the podcast",
+   "want": "audio",
+   "never": "podcast"
+  },
+  {
+   "id": "t30-l04",
+   "m": "Record a voiceover for the promo",
+   "want": "audio",
+   "never": "podcast"
+  },
+  {
+   "id": "t30-l05",
+   "m": "Find us a podcast sponsor for the new season",
+   "want": "podcast",
+   "never": "audio"
+  },
+  {
+   "id": "t30-l06",
+   "m": "Design a logo for the new podcast",
+   "want": "graphics",
+   "never": "presentations"
+  },
+  {
+   "id": "t30-l07",
+   "m": "Create slides for my keynote",
+   "want": "presentations",
+   "never": "graphics"
+  },
+  {
+   "id": "t30-l08",
+   "m": "Make a flyer for Saturday's event",
+   "want": "graphics",
+   "never": "presentations"
+  },
+  {
+   "id": "t30-l09",
+   "m": "Build the webinar deck with the price ladder",
+   "want": "presentations",
+   "never": "graphics"
+  },
+  {
+   "id": "t30-l10",
+   "m": "Design a thumbnail for the YouTube video",
+   "want": "graphics",
+   "never": "presentations"
+  },
+  {
+   "id": "t30-l11",
+   "m": "Add push notifications to the iPhone app",
+   "want": "app-development",
+   "never": "engineering"
+  },
+  {
+   "id": "t30-l12",
+   "m": "Refactor the backend service and deploy it",
+   "want": "engineering",
+   "never": "app-development"
+  },
+  {
+   "id": "t30-l13",
+   "m": "Get the app listed in the App Store",
+   "want": "app-development",
+   "never": "engineering"
+  },
+  {
+   "id": "t30-l14",
+   "m": "Set up CI for the repository",
+   "want": "engineering",
+   "never": "app-development"
+  },
+  {
+   "id": "t30-l15",
+   "m": "Reply to the customer asking where their order is",
+   "want": "customer-support",
+   "never": "logistics-fulfillment"
+  },
+  {
+   "id": "t30-l16",
+   "m": "Our carrier lost the shipment, file the claim",
+   "want": "logistics-fulfillment",
+   "never": "customer-support"
+  },
+  {
+   "id": "t30-l17",
+   "m": "Handle the complaint from the woman in Ohio about the late delivery",
+   "want": "customer-support",
+   "never": "logistics-fulfillment"
+  },
+  {
+   "id": "t30-l18",
+   "m": "Prepare the QBR for our biggest retainer account",
+   "want": "account-management",
+   "never": "customer-support"
+  },
+  {
+   "id": "t30-l19",
+   "m": "The client wants to cancel their retainer, save the account",
+   "want": "account-management",
+   "never": "customer-support"
+  },
+  {
+   "id": "t30-l20",
+   "m": "Answer the support tickets that came in overnight",
+   "want": "customer-support",
+   "never": "account-management"
+  }
+ ]
+}
