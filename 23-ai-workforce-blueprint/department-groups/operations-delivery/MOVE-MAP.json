@@ -1,4 +1,8 @@
 {
+ "_header": {
+  "superseded_draft_rule": "A superseded draft - an old _stage1_drafts path whose role was promoted to a final role file - aliases to that final role file, never to its archived copy; the archive copy is recorded in archived_as under the old path. A draft with no final role file aliases to its archive copy. Every alias target must exist and realpath(old) == realpath(new).",
+  "alias_contract": "python3 23-ai-workforce-blueprint/scripts/sop_path_alias.py --check <repo-root>"
+ },
  "aliases": {
   "23-ai-workforce-blueprint/suggested-roles/_deprecated/hr-people-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/operations-delivery/23-ai-workforce-blueprint/suggested-roles/_deprecated/hr-people-suggested-roles.md",
   "23-ai-workforce-blueprint/suggested-roles/_deprecated/operations-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/operations-delivery/23-ai-workforce-blueprint/suggested-roles/_deprecated/operations-suggested-roles.md",

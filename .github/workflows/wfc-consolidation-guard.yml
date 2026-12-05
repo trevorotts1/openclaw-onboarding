@@ -58,3 +58,6 @@ jobs:
         # the zero-loss and duplicate checks run here with no repository
         # variable. A missing baseline is a FAILURE, not a skip.
         run: bash scripts/test-consolidation-end-to-end.sh --repo-guards
+      # F-12 (I-11): open every baseline old path and compare its bytes.
+      - name: Every baseline old path still resolves
+        run: bash scripts/test-old-paths-resolve.sh
