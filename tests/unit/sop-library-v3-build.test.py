@@ -143,7 +143,10 @@ class ManifestPins(unittest.TestCase):
     def test_embeddings_built_from_the_pinned_library(self):
         self.assertEqual(self.emb["source_jsonl_release_tag"], self.lib["release_tag"])
         self.assertEqual((self.emb["model"], self.emb["dims"]), ("gemini-embedding-2", 3072))
-        self.assertFalse(self.emb["asset_rebuild_required"])
+        # D-02: a rebuild is required only while the manifest declares role vectors
+        # missing; the two must agree (test_wfc_role_vector_coverage.py proves the count).
+        self.assertEqual(self.emb["asset_rebuild_required"],
+                         bool(self.emb.get("role_vectors_missing")))
 
     def test_dept_sop_inventory_matches_index(self):
         index = json.loads((_ROLE_LIB / "_index.json").read_text())
