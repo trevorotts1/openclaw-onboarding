@@ -211,6 +211,17 @@ GZ_BYTES="$(wc -c < "$REBUILT_GZ" | tr -d ' ')"
 DB_BYTES="$(wc -c < "$STAGED_DB" | tr -d ' ')"
 ROW_COUNT="$(python3 -c 'import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print(c.execute("SELECT COUNT(*) FROM sop_embeddings").fetchone()[0])' "$STAGED_DB")"
 ROLE_COUNT="$(python3 -c 'import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print(c.execute("SELECT COUNT(*) FROM role_library_embeddings").fetchone()[0])' "$STAGED_DB")"
+# D-02: commit the exact published role keys so a test can prove the library is
+# covered by what we ship (23-ai-workforce-blueprint/scripts/test_wfc_role_vector_coverage.py).
+python3 - "$STAGED_DB" "$SELF_DIR/ROLE-SLUGS.txt" <<'PY'
+import sqlite3, sys
+db, out = sys.argv[1], sys.argv[2]
+c = sqlite3.connect(db)
+rows = [r[0] for r in c.execute("SELECT slug FROM role_library_embeddings ORDER BY slug")]
+with open(out, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(rows) + ("\n" if rows else ""))
+print(f"  ✓ wrote {len(rows)} role slugs to {out}")
+PY
 echo "  sop_embeddings row_count=$ROW_COUNT  expected=$SOP_COUNT_SRC (from $SOP_RECORDS_SRC source records)"
 
 # Triad guard — refuse to publish a mismatched asset (mirrors the persona
@@ -261,6 +272,9 @@ m["build_date"] = today
 m["manifest_last_updated"] = today
 m["source_jsonl_release_tag"] = jsonl_tag
 m["asset_rebuild_required"] = False
+# A real rebuild resolves any declared role-vector gap; drop the stale markers.
+m.pop("role_vectors_missing", None)
+m.pop("role_vector_note", None)
 json.dump(m, open(mp, "w"), indent=2)
 open(mp, "a").write("\n")
 print("  ✓ manifest written")

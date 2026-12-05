@@ -52,6 +52,11 @@ run_check() { # <label> <command...>
   local out="$TMP/check.out"
   if "$@" >"$out" 2>&1; then
     ok "$label"
+    # F-13: report the counts the test itself printed, so the log carries the
+    # numbers instead of an unexplained PASS.
+    local counts
+    counts="$(grep -Eo '[0-9]+ (passed|failed|skipped|cases|aliases|entries|files|sections|departments|specialties|links|guides|personas)' "$out" | sort -u | tr '\n' ' ')"
+    [ -n "$counts" ] && printf '        counts: %s\n' "$counts"
     return 0
   fi
   bad "$label"
@@ -121,6 +126,11 @@ repo_guards() {
   run_check "sop_zero_loss.py RESULT PASS (Onboarding, committed baseline)" \
     "$PY" -B "$S23/sop_zero_loss.py" "${zl_args[@]}"
 
+  personas_and_interview
+}
+
+# F-13: the persona and interview checks live here once; both modes call it.
+personas_and_interview() {
   head_ "Personas and interview (plan section 7 lines 6 and 7)"
   run_check "persona mirror test (11 passed)" "$PY" -B "$S23/test-dept-domain-mirror.py"
   local copy_a="$S23/persona-selector-v2.py"
@@ -130,8 +140,48 @@ repo_guards() {
   else
     bad "both persona-selector-v2.py copies are byte-identical"
   fi
+
+  # F-13: state the shape of the workforce the checks just proved.
+  if "$PY" -B - "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+import json, sys
+groups = json.load(open(sys.argv[1]))["departments"]
+specialties = sum(len(card.get("specialties", [])) for card in groups.values())
+assert len(groups) == 10, "expected 10 departments, found %d" % len(groups)
+assert specialties == 30, "expected 30 specialties, found %d" % specialties
+print("%d specialties inside %d departments" % (specialties, len(groups)))
+PY
+  then
+    ok "30 specialties inside 10 departments"
+  else
+    bad "30 specialties inside 10 departments"
+  fi
+
   run_check "interview records the ten departments (test_answers_to_config.py)" \
     "$PY" -B "$S23/test_answers_to_config.py"
+
+  if "$PY" -B - "$S23" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+import importlib.util, json, sys
+scripts, groups_path = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("ps", scripts + "/persona-selector-v2.py")
+sys.path.insert(0, scripts)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+groups = json.load(open(groups_path))["departments"]
+missing = []
+for department, card in groups.items():
+    if not module.DEPT_DOMAIN_TAGS.get(department):
+        missing.append(department)
+    for specialty in card.get("specialties", []):
+        if not module.DEPT_DOMAIN_TAGS.get(specialty):
+            missing.append(specialty)
+assert not missing, "no non-generic persona pool for: %s" % missing
+print("all %d departments and their specialties return a non-generic persona pool" % len(groups))
+PY
+  then
+    ok "6. all ten department identifiers and their specialties return a non-generic pool"
+  else
+    bad "6. all ten department identifiers and their specialties return a non-generic pool"
+  fi
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -357,42 +407,7 @@ PY
     tail -6 "$TMP/migrate2.out" | sed 's/^/        /'
   fi
 
-  head_ "Personas and interview (plan section 7 lines 6 and 7)"
-  run_check "persona mirror test (11 passed)" "$PY" -B "$S23/test-dept-domain-mirror.py"
-  local copy_a="$S23/persona-selector-v2.py"
-  local copy_b="$ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/scripts/persona-selector-v2.py"
-  if cmp -s "$copy_a" "$copy_b"; then
-    ok "both persona-selector-v2.py copies are byte-identical"
-  else
-    bad "both persona-selector-v2.py copies are byte-identical"
-  fi
-
-  if "$PY" -B - "$S23" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
-import importlib.util, json, sys
-scripts, groups_path = sys.argv[1], sys.argv[2]
-spec = importlib.util.spec_from_file_location("ps", scripts + "/persona-selector-v2.py")
-sys.path.insert(0, scripts)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-groups = json.load(open(groups_path))["departments"]
-missing = []
-for department, card in groups.items():
-    if not module.DEPT_DOMAIN_TAGS.get(department):
-        missing.append(department)
-    for specialty in card.get("specialties", []):
-        if not module.DEPT_DOMAIN_TAGS.get(specialty):
-            missing.append(specialty)
-assert not missing, "no non-generic persona pool for: %s" % missing
-print("all %d departments and their specialties return a non-generic persona pool" % len(groups))
-PY
-  then
-    ok "6. all ten department identifiers and their specialties return a non-generic pool"
-  else
-    bad "6. all ten department identifiers and their specialties return a non-generic pool"
-  fi
-
-  run_check "interview records the ten departments (test_answers_to_config.py)" \
-    "$PY" -B "$S23/test_answers_to_config.py"
+  personas_and_interview
 }
 
 case "$MODE" in
