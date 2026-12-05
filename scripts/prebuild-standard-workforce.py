@@ -380,6 +380,19 @@ def _dept_has_roles(dept_dir):
                                      for name in required) for child in dept_dir.iterdir())
 
 
+def _dept_path(departments_dir, dept_id):
+    """Resolve a specialty's real folder: the ten-department layout first
+    (departments/<department>/<specialty>), then the old flat path."""
+    try:
+        from department_layout import new_specialty_path
+        nested = new_specialty_path(departments_dir, dept_id)
+        if nested.is_dir():
+            return nested
+    except Exception:  # noqa: BLE001 — older tree, keep the flat behavior
+        pass
+    return Path(departments_dir) / dept_id
+
+
 def _resume_empty_depts(expected_floor, departments_dir):
     """Scan expected floor departments; any that have an existing but empty
     (role-less) directory are returned as a list of department slugs that need
@@ -387,7 +400,7 @@ def _resume_empty_depts(expected_floor, departments_dir):
     directories rather than skipping them."""
     empty = []
     for dept_id in expected_floor:
-        dept_path = departments_dir / dept_id
+        dept_path = _dept_path(departments_dir, dept_id)
         if dept_path.is_dir() and not _dept_has_roles(dept_path):
             empty.append(dept_id)
     return empty

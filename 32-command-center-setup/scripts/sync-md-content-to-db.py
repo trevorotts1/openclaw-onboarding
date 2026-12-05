@@ -82,6 +82,16 @@ except ImportError:
         s = _re_slug.sub(r"-{2,}", "-", s)
         return s.strip("-")
 
+# One reader for the old and new departments layouts. WF-12 / SUP-1796414607.
+for _cand in (
+    SKILL23 / "scripts",
+    Path.home() / ".openclaw" / "skills" / "23-ai-workforce-blueprint" / "scripts",
+    Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+import department_layout  # noqa: E402
+
 
 MD_COLUMNS = {
     "identity_md": "IDENTITY.md",
@@ -180,15 +190,20 @@ def find_id_column(cols: list[str]) -> str | None:
 
 
 def walk_role_folders(departments_dir: Path):
-    """Yield (agent_key, role_dir) tuples for every role + dept-head."""
-    for dept in sorted(departments_dir.iterdir()):
-        if not dept.is_dir() or dept.name.startswith(("_", ".")):
+    """Yield (agent_key, role_dir) tuples for every role + dept-head.
+
+    Reads ``departments/<specialty>`` (old) and
+    ``departments/<department>/<specialty>`` (new, old path is a relative link)
+    through department_layout, so a box gives the same verdict in both layouts.
+    """
+    for _department, dept_name, dept in department_layout.iter_specialties(departments_dir):
+        if dept_name.startswith(("_", ".")):
             continue
         # dept head sometimes lives at e.g. <dept>/00-<head>/ — also try dept itself
         for role in sorted(dept.iterdir()):
             if role.is_dir() and not role.name.startswith(("_", ".")):
-                yield f"{dept.name}/{role.name}", role
-        yield dept.name, dept  # dept-level entry for files at dept root
+                yield f"{dept_name}/{role.name}", role
+        yield dept_name, dept  # dept-level entry for files at dept root
 
 
 def main() -> int:

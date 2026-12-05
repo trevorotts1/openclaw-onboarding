@@ -7,6 +7,9 @@ an exception (fail-closed). Scoring helpers DO raise ValueError on
 missing/invalid answers: per spec 8.6 a bad answer must never become a silent
 zero or 0.6.
 
+WF-12 (SUP-1796414607): this unit validates policy packs, never the departments
+folder, so both the old and the new departments layouts are read identically.
+
 Layout (this directory is the unit's exclusive lane)::
 
     policies/

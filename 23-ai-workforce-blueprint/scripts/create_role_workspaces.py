@@ -707,6 +707,16 @@ def resolve_dept_dir(departments_root, dept_slug):
     suffixed = departments_root / f"{dept_slug}-dept"
     if suffixed.is_dir():
         return suffixed
+    # WF-10: the ten-department layout, departments/<department>/<dept_slug>.
+    try:
+        from department_layout import department_of as _layout_department_of
+        container = _layout_department_of(dept_slug)
+    except Exception:  # noqa: BLE001 — older trees keep the flat probes
+        container = None
+    if container and container != "custom":
+        nested = departments_root / container / dept_slug
+        if nested.is_dir():
+            return nested
     target = norm_dept(dept_slug)
     if not target:
         return None
@@ -718,6 +728,18 @@ def resolve_dept_dir(departments_root, dept_slug):
         try:
             if e.is_dir() and norm_dept(e.name) == target:
                 return e
+        except OSError:
+            continue
+    # WF-10: a container whose name is not the specialty, e.g. one of the ten
+    # department folders wrapping <dept_slug>. One level, exact normalized
+    # match; a container is never returned as the department itself.
+    for e in entries:
+        try:
+            if not e.is_dir() or e.is_symlink():
+                continue
+            for child in sorted(e.iterdir()):
+                if child.is_dir() and norm_dept(child.name) == target:
+                    return child
         except OSError:
             continue
     return None
@@ -2204,6 +2226,19 @@ def write_governing_personas_md(dept_path, dept_id, dept_name=None):
                 # mandatory floor dept — see department-naming-map.json's
                 # mandatory.funnels entry.
                 "funnels":          ["strategy-innovation", "marketing", "productivity-systems"],
+                # --- WF-10 (2026-12-04): the TEN department ids, each the union
+                # of its specialties' hints, so a department-keyed lookup is
+                # persona-matched instead of falling back to the first five.
+                "marketing-growth":  ["marketing", "copywriting", "communication", "leadership", "strategy-innovation"],
+                "sales-partnerships": ["sales", "communication", "strategy-innovation"],
+                "finance-legal":     ["finance", "operations", "communication", "strategy-innovation"],
+                "customer-success":  ["communication", "coaching", "strategy-innovation"],
+                "creative-media":    ["marketing", "communication", "copywriting", "strategy-innovation"],
+                "technology-automation": ["strategy-innovation", "marketing", "productivity-systems", "sales", "communication", "operations", "software-craft"],
+                "operations-delivery": ["operations", "productivity-systems", "leadership"],
+                "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
+                "leadership-planning": ["strategy-innovation", "operations", "leadership"],
+                "personal-assistance": ["operations", "leadership", "productivity-systems"],
             }
             hints = DEPT_DOMAIN_HINTS.get(dept_lower, [])
             ranked = []
