@@ -1812,14 +1812,14 @@ jobs:
           # CI has no install, so stage a simulated one by symlinking the repo's skill folder
           # into that path, then run the skill's own QC: 29 specialist folders, the standard
           # 6 role files each (Specialist 19 exempted — sub-specialist roster), SOP/00-INDEX.md
-          # per specialist, 162 PA-NN-NN-slug.md SOPs total, 29 SOP indexes, and the
+          # per specialist, 164 PA-NN-NN-slug.md SOPs total, 29 SOP indexes, and the
           # no-working-artifacts (.bak/.tmp/QC-READY.txt) invariant.
           mkdir -p "$HOME/.openclaw/skills"
           ln -snf "$GITHUB_WORKSPACE/42-personal-assistant-library" "$HOME/.openclaw/skills/42-personal-assistant-library"
           # This is an actual simulated install, not the legacy Python static reader.
           env -u OPENCLAW_PLATFORM OPENCLAW_ROOT="$HOME/.openclaw" \
             bash 42-personal-assistant-library/qc-personal-assistant-library.sh
-          echo "✓ Skill 42 install QC green (29 specialists / 162 SOPs / structure intact / no artifacts)"
+          echo "✓ Skill 42 install QC green (29 specialists / 164 SOPs / structure intact / no artifacts)"
 
       - name: Skill 42 SOP naming convention is consistent (PA-NN-NN-slug.md)
         shell: bash
@@ -1831,7 +1831,7 @@ jobs:
           # across the library, so this accepts both Title-Case and lowercase). It
           # REJECTS the two patterns D3 flagged: bare PA-NN-NN.md (no slug) and
           # underscore-separated PA-NN-NN_Title.md filenames. This is the gate that was
-          # missing: the install/verify scripts only check PRESENCE + count (162), not
+          # missing: the install/verify scripts only check PRESENCE + count (164), not
           # naming, so a regression to a bare/underscore name would pass them silently.
           bad=$(find 42-personal-assistant-library/specialists -path '*/SOP/*.md' \
                   -not -name '00-INDEX.md' -print \
@@ -1842,7 +1842,7 @@ jobs:
             echo "$bad" | sed 's/^/    /'
             exit 1
           fi
-          echo "✓ All 162 Skill 42 SOPs follow PA-NN-NN-slug.md"
+          echo "✓ All 164 Skill 42 SOPs follow PA-NN-NN-slug.md"
 
       # PRD 1.9: Path-authority guard — no Python script may define a top-level
       # WORKSPACE_ROOT =, ZHC_ROOTS =, or MASTER_FILES = constant outside of a

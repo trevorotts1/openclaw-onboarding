@@ -55,12 +55,12 @@ done
 
 TOTAL_SOP=$(find "$SPEC_DIR" -path '*/SOP/PA-*.md' 2>/dev/null | wc -l | tr -d ' ')
 TOTAL_IDX=$(find "$SPEC_DIR" -path '*/SOP/00-INDEX.md' 2>/dev/null | wc -l | tr -d ' ')
-[ "$TOTAL_SOP" -eq 162 ] && ok "162 SOPs present" || bad "expected 162 SOPs, found $TOTAL_SOP"
+[ "$TOTAL_SOP" -eq 164 ] && ok "164 SOPs present" || bad "expected 164 SOPs, found $TOTAL_SOP"
 [ "$TOTAL_IDX" -eq 29 ]  && ok "29 SOP indexes present" || bad "expected 29 SOP indexes, found $TOTAL_IDX"
 
 echo ""
 if [ "$FAIL" -eq 0 ]; then
-  echo "PASS — Personal Assistant Library is complete (29 specialists / 162 SOPs)."
+  echo "PASS — Personal Assistant Library is complete (29 specialists / 164 SOPs)."
   exit 0
 else
   echo "FAIL — $FAIL problem(s) found."

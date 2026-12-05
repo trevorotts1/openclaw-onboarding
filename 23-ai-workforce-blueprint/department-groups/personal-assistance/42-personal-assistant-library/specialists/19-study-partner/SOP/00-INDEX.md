@@ -45,17 +45,17 @@ PA-19-01 and PA-19-02 are daily bookends. PA-19-05 wraps both in a gentle accoun
 
 ---
 
-## Legacy SOPs (archived)
+## Legacy history: archived functions and their live replacements
 
-These SOPs served a prior "academic study partner" model (exam prep, spaced repetition, curriculum mapping). Retained for reference but superseded by the warm PA daily-learning model above.
+These functions served a prior "academic study partner" model (exam prep, spaced repetition, curriculum mapping). The legacy files themselves were retired and never shipped in this library. The current PA-19 SOPs replaced them, one for one, in the warm PA daily-learning model. The table maps each archived function to the live file that carries it now, so nothing in the archive points at a file that does not exist.
 
-| File | Description |
-|------|-------------|
-| `PA-19-01-LEGACY-study-material-breakdown.md` | Study Material Breakdown & Curriculum Mapping |
-| `PA-19-02-LEGACY-spaced-repetition.md` | Spaced Repetition Schedule Design |
-| `PA-19-03-LEGACY-active-recall.md` | Active Recall & Self-Testing Protocol |
-| `PA-19-04-LEGACY-comprehension-gap.md` | Comprehension Gap Diagnosis & Remediation |
-| `PA-19-05-LEGACY-exam-readiness.md` | Exam & Assessment Readiness Protocol |
+| Archived legacy function | Live replacement in this folder |
+|--------------------------|--------------------------------|
+| Study Material Breakdown & Curriculum Mapping | `PA-19-01-Daily-Learning-Snippet-Delivery.md` |
+| Spaced Repetition Schedule Design | `PA-19-02-Evening-Reflection-and-Recap.md` |
+| Active Recall & Self-Testing Protocol | `PA-19-03-Book-Recommendation-Engine.md` |
+| Comprehension Gap Diagnosis & Remediation | `PA-19-04-Crammed-Knowledge-Briefing.md` |
+| Exam & Assessment Readiness Protocol | `PA-19-05-15-Minute-Learning-Accountability-Protocol.md` |
 
 ---
 
