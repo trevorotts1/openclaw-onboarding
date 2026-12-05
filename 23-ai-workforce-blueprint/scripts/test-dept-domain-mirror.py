@@ -23,8 +23,11 @@ the same canonical dept_id. So both sides are modelled here as MAP.get(canonical
 default) and compared per canonical slug.
 
 ASSERTIONS (each also proven to FAIL on injected drift — the NO-WEAKENING block):
-  T1 COVERAGE     every live _index.json department, canonicalised, has a non-empty
-                  DEPT_DOMAIN_TAGS entry.
+  T1 COVERAGE     every live _index.json department, canonicalised, resolves a
+                  non-empty pool: its own DEPT_DOMAIN_TAGS entry, else the union
+                  of its HOME department in department-groups.json (the same rule
+                  persona-selector-v2._dept_tags() applies at runtime — P-01,
+                  Fable review 2026-12-05).
   T2 NO-DEAD-KEYS every DEPT_DOMAIN_TAGS key is idempotent-canonical AND is the
                   canonical slug of some live department (no pre-canonical dead keys).
   T3 VOCAB        every tag normalises into the known domain vocabulary
@@ -41,7 +44,13 @@ ASSERTIONS (each also proven to FAIL on injected drift — the NO-WEAKENING bloc
                   falls to the generic [] and Stage B loses pre-qualification.
   T8 DEPT-UNION   each department identifier's pool is exactly the union of its
                   specialties' pools (Fable plan WF-07, SUP-1796414607).
-  T9 ONE-SELECTOR every persona-selector-v2.py the repository tracks (git ls-files)
+  T9 GROUP-WALK   EVERY identity carried by department-groups.json (the ten ids plus
+                  each group's specialties, library_only, compatibility and industry
+                  lists) resolves a non-empty pool, and no identity outside
+                  leadership-planning resolves to exactly ["leadership"] (P-01,
+                  Fable review R-01/R-05 — the 38 leadership-only entries that
+                  narrowed a craft team's pool to 36 personas).
+  T10 ONE-SELECTOR every persona-selector-v2.py the repository tracks (git ls-files)
                   resolves to exactly ONE sha256 — the stale department copy F-09
                   removed can never come back and silently re-diverge.
 
@@ -110,9 +119,25 @@ def extract_assign(path: Path, name: str):
 
 def build_effective(BUILD: dict, slug: str) -> set:
     """Domains build-workforce assigns to canonical `slug` — a direct canonical-key
-    lookup with build-workforce's own ["leadership"] fallback (dept_to_domains.get(
-    dept_id, ["leadership"]))."""
-    return normset(BUILD.get(slug, ["leadership"]))
+    lookup, else the HOME department entry (P-01 _dept_domains_with_home), with
+    build-workforce's own ["leadership"] fallback."""
+    if slug in BUILD:
+        return normset(BUILD[slug])
+    home = HOME_INDEX.get(slug)
+    if home and home != slug and home in BUILD:
+        return normset(BUILD[home])
+    return normset(["leadership"])
+
+
+def selector_effective(DEPT: dict, slug: str) -> set:
+    """Domains persona-selector-v2._dept_tags() returns for `slug` — explicit
+    entry wins, else the HOME department entry, else [] (the generic fallback)."""
+    if slug in DEPT:
+        return normset(DEPT[slug])
+    home = HOME_INDEX.get(slug)
+    if home and home != slug and home in DEPT:
+        return normset(DEPT[home])
+    return set()
 
 
 # ── documented, tolerated legacy divergences (T5) ──────────────────────────────
@@ -147,10 +172,9 @@ LEGACY_DEAD_KEYS = {"billing", "operations", "creative", "hr", "it",
 def check_coverage(DEPT, live):
     probs = []
     for s in live:
-        v = DEPT.get(s)
-        if not v:
-            probs.append(f"live dept {s!r} has no DEPT_DOMAIN_TAGS entry "
-                         f"(falls to raw_dept_tags=[] — Stage B loses pre-qualification)")
+        if not selector_effective(DEPT, s):
+            probs.append(f"live dept {s!r} resolves to NO pool (own entry absent, home "
+                         f"department absent — Stage B loses pre-qualification)")
     return probs
 
 
@@ -180,7 +204,7 @@ def check_vocab(DEPT, known):
 def check_no_narrowing(DEPT, BUILD, live, allowed):
     probs = []
     for s in live:
-        sel = normset(DEPT.get(s, []))
+        sel = selector_effective(DEPT, s)
         matrix = build_effective(BUILD, s)
         missing = matrix - sel
         extra = missing - allowed.get(s, set())
@@ -193,7 +217,7 @@ def check_no_narrowing(DEPT, BUILD, live, allowed):
 def check_overlap(DEPT, BUILD, live):
     probs = []
     for s in live:
-        sel = normset(DEPT.get(s, []))
+        sel = selector_effective(DEPT, s)
         matrix = build_effective(BUILD, s)
         if sel and matrix and not (sel & matrix):
             probs.append(f"dept {s!r} selector pool is DISJOINT from matrix "
@@ -202,15 +226,15 @@ def check_overlap(DEPT, BUILD, live):
 
 def check_department_pools(DEPT, groups):
     """Every department identifier AND every one of its specialties resolves to a
-    non-generic pool. The selector's generic fallback is `DEPT_DOMAIN_TAGS.get(
-    department, [])` -> [] (raw_dept_tags=[]; Stage B loses pre-qualification)."""
+    non-generic pool. The selector's generic fallback is [] (raw_dept_tags=[];
+    Stage B loses pre-qualification)."""
     probs = []
     for dept_id, g in sorted(groups.items()):
-        if not normset(DEPT.get(dept_id)):
+        if not selector_effective(DEPT, dept_id):
             probs.append(f"department id {dept_id!r} falls to the GENERIC pool (no entry)")
         for spec in g.get("specialties") or []:
             slug = canonical_dept_slug(spec) or spec
-            if not normset(DEPT.get(slug)):
+            if not selector_effective(DEPT, slug):
                 probs.append(f"department {dept_id!r} specialty {spec!r} falls to the GENERIC pool")
     return probs
 
@@ -220,13 +244,39 @@ def check_department_unions(DEPT, groups):
     for dept_id, g in sorted(groups.items()):
         expected = set()
         for spec in g.get("specialties") or []:
-            expected |= normset(DEPT.get(canonical_dept_slug(spec) or spec))
-        actual = normset(DEPT.get(dept_id))
+            expected |= selector_effective(DEPT, canonical_dept_slug(spec) or spec)
+        actual = selector_effective(DEPT, dept_id)
         if actual != expected:
             probs.append(f"department id {dept_id!r} pool {sorted(actual)} != "
                          f"union of specialties {sorted(expected)}")
     return probs
 
+
+def check_group_walk(DEPT, groups):
+    """T9 GROUP-WALK (P-01, Fable review R-01/R-05): EVERY identity carried by
+    department-groups.json — the ten ids and each group's specialties,
+    library_only, compatibility and industry lists — resolves a non-empty pool,
+    and no identity outside leadership-planning resolves to exactly
+    ["leadership"]. This is the check that would have caught the 38
+    leadership-only entries that cut a craft team's pool from 104 to 36.
+    """
+    probs = []
+    identities = set()
+    for dept_id, g in sorted(groups.items()):
+        identities.add(dept_id)
+        if not isinstance(g, dict):
+            continue
+        for key in ("specialties", "library_only", "compatibility", "industry"):
+            identities |= {i for i in (g.get(key) or []) if isinstance(i, str)}
+    for ident in sorted(identities):
+        pool = selector_effective(DEPT, ident)
+        if not pool:
+            probs.append(f"group identity {ident!r} resolves to the GENERIC pool (empty)")
+        elif pool == {"leadership"} and HOME_INDEX.get(ident) != "leadership-planning":
+            probs.append(f"group identity {ident!r} resolves to LEADERSHIP-ONLY "
+                         f"(home {HOME_INDEX.get(ident)!r}) — craft pool would "
+                         f"narrow to the leadership books")
+    return probs
 
 def check_one_selector_sha(repo: Path):
     """Every tracked persona-selector-v2.py resolves to ONE sha256.
@@ -285,6 +335,19 @@ GROUPS = json.loads(GROUPS_JSON.read_text(encoding="utf-8"))["departments"]
 GROUP_IDS = set(GROUPS)
 assert len(GROUP_IDS) == 10, f"expected the ten department identifiers, found {sorted(GROUP_IDS)}"
 
+# HOME_INDEX: identity -> home department, built from department-groups.json the
+# same way persona-selector-v2._dept_home_index() does (P-01). Used by
+# selector_effective()/build_effective() above and by T9 below.
+HOME_INDEX: dict = {}
+for _dept_id, _group in GROUPS.items():
+    if not isinstance(_group, dict):
+        continue
+    HOME_INDEX.setdefault(_dept_id, _dept_id)
+    for _key in ("specialties", "library_only", "compatibility", "industry"):
+        for _identity in (_group.get(_key) or []):
+            if isinstance(_identity, str):
+                HOME_INDEX.setdefault(_identity, _dept_id)
+
 # Known vocabulary = build-workforce's own domain set + the video-production extension
 # (video/editing/montage/visual-storytelling — present in persona-categories.json for
 # video personas and used by the selector's video dept + _CATEGORY_DOMAINS video-edit).
@@ -329,7 +392,8 @@ for label, probs in [
     ("T6 OVERLAP", check_overlap(DEPT, BUILD, LIVE)),
     ("T7 DEPT-POOLS", check_department_pools(DEPT, GROUPS)),
     ("T8 DEPT-UNION", check_department_unions(DEPT, GROUPS)),
-    ("T9 ONE-SELECTOR", check_one_selector_sha(REPO)),
+    ("T9 GROUP-WALK", check_group_walk(DEPT, GROUPS)),
+    ("T10 ONE-SELECTOR", check_one_selector_sha(REPO)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")
@@ -359,9 +423,13 @@ def expect_catches(label, probs):
         bad(f"{label} did NOT catch injected drift — check is too weak")
 
 
-# 1) drop a live dept -> COVERAGE must fire.
+# 1) drop a live dept AND its home department -> COVERAGE must fire. (A plain
+#    single-key drop no longer empties the pool: P-01's home fallback covers it —
+#    that is the fix working, so the injected drift must remove both paths.)
 victim = "presentations" if "presentations" in DEPT else next(iter(DEPT))
-mutated = {k: v for k, v in DEPT.items() if k != victim}
+_victim_home = HOME_INDEX.get(victim)
+mutated = {k: v for k, v in DEPT.items()
+           if k != victim and k != _victim_home}
 expect_catches("COVERAGE", check_coverage(mutated, LIVE))
 
 # 2) reintroduce a pre-canonical dead key -> NO-DEAD-KEYS must fire.
@@ -385,7 +453,7 @@ expect_catches("OVERLAP", check_overlap(disj, BUILD, LIVE))
 gmut = dict(DEPT); gmut.pop("technology-automation", None)
 expect_catches("DEPT-POOLS", check_department_pools(gmut, GROUPS))
 
-# 8) plant a second, different persona-selector-v2.py -> ONE-SELECTOR must fire.
+# 9) plant a second, different persona-selector-v2.py -> ONE-SELECTOR must fire.
 import shutil, tempfile
 _probe = Path(tempfile.mkdtemp(prefix="mirror-drift-"))
 try:
@@ -410,6 +478,14 @@ finally:
 # 7) break a department union -> DEPT-UNION must fire.
 umut = dict(DEPT); umut["finance-legal"] = ["finance"]  # union spans finance/legal
 expect_catches("DEPT-UNION", check_department_unions(umut, GROUPS))
+
+# 8) P-01 REGRESSION: re-introduce a leadership-only entry for a craft team that
+#    is NOT in leadership-planning -> GROUP-WALK must fire. (This is exactly the
+#    d8887feba defect: public-relations -> ["leadership"] cut its pool to 36.)
+lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
+expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
+lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
+expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
 
 print("=" * 70)
 print(f"RESULTS: {PASS} passed, {FAIL} failed")
