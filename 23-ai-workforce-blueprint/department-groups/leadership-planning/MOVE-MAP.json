@@ -1,4 +1,8 @@
 {
+ "_header": {
+  "superseded_draft_rule": "A superseded draft - an old _stage1_drafts path whose role was promoted to a final role file - aliases to that final role file, never to its archived copy; the archive copy is recorded in archived_as under the old path. A draft with no final role file aliases to its archive copy. Every alias target must exist and realpath(old) == realpath(new).",
+  "alias_contract": "python3 23-ai-workforce-blueprint/scripts/sop_path_alias.py --check <repo-root>"
+ },
  "aliases": {
   "23-ai-workforce-blueprint/master-orchestrator-dept/03-Activity-Log-Template.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/03-Activity-Log-Template.md",
   "23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md",
@@ -22,16 +26,16 @@
   "23-ai-workforce-blueprint/templates/role-library/_sop-writer.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_sop-writer.md",
   "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/_stage1_manifest.json": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/_stage1_manifest.json",
   "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/governing-personas.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/governing-personas.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/master-orchestrator/master-orchestrator.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/master-orchestrator/master-orchestrator.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/chief-research-officer.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/chief-research-officer.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/competitive-intelligence-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/competitive-intelligence-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/customer-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/customer-research-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/data-analysis-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/data-analysis-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/industry-analysis-specialist-mckinsey-style.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/industry-analysis-specialist-mckinsey-style.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/market-trends-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/market-trends-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/persona-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/persona-research-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/qc-specialist---research.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/qc-specialist---research.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/survey-and-polling-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/master-orchestrator/master-orchestrator.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/master-orchestrator/master-orchestrator.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/chief-research-officer.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/chief-research-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/competitive-intelligence-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/competitive-intelligence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/customer-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/customer-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/data-analysis-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/data-analysis-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/industry-analysis-specialist-mckinsey-style.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/industry-analysis-specialist-mckinsey-style.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/market-trends-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/market-trends-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/persona-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/persona-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/qc-specialist---research.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/qc-specialist---research.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/research/survey-and-polling-specialist.md",
   "23-ai-workforce-blueprint/templates/role-library/_stricter-prompt-templates.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_stricter-prompt-templates.md",
   "23-ai-workforce-blueprint/templates/role-library/_token-reference.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_token-reference.md",
   "23-ai-workforce-blueprint/templates/role-library/ai-ceo/ai-ceo-playbook.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/ai-ceo/ai-ceo-playbook.md",
@@ -84,5 +88,17 @@
   "universal-sops/interdepartmental-communication-guidelines.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/universal-sops/interdepartmental-communication-guidelines.md",
   "universal-sops/native-skill-invocation.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/universal-sops/native-skill-invocation.md",
   "universal-sops/persona-re-evaluation-protocol.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/universal-sops/persona-re-evaluation-protocol.md"
+ },
+ "archived_as": {
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/master-orchestrator/master-orchestrator.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/master-orchestrator/master-orchestrator.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/chief-research-officer.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/chief-research-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/competitive-intelligence-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/competitive-intelligence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/customer-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/customer-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/data-analysis-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/data-analysis-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/industry-analysis-specialist-mckinsey-style.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/industry-analysis-specialist-mckinsey-style.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/market-trends-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/market-trends-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/persona-research-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/persona-research-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/qc-specialist---research.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/qc-specialist---research.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md": "23-ai-workforce-blueprint/department-groups/leadership-planning/_archive/stage1-drafts/research/survey-and-polling-specialist.md"
  }
 }

@@ -1,19 +1,23 @@
 {
+ "_header": {
+  "superseded_draft_rule": "A superseded draft - an old _stage1_drafts path whose role was promoted to a final role file - aliases to that final role file, never to its archived copy; the archive copy is recorded in archived_as under the old path. A draft with no final role file aliases to its archive copy. Every alias target must exist and realpath(old) == realpath(new).",
+  "alias_contract": "python3 23-ai-workforce-blueprint/scripts/sop_path_alias.py --check <repo-root>"
+ },
  "aliases": {
   "23-ai-workforce-blueprint/suggested-roles/sales-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/suggested-roles/sales-suggested-roles.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-executive-full-cycle.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/account-executive-full-cycle.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-manager-post-sale.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/account-manager-post-sale.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/appointment-setter.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/appointment-setter.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/chief-sales-officer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/chief-sales-officer.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/closer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/closer.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/crm-specialist-sales-version.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/crm-specialist-sales-version.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/deep-research-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/deep-research-specialist-sales.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/discovery-call-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/discovery-call-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/follow-up-sequence-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/follow-up-sequence-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/proposal-and-quote-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/proposal-and-quote-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/qc-specialist-sales.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/sales-operations--pipeline-specialist.md",
-  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/sdr-sales-development-rep.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-executive-full-cycle.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/account-executive-full-cycle.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-manager-post-sale.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/account-manager-post-sale.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/appointment-setter.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/appointment-setter.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/chief-sales-officer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/chief-sales-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/closer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/closer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/crm-specialist-sales-version.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/crm-specialist-sales-version.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/deep-research-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/deep-research-specialist-sales.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/discovery-call-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/discovery-call-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/follow-up-sequence-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/follow-up-sequence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/proposal-and-quote-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/proposal-and-quote-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/qc-specialist-sales.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/sales-operations--pipeline-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/sdr-sales-development-rep.md",
   "23-ai-workforce-blueprint/templates/role-library/linkedin-crm/director-of-linkedin-crm.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/linkedin-crm/director-of-linkedin-crm.md",
   "23-ai-workforce-blueprint/templates/role-library/linkedin-crm/governing-personas.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/linkedin-crm/governing-personas.md",
   "23-ai-workforce-blueprint/templates/role-library/linkedin-crm/how-to-use-this-department.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/linkedin-crm/how-to-use-this-department.md",
@@ -41,5 +45,20 @@
   "23-ai-workforce-blueprint/templates/role-library/sales/sdr-sales-development-rep-phase2.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/sdr-sales-development-rep-phase2.md",
   "23-ai-workforce-blueprint/templates/role-library/sales/sdr-sales-development-rep.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/sdr-sales-development-rep.md",
   "23-ai-workforce-blueprint/templates/role-library/sales/sop-writer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/sales/sop-writer.md"
+ },
+ "archived_as": {
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-executive-full-cycle.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/account-executive-full-cycle.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/account-manager-post-sale.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/account-manager-post-sale.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/appointment-setter.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/appointment-setter.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/chief-sales-officer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/chief-sales-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/closer.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/closer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/crm-specialist-sales-version.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/crm-specialist-sales-version.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/deep-research-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/deep-research-specialist-sales.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/discovery-call-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/discovery-call-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/follow-up-sequence-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/follow-up-sequence-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/proposal-and-quote-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/proposal-and-quote-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/qc-specialist-sales.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/sales-operations--pipeline-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md": "23-ai-workforce-blueprint/department-groups/sales-partnerships/_archive/stage1-drafts/sales/sdr-sales-development-rep.md"
  }
 }

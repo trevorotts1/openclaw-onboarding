@@ -1,0 +1,67 @@
+name: wfc-d08-heldout
+
+# D-08: the 500-request held-out set runs on every pull request and on main,
+# with a temp HOME and no keys -- the stdlib heuristic path only. The fixture
+# and the test ship from #4037; this workflow is the GitHub runner glue, kept
+# in its own file so it never collides with F-13's edits to
+# wfc-consolidation-guard.yml.
+#
+# This only REPLAYS the committed set. Recording a new dataset needs Trevor's
+# explicit go and is not done here.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  wfc-d08-heldout:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: wfc-d08-heldout
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      # Health-probe switch: the run must not write routing state.
+      OPENCLAW_ROUTING_NO_RECORD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repo guard (fixture and test present, shaped, compilable)
+        run: |
+          set -euo pipefail
+          unset JEV_API_KEY JEV_TYPESAFE_API_KEY OPENROUTER_KEY OPENROUTER_API_KEY TYPESAFE_API_KEY DIRECT_KEY
+          python3 -I - <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          fixture = Path("23-ai-workforce-blueprint/scripts/fixtures/eval-route500.fixture.json")
+          test = Path("23-ai-workforce-blueprint/scripts/test_wfc_jev_heldout_floor.py")
+          bridge = Path("shared-utils/decision-engine.py")
+
+          for p in (fixture, test, bridge):
+              if not p.is_file():
+                  sys.exit(f"repo-guard FAIL: missing {p}")
+          source = test.read_text(encoding="utf-8")
+          compile(source, str(test), "exec")
+          data = json.loads(fixture.read_text(encoding="utf-8"))
+          cases = data.get("cases") or []
+          catalog = data.get("_cc_jev_catalog") or []
+          if len(cases) != 500:
+              sys.exit(f"repo-guard FAIL: cases={len(cases)}, want 500")
+          if len({c.get("id") for c in cases}) != 500:
+              sys.exit("repo-guard FAIL: duplicate case ids")
+          for c in cases:
+              if not isinstance(c.get("m"), str) or not c.get("d") or not c.get("id"):
+                  sys.exit(f"repo-guard FAIL: malformed case {c.get('id')!r}")
+          if not catalog or not all(c.get("slug") for c in catalog):
+              sys.exit("repo-guard FAIL: _cc_jev_catalog empty or unshaped")
+          print(f"repo-guard OK: fixture cases={len(cases)} catalog={len(catalog)}; test compiles; bridge present")
+          PY
+
+      - name: Held-out floor (heuristic mode, temp HOME, no keys)
+        run: |
+          set -euo pipefail
+          unset JEV_API_KEY JEV_TYPESAFE_API_KEY OPENROUTER_KEY OPENROUTER_API_KEY TYPESAFE_API_KEY DIRECT_KEY
+          HOME=$(mktemp -d) python3 -I 23-ai-workforce-blueprint/scripts/test_wfc_jev_heldout_floor.py

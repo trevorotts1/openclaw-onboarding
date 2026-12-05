@@ -1,4 +1,8 @@
 {
+ "_header": {
+  "superseded_draft_rule": "A superseded draft - an old _stage1_drafts path whose role was promoted to a final role file - aliases to that final role file, never to its archived copy; the archive copy is recorded in archived_as under the old path. A draft with no final role file aliases to its archive copy. Every alias target must exist and realpath(old) == realpath(new).",
+  "alias_contract": "python3 23-ai-workforce-blueprint/scripts/sop_path_alias.py --check <repo-root>"
+ },
  "aliases": {
   "23-ai-workforce-blueprint/suggested-roles/billing-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/finance-legal/23-ai-workforce-blueprint/suggested-roles/billing-suggested-roles.md",
   "23-ai-workforce-blueprint/suggested-roles/legal-compliance-suggested-roles.md": "23-ai-workforce-blueprint/department-groups/finance-legal/23-ai-workforce-blueprint/suggested-roles/legal-compliance-suggested-roles.md",
@@ -70,5 +74,16 @@
   "23-ai-workforce-blueprint/templates/role-library/legal-compliance/sop-writer.md": "23-ai-workforce-blueprint/department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/legal-compliance/sop-writer.md",
   "23-ai-workforce-blueprint/templates/role-library/legal-compliance/terms--privacy-policy-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/legal-compliance/terms--privacy-policy-specialist.md",
   "23-ai-workforce-blueprint/templates/role-library/legal-compliance/vendor-contract-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/23-ai-workforce-blueprint/templates/role-library/legal-compliance/vendor-contract-specialist.md"
+ },
+ "archived_as": {
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/bookkeeping-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/bookkeeping-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/cash-flow-forecasting-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/cash-flow-forecasting-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/chief-financial-officer.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/chief-financial-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/collections-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/collections-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/financial-reporting-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/financial-reporting-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/fpanda--forecasting-analyst.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/fpanda--forecasting-analyst.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/billing/invoicing-and-ar-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/billing/invoicing-and-ar-specialist.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/legal-compliance/chief-legal-officer.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/legal-compliance/chief-legal-officer.md",
+  "23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/legal-compliance/industry-specific-regulatory-specialist.md": "23-ai-workforce-blueprint/department-groups/finance-legal/_archive/stage1-drafts/legal-compliance/industry-specific-regulatory-specialist.md"
  }
 }
