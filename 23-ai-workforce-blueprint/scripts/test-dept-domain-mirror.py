@@ -454,7 +454,7 @@ expect_catches("OVERLAP", check_overlap(disj, BUILD, LIVE))
 gmut = dict(DEPT); gmut.pop("technology-automation", None)
 expect_catches("DEPT-POOLS", check_department_pools(gmut, GROUPS))
 
-# 8) plant a second, different persona-selector-v2.py -> ONE-SELECTOR must fire.
+# 9) plant a second, different persona-selector-v2.py -> ONE-SELECTOR must fire.
 import shutil, tempfile
 _probe = Path(tempfile.mkdtemp(prefix="mirror-drift-"))
 try:
@@ -483,6 +483,8 @@ expect_catches("DEPT-UNION", check_department_unions(umut, GROUPS))
 # 8) P-01 REGRESSION: re-introduce a leadership-only entry for a craft team that
 #    is NOT in leadership-planning -> GROUP-WALK must fire. (This is exactly the
 #    d8887feba defect: public-relations -> ["leadership"] cut its pool to 36.)
+lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
+expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
 lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
 expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
 
