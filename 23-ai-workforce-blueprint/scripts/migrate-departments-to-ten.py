@@ -110,12 +110,17 @@ def is_preserved_name(name):
     return False
 
 
-def plan_moves(departments_root, preserved=None):
+def plan_moves(departments_root, preserved=None, refused=None):
     """Every top-level real specialty folder and where it belongs.
 
     F-01: entries that are preserved in place are appended to ``preserved``
     (when given) instead of becoming moves, so the caller can name each one in
     the receipt under ``preservedInPlace``.
+
+    F-02: a folder named like one of the ten departments that is NOT a container
+    (a client folder such as ``customer-success/01-lead``) is refused for that
+    one department — recorded in ``refused`` and left alone — while the rest of
+    the tree still migrates.
     """
     root = Path(departments_root)
     ids = set(department_layout.department_ids())
@@ -126,6 +131,11 @@ def plan_moves(departments_root, preserved=None):
         if entry.is_symlink() or not entry.is_dir():
             continue
         if entry.name in ids:
+            if not department_layout.is_department_container(entry):
+                if refused is not None:
+                    refused.append({"name": entry.name, "path": str(entry),
+                                    "reason": "ten-id folder is not a department container"})
+                continue
             continue
         department = department_layout.department_of(entry.name)
         if department == "custom" or is_preserved_name(entry.name):
@@ -235,7 +245,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 3
 
     preserved = []
-    moves = plan_moves(root, preserved)
+    refused_departments = []
+    moves = plan_moves(root, preserved, refused_departments)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
@@ -246,12 +257,15 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
-                              "preservedInPlace": preserved}, indent=2))
+                              "preservedInPlace": preserved,
+                              "refusedDepartments": refused_departments}, indent=2))
         else:
             for move in moves:
                 print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
             for kept in preserved:
                 print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
+            for refused_entry in refused_departments:
+                print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
             print("%d move(s) pending; run with --apply" % len(moves) if moves
                   else "nothing to move: already in the ten-department layout")
         return 1 if moves else 0
@@ -265,6 +279,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "refused": False,
         "moves": moves,
         "preservedInPlace": preserved,
+        "refusedDepartments": refused_departments,
         "conflicts": [],
         "reindexed": [],
         "digests": {"before": {}, "after": {}},

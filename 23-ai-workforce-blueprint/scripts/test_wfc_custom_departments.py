@@ -208,7 +208,7 @@ class TestNegativeControl(unittest.TestCase):
 
             # Revert change 2: every unknown folder is a move again, including
             # acme-widgets, which would be renamed into custom/acme-widgets.
-            def old_plan_moves(departments_root, preserved=None):
+            def old_plan_moves(departments_root, preserved=None, refused=None):
                 r = pathlib.Path(departments_root)
                 ids = set(department_layout.department_ids())
                 moves = []

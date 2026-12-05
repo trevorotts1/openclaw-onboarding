@@ -42,6 +42,47 @@ import department_groups  # noqa: E402
 department_of = department_groups.department_of
 
 _IDS = None
+CONTAINER_MARKER = ".department-container"
+
+
+def _known_specialty_names():
+    """Every specialty name the naming map knows (empty when it cannot be read)."""
+    try:
+        data = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    names = set()
+    for dept in (data.get("departments") or {}).values():
+        if isinstance(dept, dict):
+            for key in department_groups.LISTS:
+                names.update(str(n) for n in (dept.get(key) or []))
+    return frozenset(names)
+
+
+def is_department_container(path):
+    """True when ``path`` is a department CONTAINER, not a client folder.
+
+    F-02 (I-04): a client may name a top-level folder ``customer-success`` and
+    keep ``customer-success/01-lead`` inside it. That is a client folder, not the
+    ten-department layout. A folder is a container only when it carries the
+    marker file the migration writes, or holds at least one folder that resolves
+    to that very department — resolved through ``department_of`` so an alias
+    such as ``billing`` inside ``finance-legal`` still proves a container.
+    """
+    path = Path(path)
+    if not path.is_dir():
+        return False
+    if (path / CONTAINER_MARKER).is_file():
+        return True
+    try:
+        children = [child for child in path.iterdir() if child.is_dir()]
+    except OSError:
+        return False
+    if not children:
+        # An empty ten-id folder says nothing either way; the long-standing
+        # contract is to skip it rather than invent a specialty for it.
+        return True
+    return any(department_of(child.name) == path.name for child in children)
 
 
 def department_ids():
@@ -93,11 +134,18 @@ def iter_specialties(departments_dir):
             rows[key] = real
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
-        # A department container is a container whether it is a folder or a link.
-        if entry.name in ids and entry.is_dir():
+        # F-02: a ten-id folder is a CONTAINER only when it really is one. A
+        # client folder that merely shares a department's name is a specialty
+        # (custom), never a container whose children are read as specialties.
+        if entry.name in ids and entry.is_dir() and is_department_container(entry):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
                 if child.is_dir():  # follows a link to a real folder
                     offer(entry.name, child.name, child)
+            continue
+        if entry.name in ids and entry.is_dir():
+            # F-02: named like a department but NOT a container — a client's own
+            # folder. It is a custom specialty, never a container of specialties.
+            offer("custom", entry.name, entry)
             continue
         if entry.is_symlink():
             if entry.is_dir():
