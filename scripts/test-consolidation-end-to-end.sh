@@ -16,15 +16,17 @@
 #      interview records the ten departments.
 #
 # --repo-guards MODE (the guard workflow's second step):
-#   sop_zero_loss.py (when a baseline control dir is supplied), sop_path_alias.py
-#   --check, sop_catalogs.py --check, generate_how_to_use_docs.py --check,
-#   unindexed Markdown = 0, duplicate groups = 0 (the 43 known groups when the
-#   control CSV is supplied), plus the persona/interview checks.
+#   sop_zero_loss.py against the committed baseline in
+#   department-groups/_baseline/ (a missing baseline is FAIL), the tree-scan
+#   duplicate check (sop_duplicate_scan.py), sop_path_alias.py --check,
+#   sop_catalogs.py --check, generate_how_to_use_docs.py --check, unindexed
+#   Markdown = 0, plus the persona/interview checks.
 #
-# The control CSVs (SOP-MAP.csv, SOP-INVENTORY-BEFORE.jsonl, SOP-CHANGES.csv,
-# DUPLICATE-GROUPS-43.csv) are deliberately not committed to this repository.
-# Set WFC_CONTROL_DIR to the directory that holds them to arm those checks; when
-# it is absent the checks report SKIP with the reason, never a silent pass.
+# The frozen control files used to be external. F-11 commits them, gzipped,
+# under 23-ai-workforce-blueprint/department-groups/_baseline/, so the guard is
+# armed on GitHub with no repository variable. Set WFC_CONTROL_DIR to override
+# the folder (a sandbox with the uncompressed originals); absence is no longer
+# an excuse to skip.
 #
 # Exit 0 = every executed check passed; 1 = at least one failed; 2 = usage/tooling.
 set -uo pipefail
@@ -100,50 +102,24 @@ repo_guards() {
     grep '^unindexed_markdown_files=' "$TMP/inv.out" 2>/dev/null | sed 's/^/        /' || tail -6 "$TMP/inv.out" | sed 's/^/        /'
   fi
 
-  # duplicate groups = 0. The 43 known groups are the measured baseline; the
-  # control CSV is external by design, so the check is armed only when supplied.
-  if [ -n "$CONTROL_DIR" ] && [ -f "$CONTROL_DIR/DUPLICATE-GROUPS-43.csv" ]; then
-    if "$PY" -B - "$CONTROL_DIR/DUPLICATE-GROUPS-43.csv" <<'PY'
-import csv, hashlib, os, sys, collections
-rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8")))
-groups = collections.defaultdict(list)
-for row in rows:
-    groups[row.get("group") or row.get("group_id")].append(row)
-remaining = []
-for group, members in groups.items():
-    hashes = collections.defaultdict(list)
-    for row in members:
-        path = row.get("path") or row.get("file") or ""
-        if path and os.path.isfile(path) and not os.path.islink(path):
-            hashes[hashlib.sha256(open(path, "rb").read()).hexdigest()].append(path)
-    if any(len(v) > 1 for v in hashes.values()):
-        remaining.append(group)
-print("remaining byte-identical duplicate groups: %d of %d" % (len(remaining), len(groups)))
-sys.exit(1 if remaining else 0)
-PY
-    then
-      ok "byte-identical duplicate groups = 0 (the 43 known groups)"
-    else
-      bad "byte-identical duplicate groups = 0 (the 43 known groups)"
-    fi
-  else
-    skip "byte-identical duplicate groups: set WFC_CONTROL_DIR to the folder holding DUPLICATE-GROUPS-43.csv"
-  fi
+  # Every real file under department-groups and the old SOP homes is hashed and
+  # grouped; a byte-identical group that no allowlist rule covers fails. This is
+  # a tree scan, not a re-hash of a known list, so a NEW copy fails it (F-11).
+  run_check "sop_duplicate_scan.py RESULT PASS (no unallowed byte-identical SOP copy)" \
+    "$PY" -B "$S23/sop_duplicate_scan.py" --repo-root "$ROOT"
 
-  # sop_zero_loss.py needs the frozen BEFORE/MAP/CHANGES baseline.
-  if [ -n "$CONTROL_DIR" ] \
-     && [ -f "$CONTROL_DIR/SOP-INVENTORY-BEFORE.jsonl" ] \
-     && [ -f "$CONTROL_DIR/SOP-MAP.csv" ] \
-     && [ -f "$CONTROL_DIR/SOP-CHANGES.csv" ]; then
-    run_check "sop_zero_loss.py RESULT PASS (Onboarding)" \
-      "$PY" -B "$S23/sop_zero_loss.py" \
-        --before "$CONTROL_DIR/SOP-INVENTORY-BEFORE.jsonl" \
-        --map "$CONTROL_DIR/SOP-MAP.csv" \
-        --changes "$CONTROL_DIR/SOP-CHANGES.csv" \
-        --repo-root "$ROOT"
-  else
-    skip "sop_zero_loss.py: set WFC_CONTROL_DIR to the folder holding SOP-MAP.csv, SOP-INVENTORY-BEFORE.jsonl and SOP-CHANGES.csv (the baseline is deliberately not committed)"
+  # sop_zero_loss.py reads the committed baseline by default; a missing baseline
+  # is FAIL, never a silent skip (F-11). --local-no-baseline is for sandboxes.
+  local zl_args=(--repo-root "$ROOT")
+  if [ -n "$CONTROL_DIR" ]; then
+    zl_args+=(
+      --before "$CONTROL_DIR/SOP-INVENTORY-BEFORE.jsonl"
+      --map "$CONTROL_DIR/SOP-MAP.csv"
+      --changes "$CONTROL_DIR/SOP-CHANGES.csv"
+    )
   fi
+  run_check "sop_zero_loss.py RESULT PASS (Onboarding, committed baseline)" \
+    "$PY" -B "$S23/sop_zero_loss.py" "${zl_args[@]}"
 
   head_ "Personas and interview (plan section 7 lines 6 and 7)"
   run_check "persona mirror test (11 passed)" "$PY" -B "$S23/test-dept-domain-mirror.py"

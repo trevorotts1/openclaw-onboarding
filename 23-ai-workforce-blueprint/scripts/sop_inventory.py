@@ -38,14 +38,11 @@ SCOPES = {
         "23-ai-workforce-blueprint/suggested-roles",
         # Physical SOP move (SUP-1796395796): files relocated into their
         # department home must stay in the inventory the zero-loss gate walks.
+        # Listed once: a second entry walked the same tree twice (F-11, I-33).
         "23-ai-workforce-blueprint/department-groups",
         "universal-sops",
         "42-personal-assistant-library",
         "22-book-to-persona-coaching-leadership-system/personas",
-        # Physical SOP move (SUP-1796395796): department homes under
-        # department-groups/<dept>/ hold the moved files; the old path keeps
-        # a symlink alias (skipped here) and MOVE-MAP.json records old->new.
-        "23-ai-workforce-blueprint/department-groups",
     ],
     "cc": [
         "src/lib/sops-seed.ts",
@@ -111,14 +108,21 @@ def _resolves_inside(root, fp):
 
 
 def iter_files(root, relscope):
-    """Yield regular files and in-tree symlink aliases under root/relscope, sorted."""
+    """Yield regular files and in-tree symlink aliases under root/relscope, sorted.
+
+    ``followlinks=True`` (F-11, I-33): five folder aliases under
+    ``templates/role-library`` point into ``department-groups``. Without
+    following them the walk silently skipped 84 real files, so the zero-loss
+    gate could not see them at all. ``_resolves_inside`` still refuses a link
+    that leaves the checkout.
+    """
     target = os.path.join(root, relscope)
     if _resolves_inside(root, target) and not os.path.isdir(target):
         yield target
         return
     if not os.path.isdir(target):
         return
-    for dirpath, dirnames, filenames in os.walk(target):
+    for dirpath, dirnames, filenames in os.walk(target, followlinks=True):
         dirnames.sort()
         for name in sorted(filenames):
             fp = os.path.join(dirpath, name)
@@ -167,8 +171,17 @@ def summarize(records, onboarding_root):
     role_sections = sum(by_path[p]["sop_headings"] for p in role_paths & paths)
     sop_sections = sum(by_path[p]["sop_headings"] for p in sop_paths & paths)
 
+    # Only files whose REAL home is the role library count here. Since
+    # ``iter_files`` follows folder aliases (F-11), the same bytes also arrive
+    # spelled through ``role-library/social-media`` etc.; those are old-path
+    # views of a file that lives under department-groups, and their index entry
+    # is the physical one. Counting the alias spelling would report every moved
+    # file as unindexed.
+    real_library = os.path.realpath(os.path.join(onboarding_root, ROLE_LIBRARY))
     lib_records = [r for r in records if r["repository"] == "onboarding"
-                   and (r["path"] == ROLE_LIBRARY or r["path"].startswith(ROLE_LIBRARY + "/"))]
+                   and (r["path"] == ROLE_LIBRARY or r["path"].startswith(ROLE_LIBRARY + "/"))
+                   and os.path.realpath(os.path.join(onboarding_root, r["path"]))
+                   .startswith(real_library + os.sep)]
     lib_md = [r for r in lib_records if r["path"].endswith(".md")]
     unindexed = [r for r in lib_md if r["path"] not in role_paths
                  and r["path"] not in sop_paths

@@ -37,6 +37,8 @@ from pathlib import Path
 __all__ = ["live_departments_dir", "departments_root_for", "platform_workspace",
            "looks_like_departments_dir", "resolve_live_departments_dir"]
 
+_DEPARTMENT_MAP = None
+
 
 def _registered_agents(cfg):
     """(id, entry) for every registered agent in BOTH roster shapes:
@@ -85,6 +87,44 @@ def _score_tree(root, slugs):
     return sum(1 for c in children if next(c.glob("*/how-to.md"), None) is not None)
 
 
+def _department_map():
+    """(the ten ids, every known specialty name) from the shipped naming map.
+
+    Read from `department-groups.json` beside this skill — the same single
+    source `department_groups.py` uses — so no second list of departments is
+    invented here. Unreadable (a partial bundle) yields empty sets and the
+    container step-up in resolve_live_departments_dir() simply never fires.
+    """
+    global _DEPARTMENT_MAP
+    if _DEPARTMENT_MAP is None:
+        ids, names = set(), set()
+        try:
+            data = json.loads((Path(__file__).resolve().parent.parent
+                               / "department-groups.json").read_text(encoding="utf-8"))
+            departments = data.get("departments") or {}
+            ids = set(departments)
+            names = set(data.get("aliases") or ())
+            for dept in departments.values():
+                for key in ("specialties", "industry", "library_only", "compatibility"):
+                    names.update(dept.get(key) or ())
+        except (OSError, ValueError, AttributeError):
+            pass
+        _DEPARTMENT_MAP = (frozenset(ids), frozenset(names))
+    return _DEPARTMENT_MAP
+
+
+def _is_department_container(folder, names):
+    """A ten-id folder is a department CONTAINER only when it holds at least one
+    known specialty folder or the migration's `.department-container` marker;
+    a client folder that merely shares a department's name is not one."""
+    try:
+        if (folder / ".department-container").exists():
+            return True
+        return any(c.is_dir() and c.name in names for c in folder.iterdir())
+    except OSError:
+        return False
+
+
 def resolve_live_departments_dir(state, workspace, config_path=None):
     """Where the company's departments actually live: (folder or None, reason).
 
@@ -92,8 +132,11 @@ def resolve_live_departments_dir(state, workspace, config_path=None):
 
     1. AGENTS FIRST. The roster in `config_path` (default
        <parent of workspace>/openclaw.json) is ground truth: for every `dept-*`
-       agent whose `workspace` is an existing folder, its parent is a candidate
-       tree. Exactly one distinct parent -> that folder, reason "agents".
+       agent whose `workspace` is an existing folder, the parent of the
+       UNRESOLVED path is a candidate tree. When that parent resolves to a
+       ten-id department container (a migrated box: the agent workspace is
+       <departments>/<department>/<specialty>), step up one level to the tree.
+       Exactly one distinct parent -> that folder, reason "agents".
     2. Otherwise SCORE the three fixed candidates (existing folders only,
        de-duplicated by resolved path): <companyRoot>/departments when absolute,
        <workspaceRoot>/departments, <workspace>/departments. A candidate's score
@@ -110,6 +153,7 @@ def resolve_live_departments_dir(state, workspace, config_path=None):
         cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cfg = None
+    ids, names = _department_map()
     parents, seen = [], set()
     for aid, entry in _registered_agents(cfg):
         if not aid.startswith("dept-"):
@@ -117,7 +161,12 @@ def resolve_live_departments_dir(state, workspace, config_path=None):
         ws = entry.get("workspace")
         if not isinstance(ws, str) or not ws.strip() or not Path(ws).is_dir():
             continue
-        parent = Path(ws).resolve().parent
+        # The UNRESOLVED path's parent: a registered workspace is often a link
+        # into the tree, and resolving it first would land inside whatever the
+        # link targets. The resolved parent only decides the container step-up.
+        parent = Path(ws).parent.resolve()
+        if parent.name in ids and _is_department_container(parent, names):
+            parent = parent.parent
         if str(parent) not in seen:
             seen.add(str(parent)); parents.append(parent)
     if len(parents) == 1:

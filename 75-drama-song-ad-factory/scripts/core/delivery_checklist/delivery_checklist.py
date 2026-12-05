@@ -2460,7 +2460,13 @@ def measure_method(run_dir):
 #: delivered ad folder MUST hold the FINAL SONG as an mp3 (320 kbps, the exact
 #: song used in the ad), named "<Author> - <Title> - Song.mp3".
 SONG_MP3_SUFFIX = " - Song"
-SONG_MP3_TOL_S = 0.1        # duration match, seconds ("within 0.1 s")
+#: duration match, seconds. 0.25 s, not 0.1 s: an MP3 carries the encoder's
+#: delay + padding (576 + 576 = 1152 samples). At the 8 kHz test-fixture rate
+#: that is 0.144 s, and ffmpeg 7.1.5 on arm64 (no gapless Xing header) has
+#: ffprobe report a 1.000 s source as 1.152 s -- a correct same-length song
+#: was failed at 0.1 s on arm64 (SUP-1796399338). 0.25 s still fails a
+#: 0.5 s song against a 1.0 s ad, so the assertion keeps its teeth.
+SONG_MP3_TOL_S = 0.25
 SONG_MP3_CORR_MIN = 0.95    # cross-correlation floor vs the ad's audio
 SONG_MP3_WINDOW_S = 0.05    # envelope window for the correlation
 SONG_MP3_WINDOWS_MAX = 2000
@@ -2584,7 +2590,7 @@ def check_song_mp3(ad_dir, ad_audio_path, title, author, ffprobe="ffprobe",
 
     Rows (the checklist's own row shape: item / answer / measurement):
       SONG_MP3_FILE         the "<Author> - <Title> - Song.<ext>" file exists
-      SONG_MP3_DURATION     its duration covers the ad's audio (0.1 s)
+      SONG_MP3_DURATION     its duration covers the ad's audio (0.25 s)
       SONG_MP3_CORRELATION  >= 0.95 with the ad's audio (mono envelopes)
     """
     d = Path(ad_dir)
@@ -2636,7 +2642,7 @@ def check_song_mp3(ad_dir, ad_audio_path, title, author, ffprobe="ffprobe",
     # the song is the FULL track: it must at least cover the ad's span
     dur_ok = song["duration_s"] >= ad["duration_s"] - SONG_MP3_TOL_S
     row("SONG_MP3_DURATION", dur_ok,
-        "song %.2fs vs ad %.2fs (tolerance %.1fs%s)"
+        "song %.2fs vs ad %.2fs (tolerance %.2fs%s)"
         % (song["duration_s"], ad["duration_s"], SONG_MP3_TOL_S,
            "" if dur_ok else ", song shorter than the ad span"),
         SONG_MP3_CODES["DURATION"])

@@ -90,7 +90,7 @@ for slug in "${SPECIALISTS[@]}"; do
   assert "$slug has >=1 SOP PA-NN-NN.md" "[ \$(find \"$SPEC_DIR/$slug/SOP\" -name 'PA-*.md' 2>/dev/null | wc -l | tr -d ' ') -ge 1 ]"
 done
 
-assert "162 SOP PA-NN-NN.md files total" "[ \$(find \"$SPEC_DIR\" -path '*/SOP/PA-*.md' 2>/dev/null | wc -l | tr -d ' ') -eq 162 ]"
+assert "164 SOP PA-NN-NN.md files total" "[ \$(find \"$SPEC_DIR\" -path '*/SOP/PA-*.md' 2>/dev/null | wc -l | tr -d ' ') -eq 164 ]"
 assert "29 SOP/00-INDEX.md files total" "[ \$(find \"$SPEC_DIR\" -path '*/SOP/00-INDEX.md' 2>/dev/null | wc -l | tr -d ' ') -eq 29 ]"
 assert "no working artifacts shipped (.bak/.tmp/QC-READY.txt)" "[ \$(find \"$PA_DIR\" \\( -name '*.bak' -o -name '*.tmp' -o -name 'QC-READY.txt' \\) 2>/dev/null | wc -l | tr -d ' ') -eq 0 ]"
 assert "verify-pa-install.sh present" "[ -f \"$PA_DIR/scripts/verify-pa-install.sh\" ]"

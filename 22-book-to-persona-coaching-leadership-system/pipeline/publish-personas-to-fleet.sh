@@ -94,6 +94,12 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 required" >&2; exit 2; }
 REPO_ROOT="$(cd "$REPO_ROOT" 2>/dev/null && pwd)" || { echo "bad --repo: $REPO_ROOT" >&2; exit 2; }
 SK22="$REPO_ROOT/22-book-to-persona-coaching-leadership-system"
 REPO_PERSONAS="$SK22/personas"
+# F-15 (I-25): `personas` is a SYMLINK to the Skill-23 department-groups home.
+# Resolve it ONCE to its real path so every read AND write below lands in the
+# real folder, and so the snapshot/restore below can clear + refill the folder
+# through the `/.` form instead of deleting the link itself.
+REPO_PERSONAS="$(cd "$REPO_PERSONAS" 2>/dev/null && pwd -P)" || {
+    echo "repo personas dir unresolvable: $SK22/personas" >&2; exit 2; }
 REPO_CAT="$SK22/persona-categories.json"
 MANIFEST="$REPO_ROOT/shared-utils/prebuilt-index/INDEX-MANIFEST.json"
 BUILD_PUBLISH="$REPO_ROOT/shared-utils/prebuilt-index/build-and-publish.sh"
@@ -128,8 +134,13 @@ echo "════════════════════════�
 SNAP="$(mktemp -d -t persona-fleet-snap.XXXXXX)"
 SUCCESS=0
 restore_snapshot() {
-    rm -rf "$REPO_PERSONAS"
-    cp -R "$SNAP/personas" "$REPO_PERSONAS"
+    # F-15: clear + refill the real folder THROUGH it, never delete it. The
+    # `/.` form addresses the directory's contents, so the link (and the
+    # Skill-23 home it points at) survives a rollback; `rm -rf "$SK22/personas"`
+    # would remove the LINK and orphan the real tree.
+    # No -L here on purpose: following links while DELETING would reach outside.
+    find "$REPO_PERSONAS/." -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    cp -R "$SNAP/personas/." "$REPO_PERSONAS/"
     cp -f "$SNAP/persona-categories.json" "$REPO_CAT"
     cp -f "$SNAP/INDEX-MANIFEST.json" "$MANIFEST"
 }
@@ -207,7 +218,8 @@ if ! python3 "$PF" sync-categories \
 fi
 
 # ── 4) Manifest + release asset ──────────────────────────────────────────────
-DIR_N="$(find "$REPO_PERSONAS" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+DIR_N="$(find -L "$REPO_PERSONAS" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[ "$DIR_N" -gt 0 ] || die "found 0 persona blueprint dirs under $REPO_PERSONAS — broken checkout or dangling link, not a real empty set" 2
 if [ "$NO_ASSET" = "1" ]; then
     echo "→ [4/5] --no-asset: syncing manifest COUNT fields to N=$DIR_N (asset NOT rebuilt)"
     python3 "$PF" set-manifest-counts --manifest "$MANIFEST" --count "$DIR_N" \

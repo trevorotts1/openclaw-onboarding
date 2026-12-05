@@ -53,11 +53,8 @@ jobs:
       - name: End-to-end migration proof (fixture only)
         run: bash scripts/test-consolidation-end-to-end.sh --fixture
       - name: Consolidation guards
-        # The frozen SOP baseline is deliberately not committed. Set the repository
-        # variable WFC_CONTROL_DIR to the folder holding SOP-MAP.csv,
-        # SOP-INVENTORY-BEFORE.jsonl, SOP-CHANGES.csv and DUPLICATE-GROUPS-43.csv
-        # to arm the zero-loss and known-duplicate checks; without it they report
-        # SKIP with that reason, never a silent pass.
-        env:
-          WFC_CONTROL_DIR: ${{ vars.WFC_CONTROL_DIR }}
+        # F-11: the frozen SOP baseline is committed under
+        # 23-ai-workforce-blueprint/department-groups/_baseline/ (gzipped), so
+        # the zero-loss and duplicate checks run here with no repository
+        # variable. A missing baseline is a FAILURE, not a skip.
         run: bash scripts/test-consolidation-end-to-end.sh --repo-guards

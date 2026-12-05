@@ -639,18 +639,26 @@ def main():
     con.close()
     os.chmod(sealed / "control", 0o555)
     try:
-        try:
-            sqlite3.connect("file:%s?mode=ro" % (sealed / "control" / "state.sqlite3"),
-                            uri=True, timeout=5).execute(
-                "PRAGMA schema_version").fetchone()
-            raise AssertionError("fixture does not reproduce the CANTOPEN failure")
-        except sqlite3.Error:
-            pass                        # the control: the raw open really fails
-        env = RW.build(sealed, now=NOW)
-        check("10: WAL db behind an unwritable dir reads, not STATE_UNREADABLE",
-              "HEARTBEAT_STATE_UNREADABLE" not in env["loud"], env["loud"])
-        check("10: the stage table still reads through the private-copy fallback",
-              env["stage"], "music")
+        # Root ignores directory mode bits (CAP_DAC_OVERRIDE), so chmod is not
+        # a wall and this fixture cannot reproduce CANTOPEN as root. Guard the
+        # uid-dependent assertions; the fallback is still proven wherever the
+        # suite runs as a normal user (CI), and no false pass is claimed here.
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            print("SKIP 10: unwritable-dir WAL fixture needs a non-root uid "
+                  "(root bypasses chmod; not a false pass)")
+        else:
+            try:
+                sqlite3.connect("file:%s?mode=ro" % (sealed / "control" / "state.sqlite3"),
+                                uri=True, timeout=5).execute(
+                    "PRAGMA schema_version").fetchone()
+                raise AssertionError("fixture does not reproduce the CANTOPEN failure")
+            except sqlite3.Error:
+                pass                    # the control: the raw open really fails
+            env = RW.build(sealed, now=NOW)
+            check("10: WAL db behind an unwritable dir reads, not STATE_UNREADABLE",
+                  "HEARTBEAT_STATE_UNREADABLE" not in env["loud"], env["loud"])
+            check("10: the stage table still reads through the private-copy fallback",
+                  env["stage"], "music")
     finally:
         os.chmod(sealed / "control", 0o755)
 

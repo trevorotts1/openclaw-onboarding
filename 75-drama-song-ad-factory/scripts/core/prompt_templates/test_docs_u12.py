@@ -31,12 +31,33 @@ SKILL = CORE.parent.parent
 sys.path[:0] = [str(CORE), str(CORE / "music_styles")]
 import music_styles as MS  # noqa: E402
 
-SOP = None
-for up in range(1, 6):
-    c = SKILL.parents[up - 1] / "23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md"
-    if c.is_file():
-        SOP = c
-        break
+SOP_REL = "23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md"
+
+
+def find_sop(skill_dir):
+    """First ancestor holding the SOP, else None. Walks the real ancestor list:
+    a fixed parents[0..4] index raised IndexError on short checkout paths."""
+    for anc in skill_dir.parents:
+        c = anc / SOP_REL
+        if c.is_file():
+            return c
+    return None
+
+
+SOP = find_sop(SKILL)
+
+
+def test_find_sop_shallow_path_no_indexerror():
+    # regression: fewer than five ancestors must not raise (was IndexError: 4).
+    shallow = Path("/x/.claude/skills/drama-song-ad-factory")
+    assert len(shallow.parents) < 5
+    try:
+        shallow.parents[4]  # the old fixed-depth index
+    except IndexError:
+        pass
+    else:  # pragma: no cover - fixture must keep exercising the defect
+        raise AssertionError("shallow fixture has 5+ ancestors; regression is unarmed")
+    assert find_sop(shallow) is None
 
 
 def test_card_length_list_equals_offered_lengths():

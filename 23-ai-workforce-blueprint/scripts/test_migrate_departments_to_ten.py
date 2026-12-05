@@ -110,11 +110,13 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
             self.assertEqual(str(link.readlink()), target, "link must stay relative")
         self.assertEqual((self.root / "marketing" / "roles" / "cmo.md").read_text(), "cmo\n")
 
+        # F-03 (I-05): the re-index runs ONCE for the whole store, not once per
+        # moved folder. This fixture passes an explicit --reindex-cmd, which the
+        # migration takes at its word (no probe) and runs exactly once.
         reindexed = [l for l in self.log.read_text().splitlines() if l]
-        self.assertEqual(len(reindexed), 3, "one re-index per moved folder")
-        self.assertEqual(sorted(p.rsplit("departments/", 1)[1] for p in reindexed),
-                         ["creative-media/video", "finance-legal/billing",
-                          "marketing-growth/marketing"])
+        self.assertEqual(len(reindexed), 1, "the re-index must run exactly once")
+        self.assertIn("departments", reindexed[0],
+                      "the single re-index call did not name the tree: %s" % reindexed[0])
 
         receipt = json.loads(self.receipt.read_text())
         self.assertTrue(receipt["ok"])
