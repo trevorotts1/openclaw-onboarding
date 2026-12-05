@@ -1,1 +1,1 @@
-../../../../department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/deep-research-specialist-app-development.md
+../../../../department-groups/technology-automation/_archive/stage1-drafts/app-development/deep-research-specialist-app-development.md

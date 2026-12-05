@@ -20,17 +20,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from shot_router import capabilities as CAP  # noqa: E402
+from shot_router import chains, routes
+from shot_router.shot_router import route_run
 from video_router import video_router as VR  # noqa: E402
 
-TWO = ("bytedance/seedance-2-5", "bytedance/seedance-2-mini", "wan/3-0-video",
+TWO = ("minimax-h3/image-to-video", "bytedance/seedance-2-5", "bytedance/seedance-2-mini", "wan/3-0-video",
        "wan/3-0-video-prime", "wan/2-7-image-to-video", "kling-3.0/video",
        "kling/v2-5-turbo-image-to-video-pro", "pixverse-v6/transition")
-ONE = ("minimax-h3/image-to-video",)
+ONE = ("happyhorse-1-1/image-to-video",)
 
 
 #: Control fields as the corrected Skill 67 catalog and the live registry carry
 #: them (inline, so this test needs no sibling skill on disk).
 FIELDS = {
+    "happyhorse-1-1/image-to-video": ["image_urls"],
     "bytedance/seedance-2-5": ["generate_audio", "first_frame_url", "last_frame_url"],
     "bytedance/seedance-2-mini": ["generate_audio", "first_frame_url", "last_frame_url"],
     "wan/3-0-video": ["audio", "first_frame_url", "last_frame_url"],
@@ -71,6 +74,31 @@ def test_hailuo_and_kling_25_end_fields_count_as_a_last_frame():
         model = {"control_fields": fields, "tasks": ["image-to-video"]}
         ok, und, _why = VR._capability("first_last_frame", model, {})
         assert ok and not und, fields
+
+
+def test_h3_default_anchors_and_reference_routes_stay_distinct():
+    two = {"shot_id": "single-last", "start": 0, "end": 5}
+    plan = routes.build_shot_routes([two])
+    row = chains.plan_chains(plan["shots"], [two])[0]
+    assert row["two_picture_mode"] == "single_request"
+    assert row["end_from"] == "own_end_keyframe"
+    assert not chains.chain_report([row])["chained_shots"]
+    cli = route_run({"shots": [two]})["shot_routes"]["shots"][0]
+    assert cli["route"] == "TWO_PICTURE"
+    assert [p["purpose"] for p in cli["pictures"]] == ["start keyframe", "end keyframe"]
+    for count in (2, 9):
+        group = dict(two, has_group=True, reference_ids=list(range(1, count + 1)))
+        ref = routes.route_shot(group)
+        assert ref["model"] == "minimax-h3/reference-to-video"
+        assert ref["reference_image_count"] == count
+        assert ref["pictures"][0]["refs"] == group["reference_ids"]
+        assert not ref.get("two_picture_mode")
+        resolved = ["https://example.invalid/variation-%d.png" % i for i in range(count)]
+        explicit = dict(two, model="minimax-h3/reference-to-video", reference_image_urls=resolved)
+        assert routes.route_shot(explicit)["reference_image_urls"] == resolved
+        explicit_cli = route_run({"shots": [explicit]})["shot_routes"]["shots"][0]
+        assert explicit_cli["route"] == "NINE_PICTURE"
+        assert explicit_cli["reference_image_urls"] == resolved
 
 
 if __name__ == "__main__":

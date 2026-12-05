@@ -1,1 +1,1 @@
-../../../../department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/video/crm-specialist-video-version.md
+../../../../department-groups/creative-media/_archive/stage1-drafts/video/crm-specialist-video-version.md

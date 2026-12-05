@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import frame_support as FS  # noqa: E402
 
 TAKE_BOTH = {
+    "minimax-h3/image-to-video": ("first_frame_url", "last_frame_url"),
     "agnes-video-2.5-flash": ("first_frame", "last_frame"),
     "bytedance/seedance-2-5": ("first_frame_url", "last_frame_url"),
     "bytedance/seedance-2-mini": ("first_frame_url", "last_frame_url"),
@@ -34,7 +35,7 @@ TAKE_BOTH = {
     "hailuo/02-image-to-video-pro": ("image_url", "end_image_url"),
     "google/gemini-omni-flash-1-1": ("first_frame_url", "last_frame_url"),
 }
-START_ONLY = ("minimax-h3/image-to-video", "happyhorse-1-1/image-to-video",
+START_ONLY = ("happyhorse-1-1/image-to-video",
               "happyhorse/image-to-video", "runway",
               "hailuo/2-3-image-to-video-pro", "omnihuman-2-0")
 UNDETERMINED = ("kling-3.0-omni/image-to-video", "pixverse-v6/image-to-video",

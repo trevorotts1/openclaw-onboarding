@@ -39,6 +39,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import create_role_workspaces as crw  # noqa: E402
+from department_layout import iter_specialties  # noqa: E402
 
 PENDING_MARKERS = ("PENDING - FILL FROM LIBRARY", "how-to.md (stub)")
 # v25.4.0: the routing notice written instead of a PENDING stub.
@@ -97,8 +98,8 @@ def role_title(role_dir):
 
 def pending_roles(departments_dir, depts=None):
     out = []
-    for dept_dir in sorted(p for p in Path(departments_dir).iterdir() if p.is_dir()):
-        if depts and dept_dir.name not in depts:
+    for _department, dept_slug, dept_dir in iter_specialties(departments_dir):
+        if depts and dept_slug not in depts:
             continue
         for role_dir in sorted(p for p in dept_dir.iterdir() if p.is_dir() and p.name not in SKIP_DIRS):
             if (role_dir / "how-to.md").is_file() and is_pending(role_dir / "how-to.md"):
@@ -182,8 +183,10 @@ def routed_role_dirs(sop_needed_path, departments_dir, depts=None):
         if rf and Path(rf).is_dir():
             role_dir = Path(rf)
         elif departments_dir:
-            cands = sorted(Path(departments_dir).glob(
-                f"{dept_slug}/*{crw.slugify(rec.get('role', ''))}*"))
+            real = next((r for d, s, r in iter_specialties(departments_dir)
+                         if s == dept_slug or d == dept_slug), None)
+            cands = sorted(real.glob(
+                f"*{crw.slugify(rec.get('role', ''))}*")) if real else []
             role_dir = cands[0] if cands else None
         if not role_dir:
             continue

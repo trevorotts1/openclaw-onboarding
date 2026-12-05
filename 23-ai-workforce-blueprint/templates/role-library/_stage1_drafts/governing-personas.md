@@ -1,1 +1,1 @@
-../../../department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/governing-personas.md
+../../../department-groups/leadership-planning/_archive/stage1-drafts/governing-personas.md

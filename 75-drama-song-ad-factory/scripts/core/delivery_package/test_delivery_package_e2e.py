@@ -243,7 +243,7 @@ def build_real_run(run_dir):
     _w(run_dir, "brief.json", dict(BRIEF))
 
     # approved storyboard: shots, cards, stills, gate + approval records
-    shots, contracts, stills = [], {}, {}
+    shots, contracts, stills, end_stills = [], {}, {}, {}
     for i in range(6):
         sid = "s%d" % (i + 1)
         start = i * 14.0
@@ -263,6 +263,10 @@ def build_real_run(run_dir):
         _write_png(run_dir / rel, sid, size=160,
                    colour=(70 + i * 25, 110, 160))
         stills[sid] = rel
+        end = os.path.join("storyboard", "stills", sid + "-end.png")
+        _write_png(run_dir / end, "end-" + sid, size=160, colour=(90, 150 + i * 10, 175))
+        end_stills[sid] = end
+    _w(run_dir, "storyboard/end-stills.json", end_stills)
     _w(run_dir, "storyboard/shot-list.json", {"shots": shots})
     _w(run_dir, "storyboard/contracts.json", contracts)
     _w(run_dir, "storyboard/stills.json", stills)
@@ -272,7 +276,8 @@ def build_real_run(run_dir):
                           [{"id": "storyboard"}])
     shown = []
     pending = AR.run(str(run_dir), lambda message, images: shown.append((message, images)))
-    if pending["action"] != "waiting" or not shown or AR.gate_open(str(run_dir)):
+    if (pending["action"] != "waiting" or pending["images"] != 2 * len(shots)
+            or not shown or AR.gate_open(str(run_dir))):
         raise AssertionError("the storyboard was not presented and held for approval")
     accepted = AR.run(str(run_dir), lambda *_: None, reply="GO")
     if accepted["action"] != "approved" or not AR.gate_open(str(run_dir)):

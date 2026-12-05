@@ -235,15 +235,17 @@ class ProcessGateTest(unittest.TestCase):
                        storyboard={"shots": gate["shots"][:1], "review": gate["review"]})
         arguments = dict(model=request["model"], request=request, stage="video-generation",
                          run_id="run", ledger_db=self.kwargs["ledger_db"], save_dir=self.kwargs["save_dir"])
-        source = Path(json.loads((self.run / "storyboard" / "stills.json").read_text())["s1"])
+        sources = {role: Path(json.loads((self.run / "storyboard" / manifest).read_text())["s1"])
+                   for role, manifest in (("start", "stills.json"), ("end", "end-stills.json"))}
         seen = []
         def upload_transport(runner, adapter, argv):
             self.assertEqual(argv[0], "upload")
+            source = sources[("start", "end")[len(seen)]]
             copied = Path(argv[argv.index("--file") + 1])
             self.assertNotEqual(copied.resolve(), source.resolve())
             self.assertEqual(copied.read_bytes(), source.read_bytes())
             seen.append(copied.read_bytes())
-            return 0, {"data": {"download_url": "https://kieai.redpandaai.co/approved-s1.png"}}, ""
+            return 0, {"data": {"download_url": "https://kieai.redpandaai.co/approved-s1-%d.png" % len(seen)}}, ""
         with patch.object(D.L, "plan") as plan, patch.object(D.L, "reserve") as reserve, \
                 patch.object(subprocess, "run", side_effect=AssertionError("external subprocess forbidden")) as transport, \
                 patch.object(subprocess, "Popen", side_effect=AssertionError("external process forbidden")) as popen, \
@@ -254,10 +256,11 @@ class ProcessGateTest(unittest.TestCase):
             current_picture = importlib.import_module("lip_sync.lip_gate.picture_gate")
             actual_transport = current_picture._dispatch()
             with patch.object(actual_transport, "_call", side_effect=upload_transport):
-                binding = D.upload_storyboard_frame(self.run, "s1")
-            self.assertEqual(len(seen), 1)
-            request["input"] = dict(request["input"], first_frame_url=binding["url"])
-            request["frame_bindings"] = {"first_frame_url": binding}
+                start = D.upload_storyboard_frame(self.run, "s1", role="start")
+                end = D.upload_storyboard_frame(self.run, "s1", role="end")
+            self.assertEqual(len(seen), 2)
+            request["input"] = dict(request["input"], first_frame_url=start["url"], last_frame_url=end["url"])
+            request["frame_bindings"] = {"first_frame_url": start, "last_frame_url": end}
             admitted = D.production_process_admission(**arguments)
             self.assertTrue(admitted["ok"], admitted)
             request["storyboard"]["shots"][0]["visual_objective"] = "Unapproved substituted scene"
