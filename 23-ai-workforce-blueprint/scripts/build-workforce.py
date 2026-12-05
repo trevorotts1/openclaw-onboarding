@@ -8370,6 +8370,8 @@ def generate_persona_matrix(departments, persona_categories, company_name):
     The matrix is regenerated whenever the workforce is built or updated.
     If persona-matrix.md exists, this function updates it; otherwise creates it.
     """
+    _resolve_domains = globals().get("_dept_domains_with_home")
+
     matrix_path = os.path.join(DEPARTMENTS_DIR, "persona-matrix.md")
 
     # Build department-to-persona mapping.
@@ -8487,7 +8489,7 @@ Catalog version: {(persona_categories or {}).get('version', 'unversioned')}.
         # P-01: explicit key, else the team's HOME department union (same rule as
         # persona-selector-v2._dept_tags), so the matrix never authors a pool the
         # selector cannot see.
-        domains = _dept_domains_with_home(dept_to_domains, dept_id, [])
+        domains = (_resolve_domains(dept_to_domains, dept_id, []) if _resolve_domains else dept_to_domains.get(dept_id, []))
         matched_personas = []
 
         if persona_categories and "personas" in persona_categories:
