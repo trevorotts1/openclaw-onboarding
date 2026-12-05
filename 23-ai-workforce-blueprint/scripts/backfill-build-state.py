@@ -30,6 +30,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+# One reader for a departments folder in every layout (old flat, migrated,
+# mid-move). Every specialty walk below goes through it so a migrated box and
+# an old-layout box reach the same verdict.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from department_layout import iter_specialties  # noqa: E402
+
 # JEV A36 (spec 10.3): backfill-job late gate through the EXISTING D23 module
 # (shared-utils/decision_engine/commit/dispatch.py) — imported by path, never
 # restated. A backfill that races a newer committed decision fails closed
@@ -99,6 +105,12 @@ def find_build_state_path() -> Path:
     return candidates[1]
 
 
+def specialty_slugs(departments_dir: Path) -> list[str]:
+    """Every specialty on disk, in the one layout reader's order."""
+    return [specialty for _department, specialty, _real
+            in iter_specialties(departments_dir)]
+
+
 def detect_role_library_status(departments_dir: Path | None) -> str:
     """Heuristic: scan dept role folders; if any how-to.md has the library marker,
     call it 'done'. If no role folders at all: 'pending'."""
@@ -106,9 +118,7 @@ def detect_role_library_status(departments_dir: Path | None) -> str:
         return "pending"
     filled = 0
     total_roles = 0
-    for dept_dir in departments_dir.iterdir():
-        if not dept_dir.is_dir() or dept_dir.name.startswith("."):
-            continue
+    for _department, _specialty, dept_dir in iter_specialties(departments_dir):
         for how_to in dept_dir.rglob("how-to.md"):
             total_roles += 1
             try:
@@ -127,9 +137,7 @@ def detect_sop_library_status(departments_dir: Path | None) -> str:
         return "pending"
     total_sop_files = 0
     stub_files = 0
-    for dept_dir in departments_dir.iterdir():
-        if not dept_dir.is_dir() or dept_dir.name.startswith("."):
-            continue
+    for _department, _specialty, dept_dir in iter_specialties(departments_dir):
         for md_file in dept_dir.rglob("*.md"):
             if md_file.name.startswith("0") or "how-to" in md_file.name.lower():
                 total_sop_files += 1
@@ -244,10 +252,7 @@ def main() -> int:
         # Reconstruct a minimal valid block from what's on disk
         on_disk_slugs: list[str] = []
         if departments_dir and departments_dir.is_dir():
-            on_disk_slugs = [
-                d.name for d in departments_dir.iterdir()
-                if d.is_dir() and not d.name.startswith(".")
-            ]
+            on_disk_slugs = specialty_slugs(departments_dir)
         state["canonicalReconciliation"] = {
             "status": "reconciled",
             "decisions": {},
@@ -263,10 +268,7 @@ def main() -> int:
     if departments_dir and departments_dir.is_dir():
         depts = state.get("departments")
         if isinstance(depts, dict):
-            for dept_dir in departments_dir.iterdir():
-                if not dept_dir.is_dir() or dept_dir.name.startswith("."):
-                    continue
-                slug = dept_dir.name
+            for _department, slug, dept_dir in iter_specialties(departments_dir):
                 dept_state = depts.get(slug)
                 if not isinstance(dept_state, dict):
                     continue

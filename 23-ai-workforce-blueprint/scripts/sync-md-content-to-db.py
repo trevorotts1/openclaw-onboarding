@@ -47,6 +47,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "shared-utils"))
 from resolve_db import find_dashboard_db  # type: ignore
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from department_layout import iter_specialties  # noqa: E402
+
 
 # ─── Path discovery ───────────────────────────────────────────────────────────
 
@@ -153,11 +156,10 @@ def main() -> int:
     missing_soul_md = 0
     no_agent_row = 0
 
-    dept_dirs = sorted(p for p in departments_dir.iterdir()
-                       if p.is_dir() and not p.name.startswith("."))
+    dept_dirs = [(specialty, real) for _department, specialty, real
+                 in iter_specialties(departments_dir)]
 
-    for dept_dir in dept_dirs:
-        slug = dept_dir.name
+    for slug, dept_dir in dept_dirs:
         soul_path = dept_dir / "SOUL.md"
 
         if not soul_path.exists():

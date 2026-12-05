@@ -568,6 +568,13 @@ def derive_floor(skill_dir):
         universal_primary is identical in both tiers (no universal-primary dept
         is ever floor-only).
       naming_map_version, source.
+      department_groups -- the number of department FOLDERS in the ten-department
+        reality (department-groups.json), or None when that map is absent (an
+        unmigrated tree). The specialty floor above is UNCHANGED by the regrouping:
+        the ten folders must contain all of the 24 + 6 floor specialties, which is
+        validated here exactly once each. Both on-disk layouts (flat
+        departments/<specialty>/ and nested departments/<department>/<specialty>/)
+        are accepted until a box is migrated.
     On failure returns (None, "message").
     """
     lister_path = Path(skill_dir) / "scripts" / "list-canonical-departments.py"
@@ -586,12 +593,49 @@ def derive_floor(skill_dir):
     buildable_mandatory = [
         d for d in mandatory if d["id"] not in _FLOOR_ONLY_NONBUILDABLE_IDS
     ]
+
+    # ── Ten-department reality: the folders must CONTAIN the specialty floor ──
+    # Reads the map, never an on-disk tree, so this holds whether or not a box has
+    # been migrated. Absent map => unmigrated tree => tolerate (None).
+    groups_path = Path(skill_dir) / "department-groups.json"
+    department_groups = None
+    shape_error = None
+    try:
+        raw_groups = json.loads(groups_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raw_groups = None
+    if isinstance(raw_groups, dict) and isinstance(raw_groups.get("departments"), dict):
+        departments = raw_groups["departments"]
+        floor_ids = {d["id"] for d in mandatory} | {d["id"] for d in universal}
+        placed = {}
+        for dep, data in departments.items():
+            specs = data.get("specialties") if isinstance(data, dict) else None
+            for spec in specs or []:
+                if spec in floor_ids:
+                    placed.setdefault(spec, []).append(dep)
+        department_groups = len(departments)
+        orphans = sorted(floor_ids - set(placed))
+        duplicated = {s: deps for s, deps in placed.items() if len(deps) > 1}
+        if orphans:
+            shape_error = (
+                "department-groups.json does not place floor specialty id(s) "
+                f"{orphans} inside any of its {len(departments)} department folders"
+            )
+        elif duplicated:
+            shape_error = (
+                "department-groups.json places floor specialty id(s) inside more "
+                f"than one department folder: {duplicated}"
+            )
+    if shape_error:
+        return None, shape_error
+
     derived = {
         "floor": len(mandatory) + len(universal),
         "mandatory": len(mandatory),
         "universal_primary": len(universal),
         "buildable_floor": len(buildable_mandatory) + len(universal),
         "buildable_mandatory": len(buildable_mandatory),
+        "department_groups": department_groups,
         "naming_map_version": nm.get("version", "unknown"),
         "source": str(Path(skill_dir) / "department-naming-map.json"),
     }
@@ -743,9 +787,18 @@ def main(argv):
     if not load_errors and not mismatches:
         skipped = [c for c in checks if c["status"] == "SKIPPED"]
         ok = [c for c in checks if c["status"] == "OK"]
+        shape = (
+            f"{d['department_groups']} department folders, all "
+            f"{d['floor']} floor specialties placed exactly once"
+            if d.get("department_groups") is not None
+            else "no department-groups.json yet; flat layout only"
+        )
         print(f"[PASS] {len(ok)} floor-count assertion(s) across "
               f"{len(DOC_FLOOR_REGISTRY)} registered file(s) agree with the derived floor "
               f"({len(skipped)} optional sentinel(s) absent, skipped).")
+        print(f"[PASS] ten-department shape: {shape}; accepts flat "
+              f"departments/<specialty>/ and nested departments/<department>/"
+              f"<specialty>/ until migrated.")
 
     return exit_code
 

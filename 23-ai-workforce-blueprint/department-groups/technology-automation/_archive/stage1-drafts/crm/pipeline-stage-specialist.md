@@ -1,0 +1,1 @@
+../../../../../templates/role-library/crm/pipeline-stage-specialist.md

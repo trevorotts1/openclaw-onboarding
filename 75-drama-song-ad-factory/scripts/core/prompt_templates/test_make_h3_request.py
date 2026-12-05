@@ -30,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -60,15 +61,30 @@ def load(name, path):
 def test_make_h3_request():
     spec_path = os.path.join(FIX, "talking-closeup-S07.json")
     chars_path = os.path.join(FIX, "sample-characters.json")
-    out = "/tmp/h3-guard-request.json"
+    directory = tempfile.TemporaryDirectory(prefix="s75-h3-contract-")
+    out = os.path.join(directory.name, "request.json")
 
+    bindings = {}
+    files = {}
+    from pathlib import Path
+    for role, field, filename in (("start", "first_frame_url", "frame.webp"),
+                                  ("end", "last_frame_url", "end.webp")):
+        bindings[field] = {"url": "https://example.com/" + filename, "frame_role": role}
+        files[role] = Path(directory.name) / (role + "-receipt.json")
+        files[role].write_text(json.dumps({"outcome": "ok", "frame_binding": bindings[field]}))
     rc = subprocess.run([sys.executable, CLI, "--spec", spec_path,
                          "--characters", chars_path,
                          "--first-frame-url", "https://example.com/frame.webp",
+                         "--last-frame-url", "https://example.com/end.webp",
+                         "--start-upload-receipt", str(files["start"]),
+                         "--end-upload-receipt", str(files["end"]),
                          "--out", out], capture_output=True, text=True)
     check("1: builder exits 0 on a golden H3 spec", rc.returncode == 0, rc.stdout + rc.stderr)
     req = json.load(open(out)) if os.path.exists(out) else {}
     prompt = (req.get("input") or {}).get("prompt") or ""
+    assert req["frame_bindings"] == bindings
+    assert {key: req["input"][key] for key in bindings} == {key: binding["url"]
+                                                           for key, binding in bindings.items()}
 
     check("2: model is the canonical H3 id", req.get("model") == "minimax-h3/image-to-video", req.get("model"))
     check("3: prompt is inside the H3 band 5000-6800", 5000 <= len(prompt) <= 6800, len(prompt))
@@ -96,11 +112,13 @@ def test_make_h3_request():
     # 9. The builder refuses a non-H3 model instead of substituting one.
     spec = json.load(open(spec_path))
     spec["model"] = "hailuo/02-image-to-video-standard"
-    open("/tmp/h3-guard-bad-spec.json", "w").write(json.dumps(spec))
-    rc2 = subprocess.run([sys.executable, CLI, "--spec", "/tmp/h3-guard-bad-spec.json",
+    bad = os.path.join(directory.name, "bad-spec.json")
+    with open(bad, "w") as fh:
+        json.dump(spec, fh)
+    rc2 = subprocess.run([sys.executable, CLI, "--spec", bad,
                           "--characters", chars_path,
                           "--first-frame-url", "https://example.com/frame.webp",
-                          "--out", "/tmp/h3-guard-bad.json"], capture_output=True, text=True)
+                          "--out", os.path.join(directory.name, "bad-request.json")], capture_output=True, text=True)
     check("9: a Hailuo model id is refused, never silently used", rc2.returncode == 2, rc2.stdout)
 
     print()
@@ -117,7 +135,8 @@ def test_frames_references_and_resolution():
     chars = json.load(open(os.path.join(FIXD, "sample-characters.json")))
     u = "https://example.com/frame.webp"
     ok, ref = MHR.build(spec, chars, u)
-    check("10: baseline image-to-video request builds", ok is not None and ref is None, ref)
+    check("10: image-to-video refuses without the end anchor", ok is None
+          and ref.get("reason_code") == "END_FRAME_URL_MISSING", ref)
     ok, ref = MHR.build(spec, chars, u, last_frame_url="https://example.com/last.webp")
     check("11: the end picture is accepted and emitted",
           ok is not None and (ok.get("input") or {}).get("last_frame_url")
@@ -125,18 +144,30 @@ def test_frames_references_and_resolution():
     r2v = dict(spec, model="minimax-h3/reference-to-video")
     refs = ["https://example.com/a.webp", "https://example.com/b.webp"]
     ok, ref = MHR.build(r2v, chars, None, reference_image_urls=refs)
-    check("12: reference-to-video carries its nine-picture references",
+    check("12: reference-to-video carries two selected references, with no padding",
           ok is not None and (ok.get("input") or {}).get("reference_image_urls") == refs,
           ref)
     ok, ref = MHR.build(spec, chars, u, reference_image_urls=refs[:1])
     check("13: references mixed with a frame refuse REFERENCE_MIXED_WITH_FRAMES",
           ok is None and (ref or {}).get("reason_code") == "REFERENCE_MIXED_WITH_FRAMES", ref)
-    ok, ref = MHR.build(spec, chars, u, resolution="4K")
+    ok, ref = MHR.build(spec, chars, u, last_frame_url="https://example.com/last.webp", resolution="4K")
     check("14: a plain H3 request above 2K refuses H3_ABOVE_2K",
           ok is None and (ref or {}).get("reason_code") == "H3_ABOVE_2K", ref)
-    ok, ref = MHR.build(spec, chars, u, resolution="2K")
+    ok, ref = MHR.build(spec, chars, u, last_frame_url="https://example.com/last.webp", resolution="2K")
     check("15: 2K is allowed", ok is not None
           and (ok.get("input") or {}).get("resolution") == "2K", ref)
+    refs = ["https://example.com/ref-%d.webp" % i for i in range(10)]
+    ok, ref = MHR.build(r2v, chars, None, reference_image_urls=refs[:9])
+    check("16: nine distinct references and no endpoint frames",
+          ref is None and ok["input"]["reference_image_urls"] == refs[:9]
+          and not {"first_frame_url", "last_frame_url"} & ok["input"].keys(), ref)
+    ok, ref = MHR.build(r2v, chars, None, reference_image_urls=refs)
+    check("17: ten references are refused, not silently trimmed", ok is None
+          and ref.get("reason_code") == "REFERENCE_IMAGE_LIMIT", ref)
+    ok, ref = MHR.build(r2v, chars, None, reference_image_urls=[refs[0]] * 2)
+    check("18: duplicate refs are refused, not padded", ok is None
+          and ref.get("reason_code") == "REFERENCE_IMAGE_DUPLICATE", ref)
+    assert not FS, FS
 
 
 if __name__ == "__main__":

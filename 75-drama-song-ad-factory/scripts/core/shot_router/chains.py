@@ -1,11 +1,7 @@
-"""chains.py: a two-picture shot on H3 uses the next shot's storyboard picture (N-90).
+"""N-90 chaining belongs only to legacy providers without a frame pair.
 
-Section 3E.3, step 2 of the TWO-PICTURE rule.
-
-On H3 a two-picture shot does not wait for a parent clip. Its ending is set by
-the NEXT shot's storyboard picture, which already exists before the video
-burst, so both clips go into the same burst and neither waits. The chained
-path is the default; it never blocks.
+MiniMax H3 two-picture clips use their own separately approved start and end
+pictures in the same request; never chain them to the next shot.
 
 **Seamless-move mode is optional, off by default.** A run may choose to start a
 shot from the previous clip's actual last frame, for one unbroken camera move.
@@ -43,8 +39,10 @@ def resolve_two_picture(record, shots, *, seamless_move=False):
     """
     if record.get("route") != "two_picture":
         return record
-    if record.get("two_picture_mode") == "single_request":
-        record.setdefault("end_from", "own_end_keyframe")
+    if (record.get("two_picture_mode") == "single_request" or
+            record.get("model") == "minimax-h3/image-to-video"):
+        record["two_picture_mode"] = "single_request"
+        record["end_from"] = "own_end_keyframe"
         record["waits_for"] = None
         return record
     shot_id = record.get("shot_id")
@@ -81,7 +79,8 @@ def chain_report(records):
     """
     chained, seamless = [], []
     for record in records:
-        if record.get("route") != "two_picture":
+        if (record.get("route") != "two_picture" or
+                record.get("two_picture_mode") == "single_request"):
             continue
         if record.get("seamless_move"):
             seamless.append(record.get("shot_id"))

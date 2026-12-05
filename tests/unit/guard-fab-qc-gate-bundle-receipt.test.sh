@@ -37,7 +37,9 @@ new_tree() {
            22-book-to-persona-coaching-leadership-system \
            23-ai-workforce-blueprint; do
     mkdir -p "$dir/$d"
-    cp -a "$REPO_ROOT/$d/." "$dir/$d/"
+    # -L: dereference the department-move path aliases (old-path symlinks into
+    # 23-ai-workforce-blueprint/department-groups/) so the copy is self-contained.
+    cp -aL "$REPO_ROOT/$d/." "$dir/$d/"
   done
   echo "$dir"
 }

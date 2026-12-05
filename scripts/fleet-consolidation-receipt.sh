@@ -27,6 +27,8 @@ LC_ALL=C
 export LC_ALL
 
 PROG=$(basename "$0")
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+LAYOUT_PY="${FCR_LAYOUT:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/department_layout.py}"
 
 usage() {
   cat <<'EOF'
@@ -323,11 +325,11 @@ else
   printf 'department_groups: %s\n' "$GROUPS_PATH"
   deptarg=""
   [ ${#DEPTS_LIST[@]} -gt 0 ] && deptarg=${DEPTS_LIST[0]}
-  python3 -I - "$GROUPS_PATH" "$deptarg" <<'PY'
+  python3 -I - "$GROUPS_PATH" "$deptarg" "$LAYOUT_PY" <<'PY'
 import json, os, sys
 from collections import Counter
 
-src, dept_root = sys.argv[1], sys.argv[2]
+src, dept_root, layout_py = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "")
 
 items = []
 if os.path.isdir(src):
@@ -397,9 +399,20 @@ print("departments_shown: %d" % len(ids))
 print("specialties_reachable: %d" % len(uniq))
 print("specialties_duplicated: %d" % len(dupes))
 if dept_root and os.path.isdir(dept_root):
-    dirs = sorted(d for d in os.listdir(dept_root)
-                  if os.path.isdir(os.path.join(dept_root, d)))
-    custom = [d for d in dirs if d not in ids and d not in shipped]
+    # One reader for every layout: specialties, not department containers, so
+    # an old flat box and a migrated box report the same custom departments.
+    specs = []
+    if layout_py and os.path.isfile(layout_py):
+        try:
+            sys.path.insert(0, os.path.dirname(layout_py))
+            from department_layout import iter_specialties
+            specs = sorted(s for _d, s, _r in iter_specialties(dept_root))
+        except Exception:
+            specs = []
+    if not specs:
+        specs = sorted(d for d in os.listdir(dept_root)
+                       if os.path.isdir(os.path.join(dept_root, d)))
+    custom = [d for d in specs if d not in ids and d not in shipped]
     extra = (" (" + ", ".join(custom) + ")") if custom else ""
     print("custom_departments: %d%s" % (len(custom), extra))
 else:

@@ -52,7 +52,9 @@ for d in universal-sops shared-utils scripts tests \
          49-signature-funnel 22-book-to-persona-coaching-leadership-system \
          23-ai-workforce-blueprint; do
   mkdir -p "$TMP_TREE/$d"
-  cp -a "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
+  # -L: dereference the department-move path aliases (old-path symlinks into
+  # 23-ai-workforce-blueprint/department-groups/) so the copy is self-contained.
+  cp -aL "$REPO_ROOT/$d/." "$TMP_TREE/$d/"
 done
 
 GUARD="$TMP_TREE/scripts/guard-fab-qc-gate.sh"

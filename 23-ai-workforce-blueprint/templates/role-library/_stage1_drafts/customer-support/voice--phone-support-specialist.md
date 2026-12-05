@@ -1,1 +1,1 @@
-../../../../department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/voice--phone-support-specialist.md
+../../customer-support/voice--phone-support-specialist.md
