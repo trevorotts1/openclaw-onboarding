@@ -1,0 +1,1 @@
+../../../../../templates/role-library/audio/sound-design-sfx-specialist.md

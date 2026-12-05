@@ -1,1 +1,1 @@
-../../../../department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/openclaw-maintenance/performance-tuning-specialist.md
+../../openclaw-maintenance/performance-tuning-specialist.md

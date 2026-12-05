@@ -1,1 +1,1 @@
-../../../../department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sales-operations--pipeline-specialist.md
+../../sales/sales-operations--pipeline-specialist.md

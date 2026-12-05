@@ -1,1 +1,1 @@
-../../../../department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/head-of-customer-success.md
+../../customer-support/head-of-customer-success.md

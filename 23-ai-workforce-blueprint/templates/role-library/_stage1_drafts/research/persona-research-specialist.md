@@ -1,1 +1,1 @@
-../../../../department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/persona-research-specialist.md
+../../research/persona-research-specialist.md
