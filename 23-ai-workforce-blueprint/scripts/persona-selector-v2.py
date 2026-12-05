@@ -692,6 +692,14 @@ def _norm_tag(s: str) -> str:
 PERSPECTIVE_BONUS_MAX = 0.05      # hard cap on the total perspective bonus
 PERSPECTIVE_BONUS_PER_TAG = 0.025 # per overlapping lens, summed then capped
 
+# P-04 (Fable review 2026-12-05, R-04): a department shortlist FAVORS, it never
+# LIMITS. One small, fixed, capped nudge for a persona named by the department's
+# own governing-personas.md — deliberately below the SOP-hint cap (0.30) and the
+# specialty cap (0.40), so a shortlist can break a near-tie upward but can never
+# overturn a strong task-fit or specialty signal. The full library stays in the
+# pool either way.
+SHORTLIST_FAVOR_BONUS = 0.02
+
 # Maps each perspectiveTags vocab entry → task-text trigger phrases. Only the lens
 # a task EXPLICITLY invokes earns a bonus; no match → 0.0 for everyone.
 PERSPECTIVE_KEYWORDS: dict = {
@@ -1121,6 +1129,71 @@ def _find_gemini_search() -> "Path | None":
     return None
 
 
+def _looks_like_persona_id(token: str) -> bool:
+    """True when `token` is shaped like a catalog persona id (author-book-slug)."""
+    import re as _re
+    return bool(_re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", token or ""))
+
+
+def _shortlist_candidates(paths: dict, department: str) -> list:
+    """P-04 (Fable review 2026-12-05, R-04): a department's shortlist FAVORS, it
+    does not LIMIT. Trevor did not choose, so the default build is apply.
+
+    Read `governing-personas.md` from the paths the builder actually writes:
+      company_dir/departments/<team>/governing-personas.md
+      company_dir/departments/<department>/<team>/governing-personas.md
+    and accept a persona id whether it is wrapped in backticks (what
+    create_role_workspaces.py writes) or plain. Only identifiers that exist in
+    the catalog count. Nothing is ever written to — a client's departments
+    shortlist file is part of the completion digest and stays untouched.
+
+    Returns [] when no usable file exists; the caller then behaves exactly as
+    before this change (the full pool is always kept either way).
+    """
+    import re as _re
+    company_dir = paths.get("company_dir")
+    if not company_dir:
+        return []
+    roots = [Path(company_dir)]
+    legacy = paths.get("company_root")
+    if legacy and Path(legacy) != Path(company_dir):
+        roots.append(Path(legacy))
+    candidates = []
+    for root in roots:
+        candidates += [
+            root / "departments" / department / "governing-personas.md",
+            root / "departments" / department / department / "governing-personas.md",
+            root / department / "governing-personas.md",
+        ]
+    catalog = set()
+    pc_file = paths.get("persona_categories")
+    if pc_file and Path(pc_file).exists():
+        try:
+            catalog = set((json.loads(Path(pc_file).read_text(
+                encoding="utf-8")).get("personas") or {}))
+        except Exception:
+            catalog = set()
+    for dept_path in candidates:
+        try:
+            if not dept_path.is_file():
+                continue
+            text = dept_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        tokens = []
+        # Backticked identifiers first (the builder's markdown-table form).
+        tokens += _re.findall(r"`([^`\s]+)`", text)
+        # Then plain identifiers (author names simply do not match the shape).
+        tokens += _re.findall(r"(?:^|[\s|,(])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=$|[\s|,).])",
+                              text, _re.MULTILINE)
+        ids = {t for t in tokens if _looks_like_persona_id(t)}
+        if catalog:
+            ids &= catalog
+        if ids:
+            return sorted(ids)
+    return []
+
+
 def _load_governing_personas(paths: dict, department: str) -> "list | None":
     """
     Stage A: load governing-personas.md for the department and return the
@@ -1335,16 +1408,17 @@ def build_candidate_pool(task_text: str, department: str, all_personas: list,
         except Exception:
             categories_data = {}
 
-    # Stage A — governing pool or full library (never-to-zero)
-    governing = _load_governing_personas(paths, department)
-    if governing:
-        pool_a = [p for p in governing if p in all_personas]
-        if not pool_a:
-            pool_a = all_personas  # governing list references personas not yet installed
-        pool_note = "governing-personas.md"
+    # Stage A — the FULL library, always (P-04: a department shortlist FAVORS, it
+    # does not LIMIT — the builder's own wording says the selector "may still draw
+    # a candidate from outside this pool", and limiting would pin a custom
+    # department to five personas). The shortlist is read for its FAVORED set and
+    # reported; it can never shrink the pool.
+    pool_a = list(all_personas)
+    shortlist = _shortlist_candidates(paths, department)
+    if shortlist:
+        pool_note = "all (governing-personas.md favors %d)" % len(shortlist)
     else:
-        pool_a = list(all_personas)
-        pool_note = "all (no governing-personas.md)"  # PRD literal — dashboard greps for this
+        pool_note = "all (no usable governing-personas.md)"
 
     # Stage B — category-tag filter (Defects 1-3 fixed; task_text feeds infer_task_category)
     pool_b = _category_filter(pool_a, department, task_text, categories_data)
@@ -1413,6 +1487,7 @@ def build_candidate_pool(task_text: str, department: str, all_personas: list,
         "hinted": len(hinted),
         "pool_source": pool_note,
         "semantic_engine": semantic_note,
+        "shortlist_favored": shortlist,
     }
     return candidates, funnel, semantic_order
 
@@ -2360,7 +2435,10 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     #     STAGE_D_LLM_FINALIST_CAP, LLM-score only the top-cap survivors by
     #     semantic rank (most task-relevant first).
     effective_scoring_mode = SCORING_MODE
-    governing_pool_exists = funnel.get("pool_source") == "governing-personas.md"
+    # P-04: the shortlist FAVORS but never limits, so it cannot bound LLM fan-out.
+    # Only a real semantic ranking can; otherwise the gate below still downgrades
+    # an unbounded fresh box to the cheap heuristic path.
+    governing_pool_exists = False
     have_semantic_rank = bool(semantic_order)
     funnel["scoring_mode_requested"] = SCORING_MODE
     if SCORING_MODE == "llm" and LLM_AVAILABLE:
@@ -2453,6 +2531,21 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
                     s["appendix_completeness_bonus"] = round(abonus, 4)
                     s["base_score"] = round(s["base_score"] + abonus, 4)
                     s["score"] = round(s["score"] + abonus, 4)
+
+    # ── P-04 shortlist FAVOR bonus — additive-only, never-to-zero ─────────────
+    # A department shortlist (governing-personas.md) nudges its personas up by a
+    # small, CAPPED amount. It never limits the pool (the full library stays a
+    # candidate) and never eliminates or zero-scores anyone. Inert when the
+    # department has no usable shortlist, so every existing box behaves exactly
+    # as before.
+    shortlist_ids = set(funnel.get("shortlist_favored") or [])
+    if shortlist_ids:
+        for s in scored:
+            if s["persona_id"] in shortlist_ids:
+                sbonus = SHORTLIST_FAVOR_BONUS
+                s["shortlist_favor_bonus"] = round(sbonus, 4)
+                s["base_score"] = round(s["base_score"] + sbonus, 4)
+                s["score"] = round(s["score"] + sbonus, 4)
 
     # ── Specialty (custom-tag) specialist bonus — DEPARTMENT-AGNOSTIC, additive-only ──
     # Reward the persona whose DISTINCTIVE custom[] specialty tags the task explicitly
