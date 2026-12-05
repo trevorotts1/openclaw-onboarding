@@ -77,6 +77,27 @@ def department_ids():
             _DEPARTMENT_IDS=frozenset()
     return _DEPARTMENT_IDS
 
+def _layout():
+    """department_layout, the ONE container predicate (F-02). None when absent."""
+    try:
+        import department_layout
+        return department_layout
+    except Exception:  # noqa: BLE001 - a missing helper must never break a digest
+        return None
+
+def is_department_container(path):
+    """True when `path` is a department CONTAINER, not a client folder.
+
+    F-02 (I-04): a client may name its own top-level folder `customer-success`
+    and keep `customer-success/01-lead` inside it. That is not the ten-department
+    layout. A folder is a container only when it carries the marker file this
+    migration writes, or holds at least one known specialty folder.
+    """
+    layout=_layout()
+    if layout is not None:
+        return layout.is_department_container(path)
+    return (Path(path)/'.department-container').is_file()
+
 def artifact_digest(root,version=DIGEST_VERSION):
     if not root or not Path(root).is_dir():
         return None
@@ -84,9 +105,15 @@ def artifact_digest(root,version=DIGEST_VERSION):
     for path in Path(root).rglob('*'):
         if path.is_file() and not path.is_symlink() and path.suffix in ('.md','.json'):
             rel=path.relative_to(root)
-            if rel.parts and rel.parts[0] in department_ids():rel=Path(*rel.parts[1:])
+            # F-02: drop the department segment ONLY when it really is a
+            # container; a client folder that merely shares a department's
+            # name keeps every one of its path parts.
+            if rel.parts and rel.parts[0] in department_ids() and is_department_container(Path(root)/rel.parts[0]):
+                rel=Path(*rel.parts[1:])
             if version>=2 and len(rel.parts)>2 and rel.parts[1].lower() in DEPT_RUNTIME_DIRS:continue
             if version>=3 and path.name in RUNTIME_FILE_NAMES:continue
+            # F-02: the container marker is layout metadata, never an artifact.
+            if path.name=='.department-container':continue
             entries.append((str(rel),path))
     digest=hashlib.sha256(); count=0
     # Sorted by canonical path so a regrouped tree hashes in the same order as the

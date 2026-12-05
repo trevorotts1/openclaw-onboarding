@@ -101,8 +101,11 @@ JSON
 
 tree_md5() {  # deterministic fingerprint of the repo persona artifacts
     local root="$1"
+    # F-15: `personas` is a SYMLINK; without -L `find` walks nothing and this
+    # fingerprint hashed only the two JSON files — a rollback that wiped the
+    # real persona tree still "matched". -L dereferences the link.
     ( cd "$root" && \
-      find 22-book-to-persona-coaching-leadership-system/personas -type f | sort | xargs cat 2>/dev/null; \
+      find -L 22-book-to-persona-coaching-leadership-system/personas -type f | sort | xargs cat 2>/dev/null; \
       cat 22-book-to-persona-coaching-leadership-system/persona-categories.json; \
       cat shared-utils/prebuilt-index/INDEX-MANIFEST.json ) | \
       { md5sum 2>/dev/null || md5 -q 2>/dev/null; } | awk '{print $1}'

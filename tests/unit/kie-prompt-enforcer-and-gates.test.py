@@ -433,6 +433,13 @@ def discovery_violations(root=REPO, decl=DECL):
         for fn in files:
             if not fn.endswith(".py") or fn.startswith("test_") or fn.endswith("_test.py"):
                 continue
+            # F-09: an SOP-moved file keeps ONE real copy at its old path; the
+            # department-group home holds a relative symlink alias to it. The
+            # alias has no bytes of its own and its target is walked (and
+            # judged) at its own path, so skip the alias -- never follow it,
+            # or the real file would be reported twice under two names.
+            if os.path.islink(os.path.join(base, fn)):
+                continue
             rel = os.path.relpath(os.path.join(base, fn), root)
             if rel in declared:
                 continue

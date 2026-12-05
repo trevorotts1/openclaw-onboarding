@@ -5510,8 +5510,55 @@ frontdoor_final_verdict() {
 # NEW ten-department layout, and apply the move ONLY inside this roll. Check
 # mode first; --apply only when the check reports pending moves. Never blocks a
 # roll: a missing helper or company tree is a logged no-op.
+oc_departments_status() {
+  # F-05: one status word per tree, written to the roll's status output and the
+  # box stamp. The roll still continues; the outcome stops hiding behind exit 0.
+  local word="$1" root="$2" stamp_dir
+  echo "  [departments] ${word} ${root}"
+  stamp_dir="${OC_CONFIG:-$HOME/.openclaw}"
+  mkdir -p "$stamp_dir" 2>/dev/null || true
+  printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$word" "$root" \
+    >> "$stamp_dir/departments-migration.status" 2>/dev/null || true
+}
+
+oc_departments_progress_running() {
+  # F-05 step 3: a build writing its own progress owns the tree right now.
+  local py="$1"
+  python3 - "$py" <<'PY' 2>/dev/null
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[1])))
+try:
+    import workforce_completion as wc
+except Exception:
+    sys.exit(1)
+for base in (os.environ.get("WORKFORCE_BUILD_STATE_FILE", ""),):
+    pass
+state_file = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip()
+if not state_file:
+    state_file = os.path.join(os.path.expanduser("~"), ".openclaw", "workspace", ".workforce-build-state.json")
+try:
+    state = json.loads(open(state_file, encoding="utf-8").read())
+except Exception:
+    sys.exit(1)
+progress_file = os.path.join(os.path.dirname(state_file), "build-progress.json")
+root = (state.get("buildArtifactVerification") or {}).get("root")
+if root:
+    progress_file = os.path.join(os.path.dirname(root), "build-progress.json")
+try:
+    progress = json.loads(open(progress_file, encoding="utf-8").read())
+except Exception:
+    sys.exit(1)
+sys.exit(0 if wc.progress_is_running(progress, state.get("buildId")) else 1)
+PY
+}
+
 oc_migrate_departments_to_ten() {
-  local py dept_root cand out rc
+  local py dept_root cand out rc trees tree source extra
+  # A roll may name the re-index / health commands for its box (a client whose
+  # embedding helper lives elsewhere). Defaults are the migration's own.
+  extra=()
+  [ -n "${OC_MIGRATE_REINDEX_CMD:-}" ] && extra+=(--reindex-cmd "$OC_MIGRATE_REINDEX_CMD")
+  [ -n "${OC_MIGRATE_HEALTH_CMD:-}" ] && extra+=(--embedding-health-cmd "$OC_MIGRATE_HEALTH_CMD")
   py=""
   for cand in \
     "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py" \
@@ -5525,42 +5572,67 @@ oc_migrate_departments_to_ten() {
   fi
   command -v python3 >/dev/null 2>&1 || { echo "  [departments] python3 unavailable -- skipped"; return 0; }
 
-  # The client's company folder: explicit env first, else the usual roots.
-  dept_root=""
-  for cand in \
-    "${ZERO_HUMAN_COMPANY_DIR:-}" \
-    "${OC_CONFIG:-$HOME/.openclaw}/workspace/zero-human-company"/* \
-    "$HOME/clawd/zero-human-company"/* \
-    "$HOME/clawd/zhc"/*; do
-    [ -n "$cand" ] || continue
-    if [ -d "$cand/departments" ]; then dept_root="$cand/departments"; break; fi
-  done
-  if [ -z "$dept_root" ]; then
-    echo "  [departments] no company departments tree on this box -- skipped"
+  # F-05 (I-02): ask the migration itself for EVERY distinct tree. The old
+  # four-root loop stopped at the first hit and silently left the others
+  # unmigrated; a box with two companies only ever had one of them moved.
+  trees="$(python3 "$py" --resolve 2>/dev/null)" || trees=""
+  if [ -z "$trees" ]; then
+    oc_departments_status "skipped-no-tree" "(none)"
+    echo "  [departments] places searched:" >&2
+    python3 "$py" --resolve 2>&1 | sed 's/^/    /' >&2 || true
     return 0
   fi
 
-  rc=0
-  out="$(python3 "$py" --check --departments "$dept_root" 2>&1)" || rc=$?
-  case "$rc" in
-    0) echo "  [departments] already in the ten-department layout"; return 0 ;;
-    1) : ;;  # moves pending
-    *) echo "  [departments] CHECK failed rc=$rc -- leaving the tree untouched" >&2
-       printf '%s\n' "$out" | sed 's/^/    /' >&2
-       return 0 ;;
-  esac
+  # loop over EVERY tree (no break)
+  while IFS=$'\t' read -r tree source; do
+    [ -n "$tree" ] || continue
+    [ -d "$tree" ] || continue
+    if oc_departments_progress_running "$py"; then
+      oc_departments_status "skipped-build-running" "$tree"
+      continue
+    fi
 
-  echo "  [departments] applying the ten-department layout to $dept_root"
-  mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
-  rc=0
-  out="$(python3 "$py" --apply --departments "$dept_root" \
-        --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
-  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
-  if [ "$rc" -ne 0 ]; then
-    echo "  ⚠ [departments] migration returned rc=$rc (moves may be applied; see receipt). Roll continues." >&2
-  else
-    echo "  ✓ [departments] ten-department layout applied"
+    rc=0
+    out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
+    case "$rc" in
+      0) oc_departments_status "already" "$tree"; continue ;;
+      1|4) : ;;  # moves pending, or a re-index left pending
+      *) oc_departments_status "failed" "$tree"
+         printf '%s\n' "$out" | sed 's/^/    /' >&2
+         continue ;;
+    esac
+
+    echo "  [departments] applying the ten-department layout to $tree"
+    mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
+    rc=0
+    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" \
+          --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
+    printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+    case "$rc" in
+      0) oc_departments_status "migrated" "$tree" ;;
+      4) oc_departments_status "reindex-pending" "$tree" ;;
+      2) oc_departments_status "refused" "$tree" ;;
+      *) oc_departments_status "failed" "$tree"
+         echo "  ⚠ [departments] migration returned rc=$rc (see receipt). Roll continues." >&2 ;;
+    esac
+  done <<< "$trees"
+  return 0
+}
+
+oc_assert_no_dangling_skill_links() {
+  # F-05 step 5: after the per-skill copy, the installed skills tree must have
+  # ZERO dangling links. A dangling link is a skill file the agent will fail to
+  # open; it must fail the step, not pass silently.
+  local skills="${SKILLS_DIR:-${OC_ROOT:-$HOME/.openclaw}/skills}"
+  [ -d "$skills" ] || return 0
+  local dangling
+  dangling="$(find "$skills" -type l ! -exec test -e {} \; -print 2>/dev/null || true)"
+  if [ -n "$dangling" ]; then
+    echo "  ✗ [skills] dangling links in the installed skills tree:" >&2
+    printf '%s\n' "$dangling" | sed 's/^/    /' >&2
+    return 1
   fi
+  echo "  ✓ [skills] no dangling links in $skills"
   return 0
 }
 
@@ -8132,6 +8204,8 @@ X11EOF
   # move HERE — only after the skills tree and universal-sops have landed, and
   # never in a standalone --check. Non-fatal by construction.
   oc_migrate_departments_to_ten
+  # F-05: zero dangling links in the installed skills tree, or the step fails.
+  oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
   # ----------------------------------------------------------
   # A2.5: EARLY CONTENT-GATE — assert the copy landed, RIGHT HERE.

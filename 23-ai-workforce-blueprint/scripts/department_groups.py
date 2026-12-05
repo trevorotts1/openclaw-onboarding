@@ -56,9 +56,31 @@ def _lookup():
     return table
 
 
+def normalise_identity(name):
+    """The spelling-insensitive key for one folder/identity name.
+
+    F-01: a client folder is named by people, not by the naming map. The same
+    department arrives as ``Presentations``, ``sales-dept``, ``dept-sales`` or
+    ``social_media``. Lower-case, ``_`` to ``-``, strip a trailing ``-dept`` and
+    a leading ``dept-`` so every spelling resolves to its real department.
+    """
+    identity = str(name).strip().lower().replace("_", "-")
+    if identity.endswith("-dept"):
+        identity = identity[: -len("-dept")]
+    if identity.startswith("dept-"):
+        identity = identity[len("dept-"):]
+    return identity
+
+
 def department_of(identity):
     """Return the department id, or "custom" when the identity is unknown."""
     identity = ALIASES.get(identity, identity)
+    identity = normalise_identity(identity)
+    if identity in _groups_data()["departments"]:
+        # A department id is its own department. Without this a build calling
+        # department_of("sales-partnerships") got "custom" and moved the
+        # department container into a custom/ folder (F-01 change 4).
+        return identity
     return _lookup().get(identity, "custom")
 
 
