@@ -11,14 +11,22 @@ on:
       - '23-ai-workforce-blueprint/scripts/workforce_completion.py'
       - '23-ai-workforce-blueprint/scripts/resume-workforce-build.sh'
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/model_router.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/model_router.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/research_web.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/research_web.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py"
       - '23-ai-workforce-blueprint/templates/presentation-render/kie_generate.py'
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/oc_paths.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/oc_paths.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/env_store.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/env_store.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_credential_reader_isolation.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_credential_reader_isolation.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_oc_paths_isolation.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_oc_paths_isolation.py"
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_poller_env_store.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_poller_env_store.py"
       - 'shared-utils/llm_score.py'
       - 'shared-utils/secret_helper.py'
       - 'shared-utils/secret_names.json'
@@ -27,6 +35,7 @@ on:
       - 'shared-utils/test_llm_score_fallback_chain.py'
       - 'tests/unit/test_intake_poll_plist.py'
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix61_intake_poll_schedule_install.py'
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix61_intake_poll_schedule_install.py"
       - 'tests/unit/test_shared_client_paths.py'
       - 'tests/unit/qc-ghl-setup-legacy-alias-probe.test.sh'
       - 'tests/unit/test_preidentity_closeout.py'
@@ -59,6 +68,7 @@ on:
       - 'shared-utils/cc-tunnel-ingress.sh'
       - '32-command-center-setup/INSTALL.md'
       - 'universal-sops/SOP-N8N-TUNNEL-01-SELF-HOSTED-WEBHOOK-INGRESS.md'
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/SOP-N8N-TUNNEL-01-SELF-HOSTED-WEBHOOK-INGRESS.md"
       - 'tests/unit/engine-bootstrap-real-db.test.py'
       - 'docs/interview-launch-recovery.md'
       - 'docs/portable-onboarding-platforms.md'

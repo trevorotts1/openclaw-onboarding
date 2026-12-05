@@ -46,9 +46,13 @@ on:
       - 23-ai-workforce-blueprint/scripts/gemini-section-indexer.py
       - 23-ai-workforce-blueprint/lib/detect_platform.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh
       - universal-sops/**
+      - 23-ai-workforce-blueprint/department-groups/*/universal-sops/**
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
@@ -64,8 +68,11 @@ on:
       - tests/unit/persona-embedding-drift-probe.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh
       - shared-utils/sop-embed-once/**
       - 32-command-center-setup/scripts/ingest-sop-library.sh
       - 32-command-center-setup/HEARTBEAT.md
@@ -91,9 +98,13 @@ on:
       - 23-ai-workforce-blueprint/scripts/gemini-section-indexer.py
       - 23-ai-workforce-blueprint/lib/detect_platform.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh
       - universal-sops/**
+      - 23-ai-workforce-blueprint/department-groups/*/universal-sops/**
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
@@ -109,8 +120,11 @@ on:
       - tests/unit/persona-embedding-drift-probe.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh
+      - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh
       - shared-utils/sop-embed-once/**
       - 32-command-center-setup/scripts/ingest-sop-library.sh
       - 32-command-center-setup/HEARTBEAT.md
