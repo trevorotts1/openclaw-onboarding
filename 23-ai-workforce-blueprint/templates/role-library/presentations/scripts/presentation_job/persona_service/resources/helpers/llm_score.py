@@ -1348,7 +1348,8 @@ def score_layer(
 # calls for that persona. A batch is an optimisation, never a new failure
 # mode.
 #
-# SHIPS OFF: PERSONA_SCORE_BATCH must be "1" for the selector to use it.
+# SHIPS ON: PERSONA_SCORE_BATCH defaults to "1"; set it to "0" to restore the
+# four separate calls per persona.
 # ───────────────────────────────────────────────────────────────────────
 
 BATCH_LAYERS = ("mission", "owner_values", "company_kpis", "dept_kpis")
