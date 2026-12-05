@@ -36,6 +36,11 @@ ASSERTIONS (each also proven to FAIL on injected drift — the NO-WEAKENING bloc
   T6 OVERLAP      for every live dept, the selector pool and the matrix pool share at
                   least one domain (the same department can never map to a fully
                   disjoint pool on the two sides).
+  T7 DEPT-POOLS   each of the ten department-group identifiers and each of its
+                  specialties resolves to a non-generic (non-empty) pool — a miss
+                  falls to the generic [] and Stage B loses pre-qualification.
+  T8 DEPT-UNION   each department identifier's pool is exactly the union of its
+                  specialties' pools (Fable plan WF-07, SUP-1796414607).
 
 EXIT: 0 = every assertion (incl. every NO-WEAKENING case) passed; 1 otherwise.
 Usage:
@@ -52,6 +57,9 @@ SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
 SELECTOR = SCRIPTS / "persona-selector-v2.py"
 BUILDER = SCRIPTS / "build-workforce.py"
 INDEX = REPO / "23-ai-workforce-blueprint" / "templates" / "role-library" / "_index.json"
+# The ten department identifiers and their specialties: department-groups.json is the
+# single source department_layout.py reads (department_groups.OUTPUT).
+GROUPS_JSON = REPO / "23-ai-workforce-blueprint" / "department-groups.json"
 
 # canonical_dept_slug is the REAL identity contract used by the selector at runtime.
 sys.path.insert(0, str(REPO / "shared-utils"))
@@ -141,16 +149,17 @@ def check_coverage(DEPT, live):
     return probs
 
 
-def check_no_dead_keys(DEPT, live):
+def check_no_dead_keys(DEPT, live, group_ids):
     live_set = set(live)
     probs = []
     for k in DEPT:
         if canonical_dept_slug(k) != k:
             probs.append(f"key {k!r} is not idempotent-canonical "
                          f"(canonical_dept_slug -> {canonical_dept_slug(k)!r}); it is never looked up")
-        elif k not in live_set:
+        elif k not in live_set and k not in group_ids:
             hint = " (pre-canonical dead key)" if k in LEGACY_DEAD_KEYS else ""
-            probs.append(f"key {k!r} is not the canonical slug of any live _index.json dept{hint}")
+            probs.append(f"key {k!r} is not the canonical slug of any live _index.json dept "
+                         f"and is not one of the ten department identifiers{hint}")
     return probs
 
 
@@ -186,6 +195,33 @@ def check_overlap(DEPT, BUILD, live):
                          f"(selector={sorted(sel)} matrix={sorted(matrix)})")
     return probs
 
+def check_department_pools(DEPT, groups):
+    """Every department identifier AND every one of its specialties resolves to a
+    non-generic pool. The selector's generic fallback is `DEPT_DOMAIN_TAGS.get(
+    department, [])` -> [] (raw_dept_tags=[]; Stage B loses pre-qualification)."""
+    probs = []
+    for dept_id, g in sorted(groups.items()):
+        if not normset(DEPT.get(dept_id)):
+            probs.append(f"department id {dept_id!r} falls to the GENERIC pool (no entry)")
+        for spec in g.get("specialties") or []:
+            slug = canonical_dept_slug(spec) or spec
+            if not normset(DEPT.get(slug)):
+                probs.append(f"department {dept_id!r} specialty {spec!r} falls to the GENERIC pool")
+    return probs
+
+def check_department_unions(DEPT, groups):
+    """Each department identifier's pool is exactly the union of its specialties'."""
+    probs = []
+    for dept_id, g in sorted(groups.items()):
+        expected = set()
+        for spec in g.get("specialties") or []:
+            expected |= normset(DEPT.get(canonical_dept_slug(spec) or spec))
+        actual = normset(DEPT.get(dept_id))
+        if actual != expected:
+            probs.append(f"department id {dept_id!r} pool {sorted(actual)} != "
+                         f"union of specialties {sorted(expected)}")
+    return probs
+
 
 # ── load the real inputs ───────────────────────────────────────────────────────
 print("=" * 70)
@@ -206,6 +242,10 @@ BUILD = build_literals[0]
 idx = json.loads(INDEX.read_text(encoding="utf-8"))
 raw_depts = list(idx["departments"].keys())
 LIVE = sorted({canonical_dept_slug(d) for d in raw_depts})
+
+GROUPS = json.loads(GROUPS_JSON.read_text(encoding="utf-8"))["departments"]
+GROUP_IDS = set(GROUPS)
+assert len(GROUP_IDS) == 10, f"expected the ten department identifiers, found {sorted(GROUP_IDS)}"
 
 # Known vocabulary = build-workforce's own domain set + the video-production extension
 # (video/editing/montage/visual-storytelling — present in persona-categories.json for
@@ -245,10 +285,12 @@ print("-" * 70)
 
 for label, probs in [
     ("T1 COVERAGE", check_coverage(DEPT, LIVE)),
-    ("T2 NO-DEAD-KEYS", check_no_dead_keys(DEPT, LIVE)),
+    ("T2 NO-DEAD-KEYS", check_no_dead_keys(DEPT, LIVE, GROUP_IDS)),
     ("T3 VOCAB", check_vocab(DEPT, KNOWN_DOMAINS)),
     ("T5 NO-NARROWING", check_no_narrowing(DEPT, BUILD, LIVE, ALLOWED_LEGACY_MISSING)),
     ("T6 OVERLAP", check_overlap(DEPT, BUILD, LIVE)),
+    ("T7 DEPT-POOLS", check_department_pools(DEPT, GROUPS)),
+    ("T8 DEPT-UNION", check_department_unions(DEPT, GROUPS)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")
@@ -285,7 +327,7 @@ expect_catches("COVERAGE", check_coverage(mutated, LIVE))
 
 # 2) reintroduce a pre-canonical dead key -> NO-DEAD-KEYS must fire.
 mutated = dict(DEPT); mutated["ceo"] = ["leadership"]
-expect_catches("NO-DEAD-KEYS", check_no_dead_keys(mutated, LIVE))
+expect_catches("NO-DEAD-KEYS", check_no_dead_keys(mutated, LIVE, GROUP_IDS))
 
 # 3) a typo'd / off-vocab tag -> VOCAB must fire.
 mutated = dict(DEPT); mutated["marketing"] = list(DEPT["marketing"]) + ["markteing"]
@@ -299,6 +341,14 @@ expect_catches("NO-NARROWING", check_no_narrowing(narrow, BUILD, LIVE, ALLOWED_L
 # 5) make a dept disjoint from the matrix -> OVERLAP must fire.
 disj = dict(DEPT); disj["engineering"] = ["marketing"]  # matrix has no marketing for engineering
 expect_catches("OVERLAP", check_overlap(disj, BUILD, LIVE))
+
+# 6) drop a department identifier -> DEPT-POOLS must fire (it falls to the generic []).
+gmut = dict(DEPT); gmut.pop("technology-automation", None)
+expect_catches("DEPT-POOLS", check_department_pools(gmut, GROUPS))
+
+# 7) break a department union -> DEPT-UNION must fire.
+umut = dict(DEPT); umut["finance-legal"] = ["finance"]  # union spans finance/legal
+expect_catches("DEPT-UNION", check_department_unions(umut, GROUPS))
 
 print("=" * 70)
 print(f"RESULTS: {PASS} passed, {FAIL} failed")
