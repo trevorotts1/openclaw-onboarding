@@ -475,9 +475,9 @@ _DOMAIN_LEXICON: dict[str, tuple[str, str]] = {
         "store",
     ),
     "graphics": (
-        "design logo flyer graphic graphics image images slide slides deck "
-        "presentation thumbnail infographic cover poster brochure icon mockup visual",
-        "banner photo photos",
+        "design logo flyer graphic graphics image images "
+        "thumbnail infographic cover poster brochure icon mockup visual",
+        "banner photo photos slide slides deck presentation",
     ),
     "video": (
         "video videos caption captions subtitle subtitles reel reels livestream "
@@ -485,9 +485,9 @@ _DOMAIN_LEXICON: dict[str, tuple[str, str]] = {
         "edit short",
     ),
     "audio": (
-        "podcast episode voiceover voice audio sound music record recording "
+        "voiceover voice audio sound music record recording "
         "transcribe transcription audiobook mic",
-        "guest intro",
+        "guest intro podcast episode",
     ),
     "research": (
         "research competitor competitors competitive market trend trends industry "
@@ -538,6 +538,52 @@ _DOMAIN_LEXICON: dict[str, tuple[str, str]] = {
     "bugs": ("bug bugs defect error errors broken glitch crash triage", ""),
     "healer": ("root cause diagnose diagnosis recurring failing", ""),
     "quality-control": ("audit quality qc sop sops procedure procedures", "standard"),
+    # JEV-3501 (D-01): the six standard teams the 30-team floor adds
+    # (department-naming-map vertical-pack universal primaries). Each list is
+    # grown from the labeled set in
+    # 23-ai-workforce-blueprint/scripts/test_wfc_jev_thirty_teams.py, never
+    # from one message. Look-alike separations: podcast vs audio (audio keeps
+    # voice/record/transcribe, podcast keeps episode/guest/RSS/sponsor), presentations vs
+    # graphics (graphics keeps design/image/logo, presentations keeps
+    # deck/slide/keynote), engineering vs app-development (app-dev keeps
+    # mobile/ios/android/pwa, engineering keeps code/repo/deploy/CI),
+    # account-management vs customer-support (support keeps ticket/complaint,
+    # account-management keeps renewal/QBR/relationship), scheduling-dispatch
+    # vs personal-assistant (personal keeps my own calendar/flight/dinner,
+    # dispatch keeps technician/crew/shift/route), logistics-fulfillment vs
+    # customer-support (logistics keeps warehouse/shipment/carrier/inventory).
+    "podcast": (
+        "podcast podcasts episode episodes shownotes rss feed guest guests "
+        "booking booker sponsor sponsors sponsorship distribution season trailer",
+        "listen listenership interview intro",
+    ),
+    "presentations": (
+        "presentation presentations slide slides deck decks keynote webinar "
+        "webinars pitchdeck storyboard",
+        "branded outline",
+    ),
+    "account-management": (
+        "renewal renewals qbr touchpoint touchpoints deliverables upsell "
+        "account accounts relationship relationships retention",
+        "client clients satisfaction nps",
+    ),
+    "engineering": (
+        "engineering engineer engineers code codebase refactor refactoring "
+        "repository repo deploy deployment deployments ci compiler build "
+        "pipeline branch merge debugging queries query endpoint endpoints "
+        "timeout timeouts services",
+        "api backend architecture infrastructure release",
+    ),
+    "scheduling-dispatch": (
+        "dispatch scheduling technician technicians crew shift shifts roster "
+        "routes routing availability assign assignment",
+        "booking bookings slot slots staff reschedule appointment appointments",
+    ),
+    "logistics-fulfillment": (
+        "logistics fulfillment warehouse inventory stock returns carrier "
+        "carriers tracking freight supplier suppliers restock packing shipments",
+        "order orders shipment delivery deliveries",
+    ),
 }
 
 # JEV-506: people/HR work. The floor has no HR department, so this work
