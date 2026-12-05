@@ -9,7 +9,7 @@ triggers:
   - "set up inbox manager"
   - "set up my coach"
   - "personal assistant"
-version: v2.0.1
+version: v2.0.2
 ---
 
 # Skill 42: Personal Assistant Library
