@@ -1,0 +1,1 @@
+../../../department-groups/marketing-growth/23-ai-workforce-blueprint/templates/role-library/social-media/qc-role--social-media.md
