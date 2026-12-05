@@ -1,0 +1,1 @@
+../../../../23-ai-workforce-blueprint/department-groups/personal-assistance/42-personal-assistant-library/specialists/17-the-challenger/SOP/PA-17-05-Truth-Telling-Check-In.md

@@ -228,7 +228,15 @@ print(chunks, personas, files)
 PY
 )
 EOF
-DIR_PERSONAS="$(find "$SK22/personas" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+# F-15 (I-25): `personas` is a SYMLINK to the Skill-23 department-groups home.
+# A bare `find` does not descend a symlink given as the start path, so it
+# counted 0 dirs and the triad guard compared 0 against the real category count.
+# `find -L` dereferences the start path; a 0 here is always a broken checkout,
+# never a real empty persona set, so refuse rather than publish N=0.
+DIR_PERSONAS="$(find -L "$SK22/personas" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[ "$DIR_PERSONAS" -gt 0 ] || {
+    echo "REFUSING TO PUBLISH: found 0 persona blueprint dirs under $SK22/personas — broken checkout or a dangling link, not a real empty set." >&2
+    rm -f "$REBUILT_GZ"; exit 1; }
 CAT_PERSONAS="$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1])).get("personas",{})))' "$SK22/persona-categories.json")"
 SET_MD5="$(python3 -c 'import hashlib,sys;print(hashlib.md5(open(sys.argv[1],"rb").read()).hexdigest())' "$SK22/persona-categories.json")"
 echo "  embeddings chunks=$CHUNKS  embedded personas=$PERSONAS  blueprint dirs=$DIR_PERSONAS  categories keys=$CAT_PERSONAS"

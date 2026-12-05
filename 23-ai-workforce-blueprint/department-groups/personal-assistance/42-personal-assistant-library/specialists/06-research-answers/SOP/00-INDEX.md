@@ -10,7 +10,7 @@
 ## SOP Catalog
 
 ### PA-06-01 -- Quick Lookup
-**File:** `SOP/PA-06-01-Quick-Lookup.md`  
+**File:** `SOP/PA-06-01-Deep-Research-Brief.md`  
 **Time Budget:** 2–10 minutes  
 **Use When:** {{OWNER_NAME}} asks a factual question with a single correct answer or a bounded set of answers.  
 **Examples:** Definitions, dates, statistics, phone numbers, yes/no confirmations, pulling data from internal tools.  
