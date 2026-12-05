@@ -17,15 +17,123 @@ Pure functions, stdlib only: no file, no network, no spend.
 """
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 #: Two pictures per clip, for every model that accepts an end frame.
 FRAMES_PER_CLIP = 2
 
 END_FRAME_UNSUPPORTED = "END_FRAME_UNSUPPORTED"
 END_FRAME_UNDETERMINED = "END_FRAME_UNDETERMINED"
 
+H3_IMAGE_TO_VIDEO = "minimax-h3/image-to-video"
+H3_REFERENCE_TO_VIDEO = "minimax-h3/reference-to-video"
+H3_TEXT_TO_VIDEO = "minimax-h3/text-to-video"
+H3_REFERENCE_MAX = 9
+#: KIE list rate, USD cents: 1 credit = half a cent. Five input images
+#: are included; each additional reference image is four credits.
+H3_INCLUDED_REFERENCES = 5
+H3_EXTRA_REFERENCE_CREDITS = 4
+H3_VIDEO_CREDITS_PER_S = {"768P": 8, "2K": 13}
+_H3_FRAMES = frozenset({
+    "first_frame", "last_frame", "first_frame_url", "last_frame_url",
+    "first_frame_image_url", "last_frame_image_url", "image_urls",
+    "image_url", "start_image_url", "end_image_url", "tail_image_url",
+})
+_H3_REFERENCES = frozenset({
+    "reference_image_urls", "reference_video_urls", "reference_audio_urls",
+})
+
+
+def h3_https_url(value):
+    if not isinstance(value, str) or any(ch.isspace() for ch in value):
+        return False
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return False
+    return (url.scheme == "https" and bool(url.hostname) and bool(url.netloc)
+            and url.username is None and url.password is None
+            and (port is None or 1 <= port <= 65535))
+
+
+def h3_reference_shot(shot, run_model=None):
+    """Recognize a pinned H3 reference route, not a generic editing label alone."""
+    if not isinstance(shot, dict):
+        return False
+    if run_model and run_model not in (H3_IMAGE_TO_VIDEO, H3_REFERENCE_TO_VIDEO, "minimax-h3/*"):
+        return False
+    # An explicit model is authoritative. Agnes and other models may share
+    # editorial labels such as long_take; those are not H3 request authority.
+    model = shot.get("model") or shot.get("model_id")
+    if model:
+        return model == H3_REFERENCE_TO_VIDEO
+    modes = {str(shot.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
+             for key in ("route", "video_route", "clip_route", "model_route",
+                         "picture_mode", "underlying_route")}
+    if modes & {"minimax_h3/reference_to_video", "h3_nine_picture", "h3_r2v"}:
+        return True
+    return ("reference_image_urls" in shot and bool(modes & {
+        "nine_picture", "ninepicture", "9_picture", "long_take",
+        "reference_to_video", "reference_video",
+    }))
+
+
+def h3_input_problem(model, inp):
+    """The verified vendor envelope, with Skill 75's stricter route rules.
+
+    Docs: https://docs.kie.ai/market/minimax-h3/image-to-video
+    and https://docs.kie.ai/market/minimax-h3/reference-to-video.
+    Returns (code, detail) or None; no transport and no writes.
+    """
+    if model not in (H3_IMAGE_TO_VIDEO, H3_REFERENCE_TO_VIDEO, H3_TEXT_TO_VIDEO):
+        return None
+    frames = _H3_FRAMES & inp.keys()
+    refs = _H3_REFERENCES & inp.keys()
+    if frames and refs:
+        return ("REFERENCE_MIXED_WITH_FRAMES",
+                "H3 reference-to-video cannot be mixed with start or end frames.")
+    if model == H3_IMAGE_TO_VIDEO:
+        if refs or frames - {"first_frame_url", "last_frame_url"}:
+            return ("H3_INPUT_ROUTE_MISMATCH",
+                    "Use only first_frame_url and last_frame_url for the H3 two-picture route.")
+        if not h3_https_url(inp.get("first_frame_url")):
+            return ("PROVIDER_FRAME_REQUIRED", "H3 needs its approved start picture (first_frame_url).")
+        if not h3_https_url(inp.get("last_frame_url")):
+            return ("END_FRAME_URL_MISSING", "H3 needs this same shot's approved end picture (last_frame_url); no one-frame or chained fallback.")
+    elif model == H3_REFERENCE_TO_VIDEO:
+        if frames or refs - {"reference_image_urls"}:
+            return ("H3_INPUT_ROUTE_MISMATCH", "The H3 reference route takes image references only, not start/end frames, video, or audio.")
+        values = inp.get("reference_image_urls")
+        if values is not None and not isinstance(values, list):
+            return ("REFERENCE_IMAGE_URLS_NOT_A_LIST", "Use a list of approved HTTPS image URLs.")
+        if not values:
+            return ("REFERENCE_IMAGE_URLS_REQUIRED", "The H3 reference route needs at least one approved reference picture.")
+        if len(values) > H3_REFERENCE_MAX:
+            return ("REFERENCE_IMAGE_LIMIT", "H3 accepts at most nine references; choose the relevant set before approval.")
+        if any(not h3_https_url(value) for value in values):
+            return ("FRAME_URL_REQUIRED", "Every H3 reference must be an HTTPS image URL.")
+        if len(set(values)) != len(values):
+            return ("REFERENCE_IMAGE_DUPLICATE", "Do not pad H3's reference set with repeated pictures.")
+    elif frames or refs:
+        return ("H3_INPUT_ROUTE_MISMATCH", "H3 text-to-video does not take frames or reference images.")
+    return None
+
+
+def h3_reference_cost_credits(duration, resolution, count):
+    """KIE's priced floor for image-only H3 reference-to-video."""
+    if type(duration) is not int or not 4 <= duration <= 15:
+        return None
+    rate = H3_VIDEO_CREDITS_PER_S.get(resolution) if isinstance(resolution, str) else None
+    if rate is None or type(count) is not int or not 1 <= count <= H3_REFERENCE_MAX:
+        return None
+    return rate * duration + H3_EXTRA_REFERENCE_CREDITS * max(0, count - H3_INCLUDED_REFERENCES)
+
+
 #: model id -> (start field, end field). ``image_urls[0]``/``image_urls[1]``
 #: means one list carrying both pictures in order.
 TWO_FRAME = {
+    H3_IMAGE_TO_VIDEO: ("first_frame_url", "last_frame_url"),
     "agnes-video-2.5-flash": ("first_frame", "last_frame"),
     "bytedance/seedance-2-5": ("first_frame_url", "last_frame_url"),
     "bytedance/seedance-2-mini": ("first_frame_url", "last_frame_url"),
@@ -44,10 +152,6 @@ TWO_FRAME = {
 
 #: model id -> (start field, reason). The start picture is kept.
 START_ONLY = {
-    "minimax-h3/image-to-video": (
-        "first_frame_url",
-        "the registry takes first_frame_url OR last_frame_url, never both "
-        "(Skill 67: '1 image'; template rule ending_pose_rule.never)"),
     "happyhorse-1-1/image-to-video": ("image_urls[0]", "exactly 1 image"),
     "happyhorse/image-to-video": ("image_urls[0]", "exactly 1 image"),
     "runway": ("imageUrl", "1 imageUrl"),
@@ -69,8 +173,6 @@ UNDETERMINED = {
 #: Prefix families that take one picture only.
 START_ONLY_PREFIXES = (
     ("hailuo/2-3-image-to-video", "image_url", "no end field"),
-    ("minimax-h3/", "first_frame_url",
-     "takes first_frame_url OR last_frame_url, never both"),
     ("runway", "imageUrl", "1 imageUrl"),
 )
 

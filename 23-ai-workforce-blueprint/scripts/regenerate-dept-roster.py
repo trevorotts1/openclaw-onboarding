@@ -47,6 +47,7 @@ from create_role_workspaces import (  # type: ignore
     regenerate_department_roster,
     scan_department_roles_on_disk,
 )
+from department_layout import iter_specialties  # type: ignore
 
 
 def _looks_like_department(dept_path: Path) -> bool:
@@ -64,9 +65,7 @@ def regenerate_company(company_root: Path, dry_run: bool = False) -> dict:
     if not departments_dir.is_dir():
         print(f"  WARN: no departments/ folder at {departments_dir}")
         return counts
-    for dept_path in sorted(departments_dir.iterdir()):
-        if not dept_path.is_dir():
-            continue
+    for _department, _specialty, dept_path in iter_specialties(departments_dir):
         counts["depts"] += 1
         roles = scan_department_roles_on_disk(dept_path)
         counts["roles_total"] += len(roles)

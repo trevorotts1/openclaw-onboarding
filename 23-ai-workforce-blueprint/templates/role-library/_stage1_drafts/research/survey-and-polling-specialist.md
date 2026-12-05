@@ -1,1 +1,1 @@
-../../../../department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/research/survey-and-polling-specialist.md
+../../research/survey-and-polling-specialist.md

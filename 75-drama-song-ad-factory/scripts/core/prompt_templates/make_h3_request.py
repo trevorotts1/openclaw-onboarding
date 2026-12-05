@@ -17,7 +17,7 @@ WHAT IT DOES
     writes the receipt, and emits the exact request object kie_dispatch takes:
 
         {"model": "minimax-h3/image-to-video",
-         "input": {"prompt", "duration", "resolution", "first_frame_url"},
+         "input": {"prompt", "duration", "resolution", "first_frame_url", "last_frame_url"},
          "prompt_receipt": {...}, "request_kind": "video", "shot_id": ...}
 
     The model id is fixed. H3 means H3: this file never maps the family onto
@@ -25,7 +25,7 @@ WHAT IT DOES
 
 CLI
     python3 make_h3_request.py --spec <spec.json> --characters <chars.json>
-        --first-frame-url <https url> --out <request.json>
+        --first-frame-url <https url> --last-frame-url <https url> --out <request.json>
         [--shot-id <id>] [--duration <s>] [--resolution 768P|2K]
         [--card-receipt <path>] [--storyboard-plan <path>] [--storyboard-review <path>]
 
@@ -46,6 +46,7 @@ for _p in (CORE, HERE):
         sys.path.insert(0, _p)
 
 import prompt_templates as PT  # noqa: E402
+import frame_support as FS  # noqa: E402
 
 MODEL = "minimax-h3/image-to-video"
 ALLOWED_MODELS = ("minimax-h3/image-to-video", "minimax-h3/text-to-video",
@@ -55,6 +56,17 @@ ALLOWED_MODELS = ("minimax-h3/image-to-video", "minimax-h3/text-to-video",
 def _load(path):
     with open(os.path.expanduser(path), encoding="utf-8") as fh:
         return json.load(fh)
+
+def _load_binding(path):
+    receipt = _load(path)
+    if not isinstance(receipt, dict):
+        raise ValueError("expected the JSON output of upload-storyboard-frame")
+    if "outcome" in receipt:
+        if receipt["outcome"] != "ok" or not isinstance(receipt.get("frame_binding"), dict):
+            raise ValueError("upload-storyboard-frame did not return a successful frame binding")
+        return receipt["frame_binding"]
+    return receipt
+
 
 
 def _ultra_model(quality_mode_path="storyboard/quality-mode.json"):
@@ -71,39 +83,23 @@ def _ultra_model(quality_mode_path="storyboard/quality-mode.json"):
 
 def build(spec, characters, first_frame_url, shot_id=None, duration=None,
           resolution=None, card_receipt=None, plan=None, review=None,
-          last_frame_url=None, reference_image_urls=None):
+          last_frame_url=None, reference_image_urls=None, frame_bindings=None):
     """(request, None) or (None, refusal dict)."""
     model = spec.get("model") or MODEL
     if model not in ALLOWED_MODELS:
         return None, {"reason_code": "MODEL_NOT_H3",
                       "detail": "%r is not a canonical MiniMax H3 id; this "
                                 "builder never substitutes another model" % (model,)}
-    # F-PM-4 / F-QM-2: the end picture (last_frame_url) and the nine-picture
-    # references are accepted and emitted, but never mixed with frames in one
-    # request. There is no first frame without a supplied url, and no
-    # reference-to-video request without its references. U07's dispatch-plan
-    # rule (allow pair, approve binding, refuse LAST_FRAME_WITHOUT_FIRST)
-    # stays the gate; this is the builder half only.
-    refs = [u for u in (reference_image_urls or []) if u]
-    if reference_image_urls is not None and not isinstance(reference_image_urls, list):
-        return None, {"reason_code": "REFERENCE_IMAGE_URLS_NOT_A_LIST",
-                      "detail": "reference_image_urls must be a list of https urls"}
-    frames = [u for u in (first_frame_url, last_frame_url) if u]
-    if refs and frames:
-        return None, {"reason_code": "REFERENCE_MIXED_WITH_FRAMES",
-                      "detail": "reference images are never mixed with start or "
-                                "end frame in one H3 request; use one or the other"}
-    if model == "minimax-h3/reference-to-video":
-        if not refs:
-            return None, {"reason_code": "REFERENCE_IMAGE_URLS_REQUIRED",
-                          "detail": "reference-to-video needs its reference_image_urls"}
-    elif not str(first_frame_url or "").startswith("https://"):
-        return None, {"reason_code": "FIRST_FRAME_URL_REQUIRED",
-                      "detail": "H3 image-to-video needs an https first_frame_url"}
-    for u in refs + frames:
-        if not str(u).startswith("https://"):
-            return None, {"reason_code": "FRAME_URL_REQUIRED",
-                          "detail": "%r is not an https url" % (u,)}
+    media = {}
+    if first_frame_url is not None:
+        media["first_frame_url"] = first_frame_url
+    if last_frame_url is not None:
+        media["last_frame_url"] = last_frame_url
+    if reference_image_urls is not None:
+        media["reference_image_urls"] = reference_image_urls
+    issue = FS.h3_input_problem(model, media)
+    if issue:
+        return None, {"reason_code": issue[0], "detail": issue[1]}
     # F-QM-3: H3 never goes above 2K. 4K passes only on the Ultra model the
     # run's quality-mode record names; any other 4K request is refused.
     res = resolution or spec.get("resolution") or "768P"
@@ -138,17 +134,14 @@ def build(spec, characters, first_frame_url, shot_id=None, duration=None,
     inp = {"prompt": prompt,
            "duration": int(duration or spec.get("duration_s") or 6),
            "resolution": res}
-    if first_frame_url:
-        inp["first_frame_url"] = first_frame_url
-    if last_frame_url:
-        inp["last_frame_url"] = last_frame_url
-    if refs:
-        inp["reference_image_urls"] = refs
+    inp.update(media)
     req = {"model": model,
            "input": inp,
            "request_kind": "video",
            "shot_id": shot_id or spec.get("shot_id"),
            "prompt_receipt": rec}
+    if frame_bindings:
+        req["frame_bindings"] = frame_bindings
     if isinstance(card_receipt, dict) and card_receipt:
         req["card_receipt"] = card_receipt
     if isinstance(plan, list) and plan:
@@ -162,16 +155,20 @@ def main(argv=None):
     ap.add_argument("--spec", required=True)
     ap.add_argument("--characters", required=True)
     ap.add_argument("--first-frame-url", default=None,
-                    help="required for image-to-video/text-to-video; omit for "
-                         "reference-to-video, which uses --reference-image-url")
+                    help="approved start link, required with --last-frame-url for image-to-video")
     ap.add_argument("--out", required=True)
     ap.add_argument("--shot-id", default=None)
     ap.add_argument("--duration", type=int, default=None)
     ap.add_argument("--resolution", default=None, choices=("768P", "2K", "4K"))
-    ap.add_argument("--last-frame-url", default=None)
+    ap.add_argument("--last-frame-url", default=None,
+                    help="approved end link for the same shot (required for image-to-video)")
+    ap.add_argument("--start-upload-receipt", default=None,
+                    help="JSON output of upload-storyboard-frame --role start")
+    ap.add_argument("--end-upload-receipt", default=None,
+                    help="JSON output of upload-storyboard-frame --role end")
     ap.add_argument("--reference-image-url", action="append", dest="reference_image_urls",
                     default=None,
-                    help="one of the nine-picture references; repeat for each")
+                    help="one approved reference; repeat for each, one to nine")
     ap.add_argument("--card-receipt", default=None)
     ap.add_argument("--storyboard-plan", default=None)
     ap.add_argument("--storyboard-review", default=None)
@@ -183,10 +180,14 @@ def main(argv=None):
         plan_raw = _load(a.storyboard_plan) if a.storyboard_plan else None
         plan = plan_raw.get("shots") if isinstance(plan_raw, dict) else plan_raw
         review = _load(a.storyboard_review) if a.storyboard_review else None
+        bindings = {key: _load_binding(path) for key, path in (
+            ("first_frame_url", a.start_upload_receipt),
+            ("last_frame_url", a.end_upload_receipt),
+        ) if path is not None}
         req, refusal = build(spec, chars, a.first_frame_url, a.shot_id,
                              a.duration, a.resolution, card, plan, review,
                              last_frame_url=a.last_frame_url,
-                             reference_image_urls=a.reference_image_urls)
+                             reference_image_urls=a.reference_image_urls, frame_bindings=bindings)
         if refusal is not None:
             json.dump({"outcome": "refused", **refusal}, sys.stdout, indent=2)
             sys.stdout.write("\n")

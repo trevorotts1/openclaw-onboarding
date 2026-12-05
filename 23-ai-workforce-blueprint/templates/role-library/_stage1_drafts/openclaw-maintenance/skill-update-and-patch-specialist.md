@@ -1,1 +1,1 @@
-../../../../department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/openclaw-maintenance/skill-update-and-patch-specialist.md
+../../openclaw-maintenance/skill-update-and-patch-specialist.md

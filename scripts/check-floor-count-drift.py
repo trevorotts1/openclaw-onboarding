@@ -19,6 +19,14 @@ WHAT IS CHECKED:
   3. The source file must NOT contain bare integer literals ≥ 20 that appear
      inside human-readable string literals in reason/banner output lines
      (pattern: `reason = "...NN-department..."` or `print("...NN-department...")`).
+  4. BOTH DEPARTMENT LAYOUTS. A flat tree (departments/<specialty>/) must pass —
+     that is the unmigrated layout every box has today. A migrated tree
+     (departments/<department>/<specialty>/) must ALSO pass, ten folders with
+     nine must fail, and ten folders with one required specialty missing must
+     fail. The module advertises which shapes it understands with
+     verdict["department_layout"]; while that key is absent the ten-folder
+     matrix is reported SKIP, never FAILED, so an unmigrated box is never
+     failed on a shape the module does not implement yet.
 
 HOW THE CHECK WORKS:
   - Import evaluate_floor from the module under test (no side-effects).
@@ -29,6 +37,9 @@ HOW THE CHECK WORKS:
   - Parse the source with ast to find string literals in assignment/print
     nodes that contain a digit-department pattern and verify those digits
     match the computed floor.
+  - Build the ten-department nested fixture from department-groups.json and
+    run the plan's pass/nine/missing-specialty matrix when the module
+    advertises the shape.
 
 EXIT:
   0 — PASS (no drift)
@@ -38,6 +49,7 @@ Usage:
   python3 scripts/check-floor-count-drift.py
 """
 import ast
+import json
 import os
 import re
 import sys
@@ -110,6 +122,86 @@ if not verdict["floor_met"]:
         f"required folders present. missing_mandatory={verdict['missing_mandatory']}, "
         f"missing_universal_primary={verdict['missing_universal_primary']}"
     )
+
+# ── Check 1b: the TEN-DEPARTMENT FOLDER shape — accept BOTH layouts ──────────
+# A box that has NOT been migrated (departments/<specialty>/ flat) is Check 1
+# above and must keep passing. A migrated box (departments/<department>/
+# <specialty>/) must ALSO pass. The module advertises which shapes it
+# understands with verdict["department_layout"]; while that key is absent the
+# ten-folder matrix is SKIPPED, never failed, so this guard cannot fail an
+# box on a shape the module does not implement yet. Once the key appears the
+# matrix is ENFORCED: ten folders pass, nine fail, and ten folders with one
+# required specialty missing fail.
+GROUP_MAP = FLOOR_PY.parent.parent / "department-groups.json"
+
+try:
+    _gm = json.loads(GROUP_MAP.read_text(encoding="utf-8"))
+    _depts = _gm.get("departments") if isinstance(_gm, dict) else None
+except (OSError, json.JSONDecodeError):
+    _depts = None
+
+_floor_ids = set(mandatory_ids(nm)) | set(universal_primaries)
+group_specs = {}
+if isinstance(_depts, dict):
+    for _dep, _data in _depts.items():
+        if not isinstance(_data, dict):
+            continue
+        group_specs[_dep] = [s for s in (_data.get("specialties") or []) if s in _floor_ids]
+
+
+def _nested_verdict(omit_department=None, drop_specialty=None):
+    """evaluate_floor() on a nested departments/<department>/<specialty>/ tree."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir) / "departments"
+        root.mkdir()
+        for dep, specs in group_specs.items():
+            if dep == omit_department:
+                continue
+            dd = root / dep
+            dd.mkdir()
+            for spec in specs:
+                if spec != drop_specialty:
+                    (dd / spec).mkdir()
+        return evaluate_floor(
+            departments_dir=root,
+            build_state={},
+            core_answers={},
+        )
+
+
+layout_checked = False
+if not group_specs:
+    print("[SKIP] ten-folder shape: department-groups.json absent or unreadable — "
+          "flat layout only")
+elif "department_layout" not in verdict:
+    print("[SKIP] ten-folder shape: department-floor.py does not advertise "
+          "'department_layout' yet — flat layout accepted, shape not enforced")
+else:
+    layout_checked = True
+    ten = _nested_verdict()
+    if not ten.get("floor_met"):
+        failures.append(
+            f"Check 1b FAIL: the ten-department nested layout "
+            f"(departments/<department>/<specialty>/) returned floor_met=False; "
+            f"reason={ten.get('reason')!r}"
+        )
+    first_dep = sorted(group_specs)[0]
+    nine = _nested_verdict(omit_department=first_dep)
+    if nine.get("floor_met"):
+        failures.append(
+            f"Check 1b FAIL: nine department folders (omitting {first_dep!r}) "
+            f"returned floor_met=True; the ten-folder shape must fail at nine"
+        )
+    drop_dep, drop_spec = next(
+        (d, s) for d, specs in sorted(group_specs.items()) for s in sorted(specs)
+    )
+    missing = _nested_verdict(drop_specialty=drop_spec)
+    if missing.get("floor_met"):
+        failures.append(
+            f"Check 1b FAIL: ten department folders missing required specialty "
+            f"{drop_dep}/{drop_spec} returned floor_met=True; a missing required "
+            f"specialty must fail"
+        )
 
 # ── Check 2: when floor is met, reason must embed the computed total floor ────
 # The reason string may include sub-counts (mandatory count, universal count,
@@ -253,5 +345,13 @@ print(
     f"[PASS] department-floor.py floor count drift check — "
     f"no hardcoded floor counts detected. "
     f"Computed floor = {expected_floor_count} "
-    f"({mandatory_count} mandatory + {universal_count} universal-primary-vertical)."
+    f"({mandatory_count} mandatory + {universal_count} universal-primary-vertical). "
+    f"Layouts: flat PASS"
+    + (
+        f" + ten-department PASS ({len(group_specs)} folders, nine fails, "
+        f"missing specialty fails)"
+        if layout_checked
+        else " (ten-department shape not enforced; module has not migrated)"
+    )
+    + "."
 )

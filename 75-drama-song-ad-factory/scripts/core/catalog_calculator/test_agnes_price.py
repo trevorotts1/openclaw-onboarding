@@ -72,23 +72,23 @@ def approx(a, b, abs_tol=0.01):
 #: rerun must stay byte-identical to THIS text (BUILD-PLAN W1-agnes-core-U7).
 GOLDEN_PLAIN_CARD = (
     "  Length:      60 seconds   $2.40\n"
-    "  Shape:       9:16   $0.22\n"
-    "  Style:       Lifelike 3D   $0.22\n"
+    "  Shape:       9:16   $0.30\n"
+    "  Style:       Lifelike 3D   $0.30\n"
     "  Music:       Soul Ballad   $0.06\n"
     "  Voice:       All Suno   $0.06\n"
     "  Clips:       not offered (60/90-second lengths only)   $0.00\n"
     "  Video model: MiniMax H3 768P (RECOMMENDED)   $2.40\n"
-    "  Images:      7 character reference pictures + 4 shot pictures "
+    "  Images:      7 character reference pictures + 8 shot pictures "
     "(added $0.14 for the reference pictures, included in the total)\n"
     "  Storyboard:  8 storyboard pictures (cap 120 from configuration; "
     "separate from the 4 video shots above)\n"
     "\n"
-    "  Total:       $2.68 + $1.34 retake allowance (50%) = $4.02")
+    "  Total:       $2.76 + $1.38 retake allowance (50%) = $4.14")
 
 #: quote(1, "90 seconds") on this branch (table rates, no adapter; MiniMax
-#: H3's $0.04/s x 90 = $3.60 + music row = $3.92 base, + $1.96 planning
-#: allowance = $5.88).
-GOLDEN_QUOTE_90 = 5.88
+#: H3's $0.04/s x 90 = $3.60 + music row = $4.04 base, + $2.02 planning
+#: allowance = $6.06).
+GOLDEN_QUOTE_90 = 6.06
 
 
 class FakePrice:
@@ -171,14 +171,14 @@ def _row(text, label):
 class AgnesPriceTests(unittest.TestCase):
 
     # --------------------------------------------------- 1. non-Agnes card
-    def test_non_aggnes_card_is_byte_identical_to_main(self):
+    def test_non_aggnes_card_quotes_the_h3_anchor_pair(self):
         fake = FakePrice()
         text, priced = card_render.render({}, fake)
         self.assertEqual(text, GOLDEN_PLAIN_CARD)
         self.assertIs(priced, True)
         # the Skill 74 questions the card asked on the base, unchanged
         self.assertEqual(fake.calls, [("ai-music-api/generate", 1),
-                                      ("google/imagen4-fast", 11)])
+                                      ("google/imagen4-fast", 15)])
 
         def never(card, price_fn):          # the Agnes path must not be entered
             raise AssertionError("agnes_price.envelope used on a non-Agnes card")

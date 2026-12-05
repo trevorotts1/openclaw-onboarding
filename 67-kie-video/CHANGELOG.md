@@ -4,6 +4,10 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.11] - 2026-12-04 - correct H3 first/last frame capability
+
+- KIE's [H3 image-to-video request example](https://docs.kie.ai/market/minimax-h3/image-to-video) includes both fields; the catalog now reports a paired request rather than only one endpoint image. The separate reference-to-video endpoint retains its nine-image maximum.
+
 ## [v2.1.10] - 2026-12-01 - models.json: the five end-frame notes name the current Skill 75 release
 
 - `models.json`: the five notes that cite the live `lip_sync/references/kie-model-registry.json` input_fields said "Skill 75 v2.9.213"; they now say v2.9.217. Note text only, no field or value changed.

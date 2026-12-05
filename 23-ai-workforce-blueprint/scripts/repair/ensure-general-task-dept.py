@@ -122,13 +122,23 @@ def run(a):
     if a.company_config:
         os.environ["OPENCLAW_COMPANY_CONFIG"] = a.company_config
     crw, qc = load_installer(skill)
+    from department_layout import iter_specialties  # noqa: PLC0415
     ws = Path(a.workspace) if a.workspace else qc.platform_workspace()
     dd = Path(a.departments_dir) if a.departments_dir else qc.departments_root_for(ws)
     plan = library_roles(skill)
     if not plan:
         raise RuntimeError("the role library has no %s roles" % DEPT)
 
-    existing = crw.resolve_dept_dir(dd, DEPT) if dd.is_dir() else None
+    # A specialty walk, so a migrated box (departments/<dept>/general-task)
+    # resolves to the existing folder instead of being duplicated at
+    # departments/general-task.
+    existing = None
+    if dd.is_dir():
+        existing = next((real for _d, s, real in iter_specialties(dd)
+                         if s in (DEPT, f"{DEPT}-dept")
+                         or (real.name in (DEPT, f"{DEPT}-dept"))), None)
+    if existing is None:
+        existing = crw.resolve_dept_dir(dd, DEPT) if dd.is_dir() else None
     dept = existing or (dd / DEPT)
     rep = {"workspace": str(ws), "departments_dir": str(dd), "department_dir": str(dept), "dry_run": a.dry_run,
            "department_created": existing is None, "roles": [], "dept_files": [], "real_playbooks": 0, "errors": 0}

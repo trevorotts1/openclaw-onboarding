@@ -150,12 +150,17 @@ def summarize(records, onboarding_root):
     by_path = {r["path"]: r for r in records if r["repository"] == "onboarding"}
 
     role_paths, sop_paths = set(), set()
+    # WF-16: guides/persona_lists/support_docs/templates/drafts are indexed
+    # library documents too, so they count as indexed (unindexed must reach 0).
+    library_paths = set()
     index_path = os.path.join(onboarding_root, ROLE_LIBRARY, "_index.json")
     if os.path.isfile(index_path):
         with open(index_path, "rb") as fh:
             idx = json.load(fh)
         role_paths = {INDEX_PREFIX + r["path"] for r in idx.get("roles", [])}
         sop_paths = {INDEX_PREFIX + r["path"] for r in idx.get("sops", [])}
+        for key in ("guides", "persona_lists", "support_docs", "templates", "drafts"):
+            library_paths |= {INDEX_PREFIX + e["path"] for e in idx.get(key, [])}
 
     indexed_role_files = len(role_paths & paths)
     indexed_sop_files = len(sop_paths & paths)
@@ -166,7 +171,8 @@ def summarize(records, onboarding_root):
                    and (r["path"] == ROLE_LIBRARY or r["path"].startswith(ROLE_LIBRARY + "/"))]
     lib_md = [r for r in lib_records if r["path"].endswith(".md")]
     unindexed = [r for r in lib_md if r["path"] not in role_paths
-                 and r["path"] not in sop_paths]
+                 and r["path"] not in sop_paths
+                 and r["path"] not in library_paths]
 
     breakdown = {"_stage1_drafts": 0, "presentations": 0,
                  "how-to-use-this-department.md": 0, "governing-personas.md": 0,

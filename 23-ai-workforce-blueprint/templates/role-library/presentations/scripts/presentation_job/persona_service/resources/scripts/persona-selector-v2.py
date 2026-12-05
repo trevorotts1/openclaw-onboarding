@@ -557,6 +557,25 @@ DEPT_DOMAIN_TAGS = {
     "trevors-books": ["leadership"],
     "zero-human-workforce": ["leadership"],
     "zoom-google-meetings": ["leadership"],
+    # ── TEN DEPARTMENT IDENTIFIERS (Fable plan WF-07, SUP-1796414607) ──────────
+    # A task may arrive with a department identifier instead of a specialty. Each
+    # identifier's pool is the UNION of its specialties' domain tags, so such a
+    # task never drops to the generic pool (DEPT_DOMAIN_TAGS.get(dept, []) -> [])
+    # and Stage B keeps department pre-qualification. The specialty entries above
+    # stay untouched, so the sticky persona_assignment table is unaffected.
+    # Ids + specialties are department-groups.json (the single source
+    # department_layout.py reads); test-dept-domain-mirror.py T7/T8 locks both the
+    # non-generic requirement and the exact union.
+    "creative-media": ["copywriting", "communication", "marketing", "video", "editing", "montage", "visual-storytelling"],
+    "customer-success": ["communication", "operations", "coaching", "strategy-innovation"],
+    "finance-legal": ["finance", "operations", "strategy-innovation", "leadership"],
+    "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
+    "marketing-growth": ["marketing", "copywriting", "communication", "sales", "strategy-innovation"],
+    "operations-delivery": ["leadership", "strategy-innovation", "productivity-systems", "operations"],
+    "personal-assistance": ["communication", "productivity-systems", "operations"],
+    "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
+    "sales-partnerships": ["sales", "communication", "strategy-innovation", "marketing"],
+    "technology-automation": ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
 }
 
 # Maps infer-task-category.py category slugs → set of persona domain tags.
