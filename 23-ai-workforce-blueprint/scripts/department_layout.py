@@ -78,6 +78,11 @@ def iter_specialties(departments_dir):
     seen = set()  # (department, specialty, real) emitted once
 
     def offer(department, specialty, target):
+        # F-01: a client's own folder is yielded under its real name, never as a
+        # department container called "custom" -- ("custom", "custom") is not a
+        # specialty and must never be emitted.
+        if department == "custom" and specialty == "custom":
+            return
         real = target.resolve()
         key = (department, specialty)
         if (department, specialty, real) in seen:
@@ -129,6 +134,10 @@ def ensure_specialty_dirs(departments_dir, specialty):
     """
     root = Path(departments_dir)
     department = department_of(specialty)
+    if department == "custom":
+        # F-01: a custom department is the client's own thing and stays exactly
+        # where it is. Never invent a ``custom/`` container and never move it.
+        return root / specialty
     new = root / department / specialty
     old = root / specialty
     if department == specialty:

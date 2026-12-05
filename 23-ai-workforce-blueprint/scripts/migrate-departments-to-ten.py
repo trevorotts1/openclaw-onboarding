@@ -89,8 +89,34 @@ def _default_health_cmd():
     return "python3 shared-utils/embedding_health.py --json"
 
 
-def plan_moves(departments_root):
-    """Every top-level real specialty folder and where it belongs."""
+PRESERVED_SUFFIXES = ("bak", "backup")
+PRESERVED_MARKER = ".department-container"
+
+
+def is_preserved_name(name):
+    """F-01: a top-level entry that must stay exactly where it is.
+
+    Hidden, archive and backup folders, the bare name ``custom`` and every
+    ``*.bak*`` / ``*backup*`` sibling are the client's own business, not
+    specialties. Never moved, never linked, never renamed.
+    """
+    lowered = name.lower()
+    if name.startswith((".", "_")):
+        return True
+    if lowered == "custom":
+        return True
+    if "backup" in lowered or ".bak" in lowered:
+        return True
+    return False
+
+
+def plan_moves(departments_root, preserved=None):
+    """Every top-level real specialty folder and where it belongs.
+
+    F-01: entries that are preserved in place are appended to ``preserved``
+    (when given) instead of becoming moves, so the caller can name each one in
+    the receipt under ``preservedInPlace``.
+    """
     root = Path(departments_root)
     ids = set(department_layout.department_ids())
     moves = []
@@ -102,6 +128,11 @@ def plan_moves(departments_root):
         if entry.name in ids:
             continue
         department = department_layout.department_of(entry.name)
+        if department == "custom" or is_preserved_name(entry.name):
+            if preserved is not None:
+                preserved.append({"name": entry.name, "path": str(entry),
+                                  "reason": "custom" if department == "custom" else "reserved-name"})
+            continue
         moves.append({
             "specialty": entry.name,
             "department": department,
@@ -114,6 +145,27 @@ def plan_moves(departments_root):
 
 def find_conflicts(moves):
     return [m for m in moves if Path(m["to"]).exists()]
+
+
+def find_self_nesting(moves):
+    """Moves whose destination lies inside their own source.
+
+    A folder named ``custom`` resolves to department ``custom`` and would be
+    renamed into ``custom/custom``, which cannot be done (and, on the dry copy,
+    crashes with OSError instead of the refusal the caller deserves). Treat it
+    as a conflict, not a crash.
+    """
+    bad = []
+    for move in moves:
+        src = Path(move["from"]).resolve()
+        dst = Path(move["to"])
+        try:
+            resolved = dst.resolve() if dst.exists() else dst.absolute()
+        except OSError:
+            resolved = dst.absolute()
+        if resolved == src or src in resolved.parents:
+            bad.append(move)
+    return bad
 
 
 def _link_or_copy(src, dst):
@@ -182,7 +234,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
         return 3
 
-    moves = plan_moves(root)
+    preserved = []
+    moves = plan_moves(root, preserved)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
@@ -192,10 +245,13 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     if not apply:
         if json_out:
-            print(json.dumps({"mode": "check", "moves": moves}, indent=2))
+            print(json.dumps({"mode": "check", "moves": moves,
+                              "preservedInPlace": preserved}, indent=2))
         else:
             for move in moves:
                 print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
+            for kept in preserved:
+                print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
             print("%d move(s) pending; run with --apply" % len(moves) if moves
                   else "nothing to move: already in the ten-department layout")
         return 1 if moves else 0
@@ -208,16 +264,17 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "ok": False,
         "refused": False,
         "moves": moves,
+        "preservedInPlace": preserved,
         "conflicts": [],
         "reindexed": [],
         "digests": {"before": {}, "after": {}},
         "embeddingHealth": None,
     }
 
-    conflicts = find_conflicts(moves)
+    conflicts = find_conflicts(moves) + find_self_nesting(moves)
     if conflicts:
         receipt["conflicts"] = [m["to"] for m in conflicts]
-        receipt["error"] = "destination already exists; refusing to merge or overwrite"
+        receipt["error"] = "destination already exists or nests inside its own source; refusing to merge or overwrite"
         receipt["finishedAt"] = _now()
         _write_receipt(receipt_path, receipt)
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
