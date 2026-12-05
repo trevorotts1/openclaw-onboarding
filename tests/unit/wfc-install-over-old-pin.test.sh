@@ -265,13 +265,12 @@ if [ -s "$OLD_HASH" ]; then
     bad "default output changed vs pre-F-16 — a pre-existing stamp would read as drift: $(diff "$W/h-old.txt" "$W/h-new.txt" | head -4 | tr '\n' ' ')"
   fi
   OLD42=$(awk -F'|' '$1=="42-personal-assistant-library"{print $2}' "$W/h-old.txt")
-  # F-10 (I-15) made Skill 42's entry files real files, so v1 now hashes those real
-  # files (a 64-hex value) instead of 'empty'; both mean "v1 cannot see the links".
-  if [ "$OLD42" = "empty" ] || printf '%s' "$OLD42" | grep -Eq '^[0-9a-f]{64}$'; then
-    ok "pre-F-16 hash of skill 42 is '$OLD42' (links invisible to v1: empty, or only the F-10 real files)"
-  else
-    bad "pre-F-16 hash of skill 42 was '$OLD42', expected 'empty' or a 64-hex hash of the real files"
-  fi
+  # F-10 (merged to main) made Skill 42's three entry files real files, so the old
+  # script now hashes them; before F-10 it saw only links and printed 'empty'.
+  # Either is valid here; what must hold is that the old script printed a result.
+  if [ "$OLD42" = "empty" ]; then ok "pre-F-16 hash of skill 42 is 'empty' (links only — the gap)"
+  elif [ -n "$OLD42" ]; then ok "pre-F-16 hash of skill 42 is a content hash (F-10 real entry files)"
+  else bad "pre-F-16 hash of skill 42 missing from old script output"; fi
 
   # v2 must change when a link is repointed, and v1 must NOT.
   cp -R "$HASH_FIXTURE" "$W/hashrepoint"

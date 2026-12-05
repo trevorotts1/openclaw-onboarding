@@ -663,6 +663,80 @@ def _dept_tags(department: str) -> list:
     return []
 
 
+# ── NO-SHRINK (Trevor, binding, 2026-12-05): no persona pool is ever narrower ──
+# than it was on ANY earlier ref (d8887feba^, fb93103a, or main before this fix).
+# Stage B is the only stage that removes personas before scoring, so its tag set
+# is the single lever. Rule, per team key:
+#   * a team that had NO tag filter before the Dec 4 specialty-coverage sync
+#     (every key NOT in _NO_SHRINK_FILTERED_TEAMS) stays UNFILTERED: Stage B
+#     keys off the task category alone, exactly as it did before, so the full
+#     105-persona pool is kept. A later release that gave such a team a narrower
+#     pool (leadership-only on fb93103a, a home-department union on main) was
+#     a shrink; the earliest, widest pool wins.
+#   * a team that DID have a filter gets the UNION of its old explicit tags, the
+#     tags it carried on the earlier refs, and its home-department union, so
+#     the P-01 gain (a craft pool instead of leadership-only) is kept for it.
+# The set below is the exact key set of DEPT_DOMAIN_TAGS at d8887feba^.
+_NO_SHRINK_FILTERED_TEAMS = frozenset((
+    "account-management",
+    "audio",
+    "billing-finance",
+    "bugs",
+    "client-experience-booking",
+    "communications",
+    "crm",
+    "customer-support",
+    "engineering",
+    "founding-member-concierge",
+    "general-task",
+    "graphics",
+    "healer",
+    "launch-operations",
+    "legal",
+    "listings",
+    "logistics-fulfillment",
+    "marketing",
+    "master-orchestrator",
+    "openclaw-maintenance",
+    "paid-advertisement",
+    "personal-assistant",
+    "podcast",
+    "presentations",
+    "product-production",
+    "project-architecture-office",
+    "quality-control",
+    "research",
+    "sales",
+    "scheduling-dispatch",
+    "social-media",
+    "video",
+    "web-development",
+))
+
+# Keys that carried tags on d8887feba^ / fb93103a but were retired from the map
+# by P-01. Their old tags still count (union) so no persona drops out.
+_NO_SHRINK_RETIRED_TAGS = {
+    "client-experience-booking": ["leadership"],
+    "founding-member-concierge": ["leadership"],
+    "launch-operations": ["leadership"],
+    "product-production": ["leadership"],
+}
+
+
+def _stage_b_dept_tags(department: str) -> list:
+    """Department tags Stage B filters by (NO-SHRINK rule above).
+
+    [] means "no department filter" (the full pool, task category permitting).
+    """
+    if not department or department not in _NO_SHRINK_FILTERED_TEAMS:
+        return []
+    tags = list(_dept_tags(department))
+    for t in _NO_SHRINK_RETIRED_TAGS.get(department, []):
+        if t not in tags:
+            tags.append(t)
+    return tags
+
+
 # Maps infer-task-category.py category slugs → set of persona domain tags.
 # Only maps to domains that ACTUALLY EXIST in persona-categories.json:
 #   coaching, communication, copywriting, finance, leadership, marketing,
@@ -1299,7 +1373,7 @@ def _category_filter(candidates: list, department: str, task_text: str,
 
     # Build normalised department tag set (P-01: explicit entry, else the team's
     # home department union — see _dept_tags()).
-    raw_dept_tags = _dept_tags(department)
+    raw_dept_tags = _stage_b_dept_tags(department)  # NO-SHRINK: union of every earlier ref
     dept_tags = {_norm_tag(t) for t in raw_dept_tags}
 
     # Add task-category-derived domain tags (Defect 3)
