@@ -5,20 +5,18 @@
     "minimax-h3/text-to-video",
     "minimax-h3/reference-to-video"
   ],
-  "default_for": "retired 2026-10-21; decision 5 now defaults to Hailuo 02 Standard 768P",
+  "default_for": "MiniMax H3 image-to-video is the default story-clip choice; the owner may pick another model",
   "ending_pose_rule": {
-    "first_choice": "Write the ending into the prompt and run the clip from the start picture.",
-    "exact_ending": "When the ending must match exactly, draw a second keyframe for the ending and make it the first_frame_url of the NEXT clip; the cut falls between them. Both keyframes exist before the video burst, so neither clip waits.",
-    "last_frame_only": "last_frame_url alone, with no start picture, is used only when the ending matters and the start does not. It is rare.",
-    "never": "Never send both a first and a last picture in one request unless the live registry lists both as accepted together at build time. The live registry in skill 67 is the authority."
+    "exact_ending": "For image-to-video, build and approve a start and an end picture for this same shot and send both in the same request. Never chain or drop either.",
+    "no_mix": "Reference-to-video is separate. Send only the approved per-shot list of one to nine distinct reference images."
   },
   "request_shape": {
     "duration_s": "clamp(ceil(shot_seconds + 1.0), 4, 15): one second of trim handle; catalog window 4-15 s, default 6",
     "resolution": "768P (card default) or 2K. 4K is refused H3_ABOVE_2K for MiniMax H3 and passes only on the Ultra model named in storyboard/quality-mode.json. F-QM-3.",
-    "first_frame_url": "the approved keyframe for this shot (image-to-video). H3 takes ONE image per request: first_frame_url OR last_frame_url (67 catalog max_reference_images 1); the builder refuses BOTH_FRAMES_IN_ONE_REQUEST. F-PM-4.",
+    "first_frame_url": "The approved and uploaded START image for this shot; required together with last_frame_url.",
     "audio": "post_processing only: minimax-h3 returns a stereo track on every take and exposes no flag to disable it. The Suno master is the soundtrack (video_router 16.2 default); the generated track is stripped in post. See native_audio.",
-    "last_frame_url": "the end picture, used only when the ending matters and the start does not. Elsewhere the ending is the NEXT clip's first_frame_url, so the cut falls between them. The builder emits it; U-DISPATCH's LAST_FRAME_WITHOUT_FIRST rule is the gate. F-PM-4 / F-QM-2.",
-    "reference_image_urls": "for minimax-h3/reference-to-video only: up to 9 pictures from the lock. Never mixed with a start or end frame in one request (REFERENCE_MIXED_WITH_FRAMES). F-QM-2 / row 3b."
+    "last_frame_url": "The separately approved and uploaded END image for the same shot; required together with first_frame_url.",
+    "reference_image_urls": "For minimax-h3/reference-to-video only: one to nine distinct, useful image URLs pinned in the approved shot. Never mix with start or end frames."
   },
   "native_audio": {
     "provider": "minimax-h3/text-to-video and image-to-video return a stereo audio track on every take",

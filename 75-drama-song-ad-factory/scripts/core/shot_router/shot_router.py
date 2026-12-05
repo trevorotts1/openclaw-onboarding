@@ -37,6 +37,11 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from frame_support import H3_REFERENCE_MAX, h3_reference_shot
+
 TOOL_NAME = "shot_router"
 TOOL_VERSION = "1.0.0"
 SCHEMA_VERSION = "blackceo.shot-routes/v1"
@@ -128,9 +133,12 @@ def decide_route(shot, owner, context=None):
         return ("LIP_SYNC", 1, LIPSYNC_MODEL,
                 "line label %r: a chosen lip-sync passage" % label)
 
+    if shot.get("readable_writing") and owner["story_clip_model"] == H3_IMAGE_TO_VIDEO:
+        return ("TWO_PICTURE", 3, H3_IMAGE_TO_VIDEO,
+                "check the written prop in both approved endpoint pictures")
     people = shot.get("character_ids") or []
     if (len(people) >= 3 or shot.get("group") or shot.get("crowd")
-            or shot.get("wide_full_room") or _camera_travels(shot)):
+            or shot.get("wide_full_room") or _camera_travels(shot) or h3_reference_shot(shot)):
         return ("NINE_PICTURE", 2, H3_REFERENCE_TO_VIDEO,
                 "3 or more people, a group or crowd, a wide full room, "
                 "or a travelling camera")
@@ -141,9 +149,9 @@ def decide_route(shot, owner, context=None):
                 "one continuous ordered action, an instrumental stretch, "
                 "or a master wide")
 
-    if shot.get("ending_exact"):
+    if shot.get("ending_exact") or owner["story_clip_model"] == H3_IMAGE_TO_VIDEO:
         return ("TWO_PICTURE", 3, owner["story_clip_model"],
-                "the storyboard marks the ending as exact")
+                "an approved start and end in one image-to-video request")
 
     return ("ONE_PICTURE", 4, owner["story_clip_model"], "anything else")
 
@@ -285,6 +293,14 @@ def route_shot(shot, owner, context=None):
         "warnings": [],
         "errors": [],
     }
+    if route == "TWO_PICTURE" and model == H3_IMAGE_TO_VIDEO:
+        routed["two_picture_mode"] = "single_request"
+    if route == "NINE_PICTURE":
+        selected = shot.get("reference_image_urls")
+        if isinstance(selected, list):
+            routed["reference_image_urls"] = list(selected)
+            routed["reference_image_count"] = len(selected)
+        routed["reference_image_limit"] = H3_REFERENCE_MAX
     apply_adjustments(shot, routed)
     check_beat(shot, routed)
     return routed

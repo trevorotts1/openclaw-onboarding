@@ -30,6 +30,7 @@ from intake_preflight import factory
 import production_process
 from shot_planner import shot_planner as planner
 from storyboard_director import approval_runner
+from storyboard_director.approval_package import ApprovalError
 from test_production_process import (confirmed_run, complete_stage, approve_script,
                                     write_json, run_hashes)
 
@@ -107,7 +108,19 @@ class StoryboardPlanningArtifacts(unittest.TestCase):
                 stills[shot["shot_id"]] = str(path)
             write_json(run / "storyboard" / "stills.json", stills)
             sent = []
-            pending = approval_runner.run(str(run), lambda text, images: sent.append((text, images)))
+            def capture(text, images):
+                sent.append((text, images))
+            with self.assertRaisesRegex(ApprovalError, "END_STILL_MISSING"):
+                approval_runner.run(str(run), capture)
+            self.assertEqual(sent, [], "H3 must not offer a start-only approval")
+            ends = {}
+            for sid in stills:
+                path = run / "storyboard" / (sid + "-end.png")
+                path.write_bytes(("synthetic local end " + sid).encode())
+                ends[sid] = str(path)
+            write_json(run / "storyboard" / "end-stills.json", ends)
+            pending = approval_runner.run(str(run), capture)
+            self.assertEqual(pending["images"], 2 * len(shots), pending)
             self.assertEqual(pending["action"], "waiting", pending)
             self.assertTrue(sent)
             self.assertFalse((run / "storyboard" / "gate.json").exists())

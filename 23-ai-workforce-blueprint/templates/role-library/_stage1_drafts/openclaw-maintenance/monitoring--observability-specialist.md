@@ -1,1 +1,1 @@
-../../../../department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/openclaw-maintenance/monitoring--observability-specialist.md
+../../openclaw-maintenance/monitoring--observability-specialist.md

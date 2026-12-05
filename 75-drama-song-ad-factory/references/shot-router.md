@@ -18,12 +18,12 @@ through unchanged. The lip-sync model is not a choice: it is OmniHuman 2.0
 
 | Route | Use it for | Pictures to make | Video call |
 |---|---|---|---|
-| **ONE-PICTURE** (start frame) | A model that takes no end frame (named `END_FRAME_UNSUPPORTED`), or readable writing on a prop. Trevor 2026-12-01: every other story clip defaults to TWO-PICTURE, a start AND an end picture | 1 keyframe | The run's story-clip model, image-to-video, start picture = the keyframe (default `minimax-h3/image-to-video`) |
-| **TWO-PICTURE** (start plus end) | A shot that must land on an exact ending: a walk to a door, a hand-off, a reveal, a match cut | 2 keyframes: start and end | Both in one request where the model takes both (3E.3); otherwise the end picture is the next clip's start picture and both clips go in the same burst |
-| **NINE-PICTURE** | Busy or detailed scenes: the choir, a group of three or more, a wide room, a moving-camera energy shot | Up to 9 pictures from the lock, plus a composition keyframe | `minimax-h3/reference-to-video` |
+| **ONE-PICTURE** (start frame) | A model that takes no end frame (named `END_FRAME_UNSUPPORTED`), or readable writing on a non-H3 route | 1 keyframe | The run's non-H3 story-clip model; start picture = the keyframe |
+| **TWO-PICTURE** (start plus end) | H3 image-to-video, or a compatible model on a shot that must land on an exact ending | 2 approved keyframes: start and end | One request with this same shot's own two approved endpoints |
+| **NINE-PICTURE** | Busy or detailed scenes: the choir, a group of three or more, a wide room, a moving-camera energy shot | 1–9 useful pictures from the lock; plan a separate composition still | `minimax-h3/reference-to-video` |
 | **LIP-SYNC** | A whole line or phrase someone mouths on camera | 1 lip-sync keyframe with 1 to 3 faces, large in frame | OmniHuman 2.0 (`omnihuman-2-0`): no prompt, watermark off, one audio piece carrying the whole line or phrase |
 | **MERGED CLIP** (rule 2a) | 2 or 3 neighbouring short shots with the same place, people and camera idea | The pictures the shots already had | One clip of 5 to 10 seconds on the shots' own route, cut by the edit |
-| **LONG TAKE** (rule 2b) | One continuous ordered action, or an instrumental stretch with no lyric cue and no writing, or a master wide | Up to 9 from the lock, plus a composition keyframe | 8 to 15 seconds on `minimax-h3/reference-to-video`, cut by the edit |
+| **LONG TAKE** (rule 2b) | One continuous ordered action, or an instrumental stretch with no lyric cue and no writing, or a master wide | 1–9 from the lock; plan a separate composition still | 8 to 15 seconds on `minimax-h3/reference-to-video`, cut by the edit |
 
 ### The decision rules (3E.2, first rule that fits wins)
 
@@ -33,13 +33,13 @@ through unchanged. The lip-sync model is not a choice: it is OmniHuman 2.0
 | 2 | 3 or more named people, a group or crowd, a wide view of a full room, or a travelling camera | NINE-PICTURE |
 | 2a | 2 or 3 neighbouring shots share the place, the people and the camera idea, and none carries readable writing | MERGED CLIP, 5 to 10 seconds, cut by the edit |
 | 2b | One continuous ordered action in one place, an instrumental stretch with no lyric cue and no writing, or a master wide | LONG TAKE, 8 to 15 seconds |
-| 3 | The storyboard marks the ending as exact | TWO-PICTURE |
-| 4 | Anything else | ONE-PICTURE |
+| 3 | H3 image-to-video, or the storyboard marks the ending as exact | TWO-PICTURE |
+| 4 | Anything else on a non-H3 story model | ONE-PICTURE |
 
 `_pick_route` implements N-82 on top of this order: when two rules fit, the
 route with more pictures wins; a tie falls back to rule order. A shot with
-readable writing on a prop is forced to ONE-PICTURE from its checked still
-(rule T-1 applied to routing). A lip-sync passage is never routed away from
+readable writing on a prop is routed from checked stills (rule T-1):
+check both endpoints on H3; preserve the one-picture rule on non-H3 models. A lip-sync passage is never routed away from
 LIP-SYNC.
 
 **The choir wide (rule 1's second half).** A `choir` or `lead_in_choir` line
@@ -87,9 +87,14 @@ path). `video_capabilities()` returns `{model_id: capability}`;
 `start_plus_end_in_one_request` is DERIVED from the entry's own `control_fields`
 and `max_reference_images`:
 
-- H3 declares a first-frame and a last-frame field but one image, and its media
-  line says "first OR last" -> **No**. A TWO-PICTURE shot on H3 takes the chained
-  path.
+- H3 image-to-video's [KIE example](https://docs.kie.ai/market/minimax-h3/image-to-video)
+  sends `first_frame_url` and `last_frame_url` in one request. Skill 75 checks
+  both approved upload receipts against the current shot's exact stills and roles.
+- H3 [reference-to-video](https://docs.kie.ai/market/minimax-h3/reference-to-video)
+  sends only `reference_image_urls`. Pick the useful references, not a mandatory
+  nine; the same shot's storyboard entry must record its model/route and exact
+  URL list before approval. If you also submit a composition picture as a
+  reference, it occupies one of the nine slots, not a tenth input.
 - Kling 3.0 Omni, Kling 3.0, Kling 2.5 Turbo Pro, Wan 2.7 and PixVerse
   transition declare both fields with room for two images -> **Yes**.
 
@@ -104,8 +109,9 @@ and never overrides the run owner's model or provider.
 
 `estimate.py` + `rates.json`. Measured rates on file: a Sunburst picture 13.1
 credits (12.4 to 13.1 listed; the high end is used), two candidates per keyframe;
-H3 image-to-video 32/40/48/56/64 credits for 4/5/6/7/8 s; H3 nine-picture
-32/56/64/72/64; OmniHuman 14 credits per whole audio second, rounded up. A credit
+H3 image-to-video 32/40/48/56/64 credits for 4/5/6/7/8 s at 768P; H3
+reference-to-video uses the KIE rate for its resolution and four credits for
+each actual reference above five (up to sixteen extra credits at nine); OmniHuman 14 credits per whole audio second, rounded up. A credit
 is half a cent. A failed job costs 0.
 
 `estimate_run(records)` gives per-shot credits and the run total; the run's
@@ -126,20 +132,18 @@ the picture list: a list marked `reduced_for_cost` is refused
 
 ## N-90: chains, and seamless move is opt-in (3E.3)
 
-`chains.py`. Default: a two-picture shot on H3 uses the NEXT shot's storyboard
-picture as its end; both keyframes exist before the burst, so both clips go in it
-together and nothing waits. Seamless-move mode is off by default; when on it
-marks every shot that uses it, waits one clip time per link, and reports the
-longest wait before the burst (`wait_report`). A model that takes both pictures
-in one request never chains.
+`chains.py`. H3 image-to-video uses the same shot's own approved end still in
+the same request as its start, including the last clip. Never substitute the
+next clip's start. Legacy chaining and opt-in seamless moves apply only to
+the non-H3 paths that already use them.
 
 ## N-91 / N-93 / N-95 / N-102: the Clip Sizer (3I)
 
 `sizer.py` (with `clip_sizer.py` for the merge rule and the report). Hard rules
 H1 to H8 are never scored away:
 
-- **H1** readable writing: a short one-picture clip from its checked still
-  (4 to 6 s); never merged, never a long take.
+- **H1** readable writing: a short clip (4 to 6 s) from checked stills; on H3
+  both endpoints are approved. Never merged, never a long take.
 - **H2** a word-exact lyric hit: short, cut to the word.
 - **H3** a change of room, outfit or time of day: separate clips.
 - **H4** a lip-sync piece is whole sentences, 5 to 30 s; under 5 is

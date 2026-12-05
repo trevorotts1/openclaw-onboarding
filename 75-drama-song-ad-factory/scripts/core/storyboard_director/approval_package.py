@@ -48,6 +48,7 @@ if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 
 import scene_match.scene_match as SM   # noqa: E402
+import frame_support as FS             # noqa: E402
 
 STILL_MISSING = "STORYBOARD_STILL_MISSING"
 #: Trevor 2026-12-01: every image-to-video clip has an approved START and END
@@ -107,6 +108,12 @@ def _entry(n, shot, contract, still, end_still=None):
          "line": c["line"], "meaning": c["meaning"],
          "where_action": c["where_action"], "face_emotion": c["face_emotion"],
          "still": still}
+    if FS.h3_reference_shot(shot):
+        refs = shot.get("reference_image_urls")
+        problem = FS.h3_input_problem(FS.H3_REFERENCE_TO_VIDEO, {"reference_image_urls": refs})
+        if problem:
+            raise ApprovalError(problem[0], "shot %s: %s" % (shot["shot_id"], problem[1]))
+        e["h3_reference_count"] = len(refs)
     if end_still:                      # Trevor 2026-12-01: the clip's END picture
         e["end_still"] = end_still
     # 5.1 item 8 per-shot facts: line, action, emotional purpose, timing,
@@ -143,6 +150,10 @@ def _text(e):
         lines.append('Words: "%s"' % e["line"])
     if e.get("end_still"):
         lines.append("Pictures: a start picture and an end picture (both attached)")
+    if e.get("h3_reference_count"):
+        count = e["h3_reference_count"]
+        lines.append("Video references: %d selected picture%s; the attached still shows the composition."
+                     % (count, "" if count == 1 else "s"))
     return "\n".join(lines)
 
 
@@ -233,7 +244,7 @@ def _pairs_text(rows):
 
 def build(shots, contracts, stills, method=False, lock_token=None,
           breakthrough_s=None, platform_row=None, end_stills=None,
-          start_only_shots=()):
+          start_only_shots=(), show_agnes_clip_pairs=True):
     """Approval package, shots in song order: card + still for every shot.
 
     stills: {shot_id: image file path}. Raises ApprovalError when any card
@@ -280,7 +291,7 @@ def build(shots, contracts, stills, method=False, lock_token=None,
                     if end_stills is not None and s["shot_id"] not in start_only
                     else None)
              for i, s in enumerate(ordered, 1)]
-    pairs = clip_pairs(ordered, start_only) if end_stills is not None else []
+    pairs = clip_pairs(ordered, start_only) if show_agnes_clip_pairs and end_stills is not None else []
     ptext = _pairs_text(pairs) if pairs else ""
     message = ("Storyboard: %d shots (pictures attached). Nothing is made into video until you say go.\n\n%s\n\n%s%s"
                % (len(items), "\n\n".join(_text(e) for e in items),

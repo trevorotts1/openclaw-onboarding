@@ -799,13 +799,32 @@ _DEPTS_DIR_RESUME="$_WORKSPACE_ROOT_RESUME/departments"
 _stale_reset_count=0
 
 if command -v "$WORKFORCE_PYTHON" >/dev/null 2>&1; then
-  _stale_reset_output=$("$WORKFORCE_PYTHON" - "$STATE_FILE" "$_DEPTS_DIR_RESUME" <<'STALE_PY' 2>&1
+  _stale_reset_output=$("$WORKFORCE_PYTHON" - "$STATE_FILE" "$_DEPTS_DIR_RESUME" "$SCRIPT_DIR" <<'STALE_PY' 2>&1
 import json, os, sys
 from pathlib import Path
 
 state_path = Path(sys.argv[1])
 depts_dir  = Path(sys.argv[2])
 HOW_TO_MIN = 256  # bytes — anything smaller is effectively empty/stub
+
+# One reader for a departments folder in every layout (old flat, migrated,
+# mid-move); a specialty is found at the same place on both.
+try:
+    sys.path.insert(0, str(Path(sys.argv[3])))
+    from department_layout import iter_specialties
+except Exception:
+    iter_specialties = None
+
+def _specialty_dirs(tree, dept_id):
+    wanted = (dept_id, f"{dept_id}-dept")
+    if iter_specialties is not None:
+        try:
+            found = [real for _d, s, real in iter_specialties(tree) if s in wanted]
+            if found:
+                return found
+        except Exception:
+            pass
+    return [tree / dept_id, tree / f"{dept_id}-dept"]
 
 
 def _candidate_trees(state, fallback):
@@ -870,7 +889,7 @@ for dept in departments:
     # live: <tree>/<id> and <tree>/<id>-dept, for each candidate tree in turn.
     has_real_howto = False
     for tree in trees:
-        for dept_dir in (tree / dept_id, tree / f"{dept_id}-dept"):
+        for dept_dir in _specialty_dirs(tree, dept_id):
             if not dept_dir.is_dir():
                 continue
             for role_dir in dept_dir.iterdir():

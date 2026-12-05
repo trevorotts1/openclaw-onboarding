@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.220
+version: v2.9.222
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -1037,9 +1037,9 @@ only while a key is present; a run without that answer behaves exactly as today.
   2026-12-01): 10 clips = 20 pictures, a 90 s ad = 9 clips = 18 pictures. A clip
   missing either picture is refused `AGNES_END_FRAME_MISSING` before anything is
   reserved. The same rule holds for every image-to-video model that takes an end frame
-  (Seedance, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02); a model that
-  cannot (MiniMax H3 takes first OR last frame, never both) keeps the start picture and
-  the plan names it `END_FRAME_UNSUPPORTED:<model>`. **Agnes runs are capped at 5 minutes** (Trevor 2026-10-13) - the
+  (MiniMax H3, Seedance, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02);
+  only a non-H3 model that cannot take both may keep the start picture, named
+  `END_FRAME_UNSUPPORTED:<model>`. **Agnes runs are capped at 5 minutes** (Trevor 2026-10-13) - the
   10-minute long version is KIE-only - and no run is ever split across days.
 - **Quota, not spend:** 500 video seconds and 4,000 images per day per key pool,
   resetting 00:00 UTC, tracked by one ledger per pool. A run that does not fit today
@@ -1546,6 +1546,13 @@ SOP named above.
   `references/quality-modes.json`; copy their wording, never restate it. The
   default story-clip model is H3 (`minimax-h3/image-to-video`, Trevor decision
   9); the retired "Hailuo 02 Standard RECOMMENDED" default is gone.
+- **H3 story shots have two distinct routes.** In image-to-video use this
+  shot's approved START and END in one request, no chain or single-picture
+  fallback. In reference-to-video use one to nine distinct, useful approved
+  reference images, not start/end fields. Use nine when nine add value;
+  do not pad. Pin the exact `reference_image_urls` in the storyboard shot
+  before approval. The [Shot Router](references/shot-router.md) sets the route
+  per shot. OmniHuman 2.0 lip-sync is unchanged.
 
 - **Intake.** The run opens with the intro, then the questions: send
   `factory.py card --step --run-state-file <run-state.json>` first (it prints the
