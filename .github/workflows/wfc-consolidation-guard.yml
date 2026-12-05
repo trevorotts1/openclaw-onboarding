@@ -27,14 +27,54 @@ jobs:
       - name: Department groups
         run: python3 23-ai-workforce-blueprint/scripts/department_groups.py --check
       - name: Guide writer and checker agree
-        run: |
-          if [ -f 23-ai-workforce-blueprint/scripts/test-how-to-use-writer-check-agree.sh ]; then
-            bash 23-ai-workforce-blueprint/scripts/test-how-to-use-writer-check-agree.sh
-          else
-            echo "skip: step file ships in the FXB batch PR"
-          fi
+        run: bash 23-ai-workforce-blueprint/scripts/test-how-to-use-writer-check-agree.sh
       - name: Fleet consolidation receipt
         run: bash scripts/test-fleet-consolidation-receipt.sh
+      # F-13: every consolidation test runs on every pull request. Each is also
+      # named so a red check shows which test failed.
+      - name: Migrate departments to ten
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_migrate_departments_to_ten.py
+      - name: Department layout
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_department_layout.py
+      - name: Digest invariant under regroup
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py
+      - name: Ten-department build
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test-ten-department-build.py
+      - name: WF-11 layout parity
+        run: bash 23-ai-workforce-blueprint/scripts/test-wf11-layout-parity.sh
+      - name: How-to-use docs writer and checker
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_generate_how_to_use_docs.py
+      - name: SOP catalogs
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_sop_catalogs.py
+      - name: WF-13 layout equivalence
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_wf13_layout_equivalence.py
+      - name: WF-12 scripts work in both layouts
+        run: bash tests/unit/wf12-scripts-both-layouts.test.sh
+      - name: WF-12 install preserves SOP symlinks
+        run: bash tests/unit/wf12-install-preserves-sop-symlinks.test.sh
+      # F-13: later items add tests by file name only; no workflow edit needed.
+      # An empty pattern is a failure, never a silent pass.
+      - name: Every pattern-discovered wfc test
+        run: |
+          set -euo pipefail
+          found=0
+          for test_file in 23-ai-workforce-blueprint/scripts/test_wfc_*.py; do
+            [ -e "$test_file" ] || continue
+            found=$((found + 1))
+            echo "== $test_file"
+            python3 -B "$test_file"
+          done
+          for test_file in tests/unit/wfc-*.test.sh; do
+            [ -e "$test_file" ] || continue
+            found=$((found + 1))
+            echo "== $test_file"
+            bash "$test_file"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "FAIL: found no test_wfc_*.py or tests/unit/wfc-*.test.sh" >&2
+            exit 1
+          fi
+          echo "pattern-discovered wfc tests: $found"
 
   # WF-19 (Fable plan, SUP-1796425481): the one end-to-end proof and the guard.
   # The fixture job builds an old-layout workforce at start pin 1fdaa68d,
