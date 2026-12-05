@@ -292,16 +292,26 @@ fi
 # A3: agents.list rows present for confirmed-kept departments.
 # The non-declinable CEO foundation is registered separately from interview
 # selections. Both CEO and General must have real runtime directories.
-python3 - "$SANDBOX_HOME/.openclaw/openclaw.json" "$COMPANY/departments" "$STATE" <<'PY'
+python3 - "$SANDBOX_HOME/.openclaw/openclaw.json" "$COMPANY/departments" "$STATE" "$SCRIPT_DIR" <<'PY'
 import json, os, sys
-cfg_path, depts_dir, state_path = sys.argv[1:4]
+cfg_path, depts_dir, state_path, script_dir = sys.argv[1:5]
 cfg = json.load(open(cfg_path))
 agents = cfg.get("agents", {})
 entries = agents.get("entries")
 rows = [dict(value, id=key) for key, value in entries.items()] if isinstance(entries, dict) else agents.get("list", [])
 assert not (isinstance(entries, dict) and "list" in agents), "modern registry gained unsupported agents.list"
 ids = {a.get("id") for a in rows if isinstance(a, dict)}
-on_disk = {d for d in os.listdir(depts_dir) if os.path.isdir(os.path.join(depts_dir, d))}
+# ONE reader for every layout: a department CONTAINER (departments/<department>/)
+# is not a department and has no agents row; only specialties do.
+sys.path.insert(0, script_dir)
+try:
+    import department_layout
+    containers = set(department_layout.department_ids())
+    on_disk = {s for _d, s, _p in department_layout.iter_specialties(depts_dir)}
+except Exception:  # noqa: BLE001 — older tree without the reader: flat walk
+    containers = set()
+    on_disk = {d for d in os.listdir(depts_dir) if os.path.isdir(os.path.join(depts_dir, d))}
+on_disk -= containers | {"custom"}
 expected = {f"dept-{d}" for d in on_disk
             if d not in ("ceo", "dept-ceo", "master-orchestrator")}
 missing = sorted(expected - ids)

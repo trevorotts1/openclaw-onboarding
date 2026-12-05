@@ -55,6 +55,27 @@ from create_role_workspaces import (  # type: ignore
 )
 
 
+def _iter_department_dirs(departments_dir):
+    """Every real specialty folder, old layout, new layout or half-migrated.
+
+    Goes through department_layout.iter_specialties so a ten-department
+    container is never scanned as if it were a department and an old-path
+    link is never scanned twice. Falls back to the flat walk when the helper
+    is unavailable.
+    """
+    try:
+        from department_layout import iter_specialties
+    except Exception:  # noqa: BLE001
+        iter_specialties = None
+    if iter_specialties is not None:
+        for _department, _specialty, real_path in iter_specialties(departments_dir):
+            yield Path(real_path)
+        return
+    for dept_path in sorted(Path(departments_dir).iterdir()):
+        if dept_path.is_dir():
+            yield dept_path
+
+
 def process_company(company_root: Path, workspace_root: Path, dry_run: bool = False) -> dict:
     """Walk a company and augment every dept + ensure CEO at company root."""
     counts = {
@@ -98,9 +119,7 @@ def process_company(company_root: Path, workspace_root: Path, dry_run: bool = Fa
         print(f"  WARN: no departments/ folder at {departments_dir}")
         return counts
 
-    for dept_path in sorted(departments_dir.iterdir()):
-        if not dept_path.is_dir():
-            continue
+    for dept_path in _iter_department_dirs(departments_dir):
         counts["depts_scanned"] += 1
         print(f"\n  === Department: {dept_path.name} ===")
         results = augment_all_existing_role_folders(dept_path, workspace_root, dry_run=dry_run)
