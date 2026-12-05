@@ -336,23 +336,31 @@ def test_wal_db_without_sidecars_reads():
         con.close()
         os.chmod(sealed / "control", 0o555)
         try:
-            try:
-                sqlite3.connect("file:%s?mode=ro" % sdb, uri=True,
-                                timeout=5).execute(
-                    "PRAGMA schema_version").fetchone()
-                raise AssertionError("fixture does not reproduce the failure")
-            except sqlite3.Error:
-                pass                       # the control: raw open really fails
+            # Root ignores directory mode bits (CAP_DAC_OVERRIDE), so chmod is
+            # not a wall and this fixture cannot reproduce CANTOPEN as root.
+            # Guard the uid-dependent control and assertions; the reader path
+            # is still proven wherever this runs as a normal user.
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                print("SKIP: unwritable-dir WAL fixture needs a non-root uid "
+                      "(root bypasses chmod; not a false pass)")
+            else:
+                try:
+                    sqlite3.connect("file:%s?mode=ro" % sdb, uri=True,
+                                    timeout=5).execute(
+                        "PRAGMA schema_version").fetchone()
+                    raise AssertionError("fixture does not reproduce the failure")
+                except sqlite3.Error:
+                    pass                   # the control: raw open really fails
 
-            assert F._ro_connect(sdb).execute(
-                "SELECT state FROM stages WHERE stage='research'"
-            ).fetchone() == ("COMPLETE",)
+                assert F._ro_connect(sdb).execute(
+                    "SELECT state FROM stages WHERE stage='research'"
+                ).fetchone() == ("COMPLETE",)
 
-            # the blind spot itself: continuation_enqueue silently used got={}
-            # and answered from nothing whenever the store was unreadable.
-            a = F.continuation_enqueue(sealed, "approval", run_id="run-W")
-            assert a["verdict"] == "runnable", a
-            assert a["next_stage"] == "creative-strategy", a
+                # the blind spot itself: continuation_enqueue silently used got={}
+                # and answered from nothing whenever the store was unreadable.
+                a = F.continuation_enqueue(sealed, "approval", run_id="run-W")
+                assert a["verdict"] == "runnable", a
+                assert a["next_stage"] == "creative-strategy", a
         finally:
             os.chmod(sealed / "control", 0o755)
         ok("WAL db in a read-only dir still reads the real stages")

@@ -59,7 +59,146 @@ import department_layout  # noqa: E402
 import workforce_completion as wc  # noqa: E402
 
 DIGEST_VERSIONS = (1, 2, 3)
-DEFAULT_REINDEX_CMD = "openclaw memory index --path {path}"
+# F-03 (I-05): the real command, run ONCE after all moves. No {path}: the
+# index is rebuilt for the whole store, not folder by folder, which is why the
+# old per-folder loop re-indexed the same tree N times and timed out on real
+# boxes.
+DEFAULT_REINDEX_CMD = "openclaw memory index --force"
+DEFAULT_REINDEX_TIMEOUT_SECONDS = 900
+REINDEX_PROBE_ARGS = ("memory", "index", "--help")
+REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
+
+
+def _workspace_dirs():
+    """Every OpenClaw workspace this box may hold a company tree under."""
+    dirs = []
+    explicit = os.environ.get("OC_CONFIG", "").strip()
+    if explicit:
+        dirs.append(Path(explicit) / "workspace")
+    home = Path.home()
+    dirs.append(home / ".openclaw" / "workspace")
+    if Path("/data/.openclaw").is_dir():
+        dirs.append(Path("/data/.openclaw") / "workspace")
+    seen, unique = set(), []
+    for d in dirs:
+        if str(d) not in seen:
+            seen.add(str(d)); unique.append(d)
+    return unique
+
+
+def resolve_departments_trees():
+    """F-05: every DISTINCT departments tree on this box, in the plan's order.
+
+    Sources, in order:
+      1. buildArtifactVerification.root from .workforce-build-state.json
+      2. _qc_paths.resolve_live_departments_dir
+      3. shared-utils/detect_platform.py known_company_roots -> <root>/<slug>/departments
+      4. $ZERO_HUMAN_COMPANY_DIR
+      5. <openclaw>/workspace/zero-human-company/*/departments
+      6. <openclaw>/workspace/departments
+      7. ~/clawd/zero-human-company/*/departments
+      8. ~/clawd/zhc/*/departments
+    With nothing found, `searched` names every place above.
+    """
+    found, searched = [], []
+
+    def add(path, source):
+        try:
+            p = Path(path)
+        except (TypeError, ValueError):
+            return
+        if not p.is_dir():
+            return
+        resolved = str(p.resolve())
+        for existing in found:
+            if str(Path(existing["path"]).resolve()) == resolved:
+                return
+        found.append({"path": str(p), "source": source})
+
+    # 1. the build state's own root
+    state_files = []
+    explicit_state = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip()
+    if explicit_state:
+        state_files.append(Path(explicit_state))
+    for workspace in _workspace_dirs():
+        state_files.append(workspace / ".workforce-build-state.json")
+    for state_file in state_files:
+        searched.append(str(state_file))
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        root = (state.get("buildArtifactVerification") or {}).get("root")
+        if isinstance(root, str) and root.strip():
+            add(root, "buildArtifactVerification.root")
+
+    # 2. the one live-departments resolver
+    try:
+        import _qc_paths  # noqa: E402
+        for workspace in _workspace_dirs():
+            searched.append("_qc_paths.resolve_live_departments_dir(%s)" % workspace)
+            try:
+                state = json.loads((workspace / ".workforce-build-state.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            live, _reason = _qc_paths.resolve_live_departments_dir(state, workspace)
+            if live is not None:
+                add(live, "_qc_paths.resolve_live_departments_dir")
+    except Exception:  # noqa: BLE001 - a missing helper must not stop the search
+        searched.append("_qc_paths (unavailable)")
+
+    # 3. detect_platform.known_company_roots
+    try:
+        sys.path.insert(0, str(SCRIPT_DIR.parent.parent / "shared-utils"))
+        import detect_platform  # noqa: E402
+        platform = "vps" if Path("/data/.openclaw").is_dir() else "mac"
+        for workspace in _workspace_dirs():
+            for root in detect_platform.known_company_roots(platform, workspace):
+                searched.append(str(root))
+                try:
+                    companies = sorted(p for p in Path(root).iterdir() if p.is_dir())
+                except OSError:
+                    continue
+                for company in companies:
+                    add(company / "departments", "known_company_roots")
+    except Exception:  # noqa: BLE001
+        searched.append("detect_platform.known_company_roots (unavailable)")
+
+    # 4. explicit override
+    zhc = os.environ.get("ZERO_HUMAN_COMPANY_DIR", "").strip()
+    searched.append("$ZERO_HUMAN_COMPANY_DIR")
+    if zhc:
+        add(Path(zhc) / "departments", "$ZERO_HUMAN_COMPANY_DIR")
+
+    # 5 and 6. workspace
+    for workspace in _workspace_dirs():
+        patterns = ((workspace / "zero-human-company", "workspace/zero-human-company/*"),
+                    (workspace, "workspace/departments"))
+        for base, source in patterns:
+            searched.append(str(base))
+            if source.endswith("/*"):
+                try:
+                    companies = sorted(p for p in base.iterdir() if p.is_dir())
+                except OSError:
+                    continue
+                for company in companies:
+                    add(company / "departments", source)
+            else:
+                add(base / "departments", source)
+
+    # 7 and 8. legacy clawd trees
+    home = Path.home()
+    for base, source in ((home / "clawd" / "zero-human-company", "~/clawd/zero-human-company/*"),
+                         (home / "clawd" / "zhc", "~/clawd/zhc/*")):
+        searched.append(str(base))
+        try:
+            companies = sorted(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for company in companies:
+            add(company / "departments", source)
+
+    return found, searched
 
 
 def _now():
@@ -89,8 +228,39 @@ def _default_health_cmd():
     return "python3 shared-utils/embedding_health.py --json"
 
 
-def plan_moves(departments_root):
-    """Every top-level real specialty folder and where it belongs."""
+PRESERVED_SUFFIXES = ("bak", "backup")
+PRESERVED_MARKER = ".department-container"
+
+
+def is_preserved_name(name):
+    """F-01: a top-level entry that must stay exactly where it is.
+
+    Hidden, archive and backup folders, the bare name ``custom`` and every
+    ``*.bak*`` / ``*backup*`` sibling are the client's own business, not
+    specialties. Never moved, never linked, never renamed.
+    """
+    lowered = name.lower()
+    if name.startswith((".", "_")):
+        return True
+    if lowered == "custom":
+        return True
+    if "backup" in lowered or ".bak" in lowered:
+        return True
+    return False
+
+
+def plan_moves(departments_root, preserved=None, refused=None):
+    """Every top-level real specialty folder and where it belongs.
+
+    F-01: entries that are preserved in place are appended to ``preserved``
+    (when given) instead of becoming moves, so the caller can name each one in
+    the receipt under ``preservedInPlace``.
+
+    F-02: a folder named like one of the ten departments that is NOT a container
+    (a client folder such as ``customer-success/01-lead``) is refused for that
+    one department — recorded in ``refused`` and left alone — while the rest of
+    the tree still migrates.
+    """
     root = Path(departments_root)
     ids = set(department_layout.department_ids())
     moves = []
@@ -100,8 +270,18 @@ def plan_moves(departments_root):
         if entry.is_symlink() or not entry.is_dir():
             continue
         if entry.name in ids:
+            if not department_layout.is_department_container(entry):
+                if refused is not None:
+                    refused.append({"name": entry.name, "path": str(entry),
+                                    "reason": "ten-id folder is not a department container"})
+                continue
             continue
         department = department_layout.department_of(entry.name)
+        if department == "custom" or is_preserved_name(entry.name):
+            if preserved is not None:
+                preserved.append({"name": entry.name, "path": str(entry),
+                                  "reason": "custom" if department == "custom" else "reserved-name"})
+            continue
         moves.append({
             "specialty": entry.name,
             "department": department,
@@ -112,8 +292,135 @@ def plan_moves(departments_root):
     return moves
 
 
+def plan_repairs(departments_root):
+    """F-04: every specialty inside a department whose old path is missing.
+
+    A box that was half-migrated (the folder moved into the ten-department
+    layout but the old-path link was never created, or was deleted) still opens
+    every new path but breaks every registered agent workspace that points at
+    ``departments/<specialty>``. Each such specialty is a repair, not a move.
+    """
+    root = Path(departments_root)
+    repairs = []
+    if not root.is_dir():
+        return repairs
+    for department, specialty, real in department_layout.iter_specialties(root):
+        if department == "custom":
+            continue
+        old = root / specialty
+        if old.exists() or old.is_symlink():
+            continue
+        # iter_specialties yields RESOLVED paths; the link must be relative to
+        # the tree as the client spells it, so rebuild it from the layout.
+        relative = "%s/%s" % (department, specialty)
+        repairs.append({"specialty": specialty, "department": department,
+                        "from": str(old), "to": str(real), "relative_target": relative})
+    return repairs
+
+
+def apply_repairs(departments_root, repairs):
+    """Create each missing old-path link; returns the ones actually created."""
+    root = Path(departments_root)
+    created = []
+    for repair in repairs:
+        old = Path(repair["from"])
+        if old.exists() or old.is_symlink():
+            continue
+        try:
+            old.symlink_to(repair["relative_target"], target_is_directory=True)
+        except OSError:
+            continue
+        created.append(repair)
+    return created
+
+
+def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
+    """F-04: put the box back exactly as the receipt's ``before`` digest saw it.
+
+    For each recorded move: remove the old-path link, rename the folder back,
+    then remove any department folder left empty (and the container marker).
+    Proves the completion digest equals the receipt's ``before``. Running it
+    twice is a no-op.
+    """
+    root = Path(departments_root)
+    receipt_file = Path(receipt_path)
+    try:
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print("ROLLBACK FAILED: cannot read receipt %s: %s" % (receipt_file, exc), file=sys.stderr)
+        return 3
+    moves = receipt.get("moves") or []
+    before = (receipt.get("digests") or {}).get("before") or {}
+
+    reverted = []
+    for move in reversed(moves):
+        specialty = move.get("specialty")
+        department = move.get("department")
+        if not specialty or not department:
+            continue
+        old = root / specialty
+        new = root / department / specialty
+        if old.is_symlink():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        if new.exists() and not old.exists():
+            try:
+                os.rename(new, old)
+                reverted.append({"specialty": specialty, "department": department})
+            except OSError as exc:
+                print("ROLLBACK FAILED: could not move %s back: %s" % (new, exc), file=sys.stderr)
+                return 3
+        # remove a now-empty department folder and its marker
+        container = root / department
+        if container.is_dir() and not container.is_symlink():
+            try:
+                if not any(container.iterdir()):
+                    container.rmdir()
+                else:
+                    marker = container / department_layout.CONTAINER_MARKER
+                    if marker.is_file() and len(list(container.iterdir())) == 1:
+                        marker.unlink()
+                        container.rmdir()
+            except OSError:
+                pass
+
+    after = {str(v): wc.artifact_digest(root, v) for v in versions}
+    if before and after != before:
+        print("ROLLBACK FAILED: digest after rollback does not equal the receipt's before\n"
+              "  before=%s\n  after =%s" % (before, after), file=sys.stderr)
+        return 3
+    if reverted:
+        print("rolled back %d department folder(s); digest equals the receipt's before" % len(reverted))
+    else:
+        print("nothing to roll back: already in the pre-migration layout")
+    return 0
+
+
 def find_conflicts(moves):
     return [m for m in moves if Path(m["to"]).exists()]
+
+
+def find_self_nesting(moves):
+    """Moves whose destination lies inside their own source.
+
+    A folder named ``custom`` resolves to department ``custom`` and would be
+    renamed into ``custom/custom``, which cannot be done (and, on the dry copy,
+    crashes with OSError instead of the refusal the caller deserves). Treat it
+    as a conflict, not a crash.
+    """
+    bad = []
+    for move in moves:
+        src = Path(move["from"]).resolve()
+        dst = Path(move["to"])
+        try:
+            resolved = dst.resolve() if dst.exists() else dst.absolute()
+        except OSError:
+            resolved = dst.absolute()
+        if resolved == src or src in resolved.parents:
+            bad.append(move)
+    return bad
 
 
 def _link_or_copy(src, dst):
@@ -161,12 +468,59 @@ def _dry_copy_digests(departments_root, moves, versions):
     return before, after
 
 
-def _run_command(template, path=None):
+def _run_command(template, path=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS):
     parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
     try:
-        return subprocess.run(parts, capture_output=True, text=True, timeout=900).returncode
+        return subprocess.run(parts, capture_output=True, text=True, timeout=timeout).returncode
     except (OSError, subprocess.TimeoutExpired):
         return 127
+
+
+def probe_reindex_command(template=None):
+    """F-03: does the re-index command exist and accept the flags we send?
+
+    Probes ``openclaw memory index --help`` for the un-overridden default and
+    reports (available, reason). A caller-supplied ``--reindex-cmd`` is taken
+    at its word: the operator named it, the probe is theirs to run.
+    """
+    template = template or DEFAULT_REINDEX_CMD
+    if template != DEFAULT_REINDEX_CMD:
+        return True, "caller-supplied"
+    parts = shlex.split(template)
+    executable = parts[0] if parts else "openclaw"
+    if shutil.which(executable) is None:
+        return False, "%s not on PATH" % executable
+    probe = [executable] + list(REINDEX_PROBE_ARGS)
+    try:
+        completed = subprocess.run(probe, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, "probe failed: %s" % exc
+    # A help command that runs at all is enough evidence the subcommand exists;
+    # its exit code varies between releases, so only a hard failure counts.
+    if completed.returncode not in (0, 1, 2):
+        return False, "probe exited %s" % completed.returncode
+    return True, "probed"
+
+
+def run_reindex_once(template=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, path=None):
+    """Run the re-index ONCE, under one overall deadline. Returns (rc, reason)."""
+    parts = [p.replace("{path}", str(path)) for p in shlex.split(template or DEFAULT_REINDEX_CMD)]
+    try:
+        completed = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
+        return completed.returncode, None
+    except subprocess.TimeoutExpired:
+        return 124, "re-index timed out after %ss" % timeout
+    except OSError as exc:
+        return 127, "re-index could not start: %s" % exc
+
+
+def _receipt_says_reindex_pending(receipt_path):
+    """F-03: True when the receipt on disk records an unfinished re-index."""
+    try:
+        data = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(data, dict) and data.get("reindexPending"))
 
 
 def _write_receipt(receipt_path, receipt):
@@ -176,13 +530,17 @@ def _write_receipt(receipt_path, receipt):
 
 
 def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
-            receipt_path=None, versions=DIGEST_VERSIONS, json_out=False):
+            receipt_path=None, versions=DIGEST_VERSIONS, json_out=False,
+            reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS):
     root = Path(departments_root)
     if not root.is_dir():
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
         return 3
 
-    moves = plan_moves(root)
+    preserved = []
+    refused_departments = []
+    moves = plan_moves(root, preserved, refused_departments)
+    repairs = plan_repairs(root)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
@@ -192,13 +550,30 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     if not apply:
         if json_out:
-            print(json.dumps({"mode": "check", "moves": moves}, indent=2))
+            print(json.dumps({"mode": "check", "moves": moves,
+                              "repairs": repairs,
+                              "preservedInPlace": preserved,
+                              "refusedDepartments": refused_departments}, indent=2))
         else:
             for move in moves:
                 print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
-            print("%d move(s) pending; run with --apply" % len(moves) if moves
+            for kept in preserved:
+                print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
+            for refused_entry in refused_departments:
+                print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
+            for repair in repairs:
+                print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
+            pending = len(moves) + len(repairs)
+            print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
-        return 1 if moves else 0
+            # F-03: a receipt that says the re-index never completed is still a
+            # pending job even when the folders are already in place.
+            if not pending and _receipt_says_reindex_pending(receipt_path):
+                print("reindex pending")
+                return 4
+        if not moves and not repairs and _receipt_says_reindex_pending(receipt_path):
+            return 4
+        return 1 if (moves or repairs) else 0
 
     receipt = {
         "version": 1,
@@ -208,16 +583,19 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "ok": False,
         "refused": False,
         "moves": moves,
+        "repairs": repairs,
+        "preservedInPlace": preserved,
+        "refusedDepartments": refused_departments,
         "conflicts": [],
         "reindexed": [],
         "digests": {"before": {}, "after": {}},
         "embeddingHealth": None,
     }
 
-    conflicts = find_conflicts(moves)
+    conflicts = find_conflicts(moves) + find_self_nesting(moves)
     if conflicts:
         receipt["conflicts"] = [m["to"] for m in conflicts]
-        receipt["error"] = "destination already exists; refusing to merge or overwrite"
+        receipt["error"] = "destination already exists or nests inside its own source; refusing to merge or overwrite"
         receipt["finishedAt"] = _now()
         _write_receipt(receipt_path, receipt)
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
@@ -234,6 +612,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
 
     _apply_moves(root, moves)
+    receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:
         receipt["error"] = "completion digest changed after the real move"
@@ -242,29 +621,45 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("FAILED: %s" % receipt["error"], file=sys.stderr)
         return 3
 
-    reindex_cmd = reindex_cmd or DEFAULT_REINDEX_CMD
-    failed = False
-    for move in moves:
-        rc = _run_command(reindex_cmd, move["to"])
-        receipt["reindexed"].append({"path": move["to"], "returnCode": rc})
-        failed = failed or rc != 0
+    available, probe_reason = probe_reindex_command(reindex_cmd)
+    if available:
+        # The single call names the TREE, so a caller's `{path}` still means
+        # something and the default receives the tree it already knows.
+        reindex_rc, reindex_reason = run_reindex_once(reindex_cmd, reindex_timeout, root)
+    else:
+        reindex_rc, reindex_reason = 127, "re-index unavailable: %s" % probe_reason
+    receipt["reindexPending"] = reindex_rc != 0
+    receipt["reindex"] = {"command": reindex_cmd or DEFAULT_REINDEX_CMD,
+                          "probe": probe_reason, "returnCode": reindex_rc,
+                          "reason": reindex_reason, "runs": 1}
 
     health_rc = _run_command(health_cmd or _default_health_cmd())
     receipt["embeddingHealth"] = {"returnCode": health_rc}
-    failed = failed or health_rc != 0
 
-    receipt["ok"] = not failed
+    receipt["ok"] = not receipt["reindexPending"] and health_rc == 0
     receipt["finishedAt"] = _now()
     _write_receipt(receipt_path, receipt)
 
     if json_out:
         print(json.dumps(receipt, indent=2))
-    elif failed:
-        print("FAILED: %s" % (receipt.get("error") or "re-index or embedding health failed"),
-              file=sys.stderr)
+    elif receipt["reindexPending"]:
+        print("moved %d department folder(s); re-index PENDING (rc=%s%s); receipt %s"
+              % (len(moves), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
+                 receipt_path), file=sys.stderr)
+    elif health_rc != 0:
+        print("moved %d department folder(s); embedding health FAILED (rc=%s); receipt %s"
+              % (len(moves), health_rc, receipt_path), file=sys.stderr)
     else:
         print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
-    return 3 if failed else 0
+
+    # F-03 exit codes: 0 moved and re-indexed, 4 moved but re-index pending,
+    # 5 moved but embedding health failed, 3 failed.
+    if receipt["reindexPending"]:
+        return 4
+    if health_rc != 0:
+        return 5
+    return 0
+
 
 
 def main(argv=None):
@@ -274,17 +669,43 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="report pending moves (default)")
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
+    mode.add_argument("--rollback", action="store_true",
+                      help="undo a recorded migration: remove links, move folders back, prove the digest")
+    mode.add_argument("--resolve", action="store_true",
+                      help="print every distinct departments tree on this box (or the places searched)")
     parser.add_argument("--reindex-cmd", default=None,
-                        help="command template with {path} (default: %s)" % DEFAULT_REINDEX_CMD)
+                        help="re-index command, run once (default: %s)" % DEFAULT_REINDEX_CMD)
+    parser.add_argument("--reindex-timeout", type=int, default=DEFAULT_REINDEX_TIMEOUT_SECONDS,
+                        help="overall re-index deadline in seconds (default: %d)"
+                             % DEFAULT_REINDEX_TIMEOUT_SECONDS)
     parser.add_argument("--embedding-health-cmd", default=None,
                         help="embedding health command (default: shared-utils/embedding_health.py --json)")
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
 
+    if args.resolve:
+        trees, searched = resolve_departments_trees()
+        if args.json:
+            print(json.dumps({"trees": trees, "searched": searched}, indent=2))
+        elif trees:
+            for tree in trees:
+                print("%s\t%s" % (tree["path"], tree["source"]))
+        else:
+            print("no departments tree found; searched:", file=sys.stderr)
+            for place in searched:
+                print("  %s" % place, file=sys.stderr)
+        return 0
+
+    if args.rollback:
+        if not args.receipt:
+            parser.error("--rollback needs --receipt <path> from the run being undone")
+        return rollback(args.departments, args.receipt)
+
     return migrate(args.departments, apply=args.apply,
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
-                   receipt_path=args.receipt, json_out=args.json)
+                   receipt_path=args.receipt, json_out=args.json,
+                   reindex_timeout=args.reindex_timeout)
 
 
 if __name__ == "__main__":

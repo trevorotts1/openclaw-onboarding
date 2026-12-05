@@ -50,14 +50,19 @@ ASSERTIONS (each also proven to FAIL on injected drift — the NO-WEAKENING bloc
                   leadership-planning resolves to exactly ["leadership"] (P-01,
                   Fable review R-01/R-05 — the 38 leadership-only entries that
                   narrowed a craft team's pool to 36 personas).
+  T10 ONE-SELECTOR every persona-selector-v2.py the repository tracks (git ls-files)
+                  resolves to exactly ONE sha256 — the stale department copy F-09
+                  removed can never come back and silently re-diverge.
 
 EXIT: 0 = every assertion (incl. every NO-WEAKENING case) passed; 1 otherwise.
 Usage:
   python3 test-dept-domain-mirror.py [REPO_ROOT]
 """
 import ast
+import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -274,6 +279,39 @@ def check_group_walk(DEPT, groups):
     return probs
 
 
+def check_one_selector_sha(repo: Path):
+    """Every tracked persona-selector-v2.py resolves to ONE sha256.
+
+    The 35-specialty DEPT_DOMAIN_TAGS work landed in the canonical
+    23-ai-workforce-blueprint/scripts copy; the department-groups copy under the
+    presentations tree had silently stayed stale (F-09). This pins the invariant
+    that made that drift visible: one selector, one sha, at every tracked path.
+    A copy that is a symlink to another tracked copy reads the SAME bytes and
+    passes by construction; a real copy that drifts fails here.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "--", "*persona-selector-v2.py"],
+            capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return [f"could not list tracked persona-selector-v2.py files: {exc}"]
+    rels = [r for r in out.splitlines() if r.strip()]
+    if not rels:
+        return ["git ls-files found no persona-selector-v2.py — the pin cannot hold"]
+    by_sha = {}
+    for rel in rels:
+        p = repo / rel
+        if not p.is_file():
+            return [f"tracked persona-selector-v2.py is missing on disk: {rel}"]
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        by_sha.setdefault(digest, []).append(rel)
+    if len(by_sha) != 1:
+        detail = "; ".join(
+            f"{sha[:12]}: {paths}" for sha, paths in sorted(by_sha.items()))
+        return [f"{len(by_sha)} distinct sha256 across {len(rels)} tracked "
+                f"persona-selector-v2.py files — {detail}"]
+    return []
+
 # ── load the real inputs ───────────────────────────────────────────────────────
 print("=" * 70)
 print("MIRROR-DRIFT LOCK — DEPT_DOMAIN_TAGS  vs  build-workforce dept_to_domains")
@@ -356,6 +394,7 @@ for label, probs in [
     ("T7 DEPT-POOLS", check_department_pools(DEPT, GROUPS)),
     ("T8 DEPT-UNION", check_department_unions(DEPT, GROUPS)),
     ("T9 GROUP-WALK", check_group_walk(DEPT, GROUPS)),
+    ("T10 ONE-SELECTOR", check_one_selector_sha(REPO)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")
@@ -414,6 +453,28 @@ expect_catches("OVERLAP", check_overlap(disj, BUILD, LIVE))
 # 6) drop a department identifier -> DEPT-POOLS must fire (it falls to the generic []).
 gmut = dict(DEPT); gmut.pop("technology-automation", None)
 expect_catches("DEPT-POOLS", check_department_pools(gmut, GROUPS))
+
+# 8) plant a second, different persona-selector-v2.py -> ONE-SELECTOR must fire.
+import shutil, tempfile
+_probe = Path(tempfile.mkdtemp(prefix="mirror-drift-"))
+try:
+    _rels = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "--", "*persona-selector-v2.py"],
+        capture_output=True, text=True, check=True).stdout.split()
+    for _i, _rel in enumerate(_rels):
+        _dst = _probe / "repo" / _rel
+        _dst.parent.mkdir(parents=True, exist_ok=True)
+        _dst.write_bytes((REPO / _rel).read_bytes())
+        if _i == len(_rels) - 1:          # drift exactly one copy
+            with open(_dst, "a", encoding="utf-8") as _fh:
+                _fh.write("\n# injected drift\n")
+    subprocess.run(["git", "-C", str(_probe / "repo"), "init", "-q"],
+                   check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(_probe / "repo"), "add", "-A"],
+                   check=True, capture_output=True)
+    expect_catches("ONE-SELECTOR", check_one_selector_sha(_probe / "repo"))
+finally:
+    shutil.rmtree(_probe, ignore_errors=True)
 
 # 7) break a department union -> DEPT-UNION must fire.
 umut = dict(DEPT); umut["finance-legal"] = ["finance"]  # union spans finance/legal

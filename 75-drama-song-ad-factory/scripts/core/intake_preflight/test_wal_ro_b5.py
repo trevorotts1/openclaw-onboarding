@@ -99,33 +99,41 @@ def main():
     sdb = sealed / "control" / "state.sqlite3"
     os.chmod(sealed / "control", 0o555)
     try:
-        try:
-            sqlite3.connect("file:%s?mode=ro" % sdb, uri=True,
-                            timeout=5).execute(
-                "PRAGMA schema_version").fetchone()
-            raise AssertionError("fixture does not reproduce the failure")
-        except sqlite3.Error:
-            pass                        # control: the raw open really fails
-
-        check("1: the fallback reads the store",
-              F._ro_connect(sdb).execute(
-                  "SELECT state FROM stages WHERE stage='research'"
-              ).fetchone(), ("READY",))
-
-        with F._ro_connect(sdb) as reader:
+        # Root ignores directory mode bits (CAP_DAC_OVERRIDE), so chmod 0o555
+        # cannot reproduce CANTOPEN as root. Guard the uid-dependent fixture
+        # control and assertions rather than fail on a wall root walks through;
+        # the fallback itself is proven wherever this runs as a normal user.
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            print("SKIP: unwritable-dir WAL fixture needs a non-root uid "
+                  "(root bypasses chmod; not a false pass)")
+        else:
             try:
-                reader.execute("UPDATE stages SET state='DONE' WHERE stage='research'")
-            except sqlite3.OperationalError as exc:
-                assert exc.sqlite_errorcode & 0xff == sqlite3.SQLITE_READONLY, str(exc)
-            else:
-                raise AssertionError("read-only fallback allowed a database write")
+                sqlite3.connect("file:%s?mode=ro" % sdb, uri=True,
+                                timeout=5).execute(
+                    "PRAGMA schema_version").fetchone()
+                raise AssertionError("fixture does not reproduce the failure")
+            except sqlite3.Error:
+                pass                    # control: the raw open really fails
 
-        env = F.cmd_next(type("A", (), {"run_dir": str(sealed),
-                                        "method": None, "run_id": "run-wal"})())
-        check("2: next is not state-unreadable",
-              env["reason_code"] == "state-unreadable", False)
-        check("3: next answers the real next stage",
-              env.get("data", {}).get("stage") or env.get("stage"), "research")
+            check("1: the fallback reads the store",
+                  F._ro_connect(sdb).execute(
+                      "SELECT state FROM stages WHERE stage='research'"
+                  ).fetchone(), ("READY",))
+
+            with F._ro_connect(sdb) as reader:
+                try:
+                    reader.execute("UPDATE stages SET state='DONE' WHERE stage='research'")
+                except sqlite3.OperationalError as exc:
+                    assert exc.sqlite_errorcode & 0xff == sqlite3.SQLITE_READONLY, str(exc)
+                else:
+                    raise AssertionError("read-only fallback allowed a database write")
+
+            env = F.cmd_next(type("A", (), {"run_dir": str(sealed),
+                                            "method": None, "run_id": "run-wal"})())
+            check("2: next is not state-unreadable",
+                  env["reason_code"] == "state-unreadable", False)
+            check("3: next answers the real next stage",
+                  env.get("data", {}).get("stage") or env.get("stage"), "research")
     finally:
         os.chmod(sealed / "control", 0o755)
 

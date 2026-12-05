@@ -1,0 +1,1 @@
+../../../../department-groups/marketing-growth/_archive/stage1-drafts/social-media/pinterest-specialist.md

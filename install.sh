@@ -3985,11 +3985,92 @@ _extract_zip() {
     fi
     note "Extracting via python3 zipfile (unzip not available — normal on fresh Linux containers)"
     SRC_ZIP="$1" DEST_DIR="$2" python3 - <<'PYEOF' 2>/dev/null && return 0
-import os, zipfile
+import os, stat, zipfile
+
+# F-16 (Fable plan 2026-12-05): zipfile.extractall writes every entry as a
+# REGULAR FILE, so a git symbolic link (mode 120000) lands as a small text
+# stand-in holding its target path. The install then ships a text file where an
+# old SOP path must open. Recreate real links, then refuse to return success
+# while any link-mode entry is still a regular file.
+links = []
 with zipfile.ZipFile(os.environ["SRC_ZIP"]) as z:
-    z.extractall(os.environ["DEST_DIR"])
+    for info in z.infolist():
+        if stat.S_ISLNK(info.external_attr >> 16):
+            links.append(info.filename)
+            continue
+        z.extract(info, os.environ["DEST_DIR"])
+    for name in links:
+        target = z.read(name).decode("utf-8")
+        out = os.path.join(os.environ["DEST_DIR"], name)
+        parent = os.path.dirname(out)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        if os.path.lexists(out):
+            os.remove(out)
+        os.symlink(target, out)
+
+stand_ins = [n for n in links
+             if not os.path.islink(os.path.join(os.environ["DEST_DIR"], n))]
+if stand_ins:
+    raise SystemExit("link stand-ins survived extraction: %d (first: %s)"
+                     % (len(stand_ins), stand_ins[0]))
 PYEOF
     return 1
+}
+
+# ----------------------------------------------------------
+# F-16 (Fable plan 2026-12-05): overlay a source tree that CARRIES SYMLINKS on
+# top of a destination that may already hold a real file or folder at the same
+# name. BSD cp -R preserves a source link only when nothing blocks the name;
+# where a real folder sits there it fails outright ("unlink: ... Operation not
+# permitted") and the old SOP path never becomes a link. Clear every blocker
+# BEFORE the copy: a folder is merge-then-replaced (anything the box holds that
+# the link target does not already have is carried into the target, so the link
+# can be created without losing box-local work), a file is simply replaced.
+# ----------------------------------------------------------
+_oc_prepare_overlay_links() {
+    # $1 = source path (a tree, or a single entry that is itself a link),
+    # $2 = the DESTINATION PATH THAT CORRESPONDS TO $1 (may not exist yet).
+    local _src="$1" _dst="$2" _rel _tgt
+    # The entry itself may be the link (skill-level names like `personas` are
+    # directory links): $2 is then the exact destination name to clear.
+    if [ -L "$_src" ]; then
+        [ -e "$_dst" ] || [ -L "$_dst" ] || return 0
+        [ -L "$_dst" ] && return 0
+        if [ -d "$_dst" ]; then
+            _tgt="$(cd "$(dirname "$_src")" && cd "$(readlink "$_src")" 2>/dev/null && pwd -P)" || _tgt=""
+            if [ -n "$_tgt" ] && [ -d "$_tgt" ]; then
+                ( cd "$_dst" && find . -type f -print0 ) | while IFS= read -r -d '' _rel; do
+                    _rel="${_rel#./}"
+                    [ -e "$_tgt/$_rel" ] && continue
+                    mkdir -p "$_tgt/$(dirname "$_rel")" \
+                      && cp -p "$_dst/$_rel" "$_tgt/$_rel" \
+                      || warn "F-16: could not carry $1/$_rel into its link target"
+                done
+            fi
+        fi
+        rm -rf "$_dst"
+        return 0
+    fi
+    [ -d "$_src" ] || return 0
+    ( cd "$_src" && find . -type l -print0 ) 2>/dev/null | while IFS= read -r -d '' _rel; do
+        _rel="${_rel#./}"
+        [ -e "$_dst/$_rel" ] || [ -L "$_dst/$_rel" ] || continue
+        [ -L "$_dst/$_rel" ] && continue
+        if [ -d "$_dst/$_rel" ]; then
+            _tgt="$(cd "$_src/$(dirname "$_rel")" && cd "$(readlink "$_src/$_rel")" 2>/dev/null && pwd -P)" || _tgt=""
+            if [ -n "$_tgt" ] && [ -d "$_tgt" ]; then
+                ( cd "$_dst/$_rel" && find . -type f -print0 ) | while IFS= read -r -d '' _f; do
+                    _f="${_f#./}"
+                    [ -e "$_tgt/$_f" ] && continue
+                    mkdir -p "$_tgt/$(dirname "$_f")" \
+                      && cp -p "$_dst/$_rel/$_f" "$_tgt/$_f" \
+                      || warn "F-16: could not carry $_rel/$_f into its link target"
+                done
+            fi
+        fi
+        rm -rf "$_dst/$_rel"
+    done
 }
 _extract_zip "$TEMP_ZIP" "$TEMP_EXTRACT" || warn "All extraction methods failed — the structure check below will catch it."
 
@@ -4003,6 +4084,11 @@ fi
 # -R (NOT -r): the move keeps every old SOP path as a relative symbolic link, and
 # BSD cp -r dereferences links while cp -R preserves them. -R also preserves them
 # on GNU cp. WF-12 / Fable plan, SUP-1796414607.
+# F-16: a re-install over an older layout already holds a REAL folder at some
+# link names (the pre-move layout), so clear those blockers first — cp -R cannot
+# replace a real folder with a link and would leave the old copy in place.
+mkdir -p "$ONBOARDING_DIR"
+_oc_prepare_overlay_links "$TEMP_EXTRACT/openclaw-onboarding-main" "$ONBOARDING_DIR"
 cp -R "$TEMP_EXTRACT/openclaw-onboarding-main/"* "$ONBOARDING_DIR/"
 rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
 
@@ -4190,6 +4276,10 @@ X11EOF
             *)
                 # -R preserves the relative symlink that keeps an old SOP path
                 # open (cp -r / plain cp dereference it into a real copy).
+                # F-16: on a re-install the old path is often still a REAL folder
+                # left by the pre-move layout, and cp -R cannot unlink it — clear
+                # the blocker (merge-then-replace) or the link is never created.
+                _oc_prepare_overlay_links "$ITEM" "$SKILLS_DIR/$SKILL_NAME/$ITEM_NAME"
                 cp -R "$ITEM" "$SKILLS_DIR/$SKILL_NAME/"
                 ;;
         esac
@@ -4397,6 +4487,7 @@ fi
 # v10.5.1: Install shared-utils to skills root for v2.1 helper imports
 if [ -d "$ONBOARDING_DIR/shared-utils" ]; then
     mkdir -p "$SKILLS_DIR/shared-utils"
+    _oc_prepare_overlay_links "$ONBOARDING_DIR/shared-utils" "$SKILLS_DIR/shared-utils"
     cp -R "$ONBOARDING_DIR/shared-utils/." "$SKILLS_DIR/shared-utils/"
     chmod +x "$SKILLS_DIR/shared-utils/"*.sh 2>/dev/null || true
     chmod +x "$SKILLS_DIR/shared-utils/"*.py 2>/dev/null || true
@@ -4476,6 +4567,7 @@ fi
 # wiring FAILed with a FATAL looking for funnel/presentation/video/ad SOPs.
 if [ -d "$ONBOARDING_DIR/universal-sops" ]; then
     mkdir -p "$SKILLS_DIR/universal-sops"
+    _oc_prepare_overlay_links "$ONBOARDING_DIR/universal-sops" "$SKILLS_DIR/universal-sops"
     cp -R "$ONBOARDING_DIR/universal-sops/." "$SKILLS_DIR/universal-sops/"
     success "universal-sops installed to $SKILLS_DIR/universal-sops"
 fi
