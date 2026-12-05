@@ -1,1 +1,1 @@
-# tests package for presentation_job
+../../../../../../../../templates/role-library/presentations/scripts/tests/__init__.py
