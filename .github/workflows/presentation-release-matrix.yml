@@ -131,7 +131,7 @@ jobs:
       - name: Build pinned Hostinger image
         run: |
           set -euo pipefail
-          docker build -f 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.hostinger -t pres043-hostinger .
+          docker build -f 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.hostinger -t pres043-hostinger .
 
       - name: Record image identity receipt
         run: |
@@ -166,7 +166,7 @@ jobs:
       - name: Build pinned Contabo image
         run: |
           set -euo pipefail
-          docker build -f 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.contabo -t pres043-contabo .
+          docker build -f 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.contabo -t pres043-contabo .
 
       - name: Record image identity receipt
         run: |

@@ -265,8 +265,15 @@ if [ -s "$OLD_HASH" ]; then
     bad "default output changed vs pre-F-16 — a pre-existing stamp would read as drift: $(diff "$W/h-old.txt" "$W/h-new.txt" | head -4 | tr '\n' ' ')"
   fi
   OLD42=$(awk -F'|' '$1=="42-personal-assistant-library"{print $2}' "$W/h-old.txt")
-  [ "$OLD42" = "empty" ] && ok "pre-F-16 hash of skill 42 is 'empty' (381 links, 0 files — the gap)" \
-                         || bad "pre-F-16 hash of skill 42 was '$OLD42', expected 'empty'"
+  # F-10 made Skill 42's three entry files real files, so the pre-F-16 hash is no
+  # longer 'empty'. The gap is unchanged: the 380 links still contribute nothing.
+  # Prove that by hashing a copy with every link removed: the same hash.
+  NOLINK_FIXTURE="$W/hashnolink"; mkdir -p "$NOLINK_FIXTURE"
+  cp -R "$HASH_FIXTURE/42-personal-assistant-library" "$NOLINK_FIXTURE/"
+  find "$NOLINK_FIXTURE/42-personal-assistant-library" -type l -exec rm {} + 2>/dev/null
+  NOLINK42=$(bash "$OLD_HASH" "$NOLINK_FIXTURE" 2>/dev/null | awk -F'|' '$1=="42-personal-assistant-library"{print $2}')
+  [ -n "$OLD42" ] && [ "$OLD42" = "$NOLINK42" ] && ok "pre-F-16 hash of skill 42 ignores its links entirely (equal with all links removed — the gap)" \
+                         || bad "pre-F-16 hash of skill 42 was '$OLD42' but '$NOLINK42' with links removed; the old hash was expected to ignore links"
 
   # v2 must change when a link is repointed, and v1 must NOT.
   cp -R "$HASH_FIXTURE" "$W/hashrepoint"
