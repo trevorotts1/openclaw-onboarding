@@ -43,8 +43,11 @@ on:
       - update-skills.sh
       - lib-presentation-schedules.sh
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.plist.template
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.plist.template
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-intake-poll.plist.template
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-intake-poll.plist.template
       - tests/unit/presentation-schedules-installed.test.sh
       - tests/unit/pres034-scheduler-reconcile.test.sh
       - .github/workflows/presentation-schedules-guard.yml
@@ -55,8 +58,11 @@ on:
       - update-skills.sh
       - lib-presentation-schedules.sh
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.plist.template
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.plist.template
       - 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-intake-poll.plist.template
+      - 23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-intake-poll.plist.template
       - tests/unit/presentation-schedules-installed.test.sh
       - tests/unit/pres034-scheduler-reconcile.test.sh
       - .github/workflows/presentation-schedules-guard.yml

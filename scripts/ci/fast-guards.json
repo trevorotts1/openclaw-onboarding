@@ -955,7 +955,9 @@
      "shared-utils/test_exemplar_injection.py",
      "23-ai-workforce-blueprint/scripts/persona_blend.py",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "universal-sops/funnel-automation-build-quality-rubric.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/funnel-automation-build-quality-rubric.md",
      "tests/unit/fab-qc.test.py",
      "tests/unit/fab-artifact.test.py",
      "tests/unit/persona-crosswalk.test.py",
@@ -1001,7 +1003,9 @@
      "shared-utils/test_exemplar_injection.py",
      "23-ai-workforce-blueprint/scripts/persona_blend.py",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "universal-sops/funnel-automation-build-quality-rubric.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/funnel-automation-build-quality-rubric.md",
      "tests/unit/fab-qc.test.py",
      "tests/unit/fab-artifact.test.py",
      "tests/unit/persona-crosswalk.test.py",
@@ -1055,6 +1059,7 @@
      "35-social-media-planner/scripts/pregen_prompt_gate.py",
      "35-social-media-planner/scripts/test_pregen_prompt_gate.py",
      "23-ai-workforce-blueprint/templates/role-library/graphics/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/graphics/**",
      "23-ai-workforce-blueprint/scripts/hash-content-manifest.py",
      ".github/workflows/gip-band-routing-reconciliation-guard.yml"
     ]
@@ -1071,6 +1076,7 @@
      "35-social-media-planner/scripts/pregen_prompt_gate.py",
      "35-social-media-planner/scripts/test_pregen_prompt_gate.py",
      "23-ai-workforce-blueprint/templates/role-library/graphics/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/graphics/**",
      "23-ai-workforce-blueprint/scripts/hash-content-manifest.py",
      ".github/workflows/gip-band-routing-reconciliation-guard.yml"
     ]
@@ -1111,7 +1117,9 @@
      "67-kie-video/scripts/validate_prompt.py",
      "68-kie-audio/scripts/validate_audio_request.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/prompt_gate.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/prompt_gate.py",
      ".github/workflows/kie-prompt-enforcer-guard.yml"
     ]
    }
@@ -1135,6 +1143,7 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "23-ai-workforce-blueprint/templates/persona-library/**",
      "23-ai-workforce-blueprint/scripts/register-library-additions.py",
      "23-ai-workforce-blueprint/scripts/test-library-register.sh",
@@ -1474,6 +1483,7 @@
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/scripts/resume-workforce-build.sh",
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "tests/unit/test_pending_sops_runner.py",
      ".github/workflows/pending-sops-runner-guard.yml"
     ]
@@ -1488,6 +1498,7 @@
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/scripts/resume-workforce-build.sh",
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "tests/unit/test_pending_sops_runner.py",
      ".github/workflows/pending-sops-runner-guard.yml"
     ]
@@ -1550,10 +1561,15 @@
      "23-ai-workforce-blueprint/scripts/testdata/persona-categories.v12.fixture.json",
      "23-ai-workforce-blueprint/scripts/testdata/persona-match-regression-corpus.json",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/backfill-schema14-registers.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/backfill-schema14-registers.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/schema14_register_assignments.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/schema14_register_assignments.py",
      "shared-utils/persona_grounding_health_probe.py",
      "shared-utils/fleet_refresh_runner.py",
      "tests/unit/persona-match-score-log.test.py",
@@ -1581,10 +1597,15 @@
      "23-ai-workforce-blueprint/scripts/testdata/persona-categories.v12.fixture.json",
      "23-ai-workforce-blueprint/scripts/testdata/persona-match-regression-corpus.json",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/backfill-schema14-registers.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/backfill-schema14-registers.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/schema14_register_assignments.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/schema14_register_assignments.py",
      "shared-utils/persona_grounding_health_probe.py",
      "shared-utils/fleet_refresh_runner.py",
      "tests/unit/persona-match-score-log.test.py",
@@ -1610,9 +1631,11 @@
      "update-skills.sh",
      "shared-utils/embedding_engine.py",
      "22-book-to-persona-coaching-leadership-system/CORE_UPDATES.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/CORE_UPDATES.md",
      "23-ai-workforce-blueprint/persona-matching-protocol.md",
      "23-ai-workforce-blueprint/full-funnel-pipeline/funnel_rubrics.py",
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "tests/unit/persona-task-mode-wiring.test.sh",
      "tests/unit/section-tagger-indexer-agreement.test.sh",
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
@@ -1630,9 +1653,11 @@
      "update-skills.sh",
      "shared-utils/embedding_engine.py",
      "22-book-to-persona-coaching-leadership-system/CORE_UPDATES.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/CORE_UPDATES.md",
      "23-ai-workforce-blueprint/persona-matching-protocol.md",
      "23-ai-workforce-blueprint/full-funnel-pipeline/funnel_rubrics.py",
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "tests/unit/persona-task-mode-wiring.test.sh",
      "tests/unit/section-tagger-indexer-agreement.test.sh",
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
@@ -1902,8 +1927,11 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/intelligence_engines_check.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/intelligence_engines_check.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/phase_verifiers.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/phase_verifiers.py",
      "tests/unit/presentation-intelligence-engines-workspace.test.sh",
      ".github/workflows/presentation-intelligence-engines-workspace-guard.yml"
     ]
@@ -1914,8 +1942,11 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/intelligence_engines_check.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/intelligence_engines_check.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/phase_verifiers.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/phase_verifiers.py",
      "tests/unit/presentation-intelligence-engines-workspace.test.sh",
      ".github/workflows/presentation-intelligence-engines-workspace-guard.yml"
     ]
@@ -1934,8 +1965,10 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
      "23-ai-workforce-blueprint/scripts/deck-intake-turngate.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
      "tests/unit/presentation-type-contract.test.sh",
      ".github/workflows/presentation-type-contract-guard.yml"
     ]
@@ -1946,8 +1979,10 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
      "23-ai-workforce-blueprint/scripts/deck-intake-turngate.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py",
      "tests/unit/presentation-type-contract.test.sh",
      ".github/workflows/presentation-type-contract-guard.yml"
     ]
@@ -1972,17 +2007,28 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
      ".github/workflows/presentations-lockstep.yml",
      "universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
      "universal-sops/presentation-slide-craft/MASTER-QC-AUTOFAIL-RULESET.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/MASTER-QC-AUTOFAIL-RULESET.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/*.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/*.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/sops/*.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/sops/*.md",
      "universal-sops/presentation-slide-craft/*.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/*.md",
      "universal-sops/presentation-slide-craft/*.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/*.json",
      "universal-sops/presentation-design-system/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-design-system/**",
      "universal-sops/presentation-image-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-image-library/**",
      "universal-sops/PRESENTATION-MASTER-DOCTRINE.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/PRESENTATION-MASTER-DOCTRINE.md",
      "universal-sops/CLIENT-WEBINAR-DECK-SOP.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/CLIENT-WEBINAR-DECK-SOP.md",
      "51-signature-presentation/**",
      "23-ai-workforce-blueprint/scripts/presentation-canonical-entry.sh"
     ]
@@ -2151,6 +2197,7 @@
      "23-ai-workforce-blueprint/scripts/department-floor.py",
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "tests/unit/refresh-stale-roles.test.sh",
      ".github/workflows/refresh-stale-roles-retirement-guard.yml"
     ]
@@ -2165,6 +2212,7 @@
      "23-ai-workforce-blueprint/scripts/department-floor.py",
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "tests/unit/refresh-stale-roles.test.sh",
      ".github/workflows/refresh-stale-roles-retirement-guard.yml"
     ]
@@ -2213,7 +2261,9 @@
     "branches": null,
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/migrate-rescue-staticdata.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/migrate-rescue-staticdata.py",
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/rescue_ledger.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/rescue_ledger.py",
      "tests/unit/rescue-migration-rr023.test.py",
      ".github/workflows/rescue-rangers-rr023-gates.yml"
     ]
@@ -2222,7 +2272,9 @@
     "branches": null,
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/migrate-rescue-staticdata.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/migrate-rescue-staticdata.py",
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/rescue_ledger.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/rescue_ledger.py",
      "tests/unit/rescue-migration-rr023.test.py",
      ".github/workflows/rescue-rangers-rr023-gates.yml"
     ]
@@ -2271,6 +2323,7 @@
     "branches": null,
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/**",
      "scripts/rescue-rangers-harness.sh",
      "scripts/rr-triage.sh",
      "tests/unit/rr030-*.test.sh",
@@ -2285,6 +2338,7 @@
     "branches": null,
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/**",
      "scripts/rescue-rangers-harness.sh",
      "scripts/rr-triage.sh",
      "tests/unit/rr030-*.test.sh",
@@ -2357,6 +2411,7 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "23-ai-workforce-blueprint/scripts/gen-retired-artifacts-ledger.py",
      "23-ai-workforce-blueprint/scripts/hash-content-manifest.py",
      ".github/workflows/retired-artifacts-ledger-guard.yml"
@@ -2368,6 +2423,7 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
      "23-ai-workforce-blueprint/scripts/gen-retired-artifacts-ledger.py",
      "23-ai-workforce-blueprint/scripts/hash-content-manifest.py",
      ".github/workflows/retired-artifacts-ledger-guard.yml"
@@ -2590,6 +2646,7 @@
      "23-ai-workforce-blueprint/scripts/floor-fill-driver.py",
      "23-ai-workforce-blueprint/suggested-roles/**",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "tests/unit/test_build_library_role_floor.py",
      "tests/unit/test_reconcile_role_floor.py",
      ".github/workflows/skill23-role-floor-guard.yml"
@@ -2606,6 +2663,7 @@
      "23-ai-workforce-blueprint/scripts/floor-fill-driver.py",
      "23-ai-workforce-blueprint/suggested-roles/**",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "tests/unit/test_build_library_role_floor.py",
      "tests/unit/test_reconcile_role_floor.py",
      ".github/workflows/skill23-role-floor-guard.yml"
@@ -3055,8 +3113,11 @@
     "branches": null,
     "paths": [
      "22-book-to-persona-coaching-leadership-system/personas/**/persona-blueprint.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**/persona-blueprint.md",
      "22-book-to-persona-coaching-leadership-system/personas/_section-map.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/_section-map.json",
      "22-book-to-persona-coaching-leadership-system/scripts/build-section-map.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/scripts/build-section-map.py",
      "shared-utils/persona_for_job.py",
      "23-ai-workforce-blueprint/CHANGELOG.md",
      "tests/unit/u14-blueprint-section-map.test.py",
@@ -3067,8 +3128,11 @@
     "branches": null,
     "paths": [
      "22-book-to-persona-coaching-leadership-system/personas/**/persona-blueprint.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**/persona-blueprint.md",
      "22-book-to-persona-coaching-leadership-system/personas/_section-map.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/_section-map.json",
      "22-book-to-persona-coaching-leadership-system/scripts/build-section-map.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/scripts/build-section-map.py",
      "shared-utils/persona_for_job.py",
      "23-ai-workforce-blueprint/CHANGELOG.md",
      "tests/unit/u14-blueprint-section-map.test.py",
@@ -3248,7 +3312,9 @@
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/scripts/test_role_workspace_symlinks.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
      "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
@@ -3267,7 +3333,9 @@
      "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
      "23-ai-workforce-blueprint/scripts/test_role_workspace_symlinks.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
      "23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
      "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
@@ -4052,6 +4120,7 @@
      "45-design-intelligence-library/**",
      "07-kie-setup/INSTALL.md",
      "22-book-to-persona-coaching-leadership-system/SKILL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/SKILL.md",
      "37-zhc-closeout/SKILL.md",
      "05-ghl-setup/INSTALL.md",
      "05-ghl-setup/EXAMPLES.md",
@@ -4067,6 +4136,7 @@
      "45-design-intelligence-library/**",
      "07-kie-setup/INSTALL.md",
      "22-book-to-persona-coaching-leadership-system/SKILL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/SKILL.md",
      "37-zhc-closeout/SKILL.md",
      "05-ghl-setup/INSTALL.md",
      "05-ghl-setup/EXAMPLES.md",
@@ -4092,6 +4162,7 @@
      "45-design-intelligence-library/**",
      "07-kie-setup/INSTALL.md",
      "22-book-to-persona-coaching-leadership-system/SKILL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/SKILL.md",
      "37-zhc-closeout/SKILL.md",
      "05-ghl-setup/INSTALL.md",
      "05-ghl-setup/EXAMPLES.md",
@@ -4107,6 +4178,7 @@
      "45-design-intelligence-library/**",
      "07-kie-setup/INSTALL.md",
      "22-book-to-persona-coaching-leadership-system/SKILL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/SKILL.md",
      "37-zhc-closeout/SKILL.md",
      "05-ghl-setup/INSTALL.md",
      "05-ghl-setup/EXAMPLES.md",
@@ -4195,9 +4267,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4213,8 +4289,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4242,9 +4321,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4260,8 +4343,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4299,9 +4385,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4317,8 +4407,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4346,9 +4439,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4364,8 +4461,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4403,9 +4503,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4421,8 +4525,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4450,9 +4557,13 @@
      "23-ai-workforce-blueprint/scripts/gemini-section-indexer.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/persona_fleet.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/publish-personas-to-fleet.sh",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/hash-universal-sops-manifest.py",
      "tests/unit/embedding-hard-gate.test.sh",
      "tests/unit/embedding-ollama-local-mode.test.py",
@@ -4468,8 +4579,11 @@
      "tests/unit/persona-embedding-drift-probe.test.py",
      "tests/unit/publish-personas-to-fleet.test.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py",
      "22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/run-orchestrator.sh",
      "22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/reap-orchestrators.sh",
      "shared-utils/sop-embed-once/**",
      "32-command-center-setup/scripts/ingest-sop-library.sh",
      "32-command-center-setup/HEARTBEAT.md",
@@ -4509,6 +4623,7 @@
      "23-ai-workforce-blueprint/scripts/prove-board-join.py",
      "23-ai-workforce-blueprint/department-naming-map.json",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "32-command-center-setup/scripts/seed-workspaces.py",
      "scripts/probe/p206-floor-short-probe.py",
      "scripts/probe/test-p206-floor-short-probe.sh",
@@ -4532,6 +4647,7 @@
      "23-ai-workforce-blueprint/scripts/prove-board-join.py",
      "23-ai-workforce-blueprint/department-naming-map.json",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      "32-command-center-setup/scripts/seed-workspaces.py",
      "scripts/probe/p206-floor-short-probe.py",
      "scripts/probe/test-p206-floor-short-probe.sh",
@@ -4933,6 +5049,7 @@
      "shared-utils/signature_launch*/**",
      "shared-utils/client_intake/**",
      "universal-sops/funnel-craft/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/funnel-craft/**",
      "scripts/bump-version.sh",
      "scripts/check-doc-currency-guards.sh",
      ".github/workflows/launch-family-seams.yml"
@@ -5038,8 +5155,11 @@
     ],
     "paths": [
      "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "22-book-to-persona-coaching-leadership-system/INSTALL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md",
      "shared-utils/prebuilt-index/INDEX-MANIFEST.json",
      "shared-utils/prebuilt-index/assert-install-doc-consistency.py",
      ".github/workflows/persona-set-asset-consistency-guard.yml"
@@ -5049,8 +5169,11 @@
     "branches": null,
     "paths": [
      "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
      "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
      "22-book-to-persona-coaching-leadership-system/INSTALL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md",
      "shared-utils/prebuilt-index/INDEX-MANIFEST.json",
      "shared-utils/prebuilt-index/assert-install-doc-consistency.py",
      ".github/workflows/persona-set-asset-consistency-guard.yml"
@@ -5104,10 +5227,15 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py",
      "51-signature-presentation/intake/sp-8-questions.json",
      "51-signature-presentation/scripts/intake_trace_check.py",
      "tests/unit/u054-interview-a11y.test.sh",
@@ -5120,10 +5248,15 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/deck-intake-questions.json",
      "23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/intake/question_sequence.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/deck-intake-driver.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_one_question_intake.py",
      "51-signature-presentation/intake/sp-8-questions.json",
      "51-signature-presentation/scripts/intake_trace_check.py",
      "tests/unit/u054-interview-a11y.test.sh",
@@ -5144,14 +5277,23 @@
     ],
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/pdf_export.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/pdf_export.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presenter_guide.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presenter_guide.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/ocr_verify.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/ocr_verify.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/auto_resume.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/auto_resume.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/cc_board.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/cc_board.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres043_release_matrix.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres043_release_matrix.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/pres043_live_smoke.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/pres043_live_smoke.py",
      "lib-presentation-schedules.sh",
      ".github/workflows/presentation-release-matrix.yml"
     ]
@@ -5160,14 +5302,23 @@
     "branches": null,
     "paths": [
      "23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/pdf_export.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/pdf_export.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presenter_guide.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presenter_guide.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/ocr_verify.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/ocr_verify.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/auto_resume.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/auto_resume.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/cc_board.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/cc_board.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres043_release_matrix.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres043_release_matrix.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/pres043_live_smoke.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/pres043_live_smoke.py",
      "lib-presentation-schedules.sh",
      ".github/workflows/presentation-release-matrix.yml"
     ]
@@ -5193,30 +5344,46 @@
     "paths": [
      "scripts/ci/presentations-drift-gates.sh",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
      "universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
      "universal-sops/presentation-slide-craft/MANIFEST-SOURCE.txt",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/MANIFEST-SOURCE.txt",
      "universal-sops/_content-manifest.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/_content-manifest.json",
      "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
      "universal-sops/presentation-slide-craft/SOP-SLIDE-05-PROCESS-MANIFEST.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/SOP-SLIDE-05-PROCESS-MANIFEST.md",
      "scripts/check-duplicate-sop-drift.py",
      "23-ai-workforce-blueprint/templates/role-library/*/sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/*/sops/**",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/duplicate-sop-authority.json",
      "scripts/ci/phase_doc_sync.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/DEPARTMENT-COUNTS-CANONICAL.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/DEPARTMENT-COUNTS-CANONICAL.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/director-of-presentations.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/director-of-presentations.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/pptx-assembly-specialist.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/pptx-assembly-specialist.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/slide-image-creator.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/slide-image-creator.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/qc-specialist-prompt-presentations.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/qc-specialist-prompt-presentations.md",
      "scripts/check-shared-script-drift.py",
      "scripts/shared-script-authority.json",
      "23-ai-workforce-blueprint/templates/presentation-render/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/slides.schema.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/slides.schema.json",
      "06-ghl-install-pages/tools/ghl_media.py",
      "51-signature-presentation/**",
      "23-ai-workforce-blueprint/scripts/register-library-additions.py",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      ".github/workflows/presentations-drift-gates.yml",
      "23-ai-workforce-blueprint/scripts/presentation-canonical-entry.sh"
     ]
@@ -5242,30 +5409,46 @@
     "paths": [
      "scripts/ci/presentations-drift-gates.sh",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
      "universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json",
      "universal-sops/presentation-slide-craft/MANIFEST-SOURCE.txt",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/MANIFEST-SOURCE.txt",
      "universal-sops/_content-manifest.json",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/_content-manifest.json",
      "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
      "universal-sops/presentation-slide-craft/SOP-SLIDE-05-PROCESS-MANIFEST.md",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/presentation-slide-craft/SOP-SLIDE-05-PROCESS-MANIFEST.md",
      "scripts/check-duplicate-sop-drift.py",
      "23-ai-workforce-blueprint/templates/role-library/*/sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/*/sops/**",
      "universal-sops/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
      "scripts/duplicate-sop-authority.json",
      "scripts/ci/phase_doc_sync.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/DEPARTMENT-COUNTS-CANONICAL.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/DEPARTMENT-COUNTS-CANONICAL.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/director-of-presentations.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/director-of-presentations.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/pptx-assembly-specialist.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/pptx-assembly-specialist.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/slide-image-creator.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/slide-image-creator.md",
      "23-ai-workforce-blueprint/templates/role-library/presentations/qc-specialist-prompt-presentations.md",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/qc-specialist-prompt-presentations.md",
      "scripts/check-shared-script-drift.py",
      "scripts/shared-script-authority.json",
      "23-ai-workforce-blueprint/templates/presentation-render/**",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py",
      "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/slides.schema.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/slides.schema.json",
      "06-ghl-install-pages/tools/ghl_media.py",
      "51-signature-presentation/**",
      "23-ai-workforce-blueprint/scripts/register-library-additions.py",
      "23-ai-workforce-blueprint/templates/role-library/_index.json",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/_index.json",
      ".github/workflows/presentations-drift-gates.yml",
      "23-ai-workforce-blueprint/scripts/presentation-canonical-entry.sh"
     ]
@@ -5690,6 +5873,7 @@
      "UPDATE-PLAYBOOK.md",
      "Start Here.md",
      "22-book-to-persona-coaching-leadership-system/INSTALL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md",
      "32-command-center-setup/CORE_UPDATES.md",
      ".github/workflows/single-update-skills-entrypoint-guard.yml"
     ]
@@ -5708,6 +5892,7 @@
      "UPDATE-PLAYBOOK.md",
      "Start Here.md",
      "22-book-to-persona-coaching-leadership-system/INSTALL.md",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/INSTALL.md",
      "32-command-center-setup/CORE_UPDATES.md",
      ".github/workflows/single-update-skills-entrypoint-guard.yml"
     ]
@@ -5873,6 +6058,114 @@
      "main"
     ],
     "paths": null
+   }
+  }
+ },
+ {
+  "name": "wfc-no-directory-symlinks",
+  "was": "(new, WFC F-08 2026-12-05)",
+  "script": "scripts/ci/fast-guards.d/wfc-no-directory-symlinks.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**"
+    ]
+   }
+  }
+ },
+ {
+  "name": "wfc-alias-pair-parity",
+  "was": "(new, WFC F-09 2026-12-05)",
+  "script": "scripts/ci/fast-guards.d/wfc-alias-pair-parity.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**"
+    ]
+   }
+  }
+ },
+ {
+  "name": "wfc-skill-entry-files-real",
+  "was": "(new, WFC F-10 2026-12-05)",
+  "script": "scripts/ci/fast-guards.d/wfc-skill-entry-files-real.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "**/SKILL.md",
+     "**/INSTALL.md",
+     "**/skill-version.txt"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "**/SKILL.md",
+     "**/INSTALL.md",
+     "**/skill-version.txt"
+    ]
+   }
+  }
+ },
+ {
+  "name": "wfc-path-filter-coverage",
+  "was": "(new, WFC F-14 2026-12-05)",
+  "script": "scripts/ci/fast-guards.d/wfc-path-filter-coverage.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.json",
+     ".github/workflows/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.json",
+     ".github/workflows/**"
+    ]
    }
   }
  }
