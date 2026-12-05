@@ -302,6 +302,30 @@
       ],
       "reason": "the minimum context budget for a language-model call, not a KIE prompt",
       "status": "not a prompt gate"
+    },
+    {
+      "path": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_teleprompter.py",
+      "names": [
+        "TELEPROMPTER_MIN_BYTES"
+      ],
+      "reason": "a teleprompter file size, not a KIE prompt (moved copy under department-groups; SOP-move alias), status unchanged",
+      "status": "not a prompt gate"
+    },
+    {
+      "path": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/curate.py",
+      "names": [
+        "min_sz"
+      ],
+      "reason": "a curated-asset file size, not a prompt (moved copy under department-groups; SOP-move alias), status unchanged",
+      "status": "not a prompt gate"
+    },
+    {
+      "path": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/context_pack.py",
+      "names": [
+        "MIN_AVAILABLE_CHARS"
+      ],
+      "reason": "the minimum context budget for a language-model call, not a KIE prompt (moved copy under department-groups; SOP-move alias), status unchanged",
+      "status": "not a prompt gate"
     }
   ],
   "data_files": [
