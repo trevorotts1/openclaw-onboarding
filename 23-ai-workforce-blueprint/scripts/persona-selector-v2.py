@@ -49,6 +49,7 @@ Usage:
         --format json
 """
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -2547,6 +2548,48 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
 
     top = picked  # selected persona (may not be score-rank #1 if sampled)
 
+    # ── P-05 (Fable review 2026-12-05, R-06): HONEST TIE HANDLING ─────────────
+    # The fallback scorer is flat: on a legal / presentation / bookkeeping task
+    # many personas tie at ~0.59, and the alphabetical first one used to win with
+    # no signal that the answer was arbitrary. When the top three are within 0.01
+    # AND there is no meaning ranking (Stage C produced nothing), say so:
+    #   tie: true + warning LOW_CONFIDENCE_SELECTION;
+    # and break the tie deterministically by the number of the persona's domain
+    # tags that overlap this department's pool, then by a stable hash of the task
+    # text + persona id (so equal-overlap picks are reproducible run to run, and
+    # never depend on alphabetical order).
+    tie_reported = False
+    if not have_semantic_rank and len(scored) >= 2:
+        top_score = scored[0]["score"]
+        contenders = [s for s in scored if (top_score - s["score"]) <= 0.01]
+        if len(contenders) >= 2:
+            tie_reported = True
+            personas_meta_tie: dict = {}
+            pc_file_tie = paths.get("persona_categories")
+            if pc_file_tie and Path(pc_file_tie).exists():
+                try:
+                    personas_meta_tie = (json.loads(
+                        Path(pc_file_tie).read_text(encoding="utf-8")).get("personas") or {})
+                except Exception:
+                    personas_meta_tie = {}
+            dept_tag_set = {_norm_tag(t) for t in _dept_tags(department)}
+            task_hash = hashlib.sha256((task or "").encode("utf-8")).hexdigest()
+
+            def _tie_key(s):
+                info = personas_meta_tie.get(s["persona_id"], {}) or {}
+                ptags = {_norm_tag(t) for t in (info.get("domain") or [])}
+                overlap = len(ptags & dept_tag_set)
+                stable = hashlib.sha256(
+                    (task_hash + s["persona_id"]).encode("utf-8")).hexdigest()
+                return (-overlap, stable)
+
+            tied_top = sorted(contenders, key=_tie_key)[0]
+            if tied_top["persona_id"] != top["persona_id"]:
+                top = tied_top
+                picked = tied_top
+                picked_idx = scored.index(tied_top)
+                was_sampled = False
+
     result = {
         "persona_id": top["persona_id"],
         "persona_name": top["persona_id"].replace("-", " ").title(),
@@ -2574,7 +2617,18 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
         },
         "breakdown": {"top_3": scored[:3]},
     }
-    if top["score"] < 0.5:
+    # P-05: the tie is reported on the selection itself (not only in the warning),
+    # so a caller can treat an honest tie differently from a confident pick even
+    # when the score is above 0.5.
+    if tie_reported:
+        result["tie"] = True
+        result.setdefault("tie_contenders", [c["persona_id"] for c in contenders])
+        if "warning" not in result:
+            result["warning"] = "LOW_CONFIDENCE_SELECTION"
+            result["message"] = (
+                "Top personas are within 0.01 and no meaning ranking was available "
+                "(tie broken by team-tag overlap, then a stable hash of the task).")
+    if top["score"] < 0.5 and not tie_reported:
         result["warning"] = "LOW_CONFIDENCE_SELECTION"
         result["message"] = f"Best persona scored {top['score']:.2f}. Consider adding more personas via Skill 22."
     return result
