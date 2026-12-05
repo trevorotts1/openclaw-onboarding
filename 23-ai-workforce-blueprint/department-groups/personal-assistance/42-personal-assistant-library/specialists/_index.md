@@ -20,7 +20,7 @@
 | 14 | Life Admin Archivist | 5 | `specialists/14-life-admin-archivist/` |
 | 15 | Christian Spiritual Life | 6 | `specialists/15-christian-spiritual-life/` |
 | 16 | Motivation Momentum | 4 | `specialists/16-motivation-momentum/` |
-| 17 | The Challenger | 4 | `specialists/17-the-challenger/` |
+| 17 | The Challenger | 6 | `specialists/17-the-challenger/` |
 | 18 | Family Life Stage | 6 | `specialists/18-family-life-stage/` |
 | 19 | Study Partner | 5 | `specialists/19-study-partner/` |
 | 20 | Passion Purpose | 4 | `specialists/20-passion-purpose/` |
@@ -34,4 +34,4 @@
 | 28 | Celebration Agent | 6 | `specialists/28-celebration-agent/` |
 | 29 | Greatness Agent | 6 | `specialists/29-greatness-agent/` |
 
-_Total: 29 specialists, 162 SOPs. This index is a navigation aid only._
+_Total: 29 specialists, 164 SOPs. This index is a navigation aid only._
