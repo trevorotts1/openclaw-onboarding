@@ -46,6 +46,16 @@ from pathlib import Path
 # so both read sites stay MRU-ordered and eviction is O(1) from the oldest end.
 _TASK_EMBED_CACHE_MAX = max(1, int(os.environ.get("SEMANTIC_TASK_FIT_CACHE_MAX", "256")))
 _TASK_EMBED_CACHE: "OrderedDict[tuple, object]" = OrderedDict()
+
+# D-07 (persona-selector funnel timings): how many embed CALLS this process has
+# made. Incremented where a vector is actually requested (a cache hit does not
+# count), reset by the selector at the start of each selection.
+EMBED_STATS = {"embed_calls": 0}
+
+
+def reset_embed_stats() -> None:
+    with _TASK_EMBED_LOCK:
+        EMBED_STATS["embed_calls"] = 0
 _GENAI_AVAILABLE = None  # tri-state: None=unknown, True=imported, False=failed
 
 # EMBED-FAIL-CACHE: process-local latch. True once an embed call has failed
@@ -162,6 +172,9 @@ def _task_embed(task_text: str, api_key: str, local_model: str = None, timeout_m
     with _TASK_EMBED_LOCK:
         vec = _task_cache_get(key)
         if vec is None:
+            # D-07: a real embed CALL, not a cache hit. Counted under the same
+            # non-reentrant lock _count_embed would take, so inline.
+            EMBED_STATS["embed_calls"] = EMBED_STATS.get("embed_calls", 0) + 1
             vec = (_embed_text_local(task_text, local_model) if local_model
                    else _embed_text(task_text, api_key, timeout_ms))
             if vec is not None:
