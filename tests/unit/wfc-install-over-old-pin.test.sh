@@ -194,8 +194,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 PY
 )
   echo "  archive declares $expected_links symlink entries"
-  [ "$expected_links" -eq 1762 ] && ok "the archive carries 1,762 symlink entries (the spec's count)" \
-                                 || bad "archive declares $expected_links symlinks, spec says 1,762"
+  # F-13: the count grows as links are added, so the test derives it from the
+  # working tree's own git modes instead of a literal (was 1762 at F-16).
+  tree_links=$(git -C "$REPO" ls-files -s | awk '$1 == "120000"' | wc -l | tr -d ' ')
+  [ "$expected_links" -eq "$tree_links" ] && ok "the archive carries $tree_links symlink entries (the tree's own count)" \
+                                          || bad "archive declares $expected_links symlinks, tree has $tree_links"
 
   # Run _extract_zip with unzip and ditto unreachable, so only python remains.
   HIDDEN="$W/hidden"; mkdir -p "$HIDDEN"
@@ -211,8 +214,8 @@ PY
                       || bad "python fallback extraction exit $zip_rc (see $W/zip.log)"
 
   got_links=$(find "$DEST" -type l 2>/dev/null | wc -l | tr -d ' ')
-  [ "$got_links" -eq 1762 ] && ok "python fallback yields 1,762 links" \
-                            || bad "python fallback yielded $got_links links, spec says 1,762"
+  [ "$got_links" -eq "$tree_links" ] && ok "python fallback yields $tree_links links" \
+                                     || bad "python fallback yielded $got_links links, tree has $tree_links"
 
   # A stand-in is a regular file whose CONTENT is the relative path of a sibling
   # entry AND whose archive mode said 120000. Check by git mode, not by shape.

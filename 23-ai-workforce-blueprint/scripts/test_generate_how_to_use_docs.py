@@ -3,7 +3,7 @@
 
 The writer added a "Part of the X department" line; --check compared against
 the renderer output without it, so writing one guide turned --check red. Both
-paths now build the document through _expected_document().
+paths now build the document through _expected_text().
 
 Run: python3 -B 23-ai-workforce-blueprint/scripts/test_generate_how_to_use_docs.py
 """
@@ -46,12 +46,14 @@ def main():
         check("writer emits the department label",
               "Part of the Test department" in written)
         check("checker expects the same bytes the writer emits",
-              g._expected_document("marketing", {}) == written)
+              g._expected_text("marketing", {}) == written)
         check("--check is green right after a write", g.main(["--check"]) == 0)
 
-        # The old failure mode: stored text without the label must be stale.
-        Path(path).write_text(g.htu.render_how_to_use("marketing"), encoding="utf-8")
-        check("--check stays red for text missing the label", g.main(["--check"]) == 1)
+        # --check still accepts a legacy unlabeled render (R-04), so the stale
+        # failure mode is text that matches neither the labelled document nor
+        # that legacy render.
+        Path(path).write_text("# How to Use marketing\n\nstale body\n", encoding="utf-8")
+        check("--check stays red for stale text", g.main(["--check"]) == 1)
     finally:
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
