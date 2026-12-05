@@ -76,11 +76,11 @@ FAKE
 mk_flat_tree() {
   local tree="$1"
   mkdir -p "$tree"
-  python3 - "$tree" <<'PY'
+  python3 - "$tree" "$ROOT/23-ai-workforce-blueprint/scripts" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
-here = pathlib.Path(__file__).resolve().parent if "__file__" in dir() else None
-sys.path.insert(0, str(pathlib.Path("/Volumes/mac mini m4/Downloads/git trees and automations/workforce-consolidation-20261203/lanes/WFC-3101/23-ai-workforce-blueprint/scripts")))
+if len(sys.argv) > 2:
+    sys.path.insert(0, sys.argv[2])
 PY
   local py="$ROOT/23-ai-workforce-blueprint/scripts"
   python3 - "$py" "$tree" <<'PY'
