@@ -29,15 +29,19 @@ cd "$ROOT" || exit 2
 command -v git >/dev/null 2>&1 || { echo "wfc-alias-pair-parity: git missing (exit 2)" >&2; exit 2; }
 
 # Real files = git modes 100644/100755 (a symlink is 120000, absent is unlisted).
-MODES="$(git ls-files -s -z -- '23-ai-workforce-blueprint' | tr '\0' '\n')"
-if [ -z "$MODES" ]; then
+# The listing is ~1 MB; Linux caps one environment string at 128 KB (execve
+# E2BIG, "Argument list too long"), so hand it to Python as a file, not an env var.
+MODES_FILE="$(mktemp)"
+trap 'rm -f "$MODES_FILE"' EXIT
+git ls-files -s -z -- '23-ai-workforce-blueprint' | tr '\0' '\n' > "$MODES_FILE"
+if [ ! -s "$MODES_FILE" ]; then
   echo "wfc-alias-pair-parity: no tracked files under 23-ai-workforce-blueprint (exit 2)" >&2
   exit 2
 fi
 
 # The work is a walk over every MOVE-MAP plus hashing; Python is the stdlib
 # tool that does it. It never writes.
-MODES="$MODES" ROOT="$ROOT" python3 - <<'PY'
+MODES_FILE="$MODES_FILE" ROOT="$ROOT" python3 - <<'PY'
 import hashlib
 import json
 import os
@@ -45,11 +49,12 @@ import sys
 
 ROOT = os.environ["ROOT"]
 modes = {}
-for line in os.environ["MODES"].splitlines():
-    if not line.strip():
-        continue
-    meta, path = line.split("\t", 1)
-    modes[path] = meta.split()[0]
+with open(os.environ["MODES_FILE"], encoding="utf-8", errors="surrogateescape") as fh:
+    for line in fh.read().splitlines():
+        if not line.strip():
+            continue
+        meta, path = line.split("\t", 1)
+        modes[path] = meta.split()[0]
 REAL = {"100644", "100755"}
 
 DG = os.path.join(ROOT, "23-ai-workforce-blueprint", "department-groups")

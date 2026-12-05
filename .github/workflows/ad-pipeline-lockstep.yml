@@ -35,9 +35,13 @@ on:
       - "48-facebook-ad-generator/test-fixtures/run-foreman-stubbed.py"
       - "48-facebook-ad-generator/qc-facebook-ad-generator.sh"
       - "universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json"
       - "universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md"
       - "universal-sops/fb-ad-craft/SOP-FBAD-*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/SOP-FBAD-*.md"
       - "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/*.md"
       - ".github/workflows/ad-pipeline-lockstep.yml"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -58,9 +62,13 @@ on:
       - "48-facebook-ad-generator/test-fixtures/run-foreman-stubbed.py"
       - "48-facebook-ad-generator/qc-facebook-ad-generator.sh"
       - "universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json"
       - "universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md"
       - "universal-sops/fb-ad-craft/SOP-FBAD-*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/universal-sops/fb-ad-craft/SOP-FBAD-*.md"
       - "23-ai-workforce-blueprint/templates/role-library/paid-advertisement/*.md"
+      - "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/paid-advertisement/*.md"
       - ".github/workflows/ad-pipeline-lockstep.yml"
 
 concurrency:
