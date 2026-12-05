@@ -493,70 +493,42 @@ DEPT_DOMAIN_TAGS = {
     "account-management": ["communication", "coaching", "strategy-innovation"],
     "billing-finance": ["finance", "operations"],
     "bugs": ["productivity-systems", "strategy-innovation", "operations"],
-    "client-experience-booking": ["leadership"],
     "crm": ["sales", "communication", "operations"],
-    "founding-member-concierge": ["leadership"],
     "healer": ["coaching", "personal-development", "mindset"],
-    "launch-operations": ["leadership"],
     "listings": ["marketing", "sales", "copywriting"],
     "logistics-fulfillment": ["operations", "productivity-systems"],
     "master-orchestrator": ["leadership"],
     "openclaw-maintenance": ["productivity-systems", "strategy-innovation", "operations"],
     "podcast": ["copywriting", "communication", "marketing"],
     "presentations": ["copywriting", "marketing", "communication"],
-    "product-production": ["leadership"],
     "quality-control": ["productivity-systems", "operations", "strategy-innovation"],
     "scheduling-dispatch": ["operations", "productivity-systems", "leadership"],
     "social-media": ["marketing", "communication", "copywriting"],
     # ── SPECIALTY-KEY COVERAGE SYNC (2026-12-04, Trevor SUP-1796395908) ──────
     # templates/role-library/_index.json now carries 68 department entries that
     # canonicalise to 68 canonical slugs. The entries ABOVE cover 33 of them; the
-    # 35 identities below are SPECIALTY-level keys, not the ten consolidated
-    # departments — the selector map is specialty-keyed. 33 are library-only
-    # identities build-workforce.py does NOT key, so they mirror its own
-    # dept_to_domains.get(slug, ["leadership"]) fallback. The 2 floor specialties
-    # build-workforce.py DOES key — app-development and funnels — mirror their
-    # real pools EXACTLY (app-development: strategy-innovation + productivity-
-    # systems; funnels: strategy-innovation + marketing + productivity-systems).
-    # Same doctrine as the 2026-07-03 sync above: the matrix (pool authoring) and
-    # this selector (Stage B filter) pre-qualify the SAME persona pool per slug.
-    # To enrich any of the 33 fallback identities, add them to build-workforce.py
-    # dept_to_domains FIRST, then mirror here, so the two sides never re-diverge.
+    # rest are SPECIALTY-level keys, not the ten consolidated departments — the
+    # selector map is specialty-keyed.
+    #
+    # P-01 (Fable review 2026-12-05, R-01/R-05): the 38 ["leadership"]-only
+    # entries that used to sit here narrowed a craft team's pool from 104 to the
+    # 36 leadership personas — 23 of 24 copywriting personas, 41 of 46 marketing
+    # personas and 32 of 40 sales personas became unreachable. Those 38 are
+    # DELETED; `_dept_tags()` now resolves such a team to its HOME department's
+    # union in department-groups.json (public-relations -> marketing-growth,
+    # copywriting -> marketing-growth, ...), so the team inherits a real craft
+    # pool. The FOUR kept below are deliberate leadership pools whose home group
+    # is leadership-planning or the orchestrator floor:
+    #   ai-ceo, brainstorming, future-launches, master-orchestrator.
+    # The two floor specialties build-workforce.py DOES key — app-development and
+    # funnels — mirror their real pools EXACTLY. Same doctrine as the 2026-07-03
+    # sync above: the matrix (pool authoring) and this selector (Stage B filter)
+    # pre-qualify the SAME persona pool per slug.
     "ai-ceo": ["leadership"],
-    "ai-workforce-build-office": ["leadership"],
-    "anthology": ["leadership"],
     "app-development": ["strategy-innovation", "productivity-systems"],
-    "automated-webinar": ["leadership"],
-    "black-woman-ink": ["leadership"],
     "brainstorming": ["leadership"],
-    "client-meeting-intelligence": ["leadership"],
-    "coaching": ["leadership"],
-    "community-builder": ["leadership"],
-    "content-clips": ["leadership"],
-    "copywriting": ["leadership"],
-    "courses": ["leadership"],
-    "fleet-operations-and-rescue": ["leadership"],
     "funnels": ["strategy-innovation", "marketing", "productivity-systems"],
     "future-launches": ["leadership"],
-    "leadership-development": ["leadership"],
-    "linkedin-crm": ["leadership"],
-    "my-ai-coach": ["leadership"],
-    "no-script": ["leadership"],
-    "podcast-sandbox-pilot": ["leadership"],
-    "product-development": ["leadership"],
-    "public-relations": ["leadership"],
-    "publishing-studio": ["leadership"],
-    "quiz-builder": ["leadership"],
-    "relationships": ["leadership"],
-    "rescue-rangers": ["leadership"],
-    "school-of-ai": ["leadership"],
-    "signature-quotes-hooks": ["leadership"],
-    "speaker-engagements": ["leadership"],
-    "speeches-thought-leadership-studio": ["leadership"],
-    "spiritual-development": ["leadership"],
-    "trevors-books": ["leadership"],
-    "zero-human-workforce": ["leadership"],
-    "zoom-google-meetings": ["leadership"],
     # ── TEN DEPARTMENT IDENTIFIERS (Fable plan WF-07, SUP-1796414607) ──────────
     # A task may arrive with a department identifier instead of a specialty. Each
     # identifier's pool is the UNION of its specialties' domain tags, so such a
@@ -577,6 +549,71 @@ DEPT_DOMAIN_TAGS = {
     "sales-partnerships": ["sales", "communication", "strategy-innovation", "marketing"],
     "technology-automation": ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
 }
+
+# ── P-01: explicit map entry WINS, otherwise the team's HOME department union ──
+# department-groups.json (one folder up from scripts/) is the single source the
+# ten departments are generated from. A team that is not itself a key inherits
+# the domain union of the department that owns it, so a craft team keeps a craft
+# pool instead of falling to the generic [] (which made Stage B a no-op) or to
+# ["leadership"] (which cut its pool to the 36 leadership personas).
+# Cached: the file is read at most once per process. A missing/unreadable file
+# returns {} so every lookup falls back to [] — never a crash, never a write.
+_DEPT_HOME_INDEX = None
+
+
+def _dept_home_index() -> dict:
+    """identity -> home department id, from department-groups.json.
+
+    Every specialty, library_only, compatibility and industry identity of a
+    department maps to that department's id; a department id maps to itself.
+    First home wins (the ten groups do not overlap by contract; the mirror test
+    T9 proves it anyway).
+    """
+    global _DEPT_HOME_INDEX
+    if _DEPT_HOME_INDEX is not None:
+        return _DEPT_HOME_INDEX
+    index: dict = {}
+    try:
+        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        data = json.loads(groups_path.read_text(encoding="utf-8"))
+        for dept_id, group in (data.get("departments") or {}).items():
+            if not isinstance(group, dict):
+                continue
+            index.setdefault(dept_id, dept_id)
+            for key in ("specialties", "library_only", "compatibility", "industry"):
+                for identity in (group.get(key) or []):
+                    if isinstance(identity, str):
+                        index.setdefault(identity, dept_id)
+    except Exception:
+        index = {}
+    _DEPT_HOME_INDEX = index
+    return index
+
+
+def _dept_tags(department: str) -> list:
+    """Domain tags for a department slug (P-01, Fable review R-01/R-05).
+
+    Resolution order:
+      1. an explicit DEPT_DOMAIN_TAGS entry wins;
+      2. otherwise the team's home department in department-groups.json, and
+         THAT department's explicit entry;
+      3. otherwise [] (the historical generic fallback — Stage B then keys off
+         the task category alone).
+    A missing department-groups.json returns [] rather than raising: the
+    selector must keep working on a partially installed box.
+    """
+    if not department:
+        return []
+    explicit = DEPT_DOMAIN_TAGS.get(department)
+    if explicit:
+        return list(explicit)
+    home = _dept_home_index().get(department)
+    if home and home != department:
+        inherited = DEPT_DOMAIN_TAGS.get(home)
+        if inherited:
+            return list(inherited)
+    return []
+
 
 # Maps infer-task-category.py category slugs → set of persona domain tags.
 # Only maps to domains that ACTUALLY EXIST in persona-categories.json:
@@ -1139,8 +1176,9 @@ def _category_filter(candidates: list, department: str, task_text: str,
     if not categories_data:
         return candidates  # never-to-zero: Skill 22 not yet run
 
-    # Build normalised department tag set
-    raw_dept_tags = DEPT_DOMAIN_TAGS.get(department, [])
+    # Build normalised department tag set (P-01: explicit entry, else the team's
+    # home department union — see _dept_tags()).
+    raw_dept_tags = _dept_tags(department)
     dept_tags = {_norm_tag(t) for t in raw_dept_tags}
 
     # Add task-category-derived domain tags (Defect 3)
