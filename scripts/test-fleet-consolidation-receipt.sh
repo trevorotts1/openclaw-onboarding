@@ -203,13 +203,16 @@ cat > "$BIN/gh" <<'EOF'
 #!/usr/bin/env bash
 case "${GH_STUB_MODE:-success}" in
   fail)
-    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"wfc-consolidation-e2e","status":"completed","conclusion":"failure"},{"name":"fast-guards","conclusion":"success"}]}'
+    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"wfc-consolidation-e2e","status":"completed","conclusion":"failure"},{"name":"fast-guards (all folded guards)","conclusion":"success"}]}'
     ;;
   missing)
-    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"fast-guards","conclusion":"success"}]}'
+    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"fast-guards (all folded guards)","conclusion":"success"}]}'
+    ;;
+  lookalike)
+    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"wfc-consolidation-e2e","conclusion":"success"},{"name":"fast-guards-other","conclusion":"success"}]}'
     ;;
   *)
-    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"wfc-consolidation-e2e","conclusion":"success"},{"name":"fast-guards","conclusion":"success"}]}'
+    printf '%s\n' '{"check_runs":[{"name":"wfc-consolidation-guard","conclusion":"success"},{"name":"wfc-consolidation-e2e","conclusion":"success"},{"name":"fast-guards (all folded guards)","conclusion":"success"}]}'
     ;;
 esac
 exit 0
@@ -234,6 +237,9 @@ fi
 PATH="$BIN:$PATH" GH_STUB_MODE=missing FCR_REPO=f07/test \
   bash "$RECEIPT" --workspace "$BOX" --precheck deadbeef > /dev/null 2> "$TMP/precheck-missing.err"
 want_eq "10e precheck fails when a gate is missing" "$?" "1"
+PATH="$BIN:$PATH" GH_STUB_MODE=lookalike FCR_REPO=f07/test \
+  bash "$RECEIPT" --workspace "$BOX" --precheck deadbeef > /dev/null 2> "$TMP/precheck-look.err"
+want_eq "10f fast-guards-other alone does not count as fast-guards" "$?" "1"
 
 if [ "$FAILS" -eq 0 ]; then
   printf 'PASS receipt test\n'

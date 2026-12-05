@@ -167,7 +167,12 @@ def verdict(gate):
     seen = None
     for run in runs:
         name = (run.get("name") or "").strip()
-        if name == gate or name.startswith(gate + " /") or name.endswith("/ " + gate):
+        # Exact name, "<gate> / job", "workflow / <gate>", or the real
+        # "<gate> (description)" form (fast-guards is "fast-guards (all folded
+        # guards)"). A look-alike such as "fast-guards-other" never counts.
+        if (name == gate or name.startswith(gate + " /")
+                or name.startswith(gate + " ") or name.startswith(gate + " (")
+                or name.endswith("/ " + gate)):
             conclusion = run.get("conclusion")
             if conclusion == "success":
                 return "success"
