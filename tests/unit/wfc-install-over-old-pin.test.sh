@@ -40,7 +40,6 @@ bad() { echo "  FAIL: $1" >&2; FAIL=1; }
 PIN=1fdaa68d
 ZIP_URL="https://github.com/trevorotts1/openclaw-onboarding/archive/refs/heads/main.zip"
 SOP_MAP="$(cd "$REPO/.." && pwd)/control/SOP-MAP.csv"
-[ -f "$SOP_MAP" ] || SOP_MAP="/Volumes/mac mini m4/Downloads/git trees and automations/workforce-consolidation-20261203/control/SOP-MAP.csv"
 
 # ── the installer functions under test, lifted verbatim out of install.sh ────
 extract_fn() {  # extract_fn <file> <function-name>
