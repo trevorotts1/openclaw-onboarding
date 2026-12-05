@@ -118,17 +118,50 @@ def new_specialty_path(departments_dir, specialty):
 def ensure_specialty_dirs(departments_dir, specialty):
     """Create the new-layout folder plus the old-path relative link; return it.
 
-    An old path that already holds anything (a migrated box's link, an
-    unmigrated real folder) is left untouched, so a re-run never clobbers a
-    tree. Only a specialty whose department differs from its own name gets a
-    link; a department container is never linked to itself.
+    A real old-path folder is MOVED into the new layout and replaced by the
+    relative link, the same move ``migrate-departments-to-ten.py`` makes — a
+    build must never leave two real folders for one specialty (the stale old
+    one is what kept a retired department on disk). A half-migrated tree merges
+    only the entries the new folder lacks, so the new layout always wins and a
+    re-run never clobbers a tree. Only a specialty whose department differs
+    from its own name gets a link; a department container is never linked to
+    itself.
     """
     root = Path(departments_dir)
     department = department_of(specialty)
     new = root / department / specialty
-    new.mkdir(parents=True, exist_ok=True)
     old = root / specialty
-    if department != specialty and not old.exists() and not old.is_symlink():
+    if department == specialty:
+        new.mkdir(parents=True, exist_ok=True)
+        return new
+    linked = old.is_symlink()
+    if not linked and not old.exists():
+        linked = True  # nothing to move: the old path is the link to create
+    if not linked and old.is_dir():
+        if not new.exists():
+            try:
+                new.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(old, new)
+                linked = True
+            except OSError:
+                pass
+        else:
+            for child in sorted(old.iterdir()):
+                target = new / child.name
+                if target.exists() or target.is_symlink():
+                    continue
+                try:
+                    os.rename(child, target)
+                except OSError:
+                    pass
+            try:
+                if not any(old.iterdir()):
+                    old.rmdir()
+                    linked = True
+            except OSError:
+                pass
+    new.mkdir(parents=True, exist_ok=True)
+    if linked:
         try:
             old.symlink_to(os.path.relpath(new, root), target_is_directory=True)
         except OSError:

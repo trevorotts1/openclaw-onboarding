@@ -47,6 +47,10 @@ try:
     bw.DEPARTMENTS_DIR = str(departments)
 
     answers = {"company_name": "WF-10 Fixture Co", "industry": "software"}
+    # A pre-existing flat department must be MIGRATED, not duplicated: the
+    # build moves it into the new layout and leaves the old path a link.
+    (departments / "marketing").mkdir()
+    (departments / "marketing" / "AGENTS.md").write_text("owner agents\n", encoding="utf-8")
     built = []
     # master-orchestrator/ceo write outside the scratch tree; a real build
     # provisions them separately and they are not specialties under test.
@@ -106,6 +110,11 @@ try:
 
     link_files = [p.name for p in departments.iterdir() if p.is_symlink() and p.is_file()]
     check(not link_files, f"no old path is a file link (file links: {link_files})")
+
+    legacy = departments / "marketing"
+    check(legacy.is_symlink(), "a pre-existing flat department is migrated to a link")
+    check((departments / "marketing-growth" / "marketing" / "AGENTS.md").is_file(),
+          "the flat department's files moved into the new layout")
 
     before = sorted(str(p.relative_to(tmp)) for p in tmp.rglob("*"))
     for dept_id, specialty in built:
