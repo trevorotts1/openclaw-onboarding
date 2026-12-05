@@ -1,1 +1,1 @@
-../../../../department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/qc-specialist-sales.md
+../../sales/qc-specialist-sales.md

@@ -1,1 +1,1 @@
-../../../../department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/graphics/brand-identity-specialist-logo-color-type.md
+../../../../department-groups/creative-media/_archive/stage1-drafts/graphics/brand-identity-specialist-logo-color-type.md

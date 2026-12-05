@@ -50,20 +50,24 @@ class ProviderFrameBindingTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='s75-frame-binding-')
         self.addCleanup(self.temp.cleanup)
         self.run = Path(self.temp.name) / 'run'
+        self.prepare_run()
+
+    def prepare_run(self, shot_overrides=None):
         confirmed_run(self.run, song=False)
         for stage in ('research', 'creative-strategy', 'script-lyrics'):
             complete_stage(self.run, stage)
         approve_script(self.run)
         for stage in ('music', 'continuity-bible', 'storyboard', 'image-keyframes'):
             complete_stage(self.run, stage)
-        approve_storyboard(self.run)
+        approve_storyboard(self.run, shot_overrides=shot_overrides)
         self.authority = production_process.admit_production(self.run, 'video-generation')
         self.assertTrue(self.authority['ok'], self.authority)
         gate = json.loads((self.run / 'storyboard/gate.json').read_text())
         prompt = 'The character takes a hopeful step in her own office. ' * 100
         self.request = {'model': 'minimax-h3/image-to-video', 'shot_id': 's1',
                         'input': {'prompt': prompt, 'duration': 4, 'resolution': '768P',
-                                  'first_frame_url': 'https://example.invalid/never-approved-image.png'},
+                                  'first_frame_url': 'https://example.invalid/never-approved-image.png',
+                                  'last_frame_url': 'https://example.invalid/never-approved-ending.png'},
                         'storyboard': {'shots': gate['shots'][:1], 'review': gate['review']},
                         'card_receipt': {'answers': {'video_style': 'Lifelike 3D', 'audio_style': 'Soul Ballad',
                                                     'length': 120, 'video_model': 'MiniMax H3 768P'},
@@ -71,7 +75,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
                         'prompt_receipt': {'prompt_sha256': hashlib.sha256(prompt.encode()).hexdigest(),
                                            'check': {'verdict': 'PASS', 'reasons': []}}}
 
-    def submit_until_plan(self, request):
+    def submit_until_plan(self, request, estimated_cost=100):
         with patch.object(dispatch.L, 'plan', return_value={'outcome': 'parked', 'reason_code': 'OFFLINE_ZERO_SPEND_TRAP', 'next_action': ''}) as plan, patch.object(dispatch.L, 'reserve', side_effect=AssertionError('no reserve')) as reserve, patch.object(dispatch, '_call', side_effect=AssertionError('no transport')) as transport, \
                 patch.object(subprocess, 'run', side_effect=AssertionError('external subprocess forbidden')) as processes, \
                 patch.object(subprocess, 'Popen', side_effect=AssertionError('external process forbidden')) as popen, \
@@ -80,7 +84,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
             result = dispatch.dispatch(model=request['model'], request=request,
                                        save_dir=self.run / 'video', ledger_db=self.run / 'spend.sqlite3',
                                        run_id=self.run.name, logical_key='probe/video', attempt_id='',
-                                       estimated_cost=1, prompt=request['input']['prompt'],
+                                       estimated_cost=estimated_cost, prompt=request['input']['prompt'],
                                        stage='video-generation', state_store=self.run / 'control/state.sqlite3',
                                        video_job=True)
         self.assertEqual(reserve.call_count, 0)
@@ -97,7 +101,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
             self.assertEqual(args[0], 'upload')
             path = args[args.index('--file') + 1]
             seen.append(Path(path).read_bytes())
-            return 0, {'data': {'download_url': 'https://kieai.redpandaai.co/uploaded-picture-' + sid + '.png'}}, ''
+            return 0, {'data': {'download_url': 'https://kieai.redpandaai.co/uploaded-picture-' + sid + '-' + role + '.png'}}, ''
         # Exercise the actual default uploader path, trapping only the lower
         # transport. This is a zero-network protocol test, not a live upload.
         with patch.object(subprocess, 'run', side_effect=AssertionError('external subprocess forbidden')) as processes, \
@@ -126,12 +130,17 @@ class ProviderFrameBindingTest(unittest.TestCase):
         self.assertEqual(calls, 0)
 
     def test_actual_approved_still_upload_admits_only_to_offline_plan_trap(self):
-        binding = self.uploaded()
+        start, end = self.uploaded(), self.uploaded(role='end')
+        self.assertNotEqual(start['url'], end['url'])
         request = deepcopy(self.request)
-        request['input']['first_frame_url'] = binding['url']
-        request['frame_bindings'] = {'first_frame_url': binding}
+        request['input'].update(first_frame_url=start['url'], last_frame_url=end['url'])
+        request['frame_bindings'] = {'first_frame_url': start, 'last_frame_url': end}
         result, calls = self.submit_until_plan(request)
         self.assertEqual(result['reason_code'], 'OFFLINE_ZERO_SPEND_TRAP', result)
+        request['input'].pop('last_frame_url')
+        missing, missing_calls = self.submit_until_plan(request)
+        self.assertEqual(missing['reason_code'], 'END_FRAME_URL_MISSING', missing)
+        self.assertEqual(missing_calls, 0)
         self.assertEqual(calls, 1)
         self.assertFalse(result['evidence']['accepted_production'])
 
@@ -148,25 +157,17 @@ class ProviderFrameBindingTest(unittest.TestCase):
         request['input']['last_frame_url'] = 'https://example.invalid/unapproved-ending.png'
         request['frame_bindings'] = {'first_frame_url': binding, 'last_frame_url': binding}
         result, calls = self.submit_until_plan(request)
-        # MiniMax H3 takes one picture per request: an end picture is refused by name
-        self.assertEqual(result['reason_code'], 'BOTH_FRAMES_IN_ONE_REQUEST', result)
+        self.assertIn(result['reason_code'],
+                      ('PROVIDER_FRAME_APPROVAL_STALE', 'PROVIDER_FRAME_UPLOAD_UNVERIFIED'), result)
         self.assertEqual(calls, 0)
 
     # --- Trevor 2026-12-01: an approved START and an approved END picture ---
 
     def two_picture_run(self):
-        """Re-approve the same run as an Agnes-style two-picture run."""
-        from storyboard_director import approval_runner as AR
-        receipt = self.run / 'control/card-receipt.json'
-        record = json.loads(receipt.read_text())
-        record['agnes'] = {'answer': 'yes'}
-        receipt.write_text(json.dumps(record))
-        self.assertEqual(AR.run(str(self.run), lambda m, i: None)['action'], 'waiting')
-        self.assertEqual(AR.run(str(self.run), lambda m, i: None, reply='GO')['action'], 'approved')
-        self.authority = production_process.admit_production(self.run, 'video-generation')
-        self.assertTrue(self.authority['ok'], self.authority)
-        self.assertTrue(self.authority['approved_storyboard']['end_stills_path'].endswith('end-stills.json'))
-        return self.authority['approved_storyboard'], self.request['storyboard']['shots']
+        """H3 now naturally runs through the same governed two-picture approval."""
+        approved = self.authority['approved_storyboard']
+        self.assertTrue(approved['end_stills_path'].endswith('end-stills.json'))
+        return approved, self.request['storyboard']['shots']
 
     def frame_request(self, fields, bindings, run_id=None):
         return {'run_id': run_id or self.authority['run_id'], 'shot_id': 's1',
@@ -194,8 +195,8 @@ class ProviderFrameBindingTest(unittest.TestCase):
         self.assertEqual(refusal['reason_code'], 'PROVIDER_FRAME_UPLOAD_UNVERIFIED', refusal)
 
     def test_an_end_picture_with_no_approved_end_entry_is_refused(self):
-        approved = self.authority['approved_storyboard']       # the H3 run: one picture per shot
-        self.assertNotIn('end_stills_path', approved)
+        approved = dict(self.authority['approved_storyboard'])
+        approved.pop('end_stills_path')  # deliberately supply no approved end manifest
         selected = self.request['storyboard']['shots']
         binding = self.uploaded()
         request = self.frame_request({'first_frame_url': binding['url'], 'last_frame_url': 'https://fixture.invalid/end.png'},
@@ -217,7 +218,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
     def test_a_one_picture_model_refuses_an_end_picture_by_name(self):
         approved = self.authority['approved_storyboard']
         selected = self.request['storyboard']['shots']
-        for model in ('minimax-h3/image-to-video', 'happyhorse-1-1/image-to-video'):
+        for model in ('happyhorse-1-1/image-to-video',):
             request = self.frame_request({'first_frame_url': 'https://fixture.invalid/a.png',
                                           'last_frame_url': 'https://fixture.invalid/b.png'}, {})
             refusal = dispatch.provider_frame_refusal(model, request, self.run, approved, selected)
@@ -260,6 +261,42 @@ class ProviderFrameBindingTest(unittest.TestCase):
             dispatch.upload_storyboard_frame(self.run, 's1', uploader=changing_uploader)
         self.assertEqual(caught.exception.code, 'PROVIDER_FRAME_CHANGED_DURING_UPLOAD')
         self.assertFalse((self.run / 'control/frame-uploads').exists())
+
+    def test_reference_shots_require_a_pinned_list_before_approval(self):
+        self.run = self.run.parent / "missing-reference-list"
+        from storyboard_director.approval_package import ApprovalError
+        with self.assertRaisesRegex(ApprovalError, "REFERENCE_IMAGE_URLS_REQUIRED"):
+            self.prepare_run({"s1": {"model": "minimax-h3/reference-to-video",
+                                      "route": "nine_picture"}})
+
+    def test_reference_shots_approve_the_exact_list_and_use_its_actual_price(self):
+        for count in (2, 9):
+            self.run = self.run.parent / ("reference-run-%d" % count)
+            refs = ["https://example.invalid/ref-%d.png" % i for i in range(count)]
+            ref_model = "minimax-h3/reference-to-video"
+            self.prepare_run({"s1": {"route": ref_model, "reference_image_urls": refs}})
+            approved = self.authority["approved_storyboard"]
+            shot_json = json.loads(Path(approved["shot_list_path"]).read_text())
+            from storyboard_director import approval_runner
+            self.assertNotIn("s1", approval_runner.current_end_stills(
+                str(self.run), shot_json["shots"]))
+            req = deepcopy(self.request)
+            req["model"] = ref_model
+            req["input"].pop("first_frame_url")
+            req["input"].pop("last_frame_url")
+            req["input"]["reference_image_urls"] = refs
+            price = (8 * 4 + 4 * max(0, count - 5) + 1) // 2
+            ready, calls = self.submit_until_plan(req, estimated_cost=price)
+            self.assertEqual((ready["reason_code"], calls), ("OFFLINE_ZERO_SPEND_TRAP", 1), ready)
+            cheap, calls = self.submit_until_plan(req, estimated_cost=price - 1)
+            self.assertEqual((cheap["reason_code"], calls), ("H3_REFERENCE_PRICE_UNDERSTATED", 0), cheap)
+            req["input"]["reference_image_urls"] = ["https://example.invalid/swapped.png", *refs[1:]]
+            stale, calls = self.submit_until_plan(req)
+            self.assertEqual((stale["reason_code"], calls), ("PROVIDER_REFERENCES_NOT_APPROVED", 0), stale)
+            req["input"]["reference_image_urls"] = refs
+            req["input"]["first_frame_url"] = "https://example.invalid/no-frame.png"
+            mixed, calls = self.submit_until_plan(req)
+            self.assertEqual((mixed["reason_code"], calls), ("REFERENCE_MIXED_WITH_FRAMES", 0), mixed)
 
     def test_text_to_video_and_existing_lipsync_path_have_no_new_frame_requirement(self):
         approved = self.authority['approved_storyboard']

@@ -971,11 +971,14 @@ def cmd_storyboard(a):
 
     def send(message, images):
         # M11/A4: every approval that shows pictures goes to the chat WITH the
-        # pictures attached; the studio page is a best-effort extra copy.
+        # pictures attached; the studio page is a best-effort extra copy. A
+        # two-picture shot carries a role in item[2]; the path is item[1] in
+        # both the anchor tuple and the older single-picture tuple.
+        pictures = [item[1] for item in images]
         if studio:
             try:
                 _studio_publish(run_dir, studio, "storyboard", message,
-                                [p for _n, p in images],
+                                pictures,
                                 choices=list(STUDIO_CHOICES["storyboard"]))
             except Exception as e:   # S75-037: a studio outage must not silence the chat
                 studio_failure["detail"] = str(e)[:300]
@@ -986,7 +989,7 @@ def cmd_storyboard(a):
         message = _AS.scrub_paths(message)      # the picture is attached, never a path
         if images:
             _AS.send_approval_request(run_dir, "storyboard", message,
-                                      media=[p for _n, p in images], target=target,
+                                      media=pictures, target=target,
                                       runner=_chat_runner)
         else:
             _AS.send_text_part(run_dir, message, target=target, runner=_chat_runner)

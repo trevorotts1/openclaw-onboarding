@@ -136,8 +136,8 @@ def end_frames_expected(run_dir):
 
     Order: an Agnes answer of yes (``agnes-video-2.5-flash`` takes
     ``first_frame`` + ``last_frame``) is True; a locked KIE model is decided by
-    ``frame_support`` (a model with no end field, MiniMax H3, is False and its
-    run keeps one picture); with neither, a written ``end-stills.json`` is
+    ``frame_support`` (MiniMax H3 image-to-video requires both); with neither,
+    a written ``end-stills.json`` is
     True."""
     rec = _read(_p(run_dir, "control", "card-receipt.json"), {}) or {}
     agnes = rec.get("agnes")
@@ -158,15 +158,16 @@ def end_frames_expected(run_dir):
     return None
 
 
-def _start_only(shots, contracts):
-    """Shots that keep one picture: lip-sync shots (audio-driven)."""
+def _start_only(shots, contracts, run_model=None):
+    """Shots that do not use the storyboard end frame role."""
+    from frame_support import h3_reference_shot
     out = set()
     for s in shots or []:
         c = (contracts or {}).get(s["shot_id"]) or {}
         flag = (s.get("lip_sync") or s.get("lipsync") or c.get("lip_sync")
                 or str(s.get("shot_type") or s.get("kind") or "").lower()
                 in ("lip_sync", "lipsync", "lip-sync"))
-        if flag:
+        if flag or h3_reference_shot(s, run_model=run_model):
             out.add(s["shot_id"])
     return out
 
@@ -179,7 +180,14 @@ def _end_args(run_dir, shots, contracts):
     end = _load_end(run_dir)
     if end is None and expected:
         end = {}
-    return end, _start_only(shots, contracts)
+    agnes = (_read(_p(run_dir, "control", "card-receipt.json"), {}) or {}).get("agnes")
+    run_model = "agnes-video-2.5-flash" if isinstance(agnes, dict) and agnes.get("answer") == "yes" else None
+    start_only = _start_only(shots, contracts, run_model)
+    # Excluded routes must never acquire an end-frame revision from an
+    # unrelated entry in a stale end-stills manifest.
+    if end is not None:
+        end = {sid: path for sid, path in end.items() if sid not in start_only}
+    return end, start_only
 
 
 def current_end_stills(run_dir, shots=None, contracts=None):
@@ -449,7 +457,9 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     end, start_only = _end_args(run_dir, shots, contracts)
     entries = AP.approval_entries(shots, contracts, stills, end_stills=end,
                                   start_only_shots=start_only)
-    pkg = AP.build(shots, contracts, stills, end_stills=end, start_only_shots=start_only)
+    agnes = (_read(_p(run_dir, "control", "card-receipt.json"), {}) or {}).get("agnes")
+    pkg = AP.build(shots, contracts, stills, end_stills=end, start_only_shots=start_only,
+                   show_agnes_clip_pairs=isinstance(agnes, dict) and agnes.get("answer") == "yes")
     if pkg["large"]:
         # The cards go first as plain text and say the pictures come next; the
         # question rides on the LAST contact sheet, so the question and the

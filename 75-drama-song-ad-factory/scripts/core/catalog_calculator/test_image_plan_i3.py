@@ -76,7 +76,7 @@ def test_keyframes_are_two_per_clip_for_a_model_that_takes_an_end_frame():
     assert two_shapes["keyframe_images"] == 16
     # a start-only model keeps one picture per clip and says why
     one = C.image_plan(4, ("9:16",), ["Ana"], SUN, frames_per_clip=1,
-                       end_frame_reason="END_FRAME_UNSUPPORTED:minimax-h3/image-to-video")
+                       end_frame_reason="END_FRAME_UNSUPPORTED:happyhorse-1-1/image-to-video")
     assert one["keyframe_images"] == 4 and one["frames_per_clip"] == 1
     assert one["end_frame_reason"].startswith("END_FRAME_UNSUPPORTED")
 

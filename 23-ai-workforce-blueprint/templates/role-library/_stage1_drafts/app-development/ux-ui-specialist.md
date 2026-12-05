@@ -1,1 +1,1 @@
-../../../../department-groups/technology-automation/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/app-development/ux-ui-specialist.md
+../../../../department-groups/technology-automation/_archive/stage1-drafts/app-development/ux-ui-specialist.md

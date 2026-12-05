@@ -1,1 +1,1 @@
-../../../../department-groups/customer-success/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/customer-support/live-chat-specialist.md
+../../customer-support/live-chat-specialist.md

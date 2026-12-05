@@ -94,7 +94,7 @@ def _expect(rate, per_clip, shot_s, frames, seconds):
 
 
 EXPECT = {  # (rate, per_clip, shot_s) -> the four models in order
-    "MiniMax H3": (0.04, False, 15, 1), "Seedance 2.5": (0.315, False, 15, 2),
+    "MiniMax H3": (0.04, False, 15, 2), "Seedance 2.5": (0.315, False, 15, 2),
     "Seedance 2.0 Mini": (0.041, False, 15, 2), "Google Veo 3.1": (0.30, True, 8, 2)}
 def _length_reply(seconds):
     question = next(q for q in IC.QUESTIONS if q["id"] == "length")
@@ -221,7 +221,10 @@ def _dispatch_choice(n, first_frame=None):
     IC.conversation(_campaign(_length_reply(60)) + [str(MODEL_N), str(n)], client_dir=CLIENT,
                     purpose_flow=True, state_store=state, run_id="run-vm")   # the client answers; run state is written
     shot_s = 6 if n == 1 else 8   # H3/Seedance take any whole second; Veo only 4, 6 or 8
-    req = VM.request_for_run(state, "run-vm", "A woman sings at a kitchen window. " * 6, shot_s, "9:16", first_frame)
+    start = (first_frame or "https://example.invalid/start.png") if n == 1 else first_frame
+    end = "https://example.invalid/end.png" if n == 1 else None
+    req = VM.request_for_run(state, "run-vm", "A woman sings at a kitchen window. " * 6,
+                             shot_s, "9:16", start, end)
     req["storyboard"] = {"shots": [{"shot_id": "s1", "status": "storyboard_approved"}],
                          "review": {"outcome": "pass", "reason_code": "storyboard-accepted"}}
     req["card_receipt"] = {"answers": {"video_style": "Lifelike 3D", "audio_style": "Soul Ballad",
@@ -282,6 +285,8 @@ def test_payload_minimax_h3():
     env, sub = _dispatch_choice(1)
     assert env["outcome"] == "ok", env
     assert sub["model"] == "minimax-h3/image-to-video" and sub["input"]["resolution"] == "768P"
+    assert sub["input"]["first_frame_url"] == "https://example.invalid/start.png"
+    assert sub["input"]["last_frame_url"] == "https://example.invalid/end.png"
 
 
 def test_unsupported_durations_refused_before_any_call():
@@ -361,9 +366,8 @@ def test_veo_request_carries_both_pictures_in_image_urls():
     assert req["input"]["generation_type"] == "FIRST_AND_LAST_FRAMES_2_VIDEO"
 
 
-def test_h3_keeps_the_start_picture_and_records_the_end_as_unsupported():
+def test_h3_requires_both_frames_in_one_request():
     req = VM.build_request(VM.model_for(1), "p", 6, "9:16", START_URL, END_URL)
     assert req["input"]["first_frame_url"] == START_URL, req
-    assert "last_frame_url" not in req["input"], req
-    assert req["end_frame"] == "unsupported"
-    assert req["end_frame_reason"].startswith("END_FRAME_UNSUPPORTED:")
+    assert req["input"]["last_frame_url"] == END_URL, req
+    assert "end_frame" not in req

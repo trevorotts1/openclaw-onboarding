@@ -196,7 +196,7 @@ def approve_script(run):
     return doc
 
 
-def approve_storyboard(run):
+def approve_storyboard(run, shot_overrides=None):
     """Use the existing whole-package presentation and GO handler, no media."""
     from storyboard_director import approval_runner
     run = Path(run)
@@ -212,6 +212,7 @@ def approve_storyboard(run):
                       "image_model_capability_request": {}, "video_model_capability_request": {},
                       "continuity_constraints": [], "negative_constraints": [], "cost_estimate": 10,
                       "qc_requirements": ["speaker-visibility"], "status": "planned"})
+        shots[-1].update((shot_overrides or {}).get(sid, {}))
         contracts[sid] = {"lyric_text": "line %d" % n,
                           "viewer_understanding": "she chooses her next step %d" % n,
                           "character_action": "Christine takes step %d" % n, "visible_emotion": "hope"}

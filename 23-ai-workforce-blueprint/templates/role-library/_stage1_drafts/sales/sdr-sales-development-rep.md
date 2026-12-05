@@ -1,1 +1,1 @@
-../../../../department-groups/sales-partnerships/23-ai-workforce-blueprint/templates/role-library/_stage1_drafts/sales/sdr-sales-development-rep.md
+../../sales/sdr-sales-development-rep.md

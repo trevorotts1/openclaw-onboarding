@@ -1906,6 +1906,22 @@ def provider_frame_refusal(model, request, root, approved, selected):
     import frame_support as FS
     req = request if isinstance(request, dict) else {}
     inp = req.get("input") if isinstance(req.get("input"), dict) else {}
+    h3_issue = FS.h3_input_problem(model, inp)
+    if h3_issue:
+        return _process_refusal(*h3_issue)
+    if model in (FS.H3_IMAGE_TO_VIDEO, FS.H3_REFERENCE_TO_VIDEO):
+        sid = req.get("shot_id") or (selected[0]["shot_id"] if len(selected) == 1 else None)
+        shot = next((row for row in selected if row["shot_id"] == sid), None)
+        if shot is None:
+            return _process_refusal("PROVIDER_FRAME_SHOT_MISMATCH",
+                                    "Bind this H3 request to the selected approved shot_id.")
+        approved_refs = FS.h3_reference_shot(shot)
+        if approved_refs != (model == FS.H3_REFERENCE_TO_VIDEO):
+            return _process_refusal("H3_INPUT_ROUTE_MISMATCH",
+                                    "The H3 model must match this approved storyboard shot's two-picture or reference route.")
+        if approved_refs and inp["reference_image_urls"] != shot.get("reference_image_urls"):
+            return _process_refusal("PROVIDER_REFERENCES_NOT_APPROVED",
+                                    "Use exactly the reference image URLs pinned in this shot's current approved storyboard.")
     end_fields = set(LAST_FRAME_FIELDS) | _END_ONLY_FIELDS
     start_fields = set(FIRST_FRAME_FIELDS) - _START_ONLY_FIELDS
     if FS.start_field(model) in _START_ONLY_FIELDS and FS.frames_per_clip(model)[0] == 2:
@@ -1923,8 +1939,6 @@ def provider_frame_refusal(model, request, root, approved, selected):
             return _process_refusal("PROVIDER_FRAME_UPLOAD_UNVERIFIED", "The provider image_urls field is not a list.")
         frames.extend(("image_urls[%d]" % i, url, "end" if i >= 1 else "start")
                       for i, url in enumerate(inp["image_urls"]))
-    if model == "minimax-h3/image-to-video" and not inp.get("first_frame_url"):
-        return _process_refusal("PROVIDER_FRAME_REQUIRED", "MiniMax H3 image-to-video needs its approved uploaded first frame.")
     if any(role == "end" for _k, _u, role in frames) and FS.frames_per_clip(model)[0] != 2:
         return _process_refusal("BOTH_FRAMES_IN_ONE_REQUEST",
                                 "%s takes one picture per request (%s); send the start picture only."
@@ -2531,6 +2545,20 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
                             admission.get("detail", "") + " " + admission.get("next_action", ""),
                             run_id=run_id, logical_key=logical_key,
                             attempt_id=attempt_id, evidence={"generated": False})
+        if model == "minimax-h3/reference-to-video":
+            import frame_support as FS
+            inp = request["input"]
+            count = len(inp["reference_image_urls"])
+            credits = FS.h3_reference_cost_credits(
+                inp.get("duration"), inp.get("resolution", "2K"), count)
+            if credits is None or estimated_cost < (credits + 1) // 2:
+                detail = ("The H3 reference request needs a valid duration and resolution."
+                          if credits is None else
+                          "Reserve at least %d cents for %d references; update the estimate and recheck the owner's budget."
+                          % ((credits + 1) // 2, count))
+                return envelope("dispatch", "rejected", "H3_REFERENCE_PRICE_UNDERSTATED",
+                                detail, run_id=run_id, logical_key=logical_key,
+                                attempt_id=attempt_id, evidence={"generated": False})
         stage = admission["stage"]  # the ledger names the admitted canonical stage
         process_context = {"arguments": arguments,
                            "request_digest": L.digest_request(request)}

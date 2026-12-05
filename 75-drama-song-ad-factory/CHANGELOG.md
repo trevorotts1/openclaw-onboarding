@@ -4,6 +4,13 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.222 - 2026-12-04 - H3 sends both approved anchors or a separate reference set
+
+- KIE's current H3 example shows `first_frame_url` and `last_frame_url` in one request. Skill 75 requires both approved files for the same image-to-video shot, including on the last shot; no single-image or next-shot fallback.
+- H3 reference-to-video remains independent: choose one to nine distinct relevant images; nine is a ceiling, not a quota. Pin the exact URL list in the approved shot and do not mix it with endpoint frames. The spend check counts the actual inputs, including KIE's surcharge above five.
+- The chat and Studio approval paths both carry the start/end attachment pair through initial presentation and revisions. A start-only redo waits until its end picture arrives.
+- Confirmed the payload shape against vendor documentation. The automated checks use offline fixtures and do not render, upload assets, or bill KIE.
+
 ## v2.9.220 - 2026-12-02 - a busy Agnes refusal never uses up a picture's attempt budget; the door paces itself; retry-named pictures are found; every test is isolated however it is started
 
 (v2.9.219 below is kept as written; this release is its Opus QC follow-up plus the live fault seen on a client box.)

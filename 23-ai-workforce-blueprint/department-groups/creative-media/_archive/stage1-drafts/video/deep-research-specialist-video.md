@@ -1,0 +1,1 @@
+../../../../../templates/role-library/video/deep-research-specialist-video.md
