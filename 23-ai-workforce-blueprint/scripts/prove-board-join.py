@@ -149,6 +149,15 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
+
+# WF-11: ONE reader for both layouts. The join compares SPECIALTIES, so a
+# department container is not a department (the flat tree has none of them).
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+try:
+    import department_layout as _department_layout  # type: ignore
+except Exception:  # pragma: no cover - bundle without department_layout.py
+    _department_layout = None
 REPO_ROOT = SKILL_DIR.parent
 SHARED_UTILS = REPO_ROOT / "shared-utils"
 
@@ -346,7 +355,24 @@ def read_provisioned(departments_dir, df):
     """Live department dirs on disk (raw names). '.bak' trees and hidden/underscore
     dirs are excluded — they are not departments (that is C5's contract, and
     _raw_department_dirs is the single source of truth for the split)."""
-    live, _backups = df._raw_department_dirs(Path(departments_dir))
+    root = Path(departments_dir)
+    live, _backups = df._raw_department_dirs(root)
+    # WF-11: flat tree and migrated tree report the SAME specialty list. A
+    # department container is a container, never a department, and the old-path
+    # links are that specialty (one row either way). Fallback = the raw scan.
+    if _department_layout is not None and root.is_dir():
+        is_backup = getattr(df, "_is_backup_dirname", None)
+        try:
+            specs = []
+            for _dep, spec, _real in _department_layout.iter_specialties(root):
+                if spec.startswith((".", "_")):
+                    continue
+                if is_backup is not None and is_backup(spec):
+                    continue
+                specs.append(spec)
+            return specs
+        except Exception:
+            pass
     return live
 
 

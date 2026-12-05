@@ -146,6 +146,15 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 NAMING_MAP = SKILL_DIR / "department-naming-map.json"
+
+# WF-11: ONE reader for both layouts. The guard reasons about SPECIALTIES, so a
+# department container in the migrated tree is not a department on disk.
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+try:
+    import department_layout as _department_layout  # type: ignore
+except Exception:  # pragma: no cover - bundle without department_layout.py
+    _department_layout = None
 RECEIPT_RELATIVE_PATH = Path("provisioning") / "vertical-derivation.json"
 
 # Every field a universal_primary_history.demotions[] row MUST carry to be
@@ -321,6 +330,12 @@ def departments_on_disk(departments_dir):
     p = departments_dir if isinstance(departments_dir, Path) else Path(departments_dir)
     if not p.is_dir():
         return names
+    if _department_layout is not None:
+        try:
+            return sorted({spec for _dep, spec, _real
+                           in _department_layout.iter_specialties(p)})
+        except Exception:
+            names = []
     for d in p.iterdir():
         if d.is_dir() and not d.name.startswith((".", "_")):
             names.append(d.name)

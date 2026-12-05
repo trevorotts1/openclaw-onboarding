@@ -311,6 +311,24 @@ def _load_decline():
 _floor_module = None
 _board_join_module = None
 _qc_paths_module = None
+_layout_module = None
+
+def _load_layout_module():
+    """WF-11: department_layout.py is ONE reader for the flat and migrated
+    departments trees. None when absent; callers keep their old scan."""
+    global _layout_module
+    if _layout_module is not None:
+        return _layout_module
+    try:
+        import importlib.util
+        path = os.path.join(HERE, "department_layout.py")
+        spec = importlib.util.spec_from_file_location("department_layout_zhe", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _layout_module = mod
+    except Exception:
+        _layout_module = None
+    return _layout_module
 
 
 def _load_floor_module():
@@ -677,9 +695,22 @@ def discover_departments(fs, oc_root, ws=None, state=None):
         os.path.join(oc_root, "workspaces", "command-center"),
     ])
     found = {}
+    layout = _load_layout_module() if isinstance(fs, LocalFS) else None
     for root in roots:
         if not fs.isdir(root):
             continue
+        # WF-11: both layouts yield the SAME specialty -> real folder map. A
+        # department container and its old-path link collapse to one row. Remote
+        # boxes keep the flat scan (department_layout is a local reader).
+        if layout is not None:
+            try:
+                for _dep, spec, real in layout.iter_specialties(root):
+                    if spec.startswith(".") or spec.startswith("_") or spec in SKIP_SLUGS:
+                        continue
+                    found.setdefault(spec, real)
+                continue
+            except Exception:
+                pass
         for name in fs.listdir(root):
             if name.startswith(".") or name.startswith("_") or name in SKIP_SLUGS:
                 continue
