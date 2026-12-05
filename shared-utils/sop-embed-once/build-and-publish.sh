@@ -167,7 +167,7 @@ echo "  ✓ expected embedded rows (distinct sop_id after 60-char truncation): $
 
 # ── 3) Incremental embed (HASH-SKIP embeds ONLY new/changed SOPs) ────────────
 echo "→ [3/6] incremental embed — HASH-SKIP guard embeds ONLY new/changed SOPs (NO full furnace)"
-EMBED_ARGS=(--jsonl "$STAGED_JSONL" --db "$STAGED_DB" --role-library "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library")
+EMBED_ARGS=(--jsonl "$STAGED_JSONL" --db "$STAGED_DB" --role-library "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library" --keep-stale-roles)
 if [ "${#SOP_SLUGS[@]}" -gt 0 ]; then
     for _s in "${SOP_SLUGS[@]}"; do EMBED_ARGS+=(--sop-slug "$_s"); done
 fi
