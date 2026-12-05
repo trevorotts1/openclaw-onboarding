@@ -4,6 +4,15 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.223 - 2026-12-05 - ffmpeg 7.1 (arm64) assembler and song-tolerance fixes ported from 999
+
+- The assembler declares the master frame rate on every filter chain that feeds an `xfade` or `concat`. ffmpeg 7.1 on arm64 refuses a link whose declared rate is still `1/0` after `trim`+`settb` ("The inputs needs to be a constant frame rate; current rate of 1/0 is invalid", `FFMPEG_FAILED`, zero frames); ffmpeg 8/9 dropped that check, which is why the same test was green on the operator box. `fps=<master>` is an identity copy on a chain already at that rate, so an H3 clip still passes through untouched.
+- Hold-to-slot now pads first with a bounded clone (`stop_duration=<hold>`), never `stop=-1`. An unbounded `tpad` against a later `trim` in `-filter_complex` either deadlocked (601 s against a 600 s cap) or silently stopped padding when it sat after a trim or `setpts` (a 2 s clip rendered 1.97 s, not the 10 s slot).
+- `SONG_MP3_TOL_S` rises from 0.1 s to 0.25 s. An MP3 carries the encoder's 576+576 sample delay and padding; ffprobe on ffmpeg 7.1.5 arm64 with no gapless Xing header reports a 1.000 s source as 1.152 s, which failed a correct same-length song at 0.1 s. 0.25 s still fails a 0.5 s song against a 1.0 s ad.
+- The WAL read-only fixtures and the docs-U12 SOP lookup no longer fail on a root uid or a short checkout path: root bypasses `chmod`, so the unwritable-directory control skips by uid instead of claiming a false pass, and the SOP lookup walks the real ancestor list instead of a fixed `parents[0..4]` index that raised `IndexError`.
+- The music recipe files drop the filler words "orchestral" and "sweeping" from Suno style prompts: `music_styles/recipes_s75_t22.py`, `music_styles/recipes/acoustic-pop.json`, and the `references/prompt-templates/music/cinematic-orchestral-song.json` template that supplies the rendered style text (without that template the ported payload test failed on the leading "orchestral"). `suno_recipe/test_recipes_instruction_payload.py` asserts the same strings.
+- Confirmed against offline fixtures only. No render, upload, or KIE billing.
+
 ## v2.9.222 - 2026-12-04 - H3 sends both approved anchors or a separate reference set
 
 - KIE's current H3 example shows `first_frame_url` and `last_frame_url` in one request. Skill 75 requires both approved files for the same image-to-video shot, including on the last shot; no single-image or next-shot fallback.
