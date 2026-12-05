@@ -153,9 +153,11 @@ class Reliability(unittest.TestCase):
         self.assertFalse(m.verify(read(self.state),{},lambda:response)['ready'])
     def test_matrix_claims_only_domain_matching_and_honest_preview(self):
         source=(REPO/'23-ai-workforce-blueprint/scripts/build-workforce.py').read_text();tree=ast.parse(source)
-        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='generate_persona_matrix')
+        nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('generate_persona_matrix','_dept_domains_with_home','_dept_home_index')]
+        import json
+        from pathlib import Path
         from datetime import datetime
-        ns={'os':os,'datetime':datetime,'DEPARTMENTS_DIR':str(self.root),'sys':sys};exec(compile(ast.Module(body=[node],type_ignores=[]),'builder','exec'),ns)
+        ns={'os':os,'json':json,'Path':Path,'datetime':datetime,'DEPARTMENTS_DIR':str(self.root),'sys':sys,'__file__':str(REPO/'23-ai-workforce-blueprint/scripts/build-workforce.py'),'_DEPT_HOME_INDEX_BW':None};exec(compile(ast.Module(body=nodes,type_ignores=[]),'builder','exec'),ns)
         catalog={'version':'fixture-v1','personas':{str(n):{'author':'A','book':'B','domain':['marketing'],'perspective':['fixture']} for n in range(12)}}
         ns['generate_persona_matrix']({'marketing':{'emoji':'M','name':'Marketing','head':'Lead'},'unmapped':{'emoji':'U','name':'Unmapped','head':'Lead'}},catalog,'Fixture')
         text=(self.root/'persona-matrix.md').read_text();self.assertIn('Preview shows 10 of 12',text);self.assertIn('ID: `0`',text);self.assertIn('qualification pending',text)
