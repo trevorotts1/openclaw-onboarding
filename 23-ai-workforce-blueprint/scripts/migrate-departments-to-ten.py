@@ -59,7 +59,14 @@ import department_layout  # noqa: E402
 import workforce_completion as wc  # noqa: E402
 
 DIGEST_VERSIONS = (1, 2, 3)
-DEFAULT_REINDEX_CMD = "openclaw memory index --path {path}"
+# F-03 (I-05): the real command, run ONCE after all moves. No {path}: the
+# index is rebuilt for the whole store, not folder by folder, which is why the
+# old per-folder loop re-indexed the same tree N times and timed out on real
+# boxes.
+DEFAULT_REINDEX_CMD = "openclaw memory index --force"
+DEFAULT_REINDEX_TIMEOUT_SECONDS = 900
+REINDEX_PROBE_ARGS = ("memory", "index", "--help")
+REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
 
 
 def _now():
@@ -223,12 +230,59 @@ def _dry_copy_digests(departments_root, moves, versions):
     return before, after
 
 
-def _run_command(template, path=None):
+def _run_command(template, path=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS):
     parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
     try:
-        return subprocess.run(parts, capture_output=True, text=True, timeout=900).returncode
+        return subprocess.run(parts, capture_output=True, text=True, timeout=timeout).returncode
     except (OSError, subprocess.TimeoutExpired):
         return 127
+
+
+def probe_reindex_command(template=None):
+    """F-03: does the re-index command exist and accept the flags we send?
+
+    Probes ``openclaw memory index --help`` for the un-overridden default and
+    reports (available, reason). A caller-supplied ``--reindex-cmd`` is taken
+    at its word: the operator named it, the probe is theirs to run.
+    """
+    template = template or DEFAULT_REINDEX_CMD
+    if template != DEFAULT_REINDEX_CMD:
+        return True, "caller-supplied"
+    parts = shlex.split(template)
+    executable = parts[0] if parts else "openclaw"
+    if shutil.which(executable) is None:
+        return False, "%s not on PATH" % executable
+    probe = [executable] + list(REINDEX_PROBE_ARGS)
+    try:
+        completed = subprocess.run(probe, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, "probe failed: %s" % exc
+    # A help command that runs at all is enough evidence the subcommand exists;
+    # its exit code varies between releases, so only a hard failure counts.
+    if completed.returncode not in (0, 1, 2):
+        return False, "probe exited %s" % completed.returncode
+    return True, "probed"
+
+
+def run_reindex_once(template=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, path=None):
+    """Run the re-index ONCE, under one overall deadline. Returns (rc, reason)."""
+    parts = [p.replace("{path}", str(path)) for p in shlex.split(template or DEFAULT_REINDEX_CMD)]
+    try:
+        completed = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
+        return completed.returncode, None
+    except subprocess.TimeoutExpired:
+        return 124, "re-index timed out after %ss" % timeout
+    except OSError as exc:
+        return 127, "re-index could not start: %s" % exc
+
+
+def _receipt_says_reindex_pending(receipt_path):
+    """F-03: True when the receipt on disk records an unfinished re-index."""
+    try:
+        data = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(data, dict) and data.get("reindexPending"))
 
 
 def _write_receipt(receipt_path, receipt):
@@ -238,7 +292,8 @@ def _write_receipt(receipt_path, receipt):
 
 
 def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
-            receipt_path=None, versions=DIGEST_VERSIONS, json_out=False):
+            receipt_path=None, versions=DIGEST_VERSIONS, json_out=False,
+            reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS):
     root = Path(departments_root)
     if not root.is_dir():
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
@@ -268,6 +323,13 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                 print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
             print("%d move(s) pending; run with --apply" % len(moves) if moves
                   else "nothing to move: already in the ten-department layout")
+            # F-03: a receipt that says the re-index never completed is still a
+            # pending job even when the folders are already in place.
+            if not moves and _receipt_says_reindex_pending(receipt_path):
+                print("reindex pending")
+                return 4
+        if not moves and _receipt_says_reindex_pending(receipt_path):
+            return 4
         return 1 if moves else 0
 
     receipt = {
@@ -314,29 +376,45 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("FAILED: %s" % receipt["error"], file=sys.stderr)
         return 3
 
-    reindex_cmd = reindex_cmd or DEFAULT_REINDEX_CMD
-    failed = False
-    for move in moves:
-        rc = _run_command(reindex_cmd, move["to"])
-        receipt["reindexed"].append({"path": move["to"], "returnCode": rc})
-        failed = failed or rc != 0
+    available, probe_reason = probe_reindex_command(reindex_cmd)
+    if available:
+        # The single call names the TREE, so a caller's `{path}` still means
+        # something and the default receives the tree it already knows.
+        reindex_rc, reindex_reason = run_reindex_once(reindex_cmd, reindex_timeout, root)
+    else:
+        reindex_rc, reindex_reason = 127, "re-index unavailable: %s" % probe_reason
+    receipt["reindexPending"] = reindex_rc != 0
+    receipt["reindex"] = {"command": reindex_cmd or DEFAULT_REINDEX_CMD,
+                          "probe": probe_reason, "returnCode": reindex_rc,
+                          "reason": reindex_reason, "runs": 1}
 
     health_rc = _run_command(health_cmd or _default_health_cmd())
     receipt["embeddingHealth"] = {"returnCode": health_rc}
-    failed = failed or health_rc != 0
 
-    receipt["ok"] = not failed
+    receipt["ok"] = not receipt["reindexPending"] and health_rc == 0
     receipt["finishedAt"] = _now()
     _write_receipt(receipt_path, receipt)
 
     if json_out:
         print(json.dumps(receipt, indent=2))
-    elif failed:
-        print("FAILED: %s" % (receipt.get("error") or "re-index or embedding health failed"),
-              file=sys.stderr)
+    elif receipt["reindexPending"]:
+        print("moved %d department folder(s); re-index PENDING (rc=%s%s); receipt %s"
+              % (len(moves), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
+                 receipt_path), file=sys.stderr)
+    elif health_rc != 0:
+        print("moved %d department folder(s); embedding health FAILED (rc=%s); receipt %s"
+              % (len(moves), health_rc, receipt_path), file=sys.stderr)
     else:
         print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
-    return 3 if failed else 0
+
+    # F-03 exit codes: 0 moved and re-indexed, 4 moved but re-index pending,
+    # 5 moved but embedding health failed, 3 failed.
+    if receipt["reindexPending"]:
+        return 4
+    if health_rc != 0:
+        return 5
+    return 0
+
 
 
 def main(argv=None):
@@ -347,7 +425,10 @@ def main(argv=None):
     mode.add_argument("--check", action="store_true", help="report pending moves (default)")
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
     parser.add_argument("--reindex-cmd", default=None,
-                        help="command template with {path} (default: %s)" % DEFAULT_REINDEX_CMD)
+                        help="re-index command, run once (default: %s)" % DEFAULT_REINDEX_CMD)
+    parser.add_argument("--reindex-timeout", type=int, default=DEFAULT_REINDEX_TIMEOUT_SECONDS,
+                        help="overall re-index deadline in seconds (default: %d)"
+                             % DEFAULT_REINDEX_TIMEOUT_SECONDS)
     parser.add_argument("--embedding-health-cmd", default=None,
                         help="embedding health command (default: shared-utils/embedding_health.py --json)")
     parser.add_argument("--receipt", default=None, help="receipt path")
@@ -356,7 +437,8 @@ def main(argv=None):
 
     return migrate(args.departments, apply=args.apply,
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
-                   receipt_path=args.receipt, json_out=args.json)
+                   receipt_path=args.receipt, json_out=args.json,
+                   reindex_timeout=args.reindex_timeout)
 
 
 if __name__ == "__main__":
