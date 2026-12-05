@@ -168,7 +168,8 @@ def test_hold_command_preserved_offline():
     plan["segments"] = [dict(plan["segments"][0], source_dur=2.0, hold=True)]
     argv = A.build_argv(plan, "synthetic-output.mp4")
     command = " ".join(argv)
-    check("hold-to-slot keeps clone padding", "tpad=stop_mode=clone:stop=-1" in command)
+    check("hold-to-slot keeps clone padding",
+          "tpad=stop_mode=clone:stop_duration=" in command)
     check("hold-to-slot trims to the requested slot", "trim=duration=10.000000" in command)
 
 

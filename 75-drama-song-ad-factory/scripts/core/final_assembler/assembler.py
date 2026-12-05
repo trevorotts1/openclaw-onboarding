@@ -1722,6 +1722,10 @@ def build_argv(plan, output, ffmpeg="ffmpeg", overlay=None):
     for src in overlay_sources:
         cmd += ["-i", src]
     fc = []
+    # ffmpeg 7.1's xfade refuses a link whose declared frame rate is 1/0;
+    # a plan with any dissolve therefore declares the master rate on every
+    # chain (see the per-chain comment below).
+    _needs_cfr = any(s.get("transition") != "none" for s in segs[1:])
     for i, s in enumerate(segs):
         # N-23 / S-28: a clip at another rate is matched to the native master
         # rate by plain `fps` frame repeat or drop -- NEVER minterpolate (the
@@ -1737,31 +1741,52 @@ def build_argv(plan, output, ffmpeg="ffmpeg", overlay=None):
         # The end second trim + setpt re-assert the exact slot even on
         # the conform path, where frame repeat/drop can leave a rounding
         # frame.
-        pad_step = ""
+        # RL1 hold-to-slot pad, applied to the RAW stream BEFORE any trim or
+        # setpts. A BOUNDED clone pad, NOT `stop=-1`: ffmpeg 7.1.5 on arm64
+        # either deadlocks on an unbounded tpad (`stop=-1` against a later
+        # trim in -filter_complex never finished; measured 601 s vs a 600 s
+        # cap) or silently stops padding when the tpad sits after a trim or
+        # setpts (measured: the same 2 s clip rendered 1.97 s, not the slot).
+        # Pad-first with the hold computed from the slot terminates on every
+        # ffmpeg build and still lands on the exact slot (measured 10.000000
+        # for three 2 s clips in 3.333 s slots).
+        pad_first = ""
         if s.get("source_dur"):
             # margin-of-error floor: inside one frame of slot, no pad
             if s["source_dur"] < s["snapped_dur"] - fr:
-                pad_step = (f"tpad=stop_mode=clone:stop=-1,"
-                            f"trim=duration={s['snapped_dur']:.6f},")
+                hold_s = s["snapped_dur"] - s["source_dur"] + fr
+                pad_first = ("tpad=stop_mode=clone:stop_duration=%.6f,"
+                             % hold_s)
         if conform:
             # H3: the plain fps frame repeat/drop cannot extrapolate, so it
             # loses ~2 frames at the cut. Trim a margin in, conform, then trim
             # to the exact slot so the segment keeps its planned frame count.
-            step = (f"trim=duration={s['snapped_dur'] + 0.25:.6f},"
+            step = (f"{pad_first}"
+                    f"trim=duration={s['snapped_dur'] + 0.25:.6f},"
                     f"setpts=PTS-STARTPTS,{conform},"
-                    f"{pad_step}"
                     f"trim=duration={s['snapped_dur']:.6f},"
                     "setpts=PTS-STARTPTS,")
         else:
-            step = (f"trim=duration={s['snapped_dur']:.6f},"
-                    "setpts=PTS-STARTPTS,"
-                    f"{pad_step}"
+            step = (f"{pad_first}"
                     f"trim=duration={s['snapped_dur']:.6f},"
                     "setpts=PTS-STARTPTS,")
         # H3: a pass-through Kling clip (source timebase 1/15360) and an
         # interpolated H3 clip (timebase 1/30) cannot meet in xfade/concat
         # unless every chain ends on the same timebase.
         step += f"settb=1/{fps:g},"
+        # N-23 / ffmpeg 7.1 (Debian 13, arm64 pre-green image): trim+settb
+        # leave the link's declared frame rate at 1/0, and xfade refuses it
+        # -- "The inputs needs to be a constant frame rate; current rate of
+        # 1/0 is invalid" -- so a 24 fps master died at the first dissolve
+        # (FFMPEG_FAILED, rc 234, zero frames). ffmpeg 8/9 dropped that
+        # check, which is why the same test is green on the operator box.
+        # When the plan dissolves, declare the master rate on every chain:
+        # on a chain already at that rate `fps` is an identity copy (frame
+        # for frame, no drop, no repeat, never minterpolate), so an H3 clip
+        # still passes through untouched. concat plans need no declaration
+        # (settb alone matches them), so they keep the bare chain.
+        if _needs_cfr:
+            step += f"fps={fps:g},"
         # DEL-14: full height by crop-in (cover, then cut the overhang off,
         # top anchored), never a bare `scale=W:H` stretch and never a
         # padded or filled backdrop.
@@ -1773,18 +1798,30 @@ def build_argv(plan, output, ffmpeg="ffmpeg", overlay=None):
                   f"concat=n={len(segs)}:v=1:a=0[vout]")
         vlast = "[vout]"
     else:
-        prev = "[v0]"
+        # xfade refuses a stream whose declared frame rate is 1/0: settb=
+        # pins the timebase but not the rate, and an equal-fps clip above
+        # spliced no conform "fps=" at all. ffmpeg 7.1.5 (Debian aarch64,
+        # the arm64 pregreen image) enforces this and aborts with
+        # "The inputs needs to be a constant frame rate; current rate of
+        # 1/0 is invalid"; older x86 builds tolerated it. Declare the rate
+        # on each xfade/concat input in its OWN link, so the per-segment
+        # conform chains stay untouched. fps=<timeline> is a pass-through
+        # when the clip is already at that rate (no frames added or
+        # dropped, lengths unchanged).
+        for i in range(len(segs)):
+            fc.append(f"[v{i}]fps={fps:g}[c{i}]")
+        prev = "[c0]"
         for i in range(1, len(segs)):
             s = segs[i]
             if s["transition"] == "none":
                 # hard join: concat the chain so far with the next clip
-                fc.append(f"{prev}[v{i}]concat=n=2:v=1:a=0[x{i}]")
+                fc.append(f"{prev}[c{i}]concat=n=2:v=1:a=0[x{i}]")
                 prev = f"[x{i}]"
             else:
                 start_frame = (s["offset_frames"] -
                                s.get("xfade_frames", 0))
                 offset = start_frame / fps
-                fc.append(f"{prev}[v{i}]xfade=transition="
+                fc.append(f"{prev}[c{i}]xfade=transition="
                           f"{s.get('xfade_kind') or 'fade'}:"
                           f"duration={s['xfade_dur']:.6f}:"
                           f"offset={offset:.6f}[x{i}]")
