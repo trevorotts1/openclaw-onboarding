@@ -8,22 +8,49 @@
 #  just a string match.
 #
 #  USAGE:
-#    bash skill-content-hash.sh <skills-root-dir>
+#    bash skill-content-hash.sh <skills-root-dir> [--hash-version 1|2]
 #
 #  OUTPUT (to stdout):
 #    One line per non-archived skill:
 #      <skill-name>|<sha256-of-sorted-file-list-and-contents>
+#    Then a single hash-version line:
+#      __HASH_VERSION__|<1|2>
 #    Final line:
 #      __TREE_SHA__|<rollup-hash-over-all-per-skill-digests>
+#
+#  HASH VERSIONS (F-16, Fable plan 2026-12-05):
+#    1  legacy: regular files only, "rel:sha256" lines. What every box stamp,
+#       .onboarding-content-manifest.json and check-updates.sh A4 were minted on.
+#    2  links are content: every symbolic link adds "rel -> target".
+#       Skill 42 is 381 links to skill 23 with zero regular files, so under v1 it
+#       hashed `empty` and a repointed link was undetectable.
+#    Default is 1 so a pre-existing stamp can never read as drift. Callers that
+#    want link coverage pass --hash-version 2 and record __HASH_VERSION__ with
+#    the digest, so the comparison is like-for-like (F-16 caution).
 #
 #  EXIT CODES:
 #    0  — success
 #    1  — skills-root-dir argument missing or not a directory
+#    2  — unrecognised --hash-version
 #    9  — neither shasum nor sha256sum is available
 # ============================================================
 set -euo pipefail
 
-SKILLS_ROOT="${1:-}"
+HASH_VERSION=1
+_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --hash-version) HASH_VERSION="${2:-}"; shift 2 ;;
+    --hash-version=*) HASH_VERSION="${1#*=}"; shift ;;
+    *) _ARGS+=("$1"); shift ;;
+  esac
+done
+case "$HASH_VERSION" in
+  1|2) ;;
+  *) echo "ERROR: --hash-version must be 1 or 2 (got '$HASH_VERSION')" >&2; exit 2 ;;
+esac
+
+SKILLS_ROOT="${_ARGS[0]:-}"
 if [[ -z "$SKILLS_ROOT" || ! -d "$SKILLS_ROOT" ]]; then
   echo "ERROR: skill-content-hash.sh requires a skills root directory as \$1" >&2
   exit 1
@@ -321,14 +348,29 @@ while IFS= read -r -d '' SKILL_DIR; do
   skill_name="$(basename "$SKILL_DIR")"
   case "$skill_name" in *ARCHIVED*) continue ;; esac
 
-  # Collect all non-excluded regular files, sorted deterministically.
+  # Collect all non-excluded regular files (v1) or files AND symlinks (v2),
+  # sorted deterministically.
+  # F-16 (Fable plan 2026-12-05): links are content under --hash-version 2.
+  # Skill 42 is 381 links to skill 23 and holds zero regular files, so hashing
+  # only -type f returned `empty` and repointing a link was undetectable. A link
+  # contributes a `rel -> target` line (target verbatim, so a relative and an
+  # absolute link to the same file stay distinct).
   FILE_HASH_INPUT=""
+  if [[ "$HASH_VERSION" = "2" ]]; then
+    _FIND_EXPR=( \( -type f -o -type l \) )
+  else
+    _FIND_EXPR=( -type f )
+  fi
   while IFS= read -r -d '' fpath; do
     _should_exclude "$fpath" && continue
     rel_path="${fpath#"$SKILL_DIR/"}"
+    if [ -L "$fpath" ]; then
+      FILE_HASH_INPUT="${FILE_HASH_INPUT}${rel_path} -> $(readlink "$fpath")"$'\n'
+      continue
+    fi
     file_content_hash=$(LC_ALL=C $_SHA_CMD "$fpath" 2>/dev/null | awk '{print $1}')
     FILE_HASH_INPUT="${FILE_HASH_INPUT}${rel_path}:${file_content_hash}"$'\n'
-  done < <(find "$SKILL_DIR" -type f -print0 2>/dev/null | LC_ALL=C sort -z)
+  done < <(find "$SKILL_DIR" "${_FIND_EXPR[@]}" -print0 2>/dev/null | LC_ALL=C sort -z)
 
   if [[ -z "$FILE_HASH_INPUT" ]]; then
     skill_digest="empty"
@@ -349,4 +391,12 @@ else
   TREE_SHA=$(printf '%s' "$ALL_SKILL_DIGESTS" | $_SHA_CMD | awk '{print $1}')
 fi
 
+# F-16: the version line is OPT-IN (OC_CONTENT_HASH_EMIT_VERSION=1) because
+# every existing consumer splits stdout on `|` and treats each line as a skill
+# entry — update-skills.sh would otherwise record `__HASH_VERSION__` as a skill
+# name in .onboarding-content-manifest.json. Default output stays byte-identical
+# to the pre-F-16 script, so nothing on a box can read a new line as drift.
+if [[ "${OC_CONTENT_HASH_EMIT_VERSION:-0}" = "1" ]]; then
+  echo "__HASH_VERSION__|${HASH_VERSION}"
+fi
 echo "__TREE_SHA__|${TREE_SHA}"
