@@ -1,1 +1,1 @@
-../23-ai-workforce-blueprint/department-groups/personal-assistance/42-personal-assistant-library/skill-version.txt
+v2.0.1
