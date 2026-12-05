@@ -71,7 +71,12 @@ jobs:
       - name: Install native render deps (Homebrew)
         run: |
           set -euo pipefail
-          brew install --cask libreoffice || brew install libreoffice
+          # The runner image ships a Homebrew cask snapshot that can lag the
+          # upstream cask checksum (2026-12-05: libreoffice 26.8.3 "reports
+          # different checksum" against a correct download). Refresh the
+          # taps first; retry once because the refresh itself can flake.
+          brew update || { sleep 15; brew update; }
+          brew install --cask libreoffice
           brew install poppler tesseract ffmpeg
           python3 -m pip install --upgrade pip
           python3 -m pip install -r 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/requirements-hostinger.txt
