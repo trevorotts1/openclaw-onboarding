@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
-# fleet-consolidation-receipt.sh — section 17 step 3 per-box before/after receipt (row F-02).
+# fleet-consolidation-receipt.sh — section 17 step 3 per-box before/after receipt (row F-02, F-07).
 #
 # READ ONLY. Prints SHA-256 hashes, counts and booleans. It NEVER prints file
 # contents, model settings, environment values or credentials.
 #
 #   scripts/fleet-consolidation-receipt.sh --workspace <path> > before.txt
-#   ... roll the box ...
+#   ... roll the box (the department migration) ...
 #   scripts/fleet-consolidation-receipt.sh --workspace <path> > after.txt
 #   scripts/fleet-consolidation-receipt.sh --compare before.txt after.txt   # exit 0 = match
+#   scripts/fleet-consolidation-receipt.sh --workspace <path> --precheck <sha> > receipt.txt
 #
 # Covered, in section 17 step 3 order:
-#   1. list + SHA-256 of every file under <workspace>/zero-human-company/<company>/departments/
+#   1. list + SHA-256 of every file under <workspace>/zero-human-company/<company>/departments/,
+#      at its CANONICAL path: a leading ten-department container segment is dropped,
+#      using the F-02 rule (only when the folder really is a department container)
 #   2. .workforce-build-state.json interviewComplete + completion digest
 #   3. SHA-256 of openclaw.json and the environment stores
 #   4. CC counts: non-archived workspaces, sops, sop_embeddings (SQLite opened read-only)
-#   5. board: departments shown, specialty reachability, custom departments
+#   5. real on-disk section: real top-level folders, old-path links, dangling links,
+#      layout flat|ten, departments_shown counted from the box (never from the shipped JSON)
+#   6. board: specialty reachability, custom departments
+#
+# --compare requires the after receipt to be layout ten with zero dangling links.
+# --precheck <sha> makes one `gh api repos/<repo>/commits/<sha>/check-runs` call and
+# exits non-zero unless wfc-consolidation-guard, wfc-consolidation-e2e and fast-guards
+# are success on that exact commit; the commit is written into the receipt.
 #
 # Optional env overrides (paths only; no values are read or printed):
 #   FCR_WORKSPACE  FCR_STATE  FCR_CONFIG  FCR_ENV_FILES  FCR_CC_DB  FCR_GROUPS
+#   FCR_LAYOUT  FCR_MIGRATE  FCR_REPO  FCR_GH
 # FCR_ENV_FILES is a colon-separated list of env-store paths.
 #
 # POSIX sh/bash + python3 standard library only. No writes to the box.
@@ -29,16 +40,23 @@ export LC_ALL
 PROG=$(basename "$0")
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 LAYOUT_PY="${FCR_LAYOUT:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/department_layout.py}"
+MIGRATE_PY="${FCR_MIGRATE:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py}"
 
 usage() {
   cat <<'EOF'
-usage: fleet-consolidation-receipt.sh --workspace <path>
+usage: fleet-consolidation-receipt.sh --workspace <path> [--precheck <sha>]
        fleet-consolidation-receipt.sh --compare <before-receipt> <after-receipt>
 
   --workspace <path>   box root holding zero-human-company/<company>/departments
                        (falls back to <path>/departments)
-  --compare A B        byte-compare two saved receipts; exit 0 when they match,
-                       exit 1 when they differ (nothing is written)
+  --precheck <sha>     one gh api check-runs call for that exact commit; exit
+                       non-zero unless wfc-consolidation-guard,
+                       wfc-consolidation-e2e and fast-guards are success
+  --compare A B        compare two saved receipts; exit 0 when they match and
+                       the after receipt is layout ten with zero dangling links,
+                       exit 1 otherwise (nothing is written)
+
+  FCR_REPO overrides owner/repo for --precheck; FCR_GH overrides the gh command.
 EOF
 }
 
@@ -76,11 +94,14 @@ MODE=receipt
 WS=${FCR_WORKSPACE:-}
 WS_EXPLICIT=0
 [ -n "$WS" ] && WS_EXPLICIT=1
+PRECHECK=""
 A=""; B=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) [ $# -ge 2 ] || die "--workspace needs a path"; WS=$2; WS_EXPLICIT=1; shift 2 ;;
     --workspace=*) WS=${1#*=}; WS_EXPLICIT=1; shift ;;
+    --precheck) [ $# -ge 2 ] || die "--precheck needs a commit sha"; PRECHECK=$2; shift 2 ;;
+    --precheck=*) PRECHECK=${1#*=}; shift ;;
     --compare) [ $# -ge 3 ] || die "--compare needs two receipt files"; MODE=compare; A=$2; B=$3; shift 3 ;;
     -h|--help) usage; exit 0 ;;
     *) printf '%s: unknown argument: %s\n' "$PROG" "$1" >&2; usage >&2; exit 2 ;;
@@ -88,20 +109,87 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$MODE" = compare ]; then
+  [ -z "$PRECHECK" ] || die "--precheck cannot be combined with --compare"
   [ -f "$A" ] || die "before receipt not found: $A"
   [ -f "$B" ] || die "after receipt not found: $B"
   rc=0
-  if ! cmp -s <(sed '/^\[board\]$/,$d' "$A") <(sed '/^\[board\]$/,$d' "$B"); then
+  # The on-disk section and the board are measured, not sealed: the migration is
+  # exactly the change from flat to ten, and normal work rewrites the board. They
+  # are gated below instead of byte-compared.
+  if ! cmp -s <(sed '/^\[disk\]$/,$d' "$A") <(sed '/^\[disk\]$/,$d' "$B"); then
     printf 'DIFFER\n' >&2
-    diff -u <(sed '/^\[board\]$/,$d' "$A") <(sed '/^\[board\]$/,$d' "$B") 2>/dev/null | head -n 40 >&2 || true
+    diff -u <(sed '/^\[disk\]$/,$d' "$A") <(sed '/^\[disk\]$/,$d' "$B") 2>/dev/null | head -n 40 >&2 || true
     rc=1
   fi
-  if ! grep -qx 'departments_shown: 10' "$B" || ! grep -qx 'specialties_duplicated: 0' "$B"; then
-    printf 'BOARD: the after receipt does not show ten departments with no duplicated specialty\n' >&2
+  if ! grep -qx 'layout: ten' "$B"; then
+    printf 'DISK: the after receipt is not the ten-department layout\n' >&2
+    rc=1
+  fi
+  if ! grep -qx 'dangling_links: 0' "$B"; then
+    printf 'DISK: the after receipt has dangling old-path links\n' >&2
+    rc=1
+  fi
+  if ! grep -qx 'specialties_duplicated: 0' "$B"; then
+    printf 'BOARD: the after receipt duplicates a specialty\n' >&2
     rc=1
   fi
   [ $rc -eq 0 ] && printf 'MATCH\n'
   exit $rc
+fi
+
+# ---------- precheck gate (F-07) ----------
+if [ -n "$PRECHECK" ]; then
+  REPO=${FCR_REPO:-}
+  if [ -z "$REPO" ]; then
+    _url=$(git -C "$SELF_DIR" config --get remote.origin.url 2>/dev/null || true)
+    REPO=$(printf '%s' "$_url" | sed -e 's#^git@github.com:##' -e 's#^https://github.com/##' -e 's#\.git$##')
+  fi
+  [ -n "$REPO" ] || die "--precheck needs FCR_REPO or a GitHub origin remote"
+  GH=${FCR_GH:-gh}
+  _runs=$(mktemp "${TMPDIR:-/tmp}/fcr-checks.XXXXXX") || die "cannot create a temp file"
+  trap 'rm -f "$_runs"' EXIT INT TERM
+  if ! "$GH" api "repos/$REPO/commits/$PRECHECK/check-runs?per_page=100" > "$_runs" 2>/dev/null; then
+    printf 'PRECHECK FAIL: gh api repos/%s/commits/%s/check-runs failed\n' "$REPO" "$PRECHECK" >&2
+    exit 1
+  fi
+  if ! python3 -I - "$_runs" <<'PY'
+import json, sys
+GATES = ("wfc-consolidation-guard", "wfc-consolidation-e2e", "fast-guards")
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+except Exception:
+    print("PRECHECK FAIL: unreadable check-runs response", file=sys.stderr)
+    sys.exit(1)
+runs = data.get("check_runs") or []
+
+def verdict(gate):
+    seen = None
+    for run in runs:
+        name = (run.get("name") or "").strip()
+        # Exact name, "<gate> / job", "workflow / <gate>", or the real
+        # "<gate> (description)" form (fast-guards is "fast-guards (all folded
+        # guards)"). A look-alike such as "fast-guards-other" never counts.
+        if (name == gate or name.startswith(gate + " /")
+                or name.startswith(gate + " ") or name.startswith(gate + " (")
+                or name.endswith("/ " + gate)):
+            conclusion = run.get("conclusion")
+            if conclusion == "success":
+                return "success"
+            seen = conclusion or run.get("status") or "unknown"
+    return seen
+
+bad = ["%s=%s" % (gate, verdict(gate)) for gate in GATES if verdict(gate) != "success"]
+if bad:
+    print("PRECHECK FAIL: " + ", ".join(bad), file=sys.stderr)
+    sys.exit(1)
+print("PRECHECK PASS: %s" % ", ".join(GATES))
+PY
+  then
+    exit 1
+  fi
+  rm -f "$_runs"
+  trap - EXIT INT TERM
 fi
 
 # ---------- resolve paths ----------
@@ -123,6 +211,24 @@ if [ -d "$WS/zero-human-company" ]; then
 fi
 if [ ${#DEPTS_LIST[@]} -eq 0 ] && [ -d "$WS/departments" ]; then
   DEPTS_LIST=("$WS/departments")
+fi
+# F-07: when the tool resolves the box itself, use the migration's own resolver
+# (one reader for every known tree location) before falling back to the glob.
+if [ ${#DEPTS_LIST[@]} -eq 0 ] && [ "$WS_EXPLICIT" = 0 ] && [ -f "$MIGRATE_PY" ]; then
+  _resolved=$(python3 -I "$MIGRATE_PY" --resolve --json 2>/dev/null || true)
+  if [ -n "$_resolved" ]; then
+    while IFS= read -r p; do
+      [ -n "$p" ] && [ -d "$p" ] && DEPTS_LIST+=("$p")
+    done <<EOF
+$(printf '%s' "$_resolved" | python3 -I -c 'import json,sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for tree in data.get("trees") or []:
+    print(tree.get("path") or "")')
+EOF
+  fi
 fi
 
 STATE=$(first_file "${FCR_STATE:-}" \
@@ -189,6 +295,7 @@ fi
 # ---------- emit ----------
 printf 'FLEET-CONSOLIDATION-RECEIPT v1\n'
 printf 'workspace: %s\n' "$WS"
+[ -n "$PRECHECK" ] && printf 'commit: %s\n' "$PRECHECK"
 
 # 1. departments: file list + hash, then count and a digest over the listing
 if [ ${#DEPTS_LIST[@]} -eq 0 ]; then
@@ -206,11 +313,32 @@ else
     # asserts that they are.
     EXCLUDE_DIRS="memory conversational-logs logs artifacts runs scripts intake fish-audio release-matrix contract"
     EXCLUDE_FILES="MEMORY.md HEARTBEAT.md AGENTS.md TOOLS.md USER.md persona-matrix.md dept-default-models.json"
-    python3 -I - "$root" "$EXCLUDE_DIRS" "$EXCLUDE_FILES" <<'PY'
+    python3 -I - "$root" "$EXCLUDE_DIRS" "$EXCLUDE_FILES" "$LAYOUT_PY" <<'PY'
 import hashlib, os, sys
-root = sys.argv[1]
-ex_dirs = set(sys.argv[2].split())
-ex_files = set(sys.argv[3].split())
+root, ex_dirs_s, ex_files_s, layout_py = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+ex_dirs = set(ex_dirs_s.split())
+ex_files = set(ex_files_s.split())
+
+ids = set()
+container = None
+if layout_py and os.path.isfile(layout_py):
+    try:
+        sys.path.insert(0, os.path.dirname(layout_py))
+        import department_layout as dl
+        ids = set(dl.department_ids())
+        container = dl.is_department_container
+    except Exception:
+        ids = set()
+        container = None
+
+def is_container(path):
+    if container is not None:
+        try:
+            return container(path)
+        except Exception:
+            return False
+    return os.path.isfile(os.path.join(path, ".department-container"))
+
 rows = []
 for dirpath, dirnames, filenames in os.walk(root):
     dirnames.sort()
@@ -220,21 +348,31 @@ for dirpath, dirnames, filenames in os.walk(root):
             continue
         rel = os.path.relpath(p, root).replace(os.sep, "/")
         parts = rel.split("/")
-        # parts[0] is the department; parts[1] is the subfolder (completion proof
-        # skips runtime subfolders at the same depth).
+        # F-02 canonical path: drop a leading department CONTAINER segment only.
+        # A client folder that merely shares a department's name keeps its parts.
+        if parts and parts[0] in ids and is_container(os.path.join(root, parts[0])):
+            parts = parts[1:]
+        if not parts:
+            continue
+        # The container marker is layout metadata, never an artifact.
+        if name == ".department-container":
+            continue
+        # Runtime folders are skipped at their canonical depth (the completion
+        # proof's rule), so a flat tree and a regrouped tree hash the same.
         if len(parts) > 2 and parts[1].lower() in ex_dirs:
             continue
         if name in ex_files:
             continue
+        canon = "/".join(parts)
         h = hashlib.sha256()
         with open(p, "rb") as f:
             for b in iter(lambda: f.read(1 << 20), b""):
                 h.update(b)
-        rows.append((rel, h.hexdigest()))
+        rows.append((canon, h.hexdigest()))
 rows.sort()
 dig = hashlib.sha256()
-for rel, hexd in rows:
-    line = "%s  %s\n" % (hexd, rel)
+for canon, hexd in rows:
+    line = "%s  %s\n" % (hexd, canon)
     sys.stdout.write(line)
     dig.update(line.encode())
 print("count: %d" % len(rows))
@@ -315,11 +453,80 @@ finally:
 PY
 fi
 
-# 5. board: ten departments, specialty reachability, custom departments
+# 5. real on-disk section (F-07): what the tree actually is, counted on this box
+printf '\n[disk]\n'
+if [ ${#DEPTS_LIST[@]} -eq 0 ]; then
+  printf 'real_top_level_folders: absent\nold_path_links: absent\ndangling_links: absent\n'
+  printf 'layout: absent\ndepartments_shown: absent\n'
+else
+  python3 -I - "$LAYOUT_PY" "${DEPTS_LIST[@]}" <<'PY'
+import os, sys
+from pathlib import Path
+layout_py = sys.argv[1]
+roots = [p for p in sys.argv[2:] if p]
+dl = None
+ids = set()
+try:
+    sys.path.insert(0, os.path.dirname(layout_py))
+    import department_layout as dl
+    ids = set(dl.department_ids())
+except Exception:
+    dl = None
+    ids = set()
+
+total_real = total_links = total_dangling = 0
+layouts = []
+shown = None
+for index, root in enumerate(roots):
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        continue
+    real = [e for e in entries if e.is_dir(follow_symlinks=False)]
+    links = [e for e in entries if e.is_symlink()]
+    total_real += len(real)
+    total_links += len(links)
+    total_dangling += sum(1 for e in links if not os.path.exists(e.path))
+    layout = "flat"
+    if dl is not None and ids:
+        containers = [e for e in real if e.name in ids and dl.is_department_container(e.path)]
+        if containers:
+            outside = False
+            counted = 0
+            try:
+                for department, _specialty, real_path in dl.iter_specialties(root):
+                    if department == "custom":
+                        continue
+                    counted += 1
+                    if Path(real_path).parent == Path(root):
+                        outside = True
+            except Exception:
+                outside = True
+            layout = "ten" if counted and not outside else "flat"
+    layouts.append(layout)
+    if index == 0 and dl is not None:
+        try:
+            seen = set()
+            for department, _specialty, _real in dl.iter_specialties(root):
+                if department != "custom" and (not ids or department in ids):
+                    seen.add(department)
+            shown = len(seen)
+        except Exception:
+            shown = None
+
+print("real_top_level_folders: %d" % total_real)
+print("old_path_links: %d" % total_links)
+print("dangling_links: %d" % total_dangling)
+print("layout: %s" % ("ten" if roots and layouts and all(x == "ten" for x in layouts) else "flat"))
+print("departments_shown: %s" % ("absent" if shown is None else shown))
+PY
+fi
+
+# 6. board: specialty reachability, custom departments
 printf '\n[board]\n'
 if [ -z "$GROUPS_PATH" ]; then
   printf 'department_groups: ABSENT\n'
-  printf 'departments_shown: absent\nspecialties_reachable: absent\nspecialties_duplicated: absent\n'
+  printf 'specialties_reachable: absent\nspecialties_duplicated: absent\n'
   printf 'custom_departments: unknown\n'
 else
   printf 'department_groups: %s\n' "$GROUPS_PATH"
@@ -395,7 +602,7 @@ for it in items:
 
 uniq = set(specialties)
 dupes = [k for k, v in Counter(specialties).items() if v > 1]
-print("departments_shown: %d" % len(ids))
+# departments_shown is counted from the box in the [disk] section, never here.
 print("specialties_reachable: %d" % len(uniq))
 print("specialties_duplicated: %d" % len(dupes))
 if dept_root and os.path.isdir(dept_root):
