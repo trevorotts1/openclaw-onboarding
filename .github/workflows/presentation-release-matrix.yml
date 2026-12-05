@@ -71,7 +71,31 @@ jobs:
       - name: Install native render deps (Homebrew)
         run: |
           set -euo pipefail
-          brew install --cask libreoffice || brew install libreoffice
+          # LibreOffice is installed from the Document Foundation download
+          # verified against the Foundation's OWN published sha256, not via
+          # the Homebrew cask. The cask checksum and the mirror the runner is
+          # sent to can disagree (2026-12-05: cask 26.8.3 "reports different
+          # checksum" in both directions, from a stale runner tap and then
+          # from a lagging mirror). Trust anchor: <dmg>.sha256 from the
+          # Foundation; retry across mirror redirects until a copy verifies.
+          LO_VER="$(python3 -c 'import json,urllib.request;print(json.load(urllib.request.urlopen("https://formulae.brew.sh/api/cask/libreoffice.json"))["version"])')"
+          LO_DMG="LibreOffice_${LO_VER}_MacOS_aarch64.dmg"
+          LO_URL="https://download.documentfoundation.org/libreoffice/stable/${LO_VER}/mac/aarch64/${LO_DMG}"
+          LO_SHA="$(curl -fsSL "${LO_URL}.sha256" | awk '{print $1}')"
+          test "${#LO_SHA}" -eq 64
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            curl -fsSL --retry 3 -o "/tmp/${LO_DMG}" "${LO_URL}" || continue
+            got="$(shasum -a 256 "/tmp/${LO_DMG}" | awk '{print $1}')"
+            if [ "$got" = "$LO_SHA" ]; then ok=1; break; fi
+            echo "attempt ${attempt}: sha256 ${got} != published ${LO_SHA}; retrying"
+            sleep 20
+          done
+          test "$ok" = 1
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/lo-mnt "/tmp/${LO_DMG}"
+          sudo cp -R /tmp/lo-mnt/LibreOffice.app /Applications/
+          hdiutil detach -quiet /tmp/lo-mnt
+          sudo ln -sf /Applications/LibreOffice.app/Contents/MacOS/soffice /usr/local/bin/soffice
           brew install poppler tesseract ffmpeg
           python3 -m pip install --upgrade pip
           python3 -m pip install -r 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/requirements-hostinger.txt
@@ -113,7 +137,7 @@ jobs:
       - name: Build pinned Hostinger image
         run: |
           set -euo pipefail
-          docker build -f 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.hostinger -t pres043-hostinger .
+          docker build -f 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.hostinger -t pres043-hostinger .
 
       - name: Record image identity receipt
         run: |
@@ -148,7 +172,7 @@ jobs:
       - name: Build pinned Contabo image
         run: |
           set -euo pipefail
-          docker build -f 23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.contabo -t pres043-contabo .
+          docker build -f 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/release-matrix/Dockerfile.contabo -t pres043-contabo .
 
       - name: Record image identity receipt
         run: |
