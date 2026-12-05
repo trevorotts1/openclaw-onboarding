@@ -602,15 +602,36 @@ if DEPARTMENTS_JSON.is_file():
 # skip non-directory entries (files are never departments).
 _BAK_DIR_RE = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)
 on_disk_depts = []
-for d in sorted(DEPARTMENTS_DIR.iterdir()):
-    if not d.is_dir():
-        continue
-    if d.name.startswith("_") or d.name.startswith("."):
-        continue
-    if _BAK_DIR_RE.search(d.name):
-        emit(f"[qc] skipping backup/snapshot dir (not a department): {d.name}")
-        continue
-    on_disk_depts.append(d)
+# WF-11: enumerate SPECIALTY folders, not raw top-level dirs. department_layout.py
+# returns the same specialties for the flat tree (departments/<specialty>) and the
+# migrated tree (departments/<department>/<specialty>); each row's real_path is
+# the folder the files live in, and its basename is the department id used below.
+_layout_rows = None
+try:
+    sys.path.insert(0, str(SKILL_DIR / "scripts"))
+    import department_layout as _dept_layout  # type: ignore
+    _layout_rows = [(spec, Path(real)) for _dep, spec, real
+                    in _dept_layout.iter_specialties(DEPARTMENTS_DIR)]
+except Exception:
+    _layout_rows = None
+if _layout_rows is not None:
+    for _name, d in sorted(_layout_rows):
+        if _name.startswith("_") or _name.startswith("."):
+            continue
+        if _BAK_DIR_RE.search(_name):
+            emit(f"[qc] skipping backup/snapshot dir (not a department): {_name}")
+            continue
+        on_disk_depts.append(d)
+else:
+    for d in sorted(DEPARTMENTS_DIR.iterdir()):
+        if not d.is_dir():
+            continue
+        if d.name.startswith("_") or d.name.startswith("."):
+            continue
+        if _BAK_DIR_RE.search(d.name):
+            emit(f"[qc] skipping backup/snapshot dir (not a department): {d.name}")
+            continue
+        on_disk_depts.append(d)
 
 # Per-dept analysis
 dept_reports = []
