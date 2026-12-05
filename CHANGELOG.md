@@ -1,7 +1,7 @@
 ## [Unreleased]  -  2026-12-05  -  CI: re-pin LibreOffice and ffmpeg for the Docker release-matrix legs, refresh Homebrew before the macOS runner leg
 
 - Docker legs (Hostinger and Contabo): Debian trixie-security moved libreoffice to 4:26.8.3.1-0+deb13u1 and ffmpeg to 7:7.1.6-0+deb13u1, so the old pins (libreoffice-impress 4:25.2.3-2+deb13u9, ffmpeg 7:7.1.5-0+deb13u1) could no longer install. Both pins move in release-matrix/Dockerfile.hostinger, Dockerfile.contabo and pins.yaml; the new versions were read from apt-cache policy inside the digest-pinned base image.
-- macOS leg: the runner's stale Homebrew snapshot reported a different checksum for cask libreoffice 26.8.3 although the download matches the current upstream cask. The workflow now runs brew update before the install and drops the nonexistent formula fallback.
+- macOS leg: the cask checksum and the download mirror disagreed in both directions (stale runner tap, then a lagging mirror). LibreOffice is now installed from the Document Foundation download, verified against the Foundation's own published sha256 with retry across mirrors. Docker legs now build the Dockerfiles at their real department-groups path (the old path is a symlink Docker cannot read); identical to the lines in #4049.
 
 ## [Unreleased]  -  2026-11-21  -  Skill 83: a credential can no longer reach the client, an unreadable file stops with words instead of a traceback, and real counts survive the fallback
 
