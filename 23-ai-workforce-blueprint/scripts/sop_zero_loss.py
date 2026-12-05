@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """SOP zero-loss gate (workforce consolidation, row P-02; master section 5.4).
 
-         --before  SOP-INVENTORY-BEFORE.jsonl  (sop_inventory.py output)
-         --map     SOP-MAP.csv                 (key,sha256,path_before,specialty,
-                                                home_department,path_after,action,...)
-         --changes SOP-CHANGES.csv             (key,path,old_sha256,new_sha256,
-                                                ledger_row,reason)
          --repo-root  a checkout to verify (onboarding, cc or 999)
+         [--baseline DIR]  default: <repo-root>/23-ai-workforce-blueprint/
+                           department-groups/_baseline
+         [--before/--map/--changes FILE]  override the baseline files directly
+         [--local-no-baseline]  exit 0 with SKIP instead of FAIL when the
+                           committed baseline is absent (local sandboxes only)
 
-The exit code is the verdict: 0 = no loss, 1 = loss, 2 = usage or IO error.
+The frozen control files (SOP-INVENTORY-BEFORE.jsonl, SOP-MAP.csv,
+SOP-CHANGES.csv, DUPLICATE-GROUPS-43.csv) are COMMITTED under
+``department-groups/_baseline/`` as ``<name>.gz`` (F-11, I-10). The gate reads
+that folder by default, so the check runs on GitHub with no repository
+variable. A missing baseline is FAIL: an unarmed gate must never look green.
+Only ``--local-no-baseline`` turns it into an explicit SKIP.
+
+The exit code is the verdict: 0 = no loss (or an allowed SKIP), 1 = loss,
+2 = usage or IO error.
 
 Using the same inventory walk as sop_inventory.py, for every BEFORE file of the
 repository the checkout belongs to it proves:
@@ -29,11 +37,63 @@ Python 3 standard library only. Never edits the target.
 import argparse
 import collections
 import csv
+import gzip
 import hashlib
 import importlib.util
 import json
 import os
 import sys
+
+BASELINE_DIR = os.path.join("23-ai-workforce-blueprint", "department-groups", "_baseline")
+BASELINE_FILES = {
+    "before": "SOP-INVENTORY-BEFORE.jsonl",
+    "map": "SOP-MAP.csv",
+    "changes": "SOP-CHANGES.csv",
+}
+
+
+def open_baseline(path):
+    """Open a baseline file as text, transparently through gzip.
+
+    The frozen copies ship gzipped (<name>.gz) because the three CSVs/JSONL
+    total 3.0 MB. A plain ``<name>`` beside it wins, so a caller overriding
+    the folder with uncompressed files needs no extra flag.
+    """
+    if path.endswith(".gz"):
+        return gzip.open(path, "rt", encoding="utf-8", newline="")
+    return open(path, "r", encoding="utf-8", newline="")
+
+
+def resolve_baseline(repo_root, args):
+    """Return (paths dict or None, missing reason).
+
+    Explicit --before/--map/--changes win; otherwise the committed
+    ``_baseline`` folder under the checkout. A file is looked for plain first,
+    then with ``.gz``.
+    """
+    if args.before or args.map or args.changes:
+        missing = [name for name, value in
+                   (("--before", args.before), ("--map", args.map), ("--changes", args.changes))
+                   if not value]
+        if missing:
+            return None, "explicit baseline is incomplete: %s not given" % ", ".join(missing)
+        given = {"before": args.before, "map": args.map, "changes": args.changes}
+        absent = [p for p in given.values() if not os.path.isfile(p)]
+        if absent:
+            return None, "not found: %s" % ", ".join(absent)
+        return given, None
+
+    folder = args.baseline or os.path.join(repo_root, BASELINE_DIR)
+    found = {}
+    for key, name in BASELINE_FILES.items():
+        for candidate in (os.path.join(folder, name), os.path.join(folder, name + ".gz")):
+            if os.path.isfile(candidate):
+                found[key] = candidate
+                break
+    missing = [BASELINE_FILES[key] for key in BASELINE_FILES if key not in found]
+    if missing:
+        return None, "baseline folder %s lacks %s" % (folder, ", ".join(missing))
+    return found, None
 
 
 def load_inventory_module():
@@ -61,7 +121,7 @@ def detect_repository(root):
 
 def read_before(path):
     records = []
-    with open(path, "r", encoding="utf-8") as fh:
+    with open_baseline(path) as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
@@ -80,7 +140,7 @@ def read_before(path):
 
 
 def read_map(path):
-    with open(path, "r", encoding="utf-8", newline="") as fh:
+    with open_baseline(path) as fh:
         rows = list(csv.DictReader(fh))
     return [r for r in rows if any(v not in (None, "") for v in r.values())]
 
@@ -88,7 +148,7 @@ def read_map(path):
 def read_changes(path):
     if not os.path.isfile(path):
         return []
-    with open(path, "r", encoding="utf-8", newline="") as fh:
+    with open_baseline(path) as fh:
         return [r for r in csv.DictReader(fh) if any(v not in (None, "") for v in r.values())]
 
 
@@ -116,19 +176,32 @@ def after_records(mod, repo, root):
 
 def main(argv):
     ap = argparse.ArgumentParser(description="SOP zero-loss gate (exit code is the verdict).")
-    ap.add_argument("--before", required=True, help="SOP-INVENTORY-BEFORE.jsonl")
-    ap.add_argument("--map", required=True, help="SOP-MAP.csv")
-    ap.add_argument("--changes", required=True, help="SOP-CHANGES.csv")
     ap.add_argument("--repo-root", required=True, help="checkout to verify")
+    ap.add_argument("--baseline", help="folder holding the frozen control files "
+                    "(default: <repo-root>/%s; each file may be plain or .gz)" % BASELINE_DIR)
+    ap.add_argument("--before", help="override: SOP-INVENTORY-BEFORE.jsonl")
+    ap.add_argument("--map", help="override: SOP-MAP.csv")
+    ap.add_argument("--changes", help="override: SOP-CHANGES.csv")
+    ap.add_argument("--local-no-baseline", action="store_true",
+                    help="exit 0 with SKIP instead of FAIL when no baseline is present; "
+                         "for a local sandbox only, never for GitHub")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.repo_root):
         print("error: --repo-root not a directory: %s" % args.repo_root, file=sys.stderr)
         return 2
-    for needed in (args.before, args.map):
-        if not os.path.isfile(needed):
-            print("error: not found: %s" % needed, file=sys.stderr)
-            return 2
+
+    base, missing_reason = resolve_baseline(args.repo_root, args)
+    if base is None:
+        if args.local_no_baseline:
+            print("sop_zero_loss: SKIP (%s); --local-no-baseline given" % missing_reason)
+            print("RESULT SKIP")
+            return 0
+        print("LOSS BASELINE %s; a missing baseline is a failure on GitHub "
+              "(--local-no-baseline skips only a local sandbox)" % missing_reason)
+        print("sop_zero_loss: RESULT FAIL losses=1")
+        print("RESULT FAIL")
+        return 1
 
     repo = detect_repository(args.repo_root)
     if repo is None:
@@ -137,9 +210,9 @@ def main(argv):
               % args.repo_root, file=sys.stderr)
         return 2
 
-    before_all = read_before(args.before)
-    map_rows = read_map(args.map)
-    change_rows = read_changes(args.changes)
+    before_all = read_before(base["before"])
+    map_rows = read_map(base["map"])
+    change_rows = read_changes(base["changes"])
     mod = load_inventory_module()
 
     losses = []
