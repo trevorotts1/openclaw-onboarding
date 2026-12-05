@@ -33,8 +33,20 @@ CATEGORY_KEYWORDS = {
     "design":              ["design", "graphic", "logo", "layout", "mockup", "visual", "illustrate",
                             "sketchnote", "sketchnoting", "sketch", "visually", "visual map", "visual mapping"],
     "ops":                 ["sop", "process", "workflow", "automation", "operations", "procedure"],
-    "finance":             ["budget", "p&l", "cashflow", "forecast", "pricing", "invoice", "payment"],
-    "legal":               ["contract", "nda", "terms", "policy", "compliance", "agreement"],
+    # P-09 (Fable review 2026-12-05, R-12): bookkeeping words. Before this, a
+    # bookkeeping task matched NOTHING on a standard box (the Command Center
+    # keyword picker returned General Task with zero hits) and "reconcile" could
+    # only ever be read as a generic verb. "accounting"/"payroll" are the nouns a
+    # real finance request uses; "bank statement"/"journal entr" are multi-word so
+    # they match as substrings exactly like the other multi-word keys here.
+    "finance":             ["budget", "p&l", "cashflow", "forecast", "pricing", "invoice", "payment",
+                            "bookkeeping", "reconcile", "bank statement", "accounting", "payroll",
+                            "journal entr", "ledger"],
+    # P-09: clause/indemnification/liability are the words a contract question
+    # actually uses; without them "legal contract question about liability" was
+    # carried by "contract" alone and could be outscored by unrelated words.
+    "legal":               ["contract", "nda", "terms", "policy", "compliance", "agreement",
+                            "clause", "indemnification", "indemnify", "liability"],
     "hr":                  ["hire", "fire", "onboard", "review performance", "recruit"],
     "customer-service":    ["refund", "ticket", "support", "complaint", "service issue", "customer issue"],
     "coaching-prompt":     ["stuck", "decide", "advice", "help me think", "help me decide", "what should i"],
