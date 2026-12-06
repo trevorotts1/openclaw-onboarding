@@ -796,16 +796,17 @@ reconcile_persona_assets() {
         esac
     fi
 
-    # 2) 54 persona-blueprint.md → <coaching_db_dir>/personas/<slug>/.
+    # 2) every seed persona-blueprint.md → <coaching_db_dir>/personas/<slug>/.
     local _TGT_PERSONAS="$_COACHING_DB_DIR/personas"
     mkdir -p "$_TGT_PERSONAS"
-    local _copied=0 _ok=0
+    local _copied=0 _ok=0 _seed_total=0
     local _pd _slug _src_bp _tgt_bp
     for _pd in "$_SRC_PERSONAS"/*/; do
         [ -d "$_pd" ] || continue
         _slug="$(basename "$_pd")"
         _src_bp="${_pd%/}/persona-blueprint.md"
         [ -s "$_src_bp" ] || continue
+        _seed_total=$((_seed_total + 1))
         _tgt_bp="$_TGT_PERSONAS/$_slug/persona-blueprint.md"
         if [ -s "$_tgt_bp" ] && [ "$(_pidx_md5 "$_tgt_bp")" = "$(_pidx_md5 "$_src_bp")" ]; then
             _ok=$((_ok + 1))
@@ -817,7 +818,7 @@ reconcile_persona_assets() {
     done
     local _final
     _final="$(find "$_TGT_PERSONAS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
-    echo "  ✓ persona-blueprints reconciled: $_copied copied, $_ok already-canonical, $_final persona dirs on disk (target 54)"
+    echo "  ✓ persona-blueprints reconciled: $_copied copied, $_ok already-canonical, $_final persona dirs on disk (seed ships $_seed_total)"
 
     # 3) Persona-SET version stamp (FIX 2 / BREAK 2 — silent fleet freeze).
     #    Mirrors the .prebuilt-index-version sentinel, but for the SET (not the
