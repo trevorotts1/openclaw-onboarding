@@ -18,7 +18,10 @@ rebinds the records. So when OpenClaw holds records for a moved folder,
 plain-folder-move check, then doctor with the gateway stopped) and re-reads the
 state database itself. A rebind that cannot run, fails, or leaves any record
 repointed is reported as ``workspaceRebindPending`` with every path named, and
-the run exits 6: never success.
+the run exits 6: never success. Inside a Docker/VPS container the same command
+runs the container rebind (oc-atomic-upgrade.sh v1.7.0): it needs the roll's
+host relay to pause the host gateway watchdog first, and its refusal lines
+("host watchdog", "container :") are kept in the receipt's output.
 
 Check mode is the default: it prints the moves and exits 1 when any are pending,
 0 when the tree is already in the new layout. ``--apply`` performs the moves,
@@ -669,7 +672,8 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
         block["returnCode"] = 127
         text = "rebind could not start: %s" % exc
     lines = [l for l in text.splitlines() if l.strip()]
-    keep = [l.strip() for l in lines if any(k in l for k in ("BLOCKED ", "UNDETERMINED", "WORKSPACE_REBIND", "ROLLING BACK", "REFUSED", "ERROR"))]
+    keep = [l.strip() for l in lines if any(k in l for k in ("BLOCKED ", "UNDETERMINED", "WORKSPACE_REBIND", "ROLLING BACK", "REFUSED", "ERROR",
+                                                             "host watchdog", "container :"))]
     block["output"] = (keep or [l.strip() for l in lines])[-20:]
     after, undetermined_after = repointed_workspaces(departments_root)
     block["after"] = [r["alias"] for r in after]

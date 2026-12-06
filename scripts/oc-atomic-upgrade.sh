@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.6.0
+# oc-atomic-upgrade.sh — v1.7.0
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -89,6 +89,15 @@
 #      config backup, `oc-schema-migrate.py workspace-moves` (every finding a plain folder move, before and
 #      after the stop), then `openclaw doctor --fix --non-interactive --force` once, then config validate,
 #      gateway start, stability, /healthz, and a re-check that 0 workspaces are still repointed.
+#
+# ONE MORE (v1.7.0, Monique Tucker's Docker box, same day)
+# ctr  `--rebind-workspaces` INSIDE a Docker/VPS container (the roll runs update-skills.sh there) no longer
+#      refuses with 79. It stops the gateway the image wrapper spawned (the wrapper never respawns it), asks
+#      the HOST relay to pause the host gateway watchdog first (it docker-restarted the container and killed
+#      doctor), runs the same checked doctor --fix --force, starts the gateway with the wrapper's own command,
+#      environment, working directory and output, and never restarts the container. A gateway that is the
+#      container's main process, or an unanswered watchdog question, is a refusal with nothing stopped.
+#      See CONTAINER REBIND below.
 #
 # ═══════════════════════════════════════════════════════════════════════════
 # THE FOUR FACTS THAT DICTATE THE ORDER OF OPERATIONS
@@ -190,8 +199,11 @@
 #       first: nothing repointed = exit 0 with nothing stopped; any move that is
 #       not a plain folder move = exit 78 with the paths named, nothing stopped.
 #       Prints "WORKSPACE_REBIND repointed=N ..." as its last summary line.
-#       Same exit codes as --upgrade (79 inside a container; 78 also for a
-#       supervisor other than launchd).
+#       Same exit codes as --upgrade (78 also for a host supervisor other
+#       than launchd). v1.7.0: INSIDE a Docker/VPS container it runs the
+#       container rebind instead of refusing 79 (see CONTAINER REBIND):
+#       78 = refused (nothing stopped) or rolled back, 70 = gateway left
+#       down, 71 = doctor ran and a later proof failed (gateway serving).
 #       exit 0 = upgraded (or already correct), 78 = REFUSED / rolled back
 #       (box left exactly as found), 70 = ROLLBACK FAILED (needs a human now),
 #       or the new binary is unhealthy after the migration and rollback is unsafe,
@@ -250,6 +262,13 @@
 #                                    killed early (default 5; 0 = rely on the bound alone)
 #   OC_ATOMIC_APP_TIMEOUT            seconds to wait for a running Sparkle installer of the OpenClaw Mac
 #                                    app to finish before the app is reopened (default 180; v1.5.0)
+#   OC_ATOMIC_WATCHDOG_ACK_SECONDS   v1.7.0, container rebind: seconds to wait for the host relay to answer
+#                                    the host-watchdog pause request (default 90)
+#   OC_ATOMIC_CONTAINER_HEALTH_TIMEOUT  v1.7.0, container rebind: seconds the relaunched gateway gets to
+#                                    answer /healthz 200 (default 300); the container rebind's doctor bound
+#                                    defaults to 5400 unless OC_ATOMIC_DOCTOR_TIMEOUT is set
+#   OC_ATOMIC_HOST_WATCHDOG          v1.7.0: "operator-paused" = the operator paused every host watchdog
+#                                    for this container on the host; the relay is not asked
 #   Non-numeric values of the numbers above fall back to their defaults.
 #
 # ═══════════════════════════════════════════════════════════════════════════
@@ -283,7 +302,7 @@
 
 set -uo pipefail
 
-VERSION="1.6.0"
+VERSION="1.7.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -489,12 +508,14 @@ _resolve_root() {
 # ── These markers are authoritative and are checked FIRST. /proc does not
 # ── exist on macOS, where the reads simply fail.
 # agent-pull-fix: R9
+# v1.7.0: OC_ATOMIC_CONTAINER_ROOT / OC_ATOMIC_PROC_ROOT are test seams (unset = / and /proc, unchanged).
 _running_in_container() {
-  [ -f /.dockerenv ] && return 0
-  [ -f /.containerenv ] && return 0
-  [ -f /run/.containerenv ] && return 0
-  if [ -r /proc/1/cgroup ] \
-     && grep -Eq 'docker|kubepods|containerd|libpod' /proc/1/cgroup 2>/dev/null; then
+  local r="${OC_ATOMIC_CONTAINER_ROOT:-}" p="${OC_ATOMIC_PROC_ROOT:-/proc}"
+  [ -f "$r/.dockerenv" ] && return 0
+  [ -f "$r/.containerenv" ] && return 0
+  [ -f "$r/run/.containerenv" ] && return 0
+  if [ -r "$p/1/cgroup" ] \
+     && grep -Eq 'docker|kubepods|containerd|libpod' "$p/1/cgroup" 2>/dev/null; then
     return 0
   fi
   return 1
@@ -681,13 +702,16 @@ except Exception:
 
 # rc 0 ONLY when GET /healthz answers 200. No curl = cannot prove = rc 1.
 # TLS gateway: https with -k (loopback only, self-signed cert).
+# $1 (v1.7.0, optional): the port to probe; unset = the configured gateway port. The container rebind
+# passes the port its image wrapper launches the gateway on, so there is ONE TLS branch for every probe.
 _healthz_ok() {
   command -v curl >/dev/null 2>&1 || return 1
-  local s=http k=""
+  local s=http k="" port="${1:-}"
+  [ -n "$port" ] || port="$(_gateway_port)"
   if [ "$(_gateway_tls)" = "1" ]; then s=https; k="-k"; fi
   # shellcheck disable=SC2086  # k is empty or the single word -k
   [ "$(curl -s $k -o /dev/null -w '%{http_code}' --max-time 3 \
-        "$s://127.0.0.1:$(_gateway_port)/healthz" 2>/dev/null)" = "200" ]
+        "$s://127.0.0.1:$port/healthz" 2>/dev/null)" = "200" ]
 }
 
 _config_sha() {
@@ -1862,7 +1886,9 @@ _repair_fts5() {
 _migrate_state_with_doctor() {
   local out rc attempt=0 refused before after qrc values force="" wsf wrc
   DOCTOR_WHY=""
-  _app_running && { _app_stop "before doctor" || true; }   # relaunched since the quiesce (Sparkle, a login item)
+  # relaunched since the quiesce (Sparkle, a login item). The Mac app exists on a launchd box only (v1.7.0: never
+  # looked for from the container rebind).
+  [ "$SUPERVISOR" = "launchd" ] && _app_running && { _app_stop "before doctor" || true; }
   if ! _reap_state_holders "before doctor"; then
     DOCTOR_WHY="another process still holds $OC_ROOT_DIR/state/openclaw.sqlite and is not a stale bare openclaw CLI this script may stop, so \`openclaw doctor --fix\` would refuse (it needs exclusive maintenance)"
     return 1
@@ -2392,6 +2418,498 @@ _refuse_banner() {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# v1.7.0 CONTAINER REBIND (Docker/VPS: Hostinger-style <project>-openclaw-1 and Contabo oc-<client>)
+# ─────────────────────────────────────────────────────────────────────────────
+# The roll runs update-skills.sh INSIDE the container (bfr-roll.py: ssh <host> docker exec), so the
+# ten-department migration calls --rebind-workspaces in here. Until v1.6.0 that refused (exit 79) and every
+# moved department agent kept refusing messages. What Monique Tucker's repair on 2026-12-06 proved:
+#
+# wrapper  On the Hostinger image the gateway is spawned ONCE by the image wrapper (`node server.mjs`, cwd
+#          /hostinger): `spawn("openclaw", ["gateway","run","--port",<port>,"--bind","loopback"])`, stdio
+#          inherited, and on exit it only logs - it NEVER respawns it and has no restart API. So the gateway can
+#          be stopped without stopping the container, and the only way back that is not a container restart is
+#          the wrapper's own command, with the wrapper's own environment, working directory and stdout/stderr
+#          (the container log). That is what this does; the new gateway's parent is the container's init (the
+#          wrapper cannot adopt it) until the next container start puts it back under the wrapper. Said so.
+# main     A gateway that IS the container's main process (Contabo render-base `exec node openclaw.mjs gateway`,
+#          or under docker-init/tini) cannot be stopped without stopping the container, and this script never
+#          restarts a container: REFUSED (78), nothing stopped, named.
+# watchdog The host cron watchdog (/usr/local/bin/openclaw-gw-watchdog.sh, one cron line per container, state
+#          dir WD_STATE_DIR, pause file <state dir>/paused) saw the stopped gateway and ran `docker restart`,
+#          killing doctor. It lives on the HOST, which nothing in here can see. So before anything stops, this
+#          asks the host through a request/ack file pair in <root>/fleet-refresh/host-watchdog/ (the roll's host
+#          relay, bfr-roll.py, answers: it pauses every watchdog that covers this container by its documented
+#          pause file and removes exactly the pause files it created on release, on its own deadline, or when
+#          the box job ends). No answer, or "undetermined", is a REFUSAL with nothing stopped - an absence that
+#          cannot be proven from in here is not an absence. OC_ATOMIC_HOST_WATCHDOG=operator-paused is the
+#          operator's statement that they paused it on the host themselves. The release is sent on EVERY exit
+#          path (trap), success or failure.
+# doctor   OpenClaw 2026.11.3 has no exclude for doctor's pre-repair capture (dist/doctor-original-capture-*.mjs:
+#          a fixed 600 s bound, then "Original state capture was unavailable ... Doctor will continue"), and no
+#          scoped fix (--only/--skip need --lint). So nothing is excluded; doctor's own 600 s cap bounds the
+#          capture. Monique's doctor ran ~63 minutes, so the container default bound is 5400 s.
+#
+# rc 0 rebound (or nothing to do) and the state database shows 0 repointed, gateway answering /healthz;
+# 78 refused or rolled back (gateway answering again); 70 the gateway could not be brought back; 71 doctor
+# ran, a later proof failed, the gateway is serving; 3 undetermined. Never success without repointed=0.
+
+PROC_ROOT="${OC_ATOMIC_PROC_ROOT:-/proc}"            # test seam: a fake /proc tree
+WATCHDOG_ACK_SECONDS="$(_uint "${OC_ATOMIC_WATCHDOG_ACK_SECONDS:-}" 90)"
+CTR_HEALTH_TIMEOUT="$(_uint "${OC_ATOMIC_CONTAINER_HEALTH_TIMEOUT:-}" 300)"
+CTR_GW_PID=""; CTR_GW_START=""; CTR_GW_KIND=""; CTR_WRAPPER_PID=""; CTR_PORT=""; CTR_NEW_PID=""
+CTR_STOPPED=0; CTR_REPORT=""; CTR_LOCKED=0
+HWD_DIR=""; HWD_NONCE=""; HWD_STATE="not-asked"; HWD_DETAIL=""
+
+# The in-container process reader and launcher. Reads ONLY argument vectors, parent ids, start times,
+# working directories and (for the launch) the wrapper's environment, which is passed to the new gateway
+# and never printed. scan <proc> <self-pid>: key=value lines. launch <proc> <wrapper-pid> <port> <fallback-log>.
+IFS= read -r -d '' PY_CTR <<'PY_CTR'
+import os, re, shutil, subprocess, sys
+
+def args_of(proc, pid):
+    try:
+        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    return [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a != b""]
+
+def stat_of(proc, pid):
+    try:
+        with open(os.path.join(proc, str(pid), "stat")) as fh:
+            s = fh.read()
+    except OSError:
+        return None
+    f = s[s.rfind(")") + 2:].split()
+    return {"state": f[0], "ppid": f[1], "start": f[19] if len(f) > 19 else ""} if len(f) > 1 else None
+
+def is_gateway(a):
+    if not a:
+        return False
+    if a[0].strip().startswith("openclaw-gateway"):
+        return True
+    seen = False
+    for t in a:
+        b = os.path.basename(t)
+        if not seen:
+            if t.startswith("-") or b in ("node", "nodejs"):
+                continue
+            if b in ("openclaw", "openclaw.mjs", "openclaw.real") or t.endswith("/openclaw/dist/index.js"):
+                seen = True
+                continue
+            return False
+        if t.startswith("-"):
+            continue
+        return t == "gateway"
+    return False
+
+def wrapper_script(a):
+    if not a or os.path.basename(a[0]) not in ("node", "nodejs"):
+        return None
+    for t in a[1:]:
+        if t.startswith("-"):
+            continue
+        return t if os.path.basename(t) == "server.mjs" else None
+    return None
+
+def scan(proc, self_pid):
+    gws, wrappers = [], []
+    for d in os.listdir(proc):
+        if not d.isdigit() or d == self_pid:
+            continue
+        a = args_of(proc, d)
+        st = stat_of(proc, d)
+        if a is None or st is None or st["state"] == "Z":
+            continue
+        try:
+            os.kill(int(d), 0)
+        except ProcessLookupError:
+            continue                                # gone: a stale entry is never counted
+        except PermissionError:
+            pass
+        if is_gateway(a):
+            gws.append((d, st))
+        elif wrapper_script(a):
+            wrappers.append(d)
+    print("gw_count=%d" % len(gws))
+    print("wrapper_count=%d" % len(wrappers))
+    p1 = args_of(proc, 1) or []
+    print("pid1=%s" % (os.path.basename(p1[0]) if p1 else ""))
+    if len(gws) != 1:
+        return
+    pid, st = gws[0]
+    print("gw_pid=%s" % pid)
+    print("gw_ppid=%s" % st["ppid"])
+    print("gw_start=%s" % st["start"])
+    pa = args_of(proc, st["ppid"]) or []
+    print("parent=%s" % (os.path.basename(pa[0]) if pa else ""))
+    if pid == "1":
+        print("kind=main"); return
+    if wrapper_script(pa):
+        kind, w = "wrapper", st["ppid"]
+    elif st["ppid"] == "1" and len(wrappers) == 1:
+        kind, w = "detached", wrappers[0]       # an earlier relaunch outside the wrapper; the wrapper still runs
+    elif st["ppid"] == "1":
+        print("kind=main"); return              # the container's command runs the gateway under an init
+    else:
+        print("kind=unknown"); return
+    print("kind=%s" % kind)
+    print("wrapper_pid=%s" % w)
+    wa = args_of(proc, w) or []
+    try:
+        cwd = os.readlink(os.path.join(proc, w, "cwd"))
+    except OSError:
+        cwd = ""
+    s = wrapper_script(wa) or ""
+    path = s if os.path.isabs(s) else os.path.join(cwd, s)
+    print("wrapper_file=%s" % path)
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        print("launch=undetermined"); print("launch_why=the wrapper file %s cannot be read" % path); return
+    m = re.search(r'\(\s*"openclaw"\s*,\s*\[\s*"gateway"\s*,\s*"run"\s*,\s*"--port"\s*,\s*([A-Za-z_$][\w$]*)\.toString\(\)\s*,\s*"--bind"\s*,\s*"loopback"\s*\]', text)
+    if not m:
+        print("launch=undetermined"); print("launch_why=the wrapper does not spawn openclaw gateway run --port <n> --bind loopback"); return
+    v = re.search(r'(?:\bvar\s+|\blet\s+|\bconst\s+|,\s*)' + re.escape(m.group(1)) + r'\s*=\s*(\d+)\b', text)
+    if not v:
+        print("launch=undetermined"); print("launch_why=the wrapper's port variable %s has no literal value" % m.group(1)); return
+    print("launch=ok")
+    print("port=%s" % v.group(1))
+
+def environ_of(proc, pid):
+    with open(os.path.join(proc, str(pid), "environ"), "rb") as fh:
+        raw = fh.read()
+    env = {}
+    for item in raw.split(b"\0"):
+        if b"=" in item:
+            k, v = item.split(b"=", 1)
+            env[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+    return env
+
+def sink(proc, pid, fd, fallback):
+    try:
+        return open(os.path.join(proc, str(pid), "fd", str(fd)), "ab", buffering=0), "the wrapper's fd %d (container log)" % fd
+    except OSError:
+        return open(fallback, "ab", buffering=0), fallback
+
+def launch(proc, w, port, fallback):
+    env = environ_of(proc, w)
+    cwd = os.readlink(os.path.join(proc, w, "cwd"))
+    exe = shutil.which("openclaw", path=env.get("PATH", ""))
+    if not exe:
+        print("launch_error=openclaw is not on the wrapper's PATH"); sys.exit(1)
+    out, where = sink(proc, w, 1, fallback)
+    err, _ = sink(proc, w, 2, fallback)
+    p = subprocess.Popen([exe, "gateway", "run", "--port", str(port), "--bind", "loopback"], env=env, cwd=cwd,
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True, close_fds=True)
+    print("new_pid=%d" % p.pid)
+    print("output=%s" % where)
+
+def path_of(proc, w):
+    print(environ_of(proc, w).get("PATH", ""))
+
+cmd = sys.argv[1]
+if cmd == "scan":
+    scan(sys.argv[2], sys.argv[3])
+elif cmd == "launch":
+    launch(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+elif cmd == "path":
+    path_of(sys.argv[2], sys.argv[3])
+PY_CTR
+
+_ctr_py() { python3 -I -c "$PY_CTR" "$@"; }
+# The version of the openclaw the wrapper runs (PATH already puts the wrapper's PATH first).
+_ctr_version() { openclaw --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?' | head -1; }
+
+# Fills CTR_* from one scan. rc 0 = exactly one gateway and a launch spec this script can reproduce.
+_ctr_identify() {
+  local out
+  out="$(_ctr_py scan "$PROC_ROOT" "$$" 2>&1)" || { CTR_REPORT="the process scan failed: $(printf '%s' "$out" | tail -1)"; return 1; }
+  CTR_GW_PID="$(printf '%s\n' "$out" | sed -n 's/^gw_pid=//p')"
+  CTR_GW_START="$(printf '%s\n' "$out" | sed -n 's/^gw_start=//p')"
+  CTR_GW_KIND="$(printf '%s\n' "$out" | sed -n 's/^kind=//p')"
+  CTR_WRAPPER_PID="$(printf '%s\n' "$out" | sed -n 's/^wrapper_pid=//p')"
+  CTR_PORT="$(printf '%s\n' "$out" | sed -n 's/^port=//p')"
+  local n parent pid1 launch why wfile
+  n="$(printf '%s\n' "$out" | sed -n 's/^gw_count=//p')"
+  parent="$(printf '%s\n' "$out" | sed -n 's/^parent=//p')"
+  pid1="$(printf '%s\n' "$out" | sed -n 's/^pid1=//p')"
+  launch="$(printf '%s\n' "$out" | sed -n 's/^launch=//p')"
+  why="$(printf '%s\n' "$out" | sed -n 's/^launch_why=//p')"
+  wfile="$(printf '%s\n' "$out" | sed -n 's/^wrapper_file=//p')"
+  _say "container : gateway processes=$n pid=${CTR_GW_PID:--} parent=${parent:--} kind=${CTR_GW_KIND:--} pid1=${pid1:--} wrapper=${CTR_WRAPPER_PID:--} ${wfile:+($wfile)}"
+  if [ "$n" != "1" ]; then
+    CTR_REPORT="expected exactly one gateway process in this container and found ${n:-none} - which one the wrapper owns is undetermined"
+    return 1
+  fi
+  case "$CTR_GW_KIND" in
+    wrapper|detached) ;;
+    main) CTR_REPORT="the gateway (pid $CTR_GW_PID, parent ${parent:-?}) is this container's main process: stopping it stops the container, and this script never restarts a container"; return 1 ;;
+    *) CTR_REPORT="the gateway's parent '${parent:-?}' is not the image wrapper (node server.mjs) this script knows how to stand in for"; return 1 ;;
+  esac
+  if [ "$launch" != "ok" ] || [ -z "$CTR_PORT" ]; then
+    CTR_REPORT="the wrapper's own gateway command cannot be reproduced exactly: ${why:-unknown}"
+    return 1
+  fi
+  return 0
+}
+
+_ctr_stat_field() {  # <pid> <n>: field n (after the comm) of /proc/<pid>/stat: 1 state, 20 starttime
+  [ -r "$PROC_ROOT/$1/stat" ] || return 0
+  sed 's/.*) //' "$PROC_ROOT/$1/stat" 2>/dev/null | awk -v n="$2" '{print $n}'
+}
+# Gone = not signalable, or a zombie (a zombie still answers kill -0).
+_ctr_pid_gone() {
+  kill -0 "$1" 2>/dev/null || return 0
+  [ "$(_ctr_stat_field "$1" 1)" = "Z" ] && return 0
+  return 1
+}
+_ctr_ws_now() { python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1 | sed -n 's/^WORKSPACE_MOVES //p' | tail -1; }
+_ctr_port_ok() { _healthz_ok "$CTR_PORT"; }   # the wrapper's port, the same TLS rule as every other probe
+_ctr_port_quiet() { ! _ctr_port_ok; }
+
+# ── Host watchdog handshake. request: "op=<pause|release> nonce=<n> epoch=<s> ttl=<s>"; the host relay writes
+# ── ack: "nonce=<n> state=<paused|none|undetermined|released> detail=<text>". Only a matching nonce counts.
+_hwd_ack_field() { sed -n "s/.* $1=\\([^ ]*\\).*/\\1/p" "$HWD_DIR/ack" 2>/dev/null | head -1; }
+_hwd_ack_is() {  # <state>
+  [ -f "$HWD_DIR/ack" ] || return 1
+  grep -Eq "^nonce=$HWD_NONCE state=$1( |\$)" "$HWD_DIR/ack" 2>/dev/null
+}
+_hwd_ack_any() { [ -f "$HWD_DIR/ack" ] && grep -q "^nonce=$HWD_NONCE state=" "$HWD_DIR/ack" 2>/dev/null; }
+_hwd_pause() {
+  local ttl
+  HWD_DIR="$OC_ROOT_DIR/fleet-refresh/host-watchdog"
+  if [ "${OC_ATOMIC_HOST_WATCHDOG:-}" = "operator-paused" ]; then
+    HWD_STATE="operator-paused"
+    _warn "host watchdog: OC_ATOMIC_HOST_WATCHDOG=operator-paused - the operator states every host watchdog for this container is paused; no host relay is asked"
+    return 0
+  fi
+  mkdir -p "$HWD_DIR" 2>/dev/null || { HWD_STATE="undetermined"; HWD_DETAIL="cannot create $HWD_DIR"; return 1; }
+  HWD_NONCE="$$-$(date +%s)"
+  ttl=$((DOCTOR_TIMEOUT + FTS_TIMEOUT + CTR_HEALTH_TIMEOUT + 1800))
+  rm -f "$HWD_DIR/ack" 2>/dev/null
+  printf 'op=pause nonce=%s epoch=%s ttl=%s\n' "$HWD_NONCE" "$(date +%s)" "$ttl" > "$HWD_DIR/request.tmp" \
+    && mv -f "$HWD_DIR/request.tmp" "$HWD_DIR/request" || { HWD_STATE="undetermined"; HWD_DETAIL="cannot write $HWD_DIR/request"; return 1; }
+  HWD_STATE="asked"
+  _say "host watchdog: asking the host relay to pause every host watchdog that covers this container (request $HWD_DIR/request, waiting up to ${WATCHDOG_ACK_SECONDS}s, pause lifetime ${ttl}s)"
+  if ! _poll "$WATCHDOG_ACK_SECONDS" _hwd_ack_any; then
+    HWD_STATE="no-answer"
+    HWD_DETAIL="no host relay answered within ${WATCHDOG_ACK_SECONDS}s (the Big Fleet Roll starts one on the Docker host for each box job; a run without it cannot see the host's watchdogs)"
+    return 1
+  fi
+  HWD_DETAIL="$(sed -n 's/.* detail=//p' "$HWD_DIR/ack" | head -1)"
+  if _hwd_ack_is paused; then HWD_STATE="paused"; _ok "host watchdog: paused by the host relay ($HWD_DETAIL)"; return 0; fi
+  if _hwd_ack_is none; then HWD_STATE="none"; _ok "host watchdog: the host relay found none that covers this container ($HWD_DETAIL)"; return 0; fi
+  HWD_STATE="$(_hwd_ack_field state)"
+  [ -n "$HWD_STATE" ] || HWD_STATE="undetermined"
+  return 1
+}
+_hwd_release() {
+  [ "$HWD_STATE" = "paused" ] || [ "$HWD_STATE" = "none" ] || [ "$HWD_STATE" = "asked" ] || [ "$HWD_STATE" = "no-answer" ] || return 0
+  printf 'op=release nonce=%s epoch=%s ttl=0\n' "$HWD_NONCE" "$(date +%s)" > "$HWD_DIR/request.tmp" 2>/dev/null \
+    && mv -f "$HWD_DIR/request.tmp" "$HWD_DIR/request" 2>/dev/null
+  if [ "$HWD_STATE" = "paused" ]; then
+    if _poll 30 _hwd_ack_is released; then
+      _ok "host watchdog: un-paused by the host relay ($(sed -n 's/.* detail=//p' "$HWD_DIR/ack" | head -1))"
+    else
+      _warn "host watchdog: the release was sent but the host relay did not confirm it within 30s; the relay removes its own pause files at its deadline and when the box job ends"
+    fi
+  fi
+  HWD_STATE="released"
+}
+
+# Start the gateway the way the wrapper does (its command, environment, working directory, stdout/stderr).
+_ctr_start_gateway() {
+  local out
+  CTR_NEW_PID=""
+  if [ -z "$CTR_WRAPPER_PID" ] || ! kill -0 "$CTR_WRAPPER_PID" 2>/dev/null; then
+    _err "the wrapper (pid ${CTR_WRAPPER_PID:-?}) is gone - its gateway command cannot be reproduced"
+    return 1
+  fi
+  mkdir -p "$OC_ROOT_DIR/logs" 2>/dev/null
+  out="$(_ctr_py launch "$PROC_ROOT" "$CTR_WRAPPER_PID" "$CTR_PORT" "$OC_ROOT_DIR/logs/gateway-rebind-relaunch.log" 2>&1)"
+  CTR_NEW_PID="$(printf '%s\n' "$out" | sed -n 's/^new_pid=//p')"
+  if [ -z "$CTR_NEW_PID" ]; then
+    _err "the gateway could not be launched: $(printf '%s' "$out" | tail -1)"
+    return 1
+  fi
+  _say "gateway launched the way the wrapper launches it: openclaw gateway run --port $CTR_PORT --bind loopback (pid $CTR_NEW_PID, the wrapper's environment and working directory, output to $(printf '%s\n' "$out" | sed -n 's/^output=//p'))"
+  return 0
+}
+# Stable pid for STABILITY_SECONDS, then /healthz 200 within CTR_HEALTH_TIMEOUT.
+_ctr_prove_started() {
+  local i=0
+  _poll "$CTR_HEALTH_TIMEOUT" _ctr_port_ok || { _err "GET /healthz on port $CTR_PORT never answered 200 within ${CTR_HEALTH_TIMEOUT}s"; return 1; }
+  while [ "$i" -lt "$STABILITY_SECONDS" ]; do
+    _ctr_pid_gone "$CTR_NEW_PID" && { _err "the gateway (pid $CTR_NEW_PID) exited during the ${STABILITY_SECONDS}s stability window"; return 1; }
+    sleep 1; i=$((i+1))
+  done
+  _ctr_pid_gone "$CTR_NEW_PID" && { _err "the gateway (pid $CTR_NEW_PID) exited during the stability window"; return 1; }
+  _ctr_port_ok || { _err "the gateway stopped answering /healthz during the stability window"; return 1; }
+  _ok "gateway up, stable for ${STABILITY_SECONDS}s and answering /healthz 200 (pid $CTR_NEW_PID)"
+  return 0
+}
+# Stop the identified gateway BY IDENTITY and prove it is gone: pid gone, port quiet, no other gateway.
+_ctr_stop_gateway() {
+  local pid="$CTR_GW_PID" n
+  if [ "$(_ctr_stat_field "$pid" 20)" != "$CTR_GW_START" ]; then
+    _err "gateway pid $pid no longer has the start time it was identified with - not signalled"
+    return 1
+  fi
+  _say "stopping the gateway (pid $pid, SIGTERM; up to ${BOOTOUT_TIMEOUT}s) - the wrapper does not respawn it"
+  kill -TERM "$pid" 2>/dev/null
+  CTR_STOPPED=1
+  if ! _poll "$BOOTOUT_TIMEOUT" _ctr_pid_gone "$pid"; then
+    _warn "gateway pid $pid survived SIGTERM for ${BOOTOUT_TIMEOUT}s - SIGKILL"
+    kill -KILL "$pid" 2>/dev/null
+    _poll 10 _ctr_pid_gone "$pid" || { _err "gateway pid $pid did not stop"; return 1; }
+  fi
+  _poll 30 _ctr_port_quiet || { _err "something still answers on port $CTR_PORT after the gateway stopped"; return 1; }
+  n="$(_ctr_py scan "$PROC_ROOT" "$$" 2>/dev/null | sed -n 's/^gw_count=//p')"
+  [ "$n" = "0" ] || { _err "a gateway process is running again (count ${n:-?}) - something respawned it"; return 1; }
+  _ok "gateway stopped and proven gone (pid gone, port $CTR_PORT quiet, no gateway process)"
+  return 0
+}
+
+# Every exit path: start the gateway again if this run stopped it and nothing answers, release the host
+# watchdog, the maintenance lock and the lease. Prints nothing when there is nothing to do.
+_ctr_cleanup() {
+  if [ "$CTR_STOPPED" = "1" ] && ! _ctr_port_ok; then
+    _warn "exit with the gateway stopped - starting it again before anything is released"
+    _ctr_start_gateway && _ctr_prove_started || _err "the gateway could NOT be brought back - see the banner"
+  fi
+  _hwd_release
+  [ "$CTR_LOCKED" = "1" ] && { _lock_release; CTR_LOCKED=0; }
+  _lease_release
+}
+
+_ctr_restore_config() {
+  [ -n "$CONFIG_BACKUP" ] && [ -f "$CONFIG_BACKUP" ] || return 0
+  # QC-ALLOW-NO-CHOWN: redirect through the existing inode - owner/group/mode preserved by construction.
+  if cat "$CONFIG_BACKUP" > "$OC_CONFIG" 2>/dev/null; then _ok "config restored from $CONFIG_BACKUP"; else _err "config could NOT be restored from $CONFIG_BACKUP"; fi
+}
+
+# The end of a failed run after the gateway was stopped. $1 = reason.
+_ctr_fail() {
+  local why="$1"
+  WORKSPACE_REPORT="$(_ctr_ws_now)"
+  _err "CONTAINER REBIND FAILED: $why"
+  if [ "$DOCTOR_RAN" = "0" ]; then _ctr_restore_config; fi
+  if ! _ctr_port_ok; then
+    if ! { _ctr_start_gateway && _ctr_prove_started; }; then
+      _refuse_banner "ROLLBACK FAILED - the gateway is DOWN in this container: $why" \
+        "Start it the way the wrapper does: cd <wrapper dir> && openclaw gateway run --port $CTR_PORT --bind loopback (as the container user), or restart the container from the host."
+      CTR_STOPPED=0
+      echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=gateway-down"
+      return 70
+    fi
+  fi
+  CTR_STOPPED=0
+  if [ "$DOCTOR_RAN" = "1" ]; then
+    _warn "doctor --fix ran (the state may be migrated), a later proof failed, the gateway is serving - needs takeover (config backup kept: ${CONFIG_BACKUP:-none})"
+    echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=stuck"
+    return 71
+  fi
+  echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=rolled-back"
+  return 78
+}
+
+do_rebind_container() {
+  local wsout wsrc ts wpath
+  SUPERVISOR="container"
+  [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ] || DOCTOR_TIMEOUT=5400
+  _say "container : --rebind-workspaces INSIDE a container (v$VERSION): the gateway is stopped and started the way its image wrapper starts it; the container is never restarted"
+  _lease_acquire
+  case "$?" in
+    0) trap '_ctr_cleanup' EXIT ;;
+    3) _refuse_banner "The SHARED INSTALLATION LEASE is held by another live updater (pid $(_lease_rpid))." "Nothing was changed. Wait for the holder to finish, then re-run."
+       echo "WORKSPACE_REBIND undetermined result=refused"; return 78 ;;
+    *) _refuse_banner "The shared installation lease at $OC_LEASE_PATH could not be taken or written." "Nothing was changed."
+       echo "WORKSPACE_REBIND undetermined result=refused"; return 78 ;;
+  esac
+  if ! command -v python3 >/dev/null 2>&1 || [ ! -f "$MIGRATOR" ]; then
+    _refuse_banner "python3 or the checker $MIGRATOR is missing." "Nothing was changed."
+    echo "WORKSPACE_REBIND undetermined result=refused"; return 78
+  fi
+  # READ-ONLY FIRST, exactly as on a launchd box.
+  wsout="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1)"; wsrc=$?
+  printf '%s\n' "$wsout" | sed 's/^/    ws| /'
+  WORKSPACE_REPORT="$(printf '%s\n' "$wsout" | sed -n 's/^WORKSPACE_MOVES //p' | tail -1)"
+  case "$wsrc" in
+    0) ;;
+    1) _refuse_banner "At least one repointed workspace is NOT a plain folder move (BLOCKED lines above: $(printf '%s\n' "$wsout" | grep '^BLOCKED ' | head -5 | tr '\n' ';' | sed 's/;$//'))." \
+         "Nothing was changed. Fix those paths (restore the original folder or link), then re-run --rebind-workspaces."
+       echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=blocked"; return 78 ;;
+    *) _err "the moved-workspace check is UNDETERMINED: $(printf '%s\n' "$wsout" | tail -1) - nothing was changed"
+       echo "WORKSPACE_REBIND undetermined result=undetermined"; return 3 ;;
+  esac
+  if ! printf '%s' "$WORKSPACE_REPORT" | grep -q '^repointed=[1-9]'; then
+    _ok "no workspace is repointed ($WORKSPACE_REPORT) - nothing to rebind, nothing was stopped"
+    echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-repointed=0} result=nothing-to-do"; return 0
+  fi
+  if ! _ctr_identify; then
+    _refuse_banner "REFUSED in this container: $CTR_REPORT." "Nothing was changed; the gateway was not touched. The moved department agents stay unrebound (workspaceRebindPending)."
+    echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=refused reason=gateway-supervisor"; return 78
+  fi
+  wpath="$(_ctr_py path "$PROC_ROOT" "$CTR_WRAPPER_PID" 2>/dev/null)"
+  if [ -n "$wpath" ]; then PATH="$wpath:$PATH"; export PATH; fi   # doctor runs the openclaw the wrapper runs
+  if ! command -v openclaw >/dev/null 2>&1; then
+    _refuse_banner "openclaw is not on the wrapper's PATH or this PATH." "Nothing was changed."
+    echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=refused"; return 78
+  fi
+  _say "rebind    : $WORKSPACE_REPORT on the installed build $(_ctr_version) (no install); doctor bound ${DOCTOR_TIMEOUT}s"
+  if [ "$DRY_RUN" = "1" ]; then
+    _say "DRY RUN - the container rebind plan, touching nothing:"
+    echo "    1. ask the host relay to pause every host watchdog covering this container ($OC_ROOT_DIR/fleet-refresh/host-watchdog/); no answer or 'undetermined' = refuse, nothing stopped"
+    echo "    2. maintenance lock; config backup"
+    echo "    3. SIGTERM the gateway pid $CTR_GW_PID (identity: start time), prove it gone, port $CTR_PORT quiet, no gateway respawned"
+    echo "    4. the moved-workspace check again; FTS5 repair; openclaw doctor --fix --non-interactive --force (bounded ${DOCTOR_TIMEOUT}s); model/provider names identical; repointed=0"
+    echo "    5. openclaw config validate; start the gateway with the wrapper's command, environment, working directory and output; stable ${STABILITY_SECONDS}s and /healthz 200"
+    echo "    6. delete the config backup; release the lock and the host watchdog pause (on every exit path)"
+    echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=dry-run"
+    return 0
+  fi
+  if ! _hwd_pause; then
+    _refuse_banner "REFUSED: the host watchdog could not be proven paused (${HWD_STATE}: ${HWD_DETAIL:-no detail}). A host watchdog that sees the gateway stopped runs \`docker restart\` on this container and kills doctor (2026-12-06)." \
+      "Nothing was changed; the gateway was not touched. Run the rebind from the Big Fleet Roll (it starts the host relay), or pause the watchdog on the host and set OC_ATOMIC_HOST_WATCHDOG=operator-paused."
+    echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=refused reason=host-watchdog-$HWD_STATE"; return 78
+  fi
+  _lock_acquire || { _refuse_banner "Could not acquire the maintenance lock." "Nothing was changed."; echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=refused"; return 78; }
+  CTR_LOCKED=1
+  if [ -f "$OC_CONFIG" ]; then
+    ts="$(date +%Y%m%d-%H%M%S)"
+    CONFIG_BACKUP="${OC_CONFIG}.bak-pre-atomic-rebind-${ts}"
+    cp -p "$OC_CONFIG" "$CONFIG_BACKUP" 2>/dev/null || { CONFIG_BACKUP=""; _refuse_banner "the config could not be backed up" "Nothing was changed."; echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=refused"; return 78; }
+    _ok "config backed up: $CONFIG_BACKUP"
+  fi
+  if ! _ctr_stop_gateway; then _ctr_fail "the gateway could not be stopped and proven gone"; return $?; fi
+  if ! _migrate_state_with_doctor; then _ctr_fail "$DOCTOR_WHY"; return $?; fi
+  if [ -f "$OC_CONFIG" ] && ! _config_valid_for_installed_binary; then
+    _ctr_fail "the installed build REJECTS the config after doctor (issues above)"; return $?
+  fi
+  if ! _ctr_start_gateway; then _ctr_fail "the gateway could not be started"; return $?; fi
+  if ! _ctr_prove_started; then _ctr_fail "the gateway did not stay up"; return $?; fi
+  CTR_STOPPED=0
+  # The state database decides, once more, with the gateway serving.
+  wsout="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1 | tail -1)"
+  if [ "$wsout" != "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ]; then
+    _ctr_fail "after the gateway start the state database reads: $wsout"; return $?
+  fi
+  _drop_config_backup
+  _hwd_release
+  _lock_release; CTR_LOCKED=0
+  echo ""
+  _ok "WORKSPACE REBIND COMPLETE in this container (no install, no container restart; openclaw $(_ctr_version) measured)"
+  _say "  workspaces: $WORKSPACE_REPORT"
+  _say "  gateway   : pid $CTR_NEW_PID, started with the wrapper's command; its parent is the container init until the next container start puts it back under the wrapper"
+  _say "  watchdog  : $HWD_STATE${HWD_DETAIL:+ ($HWD_DETAIL)}"
+  [ "$DOCTOR_LATE" = "0" ] || _say "  doctor    : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
+  _say "  config    : ${CONFIG_BACKUP:+backup retained at $CONFIG_BACKUP (could not be deleted)}${CONFIG_BACKUP_GONE:+backup deleted: $CONFIG_BACKUP_GONE}"
+  echo "WORKSPACE_REBIND repointed=0 result=rebound"
+  return 0
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # DETECT
 # ─────────────────────────────────────────────────────────────────────────────
 do_detect() {
@@ -2470,6 +2988,12 @@ do_upgrade() {
     _say "npm-pin   : approved openclaw@$NPM_PIN_VERSION (pin file: $(_npm_pin_file))"
   fi
   # agent-pull-fix: R9
+  # v1.7.0: --rebind-workspaces installs nothing, so the image argument does not apply to it; inside a
+  # container it runs the container rebind (do_rebind_container). An upgrade still refuses (79).
+  if [ "$MODE" = "rebind" ] && _running_in_container; then
+    do_rebind_container
+    return $?
+  fi
   if _running_in_container; then
     _refuse_banner \
       "This script is running INSIDE A CONTAINER. Its OpenClaw binary lives in the image, which this repo does not build or pull, so the binary change and the config change cannot be made atomic. The host's docker daemon is not reachable from in here either." \
