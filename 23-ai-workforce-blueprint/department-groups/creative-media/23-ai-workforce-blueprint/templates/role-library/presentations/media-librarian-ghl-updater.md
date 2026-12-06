@@ -426,6 +426,8 @@ local_count == ghl_count == slide_count_final before delivery_verified is set to
   "deck_slug": "client-webinar-deck",
   "run_date": "2026-06-11",
   "version_number": 1,
+"local_workdir": "/Users/janellecarter/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/",
+"local_media_library": "/Users/janellecarter/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/media-library/",
   "local_workdir": "<run_dir>/",
   "local_media_library": "<run_dir>/working/media-library/",
   "ghl_folder_name": "Coach Janelle Client Webinar Deck v1",
@@ -562,3 +564,12 @@ media_library.json: delivery_verified = true, local_count = 75, ghl_count = 75, 
 If the client does not have a GHL account (intake.json shows `has_ghl: false`): skip all GHL steps. Delivery is local-only. Write `ghl_delivery_skipped: true` in media_library.json. Notify the Director. Deliver images via the local media-library/ folder and optionally via Google Drive if the client uses Drive.
 If the client wants a version 2 of an existing deck (e.g., adding new slides or replacing images): create a new dated workdir. Set N=2 (or current version + 1). Create a new GHL folder named `<Client> <Deck> v2`. Do NOT overwrite v1 files. The two versions coexist in GHL.
 - **PPTX Assembly Specialist** -- depends on delivery_verified before assembly begins.
+
+media-library/ (passed images -- the deliverable folder; files named slide-NN.png)
+prompts/ (per-slide prompt files: slide-NN-prompt.txt)
+renders/ (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+media_library.json (run ledger: paths, GHL folder id, version number)
+run_ledger.json (per-phase completion log)
+finalrender/ (QC-passed final render copies, before upload to GHL)
+copy/ (slide copy, intake, PRD, approval records)
+output/ (final assembled deck: <deck-slug>_v<N>.pptx)

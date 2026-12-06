@@ -448,3 +448,8 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 **Failure mode:** Verify the installer-scheduled watchdog is live: Mac `launchctl list | grep com.blackceo.presentation-watchdog`; VPS `openclaw cron list | grep presentation-watchdog`. If absent, run `update-skills.sh` (it re-asserts the schedule). Never write or install a per-deck watchdog.
 | 1 | Checking total RAM instead of free RAM | Use the "free" column from `free -h`, not the "total" column. |
 The capacity probe is the same (`free -h`, `nproc`, etc.), but `free -h` may not exist on macOS -- use `vm_stat` and parse the "Pages free" output instead. Record `os: "mac"` in capacity_plan.json to signal this to all other specialists.
+
+free -h # Total RAM, used RAM, free RAM
+nproc # CPU core count
+uptime # 1/5/15-minute load averages
+df -h # Disk space (focus on home partition)

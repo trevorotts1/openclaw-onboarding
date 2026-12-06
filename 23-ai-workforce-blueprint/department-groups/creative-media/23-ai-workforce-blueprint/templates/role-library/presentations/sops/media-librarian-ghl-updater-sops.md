@@ -490,3 +490,12 @@ Skipping this step is only permitted under the `has_ghl: false` carve-out (write
 **Hand to:** PPTX Assembly Specialist (who reads local media-library/ for assembly)
 **Failure mode:** If after one re-upload attempt the GHL count still does not match: notify the Director with the specific gap: "[N] images are missing from GHL. See media_library.json for the list. PPTX assembly can proceed from local copies; GHL delivery is incomplete and requires manual resolution." Mark `delivery_verified: "partial"` in media_library.json.
 GHL-push-terminating deliverable owner (`P9.6-WEBINAR-VIDEO`, SOP 9.6 above) -- the same precedent the
+
+media-library/ (passed images -- the deliverable folder; files named slide-NN.png)
+prompts/ (per-slide prompt files: slide-NN-prompt.txt)
+renders/ (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+media_library.json (run ledger: paths, GHL folder id, version number)
+run_ledger.json (per-phase completion log)
+finalrender/ (QC-passed final render copies, before upload to GHL)
+copy/ (slide copy, intake, PRD, approval records)
+output/ (final assembled deck: <deck-slug>_v<N>.pptx)
