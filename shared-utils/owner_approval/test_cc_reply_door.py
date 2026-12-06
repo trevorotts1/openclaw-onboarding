@@ -219,9 +219,23 @@ class Reply(Base):
 
 
 class Contract(Base):
-    @unittest.skipUnless(CONTRACT_PATH.exists(), "F3 contract.json is not merged on this base yet")
+    """F3's contract.json is the authority. It is read from the working tree; until F3
+    merges, it is read from F3's checked commit, so the body is checked either way."""
+
+    F3_COMMIT = "646f34a73db5481b4ac04d478b2294591820ee80"
+
+    def contract(self):
+        if CONTRACT_PATH.exists():
+            return json.loads(CONTRACT_PATH.read_text())
+        p = subprocess.run(["git", "-C", str(ROOT), "show",
+                            "%s:shared-utils/owner_approval/contract.json" % self.F3_COMMIT],
+                           capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            self.skipTest("F3 contract.json is neither in the tree nor readable from F3's commit")
+        return json.loads(p.stdout)
+
     def test_decision_body_matches_f3_contract(self):
-        contract = json.loads(CONTRACT_PATH.read_text())
+        contract = self.contract()
         code, _, _ = self.reply("yes req_ab")
         self.assertEqual(code, 0)
         _, body, _ = STATE["posts"][0]

@@ -219,26 +219,64 @@ stamp_full_read_guard() {
 # ---------------------------------------------------------------------------
 # emit_cc_owner_questions_block / stamp_cc_owner_questions <AGENTS_FILE>
 #
-# Command Center owner questions: the client's reply is an ANSWER, posted back
-# through shared-utils/cc_owner_questions. Marker CC_OWNER_QUESTIONS_V1.
+# Command Center questions plus the ONE reply door (E8, version 2): `reply`
+# posts any client reply that carries a code to the right door, `waiting`
+# prints the E7 list, and a stop the client can see is said once in plain
+# words. Marker CC_OWNER_QUESTIONS_V1 is unchanged so existing stampers and
+# boxes recognise it; the stamper UPGRADES an older block in place.
 # ---------------------------------------------------------------------------
 emit_cc_owner_questions_block() {
     cat <<'CCQEOF'
 <!-- CC_OWNER_QUESTIONS_V1 -->
-### Command Center questions
-The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`. Never send those questions yourself.
-- A client message that quote-replies to such a question, contains a `Q-XXXXXX` code, or is a short yes or no right after one is an ANSWER, not new work. Never route it with `mc-route.sh task`.
-- Post it back with the client's exact words and the real inbound message id: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" answer --ref Q-XXXXXX --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id>`. If you do not know the code, run `... match --text "<client words>"` first. Then tell the client in one plain sentence what was done.
-- If two or more questions are open and the reply is ambiguous, ask once which one. If the helper says the Command Center needs updating, tell the client you are passing it to the operator.
+### Command Center questions — the one reply door
+The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`; approval requests carry a code too. Never send those questions yourself.
+- Any client reply that carries a code, or a yes or no right after a Command Center message, is an ANSWER, not new work. Never route it with `mc-route.sh task`. Post it with one command: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" reply --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id> --channel <the channel it came in on>`. It finds the item by its code (or the single open item) and posts to the right door: a question answer or an approval decision. Then tell the client in one plain sentence what was done.
+- If two or more items are open and the reply is ambiguous, ask the client once which one; the helper says so and posts nothing. If it says the Command Center needs updating, tell the client you are passing it to the operator. An item with no reply door says so and gives its link.
+- When the client asks what is waiting on them, run `... waiting` and say each item with its code, its plain text, its link and your recommendation.
 - When you yourself tell the client about anything the Command Center needs, always include your recommendation.
-- Never show the client an internal fault (dispatch caps, API quota or 401 errors, gateway errors) as their question.
+- If a stop is one the client can see, say it once, in plain words: what happened, then Try again or Tell support. Never a reason code, a path or an error line. The four-part wording rule in PLAIN_STOP_MESSAGE_V1 governs it.
 <!-- END CC_OWNER_QUESTIONS_V1 -->
 
 CCQEOF
 }
 
+# Replace the block between the two markers in place (an older version 1 block
+# upgrades to version 2 without touching a byte outside the markers).
+_adb_upgrade_block() {
+    local _file="$1" _emit="$2" _label="$3" _tmp _new
+    _tmp="$(mktemp -t agents-doctrine 2>/dev/null)" || return 1
+    _new="$_tmp.new"
+    if "$_emit" > "$_tmp" 2>/dev/null && awk -v blockfile="$_tmp" '
+        /<!-- CC_OWNER_QUESTIONS_V1 -->/ { while ((getline line < blockfile) > 0) print line; close(blockfile); skip = 1; next }
+        /<!-- END CC_OWNER_QUESTIONS_V1 -->/ { skip = 0; next }
+        !skip { print }
+    ' "$_file" > "$_new" 2>/dev/null && mv "$_new" "$_file" 2>/dev/null; then
+        rm -f "$_tmp"
+        echo "  [agents-doctrine] $_label upgraded in $_file"
+        return 0
+    fi
+    rm -f "$_tmp" "$_new"
+    echo "  [agents-doctrine] FAILED to upgrade $_label in $_file" >&2
+    return 1
+}
+
 stamp_cc_owner_questions() {
-    _adb_stamp_block "$1" "$CC_OWNER_QUESTIONS_MARKER" \
+    local _file="$1" _have _current
+    if [ -n "$_file" ] && [ -e "$_file" ]; then
+        _have="$(grep -cF "$CC_OWNER_QUESTIONS_MARKER" "$_file" 2>/dev/null)"
+        if [ "$_have" = "1" ] && grep -qF "<!-- END CC_OWNER_QUESTIONS_V1 -->" "$_file" 2>/dev/null; then
+            _current="$(awk '/<!-- CC_OWNER_QUESTIONS_V1 -->/ { on = 1 }
+                             on { print }
+                             /<!-- END CC_OWNER_QUESTIONS_V1 -->/ { on = 0 }' "$_file")"
+            if [ "$_current" = "$(emit_cc_owner_questions_block)" ]; then
+                echo "  [agents-doctrine] CC OWNER QUESTIONS already current in $_file — no-op"
+                return 0
+            fi
+            _adb_upgrade_block "$_file" emit_cc_owner_questions_block "CC OWNER QUESTIONS"
+            return $?
+        fi
+    fi
+    _adb_stamp_block "$_file" "$CC_OWNER_QUESTIONS_MARKER" \
         emit_cc_owner_questions_block "CC OWNER QUESTIONS"
 }
 
