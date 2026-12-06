@@ -71,6 +71,8 @@ try:
 except ImportError:  # loaded with this directory on sys.path
     import character_bible as CB  # type: ignore
 
+import client_yes  # noqa: E402  (DEC6 F6: the one reader of a plain yes)
+
 TOOL_NAME = "character_approval"
 TOOL_VERSION = "1.0.0"
 
@@ -160,22 +162,19 @@ STAGE_CONTRACT = {
     "completion_proof": ("character/bible.json", "character/approval.json"),
 }
 
-#: The words that approve. Same family as the script approval's, plus the
-#: scoped phrase the combined cards use. Never a magic word requirement: an
+#: The words that approve: the one shared reader (``client_yes.is_yes``, DEC6
+#: F6), so the character gate reads the client's yes exactly as the script,
+#: storyboard and final-go gates do. Never a magic word requirement: an
 #: unambiguous ordinary reply resolves from context (``_resolves_approve``).
-_APPROVE = ("yes", "y", "approve", "approved", "go", "ok", "okay",
-            "looks good", "looks good to me", "lgtm", "start", "approve both",
-            "go ahead", "ship it")
 #: Words that scope a generic reply to THIS approval among several pending.
 _SCOPE_WORDS = ("character", "characters", "bible", "cast", "them", "her", "him")
-#: Words that carry no decision of their own in an approval reply.
+
+#: Words that carry no decision of their own beside a scoped approval
+#: ("approve the character bible").
 _FILLER = set(_SCOPE_WORDS) | {
     "the", "a", "an", "please", "now", "both", "it", "this", "that", "all",
-    "and", "to", "me", "for", "us", "on", "with", "is", "looks",
+    "and", "to", "me", "for", "us", "on", "with", "is",
 }
-#: Every word an approval reply may be made of (stem phrases included).
-_APPROVE_WORDS = set(" ".join(_APPROVE).split()) | {
-    "good", "fine", "great", "perfect", "yes", "yeah", "yep", "ok", "okay"}
 
 APPROVED = "approved"
 PENDING = "pending"
@@ -664,20 +663,19 @@ def _pending_approvals(run_dir):
 
 
 def _resolves_approve(reply):
-    """True when the reply unambiguously approves: the known approval words,
-    or an ordinary sentence made only of approval words, filler and scope
-    words ("approve the character bible"). A reply carrying ANY other content
-    ("make her taller") is a revision request, never an approval."""
-    s = str(reply or "").strip().lower().strip(" .!")
-    if s in _APPROVE:
+    """True when the reply is the client's plain yes (``client_yes.is_yes``),
+    optionally scoped to this one approval among several pending ("approve the
+    character bible"). A reply carrying a change ("make her taller"), a
+    question or another decision ("not yet") is a revision request, never an
+    approval."""
+    if client_yes.is_yes(reply):
         return True
-    if not s:
+    s = str(reply or "").strip().lower().strip(" .!")
+    if not _scoped(reply):
         return False
-    words = [w for w in re.split(r"[^a-z']+", s) if w]
-    if not words:
-        return False
-    return (all(w in _FILLER or w in _APPROVE_WORDS for w in words)
-            and any(w in _APPROVE_WORDS for w in words))
+    rest = " ".join(w for w in re.split(r"[^a-z']+", s)
+                    if w and w not in _SCOPE_WORDS and w not in _FILLER)
+    return bool(rest) and client_yes.is_yes(rest)
 
 
 def _scoped(reply):
