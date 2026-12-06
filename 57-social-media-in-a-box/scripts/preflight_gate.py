@@ -604,6 +604,24 @@ def _write_report(report_path, cfg, failures, live=False):
         pass
 
 
+def _client_table():
+    """The client-message table (references/client-messages.md), or None.
+
+    AGENTS.md PLAIN_STOP_MESSAGE_V1: a readiness failure prints the four-part text,
+    never the raw sentence. The agent's own line keeps the code and the detail.
+    """
+    try:
+        import importlib.util
+        path = Path(__file__).resolve().parents[2] / "shared-utils" / "plain_stop.py"
+        spec = importlib.util.spec_from_file_location("plain_stop", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        table = Path(__file__).resolve().parent.parent / "references" / "client-messages.md"
+        return module, module.load_table(str(table))
+    except (ImportError, OSError, ValueError, AttributeError):
+        return None, {}
+
+
 def _emit(source, failures, as_json):
     if as_json:
         print(json.dumps({"gate": "social-media-preflight", "source": source, "pass": not failures,
@@ -613,10 +631,13 @@ def _emit(source, failures, as_json):
     print("source: %s" % source)
     if not failures:
         print("RESULT: PASS — box is ready (credits/balance/token/config/status).")
-    else:
-        print("RESULT: FAIL (fail-closed, run BLOCKED) — %d violation(s):" % len(failures))
-        for c, m in failures:
-            print("  [%s] %s" % (c, m))
+        return
+    plain_stop, table = _client_table()
+    print("RESULT: FAIL (fail-closed, run BLOCKED) — %d violation(s):" % len(failures))
+    for c, m in failures:
+        print("  agent: [%s] %s" % (c, m))
+        if plain_stop is not None:
+            print(plain_stop.message_for(c, table))
 
 
 def run(path, live=False, as_json=False, report=None):
