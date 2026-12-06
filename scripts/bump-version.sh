@@ -632,10 +632,13 @@ if [ -f "$F_INDEX_JSON" ]; then
   python3 - <<PYEOF
 import json
 p = "$F_INDEX_JSON"
-d = json.load(open(p))
+d = json.load(open(p, encoding="utf-8"))
 d["version"] = "$TARGET_NOV"
-with open(p, "w") as f:
-    json.dump(d, f, indent=2)
+with open(p, "w", encoding="utf-8", newline="") as f:
+    # ensure_ascii=False: the role-library carries em dashes and other non-ASCII
+    # titles; the default escapes them to \uXXXX on every bump, so a one-field
+    # version change produced dozens of unrelated diffs.
+    json.dump(d, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PYEOF
 fi
