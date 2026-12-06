@@ -6204,5 +6204,31 @@
     ]
    }
   }
+ },
+ {
+  "name": "dept-tools-md-restore-guard",
+  "was": "(new, FR2 dept TOOLS.md restore 2026-12-06)",
+  "script": "scripts/ci/fast-guards.d/dept-tools-md-restore-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "scripts/restore-dept-tools-md.py",
+     "tests/unit/restore-dept-tools-md.test.py",
+     "scripts/ci/fast-guards.d/dept-tools-md-restore-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "scripts/restore-dept-tools-md.py",
+     "tests/unit/restore-dept-tools-md.test.py",
+     "scripts/ci/fast-guards.d/dept-tools-md-restore-guard.sh"
+    ]
+   }
+  }
  }
 ]
