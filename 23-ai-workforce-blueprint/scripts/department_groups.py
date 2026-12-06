@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
 """Department group loader for the AI Workforce Blueprint.
 
-Reads the ten committed fragments in department-groups.d/ and exposes
+Reads the eleven committed fragments in department-groups.d/ and exposes
 department_of(identity) and specialties_of(department_id). The generated
 department-groups.json is the single lookup source; --regen rebuilds it and
 --check verifies the committed bytes.
+
+Eleven departments: the ten consolidated ones plus ``general`` (CORE-02). Each
+fragment also carries ``agent`` (its head's id) and ``soul`` (three standards
+and one voice line) beside the charter and boundary lines.
+
+``department_of`` answers the PHYSICAL question — which folder a specialty lives
+in — because that is what every caller of it does (department_layout, the move
+planner, the build's ensure_specialty_dirs). General Task belongs to the General
+department in the table but its folder never moves: on an existing box it stays
+at ``operations-delivery/general-task/``. PHYSICAL_HOME below says so once, so
+the move planner sees zero moves and every old path keeps resolving.
 """
 
 import argparse
@@ -23,6 +34,16 @@ ALIASES = {
 }
 
 LISTS = ("specialties", "industry", "library_only", "compatibility")
+
+# Where a general identity's FOLDER lives when it differs from its department in
+# the table. General Task is the General department's specialty in every reader
+# that answers "who owns this work", and stays physically under
+# operations-delivery on every box: CORE-02 adds no folder move, so a tree
+# already in the ten-department layout has zero planned moves and an unchanged
+# completion hash, and the existing dept-general-task agent is untouched.
+PHYSICAL_HOME = {
+    "general-task": "operations-delivery",
+}
 
 _groups = None
 
@@ -73,13 +94,31 @@ def normalise_identity(name):
 
 
 def department_of(identity):
-    """Return the department id, or "custom" when the identity is unknown."""
+    """Return the PHYSICAL department a specialty's folder lives in.
+
+    "custom" when the identity is unknown. A general identity answers its
+    PHYSICAL_HOME (operations-delivery) so no reader concludes the folder moved.
+    """
     identity = ALIASES.get(identity, identity)
     identity = normalise_identity(identity)
     if identity in _groups_data()["departments"]:
         # A department id is its own department. Without this a build calling
         # department_of("sales-partnerships") got "custom" and moved the
         # department container into a custom/ folder (F-01 change 4).
+        return identity
+    return PHYSICAL_HOME.get(identity) or _lookup().get(identity, "custom")
+
+
+def owner_of(identity):
+    """Return the department that OWNS this identity's work, or "custom".
+
+    The table answer: General Task is owned by ``general``. department_of answers
+    where the folder lives; this answers who is accountable for the work. Both
+    are needed because the two differ for general-task only.
+    """
+    identity = ALIASES.get(identity, identity)
+    identity = normalise_identity(identity)
+    if identity in _groups_data()["departments"]:
         return identity
     return _lookup().get(identity, "custom")
 
