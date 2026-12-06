@@ -77,11 +77,11 @@ run_case "$REBUILD_FAILS" HEALTH_BODY="$OK_BODY" INV_RC=0
   && pass "rebuild fails + live healthy + served build current -> not failed, done" \
   || fail "rebuild fails + live healthy + current: status=$STATUS degraded='$DEGRADED'"
 
-# 2. Rebuild fails, running CC healthy but served build unproven -> not failed, done-degraded.
+# 2. Rebuild fails, running CC healthy but served build unproven -> FAILED (never a quiet done-degraded).
 run_case "$REBUILD_FAILS" HEALTH_BODY="$OK_BODY" INV_RC=1
-[[ "$STATUS" != failed && "$DEGRADED" == *"ccBuildFresh(6)"* ]] \
-  && pass "rebuild fails + live healthy + served build unproven -> not failed, degraded ($DEGRADED)" \
-  || fail "rebuild fails + live healthy + unproven: status=$STATUS degraded='$DEGRADED'"
+[[ "$STATUS" == failed ]] \
+  && pass "rebuild fails + live healthy + served build unproven -> failed" \
+  || fail "rebuild fails + live healthy + unproven: status=$STATUS degraded='$DEGRADED' (must be failed)"
 
 # 3. Running CC down -> failed (real failures are never masked).
 run_case "$REBUILD_FAILS" LIVE=down INV_RC=0
