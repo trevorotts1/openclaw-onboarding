@@ -5690,6 +5690,52 @@ oc_migrate_departments_to_ten() {
   return 0
 }
 
+# FR2 (2026-12-06, Trevor: "number 2 yes do it") -- oc_restore_dept_tools_md
+# OpenClaw's `doctor --fix` (any run: oc-atomic-upgrade.sh --upgrade or
+# --rebind-workspaces, or a hand-run doctor) merges every agent's TOOLS.md into
+# its AGENTS.md under "### Local notes (migrated from TOOLS.md)", archives the
+# original to <state-dir>/backups/tools-md-migration/<agentId>-<sha256>.md and
+# usually deletes TOOLS.md. On a department that pastes the ~30 KB shared
+# TOOLS.md into AGENTS.md (operator Mac mini 2026-12-06: 137 KB -> 168 KB; a
+# Docker client box lost TOOLS.md in 10 folders). scripts/restore-dept-tools-md.py
+# undoes it for DEPARTMENT agents only: TOOLS.md back as its own file from the
+# sha-verified archive copy whose exact text is found under that heading, and
+# AGENTS.md back to the box's canonical template (or, when anything other than
+# template text is left, to exactly what it was before doctor; link_shared_core_files
+# below then rebuilds it under its own rulebook). Never the main/canonical
+# workspace, never a non-department agent. Idempotent. Runs right after the
+# ten-department step (where a roll's doctor runs) and before the shared-core
+# unification; non-fatal, the roll continues.
+oc_restore_dept_tools_md() {
+  local py cand rc=0 out canon_args=()
+  py=""
+  for cand in \
+    "${EXTRACTED_DIR:-}/scripts/restore-dept-tools-md.py" \
+    "${ONBOARDING_DIR:-}/scripts/restore-dept-tools-md.py" \
+    "${OC_CONFIG:-$HOME/.openclaw}/scripts/restore-dept-tools-md.py"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then py="$cand"; break; fi
+  done
+  if [ -z "$py" ]; then
+    echo "  [tools-md-restore] restore-dept-tools-md.py not found -- skipped"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { echo "  [tools-md-restore] python3 unavailable -- skipped"; return 0; }
+  if ! oc_resolve_workspace_announced "tools-md-restore canonical AGENTS.md/TOOLS.md"; then
+    echo "  [tools-md-restore] canonical workspace unresolved -- skipped (nothing written)" >&2
+    return 0
+  fi
+  canon_args=(--canon-dir "$OC_WS_RESOLVED")
+  out="$(python3 -I "$py" --apply "${canon_args[@]}" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  printf '%s\n' "$out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  case "$rc" in
+    0) : ;;
+    3) echo "  ⚠ [tools-md-restore] some department workspaces were left as they were (conflict or write failure, named above). Roll continues." >&2 ;;
+    *) echo "  ⚠ [tools-md-restore] returned rc=$rc (see above). Roll continues." >&2 ;;
+  esac
+  return 0
+}
+
 oc_assert_no_dangling_skill_links() {
   # F-05 step 5: after the per-skill copy, the installed skills tree must have
   # ZERO dangling links. A dangling link is a skill file the agent will fail to
@@ -8275,6 +8321,9 @@ X11EOF
   # move HERE — only after the skills tree and universal-sops have landed, and
   # never in a standalone --check. Non-fatal by construction.
   oc_migrate_departments_to_ten
+  # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
+  # runs inside the step above, or ran before this roll). Before link_shared_core_files.
+  oc_restore_dept_tools_md
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
