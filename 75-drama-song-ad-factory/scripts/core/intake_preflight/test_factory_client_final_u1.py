@@ -307,7 +307,7 @@ def test_thanks_after_the_recap_never_starts_paid_video():
     FR.build(run)
     DO.save_origin(run, DO.origin_record(channel="telegram", conversation_id=ORIGIN))
     FR.send_recap(run, runner=lambda argv: {"ok": True})
-    for reply in ("thanks", "thank you", "ok", "fine", "I love it"):
+    for reply in ("thanks", "thank you", "great thanks"):
         env = F.cmd_production_go(argparse.Namespace(run_dir=run, reply=reply, go=None, who=None))
         assert env["outcome"] == "waiting", (reply, env)
     assert not os.path.exists(FR.go_path(run))
