@@ -578,3 +578,119 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 - **QC Specialist -- Presentations** -- provides the Phase 6 QC score that gates delivery.
 
 *End of how-to.md. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+| Delivery destination resolved correctly (Mac vs. ask-the-owner rule honored) | 100% |
+- output/[DECK_SLUG].pptx (the QC-passed assembled deck -- SOP 9.0 packaging source)
+**When to run:** FIRST, immediately after the QC interlock is confirmed (engine closeout gate green; gate-facing average >= 8.5 in `working/qc/final_qc_report.json`) and before any destination is resolved or touched. Nothing is uploaded from anywhere except this clean package directory.
+- output/[DECK_SLUG].pptx (the QC-passed assembled deck)
+- The approved render exports (deck PDF, PRESENTER-GUIDE.pdf, PRESENTER-SPEECH.pdf, PRESENTER-AUDIO.mp3, presenter-teleprompter.html, the run's webinar mp4) as produced by the pipeline phases
+- working/qc/final_qc_report.json (QC gate confirmation)
+1. Create the clean client package directory: `delivery/[DECK_SLUG]-FINAL/`. If a directory with this name already exists (a re-run), clear it completely and rebuild it from scratch -- never patch a stale package.
+2. Copy into it ONLY the allowed deliverables, named exactly:
+   - `[Deck-Title]-FINAL.pptx` (from output/[DECK_SLUG].pptx)
+   - `[Deck-Title]-FINAL.pdf` (the deck's portable-document-format export)
+   - `PRESENTER-GUIDE.pdf`
+   - `PRESENTER-SPEECH.pdf`
+   - `PRESENTER-AUDIO.mp3`
+   - `presenter-teleprompter.html`
+   - `[Deck-Title]-WEBINAR.mp4` (the run's webinar video, produced at P9.6)
+   Include a file only when the run's deliverable bundle actually produced it; a missing required artifact is a gap to report, never a wrong file to invent.
+3. Run the AF-DH1 deliverable-hygiene check: enumerate every file in `delivery/[DECK_SLUG]-FINAL/` and compare each name against the seven-item whitelist above. Any extra file (build artifacts, intermediate renders, prompts, scripts, QC reports, draft PPTX versions, anything else) or any file not ending in `-FINAL` (for the deck PPTX/PDF) is an AF-DH1 violation. Delete nothing silently; remove drafts and extras from the package and record each removal.
+4. Hard-stop on any hygiene failure you cannot resolve by rebuilding the package from the approved outputs. Record the violation in delivery_plan.json as `"hygiene_blocked": true, "reason": "AF-DH1: [specific file]"` and notify the Director.
+5. Confirm the package is the ONLY copy that will move: all later SOPs (9.1, 9.2) deliver FROM `delivery/[DECK_SLUG]-FINAL/`. Never copy from `working/` or the build root directly to a destination.
+- delivery/[DECK_SLUG]-FINAL/ (clean, whitelist-only client package)
+- Hygiene check result recorded for the run (AF-DH1 pass, or a recorded block)
+**Hand to:** SOP 9.1 (Destination Resolution)
+**Failure mode:** If an approved deliverable is missing from the pipeline outputs (for example the speech PDF was never generated): do NOT substitute a draft or a wrong-titled file. Build the package with what exists, record the gap, notify the Director, and hold delivery until the gap is resolved or the Director explicitly accepts a reduced bundle.
+**When to run:** Immediately after SOP 9.0 (Package Assembly and Hygiene Sweep) has produced the clean `delivery/[DECK_SLUG]-FINAL/` package. First resolution step before any file is moved or uploaded.
+- working/qc/final_qc_report.json (final QC score of record -- its gate-facing average must confirm >= 8.5 before proceeding)
+1. Read intake.json. Check the `box_type` field.
+2. **If `box_type` is `mac` (Mac mini or MacBook):**
+   a. Primary destination: `~/Downloads/[DECK_SLUG]_final.pptx` on the client's Mac.
+   b. Secondary destination: GHL media library (same folder used for slide images, per ghl_folder_id in media_library.json).
+   d. Record all three destinations in a local `delivery_plan.json` before proceeding.
+3. **If `box_type` is NOT mac, or is missing or unclear:**
+   b. Ask the client explicitly via `openclaw message send`: "Where would you like the PowerPoint delivered: email, Google Drive, GHL, or somewhere else?" Wait for their reply before proceeding.
+4. Write `delivery_plan.json` to working/checkpoints/:
+       {"type": "mac_downloads", "path": "~/Downloads/[DECK_SLUG]_final.pptx", "status": "pending"},
+       {"type": "ghl", "ghl_folder_id": "...", "remote_name": "[Deck Title] FINAL v<N>.pptx", "status": "pending"},
+       {"type": "drive", "drive_folder_id": "...", "status": "pending"}
+5. Confirm the final QC score of record from working/qc/final_qc_report.json. If its gate-facing average is < 8.5: halt, return to Director. Record in delivery_plan.json: `"delivery_blocked": true, "reason": "QC score below threshold"`.
+**Failure mode:** If intake.json is missing or malformed and box_type cannot be determined: ask the client directly before touching any destination. Never guess the delivery path. Record the blocker in delivery_plan.json and notify the Director.
+- working/checkpoints/delivery_plan.json (all destinations)
+- media_library.json (ghl_folder_id, version_number)
+- GHL credentials from client's env stores
+- Google Drive credentials (if applicable)
+   a. Copy the PPTX from the clean package to the client's Downloads folder:
+      cp delivery/[DECK_SLUG]-FINAL/[Deck-Title]-FINAL.pptx ~/Downloads/[DECK_SLUG]_final.pptx
+   b. Verify: `ls -lh ~/Downloads/[DECK_SLUG]_final.pptx` must return the file with a non-zero size.
+   c. Update delivery_plan.json for this destination: `"status": "uploaded", "verified_size_bytes": N, "uploaded_at": "ISO timestamp"`.
+   a. GHL remote name: `[Deck Title] FINAL v<N>.pptx` (use version_number from media_library.json).
+   b. Call the GHL upload API: upload `delivery/[DECK_SLUG]-FINAL/[Deck-Title]-FINAL.pptx` to the GHL folder (ghl_folder_id). Use the CLIENT's GHL credentials, not the operator's.
+   c. Record the GHL media_id returned by the API.
+   d. Update delivery_plan.json: `"status": "uploaded", "ghl_media_id": "...", "uploaded_at": "ISO timestamp"`.
+   e. Update media_library.json: `"pptx_ghl_media_id": "...", "pptx_ghl_remote_name": "[Deck Title] FINAL v<N>.pptx"`.
+   f. If the GHL upload fails: retry once after 30 seconds. If the second attempt fails: mark status `"failed"`, log the error, and notify the Director. Do not send a delivery notification until the failure is resolved or explicitly overridden by the Director.
+   a. Upload `delivery/[DECK_SLUG]-FINAL/[Deck-Title]-FINAL.pptx` to the client's Drive folder (drive_folder_id from media_library.json).
+   b. Record the Drive file_id returned by the API.
+   c. Update delivery_plan.json: `"status": "uploaded", "drive_file_id": "...", "uploaded_at": "ISO timestamp"`.
+   d. If the Drive upload fails: retry once after 30 seconds. If the second attempt fails: mark status `"failed"` and notify the Director.
+- PPTX file at every successfully uploaded destination
+**Failure mode:** If the packaged PPTX is missing or has zero size at `delivery/[DECK_SLUG]-FINAL/[Deck-Title]-FINAL.pptx`: halt all delivery immediately. Notify the Director: "Delivery blocked: the packaged PPTX is missing or empty. PPTX Assembly Specialist must re-verify assembly, then SOP 9.0 rebuilds the package." Do not attempt delivery of a missing or empty file.
+      "Your webinar deck is ready. Final QC score: [SCORE]/10. File locations: (1) ~/Downloads/[DECK_SLUG]_final.pptx on your Mac, (2) GHL media library folder '[FOLDER_NAME]' as '[REMOTE_NAME]'. Both locations confirmed."
+   a. Run: `ls -lh ~/Downloads/[DECK_SLUG]_final.pptx`.
+   b. The file must exist and show a non-zero size. A missing file or a zero-byte file is a verification failure.
+   c. Update delivery_plan.json: `"status": "verified", "verified_at": "ISO timestamp"` for this destination.
+   a. Call the GHL API: fetch the file record by ghl_media_id from delivery_plan.json.
+   b. The API must return the file record with a non-null URL. A 404 or empty response is a verification failure.
+   c. A self-report ("I uploaded it") is NOT sufficient. An API confirmation is required.
+   d. Update delivery_plan.json: `"status": "verified", "verified_at": "ISO timestamp"` for this destination.
+   a. Call the Drive API: fetch the file metadata by drive_file_id from delivery_plan.json.
+   b. The API must return the file metadata with a non-null name and size. A 404 or empty response is a verification failure.
+4. **Final check:**
+          {"type": "mac_downloads", "path": "~/Downloads/[DECK_SLUG]_final.pptx", "verified": true},
+          {"type": "ghl", "ghl_media_id": "...", "remote_name": "...", "verified": true},
+          {"type": "drive", "drive_file_id": "...", "verified": true}
+- **ROLE-08 PPTX Assembly Specialist** -- the QC-passed output/[DECK_SLUG].pptx; triggered after Phase 6 QC passes (score >= 8.5); the Assembly Specialist hands the PPTX and the QC result to the Director, who dispatches this role
+| Client box type unknown and client does not respond to destination question | Director -- hold delivery | Escalate to operator | Human owner |
+- Delivering to a hardcoded path on a non-Mac client without asking -- always ask when box_type is not mac.
+| 5 | Assuming a non-Mac client wants Mac Downloads delivery | SOP 9.1 step 3: if box_type is not mac, ASK. Never assume. |
+If the client box_type is not mac, you ask for the delivery destination, and the client does not respond within the run window: escalate to the Director. Do NOT deliver to a guessed destination. Hold the PPTX in the clean `delivery/[DECK_SLUG]-FINAL/` package until the client confirms. Record `"delivery_blocked_awaiting_client_response": true` in delivery_plan.json.

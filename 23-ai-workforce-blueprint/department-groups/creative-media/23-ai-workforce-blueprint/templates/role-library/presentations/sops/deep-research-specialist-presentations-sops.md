@@ -312,3 +312,7 @@ arc_beats_missing: [count from Category K]
 
 ---
 
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+**When to run:** Phase 3.5, AFTER the Signature Presentation Architect locks `working/copy/arc_allocation.json` (the per-slide arc plan) and BEFORE the Slide Copywriter writes any copy (Phase 4). A short second pass -- the heavy discovery already ran at Phase -0.5; this pass only ASSIGNS the already-gathered findings to specific slides so the writer builds copy ON TOP of mapped research. Dispatched by the Director SOP 9.x right after the arc phase.

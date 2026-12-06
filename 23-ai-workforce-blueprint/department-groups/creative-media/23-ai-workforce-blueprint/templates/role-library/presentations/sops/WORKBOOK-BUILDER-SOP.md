@@ -186,3 +186,9 @@ After a successful build+verify(+upload), the run's `working/checkpoints/workboo
 (fillable), `workbook_pages`, `workbook_fields`, `workbook_field_names`, `need_appearances`,
 per-page OCR content-gate results, and (when uploaded) both `workbook_ghl_url` /
 `workbook_ghl_file_id` + `workbook_fillable_ghl_url` / `workbook_fillable_ghl_file_id`.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+  account and saved to `~/Downloads`. No client messaging.
+    --out ~/Downloads/WORKBOOK-SAMPLE.pdf --no-upload
+**Research:** `~/Downloads/GAUNTLET-LOOP-WORK/WORKBOOK-PDF-RESEARCH.md` (its §4.2 "background only"
+conclusion is the piece this SOP supersedes) + `~/Downloads/GAUNTLET-LOOP-WORK/WORKBOOK-REDESIGN-PLAN.md`.

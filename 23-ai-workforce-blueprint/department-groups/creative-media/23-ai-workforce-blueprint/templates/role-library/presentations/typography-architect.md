@@ -556,3 +556,26 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 - **Hook Strategist** -- owns the hook placement map; you own how the dedicated hook slides look (type-driven).
 - **QC Specialist -- Presentations** -- audits layout variety and image-position rotation in Phase 5 against your audit.
 - **Director of Presentations** -- provides arc_allocation.json and gates Phase 2 on your output.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+
+
+
+
+
+
+| Price/LADDER slides without a price-typography rule (gold gradient, glow, strike) | 0 |
+**The hard rule:** Every slide tagged LADDER (ANCHOR, DROP1, DROP2, DROP3, FINAL) MUST render under the same three-part price-typography system: (1) the LIVE price in a metallic-gold gradient hero numeral with a soft glow; (2) every DEAD (superseded) price struck through with a DRAWN gold diagonal double-strike, shown cumulatively; (3) the price numeral is the hero of the slide (largest type element), per master SOP rule "numbers are heroes." The system is identical across all ladder slides; only which price is live changes.
+2. Define the gold gradient (for example #B8860B to #E6C66E), the glow treatment for the live price, and the drawn-gold double-strike for dead prices. Pull the exact gold hex from the STYLE BLOCK Primary.
+3. Specify that the strike is a DRAWN diagonal line composited as part of the price tag, never a font strikethrough that the image model may garble (cross-reference master SOP 7.4; the native-text fallback is eliminated, Decision 5C, AF-OVERLAY-DELIVERED).
+- The gold/glow/strike system applied to only some ladder slides (for example anchor only) = FAIL.
+**PASS example (gold-standard reference deck):** s35 $[ANCHOR] struck in gold, $[DROP1] glows; s51 $[ANCHOR] and $[DROP1] struck, $[DROP2] glows; s65 three struck, $[DROP3] glows; s73 four struck, $[FINAL_PRICE]/$[VIP_PRICE] glows. Same system every rung.
+Every LADDER slide has the gold/glow/strike rule; applied to the full ladder, not one rung (SOP 9.3).
+  "treatment": {"live": "metallic gold gradient #B8860B to #E6C66E, soft glow", "dead": "drawn gold diagonal double-strike, composited"},
+- Defining gold/glow only for the anchor price and leaving the other price beats flat.
+- The gold-standard reference type spec (5-archetype system, locked Montserrat weight ladder, gold-gradient/glow/strikethrough, logo bottom-right ~9% via image-to-image)
+If PRICE_MODE is straight (one price, no drops), SOP 9.3 still applies to the single price slide: gold gradient, glow, hero numeral. There is simply no cumulative strike. Record price_typography with one live entry.

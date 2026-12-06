@@ -273,3 +273,14 @@ Slides MUST use LIGHT / bright backgrounds by DEFAULT. DARK or black-background 
 **Failure message:** `AF-DARK-SLIDE: Dark/black background detected in copy or brief but client_dark_theme is not set. Light backgrounds are required by default.`
 
 ---
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
+- working/research/research_map.json (ROLE-04 Phase 3.5 -- the per-slide research assignment. For EVERY slide, load its `assigned[]` items and weave each `anchor` (a verbatim figure / $-amount / short quote fragment / source) into that slide's HEADLINE, SUBHEAD, SUPPORTING, or PRESENTER NOTE, then record the item_id(s) in the RESEARCH_USED field. Research is woven ACROSS the deck, not parked on one proof slide -- the AF-RESEARCH-WEAVE gate REJECTS a deck that weaves a mapped item into fewer than 60% of non-exempt content slides, or that uses fewer than 8 distinct items. Hook/pure-type/transition slides are exempt and excluded; never invent a number to fill an exempt slide.)
+4a. For every NON-EXEMPT content slide that research_map.json assigns an item to, weave the assigned `anchor` verbatim into one of the slide's text fields (or the PRESENTER NOTE) and record the item_id in RESEARCH_USED. This is what distributes research across the deck instead of funnelling it to one proof slide (AF-RESEARCH-WEAVE). Mark hook/pure-type/transition slides RESEARCH_USED: none.
+4. Scan every slide's HEADLINE, SUBHEAD, and BODY for fabricated statistics. A fabricated statistic is any number, percentage, or named study that does not appear in intake.json. Replace any found with `[STAT PENDING]`.

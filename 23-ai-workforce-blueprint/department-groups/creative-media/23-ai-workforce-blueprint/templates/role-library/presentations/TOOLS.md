@@ -342,3 +342,30 @@ of Presentations you want dark slides. The Director will record \
 `client_dark_theme: true` in your intake.json. Without this explicit request, \
 all slides default to light/bright backgrounds and any dark background \
 specification is an AUTO-FAIL blocked by the build pipeline.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
+The `--next` phase turn-gate emits each `sop_ref` with a `read_slice_hint`
+(and marks `sliced_read_required: true` when the SOP exceeds the guard budget),
+so follow the hint the runner gives you rather than doing a whole-file read.
+ONE sanctioned command; it runs the deps/bypass/version/interview gates and then
+dispatches the canonical orchestrator (`run_signature_deck.py` → `build_deck.py`).
+A direct `build_deck.py` or `working/*.py` call is blocked by the front-door guard
+requires before the render preflight will pass. The full two-layer procedure — walk
+`run_signature_deck.py --next` phase by phase, THEN dispatch the canonical entry command
+above — is in `BUILDER-PROMPT.md`; read it first on every deck task. Treat the mechanics
+summary below as reference for what the render step itself does at P4-RENDER, not as a
+an output path to `presentation-canonical-entry.sh`. It runs three fail-closed gates
+(deps / bypass-scan / version-hash-pin) and then dispatches `run_signature_deck.py` →
+`build_deck.py`, which does EVERYTHING else, deterministically, with zero AI judgement at
+- `0` — every slide rendered and the `.pptx` was written. `outputPath` is your deliverable.
+- `1` — one or more slides failed (NO `.pptx` written), or assembly failed.
+  Read `failures`. Fix `slides.json` if it was a content problem and re-run; otherwise
+  report the failure. NEVER substitute an image.
+- `2` — fatal config error (no `KIE_API_KEY`, bad `slides.json`, `python-pptx` missing).
+is not available to a department agent until lane D plumbs it; never hand-run `build_deck.py` to

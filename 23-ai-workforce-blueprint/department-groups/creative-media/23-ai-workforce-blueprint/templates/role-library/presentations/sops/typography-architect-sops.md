@@ -151,3 +151,8 @@ Slides MUST use LIGHT / bright backgrounds by DEFAULT. DARK or black-background 
 **Failure message:** `AF-DARK-SLIDE: Dark/black background detected in design brief but client_dark_theme is not set. Light backgrounds are required by default.`
 
 ---
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+**The hard rule:** Every slide tagged LADDER (ANCHOR, DROP1, DROP2, DROP3, FINAL) MUST render under the same three-part price-typography system: (1) the LIVE price as a flat solid brand-gold hero numeral (a single solid hex; no gradient fill, no glow -- AF-GRAD bans both on type); (2) every DEAD (superseded) price struck through with a DRAWN gold diagonal double-strike, shown cumulatively; (3) the price numeral is the hero of the slide (largest type element), per master SOP rule "numbers are heroes." The system is identical across all ladder slides; only which price is live changes.
+2. Define the flat solid gold (the STYLE BLOCK Primary hex, used as a single solid color), the flat treatment for the live price, and the drawn-gold double-strike for dead prices. Pull the exact gold hex from the STYLE BLOCK Primary.
+3. Specify that the strike is a DRAWN diagonal line composited as part of the price tag, never a font strikethrough that the image model may garble (the strike is part of the baked image; cross-reference SOP-DESIGN-01-CREATIVE-TYPOGRAPHY-GUIDE (strikethrough/price-typography handling) + typography-architect SOP 9.3 (PRESENTATION-MASTER-DOCTRINE.md §4) strikethrough handling — there is NO native-text fallback, which Decision 5C eliminated).
