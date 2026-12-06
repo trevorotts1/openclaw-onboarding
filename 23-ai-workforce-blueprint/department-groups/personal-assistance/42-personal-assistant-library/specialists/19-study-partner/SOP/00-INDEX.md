@@ -94,3 +94,18 @@ Every SOP in this department uses the **Warm PA voice**:
 ---
 
 *End of SOP/00-INDEX | Department 19  --  Study Partner / Daily Learning*
+
+## Previous wording (kept word for word, not current)
+
+These lines were the earlier wording of this file. They are kept so no SOP line is ever lost. The current wording above is what is in force.
+
+```text
+## Legacy SOPs (archived)
+These SOPs served a prior "academic study partner" model (exam prep, spaced repetition, curriculum mapping). Retained for reference but superseded by the warm PA daily-learning model above.
+| File | Description |
+| `PA-19-01-LEGACY-study-material-breakdown.md` | Study Material Breakdown & Curriculum Mapping |
+| `PA-19-02-LEGACY-spaced-repetition.md` | Spaced Repetition Schedule Design |
+| `PA-19-03-LEGACY-active-recall.md` | Active Recall & Self-Testing Protocol |
+| `PA-19-04-LEGACY-comprehension-gap.md` | Comprehension Gap Diagnosis & Remediation |
+| `PA-19-05-LEGACY-exam-readiness.md` | Exam & Assessment Readiness Protocol |
+```
