@@ -1,44 +1,31 @@
 #!/usr/bin/env python3
 """DONE-C: backfill the interview completion receipt, then heal the flag.
 
-Two steps, one cause: about forty scripts read `interviewComplete` straight out
-of the build-state file, and most of them fall back to false when the file is
-missing, unreadable, or has lost the flag. Editing forty readers is the wrong
-fix. Repair the DATA once:
+About forty scripts read `interviewComplete` straight out of the build-state file
+and fall back to false when the file is missing, unreadable, or has lost the
+flag. Repair the DATA once instead of editing forty readers:
 
-  step 1  write   a receipt when the box already shows finished by any one of
-                  the evidence kinds below, recording which one fired;
+  step 1  write   a receipt when the box already shows finished by any one of the
+                  evidence kinds below, recording which one fired;
   step 2  heal    when a receipt exists and the flag is not true, set
                   interviewComplete: true (and interviewCompletedAt from the
                   receipt's `when` when the state has none).
 
-Nothing is written when there is no evidence. Step 2 is what makes every direct
-reader correct without touching any of them.
+Evidence kinds (any one is enough): the interviewComplete flag, buildCompletedAt,
+closeoutStatus done|sent, the Command Center latch file, or an answers file over
+512 bytes with at least one built department folder. Nothing is written when
+there is no evidence.
 
-Evidence kinds (any one is enough, each is recorded in the receipt):
-    interviewComplete       the flag is already true
-    buildCompletedAt        the build recorded its completion time
-    closeoutStatus          done or sent
-    commandCenterMarker     the Command Center wrote .interview-complete-latch.json
-    answersAndDepartments   an answers file over 512 bytes exists AND at least
-                            one built department folder exists
+The receipt is scripts/interview_receipt.py (DONE-A), created once, never changed.
 
-The receipt itself is scripts/interview_receipt.py (DONE-A), created once and
-never changed.
-
-Usage
     backfill-interview-receipt.py [--workspace DIR] [--state FILE] [--dry-run] [--json]
     backfill-interview-receipt.py --operator --reason "<text>"
 
-Exit codes
-    0  ran (with or without evidence); the report says what happened
-    2  usage error (an operator receipt without a reason, --operator --dry-run)
-    3  the receipt module is not installed on this box (nothing else attempted)
+Exit: 0 ran, 2 usage error, 3 the receipt module is not installed on this box.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import sys
@@ -57,28 +44,21 @@ ANSWER_FILES = (
 
 
 def receipt_module():
-    """Load scripts/interview_receipt.py from any layout this box may use."""
-    here = SCRIPT_DIR
-    candidates = [here / "interview_receipt.py"]
-    for index in (1, 2):
-        if len(here.parents) > index:
-            candidates.append(here.parents[index] / "scripts" / "interview_receipt.py")
+    """The DONE-A receipt module, from any layout: beside us, repo scripts/, or <root>/scripts."""
+    candidates = [SCRIPT_DIR, SCRIPT_DIR.parents[1] / "scripts"]
     for variable in ("OPENCLAW_ROOT", "OC_CONFIG", "OC_ROOT"):
         value = os.environ.get(variable, "").strip()
         if value:
-            candidates.append(Path(value).expanduser() / "scripts" / "interview_receipt.py")
-    candidates.append(Path.home() / ".openclaw" / "scripts" / "interview_receipt.py")
-    for candidate in candidates:
-        try:
-            if not candidate.is_file():
-                continue
-            spec = importlib.util.spec_from_file_location("interview_receipt", candidate)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
-        except (OSError, ImportError, AttributeError):
-            continue
-    return None
+            candidates.append(Path(value).expanduser() / "scripts")
+    candidates.append(Path.home() / ".openclaw" / "scripts")
+    for directory in candidates:
+        if directory.is_dir() and str(directory) not in sys.path:
+            sys.path.insert(0, str(directory))
+    try:
+        import interview_receipt  # noqa: PLC0415 -- optional on an older box
+    except ImportError:
+        return None
+    return interview_receipt
 
 
 def find_state_path(explicit=None) -> Path:
@@ -119,10 +99,10 @@ def _answers_file(workspace: Path):
 
 
 def _count_specialties(departments: Path) -> int:
+    """Built specialty folders under one departments tree, in any layout."""
     if not departments.is_dir():
         return 0
     try:
-        sys.path.insert(0, str(SCRIPT_DIR))
         from department_layout import iter_specialties  # noqa: PLC0415
         return sum(1 for _ in iter_specialties(departments))
     except Exception:  # noqa: BLE001 -- a naming map we cannot read decides nothing
@@ -134,12 +114,14 @@ def _count_specialties(departments: Path) -> int:
 
 
 def _departments_roots(workspace: Path, state: dict) -> list:
-    """Every departments tree this box may have written, newest layouts first."""
+    """Every departments tree this box may have written."""
     roots = [workspace / "departments"]
     zhc = workspace / "zero-human-company"
-    if zhc.is_dir():
+    try:
         roots.extend(child / "departments" for child in zhc.iterdir()
                      if (child / "departments").is_dir())
+    except OSError:
+        pass
     company_root = state.get("companyRoot")
     if isinstance(company_root, str) and os.path.isabs(company_root):
         roots.append(Path(company_root) / "departments")
@@ -158,13 +140,9 @@ def evidence_for(workspaces, state: dict) -> list:
     if isinstance(closeout, str) and closeout.strip().lower() in CLOSEOUT_FINISHED:
         found.append({"kind": "closeoutStatus", "detail": closeout})
     for workspace in workspaces:
-        marker = workspace / CC_MARKER_NAME
-        try:
-            if marker.is_file():
-                found.append({"kind": "commandCenterMarker", "detail": str(marker)})
-                break
-        except OSError:
-            continue
+        if (workspace / CC_MARKER_NAME).is_file():
+            found.append({"kind": "commandCenterMarker", "detail": str(workspace / CC_MARKER_NAME)})
+            break
     for workspace in workspaces:
         answers = _answers_file(workspace)
         if answers is None:
@@ -190,8 +168,7 @@ def heal(state_path: Path, receipt) -> dict:
         return {"healed": False, "reason": "already-true"}
     when = str(receipt.get("when") or "").strip()
     try:
-        sys.path.insert(0, str(SCRIPT_DIR))
-        import workforce_state  # noqa: PLC0415
+        import workforce_state  # noqa: PLC0415 -- serialized read-modify-write
 
         def mutate(live):
             live["interviewComplete"] = True
@@ -199,7 +176,7 @@ def heal(state_path: Path, receipt) -> dict:
                 live["interviewCompletedAt"] = when
 
         workforce_state.update(state_path, mutate)
-    except Exception as exc:  # noqa: BLE001 -- report, never half-write
+    except Exception as exc:  # noqa: BLE001 -- report the failure, never half-write
         return {"healed": False, "reason": "write-failed: %s" % exc}
     return {"healed": True, "reason": "receipt", "interviewCompletedAt": when or None}
 
@@ -209,14 +186,15 @@ def run(workspace=None, state=None, dry_run=False, operator_reason=None, module=
     module = module or receipt_module()
     if module is None:
         raise SystemExit("backfill-interview-receipt: interview_receipt.py is not installed "
-                         "beside this script, under <openclaw root>/scripts, or in the repo")
+                         "beside this script or under <openclaw root>/scripts")
     state_path = find_state_path(state)
     state_data, problem = read_state(state_path)
     workspaces = module.workspace_dirs(workspace=workspace, state_path=state_path)
     target = Path(workspace).expanduser() if workspace else module.preferred_workspace(
         state_path=state_path)
-    report = {"workspace": str(target), "state": str(state_path),
-              "stateProblem": problem, "evidence": [], "receipt": "none", "heal": None}
+    report = {"workspace": str(target), "state": str(state_path), "stateProblem": problem,
+              "evidence": [], "receipt": "none", "heal": None}
+    company = state_data.get("companyName") or state_data.get("companySlug") or ""
     if operator_reason is not None:
         if dry_run:
             raise SystemExit("backfill-interview-receipt: --operator and --dry-run do not combine")
@@ -224,20 +202,18 @@ def run(workspace=None, state=None, dry_run=False, operator_reason=None, module=
                      evidence={"reason": operator_reason,
                                "recordedBy": "mark-interview-complete.sh",
                                "sources": ["operator"]},
-                     quality_verdict="",
-                     company_name=state_data.get("companyName") or state_data.get("companySlug") or "",
+                     quality_verdict="", company_name=company,
                      workspace=target, state_path=state_path)
         report["evidence"] = [{"kind": "operator", "detail": operator_reason}]
         report["receipt"] = "written"
     else:
         report["evidence"] = evidence_for(workspaces, state_data)
         if report["evidence"] and not dry_run:
-            sources = [item["kind"] for item in report["evidence"]]
             qc = state_data.get("interviewQc") if isinstance(state_data.get("interviewQc"), dict) else {}
             module.write("backfill",
-                         evidence={"sources": sources, "facts": report["evidence"]},
-                         quality_verdict=str(qc.get("status") or ""),
-                         company_name=state_data.get("companyName") or state_data.get("companySlug") or "",
+                         evidence={"sources": [item["kind"] for item in report["evidence"]],
+                                   "facts": report["evidence"]},
+                         quality_verdict=str(qc.get("status") or ""), company_name=company,
                          workspace=target, state_path=state_path,
                          when=(state_data.get("buildCompletedAt")
                                or state_data.get("interviewCompletedAt") or None))
@@ -255,7 +231,8 @@ def run(workspace=None, state=None, dry_run=False, operator_reason=None, module=
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Backfill the interview completion receipt and heal the flag")
+    parser = argparse.ArgumentParser(
+        description="Backfill the interview completion receipt and heal the flag")
     parser.add_argument("--workspace")
     parser.add_argument("--state")
     parser.add_argument("--dry-run", action="store_true")
