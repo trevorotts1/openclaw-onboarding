@@ -17,7 +17,8 @@ name: Command Center pin follow
 # scripts/cc-pin-follow.py; this workflow is the clock and the PR door.
 #
 # WHAT IT NEVER DOES.
-#   * never self-merges — the operator decides, every time
+#   * never merges itself — the bump PR lands through the batch merger after the
+#     deterministic QC ticket and CI
 #   * never moves minVersion (a separate reviewed decision; only a skill needing
 #     a brand-new endpoint forces the floor, because older CC answers it 404)
 #   * never pushes to main and never creates a tag
@@ -63,6 +64,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # PIN_FOLLOW_TOKEN (optional secret): a PR opened with it starts CI
+          # natively. Without it the github.token fallback is used, and the
+          # operator hand-in tool fires CI on the bump PR instead.
+          token: ${{ secrets.PIN_FOLLOW_TOKEN || github.token }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -128,20 +133,18 @@ jobs:
         if: steps.decide.outputs.newer == 'true' && !inputs.dry_run
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PIN_FOLLOW_TOKEN || github.token }}
           NEWEST: ${{ steps.decide.outputs.newest }}
           PINNED: ${{ steps.decide.outputs.pinned }}
         run: |
           set -euo pipefail
           branch="cc-pin-bump"
 
-          # Re-runs and later tags reuse the ONE branch; never rewrite its history.
-          if git fetch origin "$branch" 2>/dev/null; then
-            git checkout -B "$branch" "origin/$branch"
-            git merge --ff-only origin/main || { echo "::error::$branch has diverged from main; a human must rebase it"; exit 1; }
-          else
-            git checkout -B "$branch" main
-          fi
+          # Rebuild the ONE branch from the current main on every run, so it is
+          # always a single commit on top of main and never stalls when main moves.
+          # The fetch gives --force-with-lease a remote-tracking ref to lease against.
+          git fetch origin "$branch" 2>/dev/null || echo "no existing $branch on origin"
+          git checkout -B "$branch" origin/main
 
           python3 scripts/cc-pin-follow.py --repo-root . --apply --newest "$NEWEST"
 
@@ -183,16 +186,16 @@ jobs:
 
           minVersion is unchanged: a pin bump never moves the floor.
           decisionEngine SHAs are unchanged: no guard reads them.
-          Not self-merged; the operator decides.
+          Not self-merged; lands through the batch merger after QC and CI.
           MSG
             git commit -F "$msg_file"
-            git push -u origin "$branch"
+            git push --force-with-lease -u origin "$branch"
           fi
 
           major_from=$(python3 -c "import sys;v=sys.argv[1].lstrip('v').split('.');print(v[0])" "$PINNED")
           major_to=$(python3 -c "import sys;v=sys.argv[1].lstrip('v').split('.');print(v[0])" "$NEWEST")
           if [ "$major_from" != "$major_to" ]; then
-            major_note="MAJOR bump v${major_from} -> v${major_to}. Onboarding compatibility reviewed before this PR was opened:"
+            major_note="MAJOR bump v${major_from} -> v${major_to}: flagged in the QC ticket."
           else
             major_note="Minor/patch bump within v${major_from}.x."
           fi
@@ -210,7 +213,7 @@ jobs:
             \`roll-release-cohort.py --check\`, \`roll-release-cohort.py --verify-cc-tag\` (the recorded \`cc_sha\` is the
             PEELED commit of \`${NEWEST}\` on the live remote) and \`tests/unit/cc-runtime-preflight.test.py\`.
 
-          **Not self-merged.** This PR exists so the operator sees a pin move before a fleet roll deploys it.
+          **Not self-merged.** This PR lands through the batch merger after the deterministic QC ticket and CI.
           EOF
 
           if gh pr view "$branch" --json number --jq .number >/dev/null 2>&1; then
