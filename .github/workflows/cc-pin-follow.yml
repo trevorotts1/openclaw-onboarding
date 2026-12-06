@@ -69,7 +69,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Self-test the compare + bump logic (offline)
+      - name: Self-test the compare + bump logic (no writes, no PR)
         run: python3 tests/unit/cc-pin-follow.test.py
 
       - name: Anti-vacuity — the compare must answer BOTH ways

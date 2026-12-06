@@ -5,7 +5,9 @@ The Command Center pin lives in seven checked places (cc-compat.json, the
 release-cohort pair + its sources block, three doc tokens and the CC_PIN literal
 in cc-runtime-preflight). Nothing followed a new CC tag, so the pin moved only
 when a human noticed. cc-pin-follow.py is that follow-up; this suite pins its
-behaviour offline, in throwaway temp repos, with no network on the decision path:
+behaviour in throwaway temp repos, with no writes outside them. One test does
+reach the public Command Center tag list (the --apply refusal needs to prove the
+remote has no such tag):
 
   * --check with a FAKE newer tag decides "newer" and writes NOTHING;
   * --check with a tag equal to (or older than) pinnedTag decides "current";
