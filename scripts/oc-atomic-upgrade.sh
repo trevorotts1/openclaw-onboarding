@@ -702,13 +702,16 @@ except Exception:
 
 # rc 0 ONLY when GET /healthz answers 200. No curl = cannot prove = rc 1.
 # TLS gateway: https with -k (loopback only, self-signed cert).
+# $1 (v1.7.0, optional): the port to probe; unset = the configured gateway port. The container rebind
+# passes the port its image wrapper launches the gateway on, so there is ONE TLS branch for every probe.
 _healthz_ok() {
   command -v curl >/dev/null 2>&1 || return 1
-  local s=http k=""
+  local s=http k="" port="${1:-}"
+  [ -n "$port" ] || port="$(_gateway_port)"
   if [ "$(_gateway_tls)" = "1" ]; then s=https; k="-k"; fi
   # shellcheck disable=SC2086  # k is empty or the single word -k
   [ "$(curl -s $k -o /dev/null -w '%{http_code}' --max-time 3 \
-        "$s://127.0.0.1:$(_gateway_port)/healthz" 2>/dev/null)" = "200" ]
+        "$s://127.0.0.1:$port/healthz" 2>/dev/null)" = "200" ]
 }
 
 _config_sha() {
@@ -2662,13 +2665,7 @@ _ctr_pid_gone() {
   return 1
 }
 _ctr_ws_now() { python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1 | sed -n 's/^WORKSPACE_MOVES //p' | tail -1; }
-_ctr_port_ok() {
-  command -v curl >/dev/null 2>&1 || return 1
-  local s=http k=""
-  if [ "$(_gateway_tls)" = "1" ]; then s=https; k="-k"; fi
-  # shellcheck disable=SC2086
-  [ "$(curl -s $k -o /dev/null -w '%{http_code}' --max-time 3 "$s://127.0.0.1:$CTR_PORT/healthz" 2>/dev/null)" = "200" ]
-}
+_ctr_port_ok() { _healthz_ok "$CTR_PORT"; }   # the wrapper's port, the same TLS rule as every other probe
 _ctr_port_quiet() { ! _ctr_port_ok; }
 
 # ── Host watchdog handshake. request: "op=<pause|release> nonce=<n> epoch=<s> ttl=<s>"; the host relay writes
