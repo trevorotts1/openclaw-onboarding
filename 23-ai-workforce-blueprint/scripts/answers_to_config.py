@@ -93,6 +93,25 @@ OWNER_CONTEXT_KEYS = (
 CUSTOM_DEPARTMENTS_QUESTION = "custom_departments"
 MAX_CUSTOM_ITEMS = 3
 
+# CORE-13: the five goal answers, one key each in the same `ownerContext` block,
+# verbatim. requirements 3 and 10: the morning report's recommendations name the
+# owner's goals in the owner's words, so the goals have to reach the build.
+# An unanswered one is left out, never written empty.
+OWNER_GOAL_KEYS = (
+    ("revenue_goal_12mo", "salesWin12Months"),
+    ("five_year_vision", "fiveYearVision"),
+    ("time_drain", "timeDrain"),
+    ("biggest_frustration", "biggestFrustration"),
+    ("what_you_love", "whatYouLove"),
+)
+
+# CORE-13: the optional names question (CORE-11), "Marketing: Tom, Sales: Ana".
+# Agent names outlive the interview: a training run can renew a gate state and
+# "a write to interviewProgress after completion un-verifies a finished build",
+# so the build-state copy is what a rebuilt config reads back -- the same record
+# core_roster.py reads. Each line is one name, keyed by the department it names.
+NAMES_QUESTION = "agent_names"
+
 
 def load_build_state(path: Path) -> dict:
     """The build-state object. Absent is {} (no decisions recorded); unreadable is an error."""
@@ -203,11 +222,71 @@ def custom_departments(text: str) -> list:
 def owner_context(answers: dict) -> dict:
     """The collected-and-unused answers, verbatim; an unanswered question adds no key."""
     block = {}
-    for qid, key in OWNER_CONTEXT_KEYS:
+    for qid, key in OWNER_CONTEXT_KEYS + OWNER_GOAL_KEYS:
         value = (answers.get(qid) or "").strip()
         if value:
             block[key] = value
     return block
+
+
+def _name_entries(text: str) -> list:
+    """"Marketing: Tom, Sales: Ana" -> [(title, name)], one per name.
+
+    Split on lines and commas, then on the first colon. A piece with no colon has
+    no department title, so nothing says which agent it names and it is dropped --
+    never guessed onto a team. A name longer than the registry's 24 characters is
+    cut to 24 here too (the gate already trimmed it; a hand-written state may not).
+    """
+    out = []
+    for line in interview_gate.split_items(text):
+        for piece in line.split(","):
+            title, sep, name = piece.partition(":")
+            title, name = title.strip(), name.strip()[:24].strip()
+            if sep and title and name:
+                out.append((title, name))
+    return out
+
+
+def _slug(text: str) -> str:
+    return "-".join(w for w in "".join(
+        c if c.isalnum() else " " for c in (text or "").lower()).split())
+
+
+def agent_names(text: str, departments: dict, custom_departments_list: list) -> dict:
+    """The owner's names as {agent key: given name} (Fable plan 5.2), or {}.
+
+    The key is the department id the name belongs to, `ceo` for the CEO, and
+    `custom:<slug>` for a team that is not on the list (the build registers each
+    custom department under that same slug). A title that matches no department
+    the build will have is dropped: naming an agent that is not built would be a
+    record of something that does not exist.
+    """
+    known = set(departments)
+    custom = {_slug(c.get("name") or "") for c in custom_departments_list}
+    names = {}
+    for title, name in _name_entries(text):
+        slug = _slug(title)
+        if slug == "ceo":
+            names["ceo"] = name
+        elif slug in known:
+            names[slug] = name
+        elif slug in custom:
+            names["custom:" + slug] = name
+    return names
+
+
+def live_names(stored, departments: dict, custom_departments_list: list) -> dict:
+    """Names carried from an earlier run, minus any whose agent this build will not have.
+
+    A team the owner later declined loses its head, so its name goes too: a name is
+    a record of an agent that exists, never of one that does not.
+    """
+    if not isinstance(stored, dict):
+        return {}
+    custom = {_slug(c.get("name") or "") for c in custom_departments_list}
+    return {k: v for k, v in stored.items() if v and (
+        k == "ceo" or k in departments
+        or (k.startswith("custom:") and k[len("custom:"):] in custom))}
 
 def write_owner_context(company_dir: Path, block: dict) -> str:
     """Merge `ownerContext` into the company settings file, or return "" when absent.
@@ -310,9 +389,19 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
     # They ride the build state (not this config's leaves, which are answer
     # strings only) and write_company_config_json() puts the block into the
     # company settings; an already-built company gets it written here as well.
+    # CORE-13: the five goal answers join the same block.
     owner_block = owner_context(answers)
     if owner_block:
         state["ownerContext"] = {**(state.get("ownerContext") or {}), **owner_block}
+
+    # CORE-13: the owner's names for the CEO and the team leaders, keyed by the
+    # department each one names. This run's names are merged over the build
+    # state's record so a later rebuild keeps them. No answer, no key: never an
+    # empty object.
+    new_names = agent_names(ans(NAMES_QUESTION), departments, custom_depts)
+    if new_names:
+        state["agentNames"] = {**(state.get("agentNames") or {}), **new_names}
+    names = live_names(state.get("agentNames"), departments, custom_depts)
 
     config = {
         "company_name": ans("company_name"),
@@ -328,6 +417,8 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
     }
     if custom_depts:
         config["customDepartments"] = custom_depts
+    if names:
+        config["agentNames"] = names
 
     if not ((state.get("industryPack") or {}).get("slug")):
         print("answers_to_config: the build state records no industryPack.slug. record-industry-pack.sh "
@@ -335,9 +426,9 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
               "pack was recorded and industryPack is not written here. Record the pack with that script "
               "if the build lane needs it.", file=sys.stderr)
 
-    # Persist the recorded procedures and the owner context before the config, so
-    # a failed state write leaves no config that silently lost them.
-    if sop_items or owner_block:
+    # Persist the recorded procedures, the owner context and the names before the
+    # config, so a failed state write leaves no config that silently lost them.
+    if sop_items or owner_block or new_names:
         write_json(state_path, state)
 
     write_json(out_path, config)
