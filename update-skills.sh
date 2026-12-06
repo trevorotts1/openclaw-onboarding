@@ -5596,12 +5596,31 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
-  local py dept_root cand out rc trees tree source extra
+  local py dept_root cand out rc trees tree source extra atomic
   # A roll may name the re-index / health commands for its box (a client whose
   # embedding helper lives elsewhere). Defaults are the migration's own.
   extra=()
   [ -n "${OC_MIGRATE_REINDEX_CMD:-}" ] && extra+=(--reindex-cmd "$OC_MIGRATE_REINDEX_CMD")
   [ -n "${OC_MIGRATE_HEALTH_CMD:-}" ] && extra+=(--embedding-health-cmd "$OC_MIGRATE_HEALTH_CMD")
+  # OpenClaw 2026.12.x keeps each agent workspace's records under the real path
+  # it was set up in; a moved department folder is "repointed" and its agent
+  # refuses every message until doctor rebinds it. The migration runs this ONCE
+  # when OpenClaw holds records for a moved folder: the verified plain-folder-move
+  # check, then `openclaw doctor --fix --force --non-interactive` with the gateway
+  # stopped (scripts/oc-atomic-upgrade.sh --rebind-workspaces). Without it, or
+  # when it fails, the migration exits 6 (workspaceRebindPending), never success.
+  atomic=""
+  for cand in \
+    "${OC_CONFIG:-$HOME/.openclaw}/scripts/oc-atomic-upgrade.sh" \
+    "${ONBOARDING_DIR:-}/scripts/oc-atomic-upgrade.sh" \
+    "${EXTRACTED_DIR:-}/scripts/oc-atomic-upgrade.sh"; do
+    if [ -f "$cand" ] && [ -f "$(dirname "$cand")/oc-schema-migrate.py" ]; then atomic="$cand"; break; fi
+  done
+  if [ -n "${OC_MIGRATE_REBIND_CMD:-}" ]; then
+    extra+=(--rebind-cmd "$OC_MIGRATE_REBIND_CMD")
+  elif [ -n "$atomic" ]; then
+    extra+=(--rebind-cmd "bash $(printf '%q' "$atomic") --rebind-workspaces")
+  fi
   py=""
   for cand in \
     "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py" \
@@ -5639,7 +5658,7 @@ oc_migrate_departments_to_ten() {
     out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
-      1|4) : ;;  # moves pending, or a re-index left pending
+      1|4|6) : ;;  # moves pending, a re-index left pending, or OpenClaw workspace records left repointed
       *) oc_departments_status "failed" "$tree"
          printf '%s\n' "$out" | sed 's/^/    /' >&2
          continue ;;
@@ -5654,6 +5673,10 @@ oc_migrate_departments_to_ten() {
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
       4) oc_departments_status "reindex-pending" "$tree" ;;
+      6) oc_departments_status "workspace-rebind-pending" "$tree"
+         echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
+         printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
+         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2 ;;
       2) oc_departments_status "refused" "$tree" ;;
       *) oc_departments_status "failed" "$tree"
          echo "  ⚠ [departments] migration returned rc=$rc (see receipt). Roll continues." >&2 ;;
