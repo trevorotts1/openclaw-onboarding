@@ -555,8 +555,8 @@ Review the local workdir structure. Are all completed run directories properly a
 **Failure mode:** If after one re-upload attempt the GHL count still does not match: notify the Director with the specific gap: "[N] images are missing from GHL. See media_library.json for the list. PPTX assembly can proceed from local copies; GHL delivery is incomplete and requires manual resolution." Mark `delivery_verified: "partial"` in media_library.json.
 - PPTX Assembly Specialist -- media-library/ folder path + media_library.json (confirms all images present, delivery_verified: true)
 | GHL folder creation fails | Director with error details | Operator notification | Human owner |
-  "local_workdir": "/Users/janellecarter/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/",
-  "local_media_library": "/Users/janellecarter/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/media-library/",
+  "local_workdir": "~/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/",
+  "local_media_library": "~/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/media-library/",
 media_library.json: delivery_verified = true, local_count = 75, ghl_count = 75, slide_count_final = 75. All match. PPTX assembly green-lit.
 | 4 | Uploading in batch at end instead of incrementally as images pass | Upload per-image as they pass QC. Reduces the blast radius of a mid-run GHL failure. |
 If the client does not have a GHL account (intake.json shows `has_ghl: false`): skip all GHL steps. Delivery is local-only. Write `ghl_delivery_skipped: true` in media_library.json. Notify the Director. Deliver images via the local media-library/ folder and optionally via Google Drive if the client uses Drive.
