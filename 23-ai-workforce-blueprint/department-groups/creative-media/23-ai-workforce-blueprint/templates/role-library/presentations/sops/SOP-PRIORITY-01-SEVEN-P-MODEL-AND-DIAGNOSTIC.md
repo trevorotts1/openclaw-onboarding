@@ -88,3 +88,9 @@ At the P0B-PRIORITY seat (order 0.2), the Attention Content Strategist records t
 ## 7. ENFORCEMENT CODES THIS SOP DECLARES (registration record)
 
 - **AF-NO-SHIFT** (qc_check, COPY-QC 4.2) -- checker `pitch_engines_check.chk_priority_shift`: at least 5 of the 8 move-tags, in order in `slides_copy.md`; `intake.true_goal` + `priority_stack[]` set. The advanced-diagnostic Priority gate. Registered in lockstep (manifest + ruleset Section 5 + SOP-SLIDE-00 mirror + qc wiring + test_preflight fixture); sync_check A3 polices the wiring. The Promise sub-test and the primary four-P discipline report up through the composite **AF-PRIORITY-SHIFT** (owned by SOP-NORTHSTAR-00 / qc-specialist) rather than as standalone codes.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+**Detection script:** `scripts/pitch_engines_check.py chk_priority_shift` (8 move-tags monotonic in `slides_copy.md`; `intake.true_goal` + `priority_stack[]` set), enforced in the renderer by build_deck `_chk_priority_shift`. **REGISTRATION STATUS: WIRED.** The gates AF-NO-SHIFT and AF-PRIORITY-SHIFT are registered in PIPELINE-MANIFEST.autofails (enforced_by: build_deck, in_ruleset: true; AF-PRIORITY-SHIFT via `_chk_priority_shift_ledger`) and listed in SOP-SLIDE-00 Section 5; sync_check A3 polices the wiring.
+- **AF-NO-SHIFT** (qc_check, COPY-QC 4.2) -- checker `pitch_engines_check.chk_priority_shift`: 8 move-tags monotonic in `slides_copy.md`; `intake.true_goal` + `priority_stack[]` set. The advanced-diagnostic Priority gate. Registered in lockstep (manifest + ruleset Section 5 + SOP-SLIDE-00 mirror + qc wiring + test_preflight fixture); sync_check A3 polices the wiring. The Promise sub-test and the primary four-P discipline report up through the composite **AF-PRIORITY-SHIFT** (owned by SOP-NORTHSTAR-00 / qc-specialist) rather than as standalone codes.

@@ -66,3 +66,6 @@ Register all four in lockstep (ruleset Section 5 + SOP-SLIDE-00 mirror + qc-spec
 - **AF-PEAK-END** (build_deck, order 3; re-checked prompt-QC 4.8) -- PEAK tag in `arc_allocation.json`; peak+closing in top creativity-budget quartile; non-flat ending. (Acceptance test (a) of SOP-NORTHSTAR-00.)
 
 Moves 2-6 reuse existing codes (`AF-NO-FELT-STAKES`, `AF-NO-COST-OF-INACTION`, `AF-NO-VILLAIN`, Pricing cadence) -- do not add duplicates. The eight-tag monotonic ordering is asserted by **AF-NO-SHIFT** (declared in SOP-PRIORITY-01).
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+Register all four in lockstep (manifest v17->18 + ruleset Section 5 + SOP-SLIDE-00 mirror + qc-specialist wiring + test_preflight fixtures), per the §7.4 frozen spec:

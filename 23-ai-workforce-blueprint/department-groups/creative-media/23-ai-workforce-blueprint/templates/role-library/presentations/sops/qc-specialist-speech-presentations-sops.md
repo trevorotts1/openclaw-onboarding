@@ -175,3 +175,11 @@ Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md. Independence doctri
 5. NEVER name the Speech Writer/self as `graded_by` — a self-graded report is refused (AF-SPEECH-QC).
 
 ---
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+### SOP 9.1 — Grade the presenter speech + independent provenance
+**When to run:** Phase P-SPEECH-QC, after the Presenters Speech Writer produces the speech and before delivery closeout.
+1. Read the presenter speech (`working/delivery/PRESENTERS-SPEECH.md` or the working speech file).
