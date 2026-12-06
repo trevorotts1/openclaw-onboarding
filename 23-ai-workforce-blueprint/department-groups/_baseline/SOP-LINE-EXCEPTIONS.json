@@ -1,0 +1,261 @@
+{
+ "version": 1,
+ "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository.",
+ "counts": {
+  "onboarding": 17,
+  "999": 8,
+  "total": 25
+ },
+ "exceptions": [
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/launch-operations/how-to-use-this-department.md",
+   "old_line": "| **Go To Market Specialist** | Owns the Go To Market Specialist work. |",
+   "old_line_sha256": "0337507d564955308b08c3b331dcd8992ec892b9208c5519b8daa8147670a584",
+   "reason": "Generic placeholder sentence ('Owns the X work.') the builder proved superseded by the authored role description under the same heading; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "23-ai-workforce-blueprint/templates/role-library/launch-operations/how-to-use-this-department.md",
+   "replacing_line": "| **Go To Market Specialist** | You own the go-to-market motion for every launch: positioning and offer framing, audience and channel selection. |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/launch-operations/how-to-use-this-department.md",
+   "old_line": "- *What it is for:* Owns the Go To Market Specialist work.",
+   "old_line_sha256": "a45f46df98382a1f9146b933d9c372754f9c049b9dd1e9fec88e2123f9f17db4",
+   "reason": "Generic placeholder sentence ('Owns the X work.') the builder proved superseded by the authored role description under the same heading; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "23-ai-workforce-blueprint/templates/role-library/launch-operations/how-to-use-this-department.md",
+   "replacing_line": "- *What it is for:* You own the go-to-market motion for every launch: positioning and offer framing, audience and channel selection."
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "old_line": "| **Listing Creator** | Owns the Listing Creator work. |",
+   "old_line_sha256": "3617a3b01335b7b8cfcc1924d325f2a888ca9267521140512e6ded625b80842b",
+   "reason": "Generic placeholder sentence ('Owns the X work.') the builder proved superseded by the authored role description under the same heading; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "replacing_line": "| **Listing Creator** | You author new listings end to end: title, description, keywords, bullet points, and the imagery brief. |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "old_line": "- *What it is for:* Owns the Listing Creator work.",
+   "old_line_sha256": "20516ab3555d6c8d4a7e4c87509e49a9822a5a3f5e05867fcde827234d73e6df",
+   "reason": "Generic placeholder sentence ('Owns the X work.') the builder proved superseded by the authored role description under the same heading; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "23-ai-workforce-blueprint/templates/role-library/listings/how-to-use-this-department.md",
+   "replacing_line": "- *What it is for:* You author new listings end to end: title, description, keywords, bullet points, and the imagery brief."
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/SKILL.md",
+   "old_line": "version: v2.0.0",
+   "old_line_sha256": "fd174b70429199acb8011809755179aa18950e4bd4353cc53ca401b589902560",
+   "reason": "Old version number or file/SOP count the builder proved superseded (skill is v2.0.2 with 164 SOPs); recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/SKILL.md",
+   "replacing_line": "version: v2.0.2"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/SKILL.md",
+   "old_line": "28 specialists × 6 role files + Specialist 19's 12 role files = 180 role files, plus 162 `PA-NN-NN-slug.md` SOPs, plus 29 `SOP/00-INDEX.md`, plus `_index.md`. (Specialist 19 ships 6 sub-specialist role files **in addition to** its standard 6-file set — its `IDENTITY.md` and `SOUL.md` are present alongside the sub-roles, not replaced by them. This is an intentional structural exception: the Study Partner is a roster of 6 sub-specialists rather than one specialist, so it carries both the standard orientation set and a sub-role file per member. The QC script (`qc-personal-assistant-library.sh`) and `scripts/verify-pa-install.sh` assert all 12 of Specialist 19's role files — the standard 6 plus the 6 sub-role files — rather than exempting it.)",
+   "old_line_sha256": "c6fe73af11dba8e579ad557c95bed724cc27de4a417793d82bd8c1f69d203819",
+   "reason": "Old version number or file/SOP count the builder proved superseded (skill is v2.0.2 with 164 SOPs); recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/SKILL.md",
+   "replacing_line": "28 specialists × 6 role files + Specialist 19's 12 role files = 180 role files, plus 164 `PA-NN-NN-slug.md` SOPs, plus 29 `SOP/00-INDEX.md`, plus `_index.md`. (Specialist 19 ships 6 sub-specialist role files **in addition to** its standard 6-file set — its `IDENTITY.md` and `SOUL.md` are present alongside the sub-roles, not replaced by them. This is an intentional structural exception: the Study Partner is a roster of 6 sub-specialists rather than one specialist, so it carries both the standard orientation set and a sub-role file per member. The QC script (`qc-personal-assistant-library.sh`) and `scripts/verify-pa-install.sh` assert all 12 of Specialist 19's role files — the standard 6 plus the 6 sub-role files — rather than exempting it.)"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/06-research-answers/SOP/00-INDEX.md",
+   "old_line": "**File:** `SOP/PA-06-01-Quick-Lookup.md`",
+   "old_line_sha256": "30936c39f31688b3785f30a4b2b5a2a0090082dfa2b8b431de9978d56e304a05",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/06-research-answers/SOP/00-INDEX.md",
+   "replacing_line": "**File:** `SOP/PA-06-01-Deep-Research-Brief.md`"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "## Legacy SOPs (archived)",
+   "old_line_sha256": "43340f4a5c87a9ee3537ba06b02e070d46df4608f98e88a4049cf2426b91f1e7",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "## Legacy history: archived functions and their live replacements"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "These SOPs served a prior \"academic study partner\" model (exam prep, spaced repetition, curriculum mapping). Retained for reference but superseded by the warm PA daily-learning model above.",
+   "old_line_sha256": "e99704da5ea4de8aff5298a914711bc2cc9d609968de4484643a1d6dd3a9e547",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "These functions served a prior \"academic study partner\" model (exam prep, spaced repetition, curriculum mapping). The legacy files themselves were retired and never shipped in this library. The current PA-19 SOPs replaced them, one for one, in the warm PA daily-learning model. The table maps each archived function to the live file that carries it now, so nothing in the archive points at a file that does not exist."
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| File | Description |",
+   "old_line_sha256": "3703e57bd95fb09f2ef40034093cf45a40236cb337049d3acd924975b1976a17",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| File | Size | Status |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| `PA-19-01-LEGACY-study-material-breakdown.md` | Study Material Breakdown & Curriculum Mapping |",
+   "old_line_sha256": "f65c4ca774d94000361bb640e3074bf76cf72915513bfba4ed714e5bea0cbe5e",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| Study Material Breakdown & Curriculum Mapping | `PA-19-01-Daily-Learning-Snippet-Delivery.md` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| `PA-19-02-LEGACY-spaced-repetition.md` | Spaced Repetition Schedule Design |",
+   "old_line_sha256": "c363d0c2f11d6739426b6b1f3a64eac1c425091bb55ba3defb80ffa0f712d6ee",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| Spaced Repetition Schedule Design | `PA-19-02-Evening-Reflection-and-Recap.md` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| `PA-19-03-LEGACY-active-recall.md` | Active Recall & Self-Testing Protocol |",
+   "old_line_sha256": "5b7a3e1c5c2c4199d0b1c076cc19e27d99d8138b5aefbeae328e61f76f73c9d0",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| Active Recall & Self-Testing Protocol | `PA-19-03-Book-Recommendation-Engine.md` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| `PA-19-04-LEGACY-comprehension-gap.md` | Comprehension Gap Diagnosis & Remediation |",
+   "old_line_sha256": "22aaee4c27c9a8cdf5bb9c0ee677e14cb40d8e4c329b2bdd661d6e71785885b1",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| Comprehension Gap Diagnosis & Remediation | `PA-19-04-Crammed-Knowledge-Briefing.md` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "old_line": "| `PA-19-05-LEGACY-exam-readiness.md` | Exam & Assessment Readiness Protocol |",
+   "old_line_sha256": "ff0458d82d43c6901aabc40984952e492d870c732e96bba4bbc8549b0847056b",
+   "reason": "Old file reference or legacy list the builder proved superseded; the legacy files never shipped and the live SOP names replace them; recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/19-study-partner/SOP/00-INDEX.md",
+   "replacing_line": "| Exam & Assessment Readiness Protocol | `PA-19-05-15-Minute-Learning-Accountability-Protocol.md` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/_index.md",
+   "old_line": "| 17 | The Challenger | 4 | `specialists/17-the-challenger/` |",
+   "old_line_sha256": "3de188bc27eec9cdd3d67cb26c36a927a95df415c934a0cef9bd6d61a0cb6347",
+   "reason": "Old SOP count or specialist row the builder proved superseded (164 SOPs, Challenger has 6); recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/_index.md",
+   "replacing_line": "| 17 | The Challenger | 6 | `specialists/17-the-challenger/` |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "42-personal-assistant-library/specialists/_index.md",
+   "old_line": "_Total: 29 specialists, 162 SOPs. This index is a navigation aid only._",
+   "old_line_sha256": "62a45d1ae58e690f88c717db8e7e7622d9ec0a2427a390863f8cdc929d4e0653",
+   "reason": "Old SOP count or specialist row the builder proved superseded (164 SOPs, Challenger has 6); recorded as replaced pending Trevor.",
+   "status": "replaced_pending_trevor",
+   "replacing_file": "42-personal-assistant-library/specialists/_index.md",
+   "replacing_line": "_Total: 29 specialists, 164 SOPs. This index is a navigation aid only._"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
+   "old_line_sha256": "93c9edf329fa0c7c1dea321eee4e917c91ffa729d18e93e7d0dd821908de395a",
+   "old_line_display": "\"local_workdir\": \"<client home path>/webinar-decks/<client-slug>/client-webinar-deck/2026-06-11/\",",
+   "reason": "Example line carried a client name in a home-directory path; client names are banned in this repository. The de-named example is present in the same file.",
+   "status": "denamed",
+   "replacing_file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
+   "replacing_line": "\"local_workdir\": \"<run_dir>/\","
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
+   "old_line_sha256": "7bcdda18213969b8ae074db6cf54d0e1e327c35ae98eb1e0196a7f976b12ecff",
+   "old_line_display": "\"local_media_library\": \"<client home path>/webinar-decks/<client-slug>/client-webinar-deck/2026-06-11/media-library/\",",
+   "reason": "Example line carried a client name in a home-directory path; client names are banned in this repository. The de-named example is present in the same file.",
+   "status": "denamed",
+   "replacing_file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
+   "replacing_line": "\"local_media_library\": \"<run_dir>/working/media-library/\","
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- Source ref: `pd/fl13-999-version`",
+   "old_line_sha256": "c047b7902a2c4694733c608207e4ede348434612995f3869c13f2454b17e4c58",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- Source ref: `main`"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- Source commit: `b624f61aa0e35af2dd89bc924108322885af5125`",
+   "old_line_sha256": "06a64730115908a83e9321077932c558e9296782771c3539eaabd3b2f6ef84ef",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- Source commit: `769264ea29ef0c8b2142b9e7adfa705e2f7c6140`"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- Source version (S51 `skill-version.txt`): `v2.1.9`",
+   "old_line_sha256": "23acec45cd69aca4aad70ef54462a1f29295eb64109ad4b51a20e1ab16eb6ed8",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- Source version (S51 `skill-version.txt`): `v2.1.12`"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- `23-ai-workforce-blueprint/templates/role-library/presentations/` — the 34 roster role files (read from its own",
+   "old_line_sha256": "cae3ff507b79345f6c30f6373e1fa10ce40e70df80111f05b8ac39bcc98007e0",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- `23-ai-workforce-blueprint/templates/role-library/presentations/` — the 35 roster role files (read from its own"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- Files vendored: 564",
+   "old_line_sha256": "c12f9043a7bf14ded793cb1ecee7f374d681217ac72812723fbe5ef837e17ea5",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- Files vendored: 569"
+  },
+  {
+   "repository": "999",
+   "file": ".claude/skills/signature-presentation/VENDORED.md",
+   "old_line": "- Tree digest: `sha256:d879c7c184a5eeed359d4103d85efbbf33557174fea56d5eb613587736a08d1a`",
+   "old_line_sha256": "7e384cf639c3797d70970e377f70c967859b102d26c7c95371bc9704d25c4aea",
+   "reason": "VENDORED.md is generated by scripts/sync_presentations_to_999.py; this line records the source commit, version, file count or digest of an earlier sync and is rewritten on every sync.",
+   "status": "generated",
+   "replacing_file": ".claude/skills/signature-presentation/VENDORED.md",
+   "replacing_line": "- Tree digest: `sha256:e77c1ee7ab233861ada008e809cc56fad44e4690bd49f80310f361095e70321a`"
+  }
+ ]
+}
