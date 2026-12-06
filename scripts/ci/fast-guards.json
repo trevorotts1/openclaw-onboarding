@@ -6168,5 +6168,41 @@
     ]
    }
   }
+ },
+ {
+  "name": "engine-pin-guard",
+  "was": "(new, native to fast-guards)",
+  "script": "scripts/ci/fast-guards.d/engine-pin-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "50-email-engine/**",
+     "53-book-writer/**",
+     "54-anthology-writer/**",
+     "55-product-bio/**",
+     "57-social-media-in-a-box/**",
+     "59-anthology-engine/**",
+     "scripts/ci/fast-guards.d/engine-pin-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "50-email-engine/**",
+     "53-book-writer/**",
+     "54-anthology-writer/**",
+     "55-product-bio/**",
+     "57-social-media-in-a-box/**",
+     "59-anthology-engine/**",
+     "scripts/ci/fast-guards.d/engine-pin-guard.sh"
+    ]
+   }
+  }
  }
 ]
