@@ -115,6 +115,25 @@
 #       entry that does not exist is never invented. Prints "was=<true|false|unset>".
 #       exit 0 = written, 3 = refused, 1 = write failed.
 #
+#   workspace-moves <state-db> [<doctor-output>]
+#       Read-only. Lists every workspace whose saved OpenClaw records
+#       (state/openclaw.sqlite, table workspace_path_aliases) still belong to a
+#       path that now resolves somewhere else, and says whether each one is a
+#       plain folder move that `openclaw doctor --fix --force` may rebind. A move
+#       is READY only when ALL of these hold:
+#         - the old path is now a symlink (the folder moved and a link was left);
+#         - the saved records belong to that link's own location (nothing else);
+#         - the link resolves to an existing directory;
+#         - no saved record already belongs to that directory;
+#         - no other moved workspace resolves to the same directory.
+#       With <doctor-output>, the doctor must have refused ONLY on the
+#       workspace-state check (every other failing check is "blocked by" it),
+#       or the answer is 3. Prints one MOVE or BLOCKED line per finding and a
+#       last line "WORKSPACE_MOVES repointed=N ready=N blocked=N".
+#       exit 0 = nothing blocked, 1 = at least one move blocked (named),
+#       3 = undetermined (unreadable database, or a doctor refusal that is not
+#       only the workspace-state check).
+#
 # ─── PYTHON COMPAT ───────────────────────────────────────────────────────────
 # %-formatting and no f-strings throughout, matching the inline detectors
 # already embedded in update-skills.sh / setup-weekly-update.sh, so this file
@@ -663,6 +682,92 @@ def plugin_disable(cfg, pid):
     return {True: 'true', False: 'false'}.get(was, 'unset') if isinstance(was, (bool, str)) else 'other'
 
 
+# ─── WORKSPACE MOVES (v1.5.0 of oc-atomic-upgrade.sh) ────────────────────────
+# OpenClaw keys a workspace's saved setup records by the resolved (symlink-free)
+# path it had when it was set up. The ten-department migration moved department
+# folders to departments/<group>/<name> and left a symlink at the old path, so the
+# records stayed under the old path while the path now resolves to the new folder.
+# OpenClaw 2026.12.x doctor then refuses ("Failing check workspace-state"), and the
+# only non-interactive way to let it transfer the records is `doctor --fix --force`.
+# This check decides whether every such finding is a plain folder move first.
+_FAILING_CHECK = re.compile(r'^\W*Failing check ([A-Za-z0-9_.-]+) \(([A-Za-z0-9_-]+)\)(.*)$')
+
+
+def _ws_norm(p):
+    import unicodedata
+    return unicodedata.normalize('NFC', os.path.normpath(p))
+
+
+def _ws_link_location(p):
+    """The resolved spelling of the link ITSELF (its parent resolved, its own name kept)."""
+    return _ws_norm(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+
+
+def workspace_refusal_only(text):
+    """True when the doctor's failing checks are workspace-state and checks blocked by it, nothing else."""
+    seen_ws = False
+    for line in text.splitlines():
+        m = _FAILING_CHECK.match(line.strip())
+        if not m:
+            continue
+        name, kind, rest = m.group(1), m.group(2), m.group(3)
+        if name == 'workspace-state':
+            seen_ws = True
+            continue
+        if kind == 'blocked-by-prior-refusal' and '"workspace-state"' in rest:
+            continue
+        return False
+    return seen_ws
+
+
+def workspace_moves(db_path):
+    """[(alias, target, None | blocked reason)] for every saved alias that no longer resolves to its records."""
+    import sqlite3
+    if not os.path.isfile(db_path):
+        raise Undetermined('no state database at %s' % db_path)
+    try:
+        try:
+            from urllib.parse import quote
+        except ImportError:
+            from urllib import quote
+        con = sqlite3.connect('file:%s?mode=ro' % quote(os.path.abspath(db_path)), uri=True)
+        try:
+            rows = con.execute('select alias_path, workspace_path from workspace_path_aliases').fetchall()
+            owned = set(r[0] for r in con.execute(
+                'select workspace_path from workspace_setup_state where workspace_path is not null').fetchall())
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        raise Undetermined('cannot read workspace records from %s: %s' % (db_path, e))
+    owned |= set(r[1] for r in rows)
+    found = []
+    for alias, stored in rows:
+        if not alias or not stored or not os.path.exists(alias):
+            continue                       # a path that is gone is not a repoint (doctor skips it too)
+        target = _ws_norm(os.path.realpath(alias))
+        if target == stored:
+            continue
+        found.append((alias, stored, target))
+    targets = {}
+    for _a, _s, t in found:
+        targets[t] = targets.get(t, 0) + 1
+    out = []
+    for alias, stored, target in found:
+        why = None
+        if not os.path.islink(alias):
+            why = 'the old path is not a symlink, so this is not a folder move that left a link behind'
+        elif _ws_link_location(alias) != stored:
+            why = 'its saved records belong to %s, not to the link itself' % stored
+        elif not os.path.isdir(target):
+            why = 'the link does not resolve to an existing directory'
+        elif target in owned:
+            why = 'saved records already belong to the destination %s; nothing may be merged' % target
+        elif targets[target] > 1:
+            why = 'more than one moved workspace resolves to %s' % target
+        out.append((alias, target, why))
+    return out
+
+
 def _usage(stream=sys.stderr):
     stream.write(
         'Usage:\n'
@@ -674,7 +779,8 @@ def _usage(stream=sys.stderr):
         '  oc-schema-migrate.py workshop-target  <schema.json>                # prints propose|off (nothing if the build has no such key)\n'
         '  oc-schema-migrate.py workshop-migrate <schema.json> <config> <out> # 0=ok (out written ONLY if changed) 3=refused\n'
         '  oc-schema-migrate.py plugin-attribute <doctor-output> <config>     # 0=prints <id><TAB><import> 3=not attributable\n'
-        '  oc-schema-migrate.py plugin-disable   <config> <id> <out>          # 0=written (only plugins.entries.<id>.enabled) 3=refused\n')
+        '  oc-schema-migrate.py plugin-disable   <config> <id> <out>          # 0=written (only plugins.entries.<id>.enabled) 3=refused\n'
+        '  oc-schema-migrate.py workspace-moves  <state-db> [<doctor-output>] # 0=nothing blocked 1=a move blocked 3=undetermined\n')
 
 
 def main(argv):
@@ -839,6 +945,35 @@ def main(argv):
             return EXIT_FAIL
         print('was=%s' % was)
         return EXIT_OK
+
+    if cmd == 'workspace-moves':
+        if len(argv) not in (3, 4):
+            _usage()
+            return EXIT_USAGE
+        if len(argv) == 4:
+            try:
+                with open(argv[3], encoding='utf-8', errors='replace') as fh:
+                    text = fh.read()
+            except IOError as e:
+                print('UNDETERMINED: cannot read the doctor output: %s' % e)
+                return EXIT_UNDETERMINED
+            if not workspace_refusal_only(text):
+                print('UNDETERMINED: doctor did not refuse on the workspace-state check alone; --force is not used for anything else')
+                return EXIT_UNDETERMINED
+        try:
+            moves = workspace_moves(argv[2])
+        except Undetermined as e:
+            print('UNDETERMINED: %s' % e)
+            return EXIT_UNDETERMINED
+        blocked = 0
+        for alias, target, why in moves:
+            if why is None:
+                print('MOVE %s -> %s' % (alias, target))
+            else:
+                blocked += 1
+                print('BLOCKED %s -> %s: %s' % (alias, target, why))
+        print('WORKSPACE_MOVES repointed=%d ready=%d blocked=%d' % (len(moves), len(moves) - blocked, blocked))
+        return EXIT_FAIL if blocked else EXIT_OK
 
     _usage()
     return EXIT_USAGE
