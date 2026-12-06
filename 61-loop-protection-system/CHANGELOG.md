@@ -3,6 +3,33 @@
 All notable changes to this skill. The skill versions independently of the repo
 line (its own `skill-version.txt`), like Skill 60.
 
+## [1.1.4] - 2026-12-06
+
+- **The native loop-guard check reads every agent's override with ONE command.** `scripts/check_native_loop_guard.py`
+  started `openclaw config get agents.entries.<id>.tools.loopDetection --json` once per agent: 2 + N CLI starts per run
+  (56 on a 54-agent Docker box, each a full node start; seen in a process listing on a client Docker box during a
+  roll). It now reads `agents.entries` once and splits it in-process (`read_agent_overrides`,
+  `agent_read_from_entries`): 3 CLI starts whatever the agent count (2 with no agents, as before). Same rules as the
+  per-agent read: a missing link on the path or an explicit null is unset (inherits the global value), an unreadable
+  store is UNDETERMINED for every agent, never ok and never off. Still read-only; no other byte of `agents.entries` is
+  kept or printed.
+- Proof: new `tests/test_native_guard_one_read_equivalence.py` runs the OLD per-agent loop and the NEW one-read path
+  against the same fake `openclaw` (real path rules) on every override shape x every global shape, absent/null/non-map
+  `agents.entries`, an unreadable store, non-JSON output, no agents, a 54-agent box and random mixes: identical verdict,
+  per-agent effective values, off lists, prepared fix and number of UNDETERMINED reasons on every fixture; the call count
+  drops from 2 + N to 3. The module `--self-test` gains 7 cases (54 agents = 3 calls with the one false override still
+  found; no agents = no entries read; entries unset / unreadable / non-JSON / non-object links). Wired into
+  `qc-static.yml`. The cadence (daily, hourly retry after a failed read) is unchanged.
+- **OpenClaw 2026.12.x "valid but unset" wording is read as unset (independent QC fix).** A real OpenClaw 2026.12.3
+  install answers a schema-known path with no authored value with `Config path is valid but unset: <path>. The runtime
+  default applies ...` (rc 1). `_UNSET_RE` only knew "Config path not found" / "Unknown config path", so on that version
+  the global default-off read and every per-agent read came out UNDETERMINED: on the operator Mac mini (70 agents) the
+  pre-change check reported `undetermined` with 70 unreadable agents every day. `_UNSET_RE` now also matches the 2026.12
+  wording (the same message `scripts/ensure-burn-guard.sh` already treats as unset). Real-CLI proof, read-only, operator
+  Mac mini: the per-agent loop with this wording fix and the one-read path give identical results (verdict `ok`, 0
+  UNDETERMINED), 72 CLI starts / ~396 s vs 3 / ~19 s. The equivalence test gains a "valid but unset" wording pass over
+  every shape; the self-test gains 2 cases; both fail when the wording is removed from `_UNSET_RE`.
+
 ## [1.1.0] - 2026-10-03
 
 **October OpenClaw update (OpenClaw 2026.9.6).** Skill 61's July-era detectors read conversation and trajectory
