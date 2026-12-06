@@ -268,6 +268,90 @@ class Providers(Base):
                 self.assertIsNone(ORIG_SMOKE("gemini", self.box.root))
 
 
+class OpenRouterStanding(Base):
+    """OpenRouter standing is GET /api/v1/key with the box's own key. An embeddings
+    401 means this key may not embed for its org -- it is not a standing failure and
+    must never pause a box (2026-12-06 false pause, order
+    supervisor/ORDER-preflight-openrouter-false-pause.md)."""
+
+    KEY = "test-openrouter-key-" + "a1b2c3d4" * 3   # key-shaped; never may appear in any output
+
+    def eh(self, emb=(False, 'openrouter/text-embedding-3-small smoke FAILED: HTTPError: '
+                             'HTTP Error 401: Unauthorized')):
+        return mock.Mock(
+            load_openclaw_json=lambda r: {},
+            _get_api_key=lambda k, c=None: self.KEY if k == "OPENROUTER_API_KEY" else None,
+            _smoke_embed_openrouter=lambda k: emb,
+            _smoke_embed_google=lambda k: (True, "gemini-embedding-2 smoke OK: 3072-dim vector"),
+            _resolve_memory_search_provider=lambda cfg: "gemini")
+
+    def http(self, status=200, body=None, exc=None):
+        """A fake urlopen. status 200 returns body; any other status raises HTTPError."""
+        import urllib.error
+
+        def urlopen(req, timeout=None):
+            self.assert_not_leaked(req.full_url)
+            if exc is not None:
+                raise exc
+            if status != 200:
+                raise urllib.error.HTTPError(req.full_url, status, "err", {}, None)
+            return mock.MagicMock(__enter__=lambda s: s,
+                                  __exit__=lambda *a: False,
+                                  read=lambda: json.dumps(body if body is not None else {
+                                      "data": {"label": self.KEY, "limit": 1000,
+                                               "limit_remaining": 747.42, "is_free_tier": False}}).encode())
+        return urlopen
+
+    def assert_not_leaked(self, text):
+        for chunk in (self.KEY, self.KEY[-24:]):
+            self.assertNotIn(chunk, str(text), "an OpenRouter key reached output")
+
+    def standing(self, **kw):
+        with mock.patch.dict(sys.modules, {"embedding_health": self.eh()}):
+            with mock.patch.object(fp, "_repo_smoke", ORIG_SMOKE):   # Base stubs it out
+                with mock.patch("urllib.request.urlopen", self.http(**kw)):
+                    return fp.run("checks", self.box.root, "unknown", True, "r1")
+
+    def prov(self, r):
+        return r["checks"]["providers"]["openrouter"]
+
+    def test_key_200_with_credit_and_embeddings_401_is_not_paused(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.standing()
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        p = self.prov(r)
+        self.assertEqual((p["status"], p["source"], p.get("enforced")), ("ok", "repo-smoke", None))
+        self.assertIn("embeddings not available for this key", p["detail"])
+        self.assertIn("gemini", p["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_key_401_pauses(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.standing(status=401, body={})
+        self.assertEqual(r["status"], "paused-preflight")
+        self.assertEqual(r["pause_reasons"], ["OpenRouter standing"])
+        self.assertEqual(self.prov(r)["status"], "fail")
+        self.assertIn("401", self.prov(r)["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_key_200_with_zero_remaining_pauses(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.standing(body={"data": {"limit": 1000, "limit_remaining": 0}})
+        self.assertEqual(r["status"], "paused-preflight")
+        self.assertEqual(r["pause_reasons"], ["OpenRouter standing"])
+        self.assertIn("limit_remaining", self.prov(r)["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_key_timeout_is_not_paused(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.standing(exc=TimeoutError("timed out"))
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        p = self.prov(r)
+        self.assertEqual((p["status"], p["source"]), ("warn", "repo-smoke"))
+        self.assertIn("fail open", p["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+
 class Notices(Base):
     def storage_low(self):
         os.environ["FLEET_PREFLIGHT_FREE_BYTES"] = "1"

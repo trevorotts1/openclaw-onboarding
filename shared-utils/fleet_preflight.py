@@ -10,6 +10,18 @@ standing, (c) storage, (d) memory pressure.
   fleet_preflight.py --phase checks                        (b, c, d)
   fleet_preflight.py --phase early                         (c, d; the roll runner, before its snapshot)
 
+MODEL-PROVIDER OR GATE (2026-12-06 amendment, Trevor's words: "SO LONG AS THEY HAVE
+EITHER OLLAMA OR OPENROUTER OR AGNES IN GOOD STANDING THE UPDATE SHOULD WORK"):
+  The model-provider gate PASSES when AT LEAST ONE of Ollama, OpenRouter or Agnes is
+  in good standing on this box. It pauses only when EVERY one of them that this box
+  actually has configured (a key present, or the provider referenced in its
+  openclaw.json model config, or a fresh external result) failed. A provider the
+  client stopped using is out of play -- never a failure, never a pause. One request
+  per provider (OpenRouter GET /api/v1/key; Ollama/Agnes GET <base>/v1/models; a local
+  Ollama daemon is probed at /api/tags), never per model. The OpenRouter embeddings
+  smoke stays informational and can never pause a box. KIE.ai and the Gemini key are
+  NOT model providers for this rule; they keep their own gates below.
+
 SCOPE (BFX-010): provider-billing gates (b) only run for providers the run can touch.
   --scope repo-only | FLEET_PREFLIGHT_SCOPE=repo-only   no provider gate at all (repo-only update)
   --only "66,63"    | FLEET_PREFLIGHT_ONLY="66,63"      only the providers those skills use (PROVIDER_SKILLS)
@@ -103,6 +115,11 @@ PROVIDER_SKILLS = {
 }
 # Providers that have a check in this repo: embedding_health's smoke embeds.
 REPO_SMOKE = {"gemini": "gemini", "openrouter": "openrouter"}
+# OpenRouter STANDING is its credential's standing, not its embeddings: GET /api/v1/key
+# with the box's own key. An embeddings 401 only means this key may not embed for that
+# org, which is not a reason to pause a box that embeds elsewhere (2026-12-06 false pause).
+OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+OPENROUTER_KEY_TIMEOUT_S = 15
 _AUTH_BILLING = re.compile(r"\b(401|402|403|429)\b|quota|billing|credit|insufficient|depleted|exhausted|"
                            r"invalid.*key|api key|permission|unauthori[sz]ed|forbidden", re.I)
 
@@ -168,24 +185,92 @@ def read_external_provider_standing(root: Path, provider: str) -> dict | None:
     return ent if -3600 <= age <= EXTERNAL_STATUS_MAX_AGE_S else None
 
 
+def _redact(detail: str) -> str:
+    """Never let a key-shaped token reach status.json, a notice or stdout."""
+    return re.sub(r"[A-Za-z0-9_-]{24,}", "<redacted>", str(detail))[:160]
+
+
+def openrouter_key_standing(key: str) -> tuple[str, str]:
+    """OpenRouter account standing from GET /api/v1/key with the box's own key.
+    "ok" when the key answers 200 with credit left; "fail" on 401/403 or
+    limit_remaining <= 0; "warn" on any network/parse problem (fail open).
+    Never echoes the key into the detail."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(
+        OPENROUTER_KEY_URL, method="GET",
+        headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=OPENROUTER_KEY_TIMEOUT_S) as resp:
+            body = json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        code = e.code
+        try:
+            e.close()
+        except Exception:  # noqa: BLE001 -- best-effort close, never a second failure
+            pass
+        if code in (401, 403):
+            return "fail", f"GET /api/v1/key answered HTTP {code}: the OpenRouter key is not accepted"
+        return "warn", f"GET /api/v1/key answered HTTP {code}; standing not decided (fail open)"
+    except Exception as e:  # noqa: BLE001 -- timeout / DNS / TLS / malformed body
+        return "warn", f"GET /api/v1/key could not run ({e.__class__.__name__}); standing not decided (fail open)"
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict):
+        return "warn", "GET /api/v1/key answered without a data object; standing not decided (fail open)"
+    remaining = data.get("limit_remaining")
+    limit = data.get("limit")
+    try:
+        if remaining is not None and float(remaining) <= 0:
+            return "fail", f"GET /api/v1/key answered 200 but limit_remaining is {remaining} (limit {limit})"
+    except (TypeError, ValueError):
+        return "warn", "GET /api/v1/key returned an unreadable limit_remaining; standing not decided (fail open)"
+    if limit is not None:
+        return "ok", f"GET /api/v1/key OK (limit {limit}, remaining {remaining})"
+    return "ok", "GET /api/v1/key OK (no spend limit set)"
+
+
+def _box_embedder(root: Path) -> str:
+    """The embedder this box actually uses, as named in its own openclaw.json
+    (memory.search.provider), for the embeddings-not-available warning text."""
+    try:
+        import embedding_health as eh  # type: ignore
+        prov = eh._resolve_memory_search_provider(eh.load_openclaw_json(root))
+        return str(prov).strip() if prov else "not configured"
+    except Exception:  # noqa: BLE001 -- only a label
+        return "not reported"
+
+
 def _repo_smoke(provider: str, root: Path) -> tuple[str, str] | None:
-    """The repo's own check, embedding_health's smoke embed. (status, detail), or
-    None when the box has no key for it. A transient failure is "warn", never "fail"."""
+    """The repo's own check. (status, detail), or None when the box has no key for it.
+    A transient failure is "warn", never "fail".
+
+    openrouter: STANDING comes from GET /api/v1/key (see openrouter_key_standing).
+    The embeddings smoke is informational only -- a key that may not embed for its
+    org is not a key in bad standing, so an embeddings failure under a healthy /key
+    is reported as "ok" with the smoke failure in the detail, never as a pause.
+    gemini: the smoke embed is the standing check, as before."""
     try:
         import embedding_health as eh  # type: ignore
         cfg = eh.load_openclaw_json(root)
-        if provider == "gemini":
-            key = eh._get_api_key("GOOGLE_API_KEY", cfg) or eh._get_api_key("GEMINI_API_KEY", cfg)
-            fn = eh._smoke_embed_google
-        else:
+        if provider == "openrouter":
             key = eh._get_api_key("OPENROUTER_API_KEY", cfg)
-            fn = eh._smoke_embed_openrouter
+            if not key:
+                return None
+            standing, standing_detail = openrouter_key_standing(key)
+            if standing != "ok":
+                return standing, standing_detail
+            emb_ok, emb_detail = eh._smoke_embed_openrouter(key)
+            if emb_ok:
+                return "ok", f"{standing_detail}; {_redact(emb_detail)}"
+            return "ok", (f"embeddings not available for this key (this box's embedder is "
+                          f"{_box_embedder(root)}); " + _redact(emb_detail))
+        key = eh._get_api_key("GOOGLE_API_KEY", cfg) or eh._get_api_key("GEMINI_API_KEY", cfg)
         if not key:
             return None
-        ok, detail = fn(key)
+        ok, detail = eh._smoke_embed_google(key)
     except Exception as e:  # noqa: BLE001 -- a broken check never blocks
         return "warn", f"check could not run ({e.__class__.__name__})"
-    detail = re.sub(r"[A-Za-z0-9_-]{24,}", "<redacted>", str(detail))[:160]
+    detail = _redact(detail)
     if ok:
         return "ok", detail
     return ("fail" if _AUTH_BILLING.search(detail) else "warn"), detail

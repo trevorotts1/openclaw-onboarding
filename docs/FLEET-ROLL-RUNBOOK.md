@@ -347,10 +347,16 @@ skills snapshot keeps its own, separate check in `take_snapshot` (twice the skil
 `MemAvailable` below 10 percent of `MemTotal`, or `/proc/pressure/memory` `some avg60` above 25, or `full avg60`
 above 5.
 
-**Provider checks.** Wired to the repo's own checks: Gemini (`embedding_health` smoke embed) and OpenRouter
-(`embedding_health` smoke embed, only when the box has a key). Only an authentication, billing or quota
-failure counts as `fail`; a timeout is `warn` and never pauses. Ollama, Agnes AI and kie.ai have no check in
-this repo, so each reads its result from the ONE external read point,
+**Provider checks.** Wired to the repo's own checks: Gemini (`embedding_health` smoke embed) and OpenRouter.
+OpenRouter **standing** is `GET https://openrouter.ai/api/v1/key` with the box's own key, resolved the same way
+`embedding_health._get_api_key` resolves it (OS env, then `openclaw.json` `env.vars`, then the Mac gateway env
+file): a 401/403 there, or a 200 whose `limit_remaining` is 0 or less, is `fail`; a 200 with credit left is `ok`;
+a network error or timeout is `warn` (fail open). The OpenRouter **embeddings** smoke is informational only: a
+key that answers `/key` but may not embed for that organization (a 401 on `POST /api/v1/embeddings`) leaves
+standing `ok` and records "embeddings not available for this key; this box's embedder is <provider>" in the
+detail. It is never a pause reason. For Gemini, only an authentication, billing or quota failure counts as `fail`;
+a timeout is `warn` and never pauses. Ollama, Agnes AI and kie.ai have no check in this repo, so each reads its
+result from the ONE external read point,
 `<OpenClaw root>/provider-standing.json` (override: `FLEET_PROVIDER_STANDING_FILE`), shape
 `{"<provider>": {"status": "ok" | "fail", "checked_at": "<UTC ISO>", "detail": "..."}}`, ignored when older than
 8 days. With no check and no entry the provider is recorded as `external-check-not-wired`: never blocking, no
