@@ -96,7 +96,7 @@ extract_func() {
 FRAG="$(mktemp)"
 hdr "T0 — the fixed functions are present and extractable"
 MISSING=0
-for fn in cc_resolve_dashboard_dir cc_repo_slug cc_validate_cc_checkout \
+for fn in cc_discover_dashboard_dir cc_resolve_dashboard_dir cc_repo_slug cc_validate_cc_checkout \
           cc_assert_update_only_checkout; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
@@ -106,7 +106,7 @@ for fn in cc_resolve_dashboard_dir cc_repo_slug cc_validate_cc_checkout \
     printf '%s\n\n' "$body" >> "$FRAG"
   fi
 done
-[ "$MISSING" -eq 0 ] && ok "T0: all 4 APPDIR-01 functions extracted verbatim from the real installer"
+[ "$MISSING" -eq 0 ] && ok "T0: all 5 APPDIR-01 functions extracted verbatim from the real installer"
 
 # The installer's module-level constants the extracted functions close over.
 # Read them FROM the installer rather than hardcoding, so a change there is
