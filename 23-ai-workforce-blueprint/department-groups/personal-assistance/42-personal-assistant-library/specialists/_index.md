@@ -35,3 +35,12 @@
 | 29 | Greatness Agent | 6 | `specialists/29-greatness-agent/` |
 
 _Total: 29 specialists, 164 SOPs. This index is a navigation aid only._
+
+## Previous wording (kept word for word, not current)
+
+These lines were the earlier wording of this file. They are kept so no SOP line is ever lost. The current wording above is what is in force.
+
+```text
+| 17 | The Challenger | 4 | `specialists/17-the-challenger/` |
+_Total: 29 specialists, 162 SOPs. This index is a navigation aid only._
+```

@@ -136,3 +136,12 @@ document:
 *This guide is generated for {{COMPANY_NAME}} by the AI Workforce Blueprint
 (Skill 23). It is regenerated whenever the department's roster changes so it
 always matches the specialists you actually have.*
+
+## Previous wording (kept word for word, not current)
+
+These lines were the earlier wording of this file. They are kept so no SOP line is ever lost. The current wording above is what is in force.
+
+```text
+| **Go To Market Specialist** | Owns the Go To Market Specialist work. |
+- *What it is for:* Owns the Go To Market Specialist work.
+```
