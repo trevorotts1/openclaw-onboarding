@@ -12,8 +12,20 @@ plausible-sounding string.
 
 SPECIAL PROCEDURE (I5). A non-empty special_procedure answer is recorded in the
 build state at canonicalReconciliation.customSops[<specialty>] -- the specialty
-the focus_dept_1 mapping names, else general-task. The build's
-capture_custom_sops() reads it and writes <specialty>/owner-procedures.md.
+the focus_dept_1 mapping names, else general-task. Up to three titled procedures
+are recorded (one list entry each); a single untitled answer is recorded exactly
+as one plain string, as before. The build's capture_custom_sops() reads it and
+writes <specialty>/owner-procedures.md.
+
+CUSTOM DEPARTMENTS AND OWNER CONTEXT (CUST-C). A non-empty custom_departments
+answer is written to the build config as `customDepartments`, one
+{name, sentence} per team, up to three; build-workforce.apply_custom_departments()
+then routes or creates each one. The answers the interview collects and nothing
+else used (best customer, why customers choose the company, customer feeling,
+where customers find it, stage, 90-day priority, anything else) go verbatim into
+the company settings under one `ownerContext` block. The settings file is only
+updated when it already exists (the build writes it); never created here, and no
+value is invented for an unanswered question.
 
 TEN DEPARTMENTS (WF-17). The build config also records `departmentGroups`: the
 ten committed departments (department-groups.json, emitted as `groups` by
@@ -60,6 +72,26 @@ NOT_DECLINABLE = ("ceo", "master-orchestrator", "dept-ceo")
 # The question whose answer names the team the owner cares about first, and the
 # question whose answer is that team's first piece of work.
 FOCUS_QUESTION = "focus_dept_1"
+
+# CUST-C: the questions the interview collects and nothing else used. Each becomes
+# one key of the company settings' one `ownerContext` block, verbatim. The key
+# names are the interview question ids minus the suffix the reader already knows:
+# an answered question is recorded, an unanswered one is left out (never "").
+OWNER_CONTEXT_KEYS = (
+    ("ideal_customer", "bestCustomer"),
+    ("unique_differentiator", "whyCustomersChooseYou"),
+    ("customer_feeling", "customerFeeling"),
+    ("customer_channels", "whereCustomersFindYou"),
+    ("business_stage", "businessStage"),
+    ("top_priority_90d", "priority90Days"),
+    ("anything_else", "anythingElse"),
+)
+
+# CUST-C: the custom department question (CUST-A). Up to three titled teams; a
+# single untitled team is still one team (its title is then the name the build
+# creates under, so it is required by the build path, not here).
+CUSTOM_DEPARTMENTS_QUESTION = "custom_departments"
+MAX_CUSTOM_ITEMS = 3
 
 
 def load_build_state(path: Path) -> dict:
@@ -145,6 +177,59 @@ def record_custom_sop(state: dict, specialty: str, procedure: str) -> dict:
     state["canonicalReconciliation"] = recon
     return state
 
+def custom_sop_items(text: str) -> list:
+    """The owner's special procedures from one list answer: up to three, verbatim.
+    A single line without a colon is the old answer shape, returned exactly as it
+    is. Titled items stay whole (the build's reader splits "title: steps" itself)."""
+    items = interview_gate.split_items(text)
+    if len(items) == 1 and not interview_gate.item_title(items[0]):
+        return [items[0]]
+    return items[:MAX_CUSTOM_ITEMS]
+
+def custom_departments(text: str) -> list:
+    """The owner's missing teams as [{"name", "sentence"}], up to three, verbatim.
+    A plain line without a colon is one team whose name is empty (the build routes
+    or creates from that line, never from a guess)."""
+    out = []
+    for item in interview_gate.split_items(text)[:MAX_CUSTOM_ITEMS]:
+        title = interview_gate.item_title(item)
+        if title:
+            _head, _sep, sentence = item.partition(":")
+            out.append({"name": title, "sentence": sentence.strip()})
+        else:
+            out.append({"name": "", "sentence": item})
+    return out
+
+def owner_context(answers: dict) -> dict:
+    """The collected-and-unused answers, verbatim; an unanswered question adds no key."""
+    block = {}
+    for qid, key in OWNER_CONTEXT_KEYS:
+        value = (answers.get(qid) or "").strip()
+        if value:
+            block[key] = value
+    return block
+
+def write_owner_context(company_dir: Path, block: dict) -> str:
+    """Merge `ownerContext` into the company settings file, or return "" when absent.
+    Updated, never created: a missing file means the company is not built yet and
+    inventing one would fabricate a company record. Other keys are preserved."""
+    if not block:
+        return ""
+    path = Path(company_dir) / "company-config.json"
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise interview_gate.GateError(f"company settings unreadable ({exc}): {path}")
+    if not isinstance(data, dict):
+        raise interview_gate.GateError(f"company settings is not a JSON object: {path}")
+    merged = dict(data.get("ownerContext") or {}) if isinstance(data.get("ownerContext"), dict) else {}
+    merged.update(block)
+    data["ownerContext"] = merged
+    write_json(path, data)
+    return str(path)
+
 
 def write_json(path: Path, data: dict) -> None:
     """Temp file then rename, mode 0600: a reader never sees half a config."""
@@ -209,9 +294,25 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
     # general-task (a team that will not be built has no owner-procedures.md).
     # The build's capture_custom_sops() reads build-state
     # canonicalReconciliation.customSops and writes <specialty>/owner-procedures.md.
+    # CUST-C: up to three procedures are recorded, one entry each.
     special = ans("special_procedure").strip()
-    if special:
-        record_custom_sop(state, focus if focus in departments else "general-task", special)
+    sop_items = custom_sop_items(special) if special else []
+    for item in sop_items:
+        record_custom_sop(state, focus if focus in departments else "general-task", item)
+
+    # CUST-C: the teams the owner needs that are not on the list (CUST-A's
+    # question), verbatim, in the config the build reads. The build runs
+    # net-new-department.py --check-only on each and either routes the sentence
+    # to the department it resolves to or creates the team.
+    custom_depts = custom_departments(ans(CUSTOM_DEPARTMENTS_QUESTION))
+
+    # CUST-C: the answers the build never read, verbatim, under one settings block.
+    # They ride the build state (not this config's leaves, which are answer
+    # strings only) and write_company_config_json() puts the block into the
+    # company settings; an already-built company gets it written here as well.
+    owner_block = owner_context(answers)
+    if owner_block:
+        state["ownerContext"] = {**(state.get("ownerContext") or {}), **owner_block}
 
     config = {
         "company_name": ans("company_name"),
@@ -225,6 +326,8 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
         "_source": "answers_to_config.py",
         "_answersLog": str(state_dir / interview_gate.LOG_NAME),
     }
+    if custom_depts:
+        config["customDepartments"] = custom_depts
 
     if not ((state.get("industryPack") or {}).get("slug")):
         print("answers_to_config: the build state records no industryPack.slug. record-industry-pack.sh "
@@ -232,13 +335,26 @@ def build_config(state_path: Path, state_dir: Path, out_path: Path) -> tuple:
               "pack was recorded and industryPack is not written here. Record the pack with that script "
               "if the build lane needs it.", file=sys.stderr)
 
-    # Persist the recorded procedure before the config, so a failed state write
-    # leaves no config that silently lost it.
-    if special:
+    # Persist the recorded procedures and the owner context before the config, so
+    # a failed state write leaves no config that silently lost them.
+    if sop_items or owner_block:
         write_json(state_path, state)
 
     write_json(out_path, config)
-    print(f"answers_to_config: wrote {len(departments)} departments to {out_path}")
+
+    # The company settings file, when the company has already been built once:
+    # the same block lands there so the Command Center and the agents read it
+    # without a rebuild. An absent settings file is left absent -- the build
+    # writes it from the build state's ownerContext (write_company_config_json).
+    company_dir = str((state.get("companyRoot") or os.environ.get("ZERO_HUMAN_COMPANY_DIR") or "")).strip()
+    settings_path = write_owner_context(Path(company_dir), owner_block) if company_dir else ""
+    if owner_block and not settings_path:
+        print("answers_to_config: no company settings file yet; ownerContext is recorded in the "
+              "build state and the build writes it to company-config.json.", file=sys.stderr)
+
+    print(f"answers_to_config: wrote {len(departments)} departments to {out_path}"
+          + (f", {len(custom_depts)} custom department(s)" if custom_depts else "")
+          + (f", ownerContext -> {settings_path}" if settings_path else ""))
     return 0, len(departments)
 
 
