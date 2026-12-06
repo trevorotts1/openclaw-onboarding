@@ -12,6 +12,10 @@ scans the tree instead:
     every old SOP home: ``universal-sops``, ``42-personal-assistant-library``,
     ``22-book-to-persona-coaching-leadership-system/personas``,
     ``templates/role-library``, ``suggested-roles``, ``master-orchestrator-dept``;
+  * skip ONLY the ``department-groups/_baseline/`` record directory (the gate
+    record: SOP-CHANGES.d fragments, the .gz archives, inventory and map). Those
+    are ledger files, not SOPs; two feature branches can legitimately record the
+    same row in separate fragments. Every other path is scanned exactly as before;
   * a real file reachable twice through a folder alias is hashed once
     (realpath key), so aliases are not mistaken for copies;
   * group the files by SHA-256 and fail on every group of two or more whose
@@ -41,6 +45,10 @@ VENDOR_PERSONAS = "presentation_job/persona_service/resources/personas/personas/
 
 # Old SOP homes (F-11 wording: "the old SOP homes"). department-groups is added
 # separately because it is the destination tree the scan must also cover.
+# Gate RECORD directory, not an SOP home: never scanned for copies. Narrowest
+# possible exclusion (exactly this one directory under department-groups).
+BASELINE_DIR = GROUPS_DIR + "/_baseline"
+
 OLD_HOMES = (
     "universal-sops",
     "42-personal-assistant-library",
@@ -184,6 +192,10 @@ def real_files(root):
             continue
         for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
             dirnames.sort()
+            reldir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            if reldir == BASELINE_DIR or reldir.startswith(BASELINE_DIR + "/"):
+                dirnames[:] = []
+                continue
             for name in sorted(filenames):
                 fp = os.path.join(dirpath, name)
                 if os.path.islink(fp) or not os.path.isfile(fp):
