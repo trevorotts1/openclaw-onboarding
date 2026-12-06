@@ -13737,7 +13737,7 @@
       "path": "templates/role-library/launch-operations/how-to-use-this-department.md",
       "department": "operations-delivery",
       "specialty": "launch-operations",
-      "hash": "sha256:e11bb621a0b806141389935d3e48c557bf34a49b88cf624c8eb98328a0ce2c31",
+      "hash": "sha256:d0a00ab1f6672060bd1b017288aa7dc0e60b56d88d169cb9074055f638ac8d73",
       "status": "department-guide"
     },
     {
@@ -13765,7 +13765,7 @@
       "path": "templates/role-library/listings/how-to-use-this-department.md",
       "department": "marketing-growth",
       "specialty": "listings",
-      "hash": "sha256:0012d48ac5e09344e6896a21a80aad3ac864a58b30cd247f9828ceb80bd9b701",
+      "hash": "sha256:1009d79e24b2d2c3d42ad915b6192f00f9fe37d683668099ada7a83313df2ea2",
       "status": "department-guide"
     },
     {
