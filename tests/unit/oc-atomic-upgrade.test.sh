@@ -269,6 +269,21 @@ if [ "\${1:-}" = "doctor" ]; then
         echo "Audit logs: sanitized archive changed after checkpoint; refusing to import" >&2; exit 1
       fi ;;
     models) python3 -c 'import json,os;p=os.environ["HOME"]+"/.openclaw/openclaw.json";c=json.load(open(p));c["agents"]["defaults"]["model"]={"primary":"p/doctor-changed","fallbacks":[]};json.dump(c,open(p,"w"),indent=2)' ;;
+    # v1.5.0: moved department folders. Without --force the real 2026.12.x doctor stops on workspace-state and blocks
+    # the later steps; with --force it moves each repointed alias's records to the folder it resolves to.
+    # wsmove_extra adds an unrelated failing check; wsmove_forcefail fails even with --force.
+    wsmove|wsmove_extra|wsmove_forcefail)
+      case " \$* " in
+        *" --force "*)
+          [ "\$MODE" = "wsmove_forcefail" ] && { echo "Failing check workspace-state (step-threw): still repointed" >&2; exit 1; }
+          python3 "$dir/ws_rebind.py" "\$DB" ;;
+        *)
+          echo "Doctor stopped because a state migration refused to continue. Resolve the reported migration failure before retrying. Later repairs were not run."
+          echo "Failing check workspace-state (step-threw): Workspace path [redacted-path]"
+          [ "\$MODE" = "wsmove_extra" ] && echo "Failing check web-push (step-threw): push keys unreadable"
+          echo 'Failing check node-host (blocked-by-prior-refusal): Migration step "node-host" was not run because prior step "workspace-state" refused execution.'
+          exit 1 ;;
+      esac ;;
     touch) python3 -c 'import json,os;p=os.environ["HOME"]+"/.openclaw/openclaw.json";c=json.load(open(p));c["doctorWasHere"]=True;json.dump(c,open(p,"w"),indent=2)' ;;
     models_all) python3 -c 'import json,os;p=os.environ["HOME"]+"/.openclaw/openclaw.json";c=json.load(open(p));a=c["agents"];d=a["defaults"];d["model"]={"primary":"p/doctor-changed","fallbacks":[]};d["models"]={"p/doctor-pin":{}};e=a.get("entries") or {};e.get("worker-a",{})["model"]="p/doctor-agent";c["doctorWasHere"]=True;json.dump(c,open(p,"w"),indent=2)' ;;
   esac
@@ -479,6 +494,12 @@ EOF
 # a pid a test registered (a real background process) is answered by the real ps
 PSBIN=/bin/ps; [ -x "\$PSBIN" ] || PSBIN=/usr/bin/ps
 for a in "\$@"; do case "\$a" in [0-9]*) [ -f "$state/realps_\$a" ] && exec "\$PSBIN" "\$@" ;; esac; done
+# v1.5.0: \`ps -axo pid=,ppid=,uid=,args=\` (the OpenClaw Mac app, its worker, Sparkle) lists the live lines of \$state/ps_ax
+case "\$*" in *-axo*)
+  [ -f "$state/ps_ax" ] || exit 0
+  while IFS= read -r l; do kill -0 "\${l%% *}" 2>/dev/null && printf '%s\n' "\$l"; done < "$state/ps_ax"
+  exit 0 ;;
+esac
 P=""; prev=""
 for a in "\$@"; do [ "\$prev" = "-p" ] && P="\$a"; prev="\$a"; done
 # a pid with a registered parent answers \`ps -o ppid=\` (the OpenClaw app worker cases); everything else keeps the old answers
@@ -526,7 +547,49 @@ echo "flock \$*" >> "$state/flock_calls"
 [ "\${1:-}" = "-n" ] && [ -f "$state/flock_busy" ] && exit 1     # another process holds the lock
 exit 0
 EOF
-  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock"
+  # v1.5.0: what the fake doctor --fix --force does to the state database: every alias whose path now resolves
+  # somewhere else gets its records moved to that folder (database rows only).
+  cat > "$dir/ws_rebind.py" <<'PYEOF'
+import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+for a, w in c.execute("select alias_path, workspace_path from workspace_path_aliases").fetchall():
+    t = os.path.realpath(a)
+    if os.path.exists(a) and t != w:
+        c.execute("update workspace_path_aliases set workspace_path=? where alias_path=?", (t, a))
+        c.execute("update workspace_setup_state set workspace_path=? where workspace_path=?", (t, w))
+        print("Rebound workspace state for %s to %s. Workspace files were not changed." % (a, t))
+c.commit()
+PYEOF
+  # v1.5.0: the OpenClaw Mac app. osascript's `quit` stops the fake app ($state/app_pid) and its worker and, when
+  # $state/app_new_version is set, "Sparkle" installs that version into the bundle. $state/osascript_noop: the quit
+  # request does nothing (the SIGTERM fallback must stop it). `open` starts the app again unless $state/open_fail and
+  # records whether the fake Sparkle installer was still running then. Both ALWAYS shadow the real tools: a real
+  # `osascript ... quit` or `open -b ai.openclaw.mac` here would act on the Mac running this suite.
+  cat > "$dir/osascript" <<EOF
+#!/bin/bash
+STATE="$state"
+echo "osascript \$*" >> "\$STATE/events"
+[ -f "\$STATE/osascript_noop" ] && exit 1
+for p in \$(cat "\$STATE/app_pid" "\$STATE/app_worker_pid" 2>/dev/null); do kill "\$p" 2>/dev/null; done
+if [ -f "\$STATE/app_new_version" ] && [ -f "\$STATE/app_bundle" ]; then
+  python3 -c 'import plistlib,sys; plistlib.dump({"CFBundleShortVersionString": sys.argv[2]}, open(sys.argv[1], "wb"))' "\$(cat "\$STATE/app_bundle")/Contents/Info.plist" "\$(cat "\$STATE/app_new_version")"
+fi
+exit 0
+EOF
+  cat > "$dir/open" <<EOF
+#!/bin/bash
+STATE="$state"
+SP=no; [ -f "\$STATE/sparkle_pid" ] && kill -0 "\$(cat "\$STATE/sparkle_pid")" 2>/dev/null && SP=yes
+echo "open \$* sparkle_alive=\$SP gateway_loaded=\$([ -f "\$STATE/loaded_ai.openclaw.gateway" ] && echo yes || echo no)" >> "\$STATE/events"
+[ -f "\$STATE/open_fail" ] && exit 1
+[ -f "\$STATE/app_bundle" ] || exit 1
+sleep 300 >/dev/null 2>&1 </dev/null &
+P=\$!
+echo "\$P" >> "\$STATE/spawned.pids"; echo "\$P" > "\$STATE/app_pid"; touch "\$STATE/realps_\$P"
+echo "\$P 1 \$(id -u) \$(cat "\$STATE/app_bundle")/Contents/MacOS/OpenClaw" >> "\$STATE/ps_ax"
+exit 0
+EOF
+  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock" "$dir/osascript" "$dir/open"
 }
 
 # write_supervisor <home> <node> <prefix> <version>
@@ -2494,6 +2557,247 @@ else
   fail "App-h: rc=$RCAPM doctor_calls=$(doctor_calls "$KST"). Output: $OUTAPM"
 fi
 kill "$PAPM" 2>/dev/null
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-mac) v1.5.0: the OpenClaw Mac app is quit for the window and reopened on every exit path ---"
+# The operator Mac's 2026-12-06 roll exited 78 because the app's openclaw-node-worker held state/openclaw.sqlite
+# READ-WRITE. Each fixture below runs a fake app (found only through `ps -axo`, by its <bundle>/Contents/MacOS/OpenClaw
+# executable) whose worker holds the state database in lsof mode u: the exact holder that refused the real roll.
+APPVER_OLD="2026.12.2"; APPVER_NEW="2026.12.3"
+mac_app() {   # <state> <worker lsof mode> -> a fake running OpenClaw.app plus its worker holding the state DB; prints the app pid
+  local st="$1" mode="$2" b p w
+  b="$st/Applications/OpenClaw.app"; mkdir -p "$b/Contents/MacOS"
+  python3 -c 'import plistlib,sys; plistlib.dump({"CFBundleShortVersionString": sys.argv[2]}, open(sys.argv[1], "wb"))' "$b/Contents/Info.plist" "$APPVER_OLD"
+  echo "$b" > "$st/app_bundle"
+  sleep 300 >/dev/null 2>&1 </dev/null &
+  p=$!; echo "$p" >> "$st/spawned.pids"; echo "$p" > "$st/app_pid"; touch "$st/realps_$p"
+  echo "$p 1 $(id -u) $b/Contents/MacOS/OpenClaw" >> "$st/ps_ax"
+  w="$(spawn_holder "$st" "openclaw-node-worker" "05:00:00")"
+  echo "$mode" > "$st/lsof_mode_$w"; echo "$w" > "$st/app_worker_pid"; touch "$st/realps_$w"
+  echo "$w $p $(id -u) openclaw-node-worker" >> "$st/ps_ax"
+  echo "$p"
+}
+app_now() { cat "$1/app_pid" 2>/dev/null; }
+
+# a. CONTROL + ASSERTION: the app (worker holding the DB read-write) is quit before the gateway stop, the upgrade completes,
+#    and the app is reopened after the gateway is back
+kb_setup bmaca clean
+PMA="$(mac_app "$KST" u)"; WMA="$(cat "$KST/app_worker_pid")"
+OUTMA="$(run_atomic "$KH" "$KS" "$KST")"; RCMA=$?
+NMA="$(app_now "$KST")"
+if [ "$RCMA" -eq 0 ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && [ "$(doctor_calls "$KST")" = "1" ] \
+   && ! alive "$PMA" && ! alive "$WMA" && [ "$NMA" != "$PMA" ] && alive "$NMA"; then
+  pass "Mac-a1: with the app's worker holding the state database READ-WRITE the upgrade completed (rc=0): the app and its worker were stopped, doctor ran once, a new app process is running"
+else
+  fail "Mac-a1: rc=$RCMA version=$(cat "$KST/version") doctor_calls=$(doctor_calls "$KST") old app alive=$(alive "$PMA" && echo yes || echo no) new app=$NMA. Output: $OUTMA"
+fi
+if [ "$(event_order "$KST" "osascript -e tell application id \"ai.openclaw.mac\" to quit" "launchctl bootout")" = "OK" ] \
+   && [ "$(event_order "$KST" "osascript" "npm install")" = "OK" ] && [ "$(event_order "$KST" "osascript" "openclaw doctor")" = "OK" ] \
+   && [ "$(event_order "$KST" "launchctl bootstrap" "open -b ai.openclaw.mac")" = "OK" ] \
+   && grep -q '^open -b ai.openclaw.mac sparkle_alive=no gateway_loaded=yes$' "$KST/events" && [ "$(grep -c '^open ' "$KST/events")" = "1" ]; then
+  pass "Mac-a2: ORDER — the app quit (AppleScript, by bundle id) came before the gateway bootout, the install and doctor; it was reopened ONCE, after the gateway was back"
+else
+  fail "Mac-a2: ORDER VIOLATION. Events: $(tr '\n' '|' < "$KST/events")"
+fi
+if grep -q "quitting the OpenClaw app for the upgrade window (before the gateway stop): pid $PMA, .*version $APPVER_OLD" <<<"$OUTMA" \
+   && grep -q "OK    OpenClaw app quit (pid $PMA, worker(s) $WMA gone)" <<<"$OUTMA" \
+   && grep -q "mac app: reopened (pid $NMA): $APPVER_OLD -> $APPVER_OLD" <<<"$OUTMA"; then
+  pass "Mac-a3: the log names the app pid, its version, the worker that went with it, and the reopened app in the closing summary"
+else
+  fail "Mac-a3: Output: $OUTMA"
+fi
+kill "$NMA" 2>/dev/null
+
+# b. MUTATION: with ONLY the app quit neutered, the SAME box refuses before doctor and rolls back (the 2026-12-06 exit 78)
+MUTMB="$(mutate_copy noappstop '_app_stop() {
+' '_app_stop() { return 0; }
+_app_stop_off() {
+')"
+kb_setup bmacb clean
+PMB="$(mac_app "$KST" u)"; WMB="$(cat "$KST/app_worker_pid")"
+OUTMB="$(run_atomic "$KH" "$KS" "$KST" "$MUTMB")"; RCMB=$?
+if [ -n "$MUTMB" ] && [ "$RCMB" -eq 78 ] && [ "$(doctor_calls "$KST")" = "0" ] && grep -q 'still holds .*state/openclaw.sqlite' <<<"$OUTMB" && alive "$WMB"; then
+  pass "Mac-b: MUTATION PROOF — without the app quit the same box refuses before doctor (rc=78, the operator Mac's exit), so Mac-a is caused by the quit"
+else
+  fail "Mac-b: mutant=${MUTMB:-none} rc=$RCMB doctor_calls=$(doctor_calls "$KST"). Output: $OUTMB"
+fi
+kill "$PMB" "$WMB" 2>/dev/null
+
+# c. a failed doctor rolls back AND reopens the app; the rollback summary says so
+kb_setup bmacc clean
+PMC="$(mac_app "$KST" u)"; echo fail > "$KST/doctor_mode"
+OUTMC="$(run_atomic "$KH" "$KS" "$KST")"; RCMC=$?
+NMC="$(app_now "$KST")"
+if [ "$RCMC" -eq 78 ] && [ "$(cat "$KST/version")" = "$OLD_V" ] && [ "$NMC" != "$PMC" ] && alive "$NMC" \
+   && grep -q 'rollback complete and VERIFIED:.* app$' <<<"$OUTMC" && [ "$(event_order "$KST" "launchctl bootstrap" "open -b ai.openclaw.mac")" = "OK" ]; then
+  pass "Mac-c: a failed doctor rolls back (rc=78, $OLD_V) and the app is reopened after the gateway is back; the rollback proof lists it"
+else
+  fail "Mac-c: rc=$RCMC version=$(cat "$KST/version") app=$NMC. Output: $OUTMC"
+fi
+kill "$NMC" 2>/dev/null
+
+# d. an app that ignores the AppleScript quit is stopped by SIGTERM to that exact pid; its surviving worker too
+kb_setup bmacd clean
+PMD="$(mac_app "$KST" u)"; WMD="$(cat "$KST/app_worker_pid")"; touch "$KST/osascript_noop"
+OUTMD="$(run_atomic "$KH" "$KS" "$KST")"; RCMD=$?
+NMD="$(app_now "$KST")"
+if [ "$RCMD" -eq 0 ] && ! alive "$PMD" && ! alive "$WMD" && alive "$NMD" \
+   && grep -q "the OpenClaw app (pid $PMD) did not quit on request within 20s - sending SIGTERM to that exact process" <<<"$OUTMD" \
+   && grep -q "the app's openclaw-node-worker pid $WMD outlived the app - stopping that exact process" <<<"$OUTMD"; then
+  pass "Mac-d: the quit request was ignored, so the app pid and then its surviving worker were stopped by identity; the upgrade completed (rc=0) and the app came back"
+else
+  fail "Mac-d: rc=$RCMD app alive=$(alive "$PMD" && echo yes || echo no) worker alive=$(alive "$WMD" && echo yes || echo no). Output: $OUTMD"
+fi
+kill "$NMD" 2>/dev/null
+
+# e. Sparkle staged an app update: it installs when the app quits, and the app is reopened only after the installer exits
+kb_setup bmace clean
+PME="$(mac_app "$KST" u)"; echo "$APPVER_NEW" > "$KST/app_new_version"
+SPE="$( (bash -c 'until grep -q "^launchctl bootstrap" "$1/events" 2>/dev/null; do sleep 0.2; done; sleep 10' _ "$KST" >/dev/null 2>&1 </dev/null & echo $!) )"
+echo "$SPE" > "$KST/sparkle_pid"; echo "$SPE" >> "$KST/spawned.pids"
+echo "$SPE 1 $(id -u) $(cat "$KST/app_bundle")/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate ai.openclaw.mac /Users/x x" >> "$KST/ps_ax"
+OUTME="$(run_atomic "$KH" "$KS" "$KST")"; RCME=$?
+NME="$(app_now "$KST")"
+if [ "$RCME" -eq 0 ] && grep -q '^open -b ai.openclaw.mac sparkle_alive=no' "$KST/events" \
+   && grep -q "Sparkle is installing the staged OpenClaw app update (pid $SPE)" <<<"$OUTME" \
+   && grep -q "mac app: reopened (pid $NME): $APPVER_OLD -> $APPVER_NEW" <<<"$OUTME"; then
+  pass "Mac-e: the reopen waited for the Sparkle installer, and the summary reports the app moving $APPVER_OLD -> $APPVER_NEW"
+else
+  fail "Mac-e: rc=$RCME events: $(grep -E '^(open|osascript)' "$KST/events" | tr '\n' '|'). Output: $OUTME"
+fi
+kill "$NME" 2>/dev/null
+
+# f. CONTROL: no app running -> nothing is quit, nothing is opened
+kb_setup bmacf clean
+OUTMF="$(run_atomic "$KH" "$KS" "$KST")"; RCMF=$?
+if [ "$RCMF" -eq 0 ] && ! grep -qE '^(osascript|open) ' "$KST/events" && grep -q 'mac app: not running when this began - left closed' <<<"$OUTMF"; then
+  pass "Mac-f: no app running: no quit, no open, and the summary says the app was left closed"
+else
+  fail "Mac-f: rc=$RCMF events: $(grep -E '^(open|osascript)' "$KST/events" | tr '\n' '|'). Output: $OUTMF"
+fi
+
+# g. an app that cannot be reopened is a WARNING with the command, never a failed upgrade
+kb_setup bmacg clean
+PMG="$(mac_app "$KST" u)"; touch "$KST/open_fail"
+OUTMG="$(run_atomic "$KH" "$KS" "$KST")"; RCMG=$?
+if [ "$RCMG" -eq 0 ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && grep -q 'the OpenClaw app did NOT come back - open it by hand: open -b ai.openclaw.mac' <<<"$OUTMG"; then
+  pass "Mac-g: the app failed to reopen: the upgrade still completes (rc=0) and the log gives the command to open it"
+else
+  fail "Mac-g: rc=$RCMG. Output: $OUTMG"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-ws) v1.5.0: moved department folders (ten-department layout) are rebound by doctor --fix --force, only when proven ---"
+# The ten-department migration moved departments/<name> to departments/<group>/<name> and left a symlink. OpenClaw
+# 2026.12.x keeps a workspace's records under the path it resolved to at setup, so doctor stops on workspace-state.
+ws_box() {   # <tag> -> KH KS KST with departments/alpha and departments/beta moved under group-a (symlinks left) and gamma untouched
+  kb_setup "$1" clean
+  python3 - "$KH/.openclaw/state/openclaw.sqlite" "$KH/.openclaw/workspace/departments" <<'PY'
+import hashlib, os, sqlite3, sys
+db, d = sys.argv[1], sys.argv[2]
+for n in ("group-a/alpha", "group-a/beta", "gamma"):
+    os.makedirs(os.path.join(d, n))
+os.symlink("group-a/alpha", os.path.join(d, "alpha"))
+os.symlink("group-a/beta", os.path.join(d, "beta"))
+c = sqlite3.connect(db)
+c.execute("create table workspace_path_aliases (alias_key text primary key, alias_path text not null, workspace_key text not null, workspace_path text not null, updated_at_ms integer not null)")
+c.execute("create table workspace_setup_state (workspace_key text primary key, workspace_path text, version integer)")
+rd = os.path.realpath(d)
+for n in ("alpha", "beta", "gamma"):
+    p = os.path.join(rd, n); k = hashlib.sha256(p.encode()).hexdigest()
+    c.execute("insert into workspace_path_aliases values (?,?,?,?,0)", (k, p, k, p))
+    c.execute("insert into workspace_setup_state values (?,?,1)", (k, p))
+c.commit()
+PY
+}
+ws_left() { python3 "$MIGRATOR" workspace-moves "$1/.openclaw/state/openclaw.sqlite" | tail -1; }
+
+# a. ASSERTION: doctor refuses on workspace-state only, every finding is a plain move -> ONE re-run with --force, rc 0
+ws_box bwsa; echo wsmove > "$KST/doctor_mode"; set_models "$KH"
+OUTWA="$(run_atomic "$KH" "$KS" "$KST")"; RCWA=$?
+if [ "$RCWA" -eq 0 ] && [ "$(doctor_calls "$KST")" = "2" ] && [ "$(cat "$KST/version")" = "$NEW_V" ] \
+   && [ "$(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|')" = "doctor --fix --non-interactive|doctor --fix --non-interactive --force|" ] \
+   && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ]; then
+  pass "Wsm-a1: doctor ran twice (the second time with --force), the upgrade completed (rc=0), and no workspace record is left on a moved path"
+else
+  fail "Wsm-a1: rc=$RCWA doctor_calls=$(doctor_calls "$KST") args: $(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|') left: $(ws_left "$KH"). Output: $OUTWA"
+fi
+if grep -q 'ws| MOVE .*/departments/alpha -> .*/departments/group-a/alpha$' <<<"$OUTWA" && grep -q 'ws| MOVE .*/departments/beta -> .*/departments/group-a/beta$' <<<"$OUTWA" \
+   && grep -q 'ws| WORKSPACE_MOVES repointed=2 ready=2 blocked=0' <<<"$OUTWA" && ! grep -q 'ws| .*gamma' <<<"$OUTWA" \
+   && grep -q 'workspaces: moved workspace folders rebound by doctor --fix --force (before: repointed=2 ready=2 blocked=0; after: repointed=0 ready=0 blocked=0)' <<<"$OUTWA"; then
+  pass "Wsm-a2: the log lists each moved folder (and not the untouched one) before --force, and the summary gives the before/after counts"
+else
+  fail "Wsm-a2: Output: $OUTWA"
+fi
+if [ -L "$KH/.openclaw/workspace/departments/alpha" ] && [ -d "$KH/.openclaw/workspace/departments/group-a/alpha" ] && [ -d "$KH/.openclaw/workspace/departments/gamma" ] \
+   && grep -q 'model/provider names identical before and after' <<<"$OUTWA"; then
+  pass "Wsm-a3: no folder or link was moved by the script, and the model/provider check still ran on the forced doctor"
+else
+  fail "Wsm-a3: Output: $OUTWA"
+fi
+
+# b. a destination that already owns records is NOT a plain move: nothing is forced, rc 78, the path is named
+ws_box bwsb; echo wsmove > "$KST/doctor_mode"
+python3 -c 'import os,sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("insert into workspace_setup_state values (?,?,1)", ("x", os.path.realpath(sys.argv[2]))); c.commit()' \
+  "$KH/.openclaw/state/openclaw.sqlite" "$KH/.openclaw/workspace/departments/group-a/alpha"
+OUTWB="$(run_atomic "$KH" "$KS" "$KST")"; RCWB=$?
+if [ "$RCWB" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && ! grep -q -- '--force' "$KST/doctor_ctx" && [ "$(cat "$KST/version")" = "$OLD_V" ] \
+   && grep -q 'ROLLING BACK: doctor --fix refused on moved workspace folders and at least one move is NOT a plain folder move (BLOCKED .*/departments/alpha -> .*: saved records already belong to the destination' <<<"$OUTWB"; then
+  pass "Wsm-b: a destination that already owns records blocks the force: doctor ran once without --force, rolled back (rc=78), the blocked path is named"
+else
+  fail "Wsm-b: rc=$RCWB doctor_calls=$(doctor_calls "$KST"). Output: $OUTWB"
+fi
+
+# c. workspace-state plus an UNRELATED failing check: --force is never used for anything else
+ws_box bwsc; echo wsmove_extra > "$KST/doctor_mode"
+OUTWC="$(run_atomic "$KH" "$KS" "$KST")"; RCWC=$?
+if [ "$RCWC" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && ! grep -q -- '--force' "$KST/doctor_ctx" \
+   && grep -q 'UNDETERMINED: doctor did not refuse on the workspace-state check alone' <<<"$OUTWC"; then
+  pass "Wsm-c: with another check failing beside workspace-state, --force is not used and the upgrade rolls back (rc=78)"
+else
+  fail "Wsm-c: rc=$RCWC doctor_calls=$(doctor_calls "$KST"). Output: $OUTWC"
+fi
+
+# d. the forced re-run itself fails: exactly two doctor runs, then a rollback that names the forced run
+ws_box bwsd; echo wsmove_forcefail > "$KST/doctor_mode"
+OUTWD="$(run_atomic "$KH" "$KS" "$KST")"; RCWD=$?
+if [ "$RCWD" -eq 78 ] && [ "$(doctor_calls "$KST")" = "2" ] && [ "$(cat "$KST/version")" = "$OLD_V" ] \
+   && grep -q 'ROLLING BACK: doctor --fix --force FAILED (exit 1, output above) after the moved-workspace check passed' <<<"$OUTWD"; then
+  pass "Wsm-d: a forced re-run that still fails is not retried again: two doctor runs, rollback (rc=78) naming it"
+else
+  fail "Wsm-d: rc=$RCWD doctor_calls=$(doctor_calls "$KST"). Output: $OUTWD"
+fi
+
+# e. MUTATION: with ONLY the workspace-state branch neutered, the SAME box as Wsm-a rolls back (the operator Mac's second exit 78)
+MUTWE="$(mutate_copy nowsforce 'if [ "$rc" -ne 0 ] && [ -z "$force" ] && grep -q '"'"'Failing check workspace-state'"'"'' \
+  'if false && [ "$rc" -ne 0 ] && [ -z "$force" ] && grep -q '"'"'Failing check workspace-state'"'"'')"
+ws_box bwse; echo wsmove > "$KST/doctor_mode"
+OUTWE="$(run_atomic "$KH" "$KS" "$KST" "$MUTWE")"; RCWE=$?
+if [ -n "$MUTWE" ] && [ "$RCWE" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && grep -q 'doctor --fix FAILED (exit 1' <<<"$OUTWE"; then
+  pass "Wsm-e: MUTATION PROOF — without the workspace-state branch the same box rolls back after one doctor run, so Wsm-a is caused by it"
+else
+  fail "Wsm-e: mutant=${MUTWE:-none} rc=$RCWE doctor_calls=$(doctor_calls "$KST"). Output: $OUTWE"
+fi
+
+# f. the checker itself: a repoint that is NOT a link left by a moved folder is blocked; no database is undetermined
+WSF="$SANDBOX/wsf"; mkdir -p "$WSF/real/gamma"; ln -s real "$WSF/linked-parent"
+python3 - "$WSF/db.sqlite" "$WSF/linked-parent/gamma" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("create table workspace_path_aliases (alias_key text primary key, alias_path text, workspace_key text, workspace_path text, updated_at_ms integer)")
+c.execute("create table workspace_setup_state (workspace_key text primary key, workspace_path text, version integer)")
+c.execute("insert into workspace_path_aliases values ('k', ?, 'k', ?, 0)", (sys.argv[2], sys.argv[2]))
+c.commit()
+PY
+OUTWF="$(python3 "$MIGRATOR" workspace-moves "$WSF/db.sqlite")"; RCWF=$?
+OUTWF2="$(python3 "$MIGRATOR" workspace-moves "$WSF/missing.sqlite")"; RCWF2=$?
+if [ "$RCWF" -eq 1 ] && grep -q '^BLOCKED .*linked-parent/gamma -> .*: the old path is not a symlink' <<<"$OUTWF" && [ "$RCWF2" -eq 3 ] && grep -q '^UNDETERMINED: no state database' <<<"$OUTWF2"; then
+  pass "Wsm-f: the checker blocks a repoint that is not a link left by a moved folder (rc=1) and calls a missing database undetermined (rc=3)"
+else
+  fail "Wsm-f: rc=$RCWF/$RCWF2 out: $OUTWF | $OUTWF2"
+fi
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.4.0
+# oc-atomic-upgrade.sh — v1.5.0
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -59,6 +59,20 @@
 #      directory", which was read as a bad binary. Before the quiesce proof, before the
 #      start and before a rollback restart, a gateway process that holds the state database
 #      and is not the launchd job's pid is stopped BY IDENTITY and logged (_reap_orphan_gateways).
+#
+# TWO MORE (v1.5.0, the operator Mac's 2026.12.1 -> 2026.12.3 roll of 2026-12-06, both exit 78)
+# app  The OpenClaw Mac app's `openclaw-node-worker` held the state database READ-WRITE, so the
+#      before-doctor holder check refused. The app is now QUIT for the window (before the gateway is
+#      booted out) and REOPENED on every exit path, after Sparkle finishes any staged app update, so the
+#      Mac app comes back on its own latest build too (_app_stop / _app_restore). The read-only-worker
+#      tolerance stays as the fallback for an app that cannot be quit.
+# dept The ten-department migration moved department folders to departments/<group>/<name> and left a
+#      symlink at each old path. OpenClaw 2026.12.x keeps a workspace's setup records under the path it
+#      resolved to when it was set up, so doctor stopped on "Failing check workspace-state (step-threw)"
+#      and needs a confirmation --non-interactive cannot give. When workspace-state is the ONLY failing
+#      check and the state database proves every finding is a plain folder move (oc-schema-migrate.py
+#      workspace-moves), doctor is re-run ONCE with --force, which lets it transfer the records (database
+#      rows only). Anything else rolls back with the blocked paths named.
 #
 # ═══════════════════════════════════════════════════════════════════════════
 # THE FOUR FACTS THAT DICTATE THE ORDER OF OPERATIONS
@@ -205,6 +219,8 @@
 #   OC_ATOMIC_DOCTOR_LOOP_LINES      how many times doctor may print the SAME module-load error
 #                                    (digits ignored) before it is judged to be spinning on it and
 #                                    killed early (default 5; 0 = rely on the bound alone)
+#   OC_ATOMIC_APP_TIMEOUT            seconds to wait for a running Sparkle installer of the OpenClaw Mac
+#                                    app to finish before the app is reopened (default 180; v1.5.0)
 #   Non-numeric values of the numbers above fall back to their defaults.
 #
 # ═══════════════════════════════════════════════════════════════════════════
@@ -238,7 +254,7 @@
 
 set -uo pipefail
 
-VERSION="1.4.0"
+VERSION="1.5.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -260,16 +276,23 @@ SETTLE_SECONDS="$(_uint "${OC_ATOMIC_SETTLE_SECONDS:-}" 25)"
 DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 900)"
 DOCTOR_LOOP_LINES="$(_uint "${OC_ATOMIC_DOCTOR_LOOP_LINES:-}" 5)"
 FTS_TIMEOUT="$(_uint "${OC_ATOMIC_FTS_TIMEOUT:-}" 1500)"
+APP_TIMEOUT="$(_uint "${OC_ATOMIC_APP_TIMEOUT:-}" 180)"
 RUN_START_EPOCH="$(date +%s)"   # a state-database holder started before this is stale (_reap_state_holders)
 
 GATEWAY_LABEL="ai.openclaw.gateway"
 SELFHEAL_LABEL="com.openclaw.service-remediate"
+APP_BUNDLE_ID="ai.openclaw.mac"   # the OpenClaw Mac app (v1.5.0: quit for the window, reopened after)
 
 # ─── Rollback state. Every one of these is set BEFORE the thing it undoes. ───
 STATE_QUIESCED=0
 STATE_BINARY_CHANGED=0
 STATE_CONFIG_CHANGED=0
 STATE_SELFHEAL_BOOTED_OUT=0
+STATE_APP_STOPPED=0         # 1 once this run quit the OpenClaw Mac app; every exit path reopens it (_app_restore)
+APP_BUNDLE=""               # the .app bundle this run quit (its Info.plist gives the version)
+APP_VERSION_BEFORE=""
+APP_REPORT=""               # one line for the closing summary
+WORKSPACE_REPORT=""         # one line for the closing summary
 GATEWAY_LOADED_AT_START=0   # the job/container the rollback must put back
 OLD_VERSION=""
 CONFIG_BACKUP=""
@@ -966,6 +989,8 @@ _quiesce() {
         launchctl bootout "gui/$UIDN/$SELFHEAL_LABEL" >/dev/null 2>&1
         _ok "self-heal agent $SELFHEAL_LABEL booted out"
       fi
+      # v1.5.0: the app BEFORE the gateway (it can start a gateway it sees down); a failure is a warning only.
+      _app_stop "before the gateway stop" || true
       _stop_gateway_job || return 1
       ;;
     docker) _stop_gateway_job || return 1 ;;
@@ -1159,6 +1184,127 @@ _selfheal_rearm_step() {
   _job_loaded "$SELFHEAL_LABEL" && return 0
   launchctl bootstrap "gui/$UIDN" "$HOME/Library/LaunchAgents/$SELFHEAL_LABEL.plist" >/dev/null 2>&1
   _job_loaded "$SELFHEAL_LABEL"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE OPENCLAW MAC APP (v1.5.0)
+# ─────────────────────────────────────────────────────────────────────────────
+# /Applications/OpenClaw.app runs a child, `openclaw-node-worker`, that opens <root>/state/openclaw.sqlite.
+# Doctor needs that database to itself, and the worker sometimes holds it READ-WRITE (lsof mode u): the
+# 2026-12-06 roll of the operator Mac exited 78 on exactly that ("holder pid ... is not a bare openclaw CLI").
+# Tolerating a read-only worker (_benign_app_reader) is not enough, so on a launchd box the app is QUIT for
+# the window, BEFORE the gateway is booted out (the app can start the gateway again if it sees it down), and
+# REOPENED at the end on every path: success, rollback and keep-new-binary. The app is found by its own
+# executable (<bundle>/Contents/MacOS/OpenClaw, this user's uid), never by a name pattern. Quit = a bounded
+# AppleScript `quit` (the app's own clean shutdown, which is also when Sparkle installs a staged app update);
+# if it is still there after 20s, SIGTERM to that exact pid with its start time re-checked first. Its workers
+# that outlive it get the same treatment. Before the app is reopened, a running Sparkle `Autoupdate` for this
+# app is given up to OC_ATOMIC_APP_TIMEOUT seconds to finish, so the app comes back on its new version.
+# A failure to quit is a WARNING: the state-database holder check before doctor still decides. A failure to
+# reopen is a WARNING with the command to run: the gateway, not the app, decides whether the box is up.
+
+# One line per process of this user: pid<TAB>ppid<TAB>args. Only the argument vector is read.
+_app_ps() {
+  ps -axo pid=,ppid=,uid=,args= 2>/dev/null | awk -v u="$UIDN" '
+    $1 ~ /^[0-9]+$/ && $3 == u { p=$1; q=$2; $1=""; $2=""; $3=""; sub(/^ +/, ""); print p "\t" q "\t" $0 }'
+}
+# "<pid><TAB><bundle path>" of the running OpenClaw app main process, or nothing.
+_app_main() {
+  _app_ps | awk -F'\t' '{ i=index($3, "/OpenClaw.app/Contents/MacOS/OpenClaw"); r=substr($3, i+37)
+    if (i > 0 && (r == "" || substr(r,1,1) == " ")) { print $1 "\t" substr($3, 1, i+12); exit } }'
+}
+_app_running() { [ -n "$(_app_main)" ]; }
+# pids of the app's openclaw-node-worker children (parent $1).
+_app_workers() {
+  _app_ps | awk -F'\t' -v pp="$1" '$2 == pp { split($3, a, " "); n=a[1]; sub(/.*\//, "", n); if (n == "openclaw-node-worker") print $1 }'
+}
+# pids of a running Sparkle installer for this app.
+_app_sparkle() {
+  _app_ps | awk -F'\t' -v id="$APP_BUNDLE_ID" 'index($3, "/Sparkle.framework/") && index($3, "/Autoupdate " id) { print $1 }'
+}
+_app_sparkle_gone() { [ -z "$(_app_sparkle)" ]; }
+# CFBundleShortVersionString of bundle $1, or nothing.
+_app_version() {
+  [ -n "$1" ] && [ -f "$1/Contents/Info.plist" ] || return 0
+  python3 -I -c 'import plistlib,sys
+try:
+    print(plistlib.load(open(sys.argv[1], "rb")).get("CFBundleShortVersionString") or "")
+except Exception:
+    pass' "$1/Contents/Info.plist" 2>/dev/null || true
+}
+# SIGTERM pid $1 only while its start time is still $2 (a recycled pid is never signalled); SIGKILL if it survives.
+_term_by_identity() {
+  local pid="$1" start="$2"
+  [ -n "$start" ] && [ "$(_lease_start "$pid")" = "$start" ] || return 0
+  kill -TERM "$pid" 2>/dev/null
+  _poll 10 _pid_gone "$pid" && return 0
+  [ "$(_lease_start "$pid")" = "$start" ] && kill -KILL "$pid" 2>/dev/null
+  _poll 3 _pid_gone "$pid"
+}
+
+# Quit the app if it runs. rc 0 = not running (now); rc 1 = it could not be stopped (warned).
+_app_stop() {
+  local where="$1" line pid bundle start w ws="" tmp
+  [ "$SUPERVISOR" = "launchd" ] || return 0
+  line="$(_app_main)"
+  if [ -z "$line" ]; then
+    [ "$STATE_APP_STOPPED" = "1" ] || _say "OpenClaw app: not running ($where) - nothing to quit, nothing to reopen"
+    return 0
+  fi
+  pid="${line%%	*}"; bundle="${line#*	}"
+  start="$(_lease_start "$pid")"
+  for w in $(_app_workers "$pid"); do ws="$ws $w:$(_lease_start "$w" | tr ' ' '_')"; done
+  if [ "$STATE_APP_STOPPED" != "1" ]; then
+    APP_BUNDLE="$bundle"; APP_VERSION_BEFORE="$(_app_version "$bundle")"
+  else
+    _warn "the OpenClaw app is running AGAIN ($where; pid $pid) - quitting it again"
+  fi
+  STATE_APP_STOPPED=1          # set BEFORE the quit it undoes: every exit path from here reopens the app
+  _say "quitting the OpenClaw app for the upgrade window ($where): pid $pid, ${bundle}, version ${APP_VERSION_BEFORE:-unknown}; its openclaw-node-worker opens the state database doctor needs to itself"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/oc-app-quit.XXXXXX" 2>/dev/null)" || tmp=/dev/null
+  _run_bounded 20 "$tmp" osascript -e "tell application id \"$APP_BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+  [ "$tmp" = /dev/null ] || rm -f "$tmp"
+  if ! _poll 20 _pid_gone "$pid"; then
+    _warn "the OpenClaw app (pid $pid) did not quit on request within 20s - sending SIGTERM to that exact process"
+    _term_by_identity "$pid" "$start"
+  fi
+  if ! _pid_gone "$pid"; then
+    _warn "the OpenClaw app (pid $pid) is STILL running - the state-database holder check before doctor decides"
+    return 1
+  fi
+  for w in $ws; do
+    _pid_gone "${w%%:*}" && continue
+    _warn "the app's openclaw-node-worker pid ${w%%:*} outlived the app - stopping that exact process"
+    _term_by_identity "${w%%:*}" "$(printf '%s' "${w#*:}" | tr '_' ' ')"
+  done
+  _ok "OpenClaw app quit (pid $pid${ws:+, worker(s)$(for w in $ws; do printf ' %s' "${w%%:*}"; done) gone}); it is reopened when this run ends"
+  return 0
+}
+
+# Reopen the app this run quit, after Sparkle has finished any staged update. Never fails the run.
+_app_restore() {
+  local sp line v
+  [ "$STATE_APP_STOPPED" = "1" ] || return 0
+  STATE_APP_STOPPED=0
+  sp="$(_app_sparkle | tr '\n' ' ')"
+  if [ -n "$sp" ]; then
+    _say "Sparkle is installing the staged OpenClaw app update (pid ${sp% }) - waiting up to ${APP_TIMEOUT}s before reopening the app"
+    _poll "$APP_TIMEOUT" _app_sparkle_gone || _warn "Sparkle (pid ${sp% }) is still running after ${APP_TIMEOUT}s - reopening the app anyway"
+  fi
+  if ! _app_running; then
+    open -b "$APP_BUNDLE_ID" >/dev/null 2>&1 || { [ -n "$APP_BUNDLE" ] && open "$APP_BUNDLE" >/dev/null 2>&1; }
+    _poll 30 _app_running
+  fi
+  line="$(_app_main)"
+  if [ -z "$line" ]; then
+    APP_REPORT="NOT reopened (was ${APP_VERSION_BEFORE:-unknown}) - open it by hand: open -b $APP_BUNDLE_ID"
+    _warn "the OpenClaw app did NOT come back - open it by hand: open -b $APP_BUNDLE_ID"
+    return 1
+  fi
+  v="$(_app_version "${line#*	}")"
+  APP_REPORT="reopened (pid ${line%%	*}): ${APP_VERSION_BEFORE:-unknown} -> ${v:-unknown}"
+  _ok "OpenClaw app $APP_REPORT"
+  return 0
 }
 
 # ── Prove the gateway STAYED up. A pid at t0 proves it launched; the same pid
@@ -1684,8 +1830,9 @@ _repair_fts5() {
 # model/provider names are unchanged; rc 1 = failed, the reason is in DOCTOR_WHY and the
 # caller rolls back. Called only after the quiesce is PROVEN and the new binary is on disk.
 _migrate_state_with_doctor() {
-  local out rc attempt=0 refused before after qrc values
+  local out rc attempt=0 refused before after qrc values force="" wsf wrc
   DOCTOR_WHY=""
+  _app_running && { _app_stop "before doctor" || true; }   # relaunched since the quiesce (Sparkle, a login item)
   if ! _reap_state_holders "before doctor"; then
     DOCTOR_WHY="another process still holds $OC_ROOT_DIR/state/openclaw.sqlite and is not a stale bare openclaw CLI this script may stop, so \`openclaw doctor --fix\` would refuse (it needs exclusive maintenance)"
     return 1
@@ -1703,9 +1850,10 @@ _migrate_state_with_doctor() {
   [ -f "$OC_CONFIG" ] && STATE_CONFIG_CHANGED=1
   while :; do
     attempt=$((attempt+1))
-    _say "running the NEW binary: openclaw doctor --fix --non-interactive (attempt $attempt of 2, bound ${DOCTOR_TIMEOUT}s, stdin /dev/null) ..."
+    _say "running the NEW binary: openclaw doctor --fix --non-interactive${force:+ $force} (attempt $attempt of 2, bound ${DOCTOR_TIMEOUT}s, stdin /dev/null) ..."
+    # shellcheck disable=SC2086  # force is empty or the single word --force (the department-move rebind below)
     OC_BOUNDED_LOOP_RE='ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find (module|package) ' OC_BOUNDED_LOOP_N="$DOCTOR_LOOP_LINES" \
-      _run_bounded "$DOCTOR_TIMEOUT" "$out" openclaw doctor --fix --non-interactive; rc=$?
+      _run_bounded "$DOCTOR_TIMEOUT" "$out" openclaw doctor --fix --non-interactive $force; rc=$?
     tail -n 40 "$out" | _mask_secrets | sed 's/^/    | /'
     refused=0
     if grep -qF 'sanitized archive is missing or truncated' "$out" 2>/dev/null \
@@ -1715,6 +1863,38 @@ _migrate_state_with_doctor() {
     # From here the config is stamped by the new build and the databases are migrated: no failure below
     # may put the previous build back (_rollback -> _keep_new_binary).
     if [ "$rc" -eq 0 ] && [ "$refused" -eq 0 ]; then DOCTOR_RAN=1; break; fi
+    # v1.5.0: the ten-department migration moved department folders and left a symlink at each old path.
+    # OpenClaw keeps a workspace's setup records under the path it RESOLVED to when it was set up, so every
+    # such workspace now "resolves somewhere else" and doctor stops: "Failing check workspace-state
+    # (step-threw)", every later step "blocked-by-prior-refusal". Doctor transfers the records itself
+    # (rebindRepointedWorkspaceAlias: database rows only, no workspace file, no config), but only after a
+    # confirmation that --non-interactive can never give; `--force` is that confirmation. Before it is given,
+    # oc-schema-migrate.py workspace-moves proves from the state database (read-only) that EVERY finding is a
+    # plain folder move (old path is a symlink, the records belong to it, it resolves to an existing directory
+    # that owns no records, no two moves share a destination) and that workspace-state is the ONLY failing
+    # check. Then doctor runs ONCE more with --force, under the same bound. With --fix --non-interactive,
+    # --force changes only doctor's "aggressive" confirmations: this rebind, and a Control UI rebuild the npm
+    # package cannot do (no ui/ sources); the gateway-service overwrite still needs an interactive answer.
+    if [ "$rc" -ne 0 ] && [ -z "$force" ] && grep -q 'Failing check workspace-state' "$out" 2>/dev/null; then
+      wsf="$(mktemp "${TMPDIR:-/tmp}/oc-wsmoves.XXXXXX" 2>/dev/null)" || wsf=/dev/null
+      python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" "$out" > "$wsf" 2>&1; wrc=$?
+      sed 's/^/    ws| /' "$wsf"
+      if [ "$wrc" -eq 0 ] && grep -q '^WORKSPACE_MOVES repointed=[1-9]' "$wsf" 2>/dev/null; then
+        WORKSPACE_REPORT="$(sed -n 's/^WORKSPACE_MOVES //p' "$wsf" | tail -1)"
+        [ "$wsf" = /dev/null ] || rm -f "$wsf"
+        _warn "doctor refused ONLY because moved workspace folders ($WORKSPACE_REPORT, listed above) still carry their records under the old path; every one is a plain folder move - re-running doctor ONCE with --force so it rebinds them (database rows only; no workspace file, no config, no model is touched)"
+        force="--force"; attempt=$((attempt-1))
+        continue
+      fi
+      if [ "$wrc" -eq 1 ]; then
+        rm -f "$out"
+        DOCTOR_WHY="doctor --fix refused on moved workspace folders and at least one move is NOT a plain folder move ($(grep '^BLOCKED ' "$wsf" | head -5 | tr '\n' ';' | sed 's/;$//')) - nothing was forced; fix those paths (restore the original folder or link) and re-run"
+        [ "$wsf" = /dev/null ] || rm -f "$wsf"
+        return 1
+      fi
+      _warn "doctor refused on the workspace-state check, but $(tail -1 "$wsf" 2>/dev/null) - --force is NOT used"
+      [ "$wsf" = /dev/null ] || rm -f "$wsf"
+    fi
     if [ "$refused" -eq 1 ] && [ "$attempt" -eq 1 ]; then
       _warn "doctor refused on the legacy-audit-raw checkpoint - dropping only that scope's rows, then re-running doctor once"
       if ! _repair_audit_checkpoint; then
@@ -1740,6 +1920,8 @@ _migrate_state_with_doctor() {
       DOCTOR_WHY="doctor --fix did not finish within ${DOCTOR_TIMEOUT}s and was killed"
     elif [ "$refused" -eq 1 ]; then
       DOCTOR_WHY="doctor --fix STILL refuses on the audit checkpoint after the checkpoint repair and one re-run"
+    elif [ -n "$force" ]; then
+      DOCTOR_WHY="doctor --fix --force FAILED (exit $rc, output above) after the moved-workspace check passed - the rebind did not complete (doctor's own move checks are in its output)"
     else
       DOCTOR_WHY="doctor --fix FAILED (exit $rc, output above) - the agent/session database was not proven migrated"
     fi
@@ -1760,7 +1942,12 @@ _migrate_state_with_doctor() {
     fi
     return 1
   fi
-  _ok "doctor --fix exited 0 with no refused step; model/provider names identical before and after"
+  _ok "doctor --fix${force:+ $force} exited 0 with no refused step; model/provider names identical before and after"
+  if [ -n "$force" ]; then
+    wsf="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1 | tail -1)"
+    WORKSPACE_REPORT="moved workspace folders rebound by doctor --fix --force (before: $WORKSPACE_REPORT; after: ${wsf#WORKSPACE_MOVES })"
+    _ok "$WORKSPACE_REPORT"
+  fi
   return 0
 }
 
@@ -1982,6 +2169,7 @@ _keep_new_binary() {
   STATE_QUIESCED=0
   _restore_selfheal || failed=1
   _lock_release
+  _app_restore || true
   if [ "$dark" = "1" ]; then
     echo "" >&2
     echo "  ################################################################" >&2
@@ -2086,6 +2274,10 @@ _rollback() {
 
   _restore_selfheal || failed=1
   _lock_release
+  # v1.5.0: the app this run quit comes back on every path; it never decides whether the rollback held.
+  if [ "$STATE_APP_STOPPED" = "1" ]; then
+    _app_restore && proved="$proved app" || true
+  fi
 
   if [ "$failed" = "1" ]; then
     echo "" >&2
@@ -2365,19 +2557,21 @@ do_upgrade() {
     _say "DRY RUN — the plan, in order, touching nothing:"
     echo "    1. write the maintenance lock  ($LOCK_FILE)"
     echo "    2. bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL (NOT kickstart)"
+    echo "    2a. (launchd) BEFORE the gateway bootout: if the OpenClaw Mac app runs (now: $(_app_running && echo "yes, $(_app_version "$(_app_main | cut -f2)")" || echo no)), quit it (AppleScript quit, bounded 20s; then SIGTERM to that exact pid) so its openclaw-node-worker lets go of the state database; it is reopened at the end and on any rollback, after Sparkle finishes a staged app update"
     echo "    2b. (launchd) stop any ORPHAN gateway (not the job's pid) that holds the state database, by identity, and log it"
     echo "    3. prove quiescence: no pid, and config sha stable for ${QUIESCE_PROOF_SECONDS}s"
     echo "    4. back up the config"
     echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   (the supervisor's install: ${SUP_PKG_ROOT:-none found, PATH}) with the gateway job proven booted out for the whole window; the package must measure complete before anything is started"
     echo "    6. ask the NEW binary: openclaw config schema  -> which keys does \`agents\` accept?"
     echo "    7. if it accepts \`entries\` and not \`list\`: migrate + verify losslessness; else leave the config alone"
-    echo "    7a. (launchd) reap STALE bare openclaw CLI processes holding $OC_ROOT_DIR/state/openclaw.sqlite (never the launchd job's gateway, a node service, the app, or anything started in this run; an orphan gateway is stopped at 2b; the OpenClaw app's own read-only openclaw-node-worker is tolerated, never stopped), rebuild ONLY the FTS5 indexes the new Node's SQLite flags (7a0), then run the NEW binary: doctor --fix --non-interactive (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s) so the agent/session database migration finishes BEFORE the gateway starts; a legacy-audit-raw checkpoint refusal drops only that scope's rows and re-runs doctor once; model/provider names must be identical afterwards, else roll back"
+    echo "    7a. (launchd) reap STALE bare openclaw CLI processes holding $OC_ROOT_DIR/state/openclaw.sqlite (never the launchd job's gateway, a node service, the app, or anything started in this run; an orphan gateway is stopped at 2b; the OpenClaw app's own read-only openclaw-node-worker is tolerated, never stopped, if the app could not be quit at 2a), rebuild ONLY the FTS5 indexes the new Node's SQLite flags (7a0), then run the NEW binary: doctor --fix --non-interactive (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s) so the agent/session database migration finishes BEFORE the gateway starts; a legacy-audit-raw checkpoint refusal drops only that scope's rows and re-runs doctor once; model/provider names must be identical afterwards, else roll back"
+    echo "    7a2. (launchd) doctor stops ONLY on 'Failing check workspace-state' (folders moved, a symlink left at each old path): the state database (read-only) must prove EVERY finding is a plain folder move; then doctor runs ONCE more with --force so it rebinds those records (database rows only). Any move that is not plain: roll back, paths named"
     echo "    7a0. (launchd) FTS5 repair under the same node, bounded ${FTS_TIMEOUT}s: PRAGMA integrity_check on every agent and state database; ONLY the FTS5 indexes it names are rebuilt, ONLY when every finding is an FTS5 finding (any other finding: nothing touched, doctor decides); re-checked after; nothing copied or deleted; a failed or unfinished repair rolls back before doctor runs"
     echo "    7a1. (launchd) doctor spinning on a plugin whose module cannot load (the same ERR_MODULE_NOT_FOUND ${DOCTOR_LOOP_LINES} times, or the bound) is killed; the plugin is named from its output, ONLY plugins.entries.<id>.enabled is set to false (recorded; never the allow list, never install/enable/update), and doctor runs again"
     echo "    7b. map retired values (skills.workshop.autonomous.mode propose -> off) then \`openclaw config validate\` with the NEW binary (job is out, so no gateway to contend with; against a SERVING gateway the check runs on a private copy in a private state dir under known-good/known-bad controls); rejected = roll back"
     echo "    8. stop any orphan gateway again, reap stale state-database holders again; bootstrap $GATEWAY_LABEL; require a STABLE pid for ${STABILITY_SECONDS}s, /healthz 200, and the launched package at $TARGET_VERSION"
     echo "    8b. upgrade proven complete: delete the config backup this run wrote (any rollback keeps it)"
-    echo "    9. release the lock, re-arm $SELFHEAL_LABEL"
+    echo "    9. release the lock, re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
     echo "    Any failure from step 3 up to and including a failed doctor: restore config AND binary, start the gateway."
     echo "    Any failure AFTER doctor --fix exited 0: the NEW binary and the migrated config stay (the previous build cannot read migrated state); a gateway that answers is left alone (exit 71, STUCK), one that does not gets ONE clean restart, then exit 70."
     return 0
@@ -2604,12 +2798,15 @@ do_upgrade() {
   STATE_QUIESCED=0
   _restore_selfheal
   _lock_release
+  _app_restore || true
 
   echo ""
   _ok "ATOMIC UPGRADE COMPLETE"
   _say "  binary : $OLD_VERSION -> $(_measured_version) (measured)"
   _say "  config : ${CONFIG_BACKUP:+backup retained at $CONFIG_BACKUP (could not be deleted)}${CONFIG_BACKUP_GONE:+backup deleted: $CONFIG_BACKUP_GONE}"
   [ -z "$PLUGIN_QUARANTINED" ] || _say "  plugins: entry DISABLED because its module fails to load:$PLUGIN_QUARANTINED  (restore steps in $PLUGIN_RECORD)"
+  [ -z "$WORKSPACE_REPORT" ] || _say "  workspaces: $WORKSPACE_REPORT"
+  _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
   return 0
 }
 
@@ -2623,7 +2820,7 @@ main() {
       --target-version)
         [ $# -ge 2 ] || { _err "--target-version needs a value"; exit 2; }
         TARGET_VERSION="$2"; shift 2 ;;
-      -h|--help) sed -n '1,110p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      -h|--help) sed -n '1,/^#   Non-numeric values of the numbers above/p' "${BASH_SOURCE[0]}"; exit 0 ;;
       *) _err "unknown argument: $1"; exit 2 ;;
     esac
   done
