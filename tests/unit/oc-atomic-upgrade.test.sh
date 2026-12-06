@@ -260,6 +260,12 @@ if [ "\${1:-}" = "doctor" ]; then
       echo "node /opt/x/bin/openclaw status" > "\$STATE/ps_\$P.args"; echo "03:00:00" > "\$STATE/ps_\$P.etime"
       echo "doctor: boom" >&2; exit 1 ;;
     hang) sleep 30; exit 0 ;;
+    # v1.6.0: doctor finished its work, printed "Doctor complete.", then sat in its own cleanup past the bound
+    # (the 9:41 AM roll of 2026-12-06). late_failing printed a failing check before "Doctor complete.".
+    late|late_failing)
+      [ "\$MODE" = "late_failing" ] && echo "Failing check web-push (step-threw): push keys unreadable"
+      printf '%s\n' "Doctor: maintenance release" "│" "└  Doctor complete." ""
+      sleep 30; exit 0 ;;
     audit|audit_always)
       N=0
       if [ -f "\$DB" ]; then
@@ -272,10 +278,12 @@ if [ "\${1:-}" = "doctor" ]; then
     # v1.5.0: moved department folders. Without --force the real 2026.12.x doctor stops on workspace-state and blocks
     # the later steps; with --force it moves each repointed alias's records to the folder it resolves to.
     # wsmove_extra adds an unrelated failing check; wsmove_forcefail fails even with --force.
-    wsmove|wsmove_extra|wsmove_forcefail)
+    # wsmove_noop (v1.6.0): --force exits 0 but rebinds nothing.
+    wsmove|wsmove_extra|wsmove_forcefail|wsmove_noop)
       case " \$* " in
         *" --force "*)
           [ "\$MODE" = "wsmove_forcefail" ] && { echo "Failing check workspace-state (step-threw): still repointed" >&2; exit 1; }
+          [ "\$MODE" = "wsmove_noop" ] && { echo "doctor: ok"; exit 0; }
           python3 "$dir/ws_rebind.py" "\$DB" ;;
         *)
           echo "Doctor stopped because a state migration refused to continue. Resolve the reported migration failure before retrying. Later repairs were not run."
@@ -637,7 +645,7 @@ run_atomic() {
     OC_ATOMIC_BOOTOUT_TIMEOUT="${T_BOOTOUT_TIMEOUT:-6}" OC_ATOMIC_HEALTH_TIMEOUT="${T_HEALTH_TIMEOUT:-4}" \
     OC_ATOMIC_SETTLE_SECONDS="${T_SETTLE:-1}" OC_ATOMIC_DOCTOR_TIMEOUT="${T_DOCTOR_TIMEOUT:-60}" \
     OC_ATOMIC_DOCTOR_LOOP_LINES="${T_LOOP_LINES:-}" OC_ATOMIC_FTS_TIMEOUT="${T_FTS_TIMEOUT:-}" \
-    bash "$script" --upgrade 2>&1
+    bash "$script" "${T_MODE:---upgrade}" 2>&1
 }
 
 # Order of two recorded events. Prints "OK" when `first` really precedes `second`.
@@ -2988,6 +2996,208 @@ if [ -s "$FTS_JS" ] && ! grep -Eq 'copyFile|unlinkSync|rmSync|renameSync|writeFi
   pass "Fts-src: the repair's source has no copy, delete, rename, file write, VACUUM, DROP or DELETE; 'rebuild' is its only write"
 else
   fail "Fts-src: the repair's source carries a forbidden write (or could not be extracted: $(wc -c < "$FTS_JS") bytes)"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-late) v1.6.0: doctor that finished (\"Doctor complete.\") and was killed in its own cleanup is not a failure ---"
+# The 9:41 AM Eastern roll of 2026-12-06: doctor printed "Doctor complete." and was killed at the 900s bound seconds
+# later; the run rolled back a box doctor had already finished. Every check after doctor must still decide.
+kb_setup blta clean; echo late > "$KST/doctor_mode"; set_models "$KH"
+OUTLA="$(T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST")"; RCLA=$?
+if [ "$RCLA" -eq 0 ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && [ "$(doctor_calls "$KST")" = "1" ] \
+   && grep -q 'doctor printed "Doctor complete." and was then killed at the 3s bound during its own cleanup - not counted as a failure' <<<"$OUTLA" \
+   && grep -q 'model/provider names identical before and after' <<<"$OUTLA" && grep -q 'the installed binary accepts the config' <<<"$OUTLA" \
+   && grep -q 'doctor : killed at the 3s bound after "Doctor complete."; every later check passed' <<<"$OUTLA" && grep -q 'ATOMIC UPGRADE COMPLETE' <<<"$OUTLA"; then
+  pass "Late-a: doctor killed at the bound AFTER \"Doctor complete.\" is not a failure: the model check, config validate and gateway proofs ran and passed (rc=0, new build)"
+else
+  fail "Late-a: rc=$RCLA version=$(cat "$KST/version"). Output: $OUTLA"
+fi
+
+kb_setup bltb clean; echo late_failing > "$KST/doctor_mode"
+OUTLB="$(T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST")"; RCLB=$?
+if [ "$RCLB" -eq 78 ] && [ "$(cat "$KST/version")" = "$OLD_V" ] && grep -q 'ROLLING BACK: doctor --fix did not finish within 3s and was killed' <<<"$OUTLB" \
+   && ! grep -q 'not counted as a failure' <<<"$OUTLB"; then
+  pass "Late-b: \"Doctor complete.\" after a FAILING check is still a timeout: rolled back (rc=78)"
+else
+  fail "Late-b: rc=$RCLB. Output: $OUTLB"
+fi
+
+kb_setup bltc clean; echo late > "$KST/doctor_mode"; set_models "$KH"
+python3 - "$KS/openclaw" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace('printf \'%s\\n\' "Doctor: maintenance release"', 'python3 -c \'import json,os;p=os.environ["HOME"]+"/.openclaw/openclaw.json";c=json.load(open(p));c["agents"]["defaults"]["model"]={"primary":"p/doctor-changed","fallbacks":[]};json.dump(c,open(p,"w"),indent=2)\'; printf \'%s\\n\' "Doctor: maintenance release"', 1)
+open(p, "w").write(s)
+PY
+OUTLC="$(T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST")"; RCLC=$?
+if [ "$RCLC" -ne 0 ] && grep -q 'not counted as a failure' <<<"$OUTLC" && grep -q 'doctor --fix changed the model/provider selection' <<<"$OUTLC" && ! grep -q 'ATOMIC UPGRADE COMPLETE' <<<"$OUTLC"; then
+  pass "Late-c: a late doctor that changed the model selection still fails the run (rc=$RCLC): the checks after doctor decide, not the late tolerance"
+else
+  fail "Late-c: rc=$RCLC. Output: $OUTLC"
+fi
+
+MUTLD="$(mutate_copy nolate 'if [ "$rc" -eq 124 ] && grep -q '"'"'Doctor complete\.'"'"'' 'if false && [ "$rc" -eq 124 ] && grep -q '"'"'Doctor complete\.'"'"'')"
+kb_setup bltd clean; echo late > "$KST/doctor_mode"; set_models "$KH"
+OUTLD="$(T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST" "$MUTLD")"; RCLD=$?
+if [ -n "$MUTLD" ] && [ "$RCLD" -eq 78 ] && [ "$(cat "$KST/version")" = "$OLD_V" ] && grep -q 'did not finish within 3s and was killed' <<<"$OUTLD"; then
+  pass "Late-d: MUTATION PROOF — without the late-completion branch the same box rolls back (rc=78), so Late-a is caused by it"
+else
+  fail "Late-d: mutant=${MUTLD:-none} rc=$RCLD. Output: $OUTLD"
+fi
+
+if grep -q '^DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 3000)"$' "$ATOMIC" \
+   && [ "$(direct "$SANDBOX" "$KS" 'printf %s "$DOCTOR_TIMEOUT"')" = "3000" ] \
+   && [ "$(OC_ATOMIC_DOCTOR_TIMEOUT=abc direct "$SANDBOX" "$KS" 'printf %s "$DOCTOR_TIMEOUT"')" = "3000" ]; then
+  pass "Late-e: the default doctor bound is 3000s (50 minutes; doctor takes 12-15 on the operator Mac mini), and a non-numeric override falls back to it"
+else
+  fail "Late-e: default=$(direct "$SANDBOX" "$KS" 'printf %s "$DOCTOR_TIMEOUT"')"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-rebind) v1.6.0: --rebind-workspaces rebinds moved department workspaces on the installed build, gateway stopped ---"
+dcalls() { local n; n="$(doctor_calls "$1")"; printf '%s' "${n:-0}"; }   # no events file at all = no doctor call
+# a. two moved folders: one doctor run, WITH --force, gateway booted out, nothing installed, 0 left repointed, gateway back
+ws_box brba; echo wsmove > "$KST/doctor_mode"; set_models "$KH"
+OUTRA="$(T_MODE=--rebind-workspaces run_atomic "$KH" "$KS" "$KST")"; RCRA=$?
+if [ "$RCRA" -eq 0 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|')" = "doctor --fix --non-interactive --force|" ] \
+   && grep -q '^gateway_loaded=no$' "$KST/doctor_ctx" && [ "$(cat "$KST/version")" = "$OLD_V" ] && [ ! -s "$KST/npm_installs" ] \
+   && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ] && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && [ "$(event_order "$KST" "launchctl bootout" "openclaw doctor")" = "OK" ] && [ "$(event_order "$KST" "openclaw doctor" "launchctl bootstrap")" = "OK" ] \
+   && grep -q '^WORKSPACE_REBIND repointed=0 result=rebound$' <<<"$OUTRA" && grep -q 'WORKSPACE REBIND COMPLETE (no install' <<<"$OUTRA"; then
+  pass "Reb-a: one doctor run with --force while the gateway was booted out, no npm install, 0 workspaces left repointed, gateway started again (rc=0)"
+else
+  fail "Reb-a: rc=$RCRA doctor_calls=$(doctor_calls "$KST") args: $(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|') left: $(ws_left "$KH") installs: $(cat "$KST/npm_installs" 2>/dev/null). Output: $OUTRA"
+fi
+
+# b. a blocked move: refused BEFORE anything stops, the path named, nothing forced
+ws_box brbb; echo wsmove > "$KST/doctor_mode"
+python3 -c 'import os,sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("insert into workspace_setup_state values (?,?,1)", ("x", os.path.realpath(sys.argv[2]))); c.commit()' \
+  "$KH/.openclaw/state/openclaw.sqlite" "$KH/.openclaw/workspace/departments/group-a/alpha"
+OUTRB="$(T_MODE=--rebind-workspaces run_atomic "$KH" "$KS" "$KST")"; RCRB=$?
+if [ "$RCRB" -eq 78 ] && [ "$(dcalls "$KST")" = "0" ] && ! grep -q 'launchctl bootout' "$KST/events" && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && grep -q 'BLOCKED .*/departments/alpha -> .*group-a/alpha: saved records already belong to the destination' <<<"$OUTRB" \
+   && grep -q '^WORKSPACE_REBIND repointed=2 ready=1 blocked=1 result=blocked$' <<<"$OUTRB"; then
+  pass "Reb-b: a move that is not plain refuses (rc=78) before anything is stopped, names the path, and never runs doctor"
+else
+  fail "Reb-b: rc=$RCRB doctor_calls=$(doctor_calls "$KST"). Output: $OUTRB"
+fi
+
+# c. nothing repointed: exit 0, nothing stopped, doctor never runs
+ws_box brbc; python3 "$KS/ws_rebind.py" "$KH/.openclaw/state/openclaw.sqlite" >/dev/null
+OUTRC="$(T_MODE=--rebind-workspaces run_atomic "$KH" "$KS" "$KST")"; RCRC=$?
+if [ "$RCRC" -eq 0 ] && [ "$(dcalls "$KST")" = "0" ] && ! grep -q 'launchctl bootout' "$KST/events" \
+   && grep -q '^WORKSPACE_REBIND repointed=0 ready=0 blocked=0 result=nothing-to-do$' <<<"$OUTRC"; then
+  pass "Reb-c: nothing repointed: rc=0, nothing stopped, doctor not run"
+else
+  fail "Reb-c: rc=$RCRC. Output: $OUTRC"
+fi
+
+# d. doctor --force exits 0 but rebinds nothing: the state database, not doctor's exit code, decides
+ws_box brbd; echo wsmove_noop > "$KST/doctor_mode"
+OUTRD="$(T_MODE=--rebind-workspaces run_atomic "$KH" "$KS" "$KST")"; RCRD=$?
+if [ "$RCRD" -ne 0 ] && grep -q 'exited 0 but the state database still shows repointed workspaces (MOVE .*/departments/alpha' <<<"$OUTRD" \
+   && ! grep -q 'result=rebound' <<<"$OUTRD"; then
+  pass "Reb-d: doctor --force exited 0 without rebinding: the run fails (rc=$RCRD), naming the still-repointed path"
+else
+  fail "Reb-d: rc=$RCRD. Output: $OUTRD"
+fi
+
+# e. no --target-version, no install: a target is a usage error; the dry run names the plan and touches nothing
+ws_box brbe
+OUTRE="$(HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" bash "$ATOMIC" --rebind-workspaces --target-version 9.9.9 2>&1)"; RCRE=$?
+OUTRE2="$(HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" bash "$ATOMIC" --rebind-workspaces --dry-run 2>&1)"; RCRE2=$?
+if [ "$RCRE" -eq 2 ] && grep -q 'installs nothing; --target-version does not apply' <<<"$OUTRE" \
+   && [ "$RCRE2" -eq 0 ] && grep -q 'result=dry-run' <<<"$OUTRE2" && [ "$(dcalls "$KST")" = "0" ] && ! grep -q 'launchctl bootout' "$KST/events" 2>/dev/null; then
+  pass "Reb-e: --rebind-workspaces refuses a --target-version (rc=2); its dry run prints the plan and stops nothing"
+else
+  fail "Reb-e: rc=$RCRE/$RCRE2. Output: $OUTRE | $OUTRE2"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-mig) v1.6.0: the ten-department migration + the rebind leaves 0 repointed workspaces (the real migration, the real script) ---"
+MIGPY="$REPO_ROOT/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py"
+mig_box() {   # <tag> -> KH KS KST, an old-layout departments tree whose folders OpenClaw has workspace records for
+  kb_setup "$1" clean
+  python3 - "$KH/.openclaw/state/openclaw.sqlite" "$KH/.openclaw/workspace/departments" <<'PY'
+import hashlib, os, sqlite3, sys
+db, d = sys.argv[1], sys.argv[2]
+for n in ("marketing", "video"):
+    os.makedirs(os.path.join(d, n, "roles"))
+    open(os.path.join(d, n, "roles", "lead.md"), "w").write("%s lead\n" % n)
+c = sqlite3.connect(db)
+c.execute("create table workspace_path_aliases (alias_key text primary key, alias_path text not null, workspace_key text not null, workspace_path text not null, updated_at_ms integer not null)")
+c.execute("create table workspace_setup_state (workspace_key text primary key, workspace_path text, version integer)")
+for n in ("marketing", "video"):
+    p = os.path.join(os.path.realpath(d), n); k = hashlib.sha256(p.encode()).hexdigest()
+    c.execute("insert into workspace_path_aliases values (?,?,?,?,0)", (k, p, k, p))
+    c.execute("insert into workspace_setup_state values (?,?,1)", (k, p))
+c.commit()
+PY
+  touch "$KST/loaded_ai.openclaw.gateway"
+}
+run_mig() {   # <rebind-cmd or empty> -> rc of the real migration, run as update-skills.sh runs it
+  local rb=()
+  [ -n "$1" ] && rb=(--rebind-cmd "$1")
+  HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OC_ATOMIC_QUIESCE_PROOF_SECONDS=1 OC_ATOMIC_STABILITY_SECONDS=1 OC_ATOMIC_BOOTOUT_TIMEOUT=6 OC_ATOMIC_HEALTH_TIMEOUT=4 \
+    OC_ATOMIC_SETTLE_SECONDS=1 OC_ATOMIC_DOCTOR_TIMEOUT=60 \
+    python3 "$MIGPY" --apply --departments "$KH/.openclaw/workspace/departments" --reindex-cmd true --embedding-health-cmd true \
+      --receipt "$KH/.openclaw/logs/mig.receipt" ${rb[@]+"${rb[@]}"} 2>&1
+}
+REBIND_CMD="bash $(printf '%q' "$ATOMIC") --rebind-workspaces"
+
+# a. ASSERTION: migration + rebind -> rc 0, folders moved with links, 0 repointed, receipt says no rebind pending
+mig_box bmga; echo wsmove > "$KST/doctor_mode"; set_models "$KH"
+OUTMA="$(run_mig "$REBIND_CMD")"; RCMA=$?
+if [ "$RCMA" -eq 0 ] && [ -L "$KH/.openclaw/workspace/departments/marketing" ] && [ -d "$KH/.openclaw/workspace/departments/marketing-growth/marketing" ] \
+   && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ] && [ "$(doctor_calls "$KST")" = "1" ] && grep -q -- '--force' "$KST/doctor_ctx" \
+   && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); w=r["workspaceRebind"]; sys.exit(0 if r["ok"] and r["workspaceRebindPending"] is False and w["needed"] and w["returnCode"]==0 and len(w["before"])==2 and w["after"]==[] else 1)' "$KH/.openclaw/logs/mig.receipt"; then
+  pass "Mig-a: the real migration moved the folders and ran the rebind once: 0 workspaces left repointed, rc=0, receipt ok with workspaceRebindPending=false"
+else
+  fail "Mig-a: rc=$RCMA left: $(ws_left "$KH") doctor_calls=$(doctor_calls "$KST"). Output: $OUTMA"
+fi
+
+# b. CONTROL: the same box migrated the old way (no rebind command) is left with 2 repointed workspaces and does NOT claim success
+mig_box bmgb; echo wsmove > "$KST/doctor_mode"
+OUTMB="$(run_mig "")"; RCMB=$?
+if [ "$RCMB" -eq 6 ] && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=2 ready=2 blocked=0" ] && [ "$(dcalls "$KST")" = "0" ] \
+   && grep -q 'OpenClaw workspace rebind PENDING' <<<"$OUTMB" && grep -q 'workspace still repointed: .*/departments/marketing$' <<<"$OUTMB" \
+   && python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["ok"] is False and r["workspaceRebindPending"] is True else 1)' "$KH/.openclaw/logs/mig.receipt"; then
+  pass "Mig-b: CONTROL — without a rebind the same move leaves 2 workspaces repointed (the instrument sees it), and the migration says so: rc=6, workspaceRebindPending, paths named"
+else
+  fail "Mig-b: rc=$RCMB left: $(ws_left "$KH"). Output: $OUTMB"
+fi
+
+# c. the rebind is BLOCKED (a destination already owns records): non-success, the path named, nothing stopped
+mig_box bmgc; echo wsmove > "$KST/doctor_mode"
+python3 - "$KH/.openclaw/state/openclaw.sqlite" "$KH/.openclaw/workspace/departments" <<'PY'
+import os, sqlite3, sys
+d = os.path.realpath(sys.argv[2])
+c = sqlite3.connect(sys.argv[1]); c.execute("insert into workspace_setup_state values ('x', ?, 1)", (os.path.join(d, "marketing-growth", "marketing"),)); c.commit()
+PY
+OUTMC="$(run_mig "$REBIND_CMD")"; RCMC=$?
+if [ "$RCMC" -eq 6 ] && [ "$(dcalls "$KST")" = "0" ] && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && grep -q 'rebind: ws| BLOCKED .*/departments/marketing -> .*marketing-growth/marketing: saved records already belong to the destination' <<<"$OUTMC" \
+   && grep -q 'workspace still repointed: .*/departments/marketing$' <<<"$OUTMC" \
+   && python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); w=r["workspaceRebind"]; sys.exit(0 if r["ok"] is False and r["workspaceRebindPending"] is True and w["returnCode"]==78 else 1)' "$KH/.openclaw/logs/mig.receipt"; then
+  pass "Mig-c: a blocked rebind makes the migration non-success (rc=6, workspaceRebindPending) with the blocked path named; the gateway was never stopped"
+else
+  fail "Mig-c: rc=$RCMC doctor_calls=$(doctor_calls "$KST"). Output: $OUTMC"
+fi
+
+# d. a box moved by the OLD migration: --check now reports it (rc=6), and the next --apply rebinds it
+mig_box bmgd; echo wsmove > "$KST/doctor_mode"
+run_mig "" >/dev/null 2>&1; rm -f "$KH/.openclaw/logs/mig.receipt"
+CHKD="$(HOME="$KH" python3 "$MIGPY" --check --departments "$KH/.openclaw/workspace/departments" --receipt "$KH/.openclaw/logs/mig.receipt" 2>&1)"; RCCD=$?
+OUTMD="$(run_mig "$REBIND_CMD")"; RCMD=$?
+if [ "$RCCD" -eq 6 ] && grep -q 'workspace rebind pending' <<<"$CHKD" && [ "$RCMD" -eq 0 ] && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ]; then
+  pass "Mig-d: a tree moved before this fix is found by --check (rc=6) and rebound by the next --apply (rc=0, 0 repointed)"
+else
+  fail "Mig-d: check rc=$RCCD apply rc=$RCMD left: $(ws_left "$KH"). Check: $CHKD Output: $OUTMD"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════

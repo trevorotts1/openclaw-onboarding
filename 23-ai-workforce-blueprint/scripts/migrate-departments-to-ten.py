@@ -3,8 +3,22 @@
 
 Old layout: ``departments/<specialty>/``. New layout:
 ``departments/<department>/<specialty>/`` with the old ``departments/<specialty>``
-left behind as a RELATIVE symbolic link, so every old path and every registered
-agent workspace path still opens.
+left behind as a RELATIVE symbolic link, so every old path still opens as a
+folder.
+
+That link is NOT enough for OpenClaw 2026.12.x. OpenClaw keeps each agent
+workspace's saved records (``state/openclaw.sqlite``, table
+``workspace_path_aliases``) under the real path the workspace had when it was
+set up. After the move the old path resolves somewhere else, OpenClaw treats the
+workspace as "repointed", and the department agent refuses every message ("This
+agent's workspace state needs repair") until ``openclaw doctor --fix --force``
+rebinds the records. So when OpenClaw holds records for a moved folder,
+``--apply`` runs ``--rebind-cmd`` once (update-skills.sh passes
+``scripts/oc-atomic-upgrade.sh --rebind-workspaces``: the verified
+plain-folder-move check, then doctor with the gateway stopped) and re-reads the
+state database itself. A rebind that cannot run, fails, or leaves any record
+repointed is reported as ``workspaceRebindPending`` with every path named, and
+the run exits 6: never success.
 
 Check mode is the default: it prints the moves and exits 1 when any are pending,
 0 when the tree is already in the new layout. ``--apply`` performs the moves,
@@ -34,9 +48,16 @@ Usage::
     migrate-departments-to-ten.py [--check|--apply] [--departments DIR]
                                   [--reindex-cmd "openclaw memory index --path {path}"]
                                   [--embedding-health-cmd "..."] [--receipt PATH] [--json]
+                                  [--rebind-cmd "bash .../oc-atomic-upgrade.sh --rebind-workspaces"]
 
 Exit codes: 0 done/clean, 1 moves pending (check mode), 2 refused, 3 failed
-(for example a move conflict or a failing health check).
+(for example a move conflict), 4 moved but the re-index is pending, 5 moved but
+the embedding health check failed, 6 moved but OpenClaw's workspace records are
+not rebound (``workspaceRebindPending``; check mode also returns 6 while the
+receipt says so). The state database searched is ``$OC_MIGRATE_STATE_DB`` when
+set (os.pathsep-separated), else ``<root>/state/openclaw.sqlite`` for the
+OpenClaw root that holds the departments tree, ``$OC_CONFIG``, ``~/.openclaw``
+and ``/data/.openclaw``.
 """
 from __future__ import annotations
 
@@ -67,6 +88,10 @@ DEFAULT_REINDEX_CMD = "openclaw memory index --force"
 DEFAULT_REINDEX_TIMEOUT_SECONDS = 900
 REINDEX_PROBE_ARGS = ("memory", "index", "--help")
 REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
+# The rebind stops the gateway and runs doctor, which takes 12-15 minutes on a
+# big box (oc-atomic-upgrade.sh bounds doctor at 3000s by default); this is only
+# the outer backstop.
+DEFAULT_REBIND_TIMEOUT_SECONDS = 5400
 
 
 def _workspace_dirs():
@@ -523,6 +548,143 @@ def _receipt_says_reindex_pending(receipt_path):
     return bool(isinstance(data, dict) and data.get("reindexPending"))
 
 
+def _receipt_says_rebind_pending(receipt_path):
+    """True when the receipt on disk records OpenClaw workspace records left unrebound."""
+    try:
+        data = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(data, dict) and data.get("workspaceRebindPending"))
+
+
+def _norm(path):
+    import unicodedata
+    return unicodedata.normalize("NFC", os.path.normpath(str(path)))
+
+
+def _state_dbs(departments_root):
+    """[(db path, openclaw root)] that may hold workspace records for this tree."""
+    explicit = os.environ.get("OC_MIGRATE_STATE_DB", "").strip()
+    if explicit:
+        return [(p, str(Path(p).parent.parent)) for p in explicit.split(os.pathsep) if p]
+    roots = []
+    for parent in Path(os.path.abspath(str(departments_root))).parents:
+        if (parent / "state" / "openclaw.sqlite").is_file():
+            roots.append(parent)
+            break
+    oc = os.environ.get("OC_CONFIG", "").strip()
+    if oc:
+        roots.append(Path(oc))
+    roots.append(Path.home() / ".openclaw")
+    roots.append(Path("/data/.openclaw"))
+    seen, out = set(), []
+    for root in roots:
+        db = root / "state" / "openclaw.sqlite"
+        key = os.path.realpath(str(db))
+        if key in seen or not db.is_file():
+            continue
+        seen.add(key)
+        out.append((str(db), str(root)))
+    return out
+
+
+def repointed_workspaces(departments_root):
+    """OpenClaw workspace records for this tree whose saved path no longer matches where the path resolves.
+
+    Returns (repointed, undetermined): repointed is [{alias, recordedAt, resolvesTo, db}];
+    undetermined is [reason] for a state database that exists, covers this tree, and
+    could not be read. A database without the workspace tables (an OpenClaw build
+    before 2026.12) holds no such records.
+    """
+    import sqlite3
+    try:
+        from urllib.parse import quote
+    except ImportError:  # pragma: no cover
+        from urllib import quote
+    spelled = _norm(os.path.abspath(str(departments_root)))
+    resolved = _norm(os.path.realpath(str(departments_root)))
+    prefixes = tuple(sorted({spelled + os.sep, resolved + os.sep}))
+    repointed, undetermined = [], []
+    for db, oc_root in _state_dbs(departments_root):
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % quote(os.path.abspath(db)), uri=True)
+            try:
+                rows = con.execute("select alias_path, workspace_path from workspace_path_aliases").fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error as exc:
+            if "no such table" in str(exc):
+                continue
+            covers = resolved.startswith(_norm(os.path.realpath(oc_root)) + os.sep)
+            if covers or os.environ.get("OC_MIGRATE_STATE_DB", "").strip():
+                undetermined.append("cannot read workspace records from %s: %s" % (db, exc))
+            continue
+        for alias, stored in rows:
+            if not alias or not stored:
+                continue
+            alias_n = _norm(alias)
+            if not alias_n.startswith(prefixes) or not os.path.exists(alias):
+                continue
+            target = _norm(os.path.realpath(alias))
+            if target != _norm(stored):
+                repointed.append({"alias": alias, "recordedAt": stored, "resolvesTo": target, "db": db})
+    return repointed, undetermined
+
+
+def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_TIMEOUT_SECONDS,
+                      moved=True):
+    """Make OpenClaw's saved workspace records follow the moved folders, or say exactly why not.
+
+    Returns the receipt's ``workspaceRebind`` block. ``pending`` is True whenever a
+    record for this tree is (or may be) still repointed afterwards. The rebind
+    command's exit code is a claim; the state database, re-read here, is the result.
+    """
+    before, undetermined = repointed_workspaces(departments_root)
+    if not moved:
+        undetermined = []   # nothing moved in this run: an unreadable database is not news about it
+    block = {"needed": bool(before or undetermined),
+             "before": [r["alias"] for r in before],
+             "undetermined": undetermined,
+             "command": rebind_cmd, "returnCode": None, "output": [],
+             "after": [], "pending": False, "reason": None}
+    if not block["needed"]:
+        return block
+    if not rebind_cmd:
+        block["pending"] = True
+        block["reason"] = ("OpenClaw holds workspace records under the old path of %d moved folder(s) "
+                           "and no rebind command was given" % len(before)
+                           if before else "; ".join(undetermined))
+        block["after"] = block["before"]
+        return block
+    parts = shlex.split(rebind_cmd)
+    try:
+        done = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
+        block["returnCode"] = done.returncode
+        text = (done.stdout or "") + (done.stderr or "")
+    except subprocess.TimeoutExpired:
+        block["returnCode"] = 124
+        text = "rebind timed out after %ss" % timeout
+    except OSError as exc:
+        block["returnCode"] = 127
+        text = "rebind could not start: %s" % exc
+    lines = [l for l in text.splitlines() if l.strip()]
+    keep = [l.strip() for l in lines if any(k in l for k in ("BLOCKED ", "UNDETERMINED", "WORKSPACE_REBIND", "ROLLING BACK", "REFUSED", "ERROR"))]
+    block["output"] = (keep or [l.strip() for l in lines])[-20:]
+    after, undetermined_after = repointed_workspaces(departments_root)
+    block["after"] = [r["alias"] for r in after]
+    if block["returnCode"] != 0 or after or undetermined_after:
+        block["pending"] = True
+        if block["returnCode"] != 0:
+            block["reason"] = "rebind command exited %s" % block["returnCode"]
+        elif after:
+            block["reason"] = "rebind command exited 0 but %d record(s) are still repointed" % len(after)
+        else:
+            block["reason"] = "; ".join(undetermined_after)
+        if not block["after"]:
+            block["after"] = block["before"]
+    return block
+
+
 def _write_receipt(receipt_path, receipt):
     receipt_path = Path(receipt_path)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -531,7 +693,8 @@ def _write_receipt(receipt_path, receipt):
 
 def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             receipt_path=None, versions=DIGEST_VERSIONS, json_out=False,
-            reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS):
+            reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, rebind_cmd=None,
+            rebind_timeout=DEFAULT_REBIND_TIMEOUT_SECONDS):
     root = Path(departments_root)
     if not root.is_dir():
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
@@ -568,9 +731,20 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
             # pending job even when the folders are already in place.
+            if not pending and _receipt_says_rebind_pending(receipt_path):
+                print("workspace rebind pending")
+                return 6
             if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
+        if not moves and not repairs and _receipt_says_rebind_pending(receipt_path):
+            return 6
+        if not moves and not repairs and repointed_workspaces(root)[0]:
+            # A tree moved by an earlier run (before the rebind existed) whose
+            # OpenClaw records are still repointed: --apply rebinds them.
+            if not json_out:
+                print("workspace rebind pending")
+            return 6
         if not moves and not repairs and _receipt_says_reindex_pending(receipt_path):
             return 4
         return 1 if (moves or repairs) else 0
@@ -636,12 +810,30 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     health_rc = _run_command(health_cmd or _default_health_cmd())
     receipt["embeddingHealth"] = {"returnCode": health_rc}
 
-    receipt["ok"] = not receipt["reindexPending"] and health_rc == 0
+    # OpenClaw 2026.12.x: a moved folder that an agent workspace was set up in is
+    # "repointed" until its saved records are rebound (see the module docstring).
+    rebind = rebind_workspaces(root, rebind_cmd, rebind_timeout,
+                               moved=bool(moves) or bool(receipt.get("repaired")))
+    receipt["workspaceRebind"] = rebind
+    receipt["workspaceRebindPending"] = rebind["pending"]
+
+    receipt["ok"] = (not receipt["reindexPending"] and health_rc == 0
+                     and not receipt["workspaceRebindPending"])
     receipt["finishedAt"] = _now()
     _write_receipt(receipt_path, receipt)
 
+    if receipt["workspaceRebindPending"]:
+        print("moved %d department folder(s); OpenClaw workspace rebind PENDING (%s): the agents of these "
+              "folders refuse messages until it is done; receipt %s"
+              % (len(moves), rebind["reason"], receipt_path), file=sys.stderr)
+        for alias in rebind["after"]:
+            print("  workspace still repointed: %s" % alias, file=sys.stderr)
+        for line in rebind["output"]:
+            print("  rebind: %s" % line, file=sys.stderr)
     if json_out:
         print(json.dumps(receipt, indent=2))
+    elif receipt["workspaceRebindPending"]:
+        pass
     elif receipt["reindexPending"]:
         print("moved %d department folder(s); re-index PENDING (rc=%s%s); receipt %s"
               % (len(moves), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
@@ -653,7 +845,10 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
 
     # F-03 exit codes: 0 moved and re-indexed, 4 moved but re-index pending,
-    # 5 moved but embedding health failed, 3 failed.
+    # 5 moved but embedding health failed, 6 moved but OpenClaw's workspace
+    # records not rebound (the department agents refuse messages), 3 failed.
+    if receipt["workspaceRebindPending"]:
+        return 6
     if receipt["reindexPending"]:
         return 4
     if health_rc != 0:
@@ -680,6 +875,14 @@ def main(argv=None):
                              % DEFAULT_REINDEX_TIMEOUT_SECONDS)
     parser.add_argument("--embedding-health-cmd", default=None,
                         help="embedding health command (default: shared-utils/embedding_health.py --json)")
+    parser.add_argument("--rebind-cmd", default=None,
+                        help="command that rebinds OpenClaw's saved workspace records after a move, run once "
+                             "when OpenClaw holds records for a moved folder (update-skills.sh passes "
+                             "scripts/oc-atomic-upgrade.sh --rebind-workspaces); without it such a move is "
+                             "reported as workspaceRebindPending (exit 6)")
+    parser.add_argument("--rebind-timeout", type=int, default=DEFAULT_REBIND_TIMEOUT_SECONDS,
+                        help="outer deadline for --rebind-cmd in seconds (default: %d)"
+                             % DEFAULT_REBIND_TIMEOUT_SECONDS)
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
@@ -705,7 +908,8 @@ def main(argv=None):
     return migrate(args.departments, apply=args.apply,
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
                    receipt_path=args.receipt, json_out=args.json,
-                   reindex_timeout=args.reindex_timeout)
+                   reindex_timeout=args.reindex_timeout, rebind_cmd=args.rebind_cmd,
+                   rebind_timeout=args.rebind_timeout)
 
 
 if __name__ == "__main__":
