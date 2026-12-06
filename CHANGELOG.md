@@ -1,3 +1,9 @@
+## [Unreleased]  -  2026-12-06  -  CI: fast_guards.py can no longer wipe a local workspace
+
+- Problem: `scripts/ci/fast_guards.py` ran `git checkout -q -- . && git clean -fdxq` after every guard in whatever folder it was started in, and had no `--help`, so `fast_guards.py --help` ran every guard and erased an agent's uncommitted and untracked work twice.
+- Fix: the reset now happens only in CI (`CI=true` and `GITHUB_WORKSPACE` set), and never in a folder that holds a `.hygiene-keep` file. A local run prints how to run safely and resets nothing. Real `-h` / `--help` prints the usage and exits before any guard runs. CI behaviour (reset with `-x`) is unchanged.
+- New `scripts/ci/test_fast_guards_local_safety.py` (5 tests): a local run leaves edited, untracked and ignored files intact; CI-without-workspace stays local; CI still resets; `.hygiene-keep` blocks the reset; `--help` runs no guard. No version bump, no skill, SOP, department or persona touched. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-06  -  The pre-flight runs from the release being installed, not from the box's stale installed copy
 
 - The roll (`bfr-roll.py` box job) downloads only the pinned `update-skills.sh`, so there is no sibling `shared-utils/` and `fleet_preflight_checks()` (and the standing gate's grace-week helper call) fell through to the box's OLD installed `fleet_preflight.py`. That stale copy paused the update, which blocked installing the fixed one. Every fleet box would have hit this once.
