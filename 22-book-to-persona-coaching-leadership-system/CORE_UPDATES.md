@@ -35,13 +35,20 @@ Pipeline (model selection is DYNAMIC via shared-utils/select_model.py — Anthro
 - Phase 3: Same client-choice/default resolution. → persona-blueprint.md (all 14 sections)
 - Runtime fallback: selector re-runs with failed model excluded. Never selects Anthropic. Recommendation: a large-context model on a subscription-billed route, because extraction passes whole books at once and subscription billing keeps per-book cost flat.
 
-Persona Reflex (MANDATORY for every professional / non-mechanical task — not optional):
+Persona Reflex (DEFAULT BEHAVIOR) — MANDATORY for every professional / non-mechanical task, not optional:
 A persona blueprint is DUAL-PURPOSE. The Coaching half guides conversation; the LEADERSHIP / Task-Mode
 half (Section 4 "Agent Governance Framework" + Section 7B Task-Mode Triggers) GOVERNS HOW WORK IS BUILT.
 At task time you MUST load and APPLY the leadership/Task-Mode half — naming the persona is NOT enough.
 
-1. SEARCH — run: python3 ~/.openclaw/scripts/gemini-search.py "<task keywords>"
-   For the governance/standard (not the coaching voice), add: --mode leadership
+1. PICK ONE PERSONA, ONE PATH (in this order, stop at the first that yields a persona):
+   a. USE the persona already attached to the task card. If the card names a persona, that is the persona. Do not search again.
+   b. If the card has none, run the selector with the team name:
+      python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/persona-selector-v2.py --department "<team name>" --task "<task>" --format json
+      (add --task-category if the card carries one). Use the persona_id it returns.
+   c. Raw search ONLY if the selector script is missing on this box:
+      python3 ~/.openclaw/scripts/gemini-search.py "<task keywords>"
+      For the governance/standard (not the coaching voice), add: --mode leadership
+   PERSONA-ROUTER.md lists every persona by domain and the real teams that reach it; use it to sanity-check the pick, never as a second search path.
 2. LOAD THE TASK MODE — open the matched persona's persona-blueprint.md and read its Section 4
    (4A Execution Standard + Decision Logic Table, 4B Quality Control Protocol + Definition of Done,
    4C Failure Pattern Recognition, 4D Task Mode Activation Language) AND Section 7B Task-Mode Triggers.
@@ -91,7 +98,7 @@ Setup commands (run once on fresh install):
   python3 ~/.openclaw/scripts/gemini-indexer.py
   # Handled by gemini-indexer.py  (takes 3-8 min first time, downloads local model, runs offline after)
 
-Runtime query: python3 ~/.openclaw/scripts/gemini-search.py "<task keywords>"
+Runtime query (fallback only, when the selector script is missing): python3 ~/.openclaw/scripts/gemini-search.py "<task keywords>"
 After adding new book: python3 ~/.openclaw/scripts/gemini-indexer.py (no need to re-embed everything)
 If stale/broken: python3 ~/.openclaw/scripts/gemini-indexer.py --rebuild && python3 ~/.openclaw/scripts/gemini-indexer.py
 
@@ -154,7 +161,7 @@ No update required unless you are setting up a persona as your primary operating
 ```
 ## Persona Reflex - ACTIVE (MANDATORY before professional tasks)
 Gemini Vector Database coaching-personas loaded [run: python3 ~/.openclaw/scripts/gemini-indexer.py --status to get current counts].
-Before professional tasks: python3 ~/.openclaw/scripts/gemini-search.py "<task>" [--mode leadership]
+Before professional tasks: use the persona on the task card; if none, run python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/persona-selector-v2.py --department "<team name>" --task "<task>" --format json; raw search (python3 ~/.openclaw/scripts/gemini-search.py "<task>" [--mode leadership]) only if the selector is missing.
 → open matched persona-blueprint.md → load Section 4 Task Mode (Execution Standard + Definition of Done + failure patterns) → build to that standard → verify against the Definition of Done.
 ```
 

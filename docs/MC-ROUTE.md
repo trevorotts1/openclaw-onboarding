@@ -264,6 +264,19 @@ flow), because a config-layer deny is restrict-only. So exec stays as the channe
 for the sanctioned helpers; it is retired outright once the reflex migrates
 `route-presentation.sh` onto `mc-route__route_task`.
 
+## Optional department hint (WFC D-09)
+
+`mc-route.sh task --hint "<department name>" "<short title>" "<owner's exact words>"` lets the
+assistant pass its own guess at the owning department. The word `--hint` only counts straight after
+`task`. The guess travels as `routing_hint` on the ingest call (trimmed, at most 80 characters, not part
+of the idempotency key) and Command Center offers it to its model pick as ONE more entry in the list of
+earlier guesses ("may be wrong"). The decision engine, its 0.9 bar, the nearest-SOP vote, the candidate
+list and the acceptance rule never read it, and a name that matches no department on the box (or is
+General Task) is dropped. On by default; `ROUTING_AGENT_LEAN=0` on the Command Center switches it off, and
+the request to the model is then byte-identical to before. A Command Center older than this change simply
+ignores the extra field. Measurements: Command Center `scripts/eval-agent-hint.ts` and the D-09 tests in
+`tests/unit/jev502-department-picker-accuracy.test.ts`.
+
 ## Follow-ups for other owners (out of this fix's lane)
 
 These land the fix fleet-wide; each is one edit in another owner's file:
