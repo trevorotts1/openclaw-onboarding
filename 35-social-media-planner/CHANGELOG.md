@@ -1,4 +1,8 @@
 # Changelog - Social Media Planner (Skill 35)
+## [3.9.21] - 2026-12-06 - loop-6 escalation speaks the client's plain stop message (DEC6 E9)
+
+- `INSTRUCTIONS.md` N6 line: loop 6 no longer escalates to the owner via Telegram; it tells the client in the chat the client is using, using `PLAIN_STOP_MESSAGE_V1` (what happened, why it matters, Best next step, one or two other choices; never a code).
+
 ## [3.9.19] - 2026-11-12 - the owner approves the week in chat, and every message links to the content
 
 - `INSTRUCTIONS.md` "Owner approval flow": approve by replying in Telegram or the OpenClaw chat app, by button, or in Command Center (`owner_approval.py chat-decision`); every approval message and reminder carries the posts inline plus a "View it here" link to the client's Google Sheet (`--view-url`); an unreadable sheet still sends the link and posts and says the Google connection needs signing in again (`--source-problem`).

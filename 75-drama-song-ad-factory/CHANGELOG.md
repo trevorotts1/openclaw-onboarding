@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.224 - 2026-12-06 - constituent-held song no longer blocks the run (DEC6 F4)
+
+- `scripts/core/song_choices/song_choices.py`: a song the client did not pick (constituent-held) no longer hard-blocks the run; treated as recoverable. Mutation-proof test `scripts/core/test_dec6_F4_constituent_hold_picked_song.py`.
+
 ## v2.9.223 - 2026-12-05 - ffmpeg 7.1 (arm64) assembler and song-tolerance fixes ported from 999
 
 - The assembler declares the master frame rate on every filter chain that feeds an `xfade` or `concat`. ffmpeg 7.1 on arm64 refuses a link whose declared rate is still `1/0` after `trim`+`settb` ("The inputs needs to be a constant frame rate; current rate of 1/0 is invalid", `FFMPEG_FAILED`, zero frames); ffmpeg 8/9 dropped that check, which is why the same test was green on the operator box. `fps=<master>` is an identity copy on a chain already at that rate, so an H3 clip still passes through untouched.
