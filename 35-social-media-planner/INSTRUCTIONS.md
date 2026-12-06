@@ -228,7 +228,7 @@ Per N5, QC agents are **always different sub-agents than the producers**. They f
 | Performance | Performance QC | Phase 3 | SEO score < threshold |
 | Final | Final QC | Right before publish | Composite < 8.5 |
 
-Max 5 retry loops per gate (N6). Loop 6 → escalate to owner via Telegram.
+Max 5 retry loops per gate (N6). Loop 6 → tell the client in the chat the client is using (PLAIN_STOP_MESSAGE_V1: what happened, why it matters, Best next step, one or two other choices; never a code).
 
 ---
 
