@@ -5036,9 +5036,21 @@ wire_ghl_mcp() {
   local _ST="" _RET_OUT="" _RET_RC=0 _VER_OUT="" _VER_RC=0
   _ST="$(bash "$AUTOSTART" --status 2>&1)" || true
 
+  # _RET_KIND: "" = nothing to run; "retire" = the full transaction; "finalise"
+  # = every surface is already off but an earlier run never wrote the
+  # VERIFIED_OFF receipt (FR5, Monique Tucker roll 2026-12-06: the stale
+  # MIGRATION_FAILED receipt kept every later roll at exit 2, and this function
+  # used to skip --retire because --status already read off).
+  local _RET_KIND="" _CALLERS=""
   case "$_ST" in
     *"=RETIRED_VERIFIED_OFF"*)
       echo "    ✓ GHL MCP: community MCP already RETIRED (VERIFIED_OFF) — nothing changed"
+      ;;
+    *"=RETIRE_RECEIPT_PENDING"*)
+      # Nothing is running, so no caller can lose Tier 2: stage 2 does not
+      # apply. Finish the transaction so the receipt matches the box.
+      echo "    GHL MCP: every community surface is already off, but an earlier retirement never finished — finishing it (archive -> verify -> receipt)"
+      _RET_KIND="finalise"
       ;;
     *)
       # ── STAGE 2: replacement surfaces, BEFORE anything is stopped ────────
@@ -5083,11 +5095,16 @@ wire_ghl_mcp() {
         return 0
       fi
 
-      local _CALLERS="skill-44-convert-and-flow-cli
+      _CALLERS="skill-44-convert-and-flow-cli
 skill-06-ghl-install-pages
 skill-38-conversational-ai
 official-ghl-mcp-registration"
       echo "    GHL MCP: retiring the community MCP (archive -> disable resurrection -> stop -> verify -> receipt)"
+      _RET_KIND="retire"
+      ;;
+  esac
+
+  if [ -n "$_RET_KIND" ]; then
       _RET_RC=0
       _RET_OUT="$(GHL_MCP_RECEIPT_TO_RELEASE="${ONBOARDING_VERSION:-unknown}" \
                   GHL_MCP_RECEIPT_CALLERS="$_CALLERS" \
@@ -5117,8 +5134,7 @@ official-ghl-mcp-registration"
           return 0
           ;;
       esac
-      ;;
-  esac
+  fi
 
   # RETIREMENT-AWARE ASSERTION. This replaces the old gate call, which
   # treated an absent service as FATAL and therefore could not tell

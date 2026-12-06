@@ -616,6 +616,25 @@ _ghl_ret_verify() {
 _ghl_ret_is_off() {
   [ -z "${RET_V_LIVE// /}" ] && [ -z "${RET_V_UNKNOWN// /}" ]
 }
+
+# What a box that is OFF still carries from an UNFINISHED transaction (FR5,
+# Monique Tucker roll 2026-12-06). Her 2026-11-05 run stopped at verify-off
+# (cron was unreadable then); every surface verified off later, so --status
+# said VERIFIED_OFF, the updater skipped --retire, --retire itself said
+# "nothing to retire" and wrote nothing, and the runtime gate kept failing on
+# the stale MIGRATION_FAILED receipt plus the leftover install tree. Every
+# later roll exited 2 and the printed remedy (re-run --retire) was a no-op.
+# Prints the history kinds (space separated); empty = a clean box.
+_ghl_ret_history() {
+  local h="" a
+  [ -f "$RETIRE_FAIL_FILE" ] && h="$h migration-failed-receipt"
+  [ -d "$MCP_DIR" ] && h="$h install-dir:$MCP_DIR"
+  for a in "$RETIRE_DIR"/archive-*; do
+    [ -d "$a" ] && { h="$h archive-without-receipt"; break; }
+  done
+  printf '%s' "${h# }"
+}
+RET_FINALISE=0
 # ── Stage 3: ARCHIVE (secret-free, inert, never auto-restored) ──────────────
 RET_ARCHIVE_DIR=""
 RET_MANIFEST_HASH=""
@@ -722,6 +741,12 @@ _ghl_ret_archive() {
   if command -v crontab >/dev/null 2>&1; then
     crontab -l 2>/dev/null | grep -E 'managed:ghl-mcp-(probe|pm2-resurrect)' \
       > "$dest/supervisor/crontab-managed.txt" 2>/dev/null || true
+  fi
+  # A finishing run records why it ran (and keeps the manifest non-empty when
+  # the install tree is already gone). Secret-free by construction.
+  if [ "$RET_FINALISE" = "1" ]; then
+    printf 'finalise: every community MCP surface was already off; this run finished a retirement an earlier run left unfinished (%s)\n' \
+      "$(_ghl_ret_history)" > "$dest/FINALISE.txt" 2>/dev/null || return 1
   fi
 
   # Manifest: sha256 of EVERY archived file, then the digest of the manifest.
@@ -1004,8 +1029,13 @@ _ghl_ret_main() {
   _ghl_ret_inventory
   _ghl_ret_verify
 
+  local _hist=""
+  if _ghl_ret_is_off && [ ! -f "$RETIRE_STATE_FILE" ]; then _hist="$(_ghl_ret_history)"; fi
+
   if [ "$GHL_MCP_MODE" = "status" ]; then
-    if _ghl_ret_is_off; then
+    if _ghl_ret_is_off && [ -n "$_hist" ]; then
+      report "RETIRE_RECEIPT_PENDING" "(every community MCP surface is off, but no VERIFIED_OFF receipt exists and an unfinished retirement left: $_hist — run --retire to finish the transaction and write the receipt)"
+    elif _ghl_ret_is_off; then
       report "RETIRED_VERIFIED_OFF" "(no community MCP surface is live and none is undetermined — checked launchd, pm2, systemd, the supervise loop, both cron schedules, mcp.servers, the process and :$RETIRE_PORT)"
     else
       report "SERVICE_PRESENT" "(surfaces=[$(printf '%s' "$RET_INV_KINDS" | tr '\n' ' ')] undetermined=[$(printf '%s' "$RET_INV_UNDET" | tr '\n' ' ')] verify_live=[${RET_V_LIVE}] verify_unknown=[${RET_V_UNKNOWN}] — the community MCP is NOT retired on this box)"
@@ -1016,10 +1046,16 @@ _ghl_ret_main() {
   if _ghl_ret_is_off; then
     if [ -f "$RETIRE_STATE_FILE" ]; then
       report "RETIRED_VERIFIED_OFF" "(already retired; receipt $RETIRE_STATE_FILE — nothing changed)"
-    else
+      exit 0
+    elif [ -z "$_hist" ]; then
       report "RETIRED_VERIFIED_OFF" "(no community MCP surface exists on this box — nothing to retire, nothing changed)"
+      exit 0
     fi
-    exit 0
+    # Off, but an earlier run never finished: FINALISE. The same ordered
+    # stages run (archive what is left, disable/stop are no-ops on an off box,
+    # verify, receipt), so a VERIFIED_OFF receipt is still earned by evidence.
+    RET_FINALISE=1
+    log "every surface is already off, but an unfinished retirement left: $_hist — finishing the transaction"
   fi
 
   if [ "$GHL_MCP_DRY_RUN" = "1" ]; then
@@ -1065,7 +1101,12 @@ _ghl_ret_main() {
 
   # 7 RECEIPT — written only after every surface passed.
   GHL_MCP_RECEIPT_REMEDIATION="none"
-  if ! _ghl_ret_receipt "VERIFIED_OFF" "complete" "community MCP retired and verified off"; then
+  local _why="community MCP retired and verified off"
+  if [ "$RET_FINALISE" = "1" ]; then
+    _why="community MCP verified off; finished a retirement an earlier run left unfinished"
+    [ -f "$RETIRE_FAIL_FILE" ] && _why="$_why (its MIGRATION_FAILED receipt is kept beside this one as history; this VERIFIED_OFF receipt supersedes it)"
+  fi
+  if ! _ghl_ret_receipt "VERIFIED_OFF" "complete" "$_why"; then
     report "MIGRATION_FAILED" "(stage=receipt — every surface verified OFF but the receipt could not be written to $RETIRE_STATE_FILE. The box IS off; fix the directory and re-run --retire.)"
     exit 1
   fi
