@@ -6,7 +6,12 @@ workflow used to have; the filter is applied here against the git diff, so a
 guard runs exactly when its old workflow would have been triggered.
   --list [event]  print the guards selected for the file list on stdin
   --shard i/n     run only the guards whose index (guard names sorted) modulo n equals i
+  -h, --help      print this help and exit without running any guard
   (default)       detect the diff from the GitHub event env, run selected guards
+Between guards the workspace is reset (git checkout -- . and git clean) ONLY in CI (CI=true and
+GITHUB_WORKSPACE set). A local run never resets or cleans anything, so uncommitted and untracked
+work is safe. To run one guard locally use: bash scripts/ci/fast-guards.d/<name>.sh
+To run the whole fold locally, do it in a throwaway copy of the repo with CI=true GITHUB_WORKSPACE=<copy>.
 Guards that need the pull request range read FG_BASE_SHA / FG_HEAD_SHA / FG_PR_LABELS from the environment
 (set below from the GitHub event; for a push they are the before/after commits and no labels).
 Exit 1 if any selected guard fails. Prints "<guard>: PASS|FAIL|SKIP" per guard.
@@ -122,7 +127,25 @@ def failing_file(lines, ws, script):
     return script
 
 
+def in_ci():
+    return os.environ.get('CI', '').lower() == 'true' and bool(os.environ.get('GITHUB_WORKSPACE'))
+
+
+def reset_workspace(ws):
+    """Isolate guards from each other. Destructive, so only ever in CI and never where .hygiene-keep exists."""
+    if not in_ci():
+        return False
+    if os.path.exists(os.path.join(ws, '.hygiene-keep')):
+        print(f'fast-guards: .hygiene-keep found in {ws}; NOT resetting the workspace', file=sys.stderr, flush=True)
+        return False
+    subprocess.run('git checkout -q -- . && git clean -fdxq', shell=True, cwd=ws)
+    return True
+
+
 def main():
+    if '-h' in sys.argv[1:] or '--help' in sys.argv[1:]:
+        print(__doc__)
+        return 0
     guards = load()
     if '--shard' in sys.argv:
         guards = shard_of(guards, sys.argv[sys.argv.index('--shard') + 1])
@@ -134,6 +157,9 @@ def main():
         return 0
     ev, base, files = detect()
     ws = os.environ.get('GITHUB_WORKSPACE', os.getcwd())
+    if not in_ci():
+        print('fast-guards: local run (not CI). The workspace will NOT be reset or cleaned between guards, so your '
+              'uncommitted and untracked files are safe. Single guard: bash scripts/ci/fast-guards.d/<name>.sh', file=sys.stderr, flush=True)
     pyloc = os.environ.get('pythonLocation', '')
     path = os.environ['PATH']
     plain = ':'.join(p for p in path.split(':') if not (pyloc and p.startswith(pyloc)))
@@ -152,7 +178,7 @@ def main():
             if len(tail) > 400: del tail[:200]
         rc = proc.wait()
         culprit = failing_file(tail, ws, g['script']) if rc else None
-        subprocess.run('git checkout -q -- . && git clean -fdxq', shell=True, cwd=ws)  # isolate guards
+        reset_workspace(ws)  # isolate guards (CI only)
         print('::endgroup::', flush=True)
         res = 'PASS' if rc == 0 else 'FAIL'
         results.append((g['name'], res))
