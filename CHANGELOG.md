@@ -7,6 +7,10 @@
 - `pinnedTag` v7.6.128 -> **v8.0.3** (CC `a6d2a2ce`, tag object `17cbdc60`). MAJOR bump v7 -> v8. `minVersion` stays v7.4.0 and the bridge contract stays `1.1.0` on both sides (`DECISION_SCHEMA_VERSION` unchanged at v8.0.3). Every Command Center route onboarding calls still exists at v8.0.3 (`/api/system/converge`, `/api/ad-campaigns`, `/api/archify-runs`, `/api/approval-requests`, `/api/owner-questions`, `/api/tasks/ingest`); v8 only ADDS a `paid_asset_budget` kind and its migration 181, which onboarding never registers, and the two `tasks/ingest` lines it changed belong to a code path that still exists. No Onboarding code change is required by this bump.
 - Not merged, not deployed, not rolled onto any client box.
 
+## [v28.0.1]  -  2026-12-06  -  Batch release of #4073 and #4074 (preflight accepts one model provider in good standing; the entries below carry the batch)
+
+- Version markers moved v28.0.0 -> v28.0.1 by the batch merger (`version` and the markers `scripts/bump-version.sh --check` verifies). Annotated tag `v28.0.1` cut on the batch merge commit `4685cb40e`. The `Unreleased` entries directly below this header shipped in that batch. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-06  -  Preflight: one model provider in good standing is enough (Ollama OR OpenRouter OR Agnes), and OpenRouter standing is the key's, not its embeddings
 
 - The fleet preflight paused a whole update with `FLEET-PREFLIGHT-PAUSED: OpenRouter standing` when the OpenRouter embeddings smoke returned 401, although the same key answered `GET https://openrouter.ai/api/v1/key` with 200 and credit left and `POST /api/v1/chat/completions` with 200. A key that may not embed for its organization is not a key in bad standing, and a box that embeds with Gemini does not need OpenRouter embeddings. OpenRouter standing is now `GET /api/v1/key` with the box's own key: 401/403 or `limit_remaining` 0 or less is `fail`; 200 with credit left is `ok`; a network error or timeout is `warn` (fail open). The embeddings smoke stays informational and never pauses.
