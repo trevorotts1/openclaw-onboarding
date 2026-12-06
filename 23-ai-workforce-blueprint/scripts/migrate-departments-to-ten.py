@@ -89,9 +89,10 @@ DEFAULT_REINDEX_TIMEOUT_SECONDS = 900
 REINDEX_PROBE_ARGS = ("memory", "index", "--help")
 REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
 # The rebind stops the gateway and runs doctor, which takes 12-15 minutes on a
-# big box (oc-atomic-upgrade.sh bounds doctor at 3000s by default); this is only
-# the outer backstop.
-DEFAULT_REBIND_TIMEOUT_SECONDS = 5400
+# big box. 0 = no outer deadline, on purpose: oc-atomic-upgrade.sh bounds every
+# one of its own steps and has no signal trap, so killing it from here while the
+# gateway and the self-heal job are booted out would leave the box dark.
+DEFAULT_REBIND_TIMEOUT_SECONDS = 0
 
 
 def _workspace_dirs():
@@ -658,7 +659,7 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
         return block
     parts = shlex.split(rebind_cmd)
     try:
-        done = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(parts, capture_output=True, text=True, timeout=timeout or None)
         block["returnCode"] = done.returncode
         text = (done.stdout or "") + (done.stderr or "")
     except subprocess.TimeoutExpired:
@@ -881,8 +882,9 @@ def main(argv=None):
                              "scripts/oc-atomic-upgrade.sh --rebind-workspaces); without it such a move is "
                              "reported as workspaceRebindPending (exit 6)")
     parser.add_argument("--rebind-timeout", type=int, default=DEFAULT_REBIND_TIMEOUT_SECONDS,
-                        help="outer deadline for --rebind-cmd in seconds (default: %d)"
-                             % DEFAULT_REBIND_TIMEOUT_SECONDS)
+                        help="outer deadline for --rebind-cmd in seconds (default: %d = none; the "
+                             "rebind bounds its own steps and must not be killed while the gateway "
+                             "is stopped)" % DEFAULT_REBIND_TIMEOUT_SECONDS)
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)

@@ -191,6 +191,26 @@ class WorkspaceRebind(unittest.TestCase):
         self.assertEqual(self._run(self._cmd("exit 1")).returncode, 6)
         self.assertEqual(self._run(None, apply=False).returncode, 6)
 
+    def test_i_default_never_kills_the_rebind_from_outside(self):
+        # The rebind stops the gateway and self-heal and has no signal trap: an
+        # outer kill mid-window would leave the box dark. Default = no deadline.
+        self.assertEqual(self._run(None).returncode, 6)     # folders moved, records repointed
+        seen = []
+        real_run = subprocess.run
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("timeout", "absent"))
+            return real_run(*args, **kwargs)
+
+        subprocess.run = spy
+        try:
+            migrate.rebind_workspaces(self.root, self._cmd("exit 0"))            # rebinds nothing: both run
+            migrate.rebind_workspaces(self.root, self._cmd("exit 0"), timeout=7)
+        finally:
+            subprocess.run = real_run
+        self.assertEqual(seen, [None, 7])
+        self.assertEqual(migrate.DEFAULT_REBIND_TIMEOUT_SECONDS, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
