@@ -17,7 +17,7 @@ this file is the sanitized projection.
 Nothing on the box changes. Heartbeat health and notification receipts are
 **operator-side monitoring concerns**: the box keeps polling, claiming and
 acknowledging exactly as before. What the box may notice is timing (the
-operator group hears about a stale lease or a dead box on the verified-receipt
+support desk hears about a stale lease or a dead box on the verified-receipt
 schedule, not on a guessed count) — never a lost incident, and never a new
 requirement on the box.
 
@@ -56,7 +56,7 @@ never count a notification that was not actually delivered:
    monitor itself is watched by a separate scheduler heartbeat, so a dead
    monitor is a visible fault, never silence.
 
-## What an operator may conclude from the operator group
+## What an operator may conclude from the support desk's record
 
 - A reported **stale lease** means exactly one incident per episode, owned and
   due, and is not self-healed by the monitor (the reaper owns recovery).

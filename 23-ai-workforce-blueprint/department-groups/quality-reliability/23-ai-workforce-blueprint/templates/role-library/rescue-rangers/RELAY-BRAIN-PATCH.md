@@ -1,9 +1,11 @@
-# Relay Brain Patch — nine-field validation + `status` return leg (DEFERRED live step)
+# Relay Brain Patch — RETIRED with the Relay (historical record only)
 
-**Applies FIX 4-B (kills R2) + FIX 4-D (kills R4).** This is the operator runbook for
-pasting `scripts/relay_brain_validation.js` into the live n8n "Rescue Rangers Relay"
-workflow (id on `main.blackceoautomations.com`). **This is a DEFERRED live step — the
-repo build does NOT redeploy n8n.** Execute it by hand, following the ritual below.
+**This runbook is RETIRED.** The "Rescue Rangers Relay" workflow it patches is gone;
+tickets now arrive by email in **support@blackceo.com** through the mail slot, are
+numbered `RR-YYMMDD-NNN`, and are owned by the support desk. The script
+`scripts/relay_brain_validation.js` and its self-test remain as the historical
+record of the nine-field contract; nothing reads this patch at install or update
+time.
 
 ---
 

@@ -15,15 +15,17 @@ sanitized projection, and the private file is the authority.**
 
 A client box **escalates** to Rescue Rangers when its agent hits a wall it cannot
 fix. A client never summons Rescue Rangers directly. The box's only job is:
-send a well-formed escalation, keep it outbound-only, and relay the outcome back
-to its owner. Everything else (triage, ticketing, fixing, verification, board)
-is operator-side.
+send a well-formed escalation, keep it outbound-only, and post the support desk's
+notice to its owner word for word in the owner's normal chat. Everything else
+(triage, ticketing, fixing, verification, board) is operator-side.
 
 ## The escalation contract (nine fields)
 
-An escalation POSTs to the fleet webhook URL (`RESCUE_RANGERS_WEBHOOK_URL`,
-seeded at onboarding) with the `X-Rescue-Secret` header (`RESCUE_RANGERS_WEBHOOK_SECRET`,
-same posture). The JSON body carries the **nine advertised fields**:
+An escalation becomes **one email in support@blackceo.com** through the mail slot
+(`rr-v2-intake`, seeded at onboarding), which numbers it `RR-YYMMDD-NNN`. A repeat
+of the same problem from the same box is folded into its open ticket
+(`duplicate_ignored`) — one ticket, never two. The escalation carries the **nine
+advertised fields**:
 
 | Field | Meaning |
 |---|---|
@@ -35,7 +37,7 @@ same posture). The JSON body carries the **nine advertised fields**:
 | `openclawVersion` | runtime version |
 | `problem` | what broke |
 | `alreadyTried` | what was attempted (so nobody repeats it) |
-| `returnTo` | where the answer goes |
+| `returnTo` | informational; the answer always comes back down the command that sent the escalation |
 
 Partial payloads are never dropped: they are accepted as degraded INCOMPLETE
 tickets and worked with degraded context. A completely empty body is rejected.
@@ -47,11 +49,12 @@ tickets and worked with degraded context. A completely empty body is rejected.
    with a structured refusal, never silence.
 2. **Ownership** — the ticket gets exactly one owner; routing picks the coaching
    path (an answer is composed) or the direct-fix path (a mandate is queued).
-3. **Queue + receiver** — the mandate waits in a durable outbox; the box's own
-   receiver claims it (authenticated, leased, at most one claimer), runs one
-   bounded turn, and ACKs the result with a verdict.
-4. **Verification + sweeps** — SLA sweeps age unanswered tickets and escalate;
-   heartbeat monitors watch receiver liveness; digests close the loop.
+3. **Support desk** — an operator-side desk numbers the ticket, coaches the
+   client's agent over a remote login, checks at 15, 30, 45 and 60 minutes, and
+   takes over after an hour.
+4. **Verification + notices** — the desk verifies the fix, then tells the owner
+   **only through the client's own agent**, which posts the notice word for word
+   in the owner's normal chat; there is no Telegram group and no other sender.
 5. **Board** — an operator-side Kanban view mirrors ticket state. **Boarding is a
    view, never a gate:** a board outage never blocks a rescue.
 
