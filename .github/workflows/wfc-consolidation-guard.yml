@@ -52,6 +52,13 @@ jobs:
         run: bash tests/unit/wf12-scripts-both-layouts.test.sh
       - name: WF-12 install preserves SOP symlinks
         run: bash tests/unit/wf12-install-preserves-sop-symlinks.test.sh
+      # SUP-1796514729: every non-blank, letter-or-digit line of the start
+      # inventory (SOP-INVENTORY-BEFORE.jsonl, read back at the documented start
+      # pin 1fdaa68d) must still exist SOMEWHERE in the tree -- lines may move
+      # files after the physical SOP move. Fails closed: a missing baseline or a
+      # pin whose bytes do not match the recorded hashes is a FAILURE.
+      - name: SOP no lost lines
+        run: python3 -B 23-ai-workforce-blueprint/scripts/sop_no_lost_lines.py --repo-root .
       # P-08 (R-11): the eight review examples through the real selector, each
       # filed under its team and its department.
       - name: Double persona routing
