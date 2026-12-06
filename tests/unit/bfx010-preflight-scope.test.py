@@ -82,6 +82,10 @@ class Base(unittest.TestCase):
             {k: {"status": "fail", "checked_at": stamp, "detail": "402"} for k in fp.PROVIDERS}))
         m = mock.patch.object(fp, "_repo_smoke", return_value=None)
         m.start(); self.addCleanup(m.stop)
+        # A real local Ollama on the machine running the test would answer /api/tags
+        # and decide the model-provider gate; every network probe is refused instead.
+        m = mock.patch.object(fp, "_get_json", return_value=(0, None, "ConnectionRefusedError"))
+        m.start(); self.addCleanup(m.stop)
 
     def cli(self, *a, **env):
         e = {**os.environ, **env, "OPENCLAW_ROOT": str(self.box.root)}
@@ -106,8 +110,13 @@ class ProviderGateScope(Base):
         self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
 
     def test_only_run_checks_just_the_providers_its_skills_use(self):
+        """AMENDMENT 2026-12-06: Agnes is a MODEL provider now, so its own external
+        "fail" is weighed by the OR gate rather than paused on directly. Here it is the
+        only configured model provider in scope and it failed, so the gate -- not the
+        per-provider rule -- is what names the pause. kie.ai keeps its own reason."""
         r = fp.run("checks", self.box.root, "unknown", False, "r1", only="66, 63")
-        self.assertEqual(sorted(r["pause_reasons"]), ["Agnes AI standing", "kie.ai standing"])
+        self.assertEqual(sorted(r["pause_reasons"]), ["kie.ai standing", "model provider standing"])
+        self.assertEqual(r["checks"]["model_provider_gate"]["status"], "fail")
         self.assertEqual(r["checks"]["providers"]["gemini"]["status"], "skipped")
         self.assertEqual(r["checks"]["providers"]["openrouter"]["status"], "skipped")
 
