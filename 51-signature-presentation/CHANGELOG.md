@@ -1,4 +1,6 @@
 # Changelog - 51 Signature Presentation (51-signature-presentation)
+## [2.1.13] - 2026-12-05 - wording-restore: lost SOP lines put back; older frontmatter lines kept verbatim in a trailing legacy block, nothing removed
+
 ## [2.1.12] - 2026-11-16 - PD-021 follow-up: retire the old "8-Questions-in-one-block" wording
 
 - `SKILL.md` description now says the 8 Questions are asked one at a time and recorded as one atomic block, matching the manifest wording PD-021 already shipped. Wording only; no prover or behaviour change.
