@@ -498,6 +498,45 @@ PYEOF
     return 0
 }
 
+# PREFLIGHT-FROM-RELEASE: the roll downloads ONLY update-skills.sh, so there is no sibling
+# shared-utils/ and the lookups below used to find the box's OLD installed fleet_preflight.py,
+# which then blocked installing the fixed one. When no sibling copy exists and a release is
+# known (RELEASE_REF / OPENCLAW_APPROVED_RELEASE), fetch the preflight and every local module
+# it imports from THAT release into a private temp dir and run it from there. A failed fetch or
+# check falls back to the installed copy, with a printed note. The preflight itself is untouched.
+FLEET_PF_RELEASE_FILES="fleet_preflight.py embedding_health.py interview_invitation.py interview_completion.py resolve_db.py service_env.py"
+FLEET_PF_RELEASE_DIR=""
+fleet_preflight_release_dir() {
+    [ -n "$FLEET_PF_RELEASE_DIR" ] && return 0
+    [ -f "$(dirname "${BASH_SOURCE[0]:-$0}")/shared-utils/fleet_preflight.py" ] && return 1
+    [ "${FLEET_PREFLIGHT_NO_RELEASE_FETCH:-0}" = "1" ] && return 1
+    local _ref="${RELEASE_REF:-}"
+    [ -n "$_ref" ] || _ref="${OPENCLAW_APPROVED_RELEASE:-}"
+    [ -n "$_ref" ] || return 1
+    if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+        echo "  [preflight] curl or python3 missing -- using the installed pre-flight copy"; return 1
+    fi
+    local _root _tmp _f _base
+    _root="$(_release_pin_root)/fleet-preflight"
+    _base="${FLEET_PREFLIGHT_RELEASE_BASE_URL:-https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding}"
+    mkdir -p "$_root" 2>/dev/null && _tmp="$(mktemp -d "$_root/release-copy.XXXXXX" 2>/dev/null)" || {
+        echo "  [preflight] could not make a work dir -- using the installed pre-flight copy"; return 1; }
+    for _f in $FLEET_PF_RELEASE_FILES; do
+        if ! curl -fsSL --max-time 20 "${_base}/${_ref}/shared-utils/${_f}" -o "$_tmp/$_f" 2>/dev/null \
+           || [ ! -s "$_tmp/$_f" ] || ! python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$_tmp/$_f" 2>/dev/null; then
+            echo "  [preflight] could not fetch a valid ${_f} at release ${_ref} -- using the installed pre-flight copy"
+            rm -rf "$_tmp"; return 1
+        fi
+    done
+    FLEET_PF_RELEASE_DIR="$_tmp"
+    echo "  [preflight] running the pre-flight from release ${_ref} (no sibling shared-utils beside this updater)"
+    return 0
+}
+fleet_preflight_release_cleanup() {
+    [ -n "$FLEET_PF_RELEASE_DIR" ] && rm -rf "$FLEET_PF_RELEASE_DIR"
+    FLEET_PF_RELEASE_DIR=""
+}
+
 fleet_standing_gate() {
     if [ "${FLEET_STANDING_GATE_BYPASS:-0}" = "1" ]; then
         # Deliberate escape hatch -- never anonymous. Name who authorised it, or
@@ -646,7 +685,8 @@ fleet_standing_gate() {
     local _pf_today="${FLEET_PREFLIGHT_NOW:-$(date -u +%Y-%m-%d)}"
     _pf_today="${_pf_today%%T*}"
     local _pf_py="" _pf_d
-    for _pf_d in "$(dirname "${BASH_SOURCE[0]:-$0}")/shared-utils" "${OPENCLAW_ROOT:-/nonexistent}/skills/shared-utils" \
+    if declare -F fleet_preflight_release_dir >/dev/null && fleet_preflight_release_dir; then _pf_py="$FLEET_PF_RELEASE_DIR/fleet_preflight.py"; fi
+    [ -n "$_pf_py" ] || for _pf_d in "$(dirname "${BASH_SOURCE[0]:-$0}")/shared-utils" "${OPENCLAW_ROOT:-/nonexistent}/skills/shared-utils" \
                  "${OPENCLAW_ROOT:-/nonexistent}/fleet-refresh/onboarding/shared-utils" /data/.openclaw/skills/shared-utils \
                  "$HOME/.openclaw/skills/shared-utils"; do
         [ -f "$_pf_d/fleet_preflight.py" ] && { _pf_py="$_pf_d/fleet_preflight.py"; break; }
@@ -654,6 +694,7 @@ fleet_standing_gate() {
     if [ -n "$_pf_py" ] && command -v python3 >/dev/null 2>&1; then
         python3 "$_pf_py" --phase standing --standing blocked --root "${OC_CONFIG:-}" >/dev/null 2>&1 || true
     fi
+    ! declare -F fleet_preflight_release_cleanup >/dev/null || fleet_preflight_release_cleanup
     if [[ "$_pf_today" < "$FLEET_PREFLIGHT_ENFORCE_FROM" ]]; then
         echo "  [standing-gate] account not current, but this is the first-week grace (until ${FLEET_PREFLIGHT_ENFORCE_FROM}, UTC): warning only -- proceeding"
         return 0
@@ -718,7 +759,8 @@ fleet_preflight_checks() {
         echo "  [preflight] bypassed (FLEET_PREFLIGHT_BYPASS=1)"; return 0
     fi
     local _py="" _d _out _rc
-    for _d in "$(dirname "${BASH_SOURCE[0]:-$0}")/shared-utils" "${OPENCLAW_ROOT:-/nonexistent}/skills/shared-utils" \
+    if declare -F fleet_preflight_release_dir >/dev/null && fleet_preflight_release_dir; then _py="$FLEET_PF_RELEASE_DIR/fleet_preflight.py"; fi
+    [ -n "$_py" ] || for _d in "$(dirname "${BASH_SOURCE[0]:-$0}")/shared-utils" "${OPENCLAW_ROOT:-/nonexistent}/skills/shared-utils" \
               "${OPENCLAW_ROOT:-/nonexistent}/fleet-refresh/onboarding/shared-utils" /data/.openclaw/skills/shared-utils \
               "$HOME/.openclaw/skills/shared-utils"; do
         [ -f "$_d/fleet_preflight.py" ] && { _py="$_d/fleet_preflight.py"; break; }
@@ -745,6 +787,7 @@ fleet_preflight_checks() {
     _rc=0
     _out="$(python3 "$_py" --phase checks --root "${OC_CONFIG:-}" ${_scope_args[@]+"${_scope_args[@]}"} 2>&1)" || _rc=$?
     printf '%s\n' "$_out" | sed 's/^/  /'
+    ! declare -F fleet_preflight_release_cleanup >/dev/null || fleet_preflight_release_cleanup
     if [ "$_rc" = "10" ]; then
         echo ""
         echo "============================================================"

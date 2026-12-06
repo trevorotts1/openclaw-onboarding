@@ -685,5 +685,65 @@ class ShellBlock(Base):
         self.assertEqual(r.stdout.count("[preflight] bypassed"), 1)
 
 
+class ReleaseCopy(Base):
+    """PREFLIGHT-FROM-RELEASE: no sibling shared-utils + a known release -> the release's
+    pre-flight runs; a failed fetch -> the installed copy runs, with a note. Fake release over
+    file:// (curl reads it), temp dirs only, no network."""
+
+    FILES = "fleet_preflight.py embedding_health.py interview_invitation.py interview_completion.py resolve_db.py service_env.py".split()
+
+    def stamp(self, dest, marker):
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in self.FILES:
+            txt = (REPO / "shared-utils" / f).read_text()
+            if f == "fleet_preflight.py":
+                txt = txt.replace("from __future__ import annotations\n",
+                                  "from __future__ import annotations\nprint('%s')\n" % marker, 1)
+            (dest / f).write_text(txt)
+
+    def run_block(self, ref, release_files=True, bad_module=None, **env):
+        sh = (REPO / "update-skills.sh").read_text()
+        helper = sh[sh.index("FLEET_PF_RELEASE_FILES="):sh.index("fleet_standing_gate() {")]
+        blk = sh[sh.index("#=== BEGIN FLEET-PREFLIGHT-V1 ==="):sh.index("#=== END FLEET-PREFLIGHT-V1 ===")]
+        blk = standalone_call("fleet_preflight_checks").sub(":", blk, count=1)
+        rel = self.box.tmp / "rel" / ref / "shared-utils"
+        if release_files:
+            self.stamp(rel, "RELEASE-COPY-RAN")
+            if bad_module:
+                (rel / bad_module).write_text("404: Not Found\\n")
+        self.stamp(self.box.root / "skills" / "shared-utils", "INSTALLED-COPY-RAN")
+        pin = 'RELEASE_REF="%s"\n_release_pin_root() { printf %%s "$OPENCLAW_ROOT"; }\n' % ref
+        f = self.box.tmp / "blk.sh"
+        f.write_text(pin + helper + blk + '\nfleet_preflight_checks\necho __AFTER__\n')
+        e = {**os.environ, "OPENCLAW_ROOT": str(self.box.root), "OC_CONFIG": str(self.box.root),
+             "HOME": str(self.box.tmp), "FLEET_PREFLIGHT_NO_SEND": "1",
+             "FLEET_PREFLIGHT_RELEASE_BASE_URL": (self.box.tmp / "rel").as_uri(), **env}
+        return subprocess.run(["bash", str(f)], capture_output=True, text=True, env=e)
+
+    def test_no_sibling_and_release_known_runs_the_release_copy(self):
+        r = self.run_block("a" * 40)
+        self.assertIn("RELEASE-COPY-RAN", r.stdout)
+        self.assertNotIn("INSTALLED-COPY-RAN", r.stdout)
+        self.assertIn("running the pre-flight from release " + "a" * 40, r.stdout)
+        self.assertIn("__AFTER__", r.stdout)
+        self.assertEqual(list((self.box.root / "fleet-preflight").glob("release-copy.*")), [])
+
+    def test_fetch_fails_falls_back_to_installed_copy_with_a_note(self):
+        r = self.run_block("b" * 40, release_files=False)
+        self.assertIn("INSTALLED-COPY-RAN", r.stdout)
+        self.assertNotIn("RELEASE-COPY-RAN", r.stdout)
+        self.assertIn("using the installed pre-flight copy", r.stdout)
+        self.assertEqual(list((self.box.root / "fleet-preflight").glob("release-copy.*")), [])
+
+    def test_invalid_python_from_the_release_falls_back(self):
+        r = self.run_block("c" * 40, bad_module="service_env.py")
+        self.assertIn("INSTALLED-COPY-RAN", r.stdout)
+        self.assertIn("service_env.py", r.stdout)
+
+    def test_opt_out_env_uses_installed_copy(self):
+        r = self.run_block("d" * 40, FLEET_PREFLIGHT_NO_RELEASE_FETCH="1")
+        self.assertIn("INSTALLED-COPY-RAN", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
