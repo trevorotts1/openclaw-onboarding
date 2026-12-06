@@ -158,6 +158,10 @@ date +%s > "$CC_APP_DIR/.next/BUILD_ID"
 exit 0
 EOF
 chmod +x "$DASHBOARD_DIR/update.sh"
+# The served build verifies against the checkout (the content oracle the router
+# stamps commandCenterBuildFresh from) - a real CC checkout carries this script.
+mkdir -p "$DASHBOARD_DIR/scripts/lib"
+printf '#!/bin/sh\nexit 0\n' > "$DASHBOARD_DIR/scripts/lib/build-inventory.sh"
 
 source "$UNIT"
 PATH="$BOXA/bin:$PATH" cc_route_update_through_canonical_path
@@ -293,10 +297,10 @@ source "$UNIT"
 PATH="$BOXC/bin:$PATH" cc_route_update_through_canonical_path
 RC=$?
 
-if [ "$RC" -eq 0 ]; then
-  _pass "scenario C: function returns 0 — the running CC is healthy, so a rebuild that did not land is a warning, not commandCenterStatus=failed"
+if [ "$RC" -eq 1 ]; then
+  _pass "scenario C: function returns 1 - a rebuild that did not land (served build not verified) is a FAILED update even though the old build is healthy"
 else
-  _fail "scenario C: function returned rc=$RC although the running CC is healthy with migrations current — a failed rebuild alone must not fail the install"
+  _fail "scenario C: function returned rc=$RC; a failed rebuild with an unverified served build must return 1, never a silent done-degraded"
 fi
 
 if [ "$(cat "$DASHBOARD_DIR/.next/BUILD_ID" 2>/dev/null)" = "PRIOR_BUILD_ID_UNTOUCHED" ]; then
@@ -311,7 +315,7 @@ else
   _fail "scenario C: state_set stamped verified=true (or was not called) on a box healthy-but-NOT-updated — this is exactly the bug the fix-loop judge found: $(cat "$SANDBOX_STATE_CALLS" 2>/dev/null)"
 fi
 
-if grep -q "served build could not be verified against the current checkout" "$LOG_FILE" 2>/dev/null; then
+if grep -q "rebuild FAILED" "$LOG_FILE" 2>/dev/null; then
   _pass "scenario C: log line honestly distinguishes 'healthy on the old build' from 'update took effect'"
 else
   _fail "scenario C: expected log line distinguishing rolled-back-but-healthy from a genuine fresh-verified update was not found: $(cat "$LOG_FILE" 2>/dev/null)"

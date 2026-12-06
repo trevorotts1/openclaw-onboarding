@@ -172,6 +172,32 @@ DASHBOARD_REPO="https://github.com/trevorotts1/blackceo-command-center.git"
 # An explicitly-pinned value must survive all the way to the update.sh call
 # site (see cc_route_update_through_canonical_path) — it is never re-derived
 # or overwritten downstream.
+# cc_discover_dashboard_dir - with no pin, find the REAL Command Center checkout:
+# 1. the cwd of the running CC pm2 app (blackceo-command-center, mission-control,
+#    command-center) when that cwd holds a package.json; 2. the known roots
+#    ${HOME}/projects/command-center then ${HOME}/projects/mission-control when
+#    one holds a package.json (a bare data directory does not count); 3. the
+#    historical default. Never prints anything but the path.
+cc_discover_dashboard_dir() {
+  local cand cwd
+  if command -v pm2 >/dev/null 2>&1; then
+    cwd="$(pm2 jlist 2>/dev/null | python3 -c 'import json,sys
+try:
+    d=json.loads(sys.stdin.read())
+except Exception:
+    d=[]
+for n in ("blackceo-command-center","mission-control","command-center"):
+    for a in d:
+        if a.get("name")==n:
+            c=(a.get("pm2_env") or {}).get("pm_cwd")
+            if c: print(c); sys.exit(0)' 2>/dev/null)"
+    [[ -n "$cwd" && -f "$cwd/package.json" ]] && { printf '%s' "$cwd"; return 0; }
+  fi
+  for cand in "${HOME}/projects/command-center" "${HOME}/projects/mission-control"; do
+    [[ -f "$cand/package.json" ]] && { printf '%s' "$cand"; return 0; }
+  done
+  printf '%s' "${HOME}/projects/command-center"
+}
 cc_resolve_dashboard_dir() {
   DASHBOARD_DIR_SOURCE="default"
   if [[ "${APP_DIR_FLAG_SET:-false}" == "true" ]]; then
@@ -181,7 +207,7 @@ cc_resolve_dashboard_dir() {
     DASHBOARD_DIR="$CC_APP_DIR"
     DASHBOARD_DIR_SOURCE="CC_APP_DIR env"
   else
-    DASHBOARD_DIR="${HOME}/projects/command-center"
+    DASHBOARD_DIR="$(cc_discover_dashboard_dir)"
   fi
   # true when the operator pinned the path — a bad pin is FATAL rather than
   # silently falling back, matching update.sh's "fix the pin" posture.
@@ -1546,21 +1572,19 @@ cc_route_update_through_canonical_path() {
   local update_sh="$DASHBOARD_DIR/update.sh"
   local atomic_deploy="$DASHBOARD_DIR/scripts/atomic-deploy.sh"
   if [[ "${CC_AT_PIN:-0}" == "1" ]]; then
-    log "INFO" "phase=6 (update-only): no Command Center deploy: the checkout already contains the pinned release"
-    # Nothing is deployed on this pass, but the FINAL check still requires
-    # commandCenterBuildFresh. Returning here without stamping left the key unset
-    # on every pin-current box, so a successful run ended done-degraded
-    # (ccBuildFresh(6)). Stamp it from the same live content oracle every other
-    # path uses (build-inventory.sh --verify): true only when the served .next
-    # really verifies against this checkout.
+    # The checkout HEAD being current is NOT proof the served build is. The code
+    # may have been pulled earlier (a prior step or run) without a rebuild, so
+    # the running .next / pm2 process stays on the OLD build. Skip the deploy
+    # only when the served .next verifies against this checkout (the same live
+    # content oracle every other path uses: build-inventory.sh --verify);
+    # otherwise fall through and rebuild through the canonical path below.
     if cc_served_build_current; then
-      log "INFO" "phase=6 (update-only): content verification PASSED — served .next verifies against $DASHBOARD_DIR (build-inventory VERIFIED)"
+      log "INFO" "phase=6 (update-only): no Command Center deploy: the checkout already contains the pinned release and the served .next verifies against $DASHBOARD_DIR (build-inventory VERIFIED)"
       [[ -f "$STATE_FILE" ]] && state_set '.commandCenterBuildFresh = true' 2>/dev/null || true
-    else
-      log "WARN" "phase=6 (update-only): content verification FAILED — served .next does not verify against $DASHBOARD_DIR (missing/mismatched/obsolete manifest) — commandCenterBuildFresh=false"
-      [[ -f "$STATE_FILE" ]] && state_set '.commandCenterBuildFresh = false' 2>/dev/null || true
+      return 0
     fi
-    return 0
+    log "WARN" "phase=6 (update-only): the checkout is current but the served .next does NOT verify against $DASHBOARD_DIR (missing/mismatched/obsolete build) - the code changed without a rebuild, so rebuilding through the canonical path now"
+    [[ -f "$STATE_FILE" ]] && state_set '.commandCenterBuildFresh = false' 2>/dev/null || true
   fi
   if [[ "${CC_ZERO_DOWNTIME:-0}" == "1" ]]; then
     # The live tree is still the running release: run the TARGET's updater,
@@ -1696,13 +1720,15 @@ cc_route_update_through_canonical_path() {
   # migrations. Only an unhealthy running CC returns 1 (-> fail_install).
   if cc_live_health_ok; then
     if cc_served_build_current; then
-      log "WARN" "phase=6 (update-only): this run's rebuild produced no fresh BUILD_ID (tier=$tier; see $LOG_FILE) — WARNING only: the RUNNING Command Center is healthy, migrations current, and its served build verifies against the current checkout (build-inventory VERIFIED). The update is in effect."
+      log "WARN" "phase=6 (update-only): this run's rebuild produced no fresh BUILD_ID (tier=$tier; see $LOG_FILE) - WARNING only: the RUNNING Command Center is healthy, migrations current, and its served build verifies against the current checkout (build-inventory VERIFIED). The update is in effect."
       [[ -f "$STATE_FILE" ]] && state_set '.commandCenterLastUpdateVerified = true | .commandCenterBuildFresh = true' 2>/dev/null || true
-    else
-      log "WARN" "phase=6 (update-only): this run's rebuild produced no fresh BUILD_ID (tier=$tier; see $LOG_FILE) — the RUNNING Command Center is healthy with migrations current, but its served build could not be verified against the current checkout (prior build?). Not a failure; commandCenterBuildFresh=false keeps the FINAL status done-degraded so recovery retries."
-      [[ -f "$STATE_FILE" ]] && state_set '.commandCenterLastUpdateVerified = false | .commandCenterBuildFresh = false' 2>/dev/null || true
+      return 0
     fi
-    return 0
+    # Healthy but still on a build that does not match the checkout: the rebuild
+    # failed (or never ran). That is a FAILED update, never a quiet done-degraded.
+    log "ERROR" "phase=6 (update-only): the Command Center rebuild FAILED - the running CC is healthy but its served build does NOT verify against the current checkout $DASHBOARD_DIR (tier=$tier; see $LOG_FILE). The update did not take effect; failing the run."
+    [[ -f "$STATE_FILE" ]] && state_set '.commandCenterLastUpdateVerified = false | .commandCenterBuildFresh = false' 2>/dev/null || true
+    return 1
   fi
   log "ERROR" "phase=6 (update-only): POST-UPDATE ASSERTION FAILED — tier=$tier BUILD_ID_mtime=$build_id_mtime pull_ts=$pull_ts health=$health_code; the RUNNING Command Center is not healthy (needs /api/health 200, status=ok, no pending migrations). This box needs operator attention (see $LOG_FILE)."
   [[ -f "$STATE_FILE" ]] && state_set '.commandCenterLastUpdateVerified = false | .commandCenterBuildFresh = false' 2>/dev/null || true
