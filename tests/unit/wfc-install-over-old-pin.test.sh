@@ -40,6 +40,15 @@ bad() { echo "  FAIL: $1" >&2; FAIL=1; }
 PIN=1fdaa68d
 ZIP_URL="https://github.com/trevorotts1/openclaw-onboarding/archive/refs/heads/main.zip"
 SOP_MAP="$(cd "$REPO/.." && pwd)/control/SOP-MAP.csv"
+# RV-01: a local run may keep the frozen map beside the clone; CI keeps only the
+# committed baseline (I-26..I-28). Read control/ first, then the committed .gz.
+SOP_MAP_GZ="$REPO/23-ai-workforce-blueprint/department-groups/_baseline/SOP-MAP.csv.gz"
+sop_map() {  # emit the baseline CSV rows on stdout; 1 when neither source is readable
+  if [ -f "$SOP_MAP" ]; then cat "$SOP_MAP"
+  elif [ -f "$SOP_MAP_GZ" ]; then gzip -dc "$SOP_MAP_GZ"
+  else return 1
+  fi
+}
 
 # ── the installer functions under test, lifted verbatim out of install.sh ────
 extract_fn() {  # extract_fn <file> <function-name>
@@ -134,16 +143,16 @@ else
     || bad "$((repo_links-opens)) old SOP path(s) do not open after the overlay"
 
   # The proof the spec asks for, by name: every path_before in the baseline opens.
-  if [ -f "$SOP_MAP" ]; then
+  if sop_map > "$W/sop-map.csv"; then
     n=0; bad_open=0
     while IFS= read -r pb; do
       n=$((n+1))
       [ -e "$SK/$pb" ] || { bad_open=$((bad_open+1)); [ "$bad_open" -le 3 ] && echo "    closed: $pb" >&2; }
-    done < <(awk -F, 'NR>1{split($1,a,":"); if (a[1]=="onboarding") print $3}' "$SOP_MAP" | sort -u)
-    [ "$bad_open" -eq 0 ] && ok "every path_before in baseline SOP-MAP.csv opens ($n unique)" \
+    done < <(awk -F, 'NR>1{split($1,a,":"); if (a[1]=="onboarding") print $3}' "$W/sop-map.csv" | sort -u)
+    [ "$bad_open" -eq 0 ] && [ "$n" -gt 0 ] && ok "every path_before in baseline SOP-MAP.csv opens ($n unique)" \
       || bad "$bad_open of $n baseline path_before do not open after the install"
   else
-    echo "  SKIP: baseline SOP-MAP.csv not found (looked at $SOP_MAP)"
+    bad "baseline SOP-MAP.csv unavailable (looked at $SOP_MAP and $SOP_MAP_GZ)"
   fi
 
   # FAIL-FIRST control: the pre-F-16 loop (no _oc_prepare_overlay_links) cannot
