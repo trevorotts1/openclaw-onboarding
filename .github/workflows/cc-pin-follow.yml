@@ -143,7 +143,7 @@ jobs:
             git checkout -B "$branch" main
           fi
 
-          python3 scripts/cc-pin-follow.py --repo-root . --apply
+          python3 scripts/cc-pin-follow.py --repo-root . --apply --newest "$NEWEST"
 
           # Fail closed: every guard that compares a companion to pinnedTag must be green.
           bash scripts/check-readme-current-release.sh
@@ -154,15 +154,19 @@ jobs:
           python3 tests/unit/cc-runtime-preflight.test.py
           python3 tests/unit/cc-pin-follow.test.py
 
-          # Prove the change is really the seven sites and nothing else.
+          # Prove the change is really the seven sites and nothing else. Untracked
+          # files count too: `git diff` alone is blind to them, and `git add -A`
+          # below would happily commit one.
           echo "--- changed files ---"
-          git diff --name-only
-          extra=$(git diff --name-only | grep -vxE 'cc-compat\.json|release-cohort\.json|README\.md|DIRECT-TO-AGENT-UPDATE-MESSAGE\.md|docs/interview-launch-recovery\.md|tests/unit/cc-runtime-preflight\.test\.py' || true)
+          git status --porcelain
+          extra=$( { git diff --name-only; git ls-files --others --exclude-standard; } \
+                   | sort -u \
+                   | grep -vxE 'cc-compat\.json|release-cohort\.json|README\.md|DIRECT-TO-AGENT-UPDATE-MESSAGE\.md|docs/interview-launch-recovery\.md|tests/unit/cc-runtime-preflight\.test\.py' || true)
           if [ -n "$extra" ]; then
             echo "::error::the bump touched unexpected files: $extra"; exit 1
           fi
 
-          if git diff --quiet; then
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
             echo "working tree already at $NEWEST — the branch carries it"
           else
             git config user.name "github-actions[bot]"
