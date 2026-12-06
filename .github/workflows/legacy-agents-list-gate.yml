@@ -69,6 +69,7 @@ on:
       - tests/unit/legacy-agents-list-gate.test.sh
       - tests/unit/safe-json-edit-isolated-validate.test.sh
       - tests/unit/oc-atomic-upgrade.test.sh
+      - tests/unit/oc-atomic-container-rebind.test.sh
       - .github/workflows/legacy-agents-list-gate.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -86,6 +87,7 @@ on:
       - tests/unit/legacy-agents-list-gate.test.sh
       - tests/unit/safe-json-edit-isolated-validate.test.sh
       - tests/unit/oc-atomic-upgrade.test.sh
+      - tests/unit/oc-atomic-container-rebind.test.sh
       - .github/workflows/legacy-agents-list-gate.yml
 
 concurrency:
@@ -112,6 +114,7 @@ jobs:
           bash -n scripts/qc-assert-legacy-agents-list.sh
           bash -n scripts/oc-atomic-upgrade.sh
           bash -n tests/unit/oc-atomic-upgrade.test.sh
+          bash -n tests/unit/oc-atomic-container-rebind.test.sh
           bash -n platform/mac/service-selfheal/remediate.sh
           bash -n platform/mac/service-selfheal/gateway-health-watchdog.sh
           sh   -n platform/mac/service-selfheal/remediate.sh
@@ -185,6 +188,11 @@ jobs:
         run: |
           chmod +x tests/unit/oc-atomic-upgrade.test.sh
           bash tests/unit/oc-atomic-upgrade.test.sh
+
+      - name: The department-workspace rebind inside a Docker/VPS container (v1.7.0)
+        # Real processes behind a fake /proc: the host-watchdog handshake, the wrapper-equivalent restart,
+        # refusals with nothing stopped, the doctor-failure rollback, and never success without repointed=0.
+        run: bash tests/unit/oc-atomic-container-rebind.test.sh
 
       - name: The transform must be lossless on a config with many agents
         # Independent of the test harness: build a 200-agent legacy config here,

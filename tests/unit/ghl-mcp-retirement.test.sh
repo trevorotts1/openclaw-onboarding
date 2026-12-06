@@ -407,6 +407,91 @@ OUT="$(run_verify "$BOX")"; RC=$?
   || fail "(M3) a re-installed probe schedule was not caught (rc=$RC)"
 rm -f "$BOX/cron/table"
 
+# ── N. FR5 (Monique Tucker roll 2026-12-06): an UNFINISHED retirement on a box
+#      whose surfaces are all off NOW. Her 2026-11-05 run stopped at verify-off
+#      (cron unreadable then) and left a MIGRATION_FAILED receipt, an archive and
+#      the install tree. Later every surface read off, so --status said
+#      VERIFIED_OFF, the updater never called --retire, --retire said "nothing to
+#      retire" and wrote nothing, and the verifier failed every roll (exit 2).
+make_unfinished() {  # make_unfinished <box> : everything off + the leftovers of a failed run
+  local W="$1"; make_box "$W"
+  rm -f "$W/lc/loaded.com.clawd.ghl-mcp" "$W/pm2/app" "$W/cron/table" \
+        "$W/home/Library/LaunchAgents/com.clawd.ghl-mcp.plist" \
+        "$W/home/Library/LaunchAgents/com.clawd.ghl-mcp-probe.plist" \
+        "$W/home/.openclaw/config/ghl-mcp-pin.env"
+  printf 'disabled\n' > "$W/lc/ovr.com.clawd.ghl-mcp"; printf 'disabled\n' > "$W/lc/ovr.com.clawd.ghl-mcp-probe"
+  mkdir -p "$W/home/.openclaw/.retired/archive-20261105T040036Z/tree"
+  echo "old" > "$W/home/.openclaw/.retired/archive-20261105T040036Z/tree/README.md"
+  cat > "$W/home/.openclaw/.retired/ghl-mcp-migration-failed.json" <<'RCPT'
+{"schema": "ghl-mcp-retirement-receipt/v1", "final_state": "MIGRATION_FAILED", "stage": "verify-off",
+ "reason": "the retired surfaces are still observable",
+ "archive": {"path": "none", "manifest_sha256": "none"},
+ "verification": {"ok": [], "live": [], "unknown": [" cron(no-crontab)"]},
+ "remediation": "Resolve the residual surface named above, then re-run: bash ghl-mcp-autostart.sh --retire"}
+RCPT
+}
+BOX5="$WORK/box5"; make_unfinished "$BOX5"
+OUT="$(run_verify "$BOX5")"; RC=$?
+[ "$RC" = "3" ] && printf '%s' "$OUT" | grep -qF 'final_state=MIGRATION_FAILED' \
+  && pass "(N) control: the unfinished box fails the verifier exactly as Monique's did (rc=3)" \
+  || fail "(N) control: expected rc=3 with the stale MIGRATION_FAILED receipt, got rc=$RC"
+OUT="$(run_as "$BOX5" "" --status)"; S="$(status_of "$OUT")"
+case "$S" in
+  *RETIRE_RECEIPT_PENDING*migration-failed-receipt*install-dir:*) pass "(N2) --status reports RETIRE_RECEIPT_PENDING and names the leftovers, not VERIFIED_OFF" ;;
+  *) fail "(N2) --status on an unfinished box: '$S'" ;;
+esac
+N_ARC="$(ls -d "$BOX5"/home/.openclaw/.retired/archive-* | wc -l | tr -d ' ')"
+OUT="$(run_as "$BOX5" "" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *RETIRED_VERIFIED_OFF*) pass "(N3) --retire finishes the transaction -> VERIFIED_OFF" ;; *) fail "(N3) --retire: '$S' (rc=$RC)" ;; esac
+[ "$RC" = "0" ] && pass "(N4) finishing exits 0" || fail "(N4) finishing rc=$RC"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["final_state"]=="VERIFIED_OFF" and "earlier run" in d["reason"] else 1)' \
+  "$BOX5/home/.openclaw/.retired/ghl-mcp-retirement.json" 2>/dev/null \
+  && pass "(N5) a VERIFIED_OFF receipt is written and says it finished an earlier run" || fail "(N5) no finishing VERIFIED_OFF receipt"
+NEWARC="$(ls -dt "$BOX5"/home/.openclaw/.retired/archive-* | head -1)"
+[ -f "$NEWARC/FINALISE.txt" ] && [ -s "$NEWARC/manifest.sha256" ] && [ -f "$NEWARC/tree/README.md" ] \
+  && pass "(N6) a new archive holds the leftover tree, a manifest and FINALISE.txt" || fail "(N6) finishing archive incomplete: $NEWARC"
+grep -rIlF -- 'pit-secret-value-0123456789' "$NEWARC" 2>/dev/null | grep -q . \
+  && fail "(N7) the live key reached the finishing archive" || pass "(N7) the finishing archive is secret-free"
+[ -f "$BOX5/home/.openclaw/.retired/ghl-mcp-migration-failed.json" ] \
+  && [ -f "$BOX5/home/.openclaw/.retired/archive-20261105T040036Z/tree/README.md" ] \
+  && [ -f "$BOX5/home/.openclaw/mcp-servers/ghl-community-mcp/.env" ] \
+  && pass "(N8) nothing was deleted: the old receipt, the old archive and the client's tree + .env stay" \
+  || fail "(N8) finishing removed something it must keep"
+OUT="$(run_verify "$BOX5")"; RC=$?
+[ "$RC" = "0" ] && printf '%s' "$OUT" | grep -qF 'VERDICT: RETIRED_OK' \
+  && pass "(N9) the shipped verifier now says RETIRED_OK (the roll can exit 0)" \
+  || { fail "(N9) verifier after finishing: rc=$RC"; printf '%s\n' "$OUT" | grep -E 'FAIL|VERDICT' | head -5 >&2; }
+N_ARC2="$(ls -d "$BOX5"/home/.openclaw/.retired/archive-* | wc -l | tr -d ' ')"
+OUT="$(run_as "$BOX5" "" --retire)"; RC=$?; S="$(status_of "$OUT")"
+N_ARC3="$(ls -d "$BOX5"/home/.openclaw/.retired/archive-* | wc -l | tr -d ' ')"
+[ "$RC" = "0" ] && [ "$N_ARC2" = "$N_ARC3" ] && [ "$N_ARC2" = "$((N_ARC + 1))" ] \
+  && pass "(N10) one finishing archive, and a re-run is a no-op ($N_ARC -> $N_ARC2 -> $N_ARC3)" \
+  || fail "(N10) archive counts $N_ARC -> $N_ARC2 -> $N_ARC3 (rc=$RC)"
+OUT="$(run_as "$BOX5" "" --status)"; S="$(status_of "$OUT")"
+case "$S" in *RETIRED_VERIFIED_OFF*) pass "(N11) --status after finishing is VERIFIED_OFF" ;; *) fail "(N11) --status: '$S'" ;; esac
+
+# N12: the install tree is already gone; only the stale receipt is left.
+BOX6="$WORK/box6"; make_unfinished "$BOX6"
+rm -rf "$BOX6/home/.openclaw/mcp-servers/ghl-community-mcp" "$BOX6"/home/.openclaw/.retired/archive-*
+OUT="$(run_as "$BOX6" "" --retire)"; RC=$?; S="$(status_of "$OUT")"
+OUT2="$(run_verify "$BOX6")"; RC2=$?
+[ "$RC" = "0" ] && [ "$RC2" = "0" ] \
+  && pass "(N12) receipt-only leftovers finish too (archive holds FINALISE.txt; verifier RETIRED_OK)" \
+  || { fail "(N12) receipt-only: retire rc=$RC '$S', verify rc=$RC2"; printf '%s\n' "$OUT2" | grep -E 'FAIL|VERDICT' | head -4 >&2; }
+
+# N13: negative control — a box with NO history is still "nothing to retire".
+BOX7="$WORK/box7"; make_unfinished "$BOX7"
+rm -rf "$BOX7/home/.openclaw/mcp-servers/ghl-community-mcp" "$BOX7/home/.openclaw/.retired"
+OUT="$(run_as "$BOX7" "" --retire)"; RC=$?; S="$(status_of "$OUT")"
+[ "$RC" = "0" ] && [ ! -e "$BOX7/home/.openclaw/.retired" ] && case "$S" in *"nothing to retire"*) true ;; *) false ;; esac \
+  && pass "(N13) a clean box still writes nothing (no .retired, 'nothing to retire')" \
+  || fail "(N13) a clean box: rc=$RC '$S'"
+
+# N14: a live surface still wins — finishing never papers over a running service.
+BOX8="$WORK/box8"; make_unfinished "$BOX8"; touch "$BOX8/pm2/app"
+OUT="$(run_as "$BOX8" "" --status)"; S="$(status_of "$OUT")"
+case "$S" in *SERVICE_PRESENT*) pass "(N14) a live pm2 app on an unfinished box is SERVICE_PRESENT, not pending" ;; *) fail "(N14) live surface: '$S'" ;; esac
+
 echo ""
 echo "ghl-mcp-retirement: $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ] || exit 1
