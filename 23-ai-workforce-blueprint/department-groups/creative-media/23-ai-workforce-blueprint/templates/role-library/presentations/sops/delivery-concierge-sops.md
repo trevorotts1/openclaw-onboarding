@@ -69,6 +69,21 @@ Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md
 
 ---
 
+### Earlier wording kept verbatim (belongs with SOP 9.0 -- Package Assembly and Hygiene Sweep (RUNS BEFORE SOP 9.1))
+
+- output/[DECK_SLUG].pptx (assembled deck)
+- output/[DECK_SLUG].pdf (portable-document export)
+- working/presenter-speech/PRESENTERS-SPEECH.pdf (teleprompter PDF, Presenters Speech Writer)
+- working/presenter-speech/audio/PRESENTER-AUDIO.mp3 (Fish Audio S2 render)
+1. Read intake.json. Check the `box_type` field.
+2. **If `box_type` is `mac` (Mac mini or MacBook):**
+- `output/[DECK_SLUG].pptx` -> `delivery/[DECK_SLUG]-FINAL/<deck-slug>-FINAL.pptx`
+- `output/[DECK_SLUG].pdf` -> `delivery/[DECK_SLUG]-FINAL/<deck-slug>-FINAL.pdf`
+- `working/presenter-speech/PRESENTERS-SPEECH.pdf` -> `delivery/[DECK_SLUG]-FINAL/PRESENTERS-SPEECH.pdf`
+- `working/presenter-speech/audio/PRESENTER-AUDIO.mp3` -> `delivery/[DECK_SLUG]-FINAL/PRESENTER-AUDIO.mp3`
+5. **If AF-DH1 passes:** record `"af_dh1_pass": true` in the delivery plan. Proceed to SOP 9.1.
+- **`AF-NO-RUN-DIR`** — no governed run dir (`working/checkpoints/process_manifest.json`) — the deck never passed through `run_signature_deck.py`.
+
 ### SOP 9.1 -- Destination Resolution
 
 **When to run:** Immediately upon receiving a QC-passed PPTX from ROLE-08 (PPTX Assembly Specialist) via the Director of Presentations. This is the first step before any file is moved or uploaded.
@@ -119,6 +134,14 @@ Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md
 **Failure mode:** If intake.json is missing or malformed and `deck_brief.DELIVERY_DESTINATIONS` cannot be read: ask the client directly before touching any destination. Never guess the delivery path. Record the blocker in delivery_plan.json and notify the Director.
 
 ---
+
+### Earlier wording kept verbatim (belongs with SOP 9.1 -- Destination Resolution)
+
+3. **If `box_type` is NOT mac, or is missing or unclear:**
+b. Ask the client explicitly via `openclaw message send`: "Where would you like the PowerPoint delivered: email, Google Drive, GHL, or somewhere else?" Wait for their reply before proceeding.
+4. Write `delivery_plan.json` to working/checkpoints/:
+5. Confirm the final QC score of record from working/qc/final_qc_report.json (the P-QC-AGGREGATE aggregate; gate-facing `average` field). If the average is < 8.5: halt, return to Director. Record in delivery_plan.json: `"delivery_blocked": true, "reason": "QC score below threshold"`.
+**Failure mode:** If intake.json is missing or malformed and box_type cannot be determined: ask the client directly before touching any destination. Never guess the delivery path. Record the blocker in delivery_plan.json and notify the Director.
 
 ### SOP 9.2 -- Multi-Destination Upload
 
