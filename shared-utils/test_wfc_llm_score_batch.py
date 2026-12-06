@@ -180,6 +180,17 @@ if off_requests == 4:
 else:
     bad(f"per-layer path made {off_requests} requests (expected 4)")
 
+# ── 5. Switch default is ON in the selector, overridable to 0 ───────────────
+print("\n--- 5. selector default is ON (PERSONA_SCORE_BATCH default 1) ---")
+import re as _re
+SELECTOR = REPO / "23-ai-workforce-blueprint" / "scripts" / "persona-selector-v2.py"
+_m = _re.search(r'PERSONA_SCORE_BATCH\s*=\s*os\.environ\.get\("PERSONA_SCORE_BATCH",\s*"(\d)"\)\.strip\(\)\s*==\s*"1"',
+                SELECTOR.read_text(encoding="utf-8"))
+if _m and _m.group(1) == "1":
+    ok("selector reads PERSONA_SCORE_BATCH with default 1 (on); =0 turns it off")
+else:
+    bad("selector PERSONA_SCORE_BATCH default is not 1")
+
 print()
 print(f"RESULT: {'PASS' if FAIL == 0 else 'FAIL'} ({PASS} passed, {FAIL} failed)")
 shutil.rmtree(HOME, ignore_errors=True)

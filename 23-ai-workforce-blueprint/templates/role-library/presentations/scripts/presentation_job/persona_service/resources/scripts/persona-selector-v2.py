@@ -134,14 +134,14 @@ except ImportError:
     def summarize_persona_blueprint(persona_id: str, max_chars: int = 2000) -> str:  # type: ignore
         return f"(no blueprint summary — llm_score module not available)"
 
-# D-06: batch layer scoring. Ships OFF — PERSONA_SCORE_BATCH=0 (or unset)
-# keeps today's four-calls-per-persona behaviour exactly. The import is
+# D-06: batch layer scoring. Ships ON — PERSONA_SCORE_BATCH defaults to 1.
+# Setting PERSONA_SCORE_BATCH=0 restores the four-calls-per-persona behaviour exactly. The import is
 # optional so a partially-updated shared-utils still runs the old path.
 try:
     from llm_score import score_layers_batch as SCORE_LAYERS_BATCH  # type: ignore
 except ImportError:
     SCORE_LAYERS_BATCH = None
-PERSONA_SCORE_BATCH = os.environ.get("PERSONA_SCORE_BATCH", "0").strip() == "1"
+PERSONA_SCORE_BATCH = os.environ.get("PERSONA_SCORE_BATCH", "1").strip() == "1"
 
 # D-07: per-selection call counters live in the modules that own the calls.
 try:
