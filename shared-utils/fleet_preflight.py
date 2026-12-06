@@ -10,6 +10,18 @@ standing, (c) storage, (d) memory pressure.
   fleet_preflight.py --phase checks                        (b, c, d)
   fleet_preflight.py --phase early                         (c, d; the roll runner, before its snapshot)
 
+MODEL-PROVIDER OR GATE (Trevor, 2026-12-06: "SO LONG AS THEY HAVE EITHER OLLAMA OR
+OPENROUTER OR AGNES IN GOOD STANDING THE UPDATE SHOULD WORK"): the model-provider
+gate PASSES when AT LEAST ONE of Ollama, OpenRouter or Agnes is in good standing on
+this box, and pauses only when EVERY one of them that this box actually has configured
+failed. "Configured" means a key resolves for it, or the box's own openclaw.json
+models.providers names it, or a fresh external result exists. A provider the client
+stopped using is out of play: never a failure, never a pause. One request per provider
+(OpenRouter GET /api/v1/key; Ollama/Agnes GET <base>/v1/models; a local Ollama daemon
+is probed at /api/tags), never one per model. OpenRouter's embeddings smoke is
+informational and can never pause a box. kie.ai and the Gemini key are NOT model
+providers for this rule; they keep their own gates.
+
 SCOPE (BFX-010): provider-billing gates (b) only run for providers the run can touch.
   --scope repo-only | FLEET_PREFLIGHT_SCOPE=repo-only   no provider gate at all (repo-only update)
   --only "66,63"    | FLEET_PREFLIGHT_ONLY="66,63"      only the providers those skills use (PROVIDER_SKILLS)
@@ -103,6 +115,35 @@ PROVIDER_SKILLS = {
 }
 # Providers that have a check in this repo: embedding_health's smoke embeds.
 REPO_SMOKE = {"gemini": "gemini", "openrouter": "openrouter"}
+# The three MODEL providers the OR gate weighs (Trevor, 2026-12-06). kie.ai and the
+# Gemini key are deliberately absent: they keep their own gates, unchanged.
+MODEL_PROVIDERS = ("ollama", "openrouter", "agnes")
+
+# One request per provider, never per model. Each URL is a standing/credential read,
+# never a generation call: OpenRouter's /key returns the credential's limit; the
+# OpenAI-compatible /models inventory and a local daemon's /api/tags are metadata.
+# Agnes is measured on its own authenticated GET /v1/models (2026-09-21).
+OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+OLLAMA_CLOUD_MODELS_URL = "https://ollama.com/v1/models"
+AGNES_MODELS_URL = "https://apihub.agnes-ai.com/v1/models"
+OLLAMA_LOCAL_TAGS_URL = "http://127.0.0.1:11434/api/tags"
+PROVIDER_PROBE_TIMEOUT_S = 15
+# Key-name families, in resolution order. Kept here (not imported from llm_score) so
+# the preflight has no new module dependency; the canon in secret_names.json is the
+# authority and both lists agree with it.
+PROVIDER_KEY_NAMES = {
+    "openrouter": ("OPENROUTER_API_KEY", "OPENROUTER_KEY", "OPEN_ROUTER_API_KEY"),
+    "ollama": ("OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY", "OLLAMA_KEY", "OLLAMA_TOKEN"),
+    "agnes": ("AGNES_API_KEY", "AGNES_AI_API_KEY", "AGNES_KEY"),
+    "gemini": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+}
+# The host fragment that marks a models.providers entry as belonging to a provider.
+PROVIDER_HOST_FRAGMENTS = {
+    "openrouter": "openrouter.ai",
+    "ollama": "ollama.com",
+    "agnes": "agnes-ai.com",
+    "gemini": "generativelanguage.googleapis.com",
+}
 _AUTH_BILLING = re.compile(r"\b(401|402|403|429)\b|quota|billing|credit|insufficient|depleted|exhausted|"
                            r"invalid.*key|api key|permission|unauthori[sz]ed|forbidden", re.I)
 
@@ -168,24 +209,206 @@ def read_external_provider_standing(root: Path, provider: str) -> dict | None:
     return ent if -3600 <= age <= EXTERNAL_STATUS_MAX_AGE_S else None
 
 
+def _redact(detail: str) -> str:
+    """Never let a key-shaped token reach status.json, a notice or stdout."""
+    return re.sub(r"[A-Za-z0-9_-]{24,}", "<redacted>", str(detail))[:160]
+
+
+def _resolve_key(provider: str, cfg: dict) -> str:
+    """The box's own key for `provider`, via embedding_health's resolution order
+    (OS env -> openclaw.json env.vars -> Mac gateway env file). "" when absent."""
+    try:
+        import embedding_health as eh  # type: ignore
+        for name in PROVIDER_KEY_NAMES.get(provider, ()):
+            key = eh._get_api_key(name, cfg)
+            if key:
+                return key
+    except Exception:  # noqa: BLE001 -- no key resolves if the reader is broken
+        pass
+    return ""
+
+
+def _provider_configured(provider: str, cfg: dict, key: str, external: dict | None) -> bool:
+    """Does this box actually use this provider? A key that resolves, a models.providers
+    entry whose baseUrl names the provider, or a fresh external result all say yes. A
+    provider the client stopped using (none of those) is skipped, never failed."""
+    if key or external:
+        return True
+    frag = PROVIDER_HOST_FRAGMENTS.get(provider, "")
+    try:
+        provs = (cfg.get("models") or {}).get("providers") or {}
+        entries = provs.values() if isinstance(provs, dict) else provs
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if frag and frag in str(entry.get("baseUrl") or entry.get("base_url") or "").lower():
+                return True
+    except Exception:  # noqa: BLE001 -- a malformed config names nothing
+        pass
+    return False
+
+
+def _get_json(url: str, key: str = "") -> tuple[int, dict | None, str]:
+    """ONE GET. Returns (status, body, error-class-name). status 0 = transport failure.
+    The key goes into the Authorization header and nowhere else; no caller sees it."""
+    import urllib.error
+    import urllib.request
+    headers = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, method="GET", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=PROVIDER_PROBE_TIMEOUT_S) as resp:
+            raw = resp.read() or b"{}"
+            code = int(getattr(resp, "status", 200) or 200)
+    except urllib.error.HTTPError as e:
+        code = int(e.code)
+        try:
+            e.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return code, None, ""
+    except Exception as e:  # noqa: BLE001 -- timeout / DNS / TLS
+        return 0, None, e.__class__.__name__
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return code, None, "unreadable body"
+    return code, (body if isinstance(body, dict) else None), ""
+
+
+def openrouter_standing(key: str) -> tuple[str, str]:
+    """OpenRouter standing: GET /api/v1/key with the box's own key.
+    "ok" on 200 with credit left; "fail" on 401/403 or limit_remaining <= 0;
+    "warn" on any network/parse problem (fail open). Never echoes the key."""
+    code, body, err = _get_json(OPENROUTER_KEY_URL, key)
+    if code == 0:
+        return "warn", f"GET /api/v1/key could not run ({err}); standing not decided (fail open)"
+    if code in (401, 403):
+        return "fail", f"GET /api/v1/key answered HTTP {code}: the OpenRouter key is not accepted"
+    if code != 200:
+        return "warn", f"GET /api/v1/key answered HTTP {code}; standing not decided (fail open)"
+    data = (body or {}).get("data")
+    if not isinstance(data, dict):
+        return "warn", "GET /api/v1/key answered without a data object; standing not decided (fail open)"
+    remaining, limit = data.get("limit_remaining"), data.get("limit")
+    try:
+        if remaining is not None and float(remaining) <= 0:
+            return "fail", f"GET /api/v1/key answered 200 but limit_remaining is {remaining} (limit {limit})"
+    except (TypeError, ValueError):
+        return "warn", "GET /api/v1/key returned an unreadable limit_remaining; standing not decided (fail open)"
+    if limit is not None:
+        return "ok", f"GET /api/v1/key OK (limit {limit}, remaining {remaining})"
+    return "ok", "GET /api/v1/key OK (no spend limit set)"
+
+
+def _models_standing(url: str, key: str, label: str, err_hint: str = "") -> tuple[str, str]:
+    """Standing from ONE authenticated inventory GET (<base>/v1/models). 200 = ok;
+    401/403 = fail; anything else, or a transport problem, = warn (fail open)."""
+    code, body, err = _get_json(url, key)
+    if code == 0:
+        return "warn", f"{label} could not be reached ({err}); standing not decided (fail open)"
+    if code in (401, 403):
+        return "fail", f"{label} answered HTTP {code}: the key is not accepted{err_hint}"
+    if code != 200:
+        return "warn", f"{label} answered HTTP {code}; standing not decided (fail open)"
+    models = (body or {}).get("data")
+    if isinstance(models, list):
+        return "ok", f"{label} OK ({len(models)} models listed)"
+    return "ok", f"{label} OK"
+
+
+def _local_ollama_running() -> bool:
+    """A local Ollama daemon is a model provider even with no cloud key: its tags
+    endpoint needs no credential. One request; an absent daemon is not configured."""
+    code, body, _err = _get_json(OLLAMA_LOCAL_TAGS_URL)
+    return code == 200 and isinstance((body or {}).get("models"), list)
+
+
+def _local_ollama_configured(cfg: dict) -> bool:
+    """Cheap, no-request check that this box even expects a local daemon: its
+    models.providers entry for Ollama points at loopback. Used to decide whether
+    a no-key Ollama is worth one probe at all."""
+    try:
+        provs = (cfg.get("models") or {}).get("providers") or {}
+        entries = provs.values() if isinstance(provs, dict) else provs
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            base = str(entry.get("baseUrl") or entry.get("base_url") or "").lower()
+            if "127.0.0.1" in base or "localhost" in base:
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _ollama_standing(key: str) -> tuple[str, str]:
+    """Ollama standing -- ONE request. With a cloud key the cloud inventory (Bearer
+    key) decides: 200 ok, 401/403 fail, else warn. With no cloud key, a local daemon
+    is the provider: /api/tags is unauthenticated and a 200 with a models list means
+    it answers. Never judge a KEY by /api/tags -- that endpoint is public and returns
+    200 for any key (measured trap, orchestrator task-64 bug 3)."""
+    if not key:
+        if _local_ollama_running():
+            return "ok", "local Ollama daemon answers /api/tags (no cloud key on this box)"
+        return "warn", "no Ollama cloud key and no local daemon; standing not decided (fail open)"
+    return _models_standing(OLLAMA_CLOUD_MODELS_URL, key, "GET ollama.com/v1/models",
+                            " (never probed via /api/tags: that endpoint is public)")
+
+
+def _box_embedder(root: Path) -> str:
+    """The embedder this box actually uses (memory.search.provider), for the
+    embeddings-not-available warning text. A label only; failure is harmless."""
+    try:
+        import embedding_health as eh  # type: ignore
+        prov = eh._resolve_memory_search_provider(eh.load_openclaw_json(root))
+        return str(prov).strip() if prov else "not configured"
+    except Exception:  # noqa: BLE001 -- only a label
+        return "not reported"
+
+
+def _openrouter_probe(key: str, root: Path) -> tuple[str, str]:
+    """OpenRouter's one request is /key (standing); its embeddings smoke is
+    informational and folds into the detail, never into the verdict."""
+    standing, detail = openrouter_standing(key)
+    if standing != "ok":
+        return standing, detail
+    try:
+        import embedding_health as eh  # type: ignore
+        ok, emb_detail = eh._smoke_embed_openrouter(key)
+    except Exception as e:  # noqa: BLE001 -- informational only
+        return "ok", f"{detail}; embeddings smoke could not run ({e.__class__.__name__})"
+    if ok:
+        return "ok", f"{detail}; embeddings OK"
+    return "ok", (f"{detail}; embeddings not available for this key "
+                  f"(this box's embedder is {_box_embedder(root)}) -- informational, never a pause")
+
+
+def _model_provider_probe(provider: str, key: str, root: Path) -> tuple[str, str]:
+    """ONE request for one model provider. -> (status, detail)."""
+    if provider == "openrouter":
+        return _openrouter_probe(key, root)
+    if provider == "ollama":
+        return _ollama_standing(key)
+    return _models_standing(AGNES_MODELS_URL, key, "GET agnes-ai.com/v1/models")
+
+
 def _repo_smoke(provider: str, root: Path) -> tuple[str, str] | None:
-    """The repo's own check, embedding_health's smoke embed. (status, detail), or
-    None when the box has no key for it. A transient failure is "warn", never "fail"."""
+    """The repo's own check for the providers that keep a non-OR gate: today that is
+    the Gemini key's smoke embed ("gemini"). (status, detail), or None when the box
+    has no key. A transient failure is "warn", never "fail". The model providers
+    (Ollama, OpenRouter, Agnes) are judged by _model_provider_probe under the OR gate."""
     try:
         import embedding_health as eh  # type: ignore
         cfg = eh.load_openclaw_json(root)
-        if provider == "gemini":
-            key = eh._get_api_key("GOOGLE_API_KEY", cfg) or eh._get_api_key("GEMINI_API_KEY", cfg)
-            fn = eh._smoke_embed_google
-        else:
-            key = eh._get_api_key("OPENROUTER_API_KEY", cfg)
-            fn = eh._smoke_embed_openrouter
+        key = _resolve_key("gemini", cfg)
         if not key:
             return None
-        ok, detail = fn(key)
+        ok, detail = eh._smoke_embed_google(key)
     except Exception as e:  # noqa: BLE001 -- a broken check never blocks
         return "warn", f"check could not run ({e.__class__.__name__})"
-    detail = re.sub(r"[A-Za-z0-9_-]{24,}", "<redacted>", str(detail))[:160]
+    detail = _redact(detail)
     if ok:
         return "ok", detail
     return ("fail" if _AUTH_BILLING.search(detail) else "warn"), detail
@@ -202,26 +425,104 @@ def providers_in_scope(scope: str = "", only: str = "") -> set:
 
 
 def check_providers(root: Path, wanted: set | None = None) -> dict:
+    """Provider standing for this box.
+
+    Model providers (Ollama, OpenRouter, Agnes) are weighed by the OR gate: each one
+    this box has configured is probed once; each one it does not have is "skipped"
+    (never a failure); the gate's verdict is "ok" when at least one probe is in good
+    standing and "fail" only when every configured one failed. A transport/inconclusive
+    probe is "warn" and counts as neither good nor failed standing.
+
+    kie.ai and the Gemini key keep their old gates unchanged.
+    """
     out = {}
+    cfg, seen = {}, {}
     for p in PROVIDERS:
         if wanted is not None and p not in wanted:
             out[p] = {"status": "skipped", "source": "scope", "detail": "not used by this run"}
             continue
-        repo = _repo_smoke(p, root) if p in REPO_SMOKE else None
-        if repo and repo[0] != "warn":
-            out[p] = {"status": repo[0], "source": "repo-smoke", "detail": repo[1]}
+        if p not in MODEL_PROVIDERS:
+            repo = _repo_smoke(p, root) if p in REPO_SMOKE else None
+            if repo and repo[0] != "warn":
+                out[p] = {"status": repo[0], "source": "repo-smoke", "detail": repo[1]}
+                continue
+            ext = read_external_provider_standing(root, p)
+            if ext:
+                out[p] = {"status": ext["status"], "source": "external",
+                          "detail": str(ext.get("detail", ""))[:160]}
+            elif repo:   # inconclusive repo check, nothing external
+                out[p] = {"status": "warn", "source": "repo-smoke", "detail": repo[1]}
+            elif p in REPO_SMOKE:
+                out[p] = {"status": "not-configured", "source": "none", "detail": "no key on this box"}
+            else:
+                out[p] = {"status": "external-check-not-wired", "source": "none",
+                          "detail": "no repo check and no result at the external read point"}
             continue
+        if not cfg:   # one config read for every model provider on this box
+            try:
+                import embedding_health as eh  # type: ignore
+                cfg = eh.load_openclaw_json(root) or {}
+            except Exception:  # noqa: BLE001
+                cfg = {}
+        key = _resolve_key(p, cfg)
         ext = read_external_provider_standing(root, p)
-        if ext:
-            out[p] = {"status": ext["status"], "source": "external", "detail": str(ext.get("detail", ""))[:160]}
-        elif repo:   # inconclusive repo check, nothing external
-            out[p] = {"status": "warn", "source": "repo-smoke", "detail": repo[1]}
-        elif p in REPO_SMOKE:
-            out[p] = {"status": "not-configured", "source": "none", "detail": "no key on this box"}
-        else:
-            out[p] = {"status": "external-check-not-wired", "source": "none",
-                      "detail": "no repo check and no result at the external read point"}
+        if not _provider_configured(p, cfg, key, ext):
+            out[p] = {"status": "skipped", "source": "not-configured",
+                      "detail": "no key and not in this box's model config (provider not used here)"}
+            continue
+        if not key:
+            if ext:   # a fresh external result decides when no key resolves
+                out[p] = {"status": ext["status"], "source": "external",
+                          "detail": str(ext.get("detail", ""))[:160]}
+                seen[p] = out[p]["status"]
+                continue
+            if p == "ollama":
+                # No cloud key: the box may be served by its own local daemon. Only
+                # probe loopback when the config even names one -- no blind requests.
+                if _local_ollama_configured(cfg):
+                    status, detail = _ollama_standing("")
+                else:
+                    status, detail = "warn", (
+                        "in this box's model config but no cloud key and no local daemon "
+                        "named; standing not decided (fail open)")
+            else:
+                status, detail = "warn", (
+                    f"{PROVIDERS[p]} is in this box's model config but no key resolves; "
+                    "standing not decided (fail open)")
+            out[p] = {"status": status, "source": "repo-probe", "detail": _redact(detail)}
+            seen[p] = status
+            continue
+        status, detail = _model_provider_probe(p, key, root)
+        out[p] = {"status": status, "source": "repo-probe", "detail": _redact(detail)}
+        seen[p] = status
+
+    gate = _or_gate(seen, out)
+    if gate:
+        out["_model_provider_gate"] = gate
     return out
+
+
+def _or_gate(seen: dict, out: dict) -> dict:
+    """The OR gate's verdict over the configured model providers.
+    - nobody configured -> "skipped" (nothing to weigh; never a pause)
+    - any "ok"        -> "ok"
+    - any "warn"      -> "warn"  (inconclusive, fail open)
+    - all "fail"      -> "fail"  (THE only pause case)
+    """
+    configured = [p for p in MODEL_PROVIDERS if seen.get(p) in ("ok", "fail", "warn")]
+    if not configured:
+        return {"status": "skipped", "configured": [],
+                "detail": "no model provider configured on this box; nothing to weigh"}
+    statuses = {p: seen[p] for p in configured}
+    if "ok" in statuses.values():
+        ok = [p for p, s in statuses.items() if s == "ok"]
+        return {"status": "ok", "configured": configured,
+                "detail": "in good standing: " + ", ".join(ok)}
+    if "warn" in statuses.values():
+        return {"status": "warn", "configured": configured,
+                "detail": "no model provider is confirmed in good standing; inconclusive (fail open)"}
+    return {"status": "fail", "configured": configured,
+            "detail": "every configured model provider failed: " + ", ".join(configured)}
 
 
 # --- (c) storage -------------------------------------------------------------
@@ -409,13 +710,33 @@ def run(phase: str, root: Path, standing: str = "unknown", notify: bool = True, 
             if not grace:
                 pauses.append("account standing")
     if phase == "checks":
-        checks["providers"] = check_providers(root, providers_in_scope(scope, only))
-        for p, r in checks["providers"].items():
-            if r["status"] == "fail":
-                r["enforced"] = not grace
-                notes_q.append((f"provider:{p}", note_text("provider", PROVIDERS[p], grace)))
-                if not grace:
-                    pauses.append(f"{PROVIDERS[p]} standing")
+        pv = check_providers(root, providers_in_scope(scope, only))
+        gate = pv.pop("_model_provider_gate", None)
+        checks["providers"] = pv
+        if gate:
+            checks["model_provider_gate"] = gate
+        # Model providers (Ollama/OpenRouter/Agnes) are weighed by the OR gate: a
+        # per-provider "fail" is NOT a pause while any of them is in good standing.
+        # kie.ai and the Gemini key keep the per-provider rule, unchanged.
+        gate_failed = bool(gate and gate["status"] == "fail")
+        for p, r in pv.items():
+            if r["status"] != "fail":
+                continue
+            if p in MODEL_PROVIDERS:
+                # The gate speaks for all three of them; the per-provider fail is
+                # recorded in status.json and never becomes its own pause reason.
+                r["enforced"] = gate_failed and not grace
+                r["or_gate"] = gate["status"] if gate else "skipped"
+                continue
+            r["enforced"] = not grace
+            notes_q.append((f"provider:{p}", note_text("provider", PROVIDERS[p], grace)))
+            if not grace:
+                pauses.append(f"{PROVIDERS[p]} standing")
+        if gate_failed:
+            # THE one model-provider pause: every configured one failed.
+            notes_q.append(("provider:model", note_text("provider", "your AI model providers", grace)))
+            if not grace:
+                pauses.append("model provider standing")
         checks["providers_grace_warn_only"] = grace
     if phase in ("checks", "early"):
         checks["storage"] = check_storage(root)

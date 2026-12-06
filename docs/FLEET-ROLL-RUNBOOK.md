@@ -347,15 +347,34 @@ skills snapshot keeps its own, separate check in `take_snapshot` (twice the skil
 `MemAvailable` below 10 percent of `MemTotal`, or `/proc/pressure/memory` `some avg60` above 25, or `full avg60`
 above 5.
 
-**Provider checks.** Wired to the repo's own checks: Gemini (`embedding_health` smoke embed) and OpenRouter
-(`embedding_health` smoke embed, only when the box has a key). Only an authentication, billing or quota
-failure counts as `fail`; a timeout is `warn` and never pauses. Ollama, Agnes AI and kie.ai have no check in
-this repo, so each reads its result from the ONE external read point,
+**Model-provider OR gate (Ollama, OpenRouter, Agnes AI).** These three are weighed TOGETHER, and the update
+proceeds when **at least one of them is in good standing on that box**. It pauses only when every one of them that
+the box actually has configured failed. A provider is "configured" when a key resolves for it, or the box's own
+`openclaw.json` `models.providers` names it, or a fresh external result exists. A provider the client stopped using
+(no key, not in the model config) is `skipped`: never a failure, never a pause. One request per provider, never one
+per model:
+
+- OpenRouter: `GET https://openrouter.ai/api/v1/key` with the box's own key. 401/403, or a 200 whose
+  `limit_remaining` is 0 or less, is `fail`; a 200 with credit left is `ok`; a network error or timeout is `warn`
+  (fail open). The OpenRouter **embeddings** smoke is informational only: a key that answers `/key` but may not
+  embed for that organization (a 401 on `POST /api/v1/embeddings`) leaves standing `ok` and records "embeddings not
+  available for this key (this box's embedder is <provider>)". It is never a pause reason.
+- Ollama: with a cloud key, `GET https://ollama.com/v1/models`. With no cloud key, a local daemon is probed once at
+  `/api/tags` only when the box's model config names a loopback base. A key is never judged by `/api/tags`: that
+  endpoint is public and answers 200 for any key (measured trap, 2026-09-21).
+- Agnes AI: `GET https://apihub.agnes-ai.com/v1/models` with its key.
+
+The gate's verdict is recorded as `model_provider_gate` in `status.json` (`ok` / `warn` / `fail` / `skipped`) beside
+the per-provider rows. A single provider's `fail` under a passing gate is recorded and `enforced: false`; the one
+pause reason is `model provider standing`, set only when the gate itself is `fail`.
+
+**Gemini and kie.ai.** NOT model providers for the OR gate and unchanged. Gemini's `embedding_health` smoke embed
+is still its own gate: only an authentication, billing or quota failure counts as `fail`; a timeout is `warn` and
+never pauses. kie.ai has no check in this repo, so it reads its result from the ONE external read point,
 `<OpenClaw root>/provider-standing.json` (override: `FLEET_PROVIDER_STANDING_FILE`), shape
 `{"<provider>": {"status": "ok" | "fail", "checked_at": "<UTC ISO>", "detail": "..."}}`, ignored when older than
-8 days. With no check and no entry the provider is recorded as `external-check-not-wired`: never blocking, no
-API is invented. The same read point is also consulted for Gemini and OpenRouter when the repo check is
-inconclusive.
+8 days. With no check and no entry it is recorded as `external-check-not-wired`: never blocking, no API is invented.
+The same read point is consulted for every provider when no other evidence exists (a stale entry is ignored).
 
 **Notices.** One note per issue per ISO week through the client's own Telegram agent (`openclaw message send`,
 to the owner chat in `.workforce-build-state.json`), signed "Steph, BlackCEO Fleet Manager", recorded in

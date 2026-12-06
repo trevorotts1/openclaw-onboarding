@@ -1,3 +1,9 @@
+### v1.0.25 -- ENGINE-PIN.sha256 restamped; pin drift now fails CI (2026-12-06)
+
+- ENGINE-PIN.sha256 was stale since the G3 lockstep bump of ENGINE-MANIFEST.json skill_version (a pinned file). The updater's stamp-pin re-stamped the pin on the box, so the box copy no longer matched the source tree and the A2.5 early content-gate stopped the install. Pin restamped with `verify.sh stamp-pin`.
+- ENGINE-MANIFEST.json skill_version v1.0.23 -> v1.0.25 (lockstep with skill-version.txt, which verify.sh requires; the manifest is in the ENGINE-PIN set). No behaviour change, no SOP or content removed.
+- New fast-guards guard `engine-pin-guard` recomputes every skill ENGINE-PIN.sha256 with its own stamp-pin tool and fails the PR on drift.
+
 ### v1.0.20 -- G3 lockstep roll for the batch fold (no behaviour change) (2026-11-09)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.

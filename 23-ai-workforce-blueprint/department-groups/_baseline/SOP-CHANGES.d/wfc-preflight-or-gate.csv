@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_index.json,23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_index.json,7577b506daf5389a35baf255c47965a2785dbbf89f1216247288605e10d4d5e7,338519e08821ad18bc771db977537a8b9a9cfde8bf3f2d225eb01c0914639060,WFC-PREFLIGHT-OR-GATE,"preflight OR gate: version stamp 28.0.0 to 28.0.1 only; no SOP line changed or removed (PR 4073)"
