@@ -229,6 +229,15 @@ _should_exclude() {
     # model-map.json above.
     install-status.txt)
       return 0 ;;
+    # ENGINE-PIN RE-STAMP (BFR 20261206T090546Z-bfr, openclaw-jdbv): update-skills.sh
+    # runs `verify.sh stamp-pin` on every box right after it copies skill 59, which
+    # rewrites ENGINE-PIN.sha256 on the DEST side. If the committed pin is ever stale
+    # relative to the enforcement set, SRC != DEST and A2.5/A3 withhold the version
+    # stamp fleet-wide (59-anthology-engine: expected=36e5... found=f9eb...). The pin
+    # is a derived value, re-stamped by design and enforced by verify.sh (DRIFT
+    # recompute) and the entry's AF-AE-HASH-PIN gate, so it is excluded on BOTH sides.
+    ENGINE-PIN.sha256)
+      return 0 ;;
   esac
   case "$f" in
     */.git/*) return 0 ;;
