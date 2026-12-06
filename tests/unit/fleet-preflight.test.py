@@ -95,8 +95,18 @@ class Base(unittest.TestCase):
                   "FLEET_PREFLIGHT_MAC_LEVEL", "FLEET_PREFLIGHT_PSI_SOME", "FLEET_PREFLIGHT_PSI_FULL"):
             os.environ.pop(k, None)
         os.environ["FLEET_PROVIDER_STANDING_FILE"] = str(self.box.root / "provider-standing.json")
-        # No test may reach a real provider: the repo smoke checks are replaced.
+        # No test may reach a real provider: the repo smoke checks are replaced, and
+        # every network probe is refused by a fake transport (a real local Ollama on
+        # the machine running the test would otherwise answer /api/tags and decide
+        # the model-provider gate).
         m = mock.patch.object(fp, "_repo_smoke", return_value=None)
+        m.start(); self.addCleanup(m.stop)
+        m = mock.patch.object(fp, "_get_json", return_value=(0, None, "ConnectionRefusedError"))
+        m.start(); self.addCleanup(m.stop)
+        # Nor may it read this machine's real key stores: by default NO provider key
+        # resolves, so a provider counts as configured only through its config or the
+        # external read point -- which is what the assertions below describe.
+        m = mock.patch.object(fp, "_resolve_key", return_value="")
         m.start(); self.addCleanup(m.stop)
         # Quiet memory by default so each test isolates one check.
         os.environ.update(FLEET_PREFLIGHT_MEM_FREE_PCT="60", FLEET_PREFLIGHT_MAC_LEVEL="1",
@@ -213,13 +223,19 @@ class Providers(Base):
         (self.box.root / "provider-standing.json").write_text(json.dumps(
             {k: {"status": v, "checked_at": stamp, "detail": "x"} for k, v in entries.items()}))
 
-    def test_providers_without_a_check_or_a_source_are_external_check_not_wired_and_do_not_block(self):
+    def test_unconfigured_providers_are_skipped_and_never_block(self):
+        """AMENDMENT 2026-12-06: a provider the box does not use (no key, not in its
+        model config, no external result) is SKIPPED -- never a failure, never a pause.
+        kie.ai is not a model provider for the OR gate and keeps its own gate."""
         os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
         r = self.run_pf()
         pv = r["checks"]["providers"]
-        for p in ("ollama", "agnes", "kie"):
-            self.assertEqual(pv[p]["status"], "external-check-not-wired")
-        self.assertEqual((pv["gemini"]["status"], pv["openrouter"]["status"]), ("not-configured", "not-configured"))
+        for p in ("ollama", "agnes", "openrouter"):
+            self.assertEqual(pv[p]["status"], "skipped", p)
+            self.assertEqual(pv[p]["source"], "not-configured", p)
+        self.assertEqual(pv["kie"]["status"], "external-check-not-wired")
+        self.assertEqual(pv["gemini"]["status"], "not-configured")
+        self.assertEqual(r["checks"]["model_provider_gate"]["status"], "skipped")
         self.assertEqual(r["status"], "proceed")
 
     def test_external_fail_pauses_after_the_enforce_date_and_only_warns_before(self):
@@ -243,7 +259,9 @@ class Providers(Base):
         (self.box.root / "provider-standing.json").write_text(json.dumps(
             {"ollama": {"status": "fail", "checked_at": "2026-10-01T00:00:00Z"}}))
         r = self.run_pf()
-        self.assertEqual((r["status"], r["checks"]["providers"]["ollama"]["status"]), ("proceed", "external-check-not-wired"))
+        # A stale result is no evidence at all: ollama is not configured here, so it
+        # is skipped and nothing pauses.
+        self.assertEqual((r["status"], r["checks"]["providers"]["ollama"]["status"]), ("proceed", "skipped"))
 
     def test_repo_smoke_auth_failure_is_a_fail_and_a_network_blip_is_only_a_warn(self):
         os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
@@ -256,16 +274,225 @@ class Providers(Base):
 
     def test_the_smoke_classifier_never_calls_a_timeout_an_auth_failure(self):
         def eh(msg):
-            return mock.Mock(load_openclaw_json=lambda r: {}, _get_api_key=lambda k, c=None: "k" * 30,
+            return mock.Mock(load_openclaw_json=lambda r: {},
                              _smoke_embed_google=lambda k: (False, msg))
         for msg, want in (("smoke FAILED: TimeoutError: timed out", "warn"),
                           ("smoke FAILED: HTTPError: HTTP Error 402: Payment Required, insufficient credit", "fail"),
                           ("smoke FAILED: HTTPError: HTTP Error 403: Forbidden", "fail")):
             with mock.patch.dict(sys.modules, {"embedding_health": eh(msg)}):
-                self.assertEqual(ORIG_SMOKE("gemini", self.box.root)[0], want, msg)
+                with mock.patch.object(fp, "_resolve_key", lambda p, c: "k" * 30):
+                    self.assertEqual(ORIG_SMOKE("gemini", self.box.root)[0], want, msg)
         with mock.patch.dict(sys.modules, {"embedding_health": eh("x")}):
-            with mock.patch.object(sys.modules["embedding_health"], "_get_api_key", lambda k, c=None: None):
+            with mock.patch.object(fp, "_resolve_key", lambda p, c: ""):
                 self.assertIsNone(ORIG_SMOKE("gemini", self.box.root))
+
+
+class OpenRouterStanding(Base):
+    """OpenRouter standing is the KEY's standing (GET /api/v1/key), never its embeddings;
+    and (AMENDMENT 2026-12-06) the model providers are weighed by an OR gate: the update
+    proceeds while AT LEAST ONE of Ollama / OpenRouter / Agnes is in good standing. A pause
+    needs all three of the box's configured ones to fail.
+    Order: supervisor/ORDER-preflight-openrouter-false-pause.md (Trevor's words in its
+    AMENDMENT section)."""
+
+    KEY = "test-openrouter-key-" + "a1b2c3d4" * 3   # key-shaped; may never appear in any output
+
+    def transport(self, routes):
+        """A fake _get_json. `routes` maps a URL fragment -> (status, body, err), or the
+        callable (url, key) -> (status, body, err). Matched by substring, first wins."""
+        calls = []
+
+        def fake(url, key=""):
+            self.assert_not_leaked(url)
+            calls.append((url, key))
+            for frag, reply in routes.items():
+                if frag in url:
+                    return reply(url, key) if callable(reply) else reply
+            return 0, None, "ConnectionRefusedError"
+        fake.calls = calls
+        return fake
+
+    def keys(self, providers=("ollama", "openrouter", "agnes")):
+        """A _resolve_key stand-in: a key resolves for exactly the named providers.
+        Base stubs _resolve_key to "" so no real box store is read; every test in
+        this class replaces that stub with this table."""
+        wanted = set(providers)
+
+        def resolve(provider, cfg):
+            return self.KEY if provider in wanted else ""
+        return resolve
+
+    def eh(self, emb=(False, 'openrouter/text-embedding-3-small smoke FAILED: HTTPError: 401')):
+        """embedding_health stand-in: the two smokes are fake; key resolution is not
+        consulted here (see keys())."""
+        return mock.Mock(
+            load_openclaw_json=lambda r: {},
+            _smoke_embed_openrouter=lambda k: emb,
+            _smoke_embed_google=lambda k: (True, "gemini-embedding-2 smoke OK: 3072-dim vector"),
+            _resolve_memory_search_provider=lambda cfg: "gemini")
+
+    def assert_not_leaked(self, text):
+        for chunk in (self.KEY, self.KEY[-24:]):
+            self.assertNotIn(chunk, str(text), "an OpenRouter key reached output")
+
+    def run_with(self, routes, providers=("ollama", "openrouter", "agnes"),
+                 cfg=None):
+        """Run the checks phase: a fake transport, a fake embedding_health, and a
+        key table naming which providers this box has. No real key store is read."""
+        eh = self.eh()
+        eh.load_openclaw_json = lambda r: (cfg or {})
+        with mock.patch.dict(sys.modules, {"embedding_health": eh}):
+            with mock.patch.object(fp, "_repo_smoke", ORIG_SMOKE):   # Base stubs it out
+                with mock.patch.object(fp, "_resolve_key", self.keys(providers)):
+                    with mock.patch.object(fp, "_get_json", self.transport(routes)):
+                        return fp.run("checks", self.box.root, "unknown", True, "r1")
+
+    def prov(self, r, p="openrouter"):
+        return r["checks"]["providers"][p]
+
+    def gate(self, r):
+        return r["checks"]["model_provider_gate"]
+
+    OK_KEY = (200, {"data": {"label": "x", "limit": 1000, "limit_remaining": 747.42}}, "")
+    OK_MODELS = (200, {"data": [{"id": "m"}]}, "")
+
+    # ---- base order (2026-12-06 morning): /key decides, embeddings never pause ----
+
+    def test_openrouter_key_200_plus_embeddings_401_is_not_paused(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": self.OK_KEY, "agnes-ai.com": self.OK_MODELS})
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        p = self.prov(r)
+        self.assertEqual((p["status"], p["source"]), ("ok", "repo-probe"))
+        self.assertIn("embeddings not available for this key", p["detail"])
+        self.assertIn("gemini", p["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_openrouter_key_401_alone_no_longer_pauses_when_agnes_is_ok(self):
+        """The AMENDMENT changes this case from the base order: one failed model
+        provider is not a pause while another is in good standing."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (401, None, ""), "agnes-ai.com": self.OK_MODELS})
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        self.assertEqual(self.prov(r)["status"], "fail")
+        self.assertEqual(self.gate(r)["status"], "ok")
+        self.assertIn("401", self.prov(r)["detail"])
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_openrouter_key_200_with_zero_remaining_still_fails_its_probe(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (200, {"data": {"limit": 1000, "limit_remaining": 0}}, ""),
+                           "agnes-ai.com": self.OK_MODELS})
+        self.assertEqual(self.prov(r)["status"], "fail")
+        self.assertIn("limit_remaining", self.prov(r)["detail"])
+        self.assertEqual(r["status"], "proceed")   # Agnes carries the gate
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_openrouter_timeout_is_a_warn_not_a_fail(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (0, None, "TimeoutError")}, providers=())
+        p = self.prov(r)
+        self.assertEqual((p["status"], p["source"]), ("skipped", "not-configured"))   # no key -> skipped
+        r2 = self.run_with({"openrouter.ai": (0, None, "TimeoutError"), "agnes-ai.com": self.OK_MODELS})
+        p2 = self.prov(r2)
+        self.assertEqual(p2["status"], "warn")
+        self.assertIn("fail open", p2["detail"])
+        self.assertEqual(r2["status"], "proceed")
+
+    # ---- AMENDMENT (Trevor, 2026-12-06 ~4:45 AM): the OR gate ----
+
+    def test_openrouter_401_with_ollama_ok_is_not_paused(self):
+        """Trevor's first amendment case: OpenRouter 401 + Ollama ok -> NOT paused."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (401, None, ""), "ollama.com": self.OK_MODELS})
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        self.assertEqual(self.prov(r)["status"], "fail")
+        self.assertEqual(self.prov(r, "ollama")["status"], "ok")
+        self.assertEqual(self.gate(r)["status"], "ok")
+        self.assertEqual(self.gate(r)["configured"], ["ollama", "openrouter", "agnes"])
+
+    def test_all_three_fail_pauses(self):
+        """Second amendment case: every configured model provider fails -> paused."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (401, None, ""),
+                           "ollama.com": (401, None, ""),
+                           "agnes-ai.com": (401, None, "")})
+        self.assertEqual(r["status"], "paused-preflight")
+        self.assertEqual(r["pause_reasons"], ["model provider standing"])
+        self.assertEqual(self.gate(r)["status"], "fail")
+        self.assertEqual({p: self.prov(r, p)["status"] for p in fp.MODEL_PROVIDERS},
+                         {"ollama": "fail", "openrouter": "fail", "agnes": "fail"})
+        self.assert_not_leaked(json.dumps(r))
+
+    def test_only_agnes_configured_and_ok_is_not_paused(self):
+        """Third amendment case: only Agnes configured, and ok -> NOT paused. The other
+        two are skipped (the client stopped using them), never failures."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"agnes-ai.com": self.OK_MODELS}, providers=("agnes",))
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        self.assertEqual(self.prov(r, "agnes")["status"], "ok")
+        for p in ("ollama", "openrouter"):
+            self.assertEqual(self.prov(r, p)["status"], "skipped", p)
+        self.assertEqual(self.gate(r)["status"], "ok")
+        self.assertEqual(self.gate(r)["configured"], ["agnes"])
+
+    def test_no_openrouter_key_configured_is_skipped_not_a_failure(self):
+        """Fourth amendment case: no OpenRouter key -> OpenRouter skipped, not a failure,
+        and it is not even probed (no request is made for it)."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        t = self.transport({"ollama.com": self.OK_MODELS})
+        with mock.patch.dict(sys.modules, {"embedding_health": self.eh()}):
+            with mock.patch.object(fp, "_repo_smoke", ORIG_SMOKE):
+                with mock.patch.object(fp, "_resolve_key", self.keys(("ollama", "agnes"))):
+                    with mock.patch.object(fp, "_get_json", t):
+                        r = fp.run("checks", self.box.root, "unknown", True, "r1")
+        self.assertEqual(self.prov(r)["status"], "skipped")
+        self.assertEqual(self.prov(r)["source"], "not-configured")
+        self.assertEqual([u for u, _k in t.calls if "openrouter.ai" in u], [],
+                         "OpenRouter was probed although the box has no key for it")
+        self.assertEqual(r["status"], "proceed")
+
+    def test_one_request_per_provider_never_per_model(self):
+        """The amendment's rule: ONE request per provider. Three probes, three calls."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        t = self.transport({"openrouter.ai": self.OK_KEY, "ollama.com": self.OK_MODELS,
+                            "agnes-ai.com": self.OK_MODELS})
+        with mock.patch.dict(sys.modules, {"embedding_health": self.eh()}):
+            with mock.patch.object(fp, "_repo_smoke", ORIG_SMOKE):
+                with mock.patch.object(fp, "_resolve_key", self.keys()):
+                    with mock.patch.object(fp, "_get_json", t):
+                        fp.run("checks", self.box.root, "unknown", True, "r1")
+        hosts = sorted({u.split("/")[2] for u, _k in t.calls})
+        self.assertEqual(hosts, ["apihub.agnes-ai.com", "ollama.com", "openrouter.ai"], t.calls)
+        self.assertEqual(len(t.calls), 3, f"expected one request per provider, saw {t.calls}")
+
+    def test_kie_and_gemini_keep_their_own_gates(self):
+        """The OR gate covers Ollama/OpenRouter/Agnes only. A kie.ai external failure
+        and a Gemini smoke failure still pause on their own, with their own reasons."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        (self.box.root / "provider-standing.json").write_text(json.dumps(
+            {"kie": {"status": "fail", "checked_at": "2026-11-06T00:00:00Z", "detail": "402"}}))
+        r = self.run_with({"openrouter.ai": self.OK_KEY})
+        self.assertIn("kie.ai standing", r["pause_reasons"])
+        self.assertNotIn("model provider standing", r["pause_reasons"])
+
+    def test_the_gate_alone_names_the_pause_and_the_note_is_one_per_week(self):
+        """All three fail: one pause reason, and at most one model-provider note."""
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        r = self.run_with({"openrouter.ai": (401, None, ""), "ollama.com": (401, None, ""),
+                           "agnes-ai.com": (401, None, "")})
+        self.assertEqual(r["pause_reasons"], ["model provider standing"])
+        self.assertEqual(r["notices"].get("provider:model"), "sent")
+        for p in fp.MODEL_PROVIDERS:
+            self.assertNotIn(f"provider:{p}", r["notices"], "per-provider note alongside the gate note")
+
+    def test_grace_week_warns_for_all_three_failing_without_pausing(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-10-30"
+        r = self.run_with({"openrouter.ai": (401, None, ""), "ollama.com": (401, None, ""),
+                           "agnes-ai.com": (401, None, "")})
+        self.assertEqual((r["status"], r["grace_active"]), ("proceed", True))
+        self.assertEqual(self.gate(r)["status"], "fail")
+        self.assertIn(fp.GRACE_TEXT, self.box.messages()[-1]["text"])
 
 
 class Notices(Base):
