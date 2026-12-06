@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.5.0
+# oc-atomic-upgrade.sh — v1.6.0
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -73,6 +73,22 @@
 #      check and the state database proves every finding is a plain folder move (oc-schema-migrate.py
 #      workspace-moves), doctor is re-run ONCE with --force, which lets it transfer the records (database
 #      rows only). Anything else rolls back with the blocked paths named.
+#
+# TWO MORE (v1.6.0, same box and day)
+# late The 9:41 AM Eastern roll ran doctor for the whole 900s bound, doctor printed "Doctor complete." and
+#      was killed seconds later during its own cleanup, and the run rolled back. Doctor takes 12-15 minutes
+#      on that box. The default bound is now 3000s, and a doctor killed at the bound AFTER it printed
+#      "Doctor complete." (with no failing check) is not a failure: every check after doctor (model/provider
+#      names, `config validate`, the moved-workspace re-check, the gateway start and stability proofs) still
+#      decides.
+# rebind  `--rebind-workspaces`: the same verified moved-workspace rebind on the INSTALLED build, with no
+#      install. The ten-department migration (23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py,
+#      run by update-skills.sh) calls it after it moves department folders, because on OpenClaw 2026.12.x the
+#      moved department agents refuse every message ("This agent's workspace state needs repair") until
+#      doctor rebinds their records. It reuses the whole window: lock, app quit, gateway bootout and proof,
+#      config backup, `oc-schema-migrate.py workspace-moves` (every finding a plain folder move, before and
+#      after the stop), then `openclaw doctor --fix --non-interactive --force` once, then config validate,
+#      gateway start, stability, /healthz, and a re-check that 0 workspaces are still repointed.
 #
 # ═══════════════════════════════════════════════════════════════════════════
 # THE FOUR FACTS THAT DICTATE THE ORDER OF OPERATIONS
@@ -166,6 +182,16 @@
 #
 #   oc-atomic-upgrade.sh --upgrade [--target-version X.Y.Z] [--dry-run]
 #       The atomic procedure. --dry-run prints the plan and touches nothing.
+#
+#   oc-atomic-upgrade.sh --rebind-workspaces [--dry-run]
+#       v1.6.0. No install: rebinds OpenClaw's saved workspace records for
+#       department folders that were moved with a symlink left at the old path,
+#       on the installed build, gateway stopped (launchd boxes only). Read-only
+#       first: nothing repointed = exit 0 with nothing stopped; any move that is
+#       not a plain folder move = exit 78 with the paths named, nothing stopped.
+#       Prints "WORKSPACE_REBIND repointed=N ..." as its last summary line.
+#       Same exit codes as --upgrade (79 inside a container; 78 also for a
+#       supervisor other than launchd).
 #       exit 0 = upgraded (or already correct), 78 = REFUSED / rolled back
 #       (box left exactly as found), 70 = ROLLBACK FAILED (needs a human now),
 #       or the new binary is unhealthy after the migration and rollback is unsafe,
@@ -212,8 +238,11 @@
 #                                    job later; the default (25) outlasts launchd's
 #                                    20s ExitTimeOut. 0 disables (and says so).
 #   OC_ATOMIC_DOCTOR_TIMEOUT         seconds `doctor --fix --non-interactive` may run
-#                                    before it is killed and the upgrade rolls back
-#                                    (default 900; it backs up and migrates databases)
+#                                    before it is killed (default 3000; v1.6.0, was 900:
+#                                    it backs up and migrates databases, and takes 12-15
+#                                    minutes on the operator Mac mini). Killed BEFORE it
+#                                    printed "Doctor complete." = roll back; killed after
+#                                    it, with no failing check = the later checks decide
 #   OC_ATOMIC_FTS_TIMEOUT            seconds the FTS5 index repair that runs just before doctor may
 #                                    take before it is killed and the upgrade rolls back (default 1500)
 #   OC_ATOMIC_DOCTOR_LOOP_LINES      how many times doctor may print the SAME module-load error
@@ -254,7 +283,7 @@
 
 set -uo pipefail
 
-VERSION="1.5.0"
+VERSION="1.6.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -273,7 +302,7 @@ NPM_BIN="${OC_ATOMIC_NPM:-npm}"
 BOOTOUT_TIMEOUT="$(_uint "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" 60)"
 HEALTH_TIMEOUT="$(_uint "${OC_ATOMIC_HEALTH_TIMEOUT:-}" 60)"
 SETTLE_SECONDS="$(_uint "${OC_ATOMIC_SETTLE_SECONDS:-}" 25)"
-DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 900)"
+DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 3000)"
 DOCTOR_LOOP_LINES="$(_uint "${OC_ATOMIC_DOCTOR_LOOP_LINES:-}" 5)"
 FTS_TIMEOUT="$(_uint "${OC_ATOMIC_FTS_TIMEOUT:-}" 1500)"
 APP_TIMEOUT="$(_uint "${OC_ATOMIC_APP_TIMEOUT:-}" 180)"
@@ -308,6 +337,7 @@ SUP_ENTRY=""
 SUP_SOURCE=""     # launchd | systemd ("" = no supervisor definition)
 SUP_UNIT=""       # definition handle: the plist/unit path, or container:<name> for docker
 DOCTOR_WHY=""     # why _migrate_state_with_doctor failed (the rollback reason)
+DOCTOR_LATE=0     # v1.6.0: 1 when doctor was killed at its bound AFTER printing "Doctor complete." (not a failure by itself)
 DOCTOR_RAN=0      # 1 once `doctor --fix` exited 0: config and databases are migrated, the old build never goes back (_keep_new_binary)
 PLUGIN_QUARANTINED=""   # plugin ids whose entry this run set enabled=false (#24); the rollback undoes them with the config
 PLUGIN_RECORD=""        # <root>/oc-atomic-plugin-quarantine.jsonl, the durable record of that
@@ -1846,6 +1876,27 @@ _migrate_state_with_doctor() {
   _repair_fts5 || return 1
   out="$(mktemp "${TMPDIR:-/tmp}/oc-doctor.XXXXXX")" || {
     DOCTOR_WHY="could not create a temp file for the doctor output"; return 1; }
+  # v1.6.0 --rebind-workspaces: the read-only proof is taken AGAIN now that the gateway is stopped (the
+  # first one ran against a live box before anything was touched). Every finding must still be a plain
+  # folder move; only then is --force given, on the FIRST doctor run (no slow unforced run to watch refuse).
+  if [ "$MODE" = "rebind" ]; then
+    wsf="$(mktemp "${TMPDIR:-/tmp}/oc-wsmoves.XXXXXX" 2>/dev/null)" || wsf=/dev/null
+    python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" > "$wsf" 2>&1; wrc=$?
+    sed 's/^/    ws| /' "$wsf"
+    WORKSPACE_REPORT="$(sed -n 's/^WORKSPACE_MOVES //p' "$wsf" | tail -1)"
+    if [ "$wrc" -ne 0 ]; then
+      DOCTOR_WHY="the moved-workspace check no longer passes with the gateway stopped ($(grep '^BLOCKED \|^UNDETERMINED' "$wsf" | head -5 | tr '\n' ';' | sed 's/;$//')) - doctor was NOT run, nothing was forced"
+      rm -f "$out"; [ "$wsf" = /dev/null ] || rm -f "$wsf"
+      return 1
+    fi
+    [ "$wsf" = /dev/null ] || rm -f "$wsf"
+    if printf '%s' "$WORKSPACE_REPORT" | grep -q '^repointed=[1-9]'; then
+      force="--force"
+      _say "every repointed workspace is a plain folder move ($WORKSPACE_REPORT) - doctor runs ONCE with --force so it rebinds them (database rows only)"
+    else
+      _say "nothing is repointed any more ($WORKSPACE_REPORT) - doctor runs without --force"
+    fi
+  fi
   # Doctor rewrites retired config keys: record that BEFORE it runs so the rollback restores the config.
   [ -f "$OC_CONFIG" ] && STATE_CONFIG_CHANGED=1
   while :; do
@@ -1855,6 +1906,17 @@ _migrate_state_with_doctor() {
     OC_BOUNDED_LOOP_RE='ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find (module|package) ' OC_BOUNDED_LOOP_N="$DOCTOR_LOOP_LINES" \
       _run_bounded "$DOCTOR_TIMEOUT" "$out" openclaw doctor --fix --non-interactive $force; rc=$?
     tail -n 40 "$out" | _mask_secrets | sed 's/^/    | /'
+    # v1.6.0: killed at the bound AFTER doctor printed "Doctor complete." and with no failing check = doctor
+    # had finished its work and was in its own cleanup (the 2026-12-06 9:41 AM roll: "Doctor complete." then
+    # "Command interrupted by SIGTERM. Waiting for cleanup", killed at 900s, rolled back for nothing). That is
+    # not a failure by itself: it is treated as an exit 0, so everything after doctor still has to pass (the
+    # model/provider names, the moved-workspace re-check, `config validate`, the gateway start, stability,
+    # /healthz and the target build). Killed BEFORE "Doctor complete." stays a failure.
+    if [ "$rc" -eq 124 ] && grep -q 'Doctor complete\.' "$out" 2>/dev/null \
+       && ! grep -q 'Failing check ' "$out" 2>/dev/null; then
+      DOCTOR_LATE=1; rc=0
+      _warn "doctor printed \"Doctor complete.\" and was then killed at the ${DOCTOR_TIMEOUT}s bound during its own cleanup - not counted as a failure; every check after doctor still decides"
+    fi
     refused=0
     if grep -qF 'sanitized archive is missing or truncated' "$out" 2>/dev/null \
        || grep -qF 'sanitized archive changed after checkpoint' "$out" 2>/dev/null; then
@@ -1947,6 +2009,15 @@ _migrate_state_with_doctor() {
     wsf="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1 | tail -1)"
     WORKSPACE_REPORT="moved workspace folders rebound by doctor --fix --force (before: $WORKSPACE_REPORT; after: ${wsf#WORKSPACE_MOVES })"
     _ok "$WORKSPACE_REPORT"
+  fi
+  # v1.6.0 --rebind-workspaces: the rebind is the whole point of the run, so "doctor exited 0" is not the
+  # proof; the state database is. Anything still repointed (or unreadable) fails the run, named.
+  if [ "$MODE" = "rebind" ]; then
+    wsf="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1)"
+    if ! printf '%s\n' "$wsf" | grep -q '^WORKSPACE_MOVES repointed=0 '; then
+      DOCTOR_WHY="doctor --fix${force:+ $force} exited 0 but the state database still shows repointed workspaces ($(printf '%s\n' "$wsf" | grep '^MOVE \|^BLOCKED \|^UNDETERMINED\|^WORKSPACE_MOVES ' | head -6 | tr '\n' ';' | sed 's/;$//'))"
+      return 1
+    fi
   fi
   return 0
 }
@@ -2381,7 +2452,8 @@ do_upgrade() {
   # ── any measurement and any npm/curl call, so a refusal costs the box and the
   # ── network nothing. In enforce mode an unset/invalid pin returns 78 here and
   # ── the `npm view openclaw version` fallback is never reached.
-  if ! _npm_pin_apply; then
+  # ── v1.6.0 --rebind-workspaces installs nothing, so no npm pin applies to it.
+  if [ "$MODE" != "rebind" ] && ! _npm_pin_apply; then
     case "$OC_NPM_PIN_REASON" in
       NPM_PIN_TARGET_CONFLICT)
         _refuse_banner \
@@ -2413,7 +2485,7 @@ do_upgrade() {
   # unpinned Saturday cron can see the roll that owns the box and stand down
   # instead of racing it (mac.MAC-2). A pinned upgrade (self-update passes
   # --target-version) skips the unpinned probe: the acquire below is enough.
-  if [ -z "${TARGET_VERSION:-}" ] && _unpinned_foreign_writer; then
+  if [ "$MODE" != "rebind" ] && [ -z "${TARGET_VERSION:-}" ] && _unpinned_foreign_writer; then
     _refuse_banner \
       "This upgrade is UNPINNED (no --target-version, so the target would be whatever npm says right now) and ANOTHER UPDATER ALREADY OWNS THIS BOX: $_UPW_WHY. Two writers must never migrate the same installation." \
       "Nothing was changed. Stand down and let the running update finish."
@@ -2458,6 +2530,14 @@ do_upgrade() {
       "Nothing was changed."
     return 78
   fi
+  # v1.6.0: the rebind runs doctor, and this script runs doctor on a launchd box only (its state
+  # database is where this script can see and stop its holders).
+  if [ "$MODE" = "rebind" ] && [ "$SUPERVISOR" != "launchd" ]; then
+    _refuse_banner \
+      "--rebind-workspaces runs \`openclaw doctor --fix --force\` with the gateway stopped, and this script does that on a launchd box only; this gateway's supervisor is '$SUPERVISOR'." \
+      "Nothing was changed. On this box, stop the gateway, run \`openclaw doctor --fix --force --non-interactive\` where its state lives, start the gateway, and confirm \`python3 $MIGRATOR workspace-moves <root>/state/openclaw.sqlite\` reports repointed=0."
+    return 78
+  fi
   if [ "$SUPERVISOR" = "docker" ]; then
     # CAN016: the blanket refusal's premise (binary lives in the image) is FALSE
     # on the fleet's real layout — the openclaw package sits on a bind-mounted
@@ -2489,7 +2569,7 @@ do_upgrade() {
       "Nothing was changed. Upgrade the install (${SUP_PKG_ROOT:-the unit ExecStart path}) and restart the gateway by hand (systemctl restart), then confirm the new pid and /healthz."
     return 78
   fi
-  if ! command -v "$NPM_BIN" >/dev/null 2>&1; then
+  if [ "$MODE" != "rebind" ] && ! command -v "$NPM_BIN" >/dev/null 2>&1; then
     _refuse_banner "npm ($NPM_BIN) is NOT ON PATH, so the binary cannot be installed or rolled back." \
       "Nothing was changed. Refusing to start a procedure whose rollback is already impossible."
     return 78
@@ -2502,6 +2582,8 @@ do_upgrade() {
     return 78
   fi
 
+  # v1.6.0 --rebind-workspaces: the "target" is the build that is installed now; nothing is installed.
+  [ "$MODE" = "rebind" ] && TARGET_VERSION="$OLD_VERSION"
   if [ -z "$TARGET_VERSION" ]; then
     TARGET_VERSION="$("$NPM_BIN" view openclaw version 2>/dev/null | tr -d '[:space:]')"
   fi
@@ -2534,13 +2616,41 @@ do_upgrade() {
   _say "version   : $OLD_VERSION (measured)  ->  $TARGET_VERSION (target)"
   _say "config    : $OC_CONFIG  [shape: $shape]"
 
+  # ── v1.6.0 --rebind-workspaces: READ-ONLY FIRST, against the live box. Nothing repointed = nothing to
+  # ── do (exit 0, nothing stopped). Any finding that is not a plain folder move = refuse with the paths
+  # ── named (exit 78, nothing stopped). Unreadable = undetermined (exit 3). Only "every finding is a plain
+  # ── folder move" goes on to the stopped-gateway window below.
+  if [ "$MODE" = "rebind" ]; then
+    local wsout wsrc
+    wsout="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1)"; wsrc=$?
+    printf '%s\n' "$wsout" | sed 's/^/    ws| /'
+    WORKSPACE_REPORT="$(printf '%s\n' "$wsout" | sed -n 's/^WORKSPACE_MOVES //p' | tail -1)"
+    case "$wsrc" in
+      0) ;;
+      1) _refuse_banner \
+           "At least one repointed workspace is NOT a plain folder move (BLOCKED lines above: $(printf '%s\n' "$wsout" | grep '^BLOCKED ' | head -5 | tr '\n' ';' | sed 's/;$//')). \`doctor --force\` would merge or move records this script cannot prove safe." \
+           "Nothing was changed. Fix those paths (restore the original folder or link), then re-run --rebind-workspaces."
+         echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=blocked"
+         return 78 ;;
+      *) _err "the moved-workspace check is UNDETERMINED: $(printf '%s\n' "$wsout" | tail -1) - nothing was changed"
+         echo "WORKSPACE_REBIND undetermined result=undetermined"
+         return 3 ;;
+    esac
+    if ! printf '%s' "$WORKSPACE_REPORT" | grep -q '^repointed=[1-9]'; then
+      _ok "no workspace is repointed ($WORKSPACE_REPORT) - nothing to rebind, nothing was stopped"
+      echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-repointed=0} result=nothing-to-do"
+      return 0
+    fi
+    _say "rebind    : $WORKSPACE_REPORT on the installed build $OLD_VERSION (no install)"
+  fi
+
   # "Already on target" needs the supervisor's package at the target AND the live gateway process
   # launched from it AND /healthz 200 (_prove_gateway_on_target). A package at the target under a
   # gateway still running the old build (or no gateway at all) falls through to the full procedure,
   # which restarts the gateway and re-proves it.
   # The proof includes pid start >= package.json ctime, so an in-place reinstall with no restart
   # is not "already on target" either.
-  if [ "$OLD_VERSION" = "$TARGET_VERSION" ] && [ "$shape" != "LEGACY_LIST" ]; then
+  if [ "$MODE" != "rebind" ] && [ "$OLD_VERSION" = "$TARGET_VERSION" ] && [ "$shape" != "LEGACY_LIST" ]; then
     if ! _prove_gateway_on_target; then
       _warn "the package is at $TARGET_VERSION but the gateway is NOT proven running it (above) — running the full procedure to restart and re-prove it"
     # "Nothing to do" is only true if the installed build actually accepts the config.
@@ -2552,6 +2662,18 @@ do_upgrade() {
     fi
   fi
 
+  if [ "$DRY_RUN" = "1" ] && [ "$MODE" = "rebind" ]; then
+    echo ""
+    _say "DRY RUN — the rebind plan, in order, touching nothing (no install; the installed build $OLD_VERSION stays):"
+    echo "    1. write the maintenance lock  ($LOCK_FILE); quit the OpenClaw Mac app if it runs (now: $(_app_running && echo yes || echo no)); bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL; stop any orphan gateway holding the state database"
+    echo "    2. prove quiescence (no pid, config sha stable for ${QUIESCE_PROOF_SECONDS}s); back up the config"
+    echo "    3. re-run the read-only moved-workspace check with the gateway stopped; any finding that is not a plain folder move: roll back, paths named"
+    echo "    4. FTS5 repair as for an upgrade, then: openclaw doctor --fix --non-interactive --force (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s; killed after \"Doctor complete.\" is not a failure); model/provider names must be identical afterwards; the state database must then show repointed=0"
+    echo "    5. openclaw config validate; start $GATEWAY_LABEL; stable pid for ${STABILITY_SECONDS}s, /healthz 200, the launched package still $OLD_VERSION"
+    echo "    6. delete the config backup this run wrote; release the lock, re-arm $SELFHEAL_LABEL, reopen the Mac app"
+    echo "WORKSPACE_REBIND $WORKSPACE_REPORT result=dry-run"
+    return 0
+  fi
   if [ "$DRY_RUN" = "1" ]; then
     echo ""
     _say "DRY RUN — the plan, in order, touching nothing:"
@@ -2801,11 +2923,21 @@ do_upgrade() {
   _app_restore || true
 
   echo ""
+  if [ "$MODE" = "rebind" ]; then
+    _ok "WORKSPACE REBIND COMPLETE (no install; openclaw $(_measured_version) measured)"
+    _say "  workspaces: $WORKSPACE_REPORT"
+    [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
+    _say "  config : ${CONFIG_BACKUP:+backup retained at $CONFIG_BACKUP (could not be deleted)}${CONFIG_BACKUP_GONE:+backup deleted: $CONFIG_BACKUP_GONE}"
+    _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
+    echo "WORKSPACE_REBIND repointed=0 result=rebound"
+    return 0
+  fi
   _ok "ATOMIC UPGRADE COMPLETE"
   _say "  binary : $OLD_VERSION -> $(_measured_version) (measured)"
   _say "  config : ${CONFIG_BACKUP:+backup retained at $CONFIG_BACKUP (could not be deleted)}${CONFIG_BACKUP_GONE:+backup deleted: $CONFIG_BACKUP_GONE}"
   [ -z "$PLUGIN_QUARANTINED" ] || _say "  plugins: entry DISABLED because its module fails to load:$PLUGIN_QUARANTINED  (restore steps in $PLUGIN_RECORD)"
   [ -z "$WORKSPACE_REPORT" ] || _say "  workspaces: $WORKSPACE_REPORT"
+  [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
   _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
   return 0
 }
@@ -2816,6 +2948,7 @@ main() {
     case "$1" in
       --detect)  MODE="detect"; shift ;;
       --upgrade) MODE="upgrade"; shift ;;
+      --rebind-workspaces) MODE="rebind"; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
       --target-version)
         [ $# -ge 2 ] || { _err "--target-version needs a value"; exit 2; }
@@ -2824,10 +2957,13 @@ main() {
       *) _err "unknown argument: $1"; exit 2 ;;
     esac
   done
+  if [ "$MODE" = "rebind" ] && [ -n "$TARGET_VERSION" ]; then
+    _err "--rebind-workspaces installs nothing; --target-version does not apply"; exit 2
+  fi
   case "$MODE" in
     detect)  do_detect;  exit $? ;;
-    upgrade) do_upgrade; exit $? ;;
-    *) _err "one of --detect or --upgrade is required"; exit 2 ;;
+    upgrade|rebind) do_upgrade; exit $? ;;
+    *) _err "one of --detect, --upgrade or --rebind-workspaces is required"; exit 2 ;;
   esac
 }
 
