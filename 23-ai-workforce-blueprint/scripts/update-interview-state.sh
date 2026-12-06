@@ -582,10 +582,19 @@ if [ "$COMPLETE" = true ]; then
   # a fake department list would be a lie. We DO ensure departments[] exists as an
   # array sentinel so the resume cron and watchdog parse it cleanly, and we record
   # buildKickRequestedAt so the kick below is idempotent and auditable.
-  "$WORKFORCE_PYTHON" - "$STATE" "$PHASE" "$QNUM" "$ASKED_BY" "$PHASES_COMPLETE" "$NOW" <<'PYCOMPLETE'
+  "$WORKFORCE_PYTHON" - "$STATE" "$PHASE" "$QNUM" "$ASKED_BY" "$PHASES_COMPLETE" "$NOW" "$UPD_SCRIPT_DIR" <<'PYCOMPLETE'
 import json, os, sys, tempfile
 
-state_path, phase, qnum, asked_by, phases_complete, now = sys.argv[1:7]
+state_path, phase, qnum, asked_by, phases_complete, now, script_dir = sys.argv[1:8]
+
+# DONE-A: the receipt module ships in the repo-root scripts/ folder, which is
+# ../../scripts from here in a checkout and ../../../scripts on an installed box
+# (<openclaw>/skills/23-ai-workforce-blueprint/scripts -> <openclaw>/scripts).
+for _relative in (("..", ".."), ("..", "..", "..")):
+    _candidate = os.path.normpath(os.path.join(script_dir, *_relative, "scripts"))
+    if os.path.isfile(os.path.join(_candidate, "interview_receipt.py")):
+        sys.path.insert(0, _candidate)
+        break
 
 from workforce_state import read, commit
 data = read(state_path)
@@ -629,6 +638,19 @@ if data.get("closeoutStatus") is None:
 data["buildKickRequestedAt"] = now
 
 commit(state_path, data)
+
+# DONE-A: the receipt. This is the ONE moment completion is recorded, so this is
+# the one place the record is created — beside the state it was just written to,
+# naming the evidence and the verdict that were true now. Create-only: a retry
+# never restates an older completion, and a failure here is reported and skipped
+# because the completion itself already succeeded.
+try:
+    from interview_receipt import write_for_state as _write_receipt
+    _write_receipt(data, asked_by=asked_by, workspace=os.path.dirname(state_path),
+                   state_path=state_path)
+except Exception as _receipt_error:  # noqa: BLE001 — never fail a real completion
+    print(f"receipt: NOT written ({_receipt_error}); the completion itself is unaffected.",
+          file=sys.stderr)
 PYCOMPLETE
 else
   # Ordinary per-question stamp: the same write apply_interview_stamp() also
