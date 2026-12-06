@@ -2656,7 +2656,7 @@ kb_setup bmace clean
 PME="$(mac_app "$KST" u)"; echo "$APPVER_NEW" > "$KST/app_new_version"
 SPE="$( (bash -c 'until grep -q "^launchctl bootstrap" "$1/events" 2>/dev/null; do sleep 0.2; done; sleep 10' _ "$KST" >/dev/null 2>&1 </dev/null & echo $!) )"
 echo "$SPE" > "$KST/sparkle_pid"; echo "$SPE" >> "$KST/spawned.pids"
-echo "$SPE 1 $(id -u) $(cat "$KST/app_bundle")/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate ai.openclaw.mac /Users/x x" >> "$KST/ps_ax"
+echo "$SPE 1 $(id -u) $(cat "$KST/app_bundle")/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate ai.openclaw.mac $KH x" >> "$KST/ps_ax"
 OUTME="$(run_atomic "$KH" "$KS" "$KST")"; RCME=$?
 NME="$(app_now "$KST")"
 if [ "$RCME" -eq 0 ] && grep -q '^open -b ai.openclaw.mac sparkle_alive=no' "$KST/events" \
