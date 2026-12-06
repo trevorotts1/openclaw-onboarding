@@ -182,7 +182,7 @@
    "file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
    "old_line_sha256": "93c9edf329fa0c7c1dea321eee4e917c91ffa729d18e93e7d0dd821908de395a",
    "old_line_display": "\"local_workdir\": \"<client home path>/webinar-decks/<client-slug>/client-webinar-deck/2026-06-11/\",",
-   "reason": "Example line carried a client name in a /Users/ path; client names are banned in this repository. The de-named example is present in the same file.",
+   "reason": "Example line carried a client name in a home-directory path; client names are banned in this repository. The de-named example is present in the same file.",
    "status": "denamed",
    "replacing_file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
    "replacing_line": "\"local_workdir\": \"<run_dir>/\","
@@ -192,7 +192,7 @@
    "file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
    "old_line_sha256": "7bcdda18213969b8ae074db6cf54d0e1e327c35ae98eb1e0196a7f976b12ecff",
    "old_line_display": "\"local_media_library\": \"<client home path>/webinar-decks/<client-slug>/client-webinar-deck/2026-06-11/media-library/\",",
-   "reason": "Example line carried a client name in a /Users/ path; client names are banned in this repository. The de-named example is present in the same file.",
+   "reason": "Example line carried a client name in a home-directory path; client names are banned in this repository. The de-named example is present in the same file.",
    "status": "denamed",
    "replacing_file": ".claude/skills/signature-presentation/media-librarian-ghl-updater.md",
    "replacing_line": "\"local_media_library\": \"<run_dir>/working/media-library/\","
