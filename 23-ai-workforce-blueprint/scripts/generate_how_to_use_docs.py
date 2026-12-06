@@ -114,9 +114,28 @@ def _expected_text(dept, meta_table):
         md = title + newline + newline + line + newline + rest
     return md
 
+PREVIOUS_WORDING_MARK = "\n## Previous wording (kept word for word, not current)\n"
+
+
+def _split_previous_wording(text):
+    """Split a guide into (generated body, kept 'Previous wording' tail).
+
+    The tail holds SOP lines that were superseded but must never be lost. The
+    generator neither compares it nor overwrites it.
+    """
+    i = text.find(PREVIOUS_WORDING_MARK)
+    if i < 0:
+        return text, ""
+    return text[:i], text[i:]
+
+
 def _write_one(dept, meta_table):
     md = _expected_text(dept, meta_table)
     path = os.path.join(ROLE_LIBRARY, dept, DOC_NAME)
+    if os.path.isfile(path):
+        with open(path) as f:
+            _, tail = _split_previous_wording(f.read())
+        md = md + tail
     with open(path, "w") as f:
         f.write(md)
     return path, md
@@ -153,7 +172,7 @@ def main(argv):
                 continue
             expected = _expected_text(dept, meta_table=meta_table)
             with open(path) as f:
-                actual = f.read()
+                actual, _tail = _split_previous_wording(f.read())
             # A guide committed before the department line existed is still current:
             # release one does not regenerate the committed guides (row R-04).
             if actual not in (expected,

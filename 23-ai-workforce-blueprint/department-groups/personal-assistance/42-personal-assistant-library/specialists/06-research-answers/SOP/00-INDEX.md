@@ -77,3 +77,11 @@
 ---
 
 *Read each SOP in full before executing it. The SOP is your checklist. Follow it.*
+
+## Previous wording (kept word for word, not current)
+
+These lines were the earlier wording of this file. They are kept so no SOP line is ever lost. The current wording above is what is in force.
+
+```text
+**File:** `SOP/PA-06-01-Quick-Lookup.md`
+```
