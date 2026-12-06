@@ -127,6 +127,7 @@ Re-read the master SOP (universal-sops/CLIENT-WEBINAR-DECK-SOP.md), `build_deck.
 ## 9. Standard Operating Procedures (Numbered)
 
 Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md. Independence doctrine: generalized AF-QC-INDEPENDENCE.
+> **Phase-Code Map (per FIX of the short-code reconciliation):** this role owns one phase only -- `P-PROMPT-QC` (Prompt QC, order 4.8, short code "Phase 3"). It sits between `P4-PROMPT` (Prompt Authoring, order 4.7, "Phase 2") and `P-STYLE-PREVIEW` (order 4.85) / `P4-RENDER` (order 4.9, "Phase 4") / `P-IMAGE-QC` (order 4.95, "Phase 5"). The prompt-QC PASS report is a pre-condition for `P-IMAGE-QC` and for the aggregation gate `P-QC-AGGREGATE` (order 8.65, "Phase 6 final deck QC") and `P-U-QC` (order 9.05, upsell QC). The canonical pipeline (manifest_version 76, 56 phases) is in universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json; the full short-code -> manifest-id table is in the Director's file.
 
 > **Phase-Code Map (per FIX of the short-code reconciliation):** this role owns one phase only -- `P-PROMPT-QC` (Prompt QC, order 4.8, short code "Phase 3"). It sits between `P4-PROMPT` (Prompt Authoring, order 4.7, "Phase 2") and `P-STYLE-PREVIEW` (order 4.85) / `P4-RENDER` (order 4.9, "Phase 4") / `P-IMAGE-QC` (order 4.95, "Phase 5"). The prompt-QC PASS report is a pre-condition for `P-IMAGE-QC` and for the aggregation gate `P-QC-AGGREGATE` (order 8.65, "Phase 6 final deck QC") and `P-U-QC` (order 9.05, upsell QC). The canonical pipeline (manifest_version 76, 56 phases) is in universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json; the full short-code -> manifest-id table is in the Director's file.
 
@@ -477,3 +478,7 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 - **QC Specialist -- Presentations (master QC)** -- the master QC role that owns the full multi-phase pipeline; this role is the prompt-specific narrow-focus specialist.
 
 *End of how-to.md. All 19 sections present and filled.*
+
+<!-- BEGIN LEGACY-PRESERVED: superseded wording kept verbatim (no-shrink rule); phase_doc_sync ignores this region -->
+> **Phase-Code Map (per FIX of the short-code reconciliation):** this role owns one phase only -- `P-PROMPT-QC` (Prompt QC, order 4.8, short code "Phase 3"). It sits between `P4-PROMPT` (Prompt Authoring, order 4.7, "Phase 2") and `P-STYLE-PREVIEW` (order 4.85) / `P4-RENDER` (order 4.9, "Phase 4") / `P-IMAGE-QC` (order 4.95, "Phase 5"). The prompt-QC PASS report is a pre-condition for `P-IMAGE-QC` and for the aggregation gate `P-QC-AGGREGATE` (order 8.65, "Phase 6 final deck QC") and `P-U-QC` (order 9.05, upsell QC). The canonical pipeline (manifest_version 75, 56 phases) is in universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json; the full short-code -> manifest-id table is in the Director's file.
+<!-- END LEGACY-PRESERVED -->

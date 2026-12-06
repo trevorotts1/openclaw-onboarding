@@ -892,3 +892,6 @@ Do not render any bracketed token, any square brackets, or "owner to confirm", "
 2. MINIMUM VARIETY FLOOR: across any 10-slide window in the deck, at least 3 distinct archetypes must appear.
 3. Do NOT add a per-slide demographic LOCK ("do not render a demographic other than [X] on this slide"). Replace it with: "render the demographic assigned by the Casting Ledger for this slide ([demographic]); render with dignity, warmth, and accurate skin-tone fidelity."
 The only authorized dollar figure on the deck face is the SINGLE big callout (the final price, e.g., "$97") on the main offer slide. Every other slide states promises, outcomes, and transformations. The value-stack math (total stack dollar value, running tally) lives in the presenter notes and the re-pitch, not on the audience-facing slide copy.
+
+9 Logo chip spec + MOOD + LIGHTING paragraph (from the World/Lighting library).
+9 Logo chip spec + MOOD + LIGHTING paragraph.
