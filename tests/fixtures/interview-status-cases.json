@@ -104,5 +104,67 @@
       "gate": null,
       "buildState": null
     }
+  ],
+  "receiptCases": [
+    {
+      "name": "COMPLETE - a completion receipt survives an explicit false flag",
+      "expect": "COMPLETE",
+      "receipt": { "version": 1, "when": "2026-11-01T12:00:00Z", "how": "web",
+                   "evidence": { "questionCount": 29 }, "qualityVerdict": "pass",
+                   "companyName": "Ridgeway Supply" },
+      "gate": null,
+      "buildState": { "interviewComplete": false }
+    },
+    {
+      "name": "COMPLETE - a completion receipt survives a missing state file",
+      "expect": "COMPLETE",
+      "receipt": { "version": 1, "when": "2026-11-01T12:00:00Z", "how": "operator",
+                   "evidence": { "note": "operator recorded the completion" },
+                   "qualityVerdict": "needs-review", "companyName": "Ridgeway Supply" },
+      "gate": null,
+      "buildState": null,
+      "stateFileMissing": true
+    },
+    {
+      "name": "BUILT - a receipt never hides a verified build",
+      "expect": "BUILT",
+      "receipt": { "version": 1, "when": "2026-11-01T12:00:00Z", "how": "web",
+                   "evidence": {}, "qualityVerdict": "pass", "companyName": "Ridgeway Supply" },
+      "gate": null,
+      "buildState": {
+        "interviewComplete": false,
+        "completionVerification": { "version": 1, "status": "verified" }
+      }
+    },
+    {
+      "name": "COMPLETE - a receipt never hides a build in progress",
+      "expect": "BUILDING",
+      "receipt": { "version": 1, "when": "2026-11-01T12:00:00Z", "how": "web",
+                   "evidence": {}, "qualityVerdict": "pass", "companyName": "Ridgeway Supply" },
+      "gate": null,
+      "buildState": { "interviewComplete": false, "confirmationsComplete": true }
+    },
+    {
+      "name": "NOT_STARTED - no receipt and no answers behaves exactly as today",
+      "expect": "NOT_STARTED",
+      "receipt": null,
+      "gate": { "answers": 0, "missingRequired": ["company_name"] },
+      "buildState": { "interviewComplete": false }
+    },
+    {
+      "name": "IN_PROGRESS - no receipt, gate holds answers, exactly as today",
+      "expect": "IN_PROGRESS",
+      "receipt": null,
+      "gate": { "answers": 2, "missingRequired": ["ideal_customer"] },
+      "buildState": { "interviewComplete": false, "interviewProgress": { "lastQuestionNumber": 2 } }
+    },
+    {
+      "name": "UNDETERMINED - no receipt and an unreadable state file, as today",
+      "expect": "UNDETERMINED",
+      "unreadable": true,
+      "receipt": null,
+      "gate": null,
+      "buildState": null
+    }
   ]
 }
