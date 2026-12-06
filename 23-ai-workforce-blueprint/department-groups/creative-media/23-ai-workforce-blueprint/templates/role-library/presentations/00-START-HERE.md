@@ -357,3 +357,19 @@ The 77 prior auto-fails did NOT catch the reference failure case (hook on 40 sli
 Every error, stall, or failCode in this department is a filing event. File using the Bug Ticket schema (see ZHC Bugs Department) before continuing stabilization. ROLE-16 Healer receives the routed ticket.
 
 **Mandatory:** An unfiled bug is a future repeat. File first, then stabilize.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
+> The entry script runs three **fail-closed** gates and only then dispatches the canonical
+> orchestrator `run_signature_deck.py` → `build_deck.py` (kie.ai GPT Image 2.6 Sunburst only, words baked
+> into each image, zero native on-slide text, full phase-attestation chain):
+> 1. **deps check** — the four runtime deps (`soffice`, `pdftoppm`, `reportlab`, `python-pptx`)
+> 2. **bypass-scan** — refuses to start if any hand-rolled renderer/assembler is present in the
+> 3. **version/hash pin** — the deployed renderer must be in lockstep with the SOP/manifest
+## Role Roster (34 roles, one unique ROLE number per file)
+All 56 declared phases are listed once, in the sequence below, in the manifest's own `order`. 15 of them are P-U upsell phases. 11 phases declare a `defers_unless` predicate in the manifest; each is marked CONDITIONAL below with that exact predicate, and defers (returns empty, no-op) when it is not met. A decline is a logged client waiver, never silence. The phases that defer through the runner's own filters rather than a `defers_unless` predicate -- `P-CONVERTER`, the four `P-SP-*` signature phases and `P-SPEECH-QC` -- are named in the note above. The sales/checkout and VSL upsell contracts are in [`sops/SALES-CHECKOUT-BUILDER-SOP.md`](sops/SALES-CHECKOUT-BUILDER-SOP.md) and [`sops/VSL-BUILDER-SOP.md`](sops/VSL-BUILDER-SOP.md).

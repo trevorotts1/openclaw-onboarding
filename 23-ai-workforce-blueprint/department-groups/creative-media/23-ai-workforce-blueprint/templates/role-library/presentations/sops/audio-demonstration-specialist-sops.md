@@ -226,3 +226,16 @@ Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md
 **Failure mode:** If the Delivery Concierge reports a delivery failure, do NOT self-report success; surface it to the Director and re-dispatch after the cause is fixed. An unverified delivery is not a delivery.
 
 ---
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
+- working/presenter-speech/presenters_speech.md (the QC-passed script)
+4. Enforce MAX 2 TAGS PER LINE, pairing one PHYSICAL tag (pause, breath, tempo) with one EMOTIONAL tag (conviction, excitement, warmth). More than two tags per line muddies the delivery. Follow the placement rules (emotion cue at the START of the sentence it governs; tone/sound cue anywhere, scoped forward; stack max 3 cues per sentence) and the density guide (~1 emotion tag every 80-120 words, rising into the Offer and easing either side; never a tag on every clause — tags are seasoning, not the meal).
+   The committed pipeline that does this correctly is `Presentations/scripts/synthesize_full_speech.py` (cleans front-matter / headings / stage-directions out of the speech, chunks the whole talk, synthesizes every chunk via Fish Audio, concatenates with ffmpeg, and enforces the SOP 9.3 duration gate). Use it; do not hand-roll an ad-hoc subset run.
+4. Name the file working/audio-demo/<deck>_demo.mp3 (full presenter audio). A short highlight reel, if separately requested, is named `<deck>_sizzle.mp3` and is exempt from the duration gate ONLY because it is explicitly a partial deliverable -- it never substitutes for the full audio.
+- working/audio-demo/<deck>_demo.mp3 (stitched, loudness-normalized, duration-gated to the full speech length)
+- working/audio-demo/<deck>_demo.mp3

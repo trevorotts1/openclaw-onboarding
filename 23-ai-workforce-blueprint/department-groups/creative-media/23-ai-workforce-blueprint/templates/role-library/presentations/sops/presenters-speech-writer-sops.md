@@ -232,3 +232,87 @@ The Audio procedure (audio-demonstration-specialist) is the single owner of voic
 
 ---
 
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+- `working/presenter-speech/speech.md` (the assembled full speech, written at the end)
+**Dry-run / smoke test:** `python3 presentations/scripts/speech_build_harness.py --dry-run --intake /dev/null --slides /dev/null --arc /dev/null --out /tmp/speech_test.md --workdir /tmp/speech_test_work`. All four proofs (A budget sum, B kill-resume, C auto-expand, D retry backoff) must print PASS. Run this after any code change to the harness.
+### SOP 9.1 -- Write the Word-for-Word Webinar Speech at 130 wpm
+**Purpose:** Produce the exact, prolific, passionate words the owner says as a live WEBINAR HOST, following the proven webinar arc (Section 9A), paced so a human delivering it at 130 wpm with the doctrine's pauses lands the deck inside DURATION_MIN.
+**The hard rule:** Every slide has a spoken block written verbatim in the owner's TONE, prolific and passionate, **as spoken live to a room**. The opening is a genuine live welcome (Section 9A); the close circles back to the hook. The total word count is budgeted at 130 words per minute against DURATION_MIN, MINUS the pause budget (count the mandatory pauses: 3 seconds on each DROP and FINAL, 2 to 3 seconds after the anchor and after big emotional lines). The script is spoken language, not written prose. No em dashes.
+1. Compute the word budget AND the per-stage allocation. Pause budget = sum of mandatory pauses in seconds, converted to word-equivalents at 130 wpm (130 wpm = about 2.17 words/second). Net spoken seconds = (DURATION_MIN x 60) minus pause seconds. Target words = net spoken seconds x 2.17. Split the target across the 11 stages using the Section 9A allocation (tuned to arc_allocation.json). Record the math AND the per-stage word targets in the header.
+11. Write the clean script to working/presenter-speech/PRESENTERS-SPEECH.md with a header: DECK_TITLE, DURATION_MIN, SLIDE_COUNT, TONE, HOOK, SPOKEN_RATE_WPM = 130, pause budget, per-stage word targets, target words, actual words, and a "Sources cited on stage" list. Each slide block follows the parseable contract `## Slide N -- Headline (STAGE)` then `> STAGE: ... KIND: ... BUDGET: Nw ACTUAL: Nw SECONDS: Ns` then the spoken text then `---` (the exact format the teleprompter generator parses in SOP 9.2).
+- Total words more than 10% off the pause-adjusted 130 wpm budget, OR any stage more than 15% off its Section 9A allocation = FAIL.
+**Outputs:** working/presenter-speech/PRESENTERS-SPEECH.md.
+2. Run python3 presentations/scripts/presenters_speech_pdf.py --spec <spec.json> --out working/presenter-speech/PRESENTERS-SPEECH.pdf.
+3. Run python3 presentations/scripts/build_teleprompter.py --speech working/presenter-speech/PRESENTERS-SPEECH.md --out working/delivery/presenter-teleprompter.html --intake working/copy/intake.json; confirm it parses every slide and opens.
+6. Publish the Notion page mirroring the same stage/slide structure; capture and verify the URL in notion_url.json.
+- notion_url.json missing or URL does not resolve = FAIL.
+2. Hand PRESENTERS-SPEECH.md plus the TONE, the per-stage tag plan, and the density rules to ROLE-29. ROLE-29 returns working/presenter-speech/PRESENTERS-SPEECH-FISH-TAGGED.md with tags applied per stage.
+**Outputs:** working/presenter-speech/PRESENTERS-SPEECH-FISH-TAGGED.md (shipped deliverable + audio source), confirmed word-faithful.
+### SOP 9.4 -- Audio Demonstration via the TTS Fallback Chain (chunk + stitch)
+**Purpose:** Produce an audio demonstration of the full speech so the owner hears how it should sound, using an explicit fallback order and stitching long pieces.
+**The hard rule:** Attempt the TTS tiers in this order and STOP at the first that succeeds: (1) Fish Audio s2-pro first, rendering from the expression-tagged script; (2) ElevenLabs second; (3) the client's local speech tool (Whisper-family / local TTS) third. If the chosen tool cannot render a long (about 60 minute) piece in one call, CHUNK the script and stitch the audio with ffmpeg into one continuous file. Log which tier rendered and why any earlier tier was skipped.
+**The fallback order, with the differences that matter:**
+- **Fish Audio (primary).** Endpoint POST https://api.fish.audio/v1/tts, header model: s2-pro, Bearer key. S2 uses [bracket] open-domain expression tags (over 15,000 tags, free-form natural language), which is exactly why it is first: the audio can be made expressive. Use prosody.speed near 1.0 (the script is already paced for 130 wpm; do not double-correct), format mp3, normalize true for numbers and prices, chunk_length 100 to 300 characters. Pricing is about $15 per million UTF-8 bytes (roughly 12 hours of speech per million bytes); a 60-minute demo is a small fraction of that, so cost is not a blocker, but render once and cache.
+- **ElevenLabs (fallback). v2 versus v3 differ and it matters:** the v2-generation models (for example multilingual v2 / turbo v2) are the stable, production, low-latency models and use voice-settings controls (stability, similarity, style) for delivery; they do NOT interpret inline emotion tags the way Fish does. The v3 generation is the expressive, alpha-grade model that DOES support inline audio-tag style direction (for example bracketed delivery cues) and richer emotion, but is less stable for long single calls and may not be available on every account tier. So: if v3 is available and the script is tag-driven, prefer v3 for expressiveness; if only v2 is available, strip the Fish-style inline tags and drive delivery through v2 voice-settings instead, since v2 will read the bracket tags literally as words if left in. Verify the available model from the account before rendering; do not assume v3.
+- **Local tool (final fallback).** Whatever the box has (a local TTS, or a Whisper-family tool used in its TTS-adjacent capacity per the box's setup). Likely no expression-tag support: render the plain script. The point is to give the owner SOMETHING to hear even with no cloud key.
+**Inputs:** PRESENTERS-SPEECH-FISH-TAGGED.md (or PRESENTERS-SPEECH.md for the local tier), capacity_plan.json (tools and keys), the credentials from the env stores (checked per the credential rule, never assumed missing).
+1. Determine the available tier from capacity_plan.json and a live credential check of the process env (not just a file grep). Record the chosen tier and the skip reasons.
+2. Estimate the single-call limit of the chosen tool. If the full script exceeds it (a 60-minute speech will, for most tools), CHUNK: split the script on natural boundaries (section breaks, then slide breaks), keeping each chunk under the limit and never splitting mid-sentence. Number the chunks.
+3. Render each chunk to working/presenter-speech/audio/chunk-NN.mp3. For Fish, keep condition_on_previous_chunks true for voice consistency across chunks. Retry a failed chunk once (transient errors); if a tier hard-fails, fall to the next tier and restart the render for remaining chunks on that tier (do not mix tiers in one file unless unavoidable; if unavoidable, note it).
+4. Stitch with ffmpeg into one continuous file: build a concat list and run ffmpeg concat to working/presenter-speech/audio/PRESENTER-AUDIO.mp3 (locked filename). Insert short silences at pause cues if the tool did not honor them (ffmpeg can pad), so the drops breathe.
+5. Verify the stitched file: it plays, its duration is within a sensible range of DURATION_MIN (it will run a bit longer with pauses, which is correct), and there are no abrupt chunk seams.
+6. Write working/presenter-speech/audio_manifest.json: tier used, tiers skipped and why, chunk count, per-chunk durations, stitch log, final duration, file path.
+- No audio demonstration produced = FAIL (every speech ships with a demo, even on the local tier).
+- Fish skipped without a logged reason (key truly absent, hard error) = FAIL (Fish is primary).
+- ElevenLabs rendered with Fish-style inline tags left in for a v2-only account = FAIL (v2 will speak the tags as words).
+- A long piece rendered as a single overflowing call that truncated = FAIL (must chunk and stitch).
+- The stitched file has audible seams or missing chunks = FAIL.
+- audio_manifest.json missing = FAIL.
+**Outputs:** the stitched demo PRESENTER-AUDIO.mp3, the chunk files, audio_manifest.json.
+**Failure mode:** If ALL tiers fail (no Fish key, no ElevenLabs, no local tool), do not silently ship without audio: flag to the Director and operator that no voice tool is available on this box, deliver the three docs (pure speech, teleprompter PDF, Fish-tagged md) and Notion, and request a key or a local tool so the demo can be produced. Log the gap.
+**Purpose:** Prove the script never leaked onto the audience deck, then deliver all FOUR artifacts (the three owner-facing docs + the audio demo) plus the teleprompter HTML and Notion, and verify.
+**The hard rule:** Script content lives only in the speaker surfaces. Deliver the full set — `PRESENTERS-SPEECH.md`, `PRESENTERS-SPEECH.pdf`, `PRESENTERS-SPEECH-FISH-TAGGED.md`, `PRESENTER-AUDIO.mp3` — plus `presenter-teleprompter.html` and the Notion link; label which artifact is which; verify existence before reporting done. The four filenames are exact.
+**Inputs:** PRESENTERS-SPEECH.md, PRESENTERS-SPEECH.pdf, PRESENTERS-SPEECH-FISH-TAGGED.md, presenter-teleprompter.html, notion_url.json, PRESENTER-AUDIO.mp3, slides_copy.md (to confirm no leakage), intake.json (destinations).
+1. Surface-boundary check: confirm no spoken-block text was copied onto the audience deck (grep slide copy and prompt files). If any appears on the deck, flag to the Director (deck must be corrected) and hold delivery.
+2. Deliver per SOP-PITCH-05-DELIVERABLE-BUNDLE + delivery-concierge SOP + CLIENT-WEBINAR-DECK-SOP.md Section 9a (PRESENTATION-MASTER-DOCTRINE.md §4): Mac clients get PRESENTERS-SPEECH.pdf, PRESENTERS-SPEECH.md, PRESENTERS-SPEECH-FISH-TAGGED.md, presenter-teleprompter.html, and PRESENTER-AUDIO.mp3 copied to Downloads with clear names; include the Notion link. If the environment is unclear, ASK.
+3. Notify the owner via openclaw message send, naming surfaces: "Your Presenter's Speech is ready. You get four things, all for YOU, the speaker. One: PRESENTERS-SPEECH.pdf, your word-for-word teleprompter to read live (also open presenter-teleprompter.html in any browser for a scrolling teleprompter). Two: PRESENTERS-SPEECH.md, the same words in plain text. Three: PRESENTERS-SPEECH-FISH-TAGGED.md, the same words with voice-direction tags so you can re-voice it anytime. Four: PRESENTER-AUDIO.mp3, an audio demo so you can hear how it should sound. The slide deck is what the audience sees; this script and the audio are only for you. The Presenter's Guide is your map of points; this Speech is the words."
+4. Verify file existence at every destination before reporting done (all four artifacts + the HTML).
+5. Update run_ledger.json: `presenter_speech_phase: "complete"`, PRESENTERS-SPEECH.md path, PRESENTERS-SPEECH.pdf path, PRESENTERS-SPEECH-FISH-TAGGED.md path, presenter-teleprompter.html path, Notion URL, PRESENTER-AUDIO.mp3 path, TTS tier.
+- Any of the four artifacts (PRESENTERS-SPEECH.md/.pdf, PRESENTERS-SPEECH-FISH-TAGGED.md, PRESENTER-AUDIO.mp3) or presenter-teleprompter.html not delivered/verified = FAIL.
+- Delivery message does not name which artifact is which surface = FAIL.
+**Outputs:** delivered four artifacts + teleprompter HTML + Notion; run_ledger.json updated.
+**Hand to:** Director (completion); Presenter Coach (ROLE-14) uses the script as the basis for the timed talk track and rehearsal.
+**Failure mode:** Owner unreachable: deliver to the default location (Downloads), log, follow up once; never hold a finished speech for a reply.

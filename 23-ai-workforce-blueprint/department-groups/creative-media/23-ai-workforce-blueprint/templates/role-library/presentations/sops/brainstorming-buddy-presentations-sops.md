@@ -312,3 +312,22 @@ NEVER fabricate a grounded-content description.
 the Master Orchestrator with the locked brief attached. Never silently drop a locked brief.
 
 ---
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+
+
+
+**Version:** 2.2 (regenerated after surgery v2.2 -- SOP 9.1 adds the PRICE-SEPARATION BRANCH: EVENT/ACCESS price vs OFFER price are two independent fields, free event != free offer, never deny an assumption)
+   (deck-only / false / 140 / create-new) and never block the gate:
+   this to decide whether to dispatch the Presenters Guide Specialist (ROLE-19), the
+   Presenters Speech Writer (ROLE-20), and the Audio Demonstration Specialist (ROLE-21)
+   after the Presenter Coach.
+   `140` (the presentation-speech constant; never silently 150). Mark `target_wpm_defaulted:
+   true` when defaulted.
+3. **(Density-floor overhaul) Ask the STYLE BRANCH verbatim** (SOP-IMG-03 section 2), once, early, before the STYLE BLOCK is built: "For the look of your slides, do you have a particular image style in mind? You can: (1) point me at an existing deck, past designs, or reference images you want me to match; (2) tell me a saved style name from your library if you already have one (like 'Style 1'); or (3) let me creatively develop a signature style for you. Which one?" Set `STYLE_SOURCE` to `match_reference` (+ `STYLE_REFERENCES`, `ANALYZE_REQUEST=true`), `saved_style` (+ `STYLE_ID`), or `creative_develop`. A deck that reaches Phase 2 with `STYLE_SOURCE` unset is a defect (it would invent a look with no client direction, the path that produced the reference failure case cookie-cutter typography). If `creative_develop`, sequence the existing mood/imagery/avoid stems into the short creative-develop micro-interview (<=5 questions; do not re-bank them) per SOP-IMG-03 section 3.
+   extends, never re-asks what the brief already answers).
+   Hook Strategist, Slide Copywriter, Offer/Price Strategist, Brand Steward, Slide Image Creator, QC Specialist, Slide Submitter, Media Librarian/GHL Updater, PPTX Assembly Specialist, Presenter Coach, Delivery Concierge.
