@@ -22,6 +22,19 @@ What is checked
   contains at least one letter or digit. Punctuation-only rules and blank lines
   are not content and are ignored (same non-content rule the SOP tooling uses).
 
+Reviewed exceptions
+-------------------
+``_baseline/SOP-LINE-EXCEPTIONS.json`` is the ONLY way a start line may be
+absent. It is never a blanket skip: every entry names the repository, the file,
+the exact old line (or, where the line carries a client name that is banned in
+this repository, its SHA-256 and a redacted display), the reason and the status.
+The guard refuses an exception that does not match a real start-inventory line
+in that exact file (a typo or stale entry fails), and refuses a replaced or
+de-named entry whose replacing line is not present in the checkout. Entries for
+another repository are ignored here. A line present in the tree needs no
+exception. ``--no-exceptions`` runs with the record ignored (the proof that the
+record is what turns a red run green).
+
 Verdict via exit code: 0 = no line lost, 1 = line(s) lost (or baseline/pin
 unavailable: an unarmed guard never looks green), 2 = usage/IO error.
 
@@ -41,6 +54,7 @@ import sys
 
 BASELINE_DIR = os.path.join("23-ai-workforce-blueprint", "department-groups", "_baseline")
 BEFORE_NAME = "SOP-INVENTORY-BEFORE.jsonl"
+EXCEPTIONS_NAME = "SOP-LINE-EXCEPTIONS.json"
 DEFAULT_PIN = os.environ.get("WFC_START_PIN", "").strip() or "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf"
 # The pin is the documented workforce-consolidation start (1fdaa68d); the
 # end-to-end proof and the resume fixture use the same commit.
@@ -178,6 +192,68 @@ def tree_lines(root, needed):
     return found
 
 
+def line_digest(norm):
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def load_exceptions(path, repo):
+    """Return (entries for this repo, errors). A malformed record is an error."""
+    errors = []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return [], ["EXCEPTIONS %s unreadable: %s" % (path, exc)]
+    entries = doc.get("exceptions") if isinstance(doc, dict) else None
+    if not isinstance(entries, list):
+        return [], ["EXCEPTIONS %s has no 'exceptions' list" % path]
+    mine = []
+    for i, ent in enumerate(entries):
+        where = "EXCEPTIONS entry %d" % i
+        if not isinstance(ent, dict):
+            errors.append(where + " is not an object")
+            continue
+        for key in ("repository", "file", "reason", "status"):
+            if not ent.get(key):
+                errors.append("%s lacks '%s'" % (where, key))
+        if not (ent.get("old_line") or ent.get("old_line_sha256")):
+            errors.append(where + " lacks old_line or old_line_sha256")
+        if ent.get("status") in ("replaced_pending_trevor", "denamed") \
+                and not ent.get("replacing_line"):
+            errors.append(where + " has status %s but no replacing_line" % ent.get("status"))
+        if ent.get("repository") == repo:
+            mine.append(ent)
+    return mine, errors
+
+
+def apply_exceptions(entries, needed, tree_found_cache):
+    """Return (excused line set, errors). Every entry must match a real start line."""
+    excused = set()
+    errors = []
+    by_digest = {}
+    for norm, path in needed.items():
+        by_digest.setdefault(line_digest(norm), []).append((norm, path))
+    replacing = [normalize(e["replacing_line"]) for e in entries if e.get("replacing_line")]
+    present = tree_found_cache(set(replacing)) if replacing else set()
+    for ent in entries:
+        digest = ent.get("old_line_sha256") or line_digest(normalize(ent["old_line"]))
+        if ent.get("old_line") and line_digest(normalize(ent["old_line"])) != digest:
+            errors.append("EXCEPTION %s: old_line does not match its old_line_sha256"
+                          % ent["file"])
+            continue
+        hits = [(n, p) for n, p in by_digest.get(digest, []) if p == ent["file"]]
+        if not hits:
+            errors.append("EXCEPTION %s: no such line in the start inventory of that file (%s)"
+                          % (ent["file"], ent.get("old_line_display") or digest[:12]))
+            continue
+        if ent.get("replacing_line") and normalize(ent["replacing_line"]) not in present:
+            errors.append("EXCEPTION %s: replacing line is not present in the checkout: %s"
+                          % (ent["file"], ent["replacing_line"][:100]))
+            continue
+        excused.add(hits[0][0])
+    return excused, errors
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description="SOP no-lost-lines guard "
                                  "(exit code is the verdict).")
@@ -188,6 +264,10 @@ def main(argv):
     ap.add_argument("--pin", default=DEFAULT_PIN,
                     help="consolidation start pin (default %s; WFC_START_PIN overrides)"
                     % DEFAULT_PIN[:8])
+    ap.add_argument("--exceptions", help="reviewed exceptions record "
+                    "(default: <baseline folder>/%s)" % EXCEPTIONS_NAME)
+    ap.add_argument("--no-exceptions", action="store_true",
+                    help="ignore the exceptions record (proof run)")
     ap.add_argument("--limit", type=int, default=20,
                     help="how many lost lines to list (default 20)")
     args = ap.parse_args(argv)
@@ -250,7 +330,30 @@ def main(argv):
 
     found = tree_lines(root, needed)
     missing = [(path, line) for line, path in needed.items() if line not in found]
+
+    excused_count = 0
+    if not args.no_exceptions:
+        exc_path = args.exceptions or os.path.join(
+            os.path.dirname(before_path), EXCEPTIONS_NAME)
+        if os.path.isfile(exc_path):
+            entries, exc_errors = load_exceptions(exc_path, repo)
+            excused, more = apply_exceptions(entries, needed,
+                                             lambda wanted: tree_lines(root, wanted))
+            exc_errors += more
+            if exc_errors:
+                print("sop_no_lost_lines: repo=%s exceptions_errors=%d" % (repo, len(exc_errors)))
+                for line in exc_errors[:args.limit]:
+                    print("LOSS " + line)
+                print("sop_no_lost_lines: RESULT FAIL lost_lines=%d" % len(exc_errors))
+                print("RESULT FAIL")
+                return 1
+            # Only a line that is actually absent is excused; the rest were never lost.
+            still = [(p, l) for p, l in missing if l not in excused]
+            excused_count = len(missing) - len(still)
+            missing = still
     missing.sort()
+    if excused_count:
+        print("sop_no_lost_lines: excused_by_reviewed_exceptions=%d" % excused_count)
 
     print("sop_no_lost_lines: repo=%s root=%s pin=%s start_files=%d start_lines=%d "
           "lost_lines=%d" % (repo, root, args.pin[:8], len(md_records),

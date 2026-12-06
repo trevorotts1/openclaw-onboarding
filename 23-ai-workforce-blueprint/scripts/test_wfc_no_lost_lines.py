@@ -157,6 +157,64 @@ def main():
               "tampered baseline hash FAILS closed (exit 1)")
         check("RESULT FAIL" in proc.stdout, "tampered baseline prints RESULT FAIL")
 
+        # Restore the honest baseline for the exceptions checks.
+        recs[0]["sha256"] = hashlib.sha256(run(
+            ["git", "-C", root, "show", "%s:%s" % (pin, recs[0]["path"])]
+        ).stdout.encode()).hexdigest()
+        with open(before, "w", encoding="utf-8") as fh:
+            for rec in recs:
+                fh.write(json.dumps(rec) + "\n")
+        check(guard(root, pin).returncode == 0, "honest baseline restored passes")
+
+        # Reviewed exceptions: never a blanket skip.
+        exc = os.path.join(os.path.dirname(before), "SOP-LINE-EXCEPTIONS.json")
+        lost = "First real rule line."
+        with open(os.path.join(root, FILE_A), "r", encoding="utf-8") as fh:
+            body_a = fh.read()
+        with open(os.path.join(root, FILE_A), "w", encoding="utf-8") as fh:
+            fh.write(body_a.replace(lost + "\n", "First rule line, reworded.\n"))
+        check(guard(root, pin).returncode == 1, "no exceptions record: a lost line FAILS")
+
+        def write_exc(entries):
+            with open(exc, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "exceptions": entries}, fh)
+
+        good = {"repository": "onboarding", "file": FILE_A, "old_line": lost,
+                "reason": "test", "status": "replaced_pending_trevor",
+                "replacing_line": "First rule line, reworded."}
+        write_exc([good])
+        proc = guard(root, pin)
+        check(proc.returncode == 0 and "excused_by_reviewed_exceptions=1" in proc.stdout,
+              "a reviewed exception for exactly that line passes")
+        check(guard(root, pin, ["--no-exceptions"]).returncode == 1,
+              "--no-exceptions ignores the record (still FAILS)")
+        # Deleting a DIFFERENT real line still fails with the exception present.
+        with open(os.path.join(root, FILE_B), "r", encoding="utf-8") as fh:
+            body_b = fh.read()
+        with open(os.path.join(root, FILE_B), "w", encoding="utf-8") as fh:
+            fh.write(body_b.replace("A third real rule line.\n", ""))
+        proc = guard(root, pin)
+        check(proc.returncode == 1 and "lost_lines=1" in proc.stdout,
+              "NEGATIVE CONTROL with exceptions present: deleting another real line FAILS")
+        with open(os.path.join(root, FILE_B), "w", encoding="utf-8") as fh:
+            fh.write(body_b)
+        # A wrong-file / invented / replacing-less exception is refused.
+        write_exc([dict(good, file=FILE_B)])
+        check(guard(root, pin).returncode == 1, "exception naming the wrong file FAILS")
+        write_exc([dict(good, old_line="A line that never existed.")])
+        check(guard(root, pin).returncode == 1, "exception for an invented line FAILS")
+        write_exc([dict(good, replacing_line="Not in the tree at all.")])
+        check(guard(root, pin).returncode == 1, "exception whose replacing line is absent FAILS")
+        bad = dict(good)
+        del bad["replacing_line"]
+        write_exc([bad])
+        check(guard(root, pin).returncode == 1, "replaced exception without a replacing line FAILS")
+        write_exc([dict(good, repository="999")])
+        check(guard(root, pin).returncode == 1, "exception for another repository does not excuse this one")
+        os.unlink(exc)
+        with open(os.path.join(root, FILE_A), "w", encoding="utf-8") as fh:
+            fh.write(body_a)
+
         # Missing baseline fails, never silently passes.
         os.unlink(before)
         proc = guard(root, pin)
