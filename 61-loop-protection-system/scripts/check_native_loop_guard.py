@@ -60,6 +60,10 @@ LOOP_CLASS = "NATIVE-GUARD-OFF"   # not a kill-card class: fix_class_for() -> No
 DEDUP_KEY = "native-guard-off|box"
 GLOBAL_PATH = "tools.loopDetection"
 AGENT_PATH = "agents.entries.%s.tools.loopDetection"
+# Every agent's override is read from ONE `config get agents.entries --json` and
+# split in-process (read_agent_overrides). Reading AGENT_PATH once per agent cost
+# one CLI start per agent: 54 starts on a 54-agent Docker box, every run.
+ENTRIES_PATH = "agents.entries"
 CADENCE_HOURS = 24
 RETRY_HOURS = 1                    # a failed read retries hourly, not daily
 META_RUN = "native_guard_last_run_ts"
@@ -131,6 +135,41 @@ def read_path(binary, path):
         return {"kind": "unset"}
     return {"kind": "error", "detail": "config get %s: rc=%s %s"
             % (path, rc, _first_line(out or err))}
+
+
+def agent_read_from_entries(entries_read, aid):
+    """The read_path() result that `config get agents.entries.<aid>.tools.loopDetection`
+    gives, derived from ONE read of agents.entries. Same rules as read_path():
+      - agents.entries unset            -> every agent unset (each per-agent path is
+                                           missing too)
+      - agents.entries unreadable       -> every agent UNDETERMINED, never ok/off
+      - a missing link anywhere on the path (no entry for the id, no `tools`, no
+        `loopDetection`, or a link that is not an object) -> unset, exactly what the
+        CLI's "Config path not found" gave the per-agent read
+      - an explicit JSON null           -> unset (read_path maps None to unset)
+      - anything else                   -> the value, judged later by _enabled()
+    Only the parsed value is kept; nothing else of agents.entries is returned or
+    printed (it can sit next to provider settings)."""
+    if entries_read["kind"] == "unset":
+        return {"kind": "unset"}
+    if entries_read["kind"] == "error":
+        return {"kind": "error", "detail": "%s (one read for every agent; needed for %s)"
+                % (entries_read["detail"], AGENT_PATH % aid)}
+    node = entries_read["value"]
+    for key in (aid, "tools", "loopDetection"):
+        if not isinstance(node, dict) or key not in node:
+            return {"kind": "unset"}
+        node = node[key]
+    return {"kind": "unset"} if node is None else {"kind": "value", "value": node}
+
+
+def read_agent_overrides(binary, ids):
+    """{id: read_path()-shaped result} for every id, with ONE `config get` in total
+    (none when there are no agents, as before)."""
+    if not ids:
+        return {}
+    entries_read = read_path(binary, ENTRIES_PATH)
+    return {i: agent_read_from_entries(entries_read, i) for i in ids}
 
 
 def list_agent_ids(binary):
@@ -279,7 +318,7 @@ def resolve_binary():
 def run_check(binary):
     g = read_path(binary, GLOBAL_PATH)
     ids, problems = list_agent_ids(binary)
-    reads = {i: read_path(binary, AGENT_PATH % i) for i in ids}
+    reads = read_agent_overrides(binary, ids)
     res = evaluate(g, reads, problems)
     res["agent_ids"] = ids
     res["prepared_fix"] = prepared_fix(res)
@@ -372,6 +411,38 @@ case "$1 $2" in
       agents.entries.*.tools.loopDetection)
         id="${p#agents.entries.}"; id="${id%.tools.loopDetection}"
         var="STUB_AGENT_${id//-/_}"; mode_json "${!var:-unset}" "$p" ;;
+      agents.entries)
+        # The whole map, built from the same per-agent modes. A per-agent mode that
+        # is a READ FAILURE (maintenance / garbage) fails the one whole read, as a
+        # store that cannot be read fails every path. STUB_ENTRIES forces a mode.
+        m="$(python3 -c '
+import json, os
+raw = os.environ.get("STUB_AGENTS", "[]")
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = []
+if isinstance(data, dict):
+    data = data.get("agents")
+ids = []
+for it in data if isinstance(data, list) else []:
+    i = it if isinstance(it, str) else (it.get("id") if isinstance(it, dict) else None)
+    if isinstance(i, str):
+        ids.append(i)
+val = {"true": {"enabled": True}, "false": {"enabled": False}, "empty": {}}
+out, fail = {}, ""
+for i in ids:
+    mode = os.environ.get("STUB_AGENT_" + i.replace("-", "_"), "unset")
+    if mode in ("maintenance", "garbage"):
+        fail = fail or mode
+    elif mode in val:
+        out[i] = {"tools": {"loopDetection": val[mode]}}
+print(fail or json.dumps(out))
+')"
+        case "${STUB_ENTRIES:-$m}" in
+          unset|unset2|maintenance|garbage) mode_json "${STUB_ENTRIES:-$m}" "$p" ;;
+          *) printf '%s\n' "${STUB_ENTRIES:-$m}" ;;
+        esac ;;
       *) echo "stub: unexpected path $p" >&2; exit 9 ;;
     esac ;;
   "agents list") if [ "${STUB_AGENTS:-}" = "FAIL" ]; then echo "boom" >&2; exit 1; fi
@@ -397,7 +468,7 @@ def _self_test():
 
     saved = {k: os.environ.get(k) for k in (
         "LOOP_OPENCLAW_BIN", "LOOP_STATE_DIR", "LOOP_NO_PROBES", "STUB_LOG",
-        "STUB_GLOBAL", "STUB_AGENTS")}
+        "STUB_GLOBAL", "STUB_AGENTS", "STUB_ENTRIES")}
     try:
         stub = os.path.join(td, "openclaw")
         log = os.path.join(td, "calls.log")
@@ -458,6 +529,37 @@ def _self_test():
               run("true", '[{"id": "a.b"}]')["verdict"] == "undetermined")
         check("proven off beats an unreadable agent",
               run("false", ag, alpha="maintenance")["verdict"] == "warn")
+
+        # 3b. ONE agents.entries read for every agent, never one read per agent
+        many = json.dumps([{"id": "dept-%02d" % n} for n in range(54)])
+        before = len(Path(log).read_text().splitlines())
+        r = run("true", many, dept_07="false")
+        new_calls = Path(log).read_text().splitlines()[before:]
+        check("54 agents -> 3 CLI calls (global, agents list, ONE agents.entries)",
+              len(new_calls) == 3
+              and sum(c.startswith("config get agents.entries") for c in new_calls) == 1)
+        check("54 agents: the one override false is still found",
+              r["verdict"] == "warn" and r["off"] == ["agent:dept-07"]
+              and len(r["agents"]) == 54)
+        before = len(Path(log).read_text().splitlines())
+        run("true")
+        check("no agents -> no agents.entries read at all",
+              not any(c.startswith("config get agents.entries")
+                      for c in Path(log).read_text().splitlines()[before:]))
+        os.environ["STUB_ENTRIES"] = "unset"
+        check("agents.entries unset -> every agent inherits the global value",
+              run("true", ag)["verdict"] == "ok")
+        os.environ["STUB_ENTRIES"] = "maintenance"
+        r = run("true", ag)
+        check("agents.entries unreadable -> undetermined, one reason per agent",
+              r["verdict"] == "undetermined" and len(r["undetermined"]) == 2)
+        os.environ["STUB_ENTRIES"] = "garbage"
+        check("agents.entries rc 0 non-JSON -> undetermined",
+              run("true", ag)["verdict"] == "undetermined")
+        os.environ["STUB_ENTRIES"] = '{"alpha": {"tools": "not-an-object"}, "beta": null}'
+        check("a link that is not an object on the path -> unset (inherits)",
+              run("true", ag)["verdict"] == "ok")
+        os.environ.pop("STUB_ENTRIES")
 
         # 4. prepared fix: text only, revert = prior value
         fx = {s["target"]: s for s in run("unset")["prepared_fix"]}
