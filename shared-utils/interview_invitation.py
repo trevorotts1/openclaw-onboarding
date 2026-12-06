@@ -76,7 +76,13 @@ def validate_receipt(receipt, expected, host):
     if not isinstance(receipt,dict): raise Pending('readiness receipt must be an object')
     for key,value in dict(expected, host=host, protocol=PROTOCOL, stage='interview').items():
         if receipt.get(key) != value: raise Pending(key+' readiness mismatch')
-    if receipt.get('ready') is not True or receipt.get('missing') != []: raise Pending('interview prerequisites pending')
+    # LINK-E: the issuer states what the FORM needs while `ready` keeps
+    # reporting the whole runtime. When stated, formReady is the gate; when
+    # absent, today's ready/missing rule stands unchanged.
+    if 'formReady' in receipt:
+        if receipt.get('formReady') is not True: raise Pending('interview form not ready')
+    elif receipt.get('ready') is not True or receipt.get('missing') != []:
+        raise Pending('interview prerequisites pending')
     if type(receipt.get('interviewComplete')) is not bool: raise Pending('explicit interview completion required')
     capabilities = receipt.get('capabilities')
     if not isinstance(capabilities,dict) or any(capabilities.get(key) is not True for key in ['state','localInterviewPrerequisites','enrollment']):
@@ -119,11 +125,13 @@ def curl_auth_config(env):
     if not isinstance(token,str) or not token or any(ord(c)<32 for c in token):
         raise Pending('authenticated readiness token missing or invalid')
     headers=[('Authorization','Bearer '+token)]
+    # The Cloudflare service pair is OPTIONAL (LINK-7): a complete pair is
+    # carried, a lone half is meaningless and ignored, never a refusal.
     names=('CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET')
-    if any(name in env for name in names):
-        if any(not isinstance(env.get(name),str) or not env[name].strip() or any(ord(c)<32 for c in env[name]) for name in names):
-            raise Pending('Cloudflare Access requires a complete valid client ID/secret pair')
-        headers.extend([('CF-Access-Client-Id',env[names[0]]),('CF-Access-Client-Secret',env[names[1]])])
+    values=[env.get(name) for name in names]
+    complete=all(isinstance(value,str) and value.strip() and not any(ord(c)<32 for c in value) for value in values)
+    if complete:
+        headers.extend([('CF-Access-Client-Id',values[0]),('CF-Access-Client-Secret',values[1])])
     return ''.join('header = "'+name+': '+value.replace('\\','\\\\').replace('"','\\"')+'"\n' for name,value in headers)
 
 
@@ -282,8 +290,11 @@ def invitation_recovery_sentence(expiry, reopenable=False):
 def issue_invitation(resolved, env, target, metadata=None):
     config=curl_auth_config(env)
     body=json.dumps({'recipientHash':hashlib.sha256(target.encode()).hexdigest()})
+    # Production origins are HTTPS by construction; an explicit http origin is a
+    # stand-in server in tests, taken from the already-resolved origin.
+    proto='=https,http' if resolved['origin'].startswith('http://') else '=https'
     try:
-        result=subprocess.run(['curl','--disable','--max-filesize','65536','--config','-','--silent','--show-error','--max-time','15','--max-redirs','0','--proto','=https','--header','Content-Type: application/json','--data',body,'--write-out','\n%{http_code}',resolved['origin']+'/api/auth/interview-invitation'],input=config,text=True,capture_output=True,timeout=20)
+        result=subprocess.run(['curl','--disable','--max-filesize','65536','--config','-','--silent','--show-error','--max-time','15','--max-redirs','0','--proto',proto,'--header','Content-Type: application/json','--data',body,'--write-out','\n%{http_code}',resolved['origin']+'/api/auth/interview-invitation'],input=config,text=True,capture_output=True,timeout=20)
         data,_,status=result.stdout.rstrip('\r\n').rpartition('\n')
         reject_public_redirect(status)
         # An application refusal keeps its own name and status. Collapsing every
@@ -335,6 +346,16 @@ def issue_invitation(resolved, env, target, metadata=None):
         return url
     except Pending: raise
     except (OSError,ValueError,subprocess.TimeoutExpired): raise Pending('invitation issuance unverified') from None
+
+def automatic_retry_spent(receipt_file):
+    """Whether the one automatic retry of an uncertain send was already used."""
+    for marker in Path(receipt_file).parent.glob(receipt_file.name + '.superseded-*.json'):
+        try:
+            if json.loads(marker.read_text()).get('automaticRetry') is True:
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
 
 def atomic_json(path, value):
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
@@ -454,17 +475,22 @@ def send_gateway(message, target, ledger, context, force=False, timeout=30, prep
                          or previous.get('recipientHash') != hashlib.sha256(target.encode()).hexdigest()):
             raise Pending('delivery receipt identity mismatch; reconcile before retry')
         if previous.get('status') in ('sending','uncertain'):
-            # An unsettled send must not lock the link sender for good. After the
-            # fence window the owner (or an explicit FORCE) may resume; automatic
-            # retries never do. The old receipt is kept before anything is sent.
+            # An unsettled send must not lock the sender for good (LINK-8).
+            # After the fence window the owner or FORCE may resume, and an
+            # AUTOMATIC sender retries ONCE by itself; the superseded copy
+            # records that retry was spent, so a second automatic attempt on a
+            # still-uncertain send stays refused.
             previous_epoch=previous.get('epoch')
             age=time.time()-previous_epoch if type(previous_epoch) is int else None
-            recovery=(os.environ.get('INTERVIEW_INVITATION_AUTOMATIC')!='1'
-                      and (force or os.environ.get('FORCE')=='1' or os.environ.get('INTERVIEW_INVITATION_OWNER_REQUEST')=='1')
-                      and age is not None and age>1800)
+            stale=age is not None and age>1800
+            automatic=os.environ.get('INTERVIEW_INVITATION_AUTOMATIC')=='1'
+            owner=force or os.environ.get('FORCE')=='1' or os.environ.get('INTERVIEW_INVITATION_OWNER_REQUEST')=='1'
+            automatic_retry=automatic and stale and not automatic_retry_spent(receipt_file)
+            recovery=stale and (automatic_retry or (not automatic and owner))
             if not recovery:
                 raise Pending('delivery uncertain; retry after 30 minutes with FORCE=1, or let the owner ask to resume')
-            atomic_json(receipt_file.with_name(receipt_file.name+'.superseded-'+str(previous_epoch)+'.json'),previous)
+            superseded=dict(previous,automaticRetry=True) if automatic_retry else previous
+            atomic_json(receipt_file.with_name(receipt_file.name+'.superseded-'+str(previous_epoch)+'.json'),superseded)
             uncertain_recovery=True
         else:
             uncertain_recovery=False
