@@ -5676,7 +5676,12 @@ oc_migrate_departments_to_ten() {
       6) oc_departments_status "workspace-rebind-pending" "$tree"
          echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
          printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
-         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2 ;;
+         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2
+         # v1.7.0: inside a Docker/VPS container the rebind needs the host watchdog paused by the roll's
+         # host relay (bfr-roll.py) or by the operator (OC_ATOMIC_HOST_WATCHDOG=operator-paused).
+         if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+           echo "    In this container: run it from the Big Fleet Roll (its host relay pauses the host gateway watchdog), or pause that watchdog on the host and add OC_ATOMIC_HOST_WATCHDOG=operator-paused." >&2
+         fi ;;
       2) oc_departments_status "refused" "$tree" ;;
       *) oc_departments_status "failed" "$tree"
          echo "  ⚠ [departments] migration returned rc=$rc (see receipt). Roll continues." >&2 ;;
