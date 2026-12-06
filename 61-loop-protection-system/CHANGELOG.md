@@ -20,6 +20,15 @@ line (its own `skill-version.txt`), like Skill 60.
   drops from 2 + N to 3. The module `--self-test` gains 7 cases (54 agents = 3 calls with the one false override still
   found; no agents = no entries read; entries unset / unreadable / non-JSON / non-object links). Wired into
   `qc-static.yml`. The cadence (daily, hourly retry after a failed read) is unchanged.
+- **OpenClaw 2026.12.x "valid but unset" wording is read as unset (independent QC fix).** A real OpenClaw 2026.12.3
+  install answers a schema-known path with no authored value with `Config path is valid but unset: <path>. The runtime
+  default applies ...` (rc 1). `_UNSET_RE` only knew "Config path not found" / "Unknown config path", so on that version
+  the global default-off read and every per-agent read came out UNDETERMINED: on the operator Mac mini (70 agents) the
+  pre-change check reported `undetermined` with 70 unreadable agents every day. `_UNSET_RE` now also matches the 2026.12
+  wording (the same message `scripts/ensure-burn-guard.sh` already treats as unset). Real-CLI proof, read-only, operator
+  Mac mini: the per-agent loop with this wording fix and the one-read path give identical results (verdict `ok`, 0
+  UNDETERMINED), 72 CLI starts / ~396 s vs 3 / ~19 s. The equivalence test gains a "valid but unset" wording pass over
+  every shape; the self-test gains 2 cases; both fail when the wording is removed from `_UNSET_RE`.
 
 ## [1.1.0] - 2026-10-03
 

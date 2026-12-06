@@ -74,7 +74,13 @@ _ALLOWED = {("config", "get"), ("agents", "list")}
 # ponytail: ids outside this set are reported UNDETERMINED, not guessed at;
 # add bracket-notation paths if a fleet agent id ever needs a dot.
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_UNSET_RE = re.compile(r"config path not found|unknown config path", re.I)
+# OpenClaw 2026.12.x answers a schema-known path with no authored value with
+# "Config path is valid but unset: <path>. The runtime default applies ..." (rc 1),
+# the same message scripts/ensure-burn-guard.sh treats as unset. Without it every
+# unset path read as an ERROR: the global default-off read and every per-agent read
+# came out UNDETERMINED on a real 2026.12.3 install.
+_UNSET_RE = re.compile(r"config path not found|unknown config path"
+                       r"|config path is valid but unset", re.I)
 
 
 # --------------------------------------------------------------------------- #
@@ -395,6 +401,7 @@ mode_json() {
   case "$1" in
     unset) echo "{\"ok\": false, \"error\": {\"type\": \"cli_error\", \"message\": \"Unknown config path: $2. Run openclaw config schema\"}}"; return 1 ;;
     unset2) echo "Config path not found: $2. Nothing was changed." >&2; return 1 ;;
+    unset3) echo "Config path is valid but unset: $2. The runtime default applies until you set an authored value with openclaw config set $2 <value>."; return 1 ;;
     false) echo '{"enabled": false}' ;;
     true) echo '{"enabled": true}' ;;
     empty) echo '{}' ;;
@@ -440,7 +447,7 @@ for i in ids:
 print(fail or json.dumps(out))
 ')"
         case "${STUB_ENTRIES:-$m}" in
-          unset|unset2|maintenance|garbage) mode_json "${STUB_ENTRIES:-$m}" "$p" ;;
+          unset|unset2|unset3|maintenance|garbage) mode_json "${STUB_ENTRIES:-$m}" "$p" ;;
           *) printf '%s\n' "${STUB_ENTRIES:-$m}" ;;
         esac ;;
       *) echo "stub: unexpected path $p" >&2; exit 9 ;;
@@ -559,7 +566,14 @@ def _self_test():
         os.environ["STUB_ENTRIES"] = '{"alpha": {"tools": "not-an-object"}, "beta": null}'
         check("a link that is not an object on the path -> unset (inherits)",
               run("true", ag)["verdict"] == "ok")
+        os.environ["STUB_ENTRIES"] = "unset3"
+        check("agents.entries 'valid but unset' (OpenClaw 2026.12.x) -> unset, inherits",
+              run("true", ag)["verdict"] == "ok")
         os.environ.pop("STUB_ENTRIES")
+        r = run("unset3", ag)
+        check("global 'valid but unset' (OpenClaw 2026.12.x) = documented default off -> warn",
+              r["verdict"] == "warn" and r["global"]["prior"] == "unset"
+              and not r["undetermined"])
 
         # 4. prepared fix: text only, revert = prior value
         fx = {s["target"]: s for s in run("unset")["prepared_fix"]}

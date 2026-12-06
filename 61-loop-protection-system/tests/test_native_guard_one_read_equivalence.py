@@ -56,7 +56,13 @@ if mode == "garbage":
 node = cfg
 for k in a[2].split("."):
     if not isinstance(node, dict) or k not in node:
-        sys.stderr.write("Config path not found: %s. Nothing was changed.\n" % a[2])
+        if os.environ.get("FAKE_UNSET_MSG") == "valid":
+            # OpenClaw 2026.12.x wording for a schema-known path with no value
+            print("Config path is valid but unset: %s. The runtime default applies "
+                  "until you set an authored value with openclaw config set %s <value>."
+                  % (a[2], a[2]))
+        else:
+            sys.stderr.write("Config path not found: %s. Nothing was changed.\n" % a[2])
         sys.exit(1)
     node = node[k]
 print(json.dumps(node, indent=2))
@@ -191,6 +197,23 @@ class OneReadEquivalence(unittest.TestCase):
                 _, _, n_old, n_new = self._both(build_cfg(gshape, agents))
                 self.assertEqual(n_old, 2 + n)
                 self.assertEqual(n_new, 3)
+
+    def test_openclaw_2026_12_valid_but_unset_wording(self):
+        """Real OpenClaw 2026.12.3 answers an unset leaf with 'Config path is valid but
+        unset' (rc 1). Both versions must read it as unset, never UNDETERMINED."""
+        os.environ["FAKE_UNSET_MSG"] = "valid"
+        try:
+            for (gname, gshape), (aname, ashape) in itertools.product(GLOBAL_SHAPES, AGENT_SHAPES):
+                with self.subTest(global_=gname, agent=aname, wording="valid-but-unset"):
+                    agents = [("main", None), ("dept-x", ashape)]
+                    old, new, _, _ = self._both(build_cfg(gshape, agents))
+                    if gname == "global-true" and aname in ("no-entry", "entry-no-tools",
+                                                            "loop-null", "entry-null"):
+                        self.assertEqual(new["verdict"], "ok")
+                    if gname == "global-absent":
+                        self.assertEqual(new["verdict"], "warn")
+        finally:
+            os.environ.pop("FAKE_UNSET_MSG", None)
 
     def test_new_path_never_reads_a_per_agent_path(self):
         Path(self.cfg).write_text(json.dumps(build_cfg({"enabled": True},
