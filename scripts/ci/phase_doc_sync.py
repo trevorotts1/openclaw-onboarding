@@ -174,6 +174,27 @@ STUB_MARKERS = (
 # --------------------------------------------------------------------------- #
 # manifest
 # --------------------------------------------------------------------------- #
+LEGACY_BEGIN = "<!-- BEGIN LEGACY-PRESERVED: superseded wording kept verbatim (no-shrink rule); phase_doc_sync ignores this region -->"
+LEGACY_END = "<!-- END LEGACY-PRESERVED -->"
+
+
+def split_legacy(text: str) -> tuple[str, str]:
+    """Split a doc into (generator-owned text, trailing legacy-preserved region).
+
+    The region sits at end of file. Lines Trevor's no-shrink rule keeps verbatim
+    but that the manifest generator has since superseded (old version stamps,
+    old phase lists) live there, so neither the checker nor --write sees them.
+    """
+    i = text.find(LEGACY_BEGIN)
+    if i < 0:
+        return text, ""
+    return text[:i], text[i:]
+
+
+def read_doc(path) -> str:
+    return split_legacy(pathlib.Path(path).read_text(encoding="utf-8"))[0]
+
+
 def load_manifest():
     path = REPO_ROOT / MANIFEST_REL
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -651,7 +672,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
     problems: list[str] = []
 
     for rel in VERSION_MARKER_FILES:
-        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        text = read_doc(REPO_ROOT / rel)
         marks = [(int(a), int(b)) for a, b in VERSION_MARKER_RE.findall(text)]
         if not marks:
             problems.append(f"{rel}: no '(manifest_version V, N phases)' marker found at all")
@@ -661,7 +682,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
                     f"{rel}: states manifest_version {v}, {n} phases -- manifest is {version}, {count}"
                 )
 
-    text = (REPO_ROOT / PROSE_MARKER_FILE).read_text(encoding="utf-8")
+    text = read_doc(REPO_ROOT / PROSE_MARKER_FILE)
     marks = [(int(a), int(b)) for a, b in PROSE_MARKER_RE.findall(text)]
     if not marks:
         problems.append(f"{PROSE_MARKER_FILE}: no canonical-pipeline version marker found")
@@ -672,7 +693,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
             )
 
     # START-HERE: the generated sequence, parsed back into an ordered id list.
-    text = (REPO_ROOT / START_HERE_REL).read_text(encoding="utf-8")
+    text = read_doc(REPO_ROOT / START_HERE_REL)
     seq = re.findall(r"^(\d+)\. \*\*`([^`]+)`\*\*", text, re.M)
     doc_ids = [pid for _, pid in seq]
     numbers = [int(n) for n, _ in seq]
@@ -692,7 +713,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
             problems.append(f"{START_HERE_REL}: {hits} dead '{stub}' stub(s) remain")
 
     # SOP-SLIDE-05: version, count and the id sequence.
-    text = (REPO_ROOT / SOP05_REL).read_text(encoding="utf-8")
+    text = read_doc(REPO_ROOT / SOP05_REL)
     m = SOP05_RE.search(text)
     if not m:
         problems.append(f"{SOP05_REL}: 'current full registry' sentence not found")
@@ -707,7 +728,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
             problems.append(f"{SOP05_REL}: registry list is not the manifest's `order`")
 
     # DEPARTMENT-COUNTS: version sentence + the declared two-column table.
-    text = (REPO_ROOT / COUNTS_REL).read_text(encoding="utf-8")
+    text = read_doc(REPO_ROOT / COUNTS_REL)
     m = COUNTS_SENTENCE_RE.search(text)
     if not m:
         problems.append(f"{COUNTS_REL}: declared-count sentence not found")
@@ -788,7 +809,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
                 f"{COUNTS_REL}: flags-unset block states {stated} -- the live "
                 f"_client_visible_phases() derivation is {unset}"
             )
-    sh = (REPO_ROOT / START_HERE_REL).read_text(encoding="utf-8")
+    sh = read_doc(REPO_ROOT / START_HERE_REL)
     mm = START_HERE_COUNTS_RE.search(sh)
     if not mm:
         problems.append(f"{START_HERE_REL}: executed-counts sentence not in its generated form")
@@ -801,7 +822,7 @@ def parsed_report(version: int, phases: list[dict]) -> list[str]:
                 f"-- the live derivation is {live}"
             )
 
-    director = (REPO_ROOT / DIRECTOR_REL).read_text(encoding="utf-8")
+    director = read_doc(REPO_ROOT / DIRECTOR_REL)
     unnamed = [p["id"] for p in phases if f"`{p['id']}`" not in director]
     if unnamed:
         problems.append(
@@ -845,7 +866,7 @@ def selftest() -> int:
         failures.append("render_sequence still emits a dead 'look it up' stub")
 
     # 2. A bumped version in a doc must be caught; an unrelated edit must not.
-    text = (REPO_ROOT / START_HERE_REL).read_text(encoding="utf-8")
+    text = read_doc(REPO_ROOT / START_HERE_REL)
     live = [(int(a), int(b)) for a, b in VERSION_MARKER_RE.findall(text)]
     if not live:
         failures.append("no version marker in 00-START-HERE.md to self-test against")
@@ -900,10 +921,11 @@ def main() -> int:
     if args.write:
         for rel, build in targets(version, phases):
             path = REPO_ROOT / rel
-            old = path.read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8")
+            old, legacy = split_legacy(raw)
             new = build(old)
             if new != old:
-                path.write_text(new, encoding="utf-8")
+                path.write_text(new + legacy, encoding="utf-8")
                 print(f"  REWROTE {rel}")
                 if rel == SOP05_REL:
                     print("  NOTE: that file is hashed into universal-sops/_content-manifest.json --"
@@ -916,7 +938,7 @@ def main() -> int:
     # Round-trip proof: regenerating must be a no-op. Catches an owned region a
     # human edited by hand rather than by re-running the generator.
     for rel, build in targets(version, phases):
-        old = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        old = read_doc(REPO_ROOT / rel)
         try:
             regenerated = build(old)
         except SystemExit as exc:  # a region the generator can no longer locate

@@ -63,6 +63,11 @@ Write `working/copy/arc_allocation.json`. This file is written on every deck, wi
 
 ---
 
+### Earlier wording kept verbatim (belongs with SOP 9.0 -- PITCHLESS SUPPRESSION GATE (Decision 2A — READ FIRST))
+
+**Hard guard, evaluated before ANY work in this role.** Read `intake.json.pitch_included`:
+- **If `pitch_included` is `false` (a PITCHLESS, teaching/content-only deck — first-class):** this role MUST NOT run. Produce NOTHING — no `price_ladder.json`, no `offer_stack.json`, no offer/ladder/anchor/re-pitch arc beats. The Director does not dispatch you, and if you are dispatched anyway you immediately return with `suppressed: true, reason: "pitch_included:false"` and write no artifact. A pitch is NEVER forced onto a pitchless deck. The gate **AF-PITCH-LEAK** (`build_deck.py` `_chk_pitch_leak`) fails the deck if any price/offer/ladder content — including the mere presence of `price_ladder.json` — appears when `pitch_included:false`.
+
 ### SOP 9.1 -- Spread Value-Ladder Choreography (ANCHOR -> DROP1/2/3 -> FINAL)
 
 **When to run:** Concurrently with Phase 1 (copy writing), **ONLY when `intake.json.pitch_included:true`** (see SOP 9.0). Must complete before the Slide Copywriter reaches the Price Ladder section.
@@ -195,6 +200,10 @@ Write `working/copy/arc_allocation.json`. This file is written on every deck, wi
 **Failure mode:** If intake.json has no offer components at all, write offer_stack.json with a single component `[FULL OFFER PACKAGE -- components pending]` and a single value `[PENDING]`. Flag to the Director. If a DROP would have to strip value to justify itself (no new value available to stack), HALT and escalate: the master doctrine forbids discounting by stripping.
 
 ---
+
+### Earlier wording kept verbatim (belongs with SOP 9.2 -- Offer Stack and Value-Anchor Construction)
+
+- **A dedicated itemized VALUE-STACK slide BEFORE Drop 1** (`value_stack_slide`): the full stack listed with each component value, summed to a TOTAL that EXCEEDS the anchor, shown before the cheapest prices appear (the proven reference run s57 -> s58 "add it all up"). For a non-monetary offer, the stack is the deliverables list and the frame is the PRICELESS pitch (SOP 9.6), never fabricated dollar values. (AF-DEN-4.)
 
 ### SOP 9.3 -- Cross-Slide Numeric Consistency and Price Validation Gate
 

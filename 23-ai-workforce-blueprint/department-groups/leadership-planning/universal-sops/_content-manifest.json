@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-11-16T13:12:01Z",
+  "generated_at": "2026-12-06T02:08:12Z",
   "file_count": 116,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -341,8 +341,8 @@
       "bytes": 11790
     },
     "presentation-slide-craft/SOP-SLIDE-05-PROCESS-MANIFEST.md": {
-      "sha256": "32fb7ddebcf145e9946876490af4e05c179732294bcb65ccdbf59f1ae2a861b3",
-      "bytes": 14168
+      "sha256": "c7fc8ac7af15665b4db95ad29f1146d1d6095fd63e3cee97f9be630c2b16626c",
+      "bytes": 17726
     },
     "presentation-slide-craft/SOP-SLIDE-06-EXTENSION-AND-SYNC.md": {
       "sha256": "e25de3ab9a48754d96f870e5b77043b385c75db254975fb03e085e70a55aba35",

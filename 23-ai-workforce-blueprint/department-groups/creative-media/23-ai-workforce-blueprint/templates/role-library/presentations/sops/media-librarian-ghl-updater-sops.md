@@ -457,3 +457,45 @@ See each builder SOP's own STATUS section for the full, itemized LIVE/PENDING br
 
 ---
 
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+1. Determine the local workdir path:
+   - Mac clients: `~/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/`
+   - VPS clients: `/data/.openclaw/workspace/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/`
+   Use today's date for YYYY-MM-DD.
+2. Create the directory tree with all required subdirectories:
+   <workdir>/
+     media-library/               (passed images -- the deliverable folder; files named slide-NN.png)
+       prompts/                   (per-slide prompt files: slide-NN-prompt.txt)
+       renders/                   (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+         media_library.json       (run ledger: paths, GHL folder id, version number)
+         run_ledger.json          (per-phase completion log)
+         finalrender/             (QC-passed final render copies, before upload to GHL)
+       copy/                      (slide copy, intake, PRD, approval records)
+     output/                      (final assembled deck: <deck-slug>_v<N>.pptx)
+3. Verify: `ls -la <workdir>` confirms all subdirectories exist. If any creation failed, halt and notify the Director.
+     "local_workdir": "<full path>",
+     "local_media_library": "<full path>/media-library/",
+4. After copying: trigger SOP 9.3 (GHL upload) for this image immediately. Do not batch -- upload as images pass.
+Skipping this step is only permitted under the `has_ghl: false` carve-out (write
+`ghl_delivery_skipped: true`). A deck that omits these records is NOT done.
+> (1) **CREATE the per-deck folder** `ghl_media.create_media_folder(name, location_id, pit)`
+**When to run:** Immediately after each image is intaked (SOP 9.2), and after SOP 9.1 records the media destination.
+**Steps (Resolve the GHL media destination -- run once per deck run; the folder is NEVER created by software):**
+   a. **CREATE the per-deck folder (FAIL-CLOSED, FIX 36(2)):** `ghl_media.create_media_folder("DECK <deck-slug>", location_id, pit)` — NO network call. With an `approved_folder_id` (a folder a human pre-created in the GHL UI) it returns that id with `approved: true`; set `ghl_folder_id` to it and pass it as `parentId` on every upload. Without one it returns the documented decline (`{"folderId": None, "http": 404, "fallback": "name-prefix"}`) — proceed to step c (media root + name prefix). The folder-create POST is never issued by this pipeline.
+**Failure mode:** If GHL API is completely unavailable (authentication failure, service outage): log all failed uploads in media_library.json. Notify the Director: "[N] images could not be uploaded to GHL. Local copies are in [path]. GHL upload is pending resolution." The PPTX Assembly Specialist can still work from the local media-library/ folder; GHL upload can be retried separately.
+1. Count local images in working/media-library/: `ls working/media-library/*.png | wc -l`. Record as `local_count`.
+9. Notify the Director and the PPTX Assembly Specialist: "Delivery verification PASSED. [N] images confirmed in local media-library/ and GHL. PPTX assembly can begin."
+- Notification to Director and PPTX Assembly Specialist
+**Hand to:** PPTX Assembly Specialist (who reads local media-library/ for assembly)
+**Failure mode:** If after one re-upload attempt the GHL count still does not match: notify the Director with the specific gap: "[N] images are missing from GHL. See media_library.json for the list. PPTX assembly can proceed from local copies; GHL delivery is incomplete and requires manual resolution." Mark `delivery_verified: "partial"` in media_library.json.
+GHL-push-terminating deliverable owner (`P9.6-WEBINAR-VIDEO`, SOP 9.6 above) -- the same precedent the
+
+media-library/ (passed images -- the deliverable folder; files named slide-NN.png)
+prompts/ (per-slide prompt files: slide-NN-prompt.txt)
+renders/ (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+media_library.json (run ledger: paths, GHL folder id, version number)
+run_ledger.json (per-phase completion log)
+finalrender/ (QC-passed final render copies, before upload to GHL)
+copy/ (slide copy, intake, PRD, approval records)
+output/ (final assembled deck: <deck-slug>_v<N>.pptx)

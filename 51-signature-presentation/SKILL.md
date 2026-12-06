@@ -1,7 +1,7 @@
 ---
 name: signature-presentation
 description: Builds a Trevor Otts Signature Presentation — the 4-phase, minimum-100-slide signature-talk methodology (Avatar → Signature Story → Transformational Teaching → Purpose Pitch) — as a governed deck TYPE that runs THROUGH the existing Presentations department engine. Gates the sacred method with three fail-closed provers: the 8-Questions intake (asked one at a time, recorded as one atomic block) gate, the sacred-structure ledger (phase ranges, ≥100 floor with client-exact override, ≤2 case studies, 3–7 teaching steps, suggested-image-per-slide, central-hook + section-hooks, N.E.E.I.T./4-Quadrant), and Phase-3 no-pitch hygiene. Ships four client-facing teaching frames — The Rulebook, The Vault, The Quest, The Original. Never forks the render path; the department's canonical entry gate (presentation-canonical-entry.sh) runs the fail-closed gates and dispatches the presentation_job engine, which does all rendering, assembly, delivery, and Kanban.
-version: v2.1.12
+version: v2.1.13
 ---
 
 # Signature Presentation (Skill 51)
@@ -15,6 +15,49 @@ Skill 53 (Book Writer) and consumed here as the offer-deck data source.
 
 > The method captured in `MASTERDOC.md` is **SACRED** — never floored, reordered, or
 > reinterpreted. Every rule below is machine-enforced by a fail-closed prover, never advisory.
+## 999 host profile (this tree)
+This copy ships inside `trevorotts1/999-setup` at
+`.claude/skills/signature-presentation/`. The tree is vendored byte-for-byte from the
+onboarding Presentations department (`VENDORED.md` records the source commit, 564 files
+and the tree digest). Three things are 999-only and are not vendored copies: this
+`SKILL.md` front door, `host/999_paths.py`, and `bin/presentation-999`.
+**One entry:** `bin/presentation-999`.
+python3 .claude/skills/signature-presentation/bin/presentation-999 --plan
+python3 .claude/skills/signature-presentation/bin/presentation-999 --deps
+python3 .claude/skills/signature-presentation/bin/presentation-999 \
+--interview --run-dir <RUN_DIR> --next
+--interview --run-dir <RUN_DIR> --answer <ID> "<text>"
+--interview --run-dir <RUN_DIR> --complete
+--build --run-dir <RUN_DIR> --slides <slides.json> --out <out.pptx>
+- **Department root** is this vendored tree. `host/999_paths.py` creates a workspace shim
+under the user's chosen project folder so the vendored `bin/presentation` exit-61
+materialization check is satisfied without `~/.openclaw`.
+- **Run folders** live under the user's chosen project folder
+(`--project-dir`, default the current directory): `<project>/presentation-runs/<stamp>`
+unless `--run-dir` is stated.
+- **Notify transport** is the file queue: the wrapper always exports
+`PRESENTATION_NOTIFY_CMD` to this tree's `bin/presentation-outbox-queue`, and rows land
+in `<RUN_DIR>/working/outbox.jsonl`. This Claude Code session reads that file and shows
+the rows to the user. The OpenClaw gateway is never required.
+- **Command Center board mirror** is OFF unless the caller has configured
+`COMMAND_CENTER_URL` or `MISSION_CONTROL_URL`; the wrapper never invents a board address.
+- **Image key** is read by name (`KIE_API_KEY`, `KIE_AI_API_KEY`, `KIE_APIKEY`) from the
+user's own `API docs.md` (searched in the project folder, `<project>/docs`,
+`~/Downloads`, then `~`; or pass `--api-docs`). The value goes only into the child
+environment and is never printed; `--plan` reports name, presence and length.
+- **Delivery** is the run folder (`<RUN_DIR>/delivery/`) plus the user's `Downloads`
+folder; `--plan` prints both.
+- **The interview runs in this Claude Code chat through the same driver**
+(`scripts/deck-intake-driver.py`). Pass `--owner-msg-id <the session's own user message
+id>` once; it is recorded as the run's requester identity and owner message id.
+- **Dependency gate:** `--deps` names exactly the missing tools, using
+`scripts/presentation-deps.json` as the one canon; it exits 1 when a required tool is
+missing.
+- **Teleprompter:** no waiver is recorded. When the operator Cloudflare credential pair is
+absent, `build_deck.publish_teleprompter` records `warned_no_credentials` (WARN, not a
+stop) and the teleprompter is delivered as a local file with no web link; do not claim a
+public URL was made.
+Everything below documents the vendored Skill 51 methodology and engine; it is unchanged.
 
 ## What this skill produces / owns
 
@@ -96,6 +139,7 @@ hit the ≥100 floor (Directive 11), later phases shift by the same amount, stil
   (Client-exact count is the fleet-wide absolute law; the ≥100 floor is the DEFAULT, not a cap.)
 - **≤2 case studies** per deck (Directive 12); floor of 1 from the department's proof battery → band 1–2.
 - **Suggested image on every slide** (Directive 4) — the authoring seed the Prompt Author expands
+to the full rich image prompt, sized to the pinned model's prompt budget (rule 12 of `07-kie-setup/references/kie-common-rules.md`, read with `kie_live_adapter.py prompt-budget --check`; 16,000 to 18,000 characters for the current pin while the renderer's own 9,000 to 18,000 gate stands, which is the range the frame templates quote); it never replaces that budget. Each frame template
   to the full rich image prompt, sized to the pinned model's prompt budget (rule 12 of `07-kie-setup/references/kie-common-rules.md`, read with `kie_live_adapter.py prompt-budget --check`; for the current pin the hard floor is 16,000 characters, the target is 19,000 to 20,000, and the ceiling is 20,000; the renderer enforces this same band, and any older 9,000 to 18,000 figure quoted elsewhere is retired); it never replaces that budget. Each frame template
   carries a **"Visual identity & suggested-image seed craft"** section (v1.0.4): the six seed
   anchors (archetype + subject/emotion + setting + light + STYLE-BLOCK palette + copy zone) plus
@@ -149,6 +193,7 @@ through `build_deck.py`. Writing and running your own per-deck driver — `pytho
 `AF-LOCAL-CANVAS`). All rendering, PPTX assembly, speech/guide/audio, delivery, and the
 Command Center Kanban card belong to the engine; this skill only adds the sacred-method gates
 on top.
+**What the engine gives us for free (no new code):** the rich-prompt gate (9,000 to 18,000 characters in the renderer today; the authoring target is the rule 12 prompt budget),
 
 **What the engine gives us for free (no new code):** the rich-prompt gate (owner rule 12: 80 to 100 percent of the pinned model's maximum, which is 16,000 to 20,000 characters for the current pin),
 phase-skip impossibility (the `presentation_job.py` mechanical manifest walk), the delivery-blocking process certificate
@@ -264,3 +309,8 @@ On a client box the skill uses the **client's own configured providers and keys*
 operator's, never Anthropic model ids. Role files and SOPs name client-provider tiers only (e.g. the
 department already pins client-side QC to `qwen3-vl:235b-cloud` primary with a DeepSeek fallback on
 the client's own keys). This SKILL is provider-neutral by construction.
+
+<!-- BEGIN LEGACY-PRESERVED: older frontmatter lines kept verbatim (no-shrink rule); not frontmatter -->
+description: Builds a Trevor Otts Signature Presentation — the 4-phase, minimum-100-slide signature-talk methodology (Avatar → Signature Story → Transformational Teaching → Purpose Pitch) — as a governed deck TYPE that runs THROUGH the existing Presentations department engine. Gates the sacred method with three fail-closed provers: the 8-Questions-in-one-block intake gate, the sacred-structure ledger (phase ranges, ≥100 floor with client-exact override, ≤2 case studies, 3–7 teaching steps, suggested-image-per-slide, central-hook + section-hooks, N.E.E.I.T./4-Quadrant), and Phase-3 no-pitch hygiene. Ships four client-facing teaching frames — The Rulebook, The Vault, The Quest, The Original. Never forks the render path; the department's canonical entry gate (presentation-canonical-entry.sh) runs the fail-closed gates and dispatches the presentation_job engine, which does all rendering, assembly, delivery, and Kanban. In the trevorotts1/999-setup repository this tree is the vendored 999 host profile: `bin/presentation-999` is the front door and no OpenClaw installation is required.
+version: v2.1.9
+<!-- END LEGACY-PRESERVED -->

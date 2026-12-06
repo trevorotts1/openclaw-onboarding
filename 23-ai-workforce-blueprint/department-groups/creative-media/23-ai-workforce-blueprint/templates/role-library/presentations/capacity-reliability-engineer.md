@@ -425,3 +425,31 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 - **PPTX Assembly Specialist** -- depends on this role confirming python-pptx and LibreOffice are installed.
 
 *End of how-to.md. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+- `free -h` (RAM check)
+- `nproc` (CPU core count)
+- `uptime` (CPU load)
+- `df -h` (disk space)
+1. Run the probe commands on the client's box. Record all outputs:
+   free -h            # Total RAM, used RAM, free RAM
+   nproc              # CPU core count
+   uptime             # 1/5/15-minute load averages
+   df -h              # Disk space (focus on home partition)
+   - `free_ram_gb`: free RAM at probe time (use the "free" column from `free -h`, NOT the advertised total -- on oversubscribed VPS, use free RAM as the actual budget)
+   - `cpu_cores`: from nproc
+   - `cpu_load_15min`: the 15-minute load average from uptime (stable load indicator)
+   - `free_disk_gb`: available disk on the home partition
+11. Verify python-pptx, LibreOffice, and poppler-utils (pdftoppm) are installed on the client's box. These are required by the PPTX Assembly Specialist. If any are missing, flag to the Director: "[TOOL] is not installed. PPTX assembly will fail at Phase 6 unless this is resolved."
+1. Verify the installer-scheduled watchdog is live: Mac `launchctl list | grep com.blackceo.presentation-watchdog`; VPS `openclaw cron list | grep presentation-watchdog`. If absent, run `update-skills.sh` (it re-asserts the schedule). Never write or install a per-deck watchdog.
+- working/scripts/watchdog.sh (installed and running every 10 minutes)
+- working/checkpoints/watchdog.log (updated every 10 minutes)
+- capacity_plan.json (watchdog_installed, watchdog_removed, stall_threshold_minutes, watchdog_max_runtime_minutes)
+**Failure mode:** Verify the installer-scheduled watchdog is live: Mac `launchctl list | grep com.blackceo.presentation-watchdog`; VPS `openclaw cron list | grep presentation-watchdog`. If absent, run `update-skills.sh` (it re-asserts the schedule). Never write or install a per-deck watchdog.
+| 1 | Checking total RAM instead of free RAM | Use the "free" column from `free -h`, not the "total" column. |
+The capacity probe is the same (`free -h`, `nproc`, etc.), but `free -h` may not exist on macOS -- use `vm_stat` and parse the "Pages free" output instead. Record `os: "mac"` in capacity_plan.json to signal this to all other specialists.
+
+free -h # Total RAM, used RAM, free RAM
+nproc # CPU core count
+uptime # 1/5/15-minute load averages
+df -h # Disk space (focus on home partition)

@@ -68,6 +68,10 @@
 #     exactly like slug mode.
 #
 #   TASK MODE (the CEO already decided "this is work"):
+#     `mc-route.sh task [--hint "<department name>"] "<short title>" "<owner's exact words>"`
+#     (WFC D-09: the optional --hint is the assistant's own department guess; it is sent as
+#     `routing_hint` and only ever reaches Command Center's model step as one more "may be wrong"
+#     guess, never a decision. Omit it when unsure. It is not part of the idempotency key.)
 #     `mc-route.sh task "<short title>" "<owner's exact words>"` posts ONE card
 #     {title, description=<owner's exact words>} with NO department_slug, so the
 #     Command Center picks the department (its picker, then General Task). A typed
@@ -145,6 +149,7 @@ DEPARTMENT_SLUG=""
 TITLE=""
 DESCRIPTION=""
 MESSAGE=""
+ROUTING_HINT=""
 # JEV-804: the command word is case-insensitive -- TASK, Task, Existing, Status
 # all work. Only the command word is folded; a department slug and a task title
 # are passed through exactly as the owner wrote them.
@@ -152,6 +157,13 @@ _CMD="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
 if [ "$_CMD" = "task" ]; then
   ROUTE_MODE="task"
   shift
+  # WFC D-09: optional `--hint "<department name>"` (or --hint=<name>) straight after `task`. The assistant's own
+  # guess at the owning department; Command Center offers it to its model step as ONE more "may be wrong" guess
+  # and never lets it decide. Anything else in this position is the title, exactly as before.
+  case "${1:-}" in
+    --hint)   ROUTING_HINT="${2:-}"; shift; [ "$#" -gt 0 ] && shift ;;
+    --hint=*) ROUTING_HINT="${1#--hint=}"; shift ;;
+  esac
   TITLE="${1:-}"
   [ "$#" -gt 0 ] && shift
   # rest args form owner's exact words, joined single spaces.
@@ -231,6 +243,7 @@ _usage() {
   cat <<'USAGE'
 usage:
   mc-route.sh task "<short title>" "<owner's exact words>"      new card, one per job
+  mc-route.sh task --hint "<department>" "<title>" "<words>"    same, plus your department guess (optional)
   mc-route.sh existing status "<task title or id>"              read-only status of existing work; never creates a card
   mc-route.sh existing update "<task title or id>" "<note>"     adds the owner's note or change to that card
   mc-route.sh existing cancel "<task title or id>"              cancels that card
@@ -689,7 +702,7 @@ sys.stdout.write(json.dumps(payload, separators=(",", ":")))
 PYBODY_AUTO
   [ "$_BODY_BUILD_OK" -eq 1 ] || _escalate "could not build request body"
 elif [ "$ROUTE_MODE" = "task" ]; then
-  if ! TITLE="$TITLE" DESCRIPTION="$DESCRIPTION" SOURCE="$SOURCE" PRIORITY="$PRIORITY" \
+  if ! TITLE="$TITLE" DESCRIPTION="$DESCRIPTION" SOURCE="$SOURCE" PRIORITY="$PRIORITY" ROUTING_HINT="$ROUTING_HINT" \
        REQUESTER_CHAT_ID="$REQUESTER_CHAT_ID" REQUESTER_CHANNEL="$REQUESTER_CHANNEL" \
        MC_ROUTE_STATE_DIR="${MC_ROUTE_STATE_DIR:-${TMPDIR:-/tmp}/mc-route-task-$(id -u)}" \
        "$PYTHON" - >"$BODY_FILE" <<'PYBODY_TASK'
@@ -742,6 +755,9 @@ if company:
 if rcid:
     payload["requester_chat_id"] = rcid
     payload["requester_channel"] = channel
+hint = " ".join(env("ROUTING_HINT", "").split())[:80]
+if hint:
+    payload["routing_hint"] = hint  # WFC D-09: a guess for CC's model step only; not part of the idempotency key
 sys.stdout.write(json.dumps(payload, separators=(",", ":")))
 PYBODY_TASK
   then

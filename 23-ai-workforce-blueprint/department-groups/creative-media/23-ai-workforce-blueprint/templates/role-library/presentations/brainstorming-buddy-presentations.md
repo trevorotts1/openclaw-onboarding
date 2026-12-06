@@ -735,3 +735,9 @@ Skip only if the answer is already confirmed on file.
 20. ANYTHING ELSE important, captured verbatim. `CLIENT_NOTES`
 
 *End of role file. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+in the opening.
+3. Reflect each answer back in one line. Capture into brief.json under its field key.
+4. If a critical field is still unknown after the simple set, ask ONE clarifying
+5. Hand to SOP 9.3.

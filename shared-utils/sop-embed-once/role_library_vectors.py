@@ -126,6 +126,8 @@ def role_slug_aliases(entry: dict, slugify) -> set[str]:
 def role_records(role_library: Path) -> tuple[list[dict], int]:
     """One parsed record per (department, alias). Returns (records, render_fallbacks)."""
     scripts = role_library.parent.parent / "scripts"
+    if str(scripts) not in sys.path:  # create_role_workspaces imports its sibling modules (shared_core_copy, ...)
+        sys.path.insert(0, str(scripts))
     crw = _load(scripts / "create_role_workspaces.py", "_rlv_crw")
     hcm = _load(scripts / "hash-content-manifest.py", "_rlv_hcm")
     index = json.loads((role_library / "_index.json").read_text(encoding="utf-8"))
@@ -154,7 +156,8 @@ def role_records(role_library: Path) -> tuple[list[dict], int]:
 
 
 # ── embed (HASH-SKIP, same contract as embed_sop_library.embed_delta) ─────────
-def embed_roles(conn: sqlite3.Connection, records: list[dict], embed_fn=None, dry_run=False) -> dict:
+def embed_roles(conn: sqlite3.Connection, records: list[dict], embed_fn=None, dry_run=False,
+                keep_stale: bool = False) -> dict:
     conn.executescript(SCHEMA_SQL)
     stats = {"embedded": 0, "skipped_unchanged": 0, "errors": 0}
     real = None
@@ -197,7 +200,7 @@ def embed_roles(conn: sqlite3.Connection, records: list[dict], embed_fn=None, dr
     # Drop aliases no longer produced (a renamed/retired role), so the asset never ships stale slugs.
     live = {r["slug"] for r in records}
     stale = [s for (s,) in conn.execute("SELECT slug FROM role_library_embeddings") if s not in live]
-    if not dry_run:
+    if not dry_run and not keep_stale:  # keep_stale: additive publish, old-generation box slugs stay covered
         conn.executemany("DELETE FROM role_library_embeddings WHERE slug=?", [(s,) for s in stale])
     stats["removed_stale"] = len(stale)
     conn.commit()

@@ -1,3 +1,9 @@
+## [Unreleased]  -  2026-12-05  -  D-09: the assistant can pass its department guess as a hint
+
+- `mc-route.sh task --hint "<department name>" "<title>" "<words>"` sends the guess as `routing_hint`. Command Center offers it to its model pick as one more "may be wrong" guess; it never decides, and the engine, the 0.9 bar and the SOP vote ignore it. Not part of the idempotency key. Both stamper copies re-synced.
+- The one-sentence tell-the-assistant line is added to the intake policy block in all five places that carry it (`AGENTS.md`, `shared-utils/ceo_execution_policy.py`, `shared-utils/intake_classifier_policy.txt`, `extensions/ceo-routing-doctrine/dist/index.js`, SOP-00). SOP-00 change recorded in `_baseline/SOP-CHANGES.d/wfc-d-09.csv` (one sentence added, nothing removed).
+- New test `tests/unit/mc-route-hint.test.sh`. Docs: `docs/MC-ROUTE.md`.
+
 ## [Unreleased]  -  2026-12-05  -  CI: re-pin LibreOffice and ffmpeg for the Docker release-matrix legs, refresh Homebrew before the macOS runner leg
 
 - Docker legs (Hostinger and Contabo): Debian trixie-security moved libreoffice to 4:26.8.3.1-0+deb13u1 and ffmpeg to 7:7.1.6-0+deb13u1, so the old pins (libreoffice-impress 4:25.2.3-2+deb13u9, ffmpeg 7:7.1.5-0+deb13u1) could no longer install. Both pins move in release-matrix/Dockerfile.hostinger, Dockerfile.contabo and pins.yaml; the new versions were read from apt-cache policy inside the digest-pinned base image.

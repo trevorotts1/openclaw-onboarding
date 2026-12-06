@@ -253,3 +253,7 @@ If the client wants no pitch, this deck type still runs its 4-phase teaching arc
 - The four phase-authors are the existing Slide Copywriter + Hook Lab operating under the frame contract.
 
 *End of how-to.md. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+- Intake gate pass rate on first attempt (8 Questions in ONE block + frame set + q7 offer declared) = 100%.
+This role owns the **Signature Presentation** deck type end to end: the SACRED Trevor Otts 4-phase methodology (Avatar 1-11 -> Signature Story 12-24 -> Transformational Teaching 25-60 -> Purpose Pitch 61-100, expanding to >=100 slides), the 8-Questions-in-ONE-block intake, the frame selection, and the structure ledger. The methodology is machine-enforced by three fail-closed provers (`51-signature-presentation/scripts/prove_sp_intake.py`, `prove_sp_structure.py`, `prove_sp_no_pitch.py`), wired into the department engine as manifest phases **P-SP-INTAKE**, **P-SP-STRUCTURE**, **P-SP-P3-HYGIENE** with the `_chk_sp_*` preflight wrappers in `scripts/build_deck.py`. This role never authors around those provers.

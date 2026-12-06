@@ -198,3 +198,57 @@ python3 <SCRIPTS_DIR>/pd_step_gate.py complete --run-dir <RUN_DIR> --manifest <M
 
 Report `TASK_COMPLETE` only when that command exits 0, and paste its output. Any other
 exit code: report `TASK_BLOCKED` with its output.
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+- **LAYER B — THE DETERMINISTIC RENDER + DELIVERY.** `build_deck.py` (dispatched by
+  `run_signature_deck.py`, fronted by `presentation-canonical-entry.sh`). It reads the
+Layer B is the render+delivery the runner dispatches for you once Layer A is done.* You
+## THE RUNNER IS YOUR INTERFACE — SERVE THE PROCESS ONE STEP AT A TIME
+Doctrine is not something you hold in your head across 30 documents. **`run_signature_deck.py --next` is your interface to what is next.** The loop is:
+python3 <SCRIPTS_DIR>/run_signature_deck.py --run-dir <RUN_DIR> --slides slides.json --next
+   → do EXACTLY that one phase: produce its produces_artifact per the cited sop_refs
+   → python3 <SCRIPTS_DIR>/run_signature_deck.py --run-dir <RUN_DIR> --slides slides.json --out <ARTIFACT_DIR>/presentation.pptx --phase <ID>
+   → run --next again for the following step
+`--next` reads `PIPELINE-MANIFEST.json` + the on-disk attestation ledger and returns
+**ONE** JSON payload: the single next required phase, its owning role, the artifact
+contract (`produces_artifact` path + `required_brief_categories` + whether a substance
+verifier runs at attest time), the `sop_refs`, the gate codes, and the exact
+`attest_command` to run next. It deliberately reveals no phase further ahead — attestation
+is order-enforced (`AF-PHASE-SKIPPED` on an out-of-order attempt), so you physically
+cannot run the process out of the order the runner serves it. `--plan` is a read-only
+view of the whole phase list if you need orientation (never a substitute for `--next`).
+you reasoned from incomplete context. Each `sop_ref` in the `--next` payload carries a
+`read_slice_hint`; a ref marked `sliced_read_required: true` MUST be fetched with
+`read_slice.py --index` then `--lines A-B`, never read whole. The truncation counter
+Walk the loop above from wherever the ledger says you are; the runner will emit intake,
+`PIPELINE-MANIFEST.json`) before it ever emits `P4-RENDER`.
+Once `--next` serves `P4-RENDER` (i.e. every upstream Layer-A artifact — including the
+`presentation-canonical-entry.sh` runs three fail-closed gates — a runtime **deps
+check**, a **bypass-scan** that refuses to start if any hand-rolled renderer/assembler
+exists in your run directory, and a **version/hash pin** that confirms the deployed
+renderer is the pinned governed one — and only then hands off to the canonical
+orchestrator (`run_signature_deck.py` → `build_deck.py`). The scripts directory defaults
+  means an upstream artifact is missing, thin, or ungated — re-run `--next` to see what
+  is still owed), and re-run the **same** command. If KIE is unreachable, report the
+The build script registers the deliverable and advances the Command Center card
+automatically (`build_deck.py` postflight via `cc_board.py`). Just report
+`TASK_COMPLETE` when `presentation-canonical-entry.sh` exits 0 and produced the `.pptx`:
+TASK_COMPLETE: <one-line description> — <outputPath>
+Only report `TASK_COMPLETE` when `presentation-canonical-entry.sh` exited 0 AND every
+upstream Layer-A phase `--next` would have served is attested — a bare `.pptx` with no
+speech, guide, or teleprompter bundle is not a delivered deck (`AF-BUNDLE-COMPLETE`).

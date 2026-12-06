@@ -12,7 +12,17 @@
 
 A persona is chosen fresh for every task based on three alignment layers. The same role in the same department may use different personas depending on what they are trying to accomplish.
 
-> **Which "persona" this document governs.** The word *persona* means three unrelated things across the system. This protocol governs **concept 2 only — the coaching/leadership persona** (the 81-persona `coaching-personas` library matched per task at runtime). It does NOT govern the **`dept_label` / `workspace_hint`** (the department-head display name and the `persona` key in the `/api/tasks/ingest` payload — a routing hint, never a coaching persona) or the **buyer/customer persona (avatar)** used in copy work (Skill 52 avatars, "Big Bold Who" sections). See `TERMINOLOGY.md` → "Persona — three distinct meanings" for the full three-way distinction.
+> **Which "persona" this document governs.** The word *persona* means three unrelated things across the system. This protocol governs **concept 2 only — the coaching/leadership persona** (the 105-persona `coaching-personas` library, whose live count is `persona-categories.json`, matched per task at runtime). It does NOT govern the **`dept_label` / `workspace_hint`** (the department-head display name and the `persona` key in the `/api/tasks/ingest` payload — a routing hint, never a coaching persona) or the **buyer/customer persona (avatar)** used in copy work (Skill 52 avatars, "Big Bold Who" sections). See `TERMINOLOGY.md` → "Persona — three distinct meanings" for the full three-way distinction.
+
+### One persona path on a box (the reflex)
+
+An assistant on a box follows exactly one path, in this order, and stops at the first step that yields a persona:
+
+1. **Use the persona already attached to the task card.** If the card names one, that is the persona; do not search again.
+2. **If the card has none, run the selector with the team name:** `python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/persona-selector-v2.py --department "<team name>" --task "<task>" --format json`.
+3. **Raw search only if the selector script is missing on the box:** `python3 ~/.openclaw/scripts/gemini-search.py "<task keywords>"`.
+
+`22-book-to-persona-coaching-leadership-system/PERSONA-ROUTER.md` lists every persona under its domain with the real teams that reach it. It is a reference for checking a pick, not a second search path.
 
 ---
 
@@ -273,7 +283,7 @@ PRD Section 13 (the operator's out-of-tree `Anthology-Engine/PRD.md` planning
 doc) and SPEC 6.3.
 
 **Which persona concept this table is.** The "Named persona" column below is
-neither concept 1 (`dept_label`/`workspace_hint`), concept 2 (the 81-persona
+neither concept 1 (`dept_label`/`workspace_hint`), concept 2 (the 105-persona
 `coaching-personas` library this whole document governs), nor concept 3 (the
 buyer/customer avatar) from the three-way distinction above and in
 `TERMINOLOGY.md`. It is a FOURTH, skill-internal kind: a named voice BAKED into

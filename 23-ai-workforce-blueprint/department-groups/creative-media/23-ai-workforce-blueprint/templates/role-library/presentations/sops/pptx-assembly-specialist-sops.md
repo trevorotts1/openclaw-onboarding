@@ -9,6 +9,7 @@
 ## 9. Standard Operating Procedures (Numbered)
 
 Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md
+> **Phase-Code Map (per FIX of the short-code reconciliation):** the numeric short codes below resolve to manifest ids in `universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json` (manifest_version 70, 53 phases) exactly per the Director's Phase-Code Map (director-of-presentations.md Section 9). This role's own phases: assembly `P8-ASSEMBLE` (order 8), PDF export `P8.1-PDF-EXPORT` (8.1), workbook `P8.25-WORKBOOK` (8.25), notes sync `P9.5-NOTES-SYNC` (8.7); the render this role receives comes from `P4-RENDER` (4.9) and its image QC from `P-IMAGE-QC` (4.95); final aggregation is `P-QC-AGGREGATE` (8.65) and delivery is `P9-DELIVER` (9). The manifest id is the canonical key when reading a manifest row.
 
 > **Phase-Code Map (per FIX of the short-code reconciliation):** the numeric short codes below resolve to manifest ids in `universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json` (manifest version: read it from the file; the live read at regeneration was manifest_version 75, 56 phases) exactly per the Director's Phase-Code Map (director-of-presentations.md Section 9). This role's own phases: assembly `P8-ASSEMBLE` (order 8), PDF export `P8.1-PDF-EXPORT` (8.1), workbook `P8.25-WORKBOOK` (8.25), notes sync `P9.5-NOTES-SYNC` (8.7); the render this role receives comes from `P4-RENDER` (4.9) and its image QC from `P-IMAGE-QC` (4.95); final aggregation is `P-QC-AGGREGATE` (8.65) and delivery is `P9-DELIVER` (9). The manifest id is the canonical key when reading a manifest row.
 
@@ -159,6 +160,35 @@ The shipped `.pptx` must carry, in each slide's NATIVE NOTES pane, that slide's 
 - **Verify (AF-EMPTY-NOTES-PANE).** At closeout, open the final `.pptx` and confirm every content slide's notes pane is non-empty (read `slide.notes_slide.notes_text_frame.text` per slide; structural/section-divider slides with no spoken line are exempt). A final delivery whose content slides ship with empty notes panes (the speech existed but was never injected) fails AF-EMPTY-NOTES-PANE; re-run the deterministic assembly with the speech present so the notes are injected, then re-verify.
 ---
 
+### Earlier wording kept verbatim (belongs with SOP 9.1 -- PPTX Build with Embedded Speaker Notes)
+
+**When to run:** Phase 6 -- after delivery_verified: true in media_library.json.
+- working/media-library/slide-NN.png (all slides, zero-padded, in order)
+- working/copy/presenter_notes.json
+- working/copy/mission_prd.json (slide_count_final, deck_slug)
+- output/[DECK_SLUG].pptx
+- The mere PRESENCE of a `pptx_text_overlays.json` file in the run dir at assembly is a hard auto-fail (AF-OVERLAY-DELIVERED). If you find one, HALT, delete it, and route the affected slide back to the re-prompt/re-seed loop.
+1. Verify slide count: `ls working/media-library/*.png | wc -l` must equal slide_count_final from mission_prd.json. If it does not, halt and notify the Director.
+soffice --headless --convert-to pdf --outdir output/ output/[DECK_SLUG].pptx
+This produces output/[DECK_SLUG].pdf. The `soffice --headless --convert-to pdf` command is the documented primary path; the `soffice` binary is the same LibreOffice the Capacity & Reliability Engineer verifies at Step 0.5.
+pdftoppm -png -r 100 output/[DECK_SLUG].pdf output/pdf-pages/slide
+This produces output/pdf-pages/slide-000001.png through slide-NNNNNN.png.
+3. **AF-OVERLAY-DELIVERED guard.** Confirm there is NO `pptx_text_overlays.json` anywhere in the run dir (working/copy/, working/checkpoints/, or the run root). If one exists, HALT: delete it and route the affected slide(s) back to the Slide Image Creator's re-prompt/re-seed loop (then human escalation if garble persists). Native text overlays are eliminated; assembly composites ONLY the single GPT Image 2.6 Sunburst image per slide (plus the off-slide speaker-notes pane and, on a local-logo deck, the exact logo picture per SOP-IMG-05 Rule A).
+3b. **Workspace discipline (AF-DH1 prevention):** All intermediate files (prompts, renders, QC logs, manifests, scripts) MUST remain under `working/`. Output PPTX goes to `output/[DECK_SLUG].pptx` and PDF to `output/[DECK_SLUG].pdf`. Nothing may hard-code `BUNDLE_DIR = ~/Downloads/<DECK>` or any client delivery path as its working directory -- that path is owned exclusively by Delivery Concierge SOP 9.0. Verify now; refuse to proceed if any of these conditions are violated.
+OUTPUT_FILE = "output/[DECK_SLUG].pptx"
+"overlay path is eliminated (Decision 5C). Delete it and re-prompt/re-seed "
+"the affected slide; escalate to a human if garble persists.")
+os.makedirs("output", exist_ok=True)
+5. Run `python3 scripts/run_signature_deck.py …` (P8-ASSEMBLE).
+6. Verify the output file exists at output/[DECK_SLUG].pptx and is non-empty.
+8. Notify the Director that `output/` files are ready (PPTX + PDF). Do NOT copy any file to ~/Downloads or to `delivery/`; Delivery Concierge SOP 9.0 owns final packaging. Touching the delivery directory from this role is an AF-DH1 trigger.
+- output/[DECK_SLUG].pptx (the assembled deck — image-only slides + off-slide speaker notes; NO native text overlays)
+- output/[DECK_SLUG].pdf (the portable-document export, produced in SOP 9.2)
+- output/[DECK_SLUG].pdf (REQUIRED delivery output, ships alongside the .pptx; also feeds QC)
+- output/pdf-pages/slide-NNNNNN.png (one file per slide, for QC)
+- output/render_log.json (records `pdf_is_delivery_output` and the `pdf_export_tool` used)
+Garbled-text remedy (NO native overlay — Decision 5C): if a slide's rendered text garbled or misspelled at Phase 5 image QC, the remedy is the Slide Image Creator's RE-PROMPT / RE-SEED loop (new prompt + new seed, re-render the single composed image), and if the garble PERSISTS, HUMAN ESCALATION. This role NEVER writes or reads a pptx_text_overlays.json and NEVER composites a native text box. If you reach assembly and find a pptx_text_overlays.json present, HALT (AF-OVERLAY-DELIVERED): delete it and route the slide back to the re-prompt/re-seed loop.
+
 ### SOP 9.2 -- Export the Deck to Portable-Document Format (System-Wide Delivery Output + Final QC; manifest id `P8.1-PDF-EXPORT`, order 8.1)
 
 **System-wide rule:** EVERY deck the system produces emits a portable-document-format (`.pdf`) export ALONGSIDE the `.pptx`, so a recipient without PowerPoint can open the deck. The portable-document export is a REQUIRED, verified DELIVERY output of every assembly run -- not merely a transient artifact for QC. The same export both ships to the client and feeds the per-page PNGs the QC Specialist reads. This applies to ALL decks fleet-wide.
@@ -199,6 +229,13 @@ The shipped `.pptx` must carry, in each slide's NATIVE NOTES pane, that slide's 
 **Failure mode:** If `soffice` is not installed: run the documented fallback chain in step 3 (libreoffice alias, then the Pillow image-to-PDF fallback) and flag to the Director and Capacity & Reliability Engineer. The C&RE should have verified LibreOffice is available in the Step 0.5 capacity probe. If no path can produce a non-empty portable-document export, HALT delivery and request LibreOffice be installed; never deliver a `.pptx` without its `.pdf` (the system-wide rule).
 
 ---
+
+### Earlier wording kept verbatim (belongs with SOP 9.2 -- Export the Deck to Portable-Document Format (System-Wide Delivery Output + Final QC; manifest id `P8.1-PDF-EXPORT`, order 8.1))
+
+a. `libreoffice --headless --convert-to pdf --outdir output/ output/[DECK_SLUG].pptx` (the `libreoffice` launcher is an equivalent alias for `soffice` on installs where the `soffice` shim is absent; cited in `45-design-intelligence-library/library/_system/PPT-ANALYSIS-SOP.md`, which uses `libreoffice --headless --convert-to pdf`).
+b. If neither LibreOffice binary is present, render each per-slide PNG from working/media-library/slide-NN.png into a single PDF using a Python image-to-PDF library already in the box's Python environment (for example, Pillow's `Image.save(..., save_all=True)` to write a multi-page PDF from the ordered slide PNGs). This produces a faithful image-only portable-document export that still opens without PowerPoint. Native text overlays added in SOP 9.1 are baked into the rasterized PDF only when the PNG already carries them; when overlays were applied natively (SOP 9.3 / 9.4), prefer a LibreOffice path so the overlay text is preserved, and flag the limitation if only the image fallback is available.
+6. Write a render_log.json to output/render_log.json: `{ "pptx_path": "...", "pdf_path": "...", "pdf_is_delivery_output": true, "pdf_export_tool": "soffice|libreoffice|pillow-image-pdf", "page_count": N, "slide_count_final": N, "pptx_slide_count": N, "counts_match": true, "rendered_at": "ISO timestamp" }`.
+7. Run the assembly quality gate (Gate 6): assert BOTH output/[DECK_SLUG].pptx and output/[DECK_SLUG].pdf exist, are non-empty, and have matching page/slide counts. Halt delivery on any failure.
 
 ### SOP 9.3 / 9.4 -- ELIMINATED (Decision 5C, AF-OVERLAY-DELIVERED)
 

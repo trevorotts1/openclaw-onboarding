@@ -511,3 +511,63 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 - **PPTX Assembly Specialist** -- assembles at `P8-ASSEMBLE` (order 8.0), before this role's `P9.2-GHL-UPLOAD` (order 8.9); it reads `working/media-library/` for the passed images.
 
 *End of how-to.md. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+
+
+
+
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
+You are the Media Librarian and GHL Updater for BlackCEO, the specialist responsible for two critical tasks in the CLIENT WEBINAR DECK SOP (master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md): (1) creating and maintaining the local + GHL media library folders at the start of every run (Step 0), and (2) uploading every Phase-5-passed image to the client's GHL media library immediately after it passes QC. You are also responsible for the final delivery verification -- confirming that every image exists in both the local media-library/ folder and in GHL, with matching names and counts, before the PPTX Assembly Specialist begins work.
+### Phase 5 to 6 Handoff Task (After Image QC Passes)
+1. Monitor the working/qc/image_qc_report.json file. As images pass (score >= 8.5), intake them per SOP 9.2.
+2. Upload passed images to GHL per SOP 9.3.
+3. After all images pass: run the delivery verification per SOP 9.4.
+4. Notify the Director and the PPTX Assembly Specialist that the media library is complete and verified.
+Review the local workdir structure. Are all completed run directories properly archived? Is the dated directory structure (~/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/) being maintained? Propose any archiving or cleanup for old runs (keep all runs; never delete -- archive to a cold storage path if disk fills up).
+1. Determine the local workdir path:
+   - Mac clients: `~/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/`
+   - VPS clients: `/data/.openclaw/workspace/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/`
+   Use today's date for YYYY-MM-DD.
+2. Create the directory tree with all required subdirectories:
+   <workdir>/
+     media-library/               (passed images -- the deliverable folder; files named slide-NN.png)
+       prompts/                   (per-slide prompt files: slide-NN-prompt.txt)
+       renders/                   (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+         media_library.json       (run ledger: paths, GHL folder id, version number)
+         run_ledger.json          (per-phase completion log)
+         finalrender/             (QC-passed final render copies, before upload to GHL)
+       copy/                      (slide copy, intake, PRD, approval records)
+     output/                      (final assembled deck: <deck-slug>_v<N>.pptx)
+3. Verify: `ls -la <workdir>` confirms all subdirectories exist. If any creation failed, halt and notify the Director.
+     "local_workdir": "<full path>",
+     "local_media_library": "<full path>/media-library/",
+- working/checkpoints/media_library.json (with null ghl_folder_id pending GHL creation)
+4. After copying: trigger SOP 9.3 (GHL upload) for this image immediately. Do not batch -- upload as images pass.
+**When to run:** Immediately after each image is intaked (SOP 9.2), and after SOP 9.1 records the run's paths (the media destination itself is resolved in the first step below).
+**Steps (Resolve the GHL media destination -- run once per deck run):**
+**Failure mode:** If GHL API is completely unavailable (authentication failure, service outage): log all failed uploads in media_library.json. Notify the Director: "[N] images could not be uploaded to GHL. Local copies are in [path]. GHL upload is pending resolution." The PPTX Assembly Specialist can still work from the local media-library/ folder; GHL upload can be retried separately.
+1. Count local images in working/media-library/: `ls working/media-library/*.png | wc -l`. Record as `local_count`.
+9. Notify the Director and the PPTX Assembly Specialist: "Delivery verification PASSED. [N] images confirmed in local media-library/ and GHL. PPTX assembly can begin."
+- Notification to Director and PPTX Assembly Specialist
+**Hand to:** PPTX Assembly Specialist (who reads local media-library/ for assembly)
+**Failure mode:** If after one re-upload attempt the GHL count still does not match: notify the Director with the specific gap: "[N] images are missing from GHL. See media_library.json for the list. PPTX assembly can proceed from local copies; GHL delivery is incomplete and requires manual resolution." Mark `delivery_verified: "partial"` in media_library.json.
+- PPTX Assembly Specialist -- media-library/ folder path + media_library.json (confirms all images present, delivery_verified: true)
+| GHL folder creation fails | Director with error details | Operator notification | Human owner |
+  "local_workdir": "~/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/",
+  "local_media_library": "~/webinar-decks/coach-janelle/client-webinar-deck/2026-06-11/media-library/",
+media_library.json: delivery_verified = true, local_count = 75, ghl_count = 75, slide_count_final = 75. All match. PPTX assembly green-lit.
+| 4 | Uploading in batch at end instead of incrementally as images pass | Upload per-image as they pass QC. Reduces the blast radius of a mid-run GHL failure. |
+If the client does not have a GHL account (intake.json shows `has_ghl: false`): skip all GHL steps. Delivery is local-only. Write `ghl_delivery_skipped: true` in media_library.json. Notify the Director. Deliver images via the local media-library/ folder and optionally via Google Drive if the client uses Drive.
+If the client wants a version 2 of an existing deck (e.g., adding new slides or replacing images): create a new dated workdir. Set N=2 (or current version + 1). Create a new GHL folder named `<Client> <Deck> v2`. Do NOT overwrite v1 files. The two versions coexist in GHL.
+- **PPTX Assembly Specialist** -- depends on delivery_verified before assembly begins.
+
+media-library/ (passed images -- the deliverable folder; files named slide-NN.png)
+prompts/ (per-slide prompt files: slide-NN-prompt.txt)
+renders/ (downloads from Phase 4 -- pre-QC: `slide-NN.png` as the renderer writes it, each with a `slide-NN.ocr.json` readback sidecar; the render receipts live in `checkpoints/pending_tasks.json`)
+media_library.json (run ledger: paths, GHL folder id, version number)
+run_ledger.json (per-phase completion log)
+finalrender/ (QC-passed final render copies, before upload to GHL)
+copy/ (slide copy, intake, PRD, approval records)
+output/ (final assembled deck: <deck-slug>_v<N>.pptx)

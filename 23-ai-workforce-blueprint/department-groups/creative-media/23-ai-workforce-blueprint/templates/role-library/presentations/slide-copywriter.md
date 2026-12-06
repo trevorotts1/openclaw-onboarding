@@ -591,3 +591,6 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 - **Deep Research Specialist -- Presentations** -- can provide market statistics to fill proof gaps if client has insufficient proof.
 
 *End of how-to.md. All 19 sections present and filled.*
+## Restored SOP wording (append-only; worker-consolidation loss recovery)
+
+4. Scan every slide's HEADLINE, SUBHEAD, and BODY for fabricated statistics. A fabricated statistic is any number, percentage, or named study that does not appear in intake.json. Replace any found with `[STAT PENDING]`.
