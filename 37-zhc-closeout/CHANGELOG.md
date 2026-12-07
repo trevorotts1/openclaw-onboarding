@@ -1,4 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.24 - 2026-12-06 - celebrate first, nothing blocks anything else (DEC6 FIN-A)
+
+- `scripts/run-closeout.sh`: stage one (announcement, org chart, Command Center link) is sent as soon as the build is done; stage-two items (picture two, video, Notion guide) each land alone with their own follow-up message.
+- A missing kie.ai key skips only kie.ai items; a missing Notion token skips only Notion; routing and provider-probe failures are warnings in the operator summary; held items retry once a day for three days; `--redeliver` re-sends without regenerating.
+- `scripts/test-closeout-gated-pipeline.sh` T19a/b/d/MUT: assertions follow the new preflight wording; T19d now proves a key absent everywhere is reported and skipped alone (rc 0, legs recorded) instead of failing the whole closeout.
+
 ## v13.2.23 - 2026-12-06 - read-only closeout-status.sh with tests (DEC6 FIN-D)
 
 - New `scripts/closeout-status.sh`: read-only closeout status (wip, smoke-checked).
