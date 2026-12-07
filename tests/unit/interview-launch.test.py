@@ -46,15 +46,15 @@ class Launch(unittest.TestCase):
         self.assertEqual(values['MC_COMPANY_ID'],s['companyId']);self.assertNotEqual(s['companyId'],'client-a')
         self.assertEqual(values['OPENCLAW_WORKSPACE_ROOT'],str(self.state.parent.resolve()))
         self.assertNotIn('commandCenterPublicOrigin',s)
-    def test_provision_records_access_subject_only_for_a_real_owner_email(self):
+    def test_provision_never_writes_an_access_email_list(self):
         from urllib.parse import urlsplit
-        for email,expected in (('Owner@Example.test',['owner@example.test']),('pending+owner@example.test',None)):
+        for email in ('Owner@Example.test','pending+owner@example.test'):
             with self.subTest(email=email):
                 self.initialize();state=json.loads(self.state.read_text());state['contactEmail']=email;self.state.write_text(json.dumps(state))
                 (self.app/'.env.local').write_text('MC_API_TOKEN=fixture-token\n')
                 m.provision(self.state,self.app,self.root,{})
                 entry=json.loads(m.env_read(self.app/'.env.local')['MC_TENANT_REGISTRY_JSON'])[urlsplit(state['commandCenterUrl']).hostname]
-                self.assertEqual(entry.get('subjects'),expected);self.assertNotIn('issuer',entry);self.assertNotIn('audience',entry)
+                self.assertNotIn('subjects',entry);self.assertNotIn('issuer',entry);self.assertNotIn('audience',entry)
                 self.tearDown();self.setUp()
     def test_reprovision_preserves_completed_state_and_access_selectors(self):
         self.initialize();state=json.loads(self.state.read_text())
@@ -385,7 +385,8 @@ STUB
         self.assertIs(m.register_access(self.state,self.app,fetch=self.login()),True)
         reg=self.registry()
         for h in ('client.example.com','localhost'):
-            self.assertEqual((reg[h]['issuer'],reg[h]['audience'],reg[h]['subjects']),('https://team.cloudflareaccess.com',self.AUD,['owner@example.test']))
+            self.assertEqual((reg[h]['issuer'],reg[h]['audience']),('https://team.cloudflareaccess.com',self.AUD))
+            self.assertNotIn('subjects',reg[h])
         self.assertEqual(reg['localhost']['note'],'kept');self.assertEqual(reg['client.example.com']['kind'],'self')
         self.assertEqual(oct((self.app/'.env.local').stat().st_mode&0o777),'0o600')
         before=(self.app/'.env.local').read_bytes()
@@ -400,16 +401,22 @@ STUB
         before=(self.app/'.env.local').read_bytes()
         with self.assertRaisesRegex(ValueError,'conflicts'):m.register_access(self.state,self.app,fetch=self.login())
         self.assertEqual(before,(self.app/'.env.local').read_bytes())
-    def test_register_access_refuses_anything_but_this_hosts_access_login(self):
+    def test_register_access_refuses_a_foreign_access_login_and_notes_a_missing_one(self):
         self.access_fixture();before=(self.app/'.env.local').read_bytes()
-        for fetch in (lambda o:(200,None),lambda o:(403,None),self.login(netloc='evil.example.com'),self.login(host='other.example.com'),
+        # A reachable host with no Access login is not a failure any more: it is
+        # recorded for the operator and the registry is left untouched.
+        for fetch in (lambda o:(200,None),lambda o:(403,None)):
+            self.assertIs(m.register_access(self.state,self.app,fetch=fetch),False)
+            self.assertEqual(json.loads(self.state.read_text())['dashboardLogin'],'pending-operator')
+        for fetch in (self.login(netloc='evil.example.com'),self.login(host='other.example.com'),
                       self.login(kid='xyz'),lambda o:(302,'http://team.cloudflareaccess.com/cdn-cgi/access/login/client.example.com?kid='+self.AUD)):
             with self.assertRaisesRegex(ValueError,'Cloudflare Access'):m.register_access(self.state,self.app,fetch=fetch)
         self.assertEqual(before,(self.app/'.env.local').read_bytes())
-    def test_register_access_refuses_placeholder_owner_email(self):
-        self.access_fixture(email='pending+client-a@zerohumanworkforce.com');before=(self.app/'.env.local').read_bytes()
-        with self.assertRaisesRegex(ValueError,'placeholder'):m.register_access(self.state,self.app,fetch=self.login())
-        self.assertEqual(before,(self.app/'.env.local').read_bytes())
+    def test_register_access_accepts_a_placeholder_owner_email(self):
+        self.access_fixture(email='pending+client-a@zerohumanworkforce.com')
+        self.assertIs(m.register_access(self.state,self.app,fetch=self.login()),True)
+        reg=self.registry()['client.example.com']
+        self.assertEqual((reg['issuer'],reg['audience']),('https://team.cloudflareaccess.com',self.AUD));self.assertNotIn('subjects',reg)
     def test_register_access_live_request_sends_explicit_user_agent(self):
         import urllib.request
         seen={}
@@ -419,7 +426,7 @@ STUB
         original=urllib.request.build_opener;urllib.request.build_opener=lambda *a:Opener()
         try:self.assertEqual(m.access_login('https://client.example.com'),(302,'x'))
         finally:urllib.request.build_opener=original
-        self.assertEqual(seen,{'ua':'openclaw-onboarding/interview-launch','url':'https://client.example.com/interview'})
+        self.assertEqual(seen,{'ua':'openclaw-onboarding/interview-launch','url':'https://client.example.com/'})
     def test_real_installer_orders_init_before_guard_and_readiness_before_exit(self):
         s=(ROOT/'32-command-center-setup/scripts/run-full-install.sh').read_text()
         self.assertLess(s.index('interview-launch.py" initialize'),s.index('# BLOCK A - LOCKED'))
