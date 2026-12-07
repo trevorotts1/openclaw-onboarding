@@ -122,8 +122,8 @@ the workspace SOUL.md mission and USER.md values.
    gone, proven by the same test that confirmed it.
 6. **Record + hand back.** Record the fix class, mode (rehearsal/live), and the
    verify result as `05-work.json` (step 5 of the case, SOP-RR-06). The answer goes
-   into the outbox with the words the owner will read, and the client's box collects
-   it with its own 2-minute poll so the client agent can
+   into the outbox with the words the owner will read, and the support desk posts
+   it through the client's own agent, word for word, so the client agent can
    relay the outcome — (a) we solved it and checked it, (b) here is the one thing
    only you can do, (c) here is the answer, (d) a person on the team now has it.
    Outcome (b) is the PRIMARY result of the instruction tier: a ticket

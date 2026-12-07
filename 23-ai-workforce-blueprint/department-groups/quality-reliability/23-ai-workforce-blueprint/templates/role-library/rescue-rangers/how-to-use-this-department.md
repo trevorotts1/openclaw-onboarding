@@ -87,35 +87,34 @@ the attempts and evidence.
 
 ## 3. How the Escalation Path Works (end-to-end)
 
-1. **Client side (the distress call).** The stuck agent POSTs a **nine-field**
-   escalation to the fleet intake webhook (`RESCUE_RANGERS_WEBHOOK_URL`,
-   canonical `rr-v2-intake` on RR-01; the old `/webhook/rescue-rangers` Relay
-   path is **retired**), with `X-Rescue-Secret`. The nine fields are: `person`,
-   `clientName`, `agentName`, `boxName`, `boxType`, `openclawVersion`, `problem`,
-   `alreadyTried`, `returnTo`. The canonical instructions live in each box's
-   AGENTS.md (rendered from `scripts/rescue-escalation-section.md.tpl`). Hard cap:
-   **25 exchanges per client per day.**
-2. **Intake + ledger (cloud).** The RR-01 intake workflow authenticates the
-   secret, verifies identity/enrollment, and mints the ticket through the
-   **RR-04 Data Tables ledger** (sole production writer); RR-02 coach / RR-03
-   direct queue the work, RR-07 receiver claims/ACKs it, RR-05 sweeps and RR-08
-   heartbeat watch it. (The old "Rescue Rangers Relay" workflow is retired;
-   do not point new wiring at it.)
-3. **Operator runtime (the brain).** Two transports on the operator Mac: a **push
-   receiver** (over a dedicated Cloudflare tunnel) that runs ONE turn of the rescue
-   agent per ticket, and a **pull poller** (cron) that drains pending tickets. A
-   watchdog keeps the receiver alive with a bounded restart cap (anti-crash-loop).
+1. **Client side (the distress call).** The stuck agent runs its box's own
+   `openclaw agent` command, which sends one escalation. That escalation becomes
+   one **email in support@blackceo.com** through the **mail slot**
+   (`rr-v2-intake`): one ticket, numbered `RR-YYMMDD-NNN`. The canonical
+   instructions live in each box's AGENTS.md (rendered from
+   `scripts/rescue-escalation-section.md.tpl`). There is **no 2-minute pick-up
+   job** on any box: the notice comes back down the same command and the agent
+   posts it to its owner. A repeat of the same problem from the same box is
+   folded into its open ticket (the mail slot's `duplicate_ignored`), including
+   alerts filed by machines (early warning, loop protection).
+2. **Intake (the mail slot).** The mail slot writes the ticket and numbers it.
+   The **support desk** owns it from there; there is no n8n coaching queue. The
+   old "Rescue Rangers Relay" workflow and the 2-minute pick-up job are retired
+   and must never be described as live.
+3. **The support desk (the brain).** An operator-side desk numbers the ticket,
+   coaches the client's agent over a remote login, checks at **15, 30, 45 and 60
+   minutes**, and **takes over after an hour**. It reaches a client box only
+   through that box's own `openclaw agent` command.
 4. **The department does its work** (see Section 4) in the three-tier order
    (Section 2): triage → instruct the client's agent (outcome b) → diagnose →
    rescue-AI self-fix via our access (the box's `rescue-*` SSH alias + provider env
-   var NAMES from the operator secrets env - never values) → answer posted back
-   through the relay → the client's own agent tells its owner the outcome (a/b/c).
-   The Operator is paged only after the first two tiers have run and can document
-   why neither worked.
-5. **Durable record + board.** Every ticket is written to the **RR-04 n8n Data
-   Tables ledger** (live system of record; the SQLite ledger is compatibility-only
-   drill tooling) and boarded on the Command Center view, so the open-ticket, aging,
-   and SLA views exist.
+   var NAMES from the operator secrets env - never values) → a notice posted to
+   the owner through the client's own agent, **word for word**, in the owner's
+   normal chat. The Operator is paged only after the first two tiers have run and
+   can document why neither worked.
+5. **Durable record + board.** Every ticket is written to the support desk's
+   record and boarded on the Command Center view, so the open-ticket, aging, and
+   SLA views exist. The SQLite ledger is compatibility-only drill tooling.
 
 ---
 
@@ -142,28 +141,27 @@ three things (never leaving the owner in the dark):
 - **(b) Here is what you should do** - the actionable next step the owner must take.
 - **(c) Here is the answer** - the informational response relayed verbatim.
 
-A ticket answered in the operator group but never returned to the client agent is an
-**incomplete dispatch** - the department chases the return leg (which is exactly why
-the VPS-safe `status`-poll return leg exists).
+The owner hears about the ticket **only through the client's own agent**, which
+posts the support desk's notice word for word in the owner's normal chat. There is
+no Telegram group and no other sender: a notice that never reached the client's
+agent is an **incomplete dispatch**, and the department chases it.
 
 ---
 
 ## 6. Tools This Department Operates
 
-See `TOOLS.md` for the full inventory. In brief: the current-v2 intake pipeline
-(RR-01 intake → RR-04 Data Tables ledger → RR-02 coach / RR-03 direct → RR-07
-receiver → RR-05 sweeps / RR-08 heartbeat), the push receiver + pull poller +
-watchdog on the operator Mac, the drill ledger (`rescue_ledger.py`,
-compatibility-only), the drill board caller (`rescue_cc_board.py`,
-compatibility-only), the staticData migration (`migrate-rescue-staticdata.py`),
-and the onboarding AGENTS.md stamper (`stamp-rescue-escalation-section.sh`).
+See `TOOLS.md` for the full inventory. In brief: the mail slot that turns an
+escalation into one email in support@blackceo.com, the support desk that owns the
+ticket, the drill ledger (`rescue_ledger.py`, compatibility-only), the drill board
+caller (`rescue_cc_board.py`, compatibility-only), and the onboarding AGENTS.md
+stamper (`stamp-rescue-escalation-section.sh`).
 
 ---
 
 ## 7. Quick Questions (operator)
 
 - "What is the state of the rescue queue?" → the Command Center Rescue Rangers page, and the Kanban board (department `rescue-rangers`).
-- "Is client X at the daily cap?" → the live `rr_cap_counters` table in n8n. Never the drill ledger.
+- "Is this a repeat of the same problem?" → the open ticket for that box; the mail slot folded it in as `duplicate_ignored`.
 - "What is aging past SLA?" → the Command Center Rescue Rangers page: open tickets, with SLA breaches listed first.
 - "Did this ticket's answer reach the client?" → the ticket shows the box's acknowledgement and the owner-message receipt.
 
