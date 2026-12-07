@@ -13,7 +13,8 @@
    its slug is unique in `companies`. Otherwise it reports loudly and changes nothing. An existing
    value is never overwritten, and an unparseable .env stops the step (it cannot be known to be unset).
 2. Tenant registry (read-only). A non-loopback `kind: self` entry in MC_TENANT_REGISTRY_JSON with no
-   issuer / audience / subjects locks the owner out after Cloudflare sign-in (tenant_access_required).
+   issuer / audience locks the owner out after Cloudflare sign-in (tenant_access_required).
+   The email list is Cloudflare's, not a second copy here: a registry entry never needs `subjects`.
    Boxes hold no Cloudflare credentials, so the roll cannot fill them; it reports the gap on a
    CC_TENANT_REGISTRY_ACCESS_MISSING line instead. Counts and field names only, never a host or value.
 
@@ -102,7 +103,7 @@ def registry_access_gaps(env):
     for host, reg in registry.items():
         if host.lower() in LOOPBACK or not isinstance(reg, dict) or reg.get("kind") != "self":
             continue
-        gaps = {f for f in ("issuer", "audience", "subjects") if not reg.get(f)}
+        gaps = {f for f in ("issuer", "audience") if not reg.get(f)}
         if gaps:
             bad += 1
             missing |= gaps
@@ -120,7 +121,7 @@ def check_tenant_registry(app):
                    "Cloudflare sign-in (tenant_access_required). Create the Cloudflare Access app, then run "
                    "32-command-center-setup/scripts/interview-launch.py register-access (see TENANT-CONFIGURATION.md)."
                    % (bad, ", ".join(missing)))
-    return 0, "public host registrations carry issuer, audience and subjects (or none registered)"
+    return 0, "public host registrations carry issuer and audience (or none registered)"
 
 
 def main(argv=None):
