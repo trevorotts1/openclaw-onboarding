@@ -530,15 +530,21 @@ class RealPairedMint(unittest.TestCase):
                     break
         record('service_headers_carried_end_to_end', headers_ok,
                'the edge never saw Bearer + CF-Access-Client-Id/-Secret on a real readiness/invitation request')
-        # An incomplete service pair is refused BEFORE any network call.
+        # LINK-7: the Cloudflare service pair is OPTIONAL — the box does not
+        # need a Cloudflare service password to check itself. A lone half is
+        # meaningless, so it is ignored, never a refusal; a complete pair is
+        # still carried (the assertion above proves that half).
         incomplete = dict(f.validator_env)
         incomplete.pop('CF_ACCESS_CLIENT_SECRET', None)
         try:
-            self.validator.curl_auth_config(incomplete)
-        except self.validator.Pending:
-            record('incomplete_service_pair_refused', True, '')
+            lone = self.validator.curl_auth_config(incomplete)
+        except self.validator.Pending as exc:
+            record('incomplete_service_pair_ignored', False, f'a lone CF Access half was refused: {exc}')
         else:
-            record('incomplete_service_pair_refused', False, 'an incomplete CF Access pair was accepted')
+            record('incomplete_service_pair_ignored',
+                   'CF-Access-Client-Id' not in lone and 'CF-Access-Client-Secret' not in lone
+                   and 'Authorization: Bearer ' in lone,
+                   'a lone CF Access half was carried onto the request (it must be dropped)')
 
     def test_03_wrong_identity_fails_the_real_validator(self):
         f = self.fixture
