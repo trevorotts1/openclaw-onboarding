@@ -174,11 +174,12 @@ if eval_floor "$DD" "" "$RE_SIGNAL"; then ok "T4a: 28-dept base floor + real-est
 DD=$(mk_workspace t4b $KEEP_NO_PRES)
 if eval_floor "$DD" "" "$RE_SIGNAL"; then bad "T4b: missing universal-primary 'presentations' + real-estate should FAIL but rc=0"; else ok "T4b: missing universal-primary 'presentations' -> rc=3 (universal-primary IS gating)"; fi
 
-echo "=== T5: TEN department folders, each holding its required specialties ==="
-# The floor is ten department folders (department-groups.json). A migrated box
+echo "=== T5: one folder per committed department, each holding its required specialties ==="
+# The folder floor is one department folder per committed department (counted
+# live from department-groups.json below — eleven since CORE-02). A migrated box
 # lays departments/<department>/<specialty>/ out; an unmigrated box still lays
-# departments/<specialty>/ out flat. BOTH pass. Nine folders fail. Ten folders
-# with one required specialty missing fail.
+# departments/<specialty>/ out flat. BOTH pass. One folder missing fails. A
+# required specialty missing fails.
 DEPT_GROUPS="$SKILL_DIR/department-groups.json"
 
 mk_department_layout() { # <name> [omit_department] [omit_department:specialty]
@@ -206,29 +207,47 @@ PYEOF
   echo "$dd"
 }
 
+# The required folder count is the number of committed departments that carry at
+# least one floor specialty (department-groups.json), DERIVED live — never a
+# hardcoded ten. CORE-02 (9f0b1dc67) added General as an eleventh department, so
+# ten literal rot; the same commit hardened four sibling guards this way.
+GROUP_COUNT=$(python3 -c "
+import json,sys
+g=json.load(open('$DEPT_GROUPS'))['departments']
+nm=json.load(open('$NAMING_MAP'))
+req=set(nm.get('mandatory',{}).keys())
+for p in (nm.get('vertical_packs') or {}).values():
+    if isinstance(p,dict):
+        for d in (p.get('auto_add_departments') or []):
+            if isinstance(d,dict) and d.get('universal_primary'): req.add(d.get('id'))
+print(sum(1 for v in g.values() if isinstance(v,dict) and any(s in req for s in (v.get('specialties') or []))))
+")
+if [[ "$GROUP_COUNT" != "11" ]]; then
+  bad "T5a-setup: committed department count derived as '$GROUP_COUNT', expected 11 (ten original + General, CORE-02). The fixture builder and the enforcer can only be proven together when this matches."
+fi
 DD=$(mk_department_layout t5a)
-TEN_COUNT=$(find "$DD" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+FLOOR_COUNT=$(find "$DD" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
 V=$(verdict_json "$DD" "" '{"industry":"general business"}')
-if [ "$TEN_COUNT" -eq 10 ] && python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if v.get('rc')==0 and v.get('department_layout')=='ten' and v.get('expected_department_count')==10 else 1)" "$V"; then
-  ok "T5a: ten department folders, each with its required specialties -> rc=0 (layout=ten)"
+if [ "$FLOOR_COUNT" -eq "$GROUP_COUNT" ] && python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if v.get('rc')==0 and v.get('department_layout')=='ten' and v.get('expected_department_count')==int(sys.argv[2]) else 1)" "$V" "$GROUP_COUNT"; then
+  ok "T5a: $FLOOR_COUNT committed department folders, each with its required specialties -> rc=0 (layout=ten, count derived live)"
 else
-  bad "T5a: ten department folders should PASS with layout=ten (found $TEN_COUNT top-level dirs) but verdict disagrees"
+  bad "T5a: $GROUP_COUNT committed department folders should PASS with layout=ten (found $FLOOR_COUNT top-level dirs) but verdict disagrees"
 fi
 
 DD=$(mk_department_layout t5b creative-media)
 V=$(verdict_json "$DD" "" '{"industry":"general business"}')
 if python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if 'creative-media' in (v.get('missing_departments') or []) else 1)" "$V"; then
-  ok "T5b: nine department folders -> missing_departments=creative-media (ten-floor enforced)"
+  ok "T5b: one department folder short -> missing_departments=creative-media (the folder floor is enforced)"
 else
-  bad "T5b: nine department folders did not report missing_departments creative-media"
+  bad "T5b: one-department-short tree did not report missing_departments creative-media"
 fi
 
 DD=$(mk_department_layout t5c "" "creative-media:podcast")
 V=$(verdict_json "$DD" "" '{"industry":"general business"}')
 if python3 -c "import json,sys;v=json.loads(sys.argv[1]);sys.exit(0 if 'creative-media/podcast' in (v.get('missing_specialties') or []) else 1)" "$V"; then
-  ok "T5c: ten folders, required specialty missing -> missing_specialties=creative-media/podcast"
+  ok "T5c: full folder set, required specialty missing -> missing_specialties=creative-media/podcast"
 else
-  bad "T5c: ten folders with creative-media/podcast missing did not report it in missing_specialties"
+  bad "T5c: full folder set with creative-media/podcast missing did not report it in missing_specialties"
 fi
 
 echo "--------------------------------------------"

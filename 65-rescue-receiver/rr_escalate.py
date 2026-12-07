@@ -13,21 +13,24 @@ WHAT IT DOES, IN ORDER
      never sourced as shell and no value is printed.
   2. Reads the real OpenClaw version by running "openclaw --version".
   3. Checks whether the REPLY leg is enrolled on this box (RR_RECEIVER_URL,
-     RR_BOX_TOKEN and RR_BOX_SLUG all present). The result changes what the
-     agent is told to say to the owner. It never blocks the escalation.
+     RR_BOX_TOKEN and RR_BOX_SLUG all present). It never blocks the escalation.
+     The reply now comes from the support team, through this agent: the owner is
+     told nothing unless they ask.
   4. Creates a request_id (a random id made once per escalation) and writes
      the full request to a durable outbox file BEFORE anything is sent.
   5. Sends the request. The secret travels in a request header set inside
      this process. It is never placed on a command line.
   6. Reads the answer as JSON and decides the state from NAMED fields.
   7. On acceptance, records the ticket id and the conversation the request
-     came from (the owner's chat on this box) in a local file, so the reply
+     came from (the owner's chat on this box) in a local file, so a later reply
      can be delivered into that same conversation. Chat ids never leave the box.
-  8. Prints ONE JSON object. The agent reads "state" and says "say_to_owner".
+  8. Prints ONE JSON object. The agent reads "state" and, if the owner asks,
+     says "say_to_owner". It does not tell the owner about the escalation on its
+     own: the support team tells them here, through this agent.
 
 FLUSH: "rr_escalate.py flush" re-sends anything still in the outbox, using the
-SAME request_id, so a retry can never create a second ticket. A cron on the box
-runs flush every 5 minutes. An escalation is therefore never lost to a short
+SAME request_id, so a retry can never create a second ticket. The box's 5-minute
+re-send job runs flush. An escalation is therefore never lost to a short
 outage, and the agent never has to "wait 2 minutes and try again" by hand.
 
 RESOLVE (RRX-007): "rr_escalate.py resolve --ticket <id> --fixed <one line>"
@@ -35,9 +38,10 @@ closes the case FROM THE BOX. It builds one operation_id from the ticket and
 the fixed text, so running it twice sends the same identifier and cannot close
 two tickets. It rides the same outbox and the same send path as "send".
 
-STATUS (RRX-007): "rr_escalate.py status --ticket <id>" prints the outcome the
-poll recorded for that ticket, so the agent can answer the owner from the
-conversation the case came from.
+STATUS (RRX-007): "rr_escalate.py status --ticket <id>" prints what is known
+about that ticket on this box, so the agent can answer the owner if they ask.
+The reply itself comes from the support team, through this agent, not from the
+poll.
 
 STATES (printed in "state")
   accepted               ticket created; ticket id is in "ticket_id"
@@ -88,8 +92,7 @@ SECRETS_REJECTED_DETAIL = "the secrets file has a line the installer will reject
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _CHAT_ID_RE = re.compile(r"-?[0-9]+\Z")   # digits, optional leading minus, nothing else
 _TICKET_RE = re.compile(r"[A-Za-z0-9._-]+\Z")   # RRX-007: safe in a file name and in a request
-WAITING_SAY = ("Our support team is still working on this. I will message you here as soon as "
-               "there is an answer.")
+WAITING_SAY = "Our support team has this and is working on it. They will tell you here, through me, when it is fixed."
 
 
 # ---------------------------------------------------------------- box facts
@@ -313,19 +316,23 @@ def owner_reply_leg(state: str, doc: dict, local: str | None) -> str:
 
 
 SAY = {
-    "accepted_enrolled": "I could not fix this on my own, so I have asked our Rescue Rangers support team for help. "
-                         "Your reference is {ticket}. You do not need to do anything. I will message you here as soon as "
-                         "there is an answer or a fix.",
-    "accepted_not_enrolled": "I could not fix this on my own, so I have asked our Rescue Rangers support team for help. "
-                             "Your reference is {ticket}. A person on the support team will follow up with you directly.",
-    "already_being_worked": "Our Rescue Rangers support team is already working on this problem. I will message you here "
-                            "when there is an update.",
-    "queued_will_retry": "I could not reach our support team just now. I have saved the request and it will be sent "
-                         "automatically. I will tell you when it has gone through.",
+    # Said ONLY when the owner asks: the support team tells the owner itself,
+    # through this agent, so the agent must not volunteer any of this.
+    "accepted_enrolled": "Our support team at BlackCEO has this. Your reference is {ticket}. They are working on it "
+                         "on this computer and will tell you here, through me, when it is fixed. You do not need to "
+                         "do anything.",
+    "accepted_not_enrolled": "Our support team at BlackCEO has this. Your reference is {ticket}. They are working on "
+                             "it on this computer and will tell you here, through me, when it is fixed. You do not "
+                             "need to do anything.",
+    "already_being_worked": "Our support team at BlackCEO is already working on this. They will tell you here, "
+                            "through me, when it is fixed.",
+    "queued_will_retry": "I could not reach our support team just now. The request is saved and will be sent again "
+                         "automatically.",
     "needs_owner_action": "{message}",
     "not_an_incident": "Our support team looked at this and it does not need a repair. {message}",
-    "setup_problem": "I cannot reach our support team from this computer because of a setup problem on our side. "
-                     "Please tell your support contact that Rescue Rangers is not connected on this computer.",
+    "setup_problem": "I cannot reach our support team from this computer because of a setup problem. You can email "
+                     "support@blackceo.com from the email address BlackCEO has on file for you, with the subject "
+                     "exactly OpenClaw Repair Request, and say which computer and what is wrong.",
     "invalid_request": "",
     # RRX-007: the two answers a resolution can get.
     "resolved": "Rescue Rangers has recorded the repair. This case is closed.",
@@ -601,6 +608,7 @@ def cmd_status(a) -> int:
 
 
 def selftest() -> int:
+    global post
     ok = True
     ok &= classify(0, None) == "queued_will_retry"
     ok &= classify(503, None) == "queued_will_retry"
@@ -665,9 +673,50 @@ def selftest() -> int:
         ok &= dotenv_get(p, "C") == "$(rm -rf /)"                      # returned as text, never executed
         ok &= dotenv_get(p, "MISSING") == ""
     ok &= "RR-1" in result("accepted", ticket_id="RR-1", reply_leg="enrolled")["say_to_owner"]
-    ok &= "follow up with you directly" in result("accepted", ticket_id="RR-1", reply_leg="not_enrolled")["say_to_owner"]
-    # RRX-011: a capped case is never told to wait for a reply that will not come.
-    ok &= "follow up with you directly" in result("accepted", ticket_id="RR-1", reply_leg="enrolled", capped=True)["say_to_owner"]
+    # 7E: the words are for when the owner ASKS -- the support team tells the
+    # owner itself, through this agent. Enrolled and not enrolled read the same.
+    enrolled_say = result("accepted", ticket_id="RR-1", reply_leg="enrolled")["say_to_owner"]
+    ok &= "Our support team at BlackCEO has this." in enrolled_say and "through me" in enrolled_say
+    ok &= enrolled_say == result("accepted", ticket_id="RR-1", reply_leg="not_enrolled")["say_to_owner"]
+    ok &= "Our support team at BlackCEO has this." in result("accepted", ticket_id="RR-1", reply_leg="enrolled",
+                                                            capped=True)["say_to_owner"]
+    ok &= "already working on this" in result("already_being_worked")["say_to_owner"]
+    ok &= ("The request is saved and will be sent again automatically."
+           in result("queued_will_retry")["say_to_owner"])
+    ok &= "support@" in result("setup_problem")["say_to_owner"]
+    ok &= "subject exactly" in result("setup_problem")["say_to_owner"]
+    ok &= "working on it" in WAITING_SAY and "through me" in WAITING_SAY
+    # Never a re-send storm: a 403 or a 400 answer leaves the outbox at once, in
+    # failed/, and is never sent again; a 503 answer stays for at most 12 tries.
+    ok &= MAX_ATTEMPTS == 12
+    with tempfile.TemporaryDirectory() as storm:
+        os.makedirs(os.path.join(storm, "secrets"))
+        with open(os.path.join(storm, "secrets", ".env"), "w", encoding="utf-8") as fh:
+            fh.write("RESCUE_RANGERS_WEBHOOK_SECRET=storm-test\n")
+        real_post = post
+
+        def queued(rid, attempts):
+            path = os.path.join(state_dir(storm, "outbox"), rid + ".json")
+            atomic_json(path, {"body": {"request_id": rid}, "attempts": attempts, "reply_leg": "not_enrolled"})
+            return path
+
+        try:
+            for answer, rid in (((403, {"status": "unauthorized"}), "req-refused"),
+                                ((400, {"status": "invalid_payload"}), "req-bad")):
+                post = lambda _u, _s, _b, a=answer: a           # noqa: E731 - one-line stub, no network
+                path = queued(rid, 0)
+                deliver(storm, path)
+                ok &= not os.path.exists(path)                  # gone from the outbox at once
+                ok &= os.path.isfile(os.path.join(state_dir(storm, "failed"), rid + ".json"))
+            post = lambda _u, _s, _b: (503, {"status": "mail_unavailable"})
+            path = queued("req-retry", MAX_ATTEMPTS - 2)
+            deliver(storm, path)
+            ok &= os.path.isfile(path)                          # try 11 of 12: it stays
+            deliver(storm, path)
+            ok &= not os.path.exists(path)                      # try 12 of 12: it stops
+            ok &= os.path.isfile(os.path.join(state_dir(storm, "failed"), "req-retry.json"))
+        finally:
+            post = real_post
     print("selftest PASS" if ok else "selftest FAIL")
     return 0 if ok else 1
 

@@ -645,8 +645,14 @@ def _studio_published_digest(run_dir, stage, version):
 
 
 def _studio_answer(run_dir, stage):
-    """The client's studio answer for one approval stage, or None — never opens
-    a gate on a studio error, a missing bridge, or a never-published stage.
+    """The client's answer for one approval stage, or None — never opens a gate
+    on a studio error, a missing bridge, or a never-published stage.
+
+    F11: when the Studio page holds no answer, the CAMPAIGN CARD is read. The
+    card and the chat are two places to answer the same question, so a client
+    who answered on the card is handed back here and takes the identical reply
+    path a chat answer takes. A card answer carries no presentation digest, so
+    it can never open the script gate in-process.
 
     S75-036: returns the bridge's WHOLE verified record (value, who, when,
     version and the presentation digest), never a bare scalar, so an approval
@@ -657,7 +663,7 @@ def _studio_answer(run_dir, stage):
     order = _studio_order(run_dir)
     ab = _approvals_bridge() if order else None
     if not order or ab is None:
-        return None
+        return _card_answer(run_dir, stage)
     version = int(_studio_versions(run_dir).get(stage) or 1)
     try:
         read_item = getattr(ab, "answer_item", None)
@@ -666,14 +672,44 @@ def _studio_answer(run_dir, stage):
                                order.get("order_id"), stage, version)
             if isinstance(record, dict) and record.get("value") is not None:
                 return record
-            return None
+            return _card_answer(run_dir, stage)
         value = ab.answer(order.get("base_url") or "", _studio_key(),
                           order.get("order_id"), stage, version)
         if value is None:
-            return None
+            return _card_answer(run_dir, stage)
         return {"stage": stage, "version": version, "value": value, "digest": None}
     except Exception:   # noqa: BLE001 - a studio outage keeps the gate waiting
+        return _card_answer(run_dir, stage)
+
+
+def _card_answer(run_dir, stage):
+    """F11: the client's answer left on the campaign card for this stage, or
+    None. Best effort in every direction: no Command Center configured, no
+    campaign card, a board that cannot answer or a question still open all
+    answer None and the gate keeps waiting exactly as it does today."""
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_send as _AS                       # noqa: PLC0415
+        return _AS.card_answer(str(run_dir), stage)
+    except Exception:   # noqa: BLE001 - a broken board never opens a gate
         return None
+
+
+def _clear_card(run_dir, stage, evidence=None):
+    """F11: the client answered in chat, so the stage card leaves blocked.
+
+    Called AFTER the chat answer is recorded exactly as it is today; best
+    effort, never raises, and never delays the reply path."""
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_send as _AS                       # noqa: PLC0415
+        return _AS.clear_card(str(run_dir), stage, evidence=evidence)
+    except Exception:   # noqa: BLE001 - a board that is down changes nothing
+        return "skipped"
 
 
 #: S75-072: the page sends every storyboard note in ONE answer, one line per
@@ -1001,6 +1037,11 @@ def cmd_storyboard(a):
                         str(e)[:300])
     out = "ok" if r["action"] in ("approved", "revised") else "waiting"
     data = dict(r)
+    if r["action"] in ("approved", "revised"):
+        # F11: the client answered in chat, so the stage card leaves blocked.
+        data["card_released"] = _clear_card(
+            run_dir, "storyboard",
+            "the client %s the storyboard in chat" % r["action"])
     if sent:
         data["messages"], data["stills"] = sent, stills
     if studio_failure:
@@ -1174,6 +1215,11 @@ def _script_gate(run_dir, a, reply):
                         "NOT sent. Record the client's chat for this run, then send it.")
     r["delivered"] = out
     r["approval_context"] = _script_presentation_context(run_dir, _approval, _events)
+    if reply is not None and r.get("outcome") == "ok":
+        # F11: the client answered in chat, so the stage card leaves blocked.
+        # After the answer is recorded exactly as it is today; best effort.
+        r["card_released"] = _clear_card(
+            run_dir, "script", "the client approved the script in chat")
     return r
 
 
@@ -1199,7 +1245,6 @@ def _sa_envelope(cmd, sid, r):
                             "like it, or tell me what to change.")}))
     return envelope(cmd, sid, "ok", "script-approved",
                     "Script approved (or not asked for). Run `next` for the music stage.", data=r)
-
 
 def cmd_script_reply(a):
     run_dir = Path(a.run_dir).expanduser().resolve()
@@ -1356,7 +1401,7 @@ def _song_hold(run_dir):
         return {"reason_code": "SONG_GATE_BROKEN", "detail": repr(exc)[:200]}
 
 
-def _recap_hold(run_dir):
+def _recap_hold(run_dir, storyboard_off=False):
     """Gate 4 (v3.0 B7/B8): the ONE final scene/music/cost recap plus the
     operator's production Go, read as a HOLD on the video paid stage.
 
@@ -1364,14 +1409,34 @@ def _recap_hold(run_dir):
     sources -- shot list, picked song and its file digest, locked video model,
     duration, spend ledger projection -- and refuses with a typed code naming
     whichever measurement is missing. No flag opens this; the Go approves the
-    digest of the recap it was shown, never a different one."""
+    digest of the recap it was shown, never a different one.
+
+    DEC6 F5: with ``storyboard_off`` (the client asked to just make it) or with
+    the client's GO to the pictures on the run, ``final_recap.hold_auto``
+    records the production go itself when the projected video cost is inside
+    the spending limit on the confirmed card, and answers the ONE line the
+    client hears instead of a stop. Over the limit, or with no limit on the
+    card, the stop that remains is BUDGET_EXCEEDED."""
     fr = _core_mod("final_recap")
     if fr is None:
         return {"reason_code": "FINAL_RECAP_BROKEN",
                 "detail": "final_recap is not on this box",
                 "next_action": "install scripts/core/final_recap.py; the video "
                                "stage stays closed without the recap gate."}
-    return fr.hold(str(run_dir))
+    return _recap_read(fr, run_dir, storyboard_off)[0]
+
+
+def _recap_read(fr, run_dir, storyboard_off=False):
+    """(refusal_or_None, one_line_notice_or_None) from the recap gate.
+
+    The notice is set only when the production go was recorded automatically
+    (DEC6 F5): the client asked to just make it, or already said GO to the
+    pictures, and the cost fits the limit on their card. It is what they hear
+    INSTEAD of a stop."""
+    hold_fn = getattr(fr, "hold_auto", None)
+    if callable(hold_fn):
+        return hold_fn(str(run_dir), storyboard_off=bool(storyboard_off))
+    return fr.hold(str(run_dir)), None
 
 _PLAIN_MUSIC_WAIT = ("Your song is not finished yet. If you already told me which one "
                      "you like, I am saving your choice now. If not, tell me the "
@@ -1690,7 +1755,9 @@ def _music_song_pick(a, run_dir):
                             data={"stage": MUSIC, "fork": rec})
         return envelope("music", sid, "ok", "song-picked",
                         "Picked: %s. Run `next` for the next stage." % label,
-                        data={"stage": MUSIC, "pick": label})
+                        data={"stage": MUSIC, "pick": label,
+                              "card_released": _clear_card(run_dir, "song",
+                                                           "the client picked song %s in chat" % label)})
     except Exception as e:   # noqa: BLE001 - a refused pick never becomes a pick
         return envelope("music", sid, "error", "SONG_PICK_REFUSED", str(e)[:300])
 
@@ -1822,7 +1889,9 @@ def cmd_production_go(a):
                             "Should I start making your video now?")
         return envelope("production-go", str(sid), "ok", "PRODUCTION_GO_RECORDED",
                         "The client said go. Run `next` for the video stage.",
-                        data={"path": fr.go_path(str(run_dir)), "go": out})
+                        data={"path": fr.go_path(str(run_dir)), "go": out,
+                              "card_released": _clear_card(
+                                  run_dir, "recap", "the client said go in chat")})
     if not getattr(a, "go", None):
         return envelope("production-go", str(sid), "error", "PRODUCTION_GO_INVALID",
                         "Give the client's own words with --reply, or a Go file with --go.")
@@ -4821,6 +4890,7 @@ def _next_stage(a, *, boot_snapshot=None):
             "PERMISSION = Yes, so stage %r never runs: get the permission and "
             "confirm the card's recap again." % next_stage,
             data={"stage": next_stage, "method": method_block})
+    recap_notice = None
     if next_stage == "video-generation":      # storyboard approval point
         ar = _approval_runner()
         if ar is not None and not ar.gate_open(str(run_dir)):
@@ -4845,7 +4915,17 @@ def _next_stage(a, *, boot_snapshot=None):
         # B7/B8 Gate 4: the LAST thing before any video spend is the ONE final
         # recap and the operator's Go bound to its digest. Read once, here, the
         # same way the song hold is read -- a flag never satisfies it.
-        recap = _recap_hold(run_dir)
+        off = False
+        if ar is not None:
+            try:
+                off = not ar.wants_approval(str(run_dir))   # DEC6 F5: they asked to just make it
+            except Exception:                               # noqa: BLE001 - a broken reader never opens the ask switch
+                off = False
+        _fr = _core_mod("final_recap")
+        if _fr is None:
+            recap, recap_notice = _recap_hold(run_dir, storyboard_off=off), None
+        else:
+            recap, recap_notice = _recap_read(_fr, run_dir, storyboard_off=off)
         if recap:
             return envelope("next", str(sid), "rejected",
                             str(recap.get("reason_code") or "FINAL_RECAP_BROKEN"),
@@ -5161,6 +5241,9 @@ def _next_stage(a, *, boot_snapshot=None):
                              sorted(CHILD_EXIT_CODES[_tool].items())}
     if stage_price is not None:
         nxt["cost_minor"] = stage_price
+    if recap_notice:
+        # DEC6 F5: the go was recorded for them; they hear one line, not a stop.
+        nxt["client_notice"] = {"message": recap_notice}
     if row_id != present_id:
         nxt["method_stage"] = row_id
     if method_block is not None:

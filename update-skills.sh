@@ -5706,6 +5706,52 @@ oc_migrate_departments_to_ten() {
   return 0
 }
 
+# CORE-10 (2026-12-06): the roll runs the core-company conversion. Two call
+# sites in the plan's 7D.2 order -- add before the shared-file refresh and the
+# count check, retire after the Command Center refresh. Calls
+# core-company-convert.py (CORE-09) through its documented surface; a box
+# without that file (or with no marker) behaves exactly as today.
+# OC_CORE_COMPANY = full (default) | add | check | off. Never stops the roll.
+oc_convert_core_company() {
+  local step="${1:-add}" mode py cand out rc=0
+  mode="${OC_CORE_COMPANY:-full}"
+  [ "$mode" = "off" ] && return 0
+  [ "$step" = "retire" ] && [ "$mode" != "full" ] && return 0
+  py=""
+  for cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py"; do
+    [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
+  done
+  [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  out="$(python3 "$py" --check 2>&1)" || rc=$?
+  if [ "$mode" = "check" ]; then
+    echo "  [core-company] plan (check mode, nothing changed):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: already"
+    return 0
+  elif [ "$rc" -ne 1 ]; then
+    echo "  ⚠ [core-company] check returned rc=$rc -- roll continues" >&2
+    printf '%s\n' "$out" | sed 's/^/    /' >&2
+    return 0
+  fi
+  rc=0
+  out="$(python3 "$py" --apply --phase "$step" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  if printf '%s' "$out" | grep -q 'retire-pending'; then
+    echo "  [core-company] ${step}: retire-pending (a proof did not pass; next roll retries)"
+  elif [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: done"
+  else
+    echo "  ⚠ [core-company] ${step} returned rc=$rc -- roll continues" >&2
+  fi
+  return 0
+}
+
 # FR2 (2026-12-06, Trevor: "number 2 yes do it") -- oc_restore_dept_tools_md
 # OpenClaw's `doctor --fix` (any run: oc-atomic-upgrade.sh --upgrade or
 # --rebind-workspaces, or a hand-run doctor) merges every agent's TOOLS.md into
@@ -8340,6 +8386,9 @@ X11EOF
   # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
   # runs inside the step above, or ran before this roll). Before link_shared_core_files.
   oc_restore_dept_tools_md
+  # CORE-10: convert step 1 (add the heads) BEFORE the shared-file refresh, so
+  # the new heads get their copies in the next step. Never stops the roll.
+  oc_convert_core_company add
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
@@ -10809,7 +10858,9 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-n = d.get('expected_floor_count')
+n = d.get('expected_agent_count')
+if not isinstance(n, int) or n <= 0:
+    n = d.get('expected_floor_count')
 if isinstance(n, int) and n > 0:
     sys.stdout.write(str(n))
 " 2>/dev/null || true)"
@@ -12781,7 +12832,19 @@ PY
         _AGENT_COUNT="${_AGENT_ROSTER_INFO%% *}"
         _AGENT_ROSTER_LABEL="${_AGENT_ROSTER_INFO#* }"
       fi
-      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt 2 ]; then
+      # CORE-10: roster-aware count when department-floor.py supplies one
+      # (a core-v1 box only); the prior threshold of 2 otherwise, as today.
+      _AGENT_MIN=2
+      _AGENT_FLOOR_PY="$SKILLS_DIR/23-ai-workforce-blueprint/scripts/department-floor.py"
+      if [ -f "$_AGENT_FLOOR_PY" ] && command -v python3 >/dev/null 2>&1; then
+        _AGENT_MIN="$(python3 "$_AGENT_FLOOR_PY" --json 2>/dev/null | python3 -c "import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+n=d.get('expected_agent_count')
+sys.stdout.write(str(n) if isinstance(n,int) and n>0 else '')" 2>/dev/null || true)"
+        [ -n "$_AGENT_MIN" ] || _AGENT_MIN=2
+      fi
+      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt "$_AGENT_MIN" ]; then
         echo "  ⚠ WIRING-ASSERT FAIL: ${_AGENT_ROSTER_LABEL} holds only ${_AGENT_COUNT:-0} agents after materialize"
         echo "  ⚠ Dept agents NOT live — re-run update after build-workforce.py completes or check Skill 32 path"
       else
@@ -13345,6 +13408,10 @@ except Exception:
     fi
   fi
   # <<< TRAP3-CC-BOOTSTRAP-BRANCH-END
+
+  # CORE-10: convert step 2 (retire) only after the Command Center refresh
+  # above, whose build the retire proofs read.
+  oc_convert_core_company retire
 
   # POST-REFRESH CC CURRENCY PROBE (2026-08-15 fix): the pre-refresh probe call
   # above wrote the marker BEFORE the CC refresh ran. run-full-install.sh's

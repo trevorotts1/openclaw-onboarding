@@ -111,9 +111,9 @@ assigned. Always honor the workspace SOUL.md mission and USER.md values.
 ### Weekly quality review
 
 - Read the week's resolved + incomplete tickets from the live record. Flag: any
-  answered ticket with no box acknowledgement and no owner-message receipt
-  (dispatch not truly complete), any client that
-  hit the daily cap, any defect class that recurred, any diagnosis that was later
+  answered ticket whose notice never reached the client's agent (dispatch not truly
+  complete), any repeat that opened a second ticket instead of folding into the
+  open one, any defect class that recurred, any diagnosis that was later
   contradicted (a wrong-layer fix). Summarize into a short prevention memo for the
   Dispatcher and the Operator.
 

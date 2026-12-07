@@ -74,7 +74,9 @@ a HELD note and no-ops (no cron, no ledger). When you flip the gate to `true` in
 ONE commit (the batch rollout), every onboarding + update thereafter installs the
 60→61 watchdogs in **DRY_RUN observe-only** (never armed). Arming stays a separate,
 per-box, post-burn-in operator action. Verify `RESCUE_RANGERS_WEBHOOK_URL` per box
-during the roll (the 30-min unacked-P1 escalation path depends on it).
+during the roll (the 30-min unacked-P1 escalation path depends on it: the
+escalation becomes one email in support@blackceo.com through the mail slot and the
+support desk owns the numbered ticket).
 
 ## Day to day
 
