@@ -1,4 +1,12 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.88 - 2026-12-07 - G3 lockstep roll for PR 4099 (no behaviour change)
+
+- Version bumped above main so the version-sync of the interview-path bypass release (1.0.87) passes G3. No functional change.
+
+## v1.0.87 - 2026-12-06 - G3 lockstep roll for the DEC 6 fixes (no behaviour change)
+
+- Version bumped so the interview-path bypass work in scripts/ensure-cc-access.sh carries the version G3 requires above main. No functional change.
+
 ## v1.0.86 - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.
