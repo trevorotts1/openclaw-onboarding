@@ -7,10 +7,10 @@ DRAFT. Not installed anywhere. Target home after build:
 It REPLACES the unconditional line in 65-rescue-receiver/wire.sh (line 409 at
 onboarding v27.1.71):
     echo "65-rescue-receiver: files-installed=1 (this installer claims INSTALLATION; ...)"
-That line is printed whether or not the files the poll needs are present. The
-poll needs shared-utils/rescue-supervise.py to take its lock; when that one file
-is missing, every poll exits having done nothing, and the installer still says
-files-installed=1.
+That line is printed whether or not the files the installer copies are present.
+DEC6 RR-E15d: the 2-minute pick-up client and its helpers were removed (Trevor
+ordered the pick-up job and its tests removed, 7E), so they are no longer
+required here; the SENDING half and the intake check are.
 
 This script checks every required file: it exists, it is not empty, and it
 parses (Python files with ast, shell files with "sh -n" or "bash -n"). It prints
@@ -35,14 +35,11 @@ import tempfile
 
 # (path relative to the skills folder, kind)
 REQUIRED = [
-    ("65-rescue-receiver/rescue-poll.sh", "sh"),
-    ("65-rescue-receiver/rescue-notification.py", "py"),
     ("65-rescue-receiver/rr-readiness.sh", "bash"),
     ("65-rescue-receiver/rr-intake-auth-check.sh", "bash"),
     ("65-rescue-receiver/wire.sh", "bash"),
     ("65-rescue-receiver/contracts/result-v3.schema.json", "json"),
     ("shared-utils/rescue-env.sh", "sh"),
-    ("shared-utils/rescue-supervise.py", "py"),
     ("shared-utils/rr-readiness.sh", "bash"),
     ("shared-utils/oc-env-descriptor.sh", "bash"),
 ]
@@ -50,8 +47,6 @@ REQUIRED = [
 # merged before or after them without failing a box that is mid-roll.
 ADDED_BY_THIS_BUILD = [
     ("65-rescue-receiver/rr_escalate.py", "py"),
-    ("65-rescue-receiver/rr_journal_check.py", "py"),
-    ("65-rescue-receiver/rr_owner_message.py", "py"),
     ("65-rescue-receiver/rr_intake_classify.py", "py"),
 ]
 
@@ -98,10 +93,10 @@ def selftest() -> int:
             with open(p, "w") as fh:
                 fh.write("{}\n" if kind == "json" else "x = 1\n" if kind == "py" else ":\n")
         ok &= verify(d, False)["files_installed"] is True
-        open(os.path.join(d, "shared-utils/rescue-supervise.py"), "w").close()      # now empty
+        open(os.path.join(d, "shared-utils/rr-readiness.sh"), "w").close()          # now empty
         res = verify(d, False)
         ok &= res["files_installed"] is False and res["failed"][0]["why"] == "empty"
-        with open(os.path.join(d, "shared-utils/rescue-supervise.py"), "w") as fh:
+        with open(os.path.join(d, "shared-utils/rr-readiness.sh"), "w") as fh:
             fh.write("def broken(:\n")
         ok &= verify(d, False)["files_installed"] is False
     print("selftest PASS" if ok else "selftest FAIL")

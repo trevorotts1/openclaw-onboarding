@@ -2292,10 +2292,8 @@
     "paths": [
      "shared-utils/rescue-env.sh",
      "65-rescue-receiver/wire.sh",
-     "65-rescue-receiver/rescue-poll.sh",
      "scripts/seed-rr-agent-map.sh",
      "tests/unit/rr027-*.test.sh",
-     "tests/rescue/RR-004/**",
      ".github/workflows/rescue-rangers-rr027-gates.yml"
     ]
    },
@@ -2304,10 +2302,8 @@
     "paths": [
      "shared-utils/rescue-env.sh",
      "65-rescue-receiver/wire.sh",
-     "65-rescue-receiver/rescue-poll.sh",
      "scripts/seed-rr-agent-map.sh",
      "tests/unit/rr027-*.test.sh",
-     "tests/rescue/RR-004/**",
      ".github/workflows/rescue-rangers-rr027-gates.yml"
     ]
    }
@@ -5502,64 +5498,6 @@
      "main"
     ],
     "paths": null
-   }
-  }
- },
- {
-  "name": "rescue-rangers-rr025-rr026-gates",
-  "was": "rescue-rangers-rr025-rr026-gates.yml",
-  "script": "scripts/ci/fast-guards.d/rescue-rangers-rr025-rr026-gates.sh",
-  "python311": false,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "shared-utils/rescue-supervise.py",
-     "tests/rescue/RR-025/**",
-     "tests/rescue/RR-026/**",
-     ".github/workflows/rescue-rangers-rr025-rr026-gates.yml"
-    ]
-   },
-   "pull_request": {
-    "branches": null,
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "shared-utils/rescue-supervise.py",
-     "tests/rescue/RR-025/**",
-     "tests/rescue/RR-026/**",
-     ".github/workflows/rescue-rangers-rr025-rr026-gates.yml"
-    ]
-   }
-  }
- },
- {
-  "name": "rescue-rangers-rr029-notifications",
-  "was": "rescue-rangers-rr029-notifications.yml",
-  "script": "scripts/ci/fast-guards.d/rescue-rangers-rr029-notifications.sh",
-  "python311": false,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "65-rescue-receiver/rescue-notification.py",
-     "tests/rescue/RR-029/**",
-     ".github/workflows/rescue-rangers-rr029-notifications.yml"
-    ]
-   },
-   "pull_request": {
-    "branches": null,
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "65-rescue-receiver/rescue-notification.py",
-     "tests/rescue/RR-029/**",
-     ".github/workflows/rescue-rangers-rr029-notifications.yml"
-    ]
    }
   }
  },
