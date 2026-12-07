@@ -69,8 +69,11 @@ def roster(state, live=None, config=None, table=None):
 def load_build(fixture_dir=None, drop_module=False):
     """build-workforce.py with the repo's own path setup, fixture dir first when given."""
     if drop_module:
-        sys.modules.pop("core_roster", None)
-        sys.modules.pop("core_agent_files", None)
+        # A None entry makes `import` raise ImportError: the modules are ABSENT
+        # even though CORE-04/CORE-05 now ship them beside build-workforce.py
+        # (popping them only made the build import the real files again).
+        sys.modules["core_roster"] = None
+        sys.modules["core_agent_files"] = None
     if fixture_dir:
         sys.path.insert(0, str(fixture_dir))
     try:

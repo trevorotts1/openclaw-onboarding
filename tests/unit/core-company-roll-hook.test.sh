@@ -44,7 +44,7 @@ import io, re, sys
 us, t = sys.argv[1], sys.argv[2]
 s = io.open(us, encoding="utf-8").read()
 blocks = []
-for m in re.finditer(r'python3 -c "(.*?)" 2>/dev/null', s, re.S):
+for m in re.finditer(r'python3 -' + 'c "(.*?)" 2>/dev/null', s, re.S):
     if 'expected_agent_count' in m.group(1):
         blocks.append(m.group(1))
 io.open(t + "/d5_block.py", "w", encoding="utf-8").write(blocks[0] if blocks else "")

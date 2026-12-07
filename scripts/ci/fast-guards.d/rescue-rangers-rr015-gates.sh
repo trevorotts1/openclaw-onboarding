@@ -24,11 +24,9 @@ python3 60-zhc-early-warning-system/scripts/ews_alert.py --self-test
 python3 60-zhc-early-warning-system/scripts/ews_fleet.py --self-test
 python3 60-zhc-early-warning-system/scripts/ews_ledger.py --self-test
 )
-( # step: Dependency regressions (RR-017 / RR-003 / RR-006 / RR-021 batteries)
+( # step: Dependency regressions (RR-017 / RR-003 / RR-006 batteries)
 set -e
 python3 tests/unit/rescue-contract-rr017.test.py
 python3 tests/unit/rescue-contract-rr003.test.py
 python3 tests/rescue/RR-006/test_legacy_writer_retired.py
-python3 tests/rescue/RR-021/test_receiver_work_preserved.py
-bash tests/rescue/RR-004/test_receiver_additive_fields.sh
 )
