@@ -8,7 +8,7 @@
 #      1fdaa68d (the pre-consolidation builder/materializer);
 #   2. finalise it (workforce_completion.finalize -> verified, buildCompletedAt);
 #   3. run the update with the migration (migrate-departments-to-ten.py --apply);
-#   4. assert plan section 7 on the result: ten real department folders, every
+#   4. assert plan section 7 on the result: the real department folders, every
 #      specialty inside its department, every old workspace path opens through
 #      a relative link, the completion digest is invariant for versions 1/2/3,
 #      zero content and zero SOP-section loss, the floor verdict is met, the
@@ -340,15 +340,25 @@ PY
   fi
 
   head_ "Plan section 7 - one line at a time"
-  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" "$S23" <<'PY'
 import json, pathlib, sys
-root, manifest_path, groups_path = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+root, manifest_path, groups_path, scripts = (
+    pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4])
 ids = set(json.load(open(groups_path))["departments"])
 real = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
-assert len(real) == 10 and {p.name for p in real} == ids, (
-    "expected the ten real department folders, got: %s" % sorted(p.name for p in real))
 before = json.load(open(manifest_path))
 specialties = sorted({rel.split("/", 1)[0] for rel in before["files"]})
+sys.path.insert(0, scripts)
+import department_layout
+# The container set is DERIVED, never typed: each specialty's PHYSICAL home
+# (department_of, the reader the migration itself uses). `general` is a real
+# department in the table (eleven ids) but its specialty general-task lives
+# under operations-delivery (PHYSICAL_HOME), so it never owns a container and
+# comparing the folders to the id count is wrong on both sides.
+expected = {department_layout.department_of(specialty) for specialty in specialties}
+assert {p.name for p in real} == expected, (
+    "expected the real department folders %s, got: %s"
+    % (sorted(expected), sorted(p.name for p in real)))
 for specialty in specialties:
     old = root / specialty
     assert old.is_symlink(), "old workspace path is not a link: %s" % specialty
@@ -358,13 +368,13 @@ for specialty in specialties:
     assert dept in ids and target.name == specialty, "unexpected target for %s: %s" % (specialty, target)
     for rel in [r for r in before["files"] if r.startswith(specialty + "/")]:
         assert (old / rel.split("/", 1)[1]).is_file(), "old path does not open: %s" % rel
-print("ten real department folders: %s" % ", ".join(sorted(ids)))
+print("real department folders: %s" % ", ".join(sorted(p.name for p in real)))
 print("specialties inside, every old workspace path opens: %d" % len(specialties))
 PY
   then
-    ok "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    ok "1-2. real department folders; specialties inside; every old workspace path opens"
   else
-    bad "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    bad "1-2. real department folders; specialties inside; every old workspace path opens"
   fi
 
   if "$PY" -B - "$state" "$COMPANY/digests-before.json" "$S23" <<'PY'
