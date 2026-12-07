@@ -36,11 +36,19 @@ VERSIONS = (1, 2, 3)
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
 
-# The ten department ids and one real specialty per department, read from the
-# committed naming map so the fixture can never drift from the layout it proves.
+# One real specialty per PHYSICAL department home, read from the committed
+# naming map so the fixture can never drift from the layout it proves. The home
+# is the folder, not the owning department: `general` owns General Task while
+# its folder stays under `operations-delivery` (CORE-02,
+# department_groups.PHYSICAL_HOME), so a real tree has no `general/` container
+# and this fixture must not invent one.
 GROUPS = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))["departments"]
-SPECIALTY_OF = {dept: card["specialties"][0] for dept, card in sorted(GROUPS.items())}
-
+SPECIALTY_OF = {}
+for _dept, _card in sorted(GROUPS.items()):
+    for _specialty in _card.get("specialties", []):
+        if department_groups.department_of(_specialty) == _dept:
+            SPECIALTY_OF[_dept] = _specialty
+            break
 
 def _write(path, text="body\n"):
     path.parent.mkdir(parents=True, exist_ok=True)
