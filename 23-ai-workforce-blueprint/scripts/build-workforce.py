@@ -128,6 +128,36 @@ _BW_SHARED_UTILS = os.path.join(
 )
 sys.path.insert(0, os.path.normpath(_BW_SHARED_UTILS))
 from ceo_execution_policy import block as _ceo_policy_block, upgrade as _upgrade_ceo_policy, registry_rows as _registry_rows
+
+# ── INTERVIEW COMPLETION RECEIPT (DONE-A) ────────────────────────────────────
+# The receipt (scripts/interview_receipt.py) is the record written at the moment
+# an interview finished. It is what a finished interview has left after the
+# quality rules changed, after a repair script rewrote the build-state, or after
+# the file went missing — so the two gates below that refuse to trust a bare
+# interviewComplete flag accept it as the same proof. Imported defensively: on a
+# box whose install predates the module, both gates behave exactly as before.
+for _receipt_dir in (
+        os.path.normpath(os.path.join(_BW_SCRIPTS_DIR, "..", "..", "scripts")),
+        os.path.normpath(os.path.join(_BW_SCRIPTS_DIR, "..", "..", "..", "scripts"))):
+    if os.path.isfile(os.path.join(_receipt_dir, "interview_receipt.py")):
+        if _receipt_dir not in sys.path:
+            sys.path.insert(0, _receipt_dir)
+        break
+try:
+    from interview_receipt import read as _read_interview_receipt  # noqa: E402
+except Exception:  # noqa: BLE001
+    _read_interview_receipt = None
+
+
+def _interview_completion_receipt():
+    """The completion receipt for this box's build-state, or None. Never raises."""
+    if _read_interview_receipt is None:
+        return None
+    try:
+        return _read_interview_receipt(state_path=_build_state_path())
+    except Exception:  # noqa: BLE001 — a receipt read never fails a build
+        return None
+
 from shared_core_copy import ensure_core_copy
 try:
     from canonical_slug import canonical_dept_slug as _canonical_dept_slug  # type: ignore
@@ -1729,6 +1759,17 @@ def _enforce_consent_or_refuse(config):
         print(f"[FABRICATION-GUARD] Genuine interview transcript found ({genuine}); "
               f"build permitted (full-interview path).", file=sys.stderr)
         return
+    receipt = _interview_completion_receipt()
+    if receipt is not None:
+        # DONE-A: the receipt is the record of a completion this gate already
+        # accepted once. The transcript may since have been archived, encrypted
+        # beyond reach, or deleted, and the quality rules may since have changed;
+        # neither makes a finished interview unfinished.
+        print(f"[FABRICATION-GUARD] Interview completion receipt found "
+              f"(when={receipt.get('when')}, how={receipt.get('how')}, "
+              f"company={receipt.get('companyName')!r}); build permitted.",
+              file=sys.stderr)
+        return
     ok, reason, consent = _validate_owner_consent(config, _load_build_state())
     if ok:
         print(f"[FABRICATION-GUARD] Owner consent verified "
@@ -2548,6 +2589,19 @@ def verify_interview_complete(answers_path=None):
     state = _load_build_state()
     flag = bool(state.get("interviewComplete"))
     result["flag_set"] = flag
+    receipt = _interview_completion_receipt()
+    if receipt is not None:
+        # DONE-A: the receipt decides before the flag and before any transcript
+        # hunt. The flag may have been erased by a repair script, the build-state
+        # may be missing, and the transcript may be archived or encrypted past
+        # this reader — none of that unfinishes an interview whose completion
+        # the receipt recorded, with the evidence and verdict it had at the time.
+        result["complete"] = True
+        result["method"] = "receipt"
+        print(f"[INTERVIEW] Completion receipt found (when={receipt.get('when')}, "
+              f"how={receipt.get('how')}, company={receipt.get('companyName')!r}); "
+              f"the interview is complete.", file=sys.stderr)
+        return result
     if flag:
         # G1-FAB-ENFORCE: a bare interviewComplete flag is NOT proof of a real
         # interview (the fabricating path sets it too). Record it PROVISIONALLY;
