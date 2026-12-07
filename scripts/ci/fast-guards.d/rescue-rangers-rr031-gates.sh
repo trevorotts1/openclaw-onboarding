@@ -22,6 +22,12 @@ set -e
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards rescue-rangers-rr031-gates: step \"RR-031 gate (identity, pagination, repair, container, pending, lock, deadlines, credentials)\" failed (exit $fg_rc)"' EXIT
 bash tests/unit/rr031-reconcile-agent-map.test.sh
 )
+( # step: Pick-up retirement (RR-E15d) — the removed half stays removed
+echo "--- step: Pick-up retirement (RR-E15d) — the removed half stays removed"
+set -e
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards rescue-rangers-rr031-gates: step \"Pick-up retirement (RR-E15d)\" failed (exit $fg_rc)"' EXIT
+bash tests/unit/rr-e15d-pickup-retired.test.sh
+)
 ( # step: Anti-vacuity — mutation drills (each mutant MUST turn the gate red)
 echo "--- step: Anti-vacuity — mutation drills (each mutant MUST turn the gate red)"
 set -e
