@@ -96,7 +96,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SKILL_DIR/.." && pwd)"
 
-STATE_FILE="${OC_ROOT}/workspace/.workforce-build-state.json"
+# DEC6 DONE-E (DONE-6): the state file is found through the platform helper —
+# the one place that knows an `agents.defaults.workspace` override — instead of
+# a hand-built <root>/workspace path. A finished client whose workspace lives
+# anywhere else used to read as "no state file", i.e. "not finished".
+STATE_FILE="${WORKFORCE_BUILD_STATE_FILE:-}"
+if [[ -z "$STATE_FILE" ]]; then
+  for _nudge_platform in "$REPO_ROOT/platform/common.sh" "$REPO_ROOT/../platform/common.sh"; do
+    if [[ -f "$_nudge_platform" ]]; then
+      # shellcheck source=/dev/null
+      . "$_nudge_platform" >/dev/null 2>&1 || true
+      if command -v oc_set_platform_paths >/dev/null 2>&1 \
+         && oc_set_platform_paths >/dev/null 2>&1 && [[ -n "${OC_WORKSPACE_DEFAULT:-}" ]]; then
+        STATE_FILE="${OC_WORKSPACE_DEFAULT}/.workforce-build-state.json"
+      fi
+      break
+    fi
+  done
+fi
+[[ -n "$STATE_FILE" ]] || STATE_FILE="${OC_ROOT}/workspace/.workforce-build-state.json"
 LOCK_FILE="${OC_ROOT}/workspace/.interview-nudge.lock"
 LOG_FILE="${OC_ROOT}/workspace/.interview-nudge.log"
 NUDGE_WORKER="${REPO_ROOT}/shared-utils/nudge-incomplete-interviews.py"

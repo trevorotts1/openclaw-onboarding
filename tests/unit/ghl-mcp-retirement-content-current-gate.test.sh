@@ -122,6 +122,7 @@ case " $* " in
   *" --status "*)
     case "$state" in
       retired) echo "STATUS: ghl-mcp-autostart=RETIRED_VERIFIED_OFF" ;;
+      pending) echo "STATUS: ghl-mcp-autostart=RETIRE_RECEIPT_PENDING (every community MCP surface is off, but no VERIFIED_OFF receipt exists and an unfinished retirement left: migration-failed-receipt)" ;;
       running) echo "STATUS: ghl-mcp-autostart=STILL_RUNNING (name=com.clawd.ghl-mcp)" ;;
       staged)  echo "STATUS: ghl-mcp-autostart=MIGRATION_FAILED (stage=staged-partial)" ;;
       *)       echo "STATUS: ghl-mcp-autostart=NOT_APPLICABLE" ;;
@@ -325,6 +326,29 @@ OUT="$(
   || bad "two calls in one process ran the transaction $(count retire_calls) times (expected 1)"
 echo "$OUT" | grep -q 'already checked in this run' && ok "second call reports the exactly-once skip (visible, not silent)" \
   || bad "second call did not report the exactly-once skip: $OUT"
+
+# ===========================================================================
+# STATE 6 — UNFINISHED RETIREMENT, EVERYTHING ALREADY OFF (FR5, Monique Tucker
+# roll 2026-12-06). --status says RETIRE_RECEIPT_PENDING; the updater must run
+# --retire to FINISH it (stage 2 does not apply: nothing is running), never
+# skip it the way it skipped on VERIFIED_OFF.
+# ===========================================================================
+echo ""
+echo "== state 6: unfinished retirement, every surface already off =="
+cp "$WORK/pristine/ghl-mcp-autostart.sh" "$BOX/scripts/ghl-mcp-autostart.sh"
+cp "$WORK/pristine/ghl-mcp-assert-runtime.sh" "$BOX/scripts/ghl-mcp-assert-runtime.sh"
+reset_box pending 0
+mv "$WORK/skills" "$WORK/skills.away"; mkdir -p "$WORK/skills"   # stage-2 prerequisites absent on purpose
+OUT="$(run_normal_path 2>&1)"; RC=$?
+rm -rf "$WORK/skills"; mv "$WORK/skills.away" "$WORK/skills"
+[ "$(count retire_calls)" = "1" ] && ok "pending receipt: --retire runs once to finish the transaction" \
+  || bad "pending receipt: retire_calls=$(count retire_calls) (expected 1): $OUT"
+echo "$OUT" | grep -q 'earlier retirement never finished' && ok "pending receipt: the finishing run is named" \
+  || bad "pending receipt: no finishing message: $OUT"
+echo "$OUT" | grep -q 'replacement-incomplete' && bad "pending receipt: stage 2 blocked a box where nothing runs" \
+  || ok "pending receipt: stage 2 (replacement surfaces) does not block an already-off box"
+[ "$(cat "$ST/state")" = "retired" ] && ok "pending receipt: box converged to retired" || bad "pending receipt: state=$(cat "$ST/state")"
+echo "$OUT" | grep -q 'FATAL=no' && ok "pending receipt: no fatal latched after finishing" || bad "pending receipt latched a fatal: $OUT"
 
 # ===========================================================================
 # NEGATIVE CONTROL (a) — retirement check forcibly FAILS in content-current mode

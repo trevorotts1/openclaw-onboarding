@@ -3,6 +3,7 @@
   "label": "Technology & Automation",
   "charter": "Websites, funnels, software, CRM and business automation.",
   "boundary": "Preserve native payment components and capability-specific routing. Do not merge app-development into engineering via aliases.",
+  "agent": "dept-technology-automation",
   "specialties": [
     "web-development",
     "funnels",
@@ -20,5 +21,13 @@
     "quiz-builder",
     "zero-human-workforce"
   ],
-  "compatibility": []
+  "compatibility": [],
+  "soul": {
+    "standards": [
+      "Nothing goes live without a backup and a way back.",
+      "We ship the smallest change that solves the problem.",
+      "If it cannot be tested, it is not done."
+    ],
+    "voice": "Plain first: technical language only where it helps."
+  }
 }

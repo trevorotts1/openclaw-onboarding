@@ -136,6 +136,33 @@ SKILLS_DIR="$OC_ROOT/skills"
 STATE_FILE="$OC_ROOT/workspace/.workforce-build-state.json"
 
 # ---------------------------------------------------------------------------
+# ONE COMPLETION ANSWER (DEC6 DONE-E, finding DONE-6)
+#
+# Every lifecycle decision in this file used to read `interviewComplete`
+# directly with jq, so a missing/unreadable state file, a workspace outside
+# <root>/workspace, or a completion receipt all read as "not finished" — the
+# "workforce interview not yet complete" line on boxes whose owner had finished.
+# The answer now comes from the ONE shared reader (scripts/interview_status.py,
+# through shared-utils/interview_completion.py), which knows all three.
+# Only "yes" is a yes: UNKNOWN and a missing reader behave exactly as before
+# (keep the cron), because a wrong "complete" would silence a real client.
+# ---------------------------------------------------------------------------
+_interview_is_complete() {
+  local reader status
+  for reader in \
+    "$(dirname "${BASH_SOURCE[0]:-$0}")/../shared-utils/interview_completion.py" \
+    "$SKILLS_DIR/shared-utils/interview_completion.py" \
+    "/data/.openclaw/skills/shared-utils/interview_completion.py"; do
+    [[ -f "$reader" ]] || continue
+    command -v python3 >/dev/null 2>&1 || return 1
+    status="$(python3 "$reader" "$STATE_FILE" 2>/dev/null)" || return 1
+    [[ "$status" == "COMPLETE" ]]
+    return $?
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------------------
 # DURABLE TOMBSTONE support (fix/industry-gate-and-idempotent-crons, live-VPS
 # finding, 2026-07-11): `openclaw cron list --json` was observed on a live box
 # returning ONLY enabled jobs (16 of 31 actual rows) — a DISABLED cron is
@@ -709,12 +736,14 @@ _ensure_interview_nudge() {
   # Completion guard (v14.1.7): do not (re-)register on a box where the interview
   # lifecycle is already finished. The sweep (_sweep_stale_lifecycle_crons) removes
   # any existing cron first; this guard ensures we never re-add it immediately after.
-  if [[ -f "$STATE_FILE" ]] && command -v jq >/dev/null 2>&1; then
-    local _ic; _ic=$(jq -r '.interviewComplete // empty' "$STATE_FILE" 2>/dev/null)
-    if [[ "$_ic" == "true" ]]; then
-      _log "SKIP interview-nudge — interviewComplete=true on this box; lifecycle cron not needed"
-      return 0
-    fi
+  #
+  # DEC6 DONE-E (DONE-6): asked of the ONE shared reader (scripts/interview_status.py
+  # through shared-utils/interview_completion.py), which knows a completion receipt,
+  # a missing/unreadable state file, and the platform workspace. The old direct jq
+  # read answered "not finished" whenever any of those was true.
+  if _interview_is_complete; then
+    _log "SKIP interview-nudge — the interview is complete on this box; lifecycle cron not needed"
+    return 0
   fi
   if oc_cron_tombstoned "interview-nudge"; then
     _log "SKIP interview-nudge — TOMBSTONED (deliberately removed). NOT re-registering. Un-tombstone: bash scripts/tombstone-cron.sh --remove interview-nudge"
@@ -1126,13 +1155,16 @@ _reconcile_managed_crons() {
 # _ensure_closeout_watchdog() provide a second layer of protection.
 # ---------------------------------------------------------------------------
 _sweep_stale_lifecycle_crons() {
-  [[ -f "$STATE_FILE" ]] || return 0
   command -v openclaw >/dev/null 2>&1 || return 0
-  command -v jq >/dev/null 2>&1 || return 0
 
-  local interview_complete closeout_status
-  interview_complete=$(jq -r '.interviewComplete // empty' "$STATE_FILE" 2>/dev/null)
-  closeout_status=$(jq -r '.closeoutStatus // empty' "$STATE_FILE" 2>/dev/null)
+  # DEC6 DONE-E (DONE-6): the interview half of this sweep asks the shared reader
+  # (above) instead of reading the flag itself, so a receipt or a moved workspace
+  # still sweeps the nudge cron on a finished box. closeoutStatus is unchanged.
+  local interview_complete="false" closeout_status=""
+  _interview_is_complete && interview_complete="true"
+  if [[ -f "$STATE_FILE" ]] && command -v jq >/dev/null 2>&1; then
+    closeout_status=$(jq -r '.closeoutStatus // empty' "$STATE_FILE" 2>/dev/null)
+  fi
 
   # Bail fast when neither lifecycle is complete — avoids an unnecessary cron list call
   if [[ "$interview_complete" != "true" && "$closeout_status" != "done" && "$closeout_status" != "sent" ]]; then

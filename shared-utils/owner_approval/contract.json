@@ -1,0 +1,32 @@
+{
+  "what": "The owner-approval wire contract, between the Onboarding helper (owner_approval.py) and Command Center. Command Center keeps these same bytes at tests/fixtures/owner-approval-contract.json; a test on each side reads it, so neither side can drift again unnoticed.",
+  "chat_decision": {
+    "required_fields": [
+      "decision",
+      "channel",
+      "source_message_ref",
+      "verification_class",
+      "received_at"
+    ],
+    "optional_fields": [
+      "note",
+      "verbatim_text",
+      "sender_ref"
+    ]
+  },
+  "decisions": [
+    "approve",
+    "changes"
+  ],
+  "kinds": [
+    "plan_build",
+    "paid_asset_budget",
+    "publish",
+    "automation_write",
+    "design_board",
+    "pin_rotation",
+    "stub_render",
+    "email_deploy",
+    "qc_session"
+  ]
+}
