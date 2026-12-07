@@ -78,6 +78,18 @@ fi
 # allow policy that admits everyone, or an allow policy that is a reusable (shared)
 # policy; non_identity, bypass and deny policies are never touched.
 #
+# BYPASS (LINK-B). Cloudflare's login covers the whole address, so it also stops a client
+# at the interview page, which the Command Center itself lets through (the ticket is the
+# key). For every proven Command Center host this script also makes ONE more Access
+# application on the same address, scoped to the interview paths only
+# (/interview, /onboarding, /owner-login, /api/interview, /api/auth, /_next, each with a
+# trailing wildcard so the page's own files are covered too) with a "bypass, everyone"
+# policy, so those paths never ask for a login. The dashboard keeps its whole-address
+# login. Found by address and path; created only when missing; an existing application
+# that covers the path without a bypass policy is DRIFT and is never edited. Failures
+# here are reported on their own CC_BYPASS line and make the run exit 1; they never stop
+# the email reconcile. Same dry-run default as everything else.
+#
 # MODES. Dry-run (GET only) is the default; --apply is the only way a write leaves
 # this script. Dry-run prints what --apply would create or add (counts only).
 #
@@ -100,7 +112,10 @@ fi
 #   counted in the summary line and listed only in --json)
 #   STATUS = CREATED | RECONCILED | PLANNED (dry-run) | ALREADY_PRESENT | NEEDS_EMAIL |
 #            DRIFT | FAILED | SKIPPED | SKIPPED_ORPHAN
-#   then the summary line, then one GoHighLevel counts line ("ghl: ...").
+#   one line per proven Command Center host for the interview-path bypass:
+#   CC_BYPASS: <host> <CREATED | PLANNED | ALREADY_PRESENT | DRIFT | FAILED> [detail]
+#   then the summary line, then one GoHighLevel counts line ("ghl: ...") and one
+#   "bypass: ..." counts line.
 # RECEIPTS in the state dir: cc-access-last-run.json (replaced) and
 #   cc-access-runs.log (append-only, one line per run).
 # EXIT: 0 unless a host is FAILED (1); 2 usage; 3 missing env/tool/operator email; 4 zone.
@@ -280,6 +295,86 @@ allow_emails() {  # POLICIES_RESPONSE -> {n, emails, other, open, target}
             target: ([$p[] | select(.reusable != true)] | sort_by(.precedence // 0) | .[0] // null)}' <<<"$1"
 }
 
+# ---- interview-path bypass app (see BYPASS, above) ----
+# Each path is secured BOTH bare and with /* because Cloudflare's own documentation says
+# host/alpha/* does NOT cover host/alpha.
+BYPASS_PATHS=(/interview /onboarding /owner-login /api/interview /api/auth /_next)
+BYP_CREATED=0; BYP_PRESENT=0; BYP_DRIFT=0; BYP_PLANNED=0; BYP_FAILED=0
+byp_say() { [ "$JSON" = "1" ] || printf '%s\n' "$*"; }
+byp_finish() {  # HOST STATUS [DETAIL]
+  local h="$1" s="$2" d="${3:-}"
+  case "$s" in
+    CREATED) BYP_CREATED=$((BYP_CREATED + 1)) ;;
+    ALREADY_PRESENT) BYP_PRESENT=$((BYP_PRESENT + 1)) ;;
+    PLANNED) BYP_PLANNED=$((BYP_PLANNED + 1)) ;;
+    DRIFT) BYP_DRIFT=$((BYP_DRIFT + 1)) ;;
+    *) BYP_FAILED=$((BYP_FAILED + 1)); ANY_BAD=1 ;;
+  esac
+  byp_say "CC_BYPASS: $h $s${d:+ $d}"
+}
+byp_uris() {  # HOST -> JSON array of public destination URIs (bare + /*)
+  local h="$1" p
+  for p in ${BYPASS_PATHS[@]+"${BYPASS_PATHS[@]}"}; do printf '%s%s\n%s%s/*\n' "$h" "$p" "$h" "$p"; done | jq -R . | jq -sc .
+}
+# Every app that already secures any of these paths, matched by its primary domain, its
+# (deprecated) self_hosted_domains, its public destination URIs, or a public destination's
+# path_pattern override - by address AND path. Returns [{app, n}] with n = how many of the
+# URIs that app covers.
+byp_covers() {  # URIS_JSON HOST -> [{app, n}]
+  jq -c --arg h "$2" --argjson u "$1" '
+    [ .[] | . as $a
+      | ([ ($a.domain // empty) | strings ] + [ ($a.self_hosted_domains // [])[]? | strings ]
+         + [ ($a.destinations // [])[]? | select(.type == "public") | (.uri // empty) | strings ]
+         + [ ($a.destinations // [])[]? | ((.overrides // [])[]? | (.path_pattern // empty) | strings)
+             | (if startswith("/") then $h + . else . end) ]) as $has
+      | ([$u[] | select(. as $x | ($has | index($x)) != null)] | length) as $n
+      | select($n > 0)
+      | {app:$a, n:$n} ]'
+}
+byp_has_bypass() {  # POLICIES_RESPONSE -> true when a bypass, everyone policy is present
+  jq -r '[.result[]? | select(.decision == "bypass") | select([.include[]? | select(has("everyone"))] | length > 0)] | length > 0' <<<"$1" 2>/dev/null
+}
+ensure_bypass() {  # HOST SLUG - one bypass app per host, created only when missing
+  local h="$1" slug="$2" uris cov app aid pol i total covered=0 r nid back body
+  uris="$(byp_uris "$h")"; total="$(jq 'length' <<<"$uris")"
+  cov="$(byp_covers "$uris" "$h" <<<"$APPS")"
+  for i in $(jq -r 'to_entries[] | .key' <<<"$cov"); do
+    app="$(jq -c --argjson i "$i" '.[$i].app' <<<"$cov")"; aid="$(jq -r '.id' <<<"$app")"
+    pol="$(cf GET "/accounts/${ACCT}/access/apps/${aid}/policies")"
+    [ "$(ok_of "$pol")" = "true" ] || { byp_finish "$h" FAILED "could not read the interview-path app policies: $(err_of "$pol")"; return; }
+    if [ "$(byp_has_bypass "$pol")" = "true" ] && [ "$(jq -r --argjson i "$i" '.[$i].n' <<<"$cov")" = "$total" ]; then
+      byp_finish "$h" ALREADY_PRESENT; return
+    fi
+    covered=1
+  done
+  # An application already holds these paths but does not bypass them (or holds only some
+  # of them). Never create a second application over the same paths, never edit this one:
+  # Cloudflare would then have two apps on one address and the precedence is not ours.
+  if [ "$covered" = 1 ]; then
+    byp_finish "$h" DRIFT "an existing Access application already secures interview paths but is not a complete bypass; not modified, add it in the Access dashboard"
+    return
+  fi
+  # domain is the primary hostname+path; destinations carry every path. The whole-address
+  # login app keeps its bare-host domain, so the two never match each other.
+  body="$(jq -cn --arg n "Interview bypass - $slug" --arg d "$(jq -r '.[0]' <<<"$uris")" --argjson u "$uris" '
+    {name:$n, domain:$d, type:"self_hosted",
+     destinations:($u | map({type:"public", uri:.})),
+     policies:[{name:"Interview paths bypass", decision:"bypass", precedence:1, include:[{everyone:{}}]}]}')"
+  if [ "$APPLY" != "1" ]; then
+    byp_finish "$h" PLANNED "dry-run: would create the interview-path bypass app for $(jq 'length' <<<"$uris") path(s); pass --apply"
+    return
+  fi
+  r="$(cf POST "/accounts/${ACCT}/access/apps" "$body")"
+  [ "$(ok_of "$r")" = "true" ] || { byp_finish "$h" FAILED "bypass app create failed: $(err_of "$r")"; return; }
+  nid="$(jq -r '.result.id // empty' <<<"$r")"
+  back="$(cf GET "/accounts/${ACCT}/access/apps/${nid}/policies")"
+  if [ "$(ok_of "$back")" = "true" ] && [ "$(byp_has_bypass "$back")" = "true" ]; then
+    byp_finish "$h" CREATED "interview-path bypass app created for $(jq 'length' <<<"$uris") path(s)"
+  else
+    byp_finish "$h" FAILED "bypass app created ($nid) but its read-back has no bypass-everyone policy; check it in the Access dashboard"
+  fi
+}
+
 declare -A CFG      # tunnel id -> configuration response (several hosts can share a tunnel)
 IDPS=""; IDPS_OK=   # allowed_idps JSON array + 0/1 result, resolved once and only when an app must be created
 
@@ -374,6 +469,10 @@ ensure_host() {
   fi
 
   local app info="" present="[]"; app="$(app_for "$h")"
+  # Interview paths never ask for a login (BYPASS, above). Runs for every proven Command
+  # Center host, whether or not its login app exists yet, so a client whose email is not
+  # on the list can still open the interview with the ticket.
+  ensure_bypass "$h" "$slug"
   if [ -n "$app" ]; then
     local aid pol
     aid="$(jq -r '.id' <<<"$app")"
@@ -455,25 +554,29 @@ say "ensure-cc-access: zone=$ZONE_NAME ($ZONE_ID) hosts=${#HOSTS[@]} mode=$MODE"
 for h in ${HOSTS[@]+"${HOSTS[@]}"}; do ensure_host "$h"; done
 
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+BYP_SUM="$(jq -cn --argjson c "$BYP_CREATED" --argjson p "$BYP_PRESENT" --argjson pl "$BYP_PLANNED" \
+  --argjson d "$BYP_DRIFT" --argjson f "$BYP_FAILED" \
+  '{created:$c, already:$p, planned:$pl, drift:$d, failed:$f}')"
 GHL_SUM="$(jq -cn --argjson ok "$GHL_OK" --argjson none "$GHL_NONE" --argjson amb "$GHL_AMBIG" --argjson err "$GHL_ERR" \
   --argjson skip "$GHL_SKIP" --argjson em "$GHL_EMAILS" \
   'if ($ok + $none + $amb + $err) == 0 then {skipped:true}
    else {skipped:false, matched:$ok, none:$none, ambiguous:$amb, errors:$err, skipped_hosts:$skip, emails:$em} end')"
-RECEIPT="$(jq -c --arg t "$TS" --arg m "$MODE" --argjson bad "$ANY_BAD" --argjson ghl "$GHL_SUM" '
+RECEIPT="$(jq -c --arg t "$TS" --arg m "$MODE" --argjson bad "$ANY_BAD" --argjson ghl "$GHL_SUM" --argjson byp "$BYP_SUM" '
   . as $r
   | (reduce ("CREATED","RECONCILED","PLANNED","ALREADY_PRESENT","NEEDS_EMAIL","DRIFT","FAILED","SKIPPED","SKIPPED_ORPHAN") as $s
        ({}; .[$s] = ([$r[] | select(.status == $s)] | length))) as $c
-  | {timestamp:$t, mode:$m, exit:$bad, total:($r | length), counts:$c, ghl:$ghl,
+  | {timestamp:$t, mode:$m, exit:$bad, total:($r | length), counts:$c, ghl:$ghl, bypass:$byp,
      needs_email:[$r[] | select(.status == "NEEDS_EMAIL") | .host],
      drift:[$r[] | select(.status == "DRIFT") | .host],
      orphans:[$r[] | select(.status == "SKIPPED_ORPHAN") | {host:.host, detail:.detail}],
      failed:[$r[] | select(.status == "FAILED") | {host:.host, detail:.detail}],
      created:[$r[] | select(.status == "CREATED") | .host],
      reconciled:[$r[] | select(.status == "RECONCILED") | .host]}' <<<"$RESULTS")"
-LINE="$(jq -r '"\(.timestamp) cc-access mode=\(.mode) exit=\(.exit) created=\(.counts.CREATED) reconciled=\(.counts.RECONCILED) planned=\(.counts.PLANNED) already=\(.counts.ALREADY_PRESENT) needs_email=\(.counts.NEEDS_EMAIL) drift=\(.counts.DRIFT) failed=\(.counts.FAILED) skipped=\(.counts.SKIPPED) orphans=\(.counts.SKIPPED_ORPHAN) " + (if .ghl.skipped then "ghl=skipped" else "ghl_matched=\(.ghl.matched) ghl_ambiguous=\(.ghl.ambiguous) ghl_errors=\(.ghl.errors)" end)' <<<"$RECEIPT")"
+LINE="$(jq -r '"\(.timestamp) cc-access mode=\(.mode) exit=\(.exit) created=\(.counts.CREATED) reconciled=\(.counts.RECONCILED) planned=\(.counts.PLANNED) already=\(.counts.ALREADY_PRESENT) needs_email=\(.counts.NEEDS_EMAIL) drift=\(.counts.DRIFT) failed=\(.counts.FAILED) skipped=\(.counts.SKIPPED) orphans=\(.counts.SKIPPED_ORPHAN) bypass_created=\(.bypass.created) bypass_already=\(.bypass.already) bypass_planned=\(.bypass.planned) bypass_drift=\(.bypass.drift) bypass_failed=\(.bypass.failed) " + (if .ghl.skipped then "ghl=skipped" else "ghl_matched=\(.ghl.matched) ghl_ambiguous=\(.ghl.ambiguous) ghl_errors=\(.ghl.errors)" end)' <<<"$RECEIPT")"
 GHL_LINE="$(jq -r 'if .ghl.skipped then "ghl: skipped (no credentials/location)"
   else "ghl: matched=\(.ghl.matched) none=\(.ghl.none) ambiguous=\(.ghl.ambiguous) errors=\(.ghl.errors) skipped=\(.ghl.skipped_hosts) emails_found=\(.ghl.emails)" end' <<<"$RECEIPT")"
+BYP_LINE="$(jq -r '"bypass: created=\(.bypass.created) already=\(.bypass.already) planned=\(.bypass.planned) drift=\(.bypass.drift) failed=\(.bypass.failed)"' <<<"$RECEIPT")"
 printf '%s\n' "$RECEIPT" > "$STATE_DIR/.cc-access-last-run.tmp" && mv "$STATE_DIR/.cc-access-last-run.tmp" "$STATE_DIR/cc-access-last-run.json"
 printf '%s\n' "$LINE" >> "$STATE_DIR/cc-access-runs.log"
-if [ "$JSON" = "1" ]; then jq . <<<"$RESULTS"; else say "$LINE"; say "$GHL_LINE"; fi
+if [ "$JSON" = "1" ]; then jq . <<<"$RESULTS"; else say "$LINE"; say "$GHL_LINE"; say "$BYP_LINE"; fi
 [ "$ANY_BAD" = "0" ]

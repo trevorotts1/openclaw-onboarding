@@ -104,7 +104,8 @@ class Registry(unittest.TestCase):
             rc, msg = E.check_tenant_registry(app)
             self.assertEqual(rc, 3)
             self.assertTrue(msg.startswith("CC_TENANT_REGISTRY_ACCESS_MISSING"))
-            self.assertIn("audience, issuer, subjects", msg)
+            self.assertIn("audience, issuer", msg)
+            self.assertNotIn("subjects", msg)                                # an email list is no longer required
             self.assertNotIn("client.example.test", msg)                     # counts and field names only, never a host
     def test_registry_set_only_in_dotenv_is_checked_and_env_local_wins(self):
         ident = dict(kind="self", tenantId="t", companyId="c1", installationId="i")

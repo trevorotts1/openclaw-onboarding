@@ -52,13 +52,14 @@ class InitHandoffContract(unittest.TestCase):
         code, state = self.card("--purpose-flow", "--runtime", "claude-nine")
         self.assertEqual(code, 0, state)
         self.assertEqual(state["question_id"], "purpose")
+        #: DEC6 F8 (gate A2): the AI setup screen is never asked, so the walk
+        #: carries no "models" reply -- the registry's pair applies silently.
         facts = {"purpose": "A video for social media",
                  "where": "Facebook or Instagram - paid ad.",
                  "offer": "A fixture offer", "link": "https://example.com/fixture",
                  "audience": "successful women 45–60 tired of waking up alone",
                  "character": "Christine, a lawyer alone at the New Year's Eve ball drop",
-                 "photos": "Generate the photos", "spend": "$25",
-                 "models": "deepseek-chain builds, opus-chain checks"}
+                 "photos": "Generate the photos", "spend": "$25"}
         for _ in range(40):
             qid = state["question_id"]
             if qid == "recap":
@@ -117,8 +118,13 @@ class InitHandoffContract(unittest.TestCase):
         self.assertEqual({row[2] for row in rows}, {"NOT_STARTED"})
         self.assertEqual({row[0] for row in rows}, {confirmed["run_id"]})
         bindings = json.loads((self.run / "model-bindings.json").read_text())
-        self.assertEqual(bindings["bindings"]["build"]["model_id"], "deepseek-chain")
-        self.assertEqual(bindings["bindings"]["check"]["model_id"], "opus-chain")
+        #: DEC6 F8 (gate A2): the AI setup is never asked; with nothing saved the
+        #: registry's recommended pair applies silently, and that is the pair
+        #: this contract must prove the run binds.
+        self.assertEqual(bindings["bindings"]["build"]["model_id"],
+                         models.recommended()["build"])
+        self.assertEqual(bindings["bindings"]["check"]["model_id"],
+                         models.recommended()["check"])
         self.assertEqual(bindings["attempts"], [])
         from choice_card.intake_card import intake_session as consumer_session
         with mock.patch.object(consumer_session, "ensure_handoff", wraps=consumer_session.ensure_handoff) as handoff:
@@ -129,12 +135,14 @@ class InitHandoffContract(unittest.TestCase):
         self.assertTrue(nxt["data"]["command"])
         dispatch = nxt["data"]["ai_role_bindings"]
         self.assertEqual(dispatch["execution"], "admitted_not_called")
-        for role, alias in (("build", "deepseek-chain"), ("check", "opus-chain"), ("repair", "opus-chain")):
+        for role, alias in (("build", models.recommended()["build"]),
+                            ("check", models.recommended()["check"]),
+                            ("repair", models.recommended()["check"])):
             row = dispatch["roles"][role]
             self.assertEqual(row["call_id"], alias)
             self.assertTrue(row["admission"]["ok"])
         self.assertEqual(dispatch["roles"]["repair"]["binding_role"], "check")
-        self.assertEqual(nxt["data"]["llm_dispatch"]["call_id"], "deepseek-chain")
+        self.assertEqual(nxt["data"]["llm_dispatch"]["call_id"], models.recommended()["build"])
         self.assertEqual(nxt["data"]["llm_dispatch"]["execution"], "admitted_not_called")
         self.assertEqual(json.loads((self.run / "model-bindings.json").read_text())["attempts"], [])
         _, resumed = self.card()

@@ -61,6 +61,71 @@ def complete(outbox, job_id, stage_slug, actor, reviewer, evidence, **kw):
                  reviewer=reviewer, evidence=evidence, **kw)
 
 
+def ensure(outbox, job_id, title, stages):
+    """F11: make sure this run HAS a campaign card before one is parked.
+
+    `enqueue_create` dedupes on the campaign identity key, so a run whose card
+    already exists enqueues nothing. This is what makes every run — chat or
+    studio — carry the cards, without a second creation site.
+    """
+    return _row(outbox, outbox.enqueue_create(
+        job_id, (str(title or "Drama Song Ad"))[:500], stages or [],
+        workspace=outbox.workspace, department="video",
+        title_prefix="Drama Song Ad"))
+
+
+def park(outbox, job_id, stage_slug, actor, ask, **kw):
+    """F11: park one stage card on the client's approval question.
+
+    The question is the SAME words the client already got in chat, so the card
+    and the chat never ask two different things. `asked_in_chat` (F10 a) opens
+    the card's own owner question on the block without sending a second push:
+    the client has been asked once, in the chat where the work lives.
+
+    The move is built here rather than through `enqueue_move` because this
+    module owns the flag and `cc_sync` is not a Skill 75 file: the row keeps
+    the same identity key and the same blocked-ask rules.
+    """
+    ask = str(ask or "")
+    if not ask.strip() or "(no ask specified)" in ask:
+        raise cc_sync.BlockedGateError("blocked requires a non-empty ask")
+    if len(ask) > 500:
+        raise cc_sync.BlockedGateError(
+            "ask is %d characters; the board accepts 500 at most" % len(ask))
+    outbox._bind(outbox.workspace)
+    payload = {"stage_slug": stage_slug, "status": "blocked",
+               "reason": kw.pop("reason", None) or "waiting on the client's answer",
+               "actor": actor, "blocked_reason": "approval",
+               "blocked_on_human": "owner", "ask": ask, "asked_in_chat": True}
+    return outbox._insert("move", job_id, stage_slug, outbox.workspace, payload)
+
+
+def release(outbox, job_id, stage_slug, actor, evidence, **kw):
+    """F11: take one stage card off blocked once the client has answered.
+
+    `blocked -> in_progress` is the only forward move the board allows, so the
+    release is always in_progress; the run's own records still decide the stage.
+    """
+    return stage(outbox, job_id, stage_slug, "in_progress", actor,
+                 evidence=evidence, **kw)
+
+
+def card_answers(outbox, job_id):
+    """F11: the campaign's card questions as the board holds them, or [].
+
+    `GET /api/ad-campaigns/<id>` returns `card_questions` (F10 c). Best effort:
+    a board that cannot answer returns [] and the chat path is untouched.
+    """
+    try:
+        status, resp = outbox.sender("GET", "/api/ad-campaigns/" + str(job_id), None)
+    except Exception:                        # noqa: BLE001 - a down board answers nothing
+        return []
+    if status != 200 or not isinstance(resp, dict):
+        return []
+    rows = resp.get("card_questions") or []
+    return [r for r in rows if isinstance(r, dict)]
+
+
 def flush(outbox):
     """Optional projection. A refused or degraded board leaves rows pending."""
     return outbox.flush()

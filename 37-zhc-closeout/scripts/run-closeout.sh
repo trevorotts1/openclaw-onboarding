@@ -245,10 +245,6 @@ _zhc_slot_delivered() {
 }
 
 # Deliver whatever is ready. send-telegram-celebration.sh is slot-idempotent, so a
-# later call sends only what has not landed yet. Its own closeoutStatus writes are
-# restored here: the step matrix and the verified --closeout decide the real final
-# status, never a half-filled pass of the sender.
-# Deliver whatever is ready. send-telegram-celebration.sh is slot-idempotent, so a
 # later call sends only what has not landed yet. The sender's own closeoutStatus
 # writes are rolled back here: the step matrix and the verified --closeout decide
 # the real final status, never a half-filled pass of the sender.

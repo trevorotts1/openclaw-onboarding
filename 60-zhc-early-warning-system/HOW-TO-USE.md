@@ -103,8 +103,9 @@ Every line in that shape is load-bearing:
 - **Severity** — P1 (act now), P2 (drift worth a look), P3 (informational, e.g. a
   snapshot-pruning note). Only P1 bypasses the daily alert batch and only P1
   escalates if it sits unacknowledged for 30 minutes. Escalation is a rescue
-  ADMISSION (a durable ticket via the shared client `scripts/lib/rescue_admission.py`);
-  the Rescue Rangers group message is supplemental visibility only. An escalation
+  ADMISSION: the shared client `scripts/lib/rescue_admission.py` files it, it
+  becomes one email in support@blackceo.com through the mail slot, and the support
+  desk owns the numbered ticket from there. An escalation
   whose admission is refused, times out, or cannot find the client leaves the P1
   event open and retryable — nothing about the send can consume it. A box with
   no accepted enrollment is reported as a PENDING REPAIR with an owner and a

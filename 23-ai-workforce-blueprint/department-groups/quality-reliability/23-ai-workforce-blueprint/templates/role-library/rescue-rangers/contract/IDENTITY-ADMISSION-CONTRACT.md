@@ -33,9 +33,9 @@ and a verified-uptake window.
   box and a closed set of permitted actions** on the server. A request whose
   identity fields contradict that binding is refused **before anything is
   written** — no ticket, no dedup entry, no budget consumption.
-- `returnTo` in the body is **never trusted** for delivery. The answer
-  destination is derived from the operator's own enrollment records. Keep the
-  field filled correctly; it is informational, not authoritative.
+- `returnTo` in the body is **never trusted** for delivery. The notice always
+  comes back down the command that sent the escalation, to the box's own agent.
+  Keep the field filled correctly; it is informational, not authoritative.
 
 ## Refusals you may see (all explicit, never silence)
 

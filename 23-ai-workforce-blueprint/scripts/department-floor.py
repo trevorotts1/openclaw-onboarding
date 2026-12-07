@@ -106,6 +106,13 @@ The exact floor count is computed dynamically from HARDCODED_MANDATORY +
 universal_primary_vertical_departments(); print it with --json or the default
 human summary to see the live count.
 
+CORE-06: when the build state carries the marker ``rosterModel == "core-v1"``
+the verdict ALSO carries ``expected_agents`` and ``expected_agent_count`` --
+the agent roster from core_roster.py, which the count check compares against
+instead of counting specialty folders. ``expected_floor_count`` (the library
+floor) is unchanged by the marker. With no marker neither key is present and
+the verdict is exactly what it was before this change.
+
 This module is import-safe: `from department_floor import evaluate_floor`
 (after adding the scripts dir to sys.path) returns the verdict dict directly.
 Read-only. Never writes. Idempotent.
@@ -739,6 +746,27 @@ def read_core_answers(build_state, departments_dir):
     return ca
 
 
+def core_roster_expected(build_state):
+    """CORE-06: the agent ids a core-v1 box expects, or None with no marker.
+
+    Read from CORE-04's ``core_roster.py`` (imported, never copied). The
+    library floor (``expected_floor_count``) is unchanged; this is the agent
+    roster the count check compares against when the state says core-v1.
+    """
+    if not isinstance(build_state, dict) or build_state.get("rosterModel") != "core-v1":
+        return None
+    import core_roster  # sibling module; the marker is written by the build that ships it
+    result = core_roster.roster(build_state, config={})
+    ids = [result["ceo"]["id"]]
+    ids += [h["id"] for h in result["heads"] + result["custom_heads"]]
+    ids += [k["id"] for k in result["kept"] if k.get("kind") == "agent"]
+    out = []
+    for agent_id in ids:
+        if agent_id not in out:
+            out.append(agent_id)
+    return out
+
+
 def load_build_state():
     candidates = [
         "/data/.openclaw/workspace/.workforce-build-state.json",
@@ -849,7 +877,7 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
     if departments_dir is None:
         departments_dir = resolve_departments_dir()
     if departments_dir is None:
-        return {
+        verdict = {
             "rc": 7, "departments_dir": None, "floor_met": False,
             "reason": "no workforce / cannot resolve departments dir on disk",
             "mandatory": [], "declined": [], "universal_primary_vertical": [],
@@ -862,6 +890,11 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
             "slug_collisions": [], "phantom_backup_dirs": [],
             "chosen_departments": [], "chosen_departments_source": "none",
         }
+        _roster_agents = core_roster_expected(build_state)
+        if _roster_agents is not None:
+            verdict["expected_agents"] = _roster_agents
+            verdict["expected_agent_count"] = len(_roster_agents)
+        return verdict
 
     if core_answers is None:
         core_answers = read_core_answers(build_state, departments_dir)
@@ -954,7 +987,7 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
     # persisted (an OLD build that predates the durable artifact).
     chosen, chosen_source = read_chosen_departments(build_state, departments_dir)
 
-    return {
+    verdict = {
         "rc": rc,
         "departments_dir": str(departments_dir),
         "mandatory": mand,
@@ -978,6 +1011,14 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
         "floor_met": floor_met,
         "reason": reason,
     }
+    # CORE-06: on a core-v1 box the verdict also names the expected AGENTS (the
+    # roster) so the count check reads it instead of a specialty count. No
+    # marker: no key is added and the verdict is today's, exactly.
+    _roster_agents = core_roster_expected(build_state)
+    if _roster_agents is not None:
+        verdict["expected_agents"] = _roster_agents
+        verdict["expected_agent_count"] = len(_roster_agents)
+    return verdict
 
 
 def main(argv):

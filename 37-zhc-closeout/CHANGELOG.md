@@ -1,6 +1,8 @@
 # Changelog - Skill 37: ZHC Closeout
 ## v13.2.25 - 2026-12-07 - finalized holds never re-run the paid generator (DEC6 FIN-A fix-r3)
 
+- New `scripts/test-closeout-receipt-gate.sh`: proves the interview-receipt check (`_zhc_receipt_ok`) can fail -- refuses with the module present and no receipt, on a corrupt or empty receipt, and with the module absent; passes on a receipt written by the real module; a mutation case shows the old script-style call passed with no receipt. Removed a duplicated comment block above `_zhc_stage_send`.
+
 - `scripts/run-closeout.sh` `generate_rate_gate`: a key listed in `.closeoutFinalizedHolds` is skipped-only (GATE result `held`, not re-added to `.qualityHeld`) -- the finalize branch removes the key from `.qualityHeld`, so a later closeout fire used to fall through and spend the paid backend again (supervisor-QC defect 4 at bf956591f; reproduced: pre-fix head re-ran the video generator 3x on the fire after finalization, fixed head runs it 0x).
 - `scripts/test-closeout-watchdog.sh` T5 re-pointed at the shipped skip-only missing-kie.ai-key rule (FIN-2): the test now proves the QC gate is passed INTO the preflight chain (missing-key legs skipped, run stops at the downstream missing-verifier gate) instead of asserting main's old fail-closed `preflight: KIE_API_KEY` rule, which made main's watchdog 32/1.
 

@@ -1202,7 +1202,7 @@
    "slug": "rescue-receiver",
    "name": "rescue-receiver",
    "client_facing": false,
-   "description": "Fleet escalation plumbing: pulls Rescue Rangers tickets from the n8n rr_outbox and hands them to the local agent as receiver-supplied sessions (rescue-poll.sh + wire.sh). Operator/agent tooling, client-silent.",
+   "description": "Fleet escalation plumbing: the one command that files a repair request to Rescue Rangers support and the flusher that re-sends a stored one (rr_escalate.py + wire.sh). Operator/agent tooling, client-silent.",
    "dept_owner": "openclaw-maintenance",
    "intent_triggers": [],
    "execution_sops": []

@@ -153,7 +153,7 @@ var NAMES from `~/.openclaw/secrets/.env` — never print a value; values live i
 the secrets env);
 (3) escalate to the Dispatcher (who pages the Operator) only when: the box is
 unreachable AFTER the rescue AI's own SSH attempts, the remedy is a one-way door,
-the client is at the daily cap, or three consecutive diagnoses of the same ticket
+the same problem came back after a fix was recorded, or three consecutive diagnoses of the same ticket
 have failed — always WITH what was tried and why. Never guess to fill a gap — an
 honest "I cannot confirm this without X" is the correct output. Never co-mingle
 clients: diagnose using the escalating box's own evidence only. Move in silence.
