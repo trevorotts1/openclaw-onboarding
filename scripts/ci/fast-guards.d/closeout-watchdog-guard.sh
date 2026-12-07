@@ -89,3 +89,13 @@ set -euo pipefail
 chmod +x 37-zhc-closeout/scripts/test-closeout-watchdog.sh
 bash 37-zhc-closeout/scripts/test-closeout-watchdog.sh
 )
+( # step: Interview-receipt gate can fail (temp-folder only; FIN-A)
+set -e
+set -euo pipefail
+bash 37-zhc-closeout/scripts/test-closeout-receipt-gate.sh
+)
+( # step: FIN-A delivery: stage one, warnings, holds, redeliver, upload order
+set -e
+set -euo pipefail
+bash 37-zhc-closeout/scripts/test-closeout-fin-a-delivery.sh
+)
