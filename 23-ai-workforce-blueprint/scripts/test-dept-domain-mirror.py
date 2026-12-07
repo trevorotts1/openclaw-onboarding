@@ -79,6 +79,14 @@ GROUPS_JSON = REPO / "23-ai-workforce-blueprint" / "department-groups.json"
 sys.path.insert(0, str(REPO / "shared-utils"))
 from canonical_slug import canonical_dept_slug  # type: ignore  # noqa: E402
 
+sys.path.insert(0, str(SCRIPTS))
+import department_groups as _groups  # noqa: E402
+
+# Where an identity's FOLDER lives when that is not its owning department
+# (``general-task`` -> ``operations-delivery``). Read from the loader so this
+# guard and every folder-touching reader share ONE definition.
+PHYSICAL_HOME = dict(getattr(_groups, "PHYSICAL_HOME", {}))
+
 PASS = 0
 FAIL = 0
 
@@ -224,13 +232,22 @@ def check_overlap(DEPT, BUILD, live):
                          f"(selector={sorted(sel)} matrix={sorted(matrix)})")
     return probs
 
+def _dept_slug(dept_id):
+    """The slug the selector looks up for a department id.
+
+    persona-selector-v2 main() runs --department through canonical_dept_slug()
+    BEFORE Stage B, so an id that is not idempotent-canonical (``general`` ->
+    ``general-task``) is looked up under its canonical slug, never its own name.
+    """
+    return canonical_dept_slug(dept_id) or dept_id
+
 def check_department_pools(DEPT, groups):
     """Every department identifier AND every one of its specialties resolves to a
     non-generic pool. The selector's generic fallback is [] (raw_dept_tags=[];
     Stage B loses pre-qualification)."""
     probs = []
     for dept_id, g in sorted(groups.items()):
-        if not selector_effective(DEPT, dept_id):
+        if not selector_effective(DEPT, _dept_slug(dept_id)):
             probs.append(f"department id {dept_id!r} falls to the GENERIC pool (no entry)")
         for spec in g.get("specialties") or []:
             slug = canonical_dept_slug(spec) or spec
@@ -239,13 +256,27 @@ def check_department_pools(DEPT, groups):
     return probs
 
 def check_department_unions(DEPT, groups):
-    """Each department identifier's pool is exactly the union of its specialties'."""
+    """Each department identifier's pool is exactly the union of the pools it
+    serves: its own specialties, plus every identity whose PHYSICAL_HOME is this
+    department.
+
+    The second half is what keeps this exact after CORE-02. General Task is the
+    `general` department's specialty (it is General's work) but its FOLDER stays
+    under operations-delivery on every box, so operations-delivery's pool still
+    carries the domains General Task brings. Narrowing that pool to drop them
+    would shrink the personas an operations-delivery task can reach — Trevor's
+    no-shrink rule — so the union is taken over what the department really serves
+    rather than over its specialties list alone.
+    """
     probs = []
     for dept_id, g in sorted(groups.items()):
         expected = set()
         for spec in g.get("specialties") or []:
             expected |= selector_effective(DEPT, canonical_dept_slug(spec) or spec)
-        actual = selector_effective(DEPT, dept_id)
+        for identity, home in PHYSICAL_HOME.items():
+            if home == dept_id:
+                expected |= selector_effective(DEPT, canonical_dept_slug(identity) or identity)
+        actual = selector_effective(DEPT, _dept_slug(dept_id))
         if actual != expected:
             probs.append(f"department id {dept_id!r} pool {sorted(actual)} != "
                          f"union of specialties {sorted(expected)}")
@@ -269,7 +300,10 @@ def check_group_walk(DEPT, groups):
         for key in ("specialties", "library_only", "compatibility", "industry"):
             identities |= {i for i in (g.get(key) or []) if isinstance(i, str)}
     for ident in sorted(identities):
-        pool = selector_effective(DEPT, ident)
+        # The selector canonicalises --department before lookup, so an identity
+        # that is not idempotent-canonical (``general`` -> ``general-task``) is
+        # looked up under its canonical slug. Model that, exactly as T7/T8 do.
+        pool = selector_effective(DEPT, _dept_slug(ident))
         if not pool:
             probs.append(f"group identity {ident!r} resolves to the GENERIC pool (empty)")
         elif pool == {"leadership"} and HOME_INDEX.get(ident) != "leadership-planning":
@@ -334,7 +368,17 @@ LIVE = sorted({canonical_dept_slug(d) for d in raw_depts})
 
 GROUPS = json.loads(GROUPS_JSON.read_text(encoding="utf-8"))["departments"]
 GROUP_IDS = set(GROUPS)
-assert len(GROUP_IDS) == 10, f"expected the ten department identifiers, found {sorted(GROUP_IDS)}"
+# The count is the committed fragments' count, never a typed constant: eleven
+# since CORE-02 added `general` (General Task's owning department).
+_FRAGMENTS = SCRIPTS.parent / "department-groups.d"
+_EXPECTED_GROUPS = sum(
+    1 for _p in sorted(_FRAGMENTS.glob("*.json"))
+    if isinstance(json.loads(_p.read_text(encoding="utf-8")), dict)
+    and json.loads(_p.read_text(encoding="utf-8")).get("id"))
+assert _EXPECTED_GROUPS, f"no committed department fragments under {_FRAGMENTS}"
+assert len(GROUP_IDS) == _EXPECTED_GROUPS, (
+    f"expected {_EXPECTED_GROUPS} department identifiers (one per committed "
+    f"fragment), found {sorted(GROUP_IDS)}")
 
 # HOME_INDEX: identity -> home department, built from department-groups.json the
 # same way persona-selector-v2._dept_home_index() does (P-01). Used by
