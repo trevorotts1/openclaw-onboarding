@@ -186,11 +186,18 @@ if [ "$_rc_url" = 3 ] || [ "$_rc_tok" = 3 ] || [ "$_rc_slug" = 3 ] \
     exit 1
   fi
 fi
-# Enrollment values stay NON-exported for the rest of this script: the token is
-# only EXISTENCE-checked here, and the poll re-reads the store itself at every
-# fire (the cron carries no credential — the cron command is just the poll
-# script path). The slug is not used by the wiring path at all.
-#
+# Enrollment values must NOT be in this process's environment when ANY child
+# runs: RR-027 pins that no `openclaw` child ever sees the store's token, and
+# this process itself is such a child's parent — every `cron list`/`cron rm`
+# the retire pass below shells inherits nothing. The values are existence-checked
+# HERE into a name-only summary, then dropped from the environment before the
+# first CLI invocation.
+_MISSING_ENROLL=""
+[ -n "${RR_RECEIVER_URL:-}" ] || _MISSING_ENROLL="$_MISSING_ENROLL RR_RECEIVER_URL"
+[ -n "${RR_BOX_TOKEN:-}" ]    || _MISSING_ENROLL="$_MISSING_ENROLL RR_BOX_TOKEN"
+[ -n "${RR_BOX_SLUG:-}" ]     || _MISSING_ENROLL="$_MISSING_ENROLL RR_BOX_SLUG"
+_MISSING_ENROLL="${_MISSING_ENROLL# }"
+unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
 # RR-028 requirement 4: slug AND token AND URL must all RESOLVE before a cron is
 # registered. Registering a poller for a box the poll itself would dark-exit
 # (rescue-poll.sh requires all three) is a false success, so the wiring gate is
@@ -435,18 +442,17 @@ rrr_retire_pickup() {
 rrr_retire_pickup "$_NAME"
 rrr_retire_pickup "$_LEGACY_NAME"
 
-if [ -z "${RR_RECEIVER_URL:-}" ] || [ -z "${RR_BOX_TOKEN:-}" ] || [ -z "${RR_BOX_SLUG:-}" ]; then
+if [ -n "$_MISSING_ENROLL" ]; then
   # Report WHY, by NAME, from the engine's explicit state machine when it is
-  # installed; otherwise fall back to the historical prose line.
+  # installed; otherwise fall back to the historical prose line. The enrollment
+  # values themselves left the environment above (RR-027: no CLI child ever
+  # inherits them), so only the NAMES of what is missing are reported.
   _ENGINE_EARLY=""
   for _cand in "$_OCROOT/skills/shared-utils/rr-readiness.sh" \
                "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/shared-utils/rr-readiness.sh"; do
     [ -n "$_cand" ] && [ -f "$_cand" ] && { _ENGINE_EARLY="$_cand"; break; }
   done
-  _MISSING_EARLY=""
-  [ -n "${RR_RECEIVER_URL:-}" ] || _MISSING_EARLY="$_MISSING_EARLY RR_RECEIVER_URL"
-  [ -n "${RR_BOX_TOKEN:-}" ]    || _MISSING_EARLY="$_MISSING_EARLY RR_BOX_TOKEN"
-  [ -n "${RR_BOX_SLUG:-}" ]     || _MISSING_EARLY="$_MISSING_EARLY RR_BOX_SLUG"
+  _MISSING_EARLY="$_MISSING_ENROLL"
   if [ -n "$_ENGINE_EARLY" ]; then
     # shellcheck disable=SC1090
     . "$_ENGINE_EARLY"
@@ -460,7 +466,6 @@ if [ -z "${RR_RECEIVER_URL:-}" ] || [ -z "${RR_BOX_TOKEN:-}" ] || [ -z "${RR_BOX
   else
     echo "65-rescue-receiver: box not enrolled (missing:${_MISSING_EARLY}) — poll cron NOT registered"
   fi
-  unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
   # RRX-012: a box that is not enrolled on the reply leg can still SEND cases.
   # It gets the daily check of the sending channel and the outbox flush too.
   if [ -n "$_OC_BIN" ]; then
@@ -470,7 +475,6 @@ if [ -z "${RR_RECEIVER_URL:-}" ] || [ -z "${RR_BOX_TOKEN:-}" ] || [ -z "${RR_BOX
   _wire_status false not_enrolled
   exit 0
 fi
-unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
 
 if [ -z "$_OC_BIN" ]; then
   echo "65-rescue-receiver: openclaw CLI not found" >&2
