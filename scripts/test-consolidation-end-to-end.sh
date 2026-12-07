@@ -340,13 +340,23 @@ PY
   fi
 
   head_ "Plan section 7 - one line at a time"
-  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" "$S23" <<'PY'
 import json, pathlib, sys
 root, manifest_path, groups_path = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-ids = set(json.load(open(groups_path))["departments"])
-real = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
-assert len(real) == 10 and {p.name for p in real} == ids, (
-    "expected the ten real department folders, got: %s" % sorted(p.name for p in real))
+sys.path.insert(0, sys.argv[4])
+import department_groups  # noqa: E402
+cards = json.load(open(groups_path))["departments"]
+ids = set(cards)
+# The real folders are the PHYSICAL homes the committed map declares, not the
+# owning departments: `general` owns General Task while its folder stays under
+# `operations-delivery` (CORE-02, department_groups.PHYSICAL_HOME), so it has
+# no folder of its own. Derived from the map so the number can never rot.
+expected = {department_groups.department_of(specialty)
+            for card in cards.values() for specialty in card.get("specialties", [])}
+real = {p.name for p in root.iterdir() if p.is_dir() and not p.is_symlink()}
+assert real == expected, (
+    "expected one real folder per physical department home (%s), got: %s"
+    % (sorted(expected), sorted(real)))
 before = json.load(open(manifest_path))
 specialties = sorted({rel.split("/", 1)[0] for rel in before["files"]})
 for specialty in specialties:
@@ -358,7 +368,7 @@ for specialty in specialties:
     assert dept in ids and target.name == specialty, "unexpected target for %s: %s" % (specialty, target)
     for rel in [r for r in before["files"] if r.startswith(specialty + "/")]:
         assert (old / rel.split("/", 1)[1]).is_file(), "old path does not open: %s" % rel
-print("ten real department folders: %s" % ", ".join(sorted(ids)))
+print("real department folders: %s" % ", ".join(sorted(expected)))
 print("specialties inside, every old workspace path opens: %d" % len(specialties))
 PY
   then
