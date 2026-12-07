@@ -52,10 +52,10 @@ hits="$(git grep -n -I -E "$REF_RE" -- . \
         ':!evidence/' ':!run/' ':!*CHANGELOG.md' \
         ':!65-rescue-receiver/wire.sh' ':!65-rescue-receiver/rr-readiness.sh' \
         ':!shared-utils/rr-readiness.sh' ':!shared-utils/rescue-env.sh' \
-        ':!tests/rescue/RR-028/' 2>/dev/null)"
+        ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
 [ -z "$hits" ] && ok "no kept file refers to a removed script" || { bad "kept files still refer to removed scripts"; echo "$hits" | head -10; }
 # the retired intake route the pick-up client polled
-v2="$(git grep -n -I 'rr-v2-receiver' -- . ':!evidence/' ':!*CHANGELOG.md' 2>/dev/null)"
+v2="$(git grep -n -I 'rr-v2-receiver' -- . ':!evidence/' ':!*CHANGELOG.md' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
 [ -z "$v2" ] && ok "no reference to /webhook/rr-v2-receiver" || bad "rr-v2-receiver still referenced: $v2"
 
 echo "--- C. the installer stops requiring it, and still rejects a bad tree"

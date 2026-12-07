@@ -5518,7 +5518,10 @@
      "scripts/apply-fleet-standards.sh",
      "tests/unit/rr031-*.test.sh",
      "tests/unit/fixtures/mock-rr-datatable.py",
-     ".github/workflows/rescue-rangers-rr031-gates.yml"
+     ".github/workflows/rescue-rangers-rr031-gates.yml",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "65-rescue-receiver/rr_install_verify.py",
+     "scripts/ci/fast-guards.json"
     ]
    },
    "pull_request": {
@@ -5532,7 +5535,10 @@
      "scripts/apply-fleet-standards.sh",
      "tests/unit/rr031-*.test.sh",
      "tests/unit/fixtures/mock-rr-datatable.py",
-     ".github/workflows/rescue-rangers-rr031-gates.yml"
+     ".github/workflows/rescue-rangers-rr031-gates.yml",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "65-rescue-receiver/rr_install_verify.py",
+     "scripts/ci/fast-guards.json"
     ]
    }
   }
