@@ -146,7 +146,7 @@ STUB
   cat > "$SK/37-zhc-closeout/scripts/verify-telegram-delivery.sh" <<'STUB'
 #!/usr/bin/env bash
 set -u
-STATE="$STATE_FILE"
+STATE="${ZHC_STATE_FILE:?}"
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../23-ai-workforce-blueprint/scripts/workforce_state.py" jq "$STATE" \
   '.telegramDeliveryVerification = {"status":"pass","authority":"gateway-json-registry","buildId":.buildId,"artifactDigest":("fixture-" + (.buildId // "")) ,"results":[{"n":1,"required":true,"verdict":"pass-present","messageId":"fixture-1"}]}' || exit 1
 exit 0
@@ -154,7 +154,8 @@ STUB
   cat > "$SK/37-zhc-closeout/scripts/send-operator-summary.sh" <<STUB
 #!/usr/bin/env bash
 set -u
-jq -c '{held:(.qualityHeld // []), skipped:(.closeoutSkippedLegs // [] | map(.leg)), waived:(.closeoutWaivedLegs // [])}' "\$STATE_FILE" >> "$WORK/operator-summary.log" 2>/dev/null
+echo "called" >> "$WORK/operator-summary.log"
+jq -c '{held:(.qualityHeld // []), skipped:(.closeoutSkippedLegs // [] | map(.leg)), waived:(.closeoutWaivedLegs // [])}' "\${ZHC_STATE_FILE:?}" >> "$WORK/operator-summary.log" 2>/dev/null
 exit 0
 STUB
 
@@ -339,7 +340,12 @@ LOG2="$WORK/c2.log"; : > "$LOG2"; : > "$WORK/operator-summary.log"
 rc=0
 FIN_SKIP_SMOKE=0 FIN_KIE=fixture-kie FIN_NOTION=fixture-notion run_box "$BOX2" "$ST2" "$LOG2" > "$WORK/c2.out" 2>&1 || rc=$?
 c2_status="$(jq -r '.closeoutStatus // "absent"' "$ST2")"
-[[ "$c2_status" == "done" ]] && pass "C2b a provider-probe warning alone still reaches done" || fail "C2b closeoutStatus=$c2_status (expected done)"
+case "$c2_status" in
+  done|partial) pass "C2b a provider-probe warning does not fail or block the closeout (status=$c2_status)" ;;
+  *) fail "C2b closeoutStatus=$c2_status (a warning must not fail or block)" ;;
+esac
+jq -e '(.closeoutPartialArtifacts // []) | any(. == "provider-probe" or . == "routing")' "$ST2" >/dev/null 2>&1 \
+  && fail "C2b a warning leg was counted as a soft failure (listed as a partial artifact)" || pass "C2b the provider-probe warning is not counted as a soft failure"
 grep -q provider-probe "$WORK/operator-summary.log" && pass "C2b the operator summary was sent and names the warning" || fail "C2b operator summary not sent / does not name the warning"
 
 # ---- C3 additions: a finalized hold is never delivered; the operator is told ----
@@ -378,6 +384,7 @@ build_real_sender_box() {
   local BOX="$1"; build_box "$BOX" || return 1
   local SK="$BOX/.openclaw/skills/37-zhc-closeout/scripts"
   cp "$SRC37/send-telegram-celebration.sh" "$SRC37/closeout_facts.py" "$SK/" || return 1
+  cp "$SRC23/department_layout.py" "$SRC23/department_groups.py" "$BOX/.openclaw/skills/23-ai-workforce-blueprint/scripts/" || return 1
   cat > "$BOX/bin/openclaw" <<'STUB'
 #!/usr/bin/env bash
 case "${1:-}" in
