@@ -214,7 +214,17 @@ _zhc_receipt_ok() {
     [[ -f "$_c" ]] && _mod="$_c" && break
   done
   [[ -n "$_mod" ]] || return 1
-  python3 "$_mod" exists "$STATE_FILE" >/dev/null 2>&1
+  # FAIL-CLOSED (supervisor-QC defect 1): the module is a LIBRARY with no
+  # __main__, so "python3 <module> exists <state>" runs nothing and exits 0
+  # for any input -- a bypass whenever the file merely exists. Import it as a
+  # module instead and call exists()-for-real; broken import/args exit nonzero,
+  # so a working invocation is green and EVERYTHING ELSE is red.
+  python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import interview_receipt as r
+sys.exit(0 if r.exists(state_path=sys.argv[2]) else 1)
+' "$(dirname "$_mod")" "$STATE_FILE" >/dev/null 2>&1
 }
 
 # Record a leg that this run deliberately did not produce, with its reason.
@@ -437,31 +447,21 @@ if [[ -z "${NOTION_API_TOKEN:-}" ]]; then
   _zhc_skip_leg "notion" "NOTION_API_TOKEN not set"
 fi
 
-# PRD-2.8 / FIN-4: TELEGRAM GATEWAY PREFLIGHT. Health is decided by one real test
-# send to the operator's own target succeeding, not by matching words in a status
-# command. When no operator chat is configured (the normal client box) there is
-# nothing to test against, so the check cannot refuse -- the delivery step's own
-# confirmed send remains the proof.
-# Skip this check when ZHC_SKIP_TG_PREFLIGHT=1 (e.g. unit tests).
-if [[ "${ZHC_SKIP_TG_PREFLIGHT:-0}" != "1" ]]; then
-  log "INFO" "preflight: checking Telegram gateway with one real test send"
-  tg_gateway_ok=0
-  tg_probe_target="${OPERATOR_CHAT_ID:-}"
-  if [[ -n "$tg_probe_target" ]] && command -v openclaw >/dev/null 2>&1; then
-    if _zhc_to 60 openclaw message send --channel telegram -t "$tg_probe_target" \
-         -m "closeout gateway test $(now_iso)" >>"$LOG_FILE" 2>&1; then
-      tg_gateway_ok=1
-      log "INFO" "preflight: Telegram gateway test send succeeded"
-    else
-      log "WARN" "preflight: Telegram gateway test send FAILED (rc=$?)"
-    fi
-  elif [[ -z "$tg_probe_target" ]]; then
-    log "INFO" "preflight: no operator chat configured -- no test target; delivery step's confirmed send is the proof"
-    tg_gateway_ok=2
-  fi
-  if [[ "$tg_gateway_ok" -eq 0 ]]; then
-    fail_closeout "preflight: Telegram gateway refused one real test send to the operator target -- cannot deliver celebration messages; resolve gateway before retrying"
-  fi
+# PRD-2.8 / FIN-4: TELEGRAM GATEWAY PREFLIGHT, PASSIVE (FIN-A r2, supervisor-QC
+# defect 3). The old preflight sent a real "closeout gateway test" message to
+# the operator's chat on EVERY fire -- and it ran before the department-floor
+# gate that exits 0 for the 15-minute resume job to retry, so a box stuck at the
+# floor paged the operator once per fire, and a failed send blocked the whole
+# closeout. The delivery step's own confirmed send (send-telegram-celebration.sh,
+# slot-idempotent, messageId recorded in state) stays the health proof of
+# record: stage one is REQUIRED to reach the person, so its success is exactly
+# the check the spec asks for. What remains here is passive reachability:
+# an operator chat configured but no openclaw binary is a named skipped leg,
+# never a page and never a refusal.
+tg_gateway_ok=2
+if [[ -n "${OPERATOR_CHAT_ID:-}" ]] && ! command -v openclaw >/dev/null 2>&1; then
+  log "WARN" "preflight: operator chat configured but openclaw not found -- delivery will retry; named in the operator summary"
+  _zhc_skip_leg "telegram-preflight" "openclaw binary not found at preflight"
 fi
 
 build_completed_at=$(state_get '.buildCompletedAt')
@@ -989,35 +989,6 @@ GATE_INF1_RESULT=held
 GATE_INF2_RESULT=held
 GATE_VIDEO_RESULT=held
 GATE_NOTION_RESULT=held
-
-# ----------------------------------------------------------------------
-# STEP 2.0 -- Visual Intelligence Set (PRD step 3, v12.6.0)
-# Generates the full set of 3-30 images using generate-visual-intelligence.sh.
-# Writes .visualIntelligenceUrls (array) + .infographic1Url + .infographic2Url
-# (backward compat). If already populated (>= 3 URLs), skips.
-# This step REPLACES the old separate infographic-1 / infographic-2 steps as
-# the primary generation path. The individual steps 2 and 3 still run as
-# a fallback safety net for the specific QC-gated org-chart assertion.
-# ----------------------------------------------------------------------
-VISUAL_INTEL_SCRIPT="$SKILL_DIR/scripts/generate-visual-intelligence.sh"
-existing_vi_count=$(state_get '.visualIntelligenceUrls | length' 2>/dev/null || echo "0")
-[[ -z "$existing_vi_count" || "$existing_vi_count" == "null" ]] && existing_vi_count=0
-if [[ "$existing_vi_count" -ge 3 ]]; then
-  log "INFO" "step=2.0 visual-intelligence: already has $existing_vi_count images -- skipping"
-  STEP_VISUAL_STATUS=ok
-elif [[ -x "$VISUAL_INTEL_SCRIPT" || -f "$VISUAL_INTEL_SCRIPT" ]]; then
-  log "INFO" "step=2.0 visual-intelligence: generating image set"
-  if bash "$VISUAL_INTEL_SCRIPT" 2>>"$LOG_FILE"; then
-    STEP_VISUAL_STATUS=ok
-    log "INFO" "step=2.0 visual-intelligence: complete"
-  else
-    STEP_VISUAL_STATUS=failed
-    log "WARN" "step=2.0 visual-intelligence: failed (non-critical -- individual infographic steps will run as fallback)"
-  fi
-else
-  log "WARN" "step=2.0 visual-intelligence: generate-visual-intelligence.sh not found -- falling back to individual infographic steps"
-  STEP_VISUAL_STATUS=skipped
-fi
 
 # Write set-level deliverable to state
 if [[ "$STEP_VISUAL_STATUS" == "ok" ]]; then
