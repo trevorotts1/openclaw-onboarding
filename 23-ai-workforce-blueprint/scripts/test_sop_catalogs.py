@@ -12,6 +12,7 @@ Run: python3 -B 23-ai-workforce-blueprint/scripts/test_sop_catalogs.py
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -27,11 +28,23 @@ FAILS = []
 CASES = 0
 
 
+def expected_catalog_count():
+    """How many department catalogs the committed department map defines."""
+    with open(sc.GROUPS_JSON, encoding="utf-8") as handle:
+        departments = (json.load(handle).get("departments") or {})
+    if not departments:
+        raise SystemExit("test_sop_catalogs: department-groups.json defines no departments")
+    return len(departments)
+
+
 def committed_entry_count():
     """The total the committed catalogs state in their own headers.
 
-    The count grows whenever a new SOP lands, so it is derived from the ten
-    committed files (the repository's own baseline) instead of a literal.
+    The count grows whenever a new SOP lands, so it is derived from the
+    committed files (the repository's own baseline) instead of a literal. The
+    number of CATALOGS is not typed either: it must equal the departments the
+    committed map defines (eleven since CORE-02 added `general`), so a catalog
+    that silently stops being generated is caught here.
     """
     total = 0
     catalogs = 0
@@ -42,9 +55,11 @@ def committed_entry_count():
         catalogs += 1
         with open(path, encoding="utf-8") as handle:
             total += sum(int(n) for n in COUNT_RE.findall(handle.read()))
-    if catalogs != 10:
-        raise SystemExit("test_sop_catalogs: expected 10 committed catalogs, found %d"
-                         % catalogs)
+    expected = expected_catalog_count()
+    if catalogs != expected:
+        raise SystemExit("test_sop_catalogs: expected %d committed catalogs (one per "
+                         "department in department-groups.json), found %d"
+                         % (expected, catalogs))
     return total
 
 
@@ -66,7 +81,7 @@ def main():
               for r in rows))
 
     files, total = sc.render(rows)
-    check("one catalog per department", len(files) == 10)
+    check("one catalog per department", len(files) == expected_catalog_count())
     check("rendered total equals the derived rows", total == len(rows))
     counted = sum(int(n) for content in files.values() for n in COUNT_RE.findall(content))
     check("catalog entry counts sum to %d" % expected, counted == expected)

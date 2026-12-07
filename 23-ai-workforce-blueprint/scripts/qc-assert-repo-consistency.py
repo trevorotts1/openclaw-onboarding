@@ -35,16 +35,21 @@ cross-checked:
                         pool — wrong personas, no error.
   6. ORPHANS            a roster with no floor/library home, or a floor dept the
                         library can't reach.
-  7. TEN DEPARTMENTS    department-groups.json (generated from department-groups.d/)
-                        is the ONE committed source of the ten department folders.
-                        Every floor specialty — the 23 mandatory, the 6 universal-
-                        primary verticals and master-orchestrator — must have
-                        EXACTLY ONE home in some department's `specialties` list,
-                        and each of the ten departments must have a real folder
-                        under department-groups/. Nine departments, a specialty
-                        with no home, or a specialty with two homes is drift.
-                        The specialty layer is UNCHANGED (still gated); the ten
-                        folders are the SHAPE it must arrive in.
+  7. ELEVEN DEPARTMENTS department-groups.json (generated from
+                        department-groups.d/) is the ONE committed source of the
+                        department folders. Every floor specialty — the 23
+                        mandatory, the 6 universal-primary verticals and
+                        master-orchestrator — must have EXACTLY ONE home in some
+                        department's `specialties` list, and each department must
+                        have a real folder under department-groups/. One missing
+                        department, a specialty with no home, or a specialty with
+                        two homes is drift. The count is read from the committed
+                        map, never re-typed here: eleven today (the ten
+                        consolidated departments plus `general`). The specialty
+                        layer is UNCHANGED (still gated); the folders are the
+                        SHAPE it must arrive in. Each department also carries
+                        `agent` (its head's id) and `soul` (three standards and
+                        one voice line); a department missing either is drift.
 
 Six departments once shipped UNBUILDABLE because no gate cross-checked floor vs
 rosters vs library vs persona maps. This gate HARD-ASSERTS every relationship
@@ -129,6 +134,7 @@ class Repo:
         self.naming_map_path = self.skill_dir / "department-naming-map.json"
         self.department_groups_path = self.skill_dir / "department-groups.json"
         self.department_groups_dir = self.skill_dir / "department-groups"
+        self.department_groups_fragments = self.skill_dir / "department-groups.d"
         self.index_path = self.skill_dir / "templates" / "role-library" / "_index.json"
         self.rosters_dir = self.skill_dir / "suggested-roles"
         self.repo_root = self.skill_dir.parent
@@ -199,15 +205,15 @@ class Repo:
         ups = self.floor_mod.universal_primary_vertical_departments(nm)
         return mandatory, ups
 
-    # ── TEN DEPARTMENT GROUPS ─────────────────────────────────────────────────
+    # ── DEPARTMENT GROUPS ─────────────────────────────────────────────────────
     def load_department_groups(self):
-        """The ten departments -> fragment dict, or None when unreadable.
+        """The committed departments -> fragment dict, or None when unreadable.
 
-        department-groups.json is THE committed source of the ten department ids
-        and the specialties nested under each (department_groups.py regenerates it
-        from department-groups.d/). Read it directly so this gate stays independent
-        of which other scripts are mid-change; a missing/unreadable map is a
-        consistency failure, never a silent pass.
+        department-groups.json is THE committed source of the department ids and
+        the specialties nested under each (department_groups.py regenerates it
+        from department-groups.d/). Read it directly so this gate stays
+        independent of which other scripts are mid-change; a missing/unreadable
+        map is a consistency failure, never a silent pass.
         """
         try:
             data = json.loads(
@@ -216,6 +222,32 @@ class Repo:
             return None
         depts = data.get("departments") if isinstance(data, dict) else None
         return depts if isinstance(depts, dict) else None
+
+    def committed_fragment_ids(self):
+        """The department ids the committed fragments name, as a set.
+
+        The source of truth for HOW MANY departments there are, so the gate can
+        say "eleven" without ever typing eleven: drop a fragment and the
+        expected count drops with it, so the difference catches the loss.
+        """
+        ids = set()
+        try:
+            paths = sorted(self.department_groups_fragments.glob("*.json"))
+        except OSError:
+            return ids
+        for path in paths:
+            try:
+                frag = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            frag_id = frag.get("id") if isinstance(frag, dict) else None
+            if isinstance(frag_id, str) and frag_id:
+                ids.add(frag_id)
+        return ids
+
+    def expected_department_group_count(self):
+        """How many department groups the committed fragments define, or None."""
+        return len(self.committed_fragment_ids()) or None
 
     # ── ROSTER FILENAME RESOLUTION ─────────────────────────────────────────────
     def roster_filename_for(self, dept_id):
@@ -495,11 +527,15 @@ def evaluate(skill_dir):
     rows = []
     failures = []  # list of (dept, category, detail)
 
-    # (0) TEN DEPARTMENTS — the hard floor SHAPE. Every floor specialty (23
+    # (0) DEPARTMENT GROUPS — the hard floor SHAPE. Every floor specialty (23
     # mandatory + 6 universal-primary verticals + master-orchestrator) must have
-    # EXACTLY ONE home among the ten department groups, and each of the ten must
-    # have a real folder under department-groups/. The specialty layer itself is
-    # unchanged and still gated below; the ten folders are the shape it arrives in.
+    # EXACTLY ONE home among the committed department groups, and each of them
+    # must have a real folder under department-groups/. The specialty layer
+    # itself is unchanged and still gated below; the folders are the shape it
+    # arrives in. The COUNT is read from the committed fragments, never typed
+    # here: eleven today (CORE-02 added `general`). A department whose `general`
+    # entry carried General Task while Operations & Delivery kept it too would
+    # fail the one-home rule, which is the point.
     ten_groups = repo.load_department_groups()
     ten_department_ids = []
     specialties_homed = 0
@@ -507,13 +543,24 @@ def evaluate(skill_dir):
     if ten_groups is None:
         failures.append(("(ten)", "TEN-DEPARTMENTS",
                          "department-groups.json missing or unreadable — the "
-                         "ten-department shape cannot be verified"))
+                         "department-group shape cannot be verified"))
     else:
         ten_department_ids = sorted(ten_groups)
-        if len(ten_department_ids) != 10:
+        expected_groups = repo.expected_department_group_count()
+        if expected_groups is None:
+            failures.append(("(ten)", "TEN-DEPARTMENTS",
+                             "department-groups.d/ is missing or unreadable — the "
+                             "committed group count cannot be derived, so a "
+                             "fragment dropped from the source cannot be seen"))
+        elif len(ten_department_ids) != expected_groups:
+            missing_from_merge = sorted(
+                set(repo.committed_fragment_ids()) - set(ten_department_ids))
             failures.append(("(ten)", "TEN-DEPARTMENTS",
                              f"{len(ten_department_ids)} department group(s), "
-                             f"expected 10: {ten_department_ids}"))
+                             f"expected {expected_groups} (one per committed "
+                             f"fragment): {ten_department_ids}"
+                             + (f"; fragments absent from the merge: "
+                                f"{missing_from_merge}" if missing_from_merge else "")))
         for dep, info in ten_groups.items():
             if not isinstance(info, dict):
                 continue
@@ -524,7 +571,7 @@ def evaluate(skill_dir):
             if not homes:
                 failures.append((sid, "TEN-SPECIALTY-HOME",
                                  f"floor specialty '{sid}' has no home among the "
-                                 f"ten departments"))
+                                 f"department groups"))
             else:
                 specialties_homed += 1
             if len(homes) > 1:
@@ -538,6 +585,26 @@ def evaluate(skill_dir):
                 failures.append(("(ten)", "TEN-DEPARTMENTS",
                                  f"department-groups/ has no folder for: "
                                  f"{missing_dirs}"))
+        for dep, info in ten_groups.items():
+            if not isinstance(info, dict):
+                continue
+            if not str(info.get("agent") or "").strip():
+                failures.append((dep, "DEPARTMENT-AGENT",
+                                 "department carries no 'agent' (its head's id); "
+                                 "the head cannot be resolved from the table"))
+            soul = info.get("soul")
+            standards = soul.get("standards") if isinstance(soul, dict) else None
+            if not isinstance(standards, list) or len(standards) != 3:
+                failures.append((dep, "DEPARTMENT-SOUL",
+                                 f"department 'soul.standards' must be three lines, "
+                                 f"got {standards!r}"))
+            elif not all(isinstance(s, str) and s.strip() for s in standards):
+                failures.append((dep, "DEPARTMENT-SOUL",
+                                 "department 'soul.standards' holds a blank line"))
+            voice = soul.get("voice") if isinstance(soul, dict) else None
+            if not isinstance(voice, str) or not voice.strip():
+                failures.append((dep, "DEPARTMENT-SOUL",
+                                 "department carries no 'soul.voice' line"))
 
     for dept_id in floor:
         is_mandatory = dept_id in mandatory
@@ -727,6 +794,7 @@ def evaluate(skill_dir):
         "mandatory_count": len(mandatory),
         "universal_primary_count": len(ups),
         "ten_department_count": len(ten_department_ids),
+        "ten_department_count_expected": expected_groups,
         "ten_departments": ten_department_ids,
         "specialties_homed": specialties_homed,
         "specialties_expected": len(set(mandatory) | set(ups)
@@ -1595,7 +1663,8 @@ def _print_table(verdict):
     print(f"naming-map v{s.get('naming_map_version')}  |  role-library index "
           f"v{s.get('index_version')}  |  floor = {s['mandatory_count']} mandatory "
           f"+ {s['universal_primary_count']} universal-primary = {s['floor_count']}")
-    print(f"department groups: {s['ten_department_count']}/10  |  floor specialties "
+    print(f"department groups: {s['ten_department_count']}"
+          f"/{s['ten_department_count_expected']}  |  floor specialties "
           f"homed: {s['specialties_homed']}/{s['specialties_expected']}")
     print("=" * 110)
     hdr = (f"{'DEPT':<30}{'ROSTER':<7}{'LIBRARY':<9}{'INSTANTIATE':<14}"

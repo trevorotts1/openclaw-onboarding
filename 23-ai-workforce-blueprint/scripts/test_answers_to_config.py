@@ -129,9 +129,10 @@ def main() -> int:
         expected_groups = json.loads((HERE.parent / "department-groups.json").read_text(encoding="utf-8"))
         expected = expected_groups.get("departments") or {}
         groups = config.get("departmentGroups")
-        check("the saved config records the ten departments", isinstance(groups, list) and len(groups) == 10)
+        check("the saved config records one card per committed department",
+              isinstance(groups, list) and len(groups) == len(expected))
         ordered = [g.get("id") for g in (groups or []) if isinstance(g, dict)]
-        check("the ten departments are in the committed department-groups.json order",
+        check("the department cards are in the committed department-groups.json order",
               ordered == list(expected.keys()))
         check("each department carries its kept specialties",
               all(isinstance(g, dict) and g.get("specialties") == expected[g["id"]]["specialties"]
@@ -191,8 +192,9 @@ def main() -> int:
         check("a decline leaves 28 department keys", len(declined_cfg.get("departments") or {}) == 28)
         # the ten department cards remain, and the declined specialty is gone from its card
         dgroups = declined_cfg.get("departmentGroups")
-        check("the ten departments remain after a specialty decline",
-              isinstance(dgroups, list) and len(dgroups) == 10)
+        check("every department card remains after a specialty decline",
+              isinstance(dgroups, list)
+              and len(dgroups) == len(expected_groups.get("departments") or {}))
         creative = next((g for g in (dgroups or []) if isinstance(g, dict) and g.get("id") == "creative-media"), None)
         check("a declined specialty leaves its department and its siblings' home intact",
               isinstance(creative, dict)
