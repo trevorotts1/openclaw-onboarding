@@ -20,8 +20,8 @@ The box-side half of the Rescue Rangers loop. This skill wires the SENDING
 half: the one command (`rr_escalate.py`) that files a repair request, the
 flusher that re-sends a stored request, and the daily escalation-intake auth
 check (`rr-intake-auth-check.sh`). DEC6 RR-E15d removed the 2-minute pick-up
-client (`rescue-poll.sh`) and its helpers; a box no longer pulls coaching
-instructions from an n8n outbox.
+client and its helpers; a box no longer pulls coaching instructions from an
+n8n outbox.
 
 For a claim carrying an authorized Telegram `notification_origin`, the receiver
 durably queues an initial received/applying update and a final verified outcome
