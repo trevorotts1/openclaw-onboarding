@@ -1607,6 +1607,12 @@ else
 
   if ! "$WORKFORCE_PYTHON" "$COMPLETION_SCRIPT" "$STATE_FILE" --closeout >>"$LOG_FILE" 2>&1; then
     state_set '.closeoutStatus = "partial" | .closeoutPartialReason = "Required current verification remains pending"'
+    # Still a partial closeout: the operator summary (once; idempotent) names every
+    # warning, skipped and held item, so it is sent here too.
+    [[ -n "${ZHC_OPERATOR_CHAT_ID:-}" ]] && export ZHC_OPERATOR_CHAT_ID
+    if [[ -x "$SKILL_DIR/scripts/send-operator-summary.sh" ]]; then
+      bash "$SKILL_DIR/scripts/send-operator-summary.sh" || log "WARN" "operator-summary step returned non-zero (non-fatal)"
+    fi
     exit 0
   fi
 
