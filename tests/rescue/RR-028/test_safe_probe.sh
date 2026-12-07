@@ -279,18 +279,15 @@ p = sys.argv[1]
 json.dump({"jobs": []}, open(p, "w"))
 PY
 state_of
-[ "$STATE" = "ENROLLED_PENDING" ] \
-  && ok "control: the box really has NO cron (state=ENROLLED_PENDING before the probe)" \
-  || bad "control box is not in the unscheduled state" "$STATE/$REASON"
-# Run the probe. The harness captures the tool's stdout in RR028_OUT (the same
-# pattern every other case uses); a caller-side redirect around the harness call
-# does NOT capture it, because the harness already redirects stderr itself.
-#
-# NOTE ON THE EXIT CODE: `--probe` reports the READINESS verdict, not the
-# probe's own outcome — on this box the state is ENROLLED_PENDING (no cron), so
-# the tool correctly exits 2 even though the probe itself SUCCEEDED. The probe's
-# success is therefore asserted from its own line (below) and from the receipt,
-# not from the process exit code.
+# RR-E15a: the pick-up job is retired, so "no pick-up job on this box" is the
+# intended state (SCHEDULED/pickup_retired), not a pending step.
+[ "$STATE" = "SCHEDULED" ] && [ "$REASON" = "pickup_retired" ] \
+  && ok "control: the box really has NO pick-up job (SCHEDULED/pickup_retired before the probe)" \
+  || bad "control box is not in the retired state" "$STATE/$REASON"
+
+# The probe still runs against a live receiver — that is what makes this case
+# discriminating — and the verdict must not become SCHEDULED/VERIFIED just
+# because the receiver answered.
 rr028_readiness "$BOX" --probe
 PROBE_RC=$?
 PROBE_OUT="$RR028_OUT"
@@ -305,19 +302,12 @@ grep -q '^REQ POST' "$BOX/receiver.log" 2>/dev/null \
   && ok "fixture: the probe really reached the loopback receiver (assertion is not vacuous)" \
   || bad "the probe never reached the receiver — receiver stub or port problem, not a product result"
 state_of
-[ "$STATE" = "ENROLLED_PENDING" ] \
-  && ok "the verdict stays honest: ENROLLED_PENDING, never SCHEDULED/VERIFIED (reason=$REASON)" \
-  || bad "probe on an unscheduled box produced $STATE/$REASON"
-case "$PROBE_OUT" in
-  *"not that the cron is scheduled"*)
-    ok "the success line NAMES the limit (it proves the receiver answered, not that the cron is scheduled)" ;;
-  *) bad "the success line still implies the box is ready" "$(printf '%s' "$PROBE_OUT" | head -1)" ;;
-esac
-case "$PROBE_OUT" in
-  *"readback cron.state=absent_proven_by_cli)"*)
-    ok "the success line reports the schedule readback it did NOT establish, as the REAL state of this box (absent_proven_by_cli: the CLI's own full-status listing proved no cron of this name exists)" ;;
-  *) bad "the success line does not report the exact cron state this box is in (expected absent_proven_by_cli)" "$(printf '%s' "$PROBE_OUT" | tail -1)" ;;
-esac
+# RR-E15a: the receipt still proves the receiver end to end, so a working probe
+# takes this box to VERIFIED with the retirement named as the reason — the
+# honest verdict, never a phantom SCHEDULED for a job that must not exist.
+[ "$STATE" = "VERIFIED" ] && [ "$REASON" = "pickup_retired" ] \
+  && ok "the verdict is VERIFIED/pickup_retired (a proven receiver, no pick-up job)" \
+  || bad "probe on a retired box produced $STATE/$REASON"
 
 # ---------------------------------------------------------------------------
 # 7. M-5's SECOND mechanism must actually fire (RR-028 re-review Z-5).

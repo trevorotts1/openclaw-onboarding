@@ -5,10 +5,15 @@
 # RRX-042. Every way the installer can finish is written to ONE small file,
 # <openclaw root>/state/rr-receiver/wire-status.json, mode 0600:
 #   {"schema":"rrx-042/wire-status/1","at":<epoch>,
-#    "poll_registered":true|false|null,"reason":"<code>",
+#    "poll_registered":false,"reason":"<code>",
 #    "escalation_section":true|false|null}
 # rr-readiness.sh --json surfaces the parsed file under flags.wire, and with
 # --strict a recorded poll_registered=false is a reason to return 4.
+#
+# RR-E15a: wire.sh no longer registers the every-2-minute pick-up job on any
+# path, so poll_registered is ALWAYS false and the reason is ALWAYS the
+# retirement marker (`pickup_retired`). The pre-retirement reasons below are
+# kept only where they still describe a different leg of the same pass.
 #
 # What this proves, against the REAL wire.sh / rr-readiness.sh driven through
 # the RR-028 harness (hermetic synthetic boxes, stub openclaw, no network):
@@ -123,9 +128,9 @@ RCB=$?
 [ "$(ws_field "$BOXB" poll_registered)" = "false" ] \
   && pass "B2: poll_registered is false" \
   || fail "B2: poll_registered is '$(ws_field "$BOXB" poll_registered)', expected false"
-[ "$(ws_field "$BOXB" reason)" = "visibility_insufficient" ] \
-  && pass "B3: reason is visibility_insufficient" \
-  || fail "B3: reason is '$(ws_field "$BOXB" reason)', expected visibility_insufficient"
+[ "$(ws_field "$BOXB" reason)" = "pickup_retired" ] \
+  && pass "B3: reason is pickup_retired (no poll is registered on any path)" \
+  || fail "B3: reason is '$(ws_field "$BOXB" reason)', expected pickup_retired"
 [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1], encoding="utf-8")).get("jobs") or []))' "$BOXB/jobs.json")" = "0" ] \
   && pass "B4: no poll job was added (the refusal mutated nothing)" \
   || fail "B4: a job appeared in the store despite the refusal"
@@ -142,9 +147,9 @@ RCC=$?
 [ "$RCC" = "0" ] \
   && pass "C1: enrolled wire.sh exits 0" \
   || fail "C1: enrolled wire.sh exited $RCC, expected 0"
-[ "$(ws_field "$BOXC" poll_registered)" = "true" ] \
-  && pass "C2: poll_registered is true" \
-  || fail "C2: poll_registered is '$(ws_field "$BOXC" poll_registered)', expected true"
+[ "$(ws_field "$BOXC" poll_registered)" = "false" ] \
+  && pass "C2: poll_registered is false even on a fully enrolled box (the job is retired)" \
+  || fail "C2: poll_registered is '$(ws_field "$BOXC" poll_registered)', expected false"
 [ -n "$(ws_field "$BOXC" reason)" ] && [ "$(ws_field "$BOXC" reason)" != "<MISSING>" ] \
   && pass "C3: a reason code is recorded" \
   || fail "C3: no reason code was recorded"
@@ -158,15 +163,32 @@ RR028_EXTRA_ENV="RR028_MOCK_NO_ALL=1" rr028_readiness "$BOXB" --json --strict >/
 RCD=$?
 JSON_D="$RR028_OUT"
 
-[ "$RCD" = "4" ] \
-  && pass "D1: rr-readiness.sh --json --strict exits 4" \
+# RR-E15a: the pick-up job is retired, so the installer's poll_registered=false
+# is the INTENDED record on every box and must not be a strict problem (it
+# would red the whole fleet). The verdict below is the ladder's own honest
+# ENROLLED_PENDING (2) for this blind-spot fixture.
+[ "$RCD" = "2" ] \
+  && pass "D1: --strict does not false-alarm on the retirement record (exit is the ladder's own 2)" \
   || fail "D1: rr-readiness.sh exited $RCD, expected 4; output: $JSON_D"
-[ "$(rr028_field "$JSON_D" flags.wire.reason)" = "visibility_insufficient" ] \
-  && pass "D2: flags.wire.reason is visibility_insufficient" \
+[ "$(rr028_field "$JSON_D" flags.wire.reason)" = "pickup_retired" ] \
+  && pass "D2: flags.wire.reason is pickup_retired" \
   || fail "D2: flags.wire.reason is '$(rr028_field "$JSON_D" flags.wire.reason)'"
 [ "$(rr028_field "$JSON_D" flags.wire.poll_registered)" = "false" ] \
   && pass "D3: flags.wire.poll_registered is false" \
   || fail "D3: flags.wire.poll_registered is '$(rr028_field "$JSON_D" flags.wire.poll_registered)'"
+
+# CONTROL: --strict still fires on a REAL recorded problem (a rejected claim),
+# so D1 is not the death of the strict path.
+BOXSTRICT="$WORK/box-strict-real"
+rr028_make_box "$BOXSTRICT"
+mkdir -p "$BOXSTRICT/.openclaw/state"
+printf '{"class":"UNAUTHORIZED","ts":"2026-01-01T00:00:00Z"}\n' \
+  > "$BOXSTRICT/.openclaw/state/rr-intake-auth.flag"
+RR028_EXTRA_ENV="RR028_MOCK_NO_ALL=1" rr028_readiness "$BOXSTRICT" --json --strict >/dev/null 2>&1
+RCS=$?
+[ "$RCS" = "4" ] \
+  && pass "D1-control: --strict STILL exits 4 when a real problem is recorded (the guard discriminates)" \
+  || fail "D1-control: --strict no longer fires on a real problem" "rc=$RCS"
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="

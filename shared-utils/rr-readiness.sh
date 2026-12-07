@@ -142,6 +142,11 @@ RRR_SCHEDULE="${RRR_SCHEDULE:-*/2 * * * *}"
 RRR_DELIVERY="${RRR_DELIVERY:-none}"
 RRR_ENABLED="${RRR_ENABLED:-1}"
 RRR_STATE_NAME="${RRR_STATE_NAME:-rr-receiver}"
+# RR-E15a: 1 when the every-2-minute pick-up job is RETIRED on this box. The
+# absence of that job is then the INTENDED state, never a pending step, and no
+# reconcile pass may register it again. Default 0: a caller that does not say
+# otherwise keeps the historical contract (fixtures and engine tests).
+RRR_RETIRED="${RRR_RETIRED:-0}"
 RRR_RS="$(printf '\036')"          # empty-field sentinel (see rrr_json_rows)
 _RRR_CK_TAB="$(printf '\t')"       # literal tab for rrr_cron_cmd_key (never a
                                    # literal tab in the pattern: an editor that
@@ -1522,19 +1527,29 @@ rrr_evaluate() {
         RRR_DETAIL="desired-config digest unresolved ($RRR_DIGEST_STATE)"
         return 0
     fi
-    if [ ! -f "$RRR_POLL" ]; then
+    if [ "$RRR_RETIRED" != "1" ] && [ ! -f "$RRR_POLL" ]; then
         RRR_STATE="ENROLLED_PENDING"
         RRR_REASON="poll_script_missing"
         RRR_DETAIL="poll script not installed at $RRR_POLL (files were not installed)"
         return 0
     fi
-    if [ "$RRR_TOMBSTONED" = "1" ]; then
+    if [ "$RRR_RETIRED" != "1" ] && [ "$RRR_TOMBSTONED" = "1" ]; then
         RRR_STATE="ENROLLED_PENDING"
         RRR_REASON="cron_tombstoned"
         RRR_DETAIL="operator tombstone present for $RRR_NAME; the registrar must not resurrect it"
         return 0
     fi
+    # RR-E15a: the retired pick-up job is never a pending step. Retirement is
+    # claimed ONLY when the readback PROVES the name absent (a CLI that showed
+    # a full-status listing and reported none). A row still there — enabled,
+    # disabled, duplicated — or a blind spot that cannot tell "absent" from
+    # "present but DISABLED" keeps the ordinary ladder, so a box the removal
+    # did not reach is described truthfully instead of being called retired.
+    if [ "$RRR_RETIRED" = "1" ] && [ "$RRR_CRON_STATE" = "absent_proven_by_cli" ]; then
+        RRR_CRON_STATE="retired"
+    fi
     case "$RRR_CRON_STATE" in
+        retired) : ;;
         unreadable)
             RRR_STATE="ENROLLED_PENDING"; RRR_REASON="cron_readback_unreadable"
             RRR_DETAIL="the CLI's own cron listing could not be read back (coverage=$RRR_COVERAGE, store=$RRR_DB_STATE); absence is never inferred from the gateway store alone, so nothing is claimed" ;;
@@ -1645,6 +1660,15 @@ rrr_evaluate() {
             RRR_DETAIL="receipt present but not a proven safe claim: $RRR_RECEIPT_DETAIL"
             ;;
     esac
+
+    # RR-E15a: name the retirement. The STATE stays the receipt ladder's
+    # verdict (a box with a verified receipt is still VERIFIED); only the
+    # REASON says why nothing is scheduled. A row still on the box keeps its
+    # own verdict above, so this never masks one.
+    if [ "$RRR_RETIRED" = "1" ] && [ "$RRR_CRON_STATE" = "retired" ]; then
+        RRR_REASON="pickup_retired"
+        RRR_DETAIL="the every-2-minute pick-up job is retired (RR-E15a) and is not registered on this box; its absence is the intended state, not a missing step. Recovery is VERIFIED as before: a safe test claim receipt proves the receiver end to end"
+    fi
     return 0
 }
 
@@ -1744,6 +1768,12 @@ rrr_cron_removable() {
 # ---------------------------------------------------------------------------
 rrr_cron_reconcile() {
     RRR_RECONCILE_STATE=""; RRR_RECONCILE_ACTION=""; RRR_RECONCILE_RC=0
+    # RR-E15a: the pick-up job is retired. A reconcile pass must never add it
+    # back; 6 is the existing "deliberate no-mutation" code.
+    if [ "$RRR_RETIRED" = "1" ]; then
+        RRR_RECONCILE_STATE="pickup_retired"; RRR_RECONCILE_ACTION="none"; RRR_RECONCILE_RC=6
+        return 6
+    fi
     if [ "$RRR_REQ_OPENCLAW" != "ok" ]; then RRR_RECONCILE_STATE="cli_unresolved"; RRR_RECONCILE_RC=5; return 5; fi
     if [ "$RRR_REQ_JSON" != "ok" ]; then RRR_RECONCILE_STATE="json_unresolved"; RRR_RECONCILE_RC=3; return 3; fi
     if [ "$RRR_TOMBSTONED" = "1" ]; then RRR_RECONCILE_STATE="tombstoned"; RRR_RECONCILE_RC=6; return 6; fi
