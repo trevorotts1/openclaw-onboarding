@@ -645,6 +645,59 @@ if [[ "$_build_type_sf" == "standard-first" ]]; then
 fi
 
 # ---- read state ----
+# DONE-D: HEAL FIRST. This cron fires every 15 minutes on every box, so running
+# the backfill+heal at the top of the state read repairs a flag from its receipt
+# within 15 minutes of the update landing — before any gate below reads it.
+# Called by path, skipped when the script is absent, never fatal: this cron must
+# not fail because its sibling unit has not landed yet. Bounded with the repo's
+# own deadline runner (`timeout` does not exist on macOS, and a missing binary
+# must not silently disable the heal).
+_dd_bounded() { # _dd_bounded <seconds> <label> <command...>
+  local secs="$1" label="$2"; shift 2
+  local helper=""
+  for _dd_h in "$SCRIPT_DIR/../../scripts/run-with-deadline.py" \
+                "$OC_ROOT/scripts/run-with-deadline.py"; do
+    if [[ -f "$_dd_h" ]]; then helper="$_dd_h"; break; fi
+  done
+  if [[ -z "$helper" ]]; then
+    # No deadline runner on this box: run it directly rather than answer "no
+    # receipt" (or skip the heal) on a box that needs it. Stated, not silent.
+    log "DONE-D: run-with-deadline.py not found - running the child unbounded"
+    "$@"
+    return $?
+  fi
+  "$WORKFORCE_PYTHON" "$helper" --seconds "$secs" \
+    --diagnostics "$OC_ROOT/.onboarding-qc-diagnostics/bounded/$label" \
+    --label qc-script -- "$@"
+}
+_DD_BACKFILL=""
+for _dd_cand in "$SCRIPT_DIR/backfill-interview-receipt.py" \
+                "$OC_ROOT/skills/23-ai-workforce-blueprint/scripts/backfill-interview-receipt.py"; do
+  if [[ -f "$_dd_cand" ]]; then _DD_BACKFILL="$_dd_cand"; break; fi
+done
+if [[ -n "$_DD_BACKFILL" ]] && [[ -f "$STATE_FILE" ]]; then
+  _dd_heal_rc=0
+  _dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_DD_BACKFILL" --state "$STATE_FILE" --heal \
+    >>"$LOG_FILE" 2>&1 || _dd_heal_rc=$?
+  [[ "$_dd_heal_rc" -eq 0 ]] || log "DONE-D: backfill/heal returned rc=$_dd_heal_rc (non-fatal; continuing with the flag as it stands)"
+fi
+
+# DONE-D: does a completion receipt exist? A receipt is the record written once
+# when completion was accepted, so it outranks re-judging old answers. Any read
+# failure answers "no receipt" (today's behaviour), never an invented pass.
+_dd_receipt=0
+_DD_RECEIPT_MODULE=""
+for _dd_cand in "$SCRIPT_DIR/../../scripts/interview_receipt.py" \
+                "$OC_ROOT/scripts/interview_receipt.py"; do
+  if [[ -f "$_dd_cand" ]]; then _DD_RECEIPT_MODULE="$_dd_cand"; break; fi
+done
+if [[ -n "$_DD_RECEIPT_MODULE" ]] && [[ -f "$STATE_FILE" ]]; then
+  if _dd_bounded 30 receipt "$WORKFORCE_PYTHON" -c \
+      'import importlib.util,sys; s=importlib.util.spec_from_file_location("interview_receipt",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(0 if m.exists(state_path=sys.argv[2]) else 1)' \
+      "$_DD_RECEIPT_MODULE" "$STATE_FILE" >/dev/null 2>&1
+  then _dd_receipt=1; fi
+fi
+
 interview_complete=$(jq -r '.interviewComplete // false' "$STATE_FILE")
 if [[ "$interview_complete" != "true" ]]; then
   # STANDARD-FIRST NOTE (2026-08-04): this HOP-1 recovery is UNCHANGED by
@@ -750,6 +803,13 @@ fi
 # and `pending` still block - those are genuine "evidence does not support it".
 qc_status=$(jq -r '.interviewQc.status // "pending"' "$STATE_FILE" 2>/dev/null || echo "pending")
 _qc_build_eligible() { workforce_interview_eligible status "${1:-}"; }
+# DONE-D: a receipt means skip the re-check — it was judged once, at completion.
+# `fail`/`pending` only block a box with NO receipt (an interview whose evidence
+# never earned one); a finished client is never re-judged by newer rules.
+if [[ "$_dd_receipt" == "1" ]]; then
+  log "[QC-RESUME] completion receipt present - skipping the interview quality re-check (judged once, at completion)."
+  qc_status="pass"
+fi
 if ! _qc_build_eligible "$qc_status"; then
   QC_SCRIPT="${SCRIPT_DIR}/qc-interview-completion.py"
   if [[ "$qc_status" == "pending" ]] && [[ -f "$QC_SCRIPT" ]]; then

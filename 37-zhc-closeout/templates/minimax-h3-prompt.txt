@@ -1,0 +1,34 @@
+An eight-second cinematic celebration film for "{{COMPANY_NAME}}", an {{INDUSTRY}} business, marking the launch of their zero-human AI workforce led by their own agent, {{AGENT_NAME}}, and delivered to {{OWNER_NAME}} as the closing beat of a completed build.
+
+PURPOSE AND TONE
+This is not a generic corporate bumper. It is the last thing {{OWNER_NAME}} sees after a company was built for them, so it must feel like a handmade gift rather than an advertisement. The tone is quiet, confident, expensive and personal: the calm of a room after a job well done, not the noise of a launch party. Every choice below serves that register. Treat the film as a single continuous camera move through one believable space, with deliberate restraint at every step.
+
+VISUAL TREATMENT
+Premium corporate aesthetic, closer to an Apple keynote film or a Bloomberg brand spot than to stock footage. Photoreal, cinematic, shot on a fast prime lens at a shallow depth of field, with gentle anamorphic bloom on highlights and a fine, natural film grain. Camera work stays smooth and motivated: one slow, deliberate dolly-in with a barely perceptible lateral drift, no handheld shake, no whip pans, no jump cuts, no snap zooms, no speed ramps. Light-on-dark colour grade throughout: deep, clean blacks, warm gold and amber highlights, soft champagne skin tones on the light, and a restrained cool blue in the shadows for depth. No neon, no saturated magenta, no teal-and-orange cliché, no lens flares heavier than a faint bloom. Keep the frame uncluttered: at most one subject of attention at any moment, generous negative space, and a horizon line held steady.
+
+SETTING
+Open inside a quiet, elegant interior at dawn: a long dark-stone table, a tall window with soft pre-dawn light, a warm pool of practical light from a single low lamp, and a deep, out-of-focus background. The space should read as tasteful and real, not as a render: subtle dust in the light beam, a faint reflection on the table surface, believable materials. Nothing branded, nothing readable on screen except the two lines of type named below.
+
+NARRATIVE ARC (zero to eight seconds, timed to the frame)
+Zero to two seconds: the film opens already inside the room, close on the surface of the table, the camera beginning its slow push. Golden light rakes across the stone. The mood is calm, purposeful and victorious. No people, no motion in frame except the light and a slow drift of airborne dust.
+Two to five seconds: the camera continues its single move and, above the table, a workforce comes online as abstract light. Departmental nodes ignite one at a time in a soft hierarchical formation, growing from a single root into an elegant branching tree of warm gold points and hairline connecting filaments. Each ignition lands on its own beat; the tree fills gradually, never all at once. Beneath and behind it, a fine particle field of dim points drifts and slowly dissolves. There are no human figures, no robots, no faces and no hands: only composed data-art that reads as organised capability.
+Five to seven seconds: the tree settles and the camera eases to its final framing. A single line of type fades in with a slow, even dissolve, in a clean premium sans-serif, in warm white: "Your zero-human workforce. Built for {{OWNER_NAME}}." The type holds steady, perfectly centred, with comfortable margins.
+Seven to eight seconds: the tree dims to embers and the closing mark arrives: if a client logo was supplied as an image reference, composite that logo, centred and clean, on a dark background, at a modest size with generous breathing room around it. If no logo was supplied, end instead on the company name "{{COMPANY_NAME}}" set in the same premium sans-serif. Hold for a beat, then a gentle fade to black. The film ends fully black, with no lingering frame.
+
+LOGO AND BRAND HANDLING
+Any logo supplied in the image references belongs to the client, {{COMPANY_NAME}}. Use that exact artwork, unmodified: do not redraw it, do not recolour it, do not place it on a busy background, do not stretch or crop it, and never substitute any other wordmark or any agency mark. Composite it only in the closing frame, centred and clean. The org-chart reference image is guidance for composition and brand colour only; its structure may inform the tree of nodes, but no text from it should appear in the film.
+
+TYPOGRAPHY
+One typeface family only: a modern premium sans-serif with true geometric forms and generous letter spacing. Two lines maximum in the entire film, as named in the arc. No all-caps shouting, no drop shadows, no outlines, no gradients on the letterforms, no motion on the text beyond a slow even opacity dissolve.
+
+AUDIO
+A single restrained orchestral bed: warm low strings and a gentle sustained pad, a soft low percussion pulse that enters around the two-second mark, and one subtle whoosh or swell as the tree completes at about five seconds, resolving into a calm, wide chord and a soft tail that ends with the picture. Think a quiet Hans Zimmer interlude rather than a climax. Mix is warm and close, no distortion, no EDM beat, no stock-library cheerfulness. No voiceover, no lyrics, no spoken word, no sound effects other than the single transition swell. The audio must be present and audible from the first frame, must rise slightly through the node ignition, and must finish softly with the fade to black rather than cutting off abruptly.
+
+WHAT TO AVOID
+Stock-footage office scenes, handshakes, whiteboards and lanyards; cartoonish or humanoid robots; artificial-intelligence tropes such as binary code rain, glowing robot eyes, brain outlines, circuit-board patterns or humanoid silhouettes; crowds of people; text-heavy frames; busy multi-element compositions; hard cuts; spinning logos; generic upbeat corporate music; anything that looks like a cheap web banner, a template, a slideshow or a video-game cutscene; visible watermarks; garbled or misspelled lettering; any wordmark that is not the client's supplied logo.
+
+DELIVERABLE
+A finished, polished eight-second film in sixteen-by-nine landscape, suitable for a phone preview and a web player. The picture must be sharp on the type, clean in the blacks, free of banding, and free of flicker. The first frame should already be beautiful, since it will be seen as a still thumbnail, and the last frame should be pure black.
+
+TARGET
+{{OWNER_NAME}} should feel they have just received something premium, deliberate and serious, made specifically for their company and their name: not a gimmick, not a template, and not an advert. If a viewer cannot tell how the film was made, it is right. If they can see the machinery, it is wrong.
