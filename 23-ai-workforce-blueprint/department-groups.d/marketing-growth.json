@@ -3,6 +3,7 @@
   "label": "Marketing & Growth",
   "charter": "Demand, campaigns, public messaging and audience growth.",
   "boundary": "Books and anthology retain current Marketing execution ownership in the first release. Separate production transfer can follow later.",
+  "agent": "dept-marketing-growth",
   "specialties": [
     "marketing",
     "communications",
@@ -27,5 +28,13 @@
     "trevors-books",
     "no-script"
   ],
-  "compatibility": []
+  "compatibility": [],
+  "soul": {
+    "standards": [
+      "Every campaign names the audience, the promise and the next step.",
+      "We measure the result before we call it a win.",
+      "The owner's voice, not marketing jargon."
+    ],
+    "voice": "Bright and specific: one idea per sentence."
+  }
 }

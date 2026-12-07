@@ -5036,9 +5036,21 @@ wire_ghl_mcp() {
   local _ST="" _RET_OUT="" _RET_RC=0 _VER_OUT="" _VER_RC=0
   _ST="$(bash "$AUTOSTART" --status 2>&1)" || true
 
+  # _RET_KIND: "" = nothing to run; "retire" = the full transaction; "finalise"
+  # = every surface is already off but an earlier run never wrote the
+  # VERIFIED_OFF receipt (FR5, Monique Tucker roll 2026-12-06: the stale
+  # MIGRATION_FAILED receipt kept every later roll at exit 2, and this function
+  # used to skip --retire because --status already read off).
+  local _RET_KIND="" _CALLERS=""
   case "$_ST" in
     *"=RETIRED_VERIFIED_OFF"*)
       echo "    ✓ GHL MCP: community MCP already RETIRED (VERIFIED_OFF) — nothing changed"
+      ;;
+    *"=RETIRE_RECEIPT_PENDING"*)
+      # Nothing is running, so no caller can lose Tier 2: stage 2 does not
+      # apply. Finish the transaction so the receipt matches the box.
+      echo "    GHL MCP: every community surface is already off, but an earlier retirement never finished — finishing it (archive -> verify -> receipt)"
+      _RET_KIND="finalise"
       ;;
     *)
       # ── STAGE 2: replacement surfaces, BEFORE anything is stopped ────────
@@ -5083,11 +5095,16 @@ wire_ghl_mcp() {
         return 0
       fi
 
-      local _CALLERS="skill-44-convert-and-flow-cli
+      _CALLERS="skill-44-convert-and-flow-cli
 skill-06-ghl-install-pages
 skill-38-conversational-ai
 official-ghl-mcp-registration"
       echo "    GHL MCP: retiring the community MCP (archive -> disable resurrection -> stop -> verify -> receipt)"
+      _RET_KIND="retire"
+      ;;
+  esac
+
+  if [ -n "$_RET_KIND" ]; then
       _RET_RC=0
       _RET_OUT="$(GHL_MCP_RECEIPT_TO_RELEASE="${ONBOARDING_VERSION:-unknown}" \
                   GHL_MCP_RECEIPT_CALLERS="$_CALLERS" \
@@ -5117,8 +5134,7 @@ official-ghl-mcp-registration"
           return 0
           ;;
       esac
-      ;;
-  esac
+  fi
 
   # RETIREMENT-AWARE ASSERTION. This replaces the old gate call, which
   # treated an absent service as FATAL and therefore could not tell
@@ -5596,12 +5612,31 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
-  local py dept_root cand out rc trees tree source extra
+  local py dept_root cand out rc trees tree source extra atomic
   # A roll may name the re-index / health commands for its box (a client whose
   # embedding helper lives elsewhere). Defaults are the migration's own.
   extra=()
   [ -n "${OC_MIGRATE_REINDEX_CMD:-}" ] && extra+=(--reindex-cmd "$OC_MIGRATE_REINDEX_CMD")
   [ -n "${OC_MIGRATE_HEALTH_CMD:-}" ] && extra+=(--embedding-health-cmd "$OC_MIGRATE_HEALTH_CMD")
+  # OpenClaw 2026.12.x keeps each agent workspace's records under the real path
+  # it was set up in; a moved department folder is "repointed" and its agent
+  # refuses every message until doctor rebinds it. The migration runs this ONCE
+  # when OpenClaw holds records for a moved folder: the verified plain-folder-move
+  # check, then `openclaw doctor --fix --force --non-interactive` with the gateway
+  # stopped (scripts/oc-atomic-upgrade.sh --rebind-workspaces). Without it, or
+  # when it fails, the migration exits 6 (workspaceRebindPending), never success.
+  atomic=""
+  for cand in \
+    "${OC_CONFIG:-$HOME/.openclaw}/scripts/oc-atomic-upgrade.sh" \
+    "${ONBOARDING_DIR:-}/scripts/oc-atomic-upgrade.sh" \
+    "${EXTRACTED_DIR:-}/scripts/oc-atomic-upgrade.sh"; do
+    if [ -f "$cand" ] && [ -f "$(dirname "$cand")/oc-schema-migrate.py" ]; then atomic="$cand"; break; fi
+  done
+  if [ -n "${OC_MIGRATE_REBIND_CMD:-}" ]; then
+    extra+=(--rebind-cmd "$OC_MIGRATE_REBIND_CMD")
+  elif [ -n "$atomic" ]; then
+    extra+=(--rebind-cmd "bash $(printf '%q' "$atomic") --rebind-workspaces")
+  fi
   py=""
   for cand in \
     "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py" \
@@ -5639,7 +5674,7 @@ oc_migrate_departments_to_ten() {
     out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
-      1|4) : ;;  # moves pending, or a re-index left pending
+      1|4|6) : ;;  # moves pending, a re-index left pending, or OpenClaw workspace records left repointed
       *) oc_departments_status "failed" "$tree"
          printf '%s\n' "$out" | sed 's/^/    /' >&2
          continue ;;
@@ -5654,11 +5689,112 @@ oc_migrate_departments_to_ten() {
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
       4) oc_departments_status "reindex-pending" "$tree" ;;
+      6) oc_departments_status "workspace-rebind-pending" "$tree"
+         echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
+         printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
+         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2
+         # v1.7.0: inside a Docker/VPS container the rebind needs the host watchdog paused by the roll's
+         # host relay (bfr-roll.py) or by the operator (OC_ATOMIC_HOST_WATCHDOG=operator-paused).
+         if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+           echo "    In this container: run it from the Big Fleet Roll (its host relay pauses the host gateway watchdog), or pause that watchdog on the host and add OC_ATOMIC_HOST_WATCHDOG=operator-paused." >&2
+         fi ;;
       2) oc_departments_status "refused" "$tree" ;;
       *) oc_departments_status "failed" "$tree"
          echo "  ⚠ [departments] migration returned rc=$rc (see receipt). Roll continues." >&2 ;;
     esac
   done <<< "$trees"
+  return 0
+}
+
+# CORE-10 (2026-12-06): the roll runs the core-company conversion. Two call
+# sites in the plan's 7D.2 order -- add before the shared-file refresh and the
+# count check, retire after the Command Center refresh. Calls
+# core-company-convert.py (CORE-09) through its documented surface; a box
+# without that file (or with no marker) behaves exactly as today.
+# OC_CORE_COMPANY = full (default) | add | check | off. Never stops the roll.
+oc_convert_core_company() {
+  local step="${1:-add}" mode py cand out rc=0
+  mode="${OC_CORE_COMPANY:-full}"
+  [ "$mode" = "off" ] && return 0
+  [ "$step" = "retire" ] && [ "$mode" != "full" ] && return 0
+  py=""
+  for cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py"; do
+    [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
+  done
+  [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  out="$(python3 "$py" --check 2>&1)" || rc=$?
+  if [ "$mode" = "check" ]; then
+    echo "  [core-company] plan (check mode, nothing changed):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: already"
+    return 0
+  elif [ "$rc" -ne 1 ]; then
+    echo "  ⚠ [core-company] check returned rc=$rc -- roll continues" >&2
+    printf '%s\n' "$out" | sed 's/^/    /' >&2
+    return 0
+  fi
+  rc=0
+  out="$(python3 "$py" --apply --phase "$step" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  if printf '%s' "$out" | grep -q 'retire-pending'; then
+    echo "  [core-company] ${step}: retire-pending (a proof did not pass; next roll retries)"
+  elif [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: done"
+  else
+    echo "  ⚠ [core-company] ${step} returned rc=$rc -- roll continues" >&2
+  fi
+  return 0
+}
+
+# FR2 (2026-12-06, Trevor: "number 2 yes do it") -- oc_restore_dept_tools_md
+# OpenClaw's `doctor --fix` (any run: oc-atomic-upgrade.sh --upgrade or
+# --rebind-workspaces, or a hand-run doctor) merges every agent's TOOLS.md into
+# its AGENTS.md under "### Local notes (migrated from TOOLS.md)", archives the
+# original to <state-dir>/backups/tools-md-migration/<agentId>-<sha256>.md and
+# usually deletes TOOLS.md. On a department that pastes the ~30 KB shared
+# TOOLS.md into AGENTS.md (operator Mac mini 2026-12-06: 137 KB -> 168 KB; a
+# Docker client box lost TOOLS.md in 10 folders). scripts/restore-dept-tools-md.py
+# undoes it for DEPARTMENT agents only: TOOLS.md back as its own file from the
+# sha-verified archive copy whose exact text is found under that heading, and
+# AGENTS.md back to the box's canonical template (or, when anything other than
+# template text is left, to exactly what it was before doctor; link_shared_core_files
+# below then rebuilds it under its own rulebook). Never the main/canonical
+# workspace, never a non-department agent. Idempotent. Runs right after the
+# ten-department step (where a roll's doctor runs) and before the shared-core
+# unification; non-fatal, the roll continues.
+oc_restore_dept_tools_md() {
+  local py cand rc=0 out canon_args=()
+  py=""
+  for cand in \
+    "${EXTRACTED_DIR:-}/scripts/restore-dept-tools-md.py" \
+    "${ONBOARDING_DIR:-}/scripts/restore-dept-tools-md.py" \
+    "${OC_CONFIG:-$HOME/.openclaw}/scripts/restore-dept-tools-md.py"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then py="$cand"; break; fi
+  done
+  if [ -z "$py" ]; then
+    echo "  [tools-md-restore] restore-dept-tools-md.py not found -- skipped"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { echo "  [tools-md-restore] python3 unavailable -- skipped"; return 0; }
+  if ! oc_resolve_workspace_announced "tools-md-restore canonical AGENTS.md/TOOLS.md"; then
+    echo "  [tools-md-restore] canonical workspace unresolved -- skipped (nothing written)" >&2
+    return 0
+  fi
+  canon_args=(--canon-dir "$OC_WS_RESOLVED")
+  out="$(python3 -I "$py" --apply "${canon_args[@]}" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  printf '%s\n' "$out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  case "$rc" in
+    0) : ;;
+    3) echo "  ⚠ [tools-md-restore] some department workspaces were left as they were (conflict or write failure, named above). Roll continues." >&2 ;;
+    *) echo "  ⚠ [tools-md-restore] returned rc=$rc (see above). Roll continues." >&2 ;;
+  esac
   return 0
 }
 
@@ -8247,6 +8383,12 @@ X11EOF
   # move HERE — only after the skills tree and universal-sops have landed, and
   # never in a standalone --check. Non-fatal by construction.
   oc_migrate_departments_to_ten
+  # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
+  # runs inside the step above, or ran before this roll). Before link_shared_core_files.
+  oc_restore_dept_tools_md
+  # CORE-10: convert step 1 (add the heads) BEFORE the shared-file refresh, so
+  # the new heads get their copies in the next step. Never stops the roll.
+  oc_convert_core_company add
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
@@ -10716,7 +10858,9 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-n = d.get('expected_floor_count')
+n = d.get('expected_agent_count')
+if not isinstance(n, int) or n <= 0:
+    n = d.get('expected_floor_count')
 if isinstance(n, int) and n > 0:
     sys.stdout.write(str(n))
 " 2>/dev/null || true)"
@@ -12688,7 +12832,19 @@ PY
         _AGENT_COUNT="${_AGENT_ROSTER_INFO%% *}"
         _AGENT_ROSTER_LABEL="${_AGENT_ROSTER_INFO#* }"
       fi
-      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt 2 ]; then
+      # CORE-10: roster-aware count when department-floor.py supplies one
+      # (a core-v1 box only); the prior threshold of 2 otherwise, as today.
+      _AGENT_MIN=2
+      _AGENT_FLOOR_PY="$SKILLS_DIR/23-ai-workforce-blueprint/scripts/department-floor.py"
+      if [ -f "$_AGENT_FLOOR_PY" ] && command -v python3 >/dev/null 2>&1; then
+        _AGENT_MIN="$(python3 "$_AGENT_FLOOR_PY" --json 2>/dev/null | python3 -c "import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+n=d.get('expected_agent_count')
+sys.stdout.write(str(n) if isinstance(n,int) and n>0 else '')" 2>/dev/null || true)"
+        [ -n "$_AGENT_MIN" ] || _AGENT_MIN=2
+      fi
+      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt "$_AGENT_MIN" ]; then
         echo "  ⚠ WIRING-ASSERT FAIL: ${_AGENT_ROSTER_LABEL} holds only ${_AGENT_COUNT:-0} agents after materialize"
         echo "  ⚠ Dept agents NOT live — re-run update after build-workforce.py completes or check Skill 32 path"
       else
@@ -13252,6 +13408,10 @@ except Exception:
     fi
   fi
   # <<< TRAP3-CC-BOOTSTRAP-BRANCH-END
+
+  # CORE-10: convert step 2 (retire) only after the Command Center refresh
+  # above, whose build the retire proofs read.
+  oc_convert_core_company retire
 
   # POST-REFRESH CC CURRENCY PROBE (2026-08-15 fix): the pre-refresh probe call
   # above wrote the marker BEFORE the CC refresh ran. run-full-install.sh's

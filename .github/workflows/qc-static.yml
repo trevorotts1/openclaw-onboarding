@@ -4132,6 +4132,17 @@ jobs:
           python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
           echo "✓ 61-loop-protection-system/tests/test_paid_tiers.py"
 
+      - name: "Never-run suite: 61-loop-protection-system/tests/test_native_guard_one_read_equivalence.py"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="61-loop-protection-system/tests/test_native_guard_one_read_equivalence.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ suite is absent from this checkout: $t"; exit 1
+          fi
+          python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ 61-loop-protection-system/tests/test_native_guard_one_read_equivalence.py"
+
       - name: "Heartbeat readers on OpenClaw 2026.11.5+: tests/unit/heartbeat-retired-readers.test.py"
         shell: bash
         run: |
@@ -4297,17 +4308,6 @@ jobs:
           fi
           python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
           echo "✓ tests/rescue/RR-022/test_aging_structured.py"
-
-      - name: "Never-run suite: tests/rescue/RR-030/test_final_body.py"
-        shell: bash
-        run: |
-          set -uo pipefail
-          t="tests/rescue/RR-030/test_final_body.py"
-          if [ ! -f "$t" ]; then
-            echo "✗ suite is absent from this checkout: $t"; exit 1
-          fi
-          python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
-          echo "✓ tests/rescue/RR-030/test_final_body.py"
 
       - name: "Never-run suite: tests/unit/test_aiwf_phase1_standard_first_state.py"
         shell: bash

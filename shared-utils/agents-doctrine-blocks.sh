@@ -12,7 +12,8 @@
 #   stamp_reporting_contract    <AGENTS_FILE>      # REPORTING_CONTRACT_V1
 #   stamp_full_read_guard       <AGENTS_FILE>      # FULL_READ_GUARD_V1
 #   stamp_cc_owner_questions    <AGENTS_FILE>      # CC_OWNER_QUESTIONS_V1
-#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all four, in order
+#   stamp_every_agent_work_block <AGENTS_FILE>     # EVERY_AGENT_WORK_BLOCK_V1
+#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all five, in order
 #
 # Each stamper is idempotent (no-op when its marker is already present) and
 # ADDITIVE — it only appends its block; it never edits or deletes existing
@@ -21,6 +22,7 @@
 # To inspect a body without writing a file (for tests / diffing):
 #   emit_full_context_handoff_block
 #   emit_reporting_contract_block
+#   emit_every_agent_work_block
 #
 # Marker constants are exported so a caller (update-skills.sh / install.sh) can
 # grep for prior presence with the exact same string the stamper writes.
@@ -34,7 +36,8 @@ FULL_CONTEXT_HANDOFF_MARKER="<!-- FULL_CONTEXT_HANDOFF_V1 -->"
 REPORTING_CONTRACT_MARKER="<!-- REPORTING_CONTRACT_V1 -->"
 FULL_READ_GUARD_MARKER="<!-- FULL_READ_GUARD_V1 -->"
 CC_OWNER_QUESTIONS_MARKER="<!-- CC_OWNER_QUESTIONS_V1 -->"
-export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER
+EVERY_AGENT_WORK_BLOCK_MARKER="<!-- EVERY_AGENT_WORK_BLOCK_V1 -->"
+export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER EVERY_AGENT_WORK_BLOCK_MARKER
 
 # ---------------------------------------------------------------------------
 # emit_full_context_handoff_block
@@ -219,33 +222,114 @@ stamp_full_read_guard() {
 # ---------------------------------------------------------------------------
 # emit_cc_owner_questions_block / stamp_cc_owner_questions <AGENTS_FILE>
 #
-# Command Center owner questions: the client's reply is an ANSWER, posted back
-# through shared-utils/cc_owner_questions. Marker CC_OWNER_QUESTIONS_V1.
+# Command Center questions plus the ONE reply door (E8, version 2): `reply`
+# posts any client reply that carries a code to the right door, `waiting`
+# prints the E7 list, and a stop the client can see is said once in plain
+# words. Marker CC_OWNER_QUESTIONS_V1 is unchanged so existing stampers and
+# boxes recognise it; the stamper UPGRADES an older block in place.
 # ---------------------------------------------------------------------------
 emit_cc_owner_questions_block() {
     cat <<'CCQEOF'
 <!-- CC_OWNER_QUESTIONS_V1 -->
-### Command Center questions
-The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`. Never send those questions yourself.
-- A client message that quote-replies to such a question, contains a `Q-XXXXXX` code, or is a short yes or no right after one is an ANSWER, not new work. Never route it with `mc-route.sh task`.
-- Post it back with the client's exact words and the real inbound message id: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" answer --ref Q-XXXXXX --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id>`. If you do not know the code, run `... match --text "<client words>"` first. Then tell the client in one plain sentence what was done.
-- If two or more questions are open and the reply is ambiguous, ask once which one. If the helper says the Command Center needs updating, tell the client you are passing it to the operator.
+### Command Center questions — the one reply door
+The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`; approval requests carry a code too. Never send those questions yourself.
+- Any client reply that carries a code, or a yes or no right after a Command Center message, is an ANSWER, not new work. Never route it with `mc-route.sh task`. Post it with one command: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" reply --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id> --channel <the channel it came in on>`. It finds the item by its code (or the single open item) and posts to the right door: a question answer or an approval decision. Then tell the client in one plain sentence what was done.
+- If two or more items are open and the reply is ambiguous, ask the client once which one; the helper says so and posts nothing. If it says the Command Center needs updating, tell the client you are passing it to the operator. An item with no reply door says so and gives its link.
+- When the client asks what is waiting on them, run `... waiting` and say each item with its code, its plain text, its link and your recommendation.
 - When you yourself tell the client about anything the Command Center needs, always include your recommendation.
-- Never show the client an internal fault (dispatch caps, API quota or 401 errors, gateway errors) as their question.
+- If a stop is one the client can see, say it once, in plain words: what happened, then Try again or Tell support. Never a reason code, a path or an error line. The four-part wording rule in PLAIN_STOP_MESSAGE_V1 governs it.
 <!-- END CC_OWNER_QUESTIONS_V1 -->
 
 CCQEOF
 }
 
+# Replace the block between the two markers in place (an older version 1 block
+# upgrades to version 2 without touching a byte outside the markers).
+_adb_upgrade_block() {
+    local _file="$1" _emit="$2" _label="$3" _tmp _new
+    _tmp="$(mktemp -t agents-doctrine 2>/dev/null)" || return 1
+    _new="$_tmp.new"
+    if "$_emit" > "$_tmp" 2>/dev/null && awk -v blockfile="$_tmp" '
+        /<!-- CC_OWNER_QUESTIONS_V1 -->/ { while ((getline line < blockfile) > 0) print line; close(blockfile); skip = 1; next }
+        /<!-- END CC_OWNER_QUESTIONS_V1 -->/ { skip = 0; next }
+        !skip { print }
+    ' "$_file" > "$_new" 2>/dev/null && mv "$_new" "$_file" 2>/dev/null; then
+        rm -f "$_tmp"
+        echo "  [agents-doctrine] $_label upgraded in $_file"
+        return 0
+    fi
+    rm -f "$_tmp" "$_new"
+    echo "  [agents-doctrine] FAILED to upgrade $_label in $_file" >&2
+    return 1
+}
+
 stamp_cc_owner_questions() {
-    _adb_stamp_block "$1" "$CC_OWNER_QUESTIONS_MARKER" \
+    local _file="$1" _have _current
+    if [ -n "$_file" ] && [ -e "$_file" ]; then
+        _have="$(grep -cF "$CC_OWNER_QUESTIONS_MARKER" "$_file" 2>/dev/null)"
+        if [ "$_have" = "1" ] && grep -qF "<!-- END CC_OWNER_QUESTIONS_V1 -->" "$_file" 2>/dev/null; then
+            _current="$(awk '/<!-- CC_OWNER_QUESTIONS_V1 -->/ { on = 1 }
+                             on { print }
+                             /<!-- END CC_OWNER_QUESTIONS_V1 -->/ { on = 0 }' "$_file")"
+            if [ "$_current" = "$(emit_cc_owner_questions_block)" ]; then
+                echo "  [agents-doctrine] CC OWNER QUESTIONS already current in $_file — no-op"
+                return 0
+            fi
+            _adb_upgrade_block "$_file" emit_cc_owner_questions_block "CC OWNER QUESTIONS"
+            return $?
+        fi
+    fi
+    _adb_stamp_block "$_file" "$CC_OWNER_QUESTIONS_MARKER" \
         emit_cc_owner_questions_block "CC OWNER QUESTIONS"
+}
+
+# ---------------------------------------------------------------------------
+# emit_every_agent_work_block / stamp_every_agent_work_block <AGENTS_FILE>
+#
+# CORE-14: ONE block of working rules in every agent's rulebook — the five task
+# steps a department head follows, the three subagent lines, the four-line
+# report, "only the CEO talks to the owner", and "no department for it:
+# General". Additive only; it edits no word of another block. Marker
+# EVERY_AGENT_WORK_BLOCK_V1.
+# ---------------------------------------------------------------------------
+emit_every_agent_work_block() {
+    cat <<'EAWEOF'
+<!-- EVERY_AGENT_WORK_BLOCK_V1 -->
+## HOW EVERY AGENT WORKS (one block, every agent, every box)
+
+**A department head takes a task in five steps.** The CEO still gives work through the Command Center; these steps change no routing rule.
+1. Read the task card. It names the specialty, the SOP and the persona.
+2. Open that specialty's folder. Read its roster and pick the role. Read that specialty's MEMORY.md.
+3. One role, one piece of work: do it by that role's how-to. Work that splits into two or more independent pieces: one subagent per piece, and each reads its role folder first.
+4. Check the result against the same SOP before reporting.
+5. End with the four-line report below. Lasting notes go in that specialty's MEMORY.md; your own MEMORY.md is for things that cross specialties.
+
+**Subagents — every agent may start its own.** Use one when the work splits, or when a piece needs a whole role folder read first; small single-role work you do yourself. Up to five at once; wait for the results, do not poll. A subagent cannot message anyone. Only the parent reports, and only the CEO talks to the owner.
+
+**The four-line report** — at the end of every task, on the task's card:
+```
+TASK_COMPLETE: <one sentence: what was done>
+WHERE: <the file, link or place the owner can find it>
+NEEDS OWNER: none | <one plain question, with the recommended answer>
+NEXT: none | <one suggested next step for the company>
+```
+The first line alone is still accepted, so an older agent never fails a task over the format.
+
+**No department for it: General.** Work the Command Center cannot match to a department goes to the General department. It is a safety net, not a dumping ground; the Command Center re-routes a card out once a better home is known.
+<!-- END EVERY_AGENT_WORK_BLOCK_V1 -->
+
+EAWEOF
+}
+
+stamp_every_agent_work_block() {
+    _adb_stamp_block "$1" "$EVERY_AGENT_WORK_BLOCK_MARKER" \
+        emit_every_agent_work_block "EVERY AGENT WORK BLOCK"
 }
 
 # ---------------------------------------------------------------------------
 # stamp_agents_doctrine_blocks <AGENTS_FILE>
 #
-# Convenience: stamp both blocks in canonical order. Returns non-zero if EITHER
+# Convenience: stamp every block in canonical order. Returns non-zero if EITHER
 # stamp fails to write (a no-op from an already-present marker is success).
 # ---------------------------------------------------------------------------
 stamp_agents_doctrine_blocks() {
@@ -254,5 +338,6 @@ stamp_agents_doctrine_blocks() {
     stamp_reporting_contract   "$_file" || _rc=1
     stamp_full_read_guard      "$_file" || _rc=1
     stamp_cc_owner_questions   "$_file" || _rc=1
+    stamp_every_agent_work_block "$_file" || _rc=1
     return "$_rc"
 }

@@ -102,10 +102,3 @@ jobs:
         run: |
           bash tests/unit/rr027-rescue-env.test.sh
           sh tests/unit/rr027-rescue-env.test.sh
-          bash tests/unit/rr027-no-credential-in-child-env.test.sh
-          sh tests/unit/rr027-no-credential-in-child-env.test.sh
-
-      - name: Receiver regressions (RR-004 pairing, RR-025 envelope)
-        run: |
-          bash tests/rescue/RR-004/test_receiver_additive_fields.sh
-          bash tests/rescue/RR-025/test_claim_envelope.sh

@@ -40,7 +40,11 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import client_yes  # noqa: E402  (DEC6 F6: the one reader of a plain yes)
 
 RECORD_NAME = os.path.join("creative", "script-approval.json")
 SCHEMA_VERSION = 2
@@ -895,16 +899,17 @@ def is_affirmative(text):
     conditional, not partial, not a question, not somebody else's words, and
     carrying nothing added to the approval itself.
 
-    The whole reply is classified -- approval, rejection or revision request --
-    by ``_resolves_approve``. There is no first-word shortcut and no substring
-    hit: an affirmative word anywhere in a reply that also asks for a change is
-    not an approval."""
+    The words are read by the one shared reader (``client_yes.is_yes``); the
+    form screens here still decide that a question, a quote, a condition, a
+    selection or an edit request riding along is never an approval."""
     t = _norm(text)
     if not t:
-        return False
+        # a picture-only reply (a thumbs-up) normalizes to nothing; the shared
+        # reader still knows the client's plain yes
+        return client_yes.is_yes(text)
     if _decision_screen(text, t):
         return False
-    return _resolves_approve(t) or _affirmative_answer(t)
+    return client_yes.is_yes(text) or _affirmative_answer(t)
 
 
 # --------------------------------------------------------------------------- #

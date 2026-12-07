@@ -3,6 +3,7 @@
   "label": "Sales & Partnerships",
   "charter": "Qualifying leads, closing sales, referrals and commercial partnerships.",
   "boundary": "One accountable revenue owner. Technology builds automation; Customer Success handles service conversations.",
+  "agent": "dept-sales-partnerships",
   "specialties": [
     "sales"
   ],
@@ -12,5 +13,13 @@
   "library_only": [
     "linkedin-crm"
   ],
-  "compatibility": []
+  "compatibility": [],
+  "soul": {
+    "standards": [
+      "Every lead gets an answer the same day.",
+      "We promise only what delivery has agreed to.",
+      "No deal closes on a number the owner has not seen."
+    ],
+    "voice": "Confident and human: short, respectful, never pushy."
+  }
 }

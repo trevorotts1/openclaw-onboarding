@@ -253,6 +253,77 @@ now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # STD001 (Trevor 2026-10-08): true while the owner-ordered standard company placeholder is active.
 standard_placeholder_active() { [[ "$(state_get '.companyMode')" == "standard-placeholder" && "$(state_get '.standardPlaceholder.status')" == "active" ]]; }
 
+# interview_receipt_present — DONE-D. True when this box carries an interview
+# completion receipt (DONE-A's scripts/interview_receipt.py). A receipt is the
+# record written ONCE when completion was accepted, so it outranks re-judging the
+# same old answers against today's rules. Read through a bounded python so the
+# result is identical on every box, and treat any failure as "no receipt" — an
+# unreadable receipt must fall back to today's behaviour, never invent a pass.
+# The module is looked up where DONE-A ships it; a box that predates it (or an
+# older install layout) simply has no receipt and keeps today's rules.
+# Bounded with the repo's own deadline runner, NOT `timeout` (macOS has no
+# coreutils timeout, and a missing binary would silently mean "no receipt").
+dd_bounded() { # dd_bounded <seconds> <label> <command...>
+  local secs="$1" label="$2"; shift 2
+  local helper=""
+  for _h in "$(dirname "$SKILL_DIR")/scripts/run-with-deadline.py" \
+            "$HOME/.openclaw/scripts/run-with-deadline.py" \
+            "/data/.openclaw/scripts/run-with-deadline.py"; do
+    if [[ -f "$_h" ]]; then helper="$_h"; break; fi
+  done
+  if [[ -z "$helper" ]]; then
+    # No deadline runner on this box: run it directly rather than answer "no
+    # receipt" on a box that has one. Correctness beats the bound here, and the
+    # gap is stated in the log instead of becoming a silent false negative.
+    # ("$@" already begins with the interpreter — do not add another.)
+    log "WARN" "dd_bounded: run-with-deadline.py not found — running the child unbounded"
+    "$@"
+    return $?
+  fi
+  python3 "$helper" --seconds "$secs" \
+    --diagnostics "${OC_ROOT:-$HOME/.openclaw}/.onboarding-qc-diagnostics/bounded/$label" \
+    --label qc-script -- "$@"
+}
+
+interview_receipt_present() {
+  local _cand _found=""
+  for _cand in \
+    "$(dirname "$SKILL_DIR")/scripts/interview_receipt.py" \
+    "$HOME/.openclaw/scripts/interview_receipt.py" \
+    "/data/.openclaw/scripts/interview_receipt.py"; do
+    if [[ -f "$_cand" ]]; then _found="$_cand"; break; fi
+  done
+  [[ -n "$_found" ]] || return 1
+  # -c, not a heredoc: the deadline runner must not also own stdin.
+  dd_bounded 30 receipt "$WORKFORCE_PYTHON" -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("interview_receipt",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); sys.exit(0 if m.exists(state_path=sys.argv[2]) else 1)' \
+    "$_found" "$STATE_FILE" >/dev/null 2>&1
+}
+
+# interview_heal_from_receipt — DONE-D. Repair the flag BEFORE anything reads it.
+# DONE-C ships the backfill+heal (backfill-interview-receipt.py, which writes a
+# receipt from any one kind of completion evidence, then sets interviewComplete
+# true from a receipt). Called BY PATH and skipped when absent, so this unit and
+# DONE-C never block each other. Never fatal: a heal that cannot run leaves the
+# box exactly as today.
+interview_heal_from_receipt() {
+  local _cand _found=""
+  for _cand in \
+    "$(dirname "$SKILL_DIR")/23-ai-workforce-blueprint/scripts/backfill-interview-receipt.py" \
+    "$HOME/.openclaw/skills/23-ai-workforce-blueprint/scripts/backfill-interview-receipt.py" \
+    "/data/.openclaw/skills/23-ai-workforce-blueprint/scripts/backfill-interview-receipt.py"; do
+    if [[ -f "$_cand" ]]; then _found="$_cand"; break; fi
+  done
+  if [[ -z "$_found" || ! -f "$STATE_FILE" ]]; then return 0; fi
+  local _heal_rc=0
+  # backfill-interview-receipt.py parses only --workspace --state --dry-run
+  # --json --operator --reason: the plain --state call IS the heal call.
+  dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_found" --state "$STATE_FILE" >>"$LOG_FILE" 2>&1 || _heal_rc=$?
+  if [[ "$_heal_rc" -ne 0 ]]; then
+    log "WARN" "interview-gate: backfill/heal returned rc=$_heal_rc (non-fatal; continuing with the flag as it stands)"
+  fi
+  return 0
+}
+
 fail_install() {
   local reason="$1"
   log "ERROR" "marking commandCenterStatus failed: $reason"
@@ -2821,6 +2892,13 @@ fi
 # --update-only is EXEMPT: it only refreshes an ALREADY-built CC (git pull / npm /
 # db:push) and must keep working for provisioned boxes whose flag predates this gate.
 SP_ACTIVE=false; standard_placeholder_active && SP_ACTIVE=true
+# DONE-D: heal first, before ANY read of the flag below (this `if` is the first
+# place an update reads it). A finished client whose flag was rewritten or lost
+# is repaired from their receipt here, so they never enter the launch gate and
+# are never sent a fresh invitation. Runs only when the state file exists — the
+# missing-state branch below is a different case (a receipt with no state is
+# COMPLETE to every reader, and the gate's own "no state" exit is unchanged).
+if [[ -f "$STATE_FILE" ]]; then interview_heal_from_receipt; fi
 if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get '.launchBootstrap')" && "$(state_get '.interviewComplete')" != "true" ) ) ]]; then
   if [[ ! -f "$STATE_FILE" ]]; then
     log "INFO" "interview-gate: no .workforce-build-state.json — interview not started; REPORTING not-completed and exiting clean (real workforce not seeded)."
@@ -2864,11 +2942,15 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       [[ "$_ra_health" == "200" ]] || fail_install "Command Center not healthy after Access registration restart (health=$_ra_health)"
       log "INFO" "Interview Access identity registered; Command Center restarted"
     elif [[ "$_ra_rc" -ne 0 ]]; then
-      state_set '.commandCenterStatus = "launch-pending" | .interviewLaunch.status = "access-registration-pending"'
-      log "WARN" "Interview launch pending: public /interview is not behind a Cloudflare Access login, or the owner's contact email is missing; see $LOG_FILE"
-      exit 8
+      # DONE-D (installer half of LINK-1): a missing Cloudflare dashboard login is
+      # RECORDED, not an exit. It only blocks the invitation, which the owner can
+      # still be given later; it must never stop the Command Center install.
+      state_set '.commandCenterStatus = "launch-pending" | .interviewLaunch.status = "access-registration-pending" | .dashboardLogin = "pending-operator"'
+      log "WARN" "Interview launch pending: public /interview is not behind a Cloudflare Access login, or the owner's contact email is missing — recorded dashboardLogin=pending-operator; the Command Center install CONTINUES (not an exit)."
+      _interview_launch_blocked=true
     fi
-    if ! python3 "$SKILL_DIR/scripts/verify-tenant-readiness.py" "$STATE_FILE" --interview --env-file "$DASHBOARD_DIR/.env.local" >>"$LOG_FILE" 2>&1; then
+    if [[ "${_interview_launch_blocked:-false}" != "true" ]]; then
+    if ! dd_bounded 120 readiness python3 "$SKILL_DIR/scripts/verify-tenant-readiness.py" "$STATE_FILE" --interview --env-file "$DASHBOARD_DIR/.env.local" >>"$LOG_FILE" 2>&1; then
       state_set '.commandCenterStatus = "launch-pending" | .interviewLaunch.status = "readiness-pending"'
       log "WARN" "Interview launch pending: authenticated public identity/runtime readiness not verified; no invitation may be claimed"
       exit 8
@@ -2892,12 +2974,23 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       exit 8
     fi
     log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity, invitation minted and ticket discarded (nothing sent)"
+    fi  # DONE-D: end of the invitation-only block skipped when the dashboard login is pending
     log "INFO" "interview-gate: interviewComplete=${INTERVIEW_COMPLETE:-<unset>} — REPORTING 'interview not completed yet' and exiting clean. NOT seeding/scaffolding the real workforce."
     state_set '.commandCenterStatus = "interview-pending" | .commandCenterGateReason = "AI Workforce interview not completed (interviewComplete != true) — real-workforce materialization is gated until the owner finishes their interview. The CC stays in locked interview-mode (P0-5 middleware 302s to /interview) by design until buildCompletedAt at closeout."'
     echo "INTERVIEW_NOT_COMPLETE: interviewComplete != true — AI Workforce interview is NOT complete (never claim completion from this state). Real workforce NOT materialized (expected, not an error). The authenticated public interview prerequisites passed; provider liveness remains separately unverified. The shell remains in locked interview-mode by design until closeout." >&2
     exit 0
   fi
   log "INFO" "interview-gate: fast pre-check passed (interviewComplete=true) — now CORROBORATING with qc-interview-completion.py (multi-signal, per SKILL.md)."
+
+  # DONE-D: A RECEIPT REPLACES THE RE-CHECK. The quality check judges today's
+  # rules against the answers that were accepted when the interview finished.
+  # That verdict was already reached, once, at completion (and is carried on the
+  # receipt); re-running it months later only lets newer rules un-finish an old
+  # client. So a receipt means skip — the check still runs once, at completion.
+  if interview_receipt_present; then
+    log "INFO" "interview-gate: completion receipt present — skipping the interview quality re-check (judged once, at completion). Proceeding with Command Center install."
+    INTERVIEW_COMPLETE=true
+  else
 
   # ── MULTI-SIGNAL CORROBORATION (binding, P2-7) ──────────────────────────────
   # SKILL.md requires the interview to be corroborated by MORE than the bare flag.
@@ -2943,6 +3036,7 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
     exit 0
   fi
   log "INFO" "interview-gate: qc-interview-completion.py eligible (rc=$QC_RC; advisory notes retained) — interview corroborated. Proceeding with Command Center install."
+  fi  # DONE-D: end of the no-receipt corroboration branch
 fi
 
 # ==============================================================================

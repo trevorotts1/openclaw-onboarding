@@ -42,6 +42,37 @@ def load_cases():
     return document['cases']
 
 
+def load_receipt_cases():
+    """The DONE-A receipt cases: a receipt outranks a lost flag or a lost file."""
+    document = json.loads(FIXTURE.read_text(encoding='utf-8'))
+    return document['receiptCases']
+
+
+class ReceiptTable(unittest.TestCase):
+    """The same shared fixture file: receipt plus false reads COMPLETE, receipt
+    plus a missing state file reads COMPLETE, and no receipt behaves as today."""
+
+    def test_a_receipt_outranks_an_explicit_false_and_a_missing_state_file(self):
+        for case in load_receipt_cases():
+            with self.subTest(case=case['name']):
+                self.assertEqual(
+                    interview_status.state_of(
+                        case.get('buildState'),
+                        gate=case.get('gate'),
+                        unreadable=case.get('unreadable', False),
+                        receipt=case.get('receipt'),
+                    ),
+                    case['expect'],
+                )
+
+    def test_the_receipt_cases_cover_all_three_proofs(self):
+        expectations = {case['expect'] for case in load_receipt_cases()}
+        self.assertIn('COMPLETE', expectations)
+        self.assertIn('NOT_STARTED', expectations)
+        self.assertTrue(any(case.get('receipt') for case in load_receipt_cases()))
+        self.assertTrue(any(case.get('receipt') is None for case in load_receipt_cases()))
+
+
 class FixtureTable(unittest.TestCase):
     def test_every_state_has_a_case(self):
         covered = {case['expect'] for case in load_cases()}

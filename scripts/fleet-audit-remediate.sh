@@ -19,10 +19,62 @@ _finding() { local id="$1" s="$2" d="$3" t f="false"; t=$(date -u +%Y-%m-%dT%H:%
 _log() { echo "[fleet-audit] $*"; }
 _fix() { echo "[fleet-audit] FIX: $*"; }
 
+# DEC6 DONE-E (finding DONE-4): a finished interview is never re-opened by a
+# repair. The create-only completion receipt (scripts/interview_receipt.py) is
+# the record that survives a corrupt or rewritten state file, so it is read
+# BEFORE the file is replaced. Prints the receipt's real path, or nothing.
+_completion_receipt_path() {
+  local wf="$1"
+  python3 - "$wf" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY' 2>/dev/null || true
+import os, sys
+state_path, here = sys.argv[1], sys.argv[2]
+for directory in (here,
+                  os.path.join(here, os.pardir, os.pardir, "scripts"),
+                  os.path.join(here, os.pardir, os.pardir, os.pardir, "scripts")):
+    if os.path.isfile(os.path.join(directory, "interview_receipt.py")):
+        sys.path.insert(0, os.path.normpath(directory))
+        break
+else:
+    sys.exit(0)
+try:
+    from interview_receipt import read as read_receipt
+    receipt = read_receipt(state_path=state_path)
+except Exception:
+    sys.exit(0)
+if not isinstance(receipt, dict):
+    sys.exit(0)
+root = (os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_CONFIG")
+        or os.path.expanduser("~/.openclaw"))
+canonical = os.path.join(os.path.dirname(os.path.abspath(state_path)),
+                         "company-discovery", "interview-completion-receipt.json")
+for candidate in (canonical, os.path.join(root, ".interview-completion-receipt.json")):
+    if os.path.isfile(candidate):
+        print(candidate)
+        sys.exit(0)
+print(canonical)
+PY
+}
+
 _quarantine() {
   local wf="$1" ts q; ts=$(date +%s); q="${wf}.corrupt-${ts}"
   if mv "$wf" "$q" 2>/dev/null; then
     local nt; nt=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)
+    local receipt; receipt="$(_completion_receipt_path "$wf")"
+    if [[ -n "$receipt" ]]; then
+      if python3 - "$wf" "$receipt" "$nt" <<'PY' 2>/dev/null
+import json, sys
+wf, receipt, now = sys.argv[1], sys.argv[2], sys.argv[3]
+json.dump({"schemaVersion": 2, "interviewComplete": True, "departments": {},
+           "interviewCompletionReceipt": receipt,
+           "_recoveryNote": "Auto-seeded by fleet-audit-remediate.sh; the completion "
+                            "receipt records that this interview finished",
+           "_recoveryTimestamp": now}, open(wf, "w"), indent=2)
+PY
+      then
+        _finding "F6" "FIXED" "quarantined + recovery stub (complete: receipt ${receipt})"
+        return 0
+      fi
+    fi
     printf '{"schemaVersion":2,"interviewComplete":false,"departments":{},"_recoveryNote":"Auto-seeded by fleet-audit-remediate.sh","_recoveryTimestamp":"%s"}\n' "$nt" > "$wf"
     _finding "F6" "FIXED" "quarantined + recovery stub"
   else _finding "F6" "FAILED" "quarantine failed"; fi

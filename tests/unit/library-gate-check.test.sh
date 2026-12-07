@@ -109,6 +109,68 @@ B="$T/ro"; build_box "$B"; before="$(find "$B" -type f -o -type l | sort | xargs
 after="$(find "$B" -type f -o -type l | sort | xargs ls -ld 2>/dev/null | cksum)"
 [ "$before" = "$after" ] && ok "check writes nothing" || bad "check modified the box"
 
+# 14b-14h. TEN-DEPARTMENT LAYOUT (FR5, Monique Tucker roll 2026-12-06). After the
+# consolidation a specialty lives in departments/<department>/<specialty>/ and the old
+# departments/<specialty> is a link to it. The gate used to examine every specialty twice
+# (through the link and inside the container) and to score each specialty inside a
+# container as a ROLE of the container ("missing how-to.md"): 121 of Monique's 245.
+build_ten_box() {  # build_ten_box <dir> : flat "sales" + container customer-success with two specialties
+  local b="$1" c sp
+  build_box "$b"; rm -rf "$b/departments/support"
+  c="$b/departments/customer-success"
+  mkdir -p "$c/00-director-of-customer-success"
+  body > "$c/00-director-of-customer-success/how-to.md"
+  echo "id" > "$c/00-director-of-customer-success/IDENTITY.md"
+  for sp in account-management customer-support; do
+    mkdir -p "$c/$sp/00-director-of-$sp" "$c/$sp/01-specialist" "$c/$sp/sops"
+    body > "$c/$sp/00-director-of-$sp/how-to.md"
+    body > "$c/$sp/01-specialist/how-to.md"
+    body > "$c/$sp/sops/handle-request.md"
+    echo "id" > "$c/$sp/IDENTITY.md"   # a specialty carries IDENTITY.md: what fooled the old walk
+    ln -s "customer-success/$sp" "$b/departments/$sp"
+  done
+  # the stray top-level link to the container's director folder seen on the box
+  ln -s "customer-success/00-director-of-customer-success" "$b/departments/00-director-of-customer-success"
+}
+MAP="$HERE/../../23-ai-workforce-blueprint/department-groups.json"
+gt_stub 0
+for mode in map none; do
+  if [ "$mode" = "map" ]; then export WORKFORCE_DEPARTMENT_GROUPS="$MAP"; else export WORKFORCE_DEPARTMENT_GROUPS=none; fi
+  B="$T/ten-$mode"; build_ten_box "$B"; run "$B"
+  expect "[$mode] ten-department good box passes" 0 'RESULT: PASS \(0 warnings\)'
+  expect "[$mode] four departments, each once (sales, container, two specialties)" 0 'departments tree: .* \(4 departments\)'
+  printf '%s' "$OUT" | /usr/bin/grep -q 'missing how-to.md' && bad "[$mode] a specialty was scored as a role of its container"
+
+  B="$T/ten-ph-$mode"; build_ten_box "$B"
+  printf '# Role\n\n[PENDING — FILL FROM LIBRARY]\n' > "$B/departments/customer-success/account-management/01-specialist/how-to.md"; run "$B"
+  expect "[$mode] a nested placeholder is reported ONCE" 1 'placeholder-files: FAIL - 1 of [0-9]+ '
+  expect "[$mode] ... under its real path" 1 '    - customer-success/account-management/01-specialist/how-to.md \(placeholder text\)'
+
+  B="$T/ten-sop-$mode"; build_ten_box "$B"
+  echo "[Step 1 - to be personalized based on research]" > "$B/departments/customer-success/customer-support/sops/handle-request.md"; run "$B"
+  expect "[$mode] a nested placeholder SOP is reported once" 1 'placeholder-files: FAIL - 1 of [0-9]+ '
+  expect "[$mode] ... under its real path" 1 '    - customer-success/customer-support/sops/handle-request.md \(placeholder text\)'
+
+  B="$T/ten-nohowto-$mode"; build_ten_box "$B"
+  rm "$B/departments/customer-success/customer-support/01-specialist/how-to.md"
+  echo "id" > "$B/departments/customer-success/customer-support/01-specialist/IDENTITY.md"; run "$B"
+  expect "[$mode] a nested role without how-to.md still fails" 1 'customer-support/01-specialist/how-to.md \(missing how-to.md\)'
+
+  B="$T/ten-thin-dir-$mode"; build_ten_box "$B"
+  echo "short" > "$B/departments/customer-success/00-director-of-customer-success/how-to.md"; run "$B"
+  expect "[$mode] the container's own director playbook keeps the 3072-byte floor" 1 \
+    'customer-success/00-director-of-customer-success/how-to.md \(thin \(6 bytes\)\)'
+
+  B="$T/ten-nodir-$mode"; build_ten_box "$B"
+  rm -rf "$B/departments/customer-success/00-director-of-customer-success" "$B/departments/00-director-of-customer-success"; run "$B"
+  expect "[$mode] a container with no director of its own still fails directors" 1 'directors: FAIL - 1 of 4 departments have no director'
+
+  B="$T/ten-specdir-$mode"; build_ten_box "$B"
+  rm -rf "$B/departments/customer-success/account-management/00-director-of-account-management"; run "$B"
+  expect "[$mode] a nested specialty with no director fails directors" 1 'customer-success/account-management'
+done
+unset WORKFORCE_DEPARTMENT_GROUPS
+
 # 15. general-task item: pass line present on a good box
 gt_stub 0; B="$T/gt-pass"; build_box "$B"; run "$B"
 expect "general-task check exit 0 passes the item" 0 'general-task: PASS'

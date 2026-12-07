@@ -61,17 +61,16 @@ if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 
 import storyboard_director.approval_package as AP   # noqa: E402
+import client_yes   # noqa: E402  (DEC6 F6: the one reader of a plain yes)
 
 LIMIT = 4000   # Telegram message cap, same margin the choice card uses
 STAGE = "video-generation"
 OWNER = "storyboard-approval"
 
 #: 5.2: no magic word. One pending approval + shots already presented means
-#: ordinary approve wording is unambiguous. Anchored: a named-shot revision
-#: or any other text never approves.
-_APPROVE = re.compile(
-    r"^(?:go|yes|y|yeah|yep|ok|okay|approve|approved|looks? good|looks? great"
-    r"|lgtm|ship it|approve all|approve them|approve everything)[.!]*$", re.I)
+#: ordinary approve wording is unambiguous ("GO", "looks good", "ok", a
+#: thumbs-up). The one list lives in client_yes; a named-shot revision
+#: (``_REVISE`` below) or any other text never approves.
 #: Named-shot revision: "shot 2: change ...", "shot s2 - ...", "shots 2 and
 #: 4: ...". Names are plan ordinals or shot ids; the text after the separator
 #: is the change.
@@ -451,6 +450,17 @@ def _enqueue_continuation(run_dir):
     return entry
 
 
+def _cost_and_song(run_dir):
+    """The cost line and the picked song the ask carries (DEC6 F5): the
+    client sees what saying GO will spend BEFORE they say it. '' when the run
+    cannot say either -- the ask never shows a made-up number."""
+    try:
+        import final_recap as FR                           # noqa: PLC0415
+        return FR.ask_line(run_dir)
+    except Exception:                                      # noqa: BLE001
+        return ""
+
+
 def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     # Snapshot BEFORE the sender can read or change mutable asset paths.
     # A later GO must match this snapshot, never a digest computed after send.
@@ -460,6 +470,7 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
     agnes = (_read(_p(run_dir, "control", "card-receipt.json"), {}) or {}).get("agnes")
     pkg = AP.build(shots, contracts, stills, end_stills=end, start_only_shots=start_only,
                    show_agnes_clip_pairs=isinstance(agnes, dict) and agnes.get("answer") == "yes")
+    extra = _cost_and_song(run_dir)
     if pkg["large"]:
         # The cards go first as plain text and say the pictures come next; the
         # question rides on the LAST contact sheet, so the question and the
@@ -469,10 +480,14 @@ def _present(run_dir, shots, contracts, stills, send, st=None, reason=None):
         for k, sheet in enumerate(pkg["sheets"]):
             cap = sheet["caption"]
             if k == len(pkg["sheets"]) - 1:
-                cap = "%s\n\n%s" % (cap, AP.FOOTER)
+                cap = "%s\n\n%s" % ((extra + "\n\n") if extra else "", cap + "\n\n" + AP.FOOTER)
             send(cap, sheet["images"])
     else:
-        send(pkg["message"], [i for e in pkg["items"] for i in AP._images(e)])
+        msg = pkg["message"]
+        if extra:
+            msg = msg.replace("\n\n" + AP.FOOTER, "\n\n" + extra + "\n\n" + AP.FOOTER) \
+                if AP.FOOTER in msg else msg + "\n\n" + extra
+        send(msg, [i for e in pkg["items"] for i in AP._images(e)])
     pending = dict(st or {})
     if pending.get("state") == "approved":
         pending["previous_approval"] = {k: pending[k] for k in
@@ -507,6 +522,15 @@ def check_waiver_receipt(receipt, run_dir=None):
     return _na.check_waiver(receipt)
 
 
+def _client_who(run_dir):
+    """The client's recorded chat for this run, or ''. Never a made-up name."""
+    try:
+        import approval_send as AS                         # noqa: PLC0415
+        return AS.origin_id(run_dir)
+    except Exception:                                      # noqa: BLE001
+        return ""
+
+
 def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
     # Re-read authority even for a direct internal call; supplied JSON is not
     # proof that the client saw these current revisions.
@@ -531,6 +555,15 @@ def _approve(run_dir, shots, contracts, stills, choice, st=None, reply=None):
     except Exception:   # noqa: BLE001 - review is its own stage; gate.json just omits it
         pass
     _write(_p(run_dir, "storyboard", "gate.json"), {"shots": approved, "review": review})
+    if choice == "yes":
+        # DEC6 F5: the client's GO to the pictures IS their consent to make the
+        # video. Recorded here, once, beside the approval it belongs to; a
+        # replayed GO rewrites the same record and changes nothing.
+        try:
+            import final_recap as FR                       # noqa: PLC0415
+            FR.record_storyboard_go(run_dir, _client_who(run_dir), reply)
+        except Exception:                                   # noqa: BLE001 - approval stands
+            pass
     now = time.time()
     for rec in entries.values():
         rec["status"], rec["at"] = "approved", now
@@ -585,16 +618,21 @@ def _clear_consumed(run_dir, shot_ids):
 
 
 def _parse_reply(text):
-    """("approve", None) | ("revise", (names, change)) | ("other", None)."""
+    """("approve", None) | ("revise", (names, change)) | ("other", None).
+
+    A named-shot revision is read FIRST: "shot 2: make it perfect" redoes shot
+    2, it never approves the whole board just because the change text carries a
+    yes word.
+    """
     t = (text or "").strip()
-    if _APPROVE.fullmatch(t):
-        return "approve", None
     m = _REVISE.match(t)
     if m:
         names = _NAME.findall(_ROLE.sub(" ", m.group(1)))
         change = m.group(2).strip()
         if names and change:
             return "revise", (names, change)
+    if client_yes.is_yes(t):
+        return "approve", None
     return "other", None
 
 
