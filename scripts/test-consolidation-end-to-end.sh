@@ -340,13 +340,24 @@ PY
   fi
 
   head_ "Plan section 7 - one line at a time"
-  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" "$S23" <<'PY'
 import json, pathlib, sys
 root, manifest_path, groups_path = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 ids = set(json.load(open(groups_path))["departments"])
+# CORE-02: a department's ID is not its FOLDER. `general` owns general-task's
+# work while the folder physically stays in operations-delivery (PHYSICAL_HOME),
+# so the container set is derived from the same reader the migration uses --
+# never typed.
+sys.path.insert(0, sys.argv[4])
+import department_groups
+specialty_of = [s for card in json.load(open(groups_path))["departments"].values()
+                for s in card.get("specialties", [])]
+expected = {department_groups.department_of(s) for s in specialty_of}
+assert expected <= ids, "physical home is not a declared department: %s" % sorted(expected - ids)
 real = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
-assert len(real) == 10 and {p.name for p in real} == ids, (
-    "expected the ten real department folders, got: %s" % sorted(p.name for p in real))
+assert {p.name for p in real} == expected, (
+    "expected the real department folders %s, got: %s"
+    % (sorted(expected), sorted(p.name for p in real)))
 before = json.load(open(manifest_path))
 specialties = sorted({rel.split("/", 1)[0] for rel in before["files"]})
 for specialty in specialties:
@@ -358,7 +369,7 @@ for specialty in specialties:
     assert dept in ids and target.name == specialty, "unexpected target for %s: %s" % (specialty, target)
     for rel in [r for r in before["files"] if r.startswith(specialty + "/")]:
         assert (old / rel.split("/", 1)[1]).is_file(), "old path does not open: %s" % rel
-print("ten real department folders: %s" % ", ".join(sorted(ids)))
+print("real department folders: %s" % ", ".join(sorted(expected)))
 print("specialties inside, every old workspace path opens: %d" % len(specialties))
 PY
   then
