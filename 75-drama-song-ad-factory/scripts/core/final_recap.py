@@ -28,6 +28,9 @@ import re
 import sqlite3
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import client_yes  # noqa: E402  (DEC6 F6: the one reader of a plain yes)
+
 SCHEMA = "blackceo.final-recap/v1"
 GO_SCHEMA = "blackceo.production-go/v1"
 RECAP_FILE = os.path.join("control", "final-recap.json")
@@ -479,32 +482,15 @@ def cli_go(run_dir, go_doc):
 
 # -- the client's own chat: show the recap with its media, take "go" there ---
 
-#: Money safety: a go opens paid video spend, so only a SHORT reply made
-#: entirely of plain go words counts, and it must carry an explicit go or
-#: start word. "thanks", "thank you", "ok", "fine", "please" and "i love it"
-#: are never a go on their own. A question, a change request or any word
-#: outside these lists is not a go (the agent simply asks once, in plain words).
-_GO_STRONG = frozenset(
-    "go start begin proceed do make approve approved yes yep yeah yup".split())
-_GO_WORDS = _GO_STRONG | frozenset(
-    "ahead it sure ok okay looks look good sounds lets let s to perfect great "
-    "please and now all right ready fine i im that is the video a its so "
-    "totally absolutely definitely".split())
-
-
+#: Money safety: a go opens paid video spend, so the reply must be the
+#: client's plain yes, read by the one shared reader (``client_yes.is_yes``,
+#: DEC6 F6): a yes word or a thumbs-up, no question mark, no change word.
+#: "thanks", a question and "ok but make it shorter" are never a go.
 def is_go_reply(reply):
-    """True only when the whole reply is plain go words that include an explicit
-    go or start word, such as "go", "yes please" or "looks good, go ahead".
-    Thanks, "ok", "fine" or "i love it" alone are NOT a go, and neither is any
-    question mark, extra topic or change request ("ok but make it shorter")."""
-    raw = str(reply or "")
-    if "?" in raw:
-        return False
-    t = re.sub(r"[^a-z ]+", " ", raw.lower().replace("'", " "))
-    words = t.split()
-    if not words or len(words) > 8:
-        return False
-    return all(w in _GO_WORDS for w in words) and any(w in _GO_STRONG for w in words)
+    """True when the whole reply is the client's plain yes ("go", "yes
+    please", "looks good", "ok", "perfect", a thumbs-up). Thanks, "i love it"
+    as a thank-you, a question or a change request are never a go."""
+    return client_yes.is_yes(reply)
 
 
 def _money_words(cents, currency):

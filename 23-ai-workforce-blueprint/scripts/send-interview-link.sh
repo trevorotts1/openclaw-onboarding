@@ -143,7 +143,7 @@ Welcome back, $FIRST_NAME — continue your AI Workforce Interview here: $LINK
 {{INVITATION_VALIDITY}}
 You can stop and return later. Any saved answers will resume after sign-in.
 
-Bookmark your private interview page after signing in: $DASH/interview
+Keep this message. This same link opens your interview again on any phone or computer.
 {{INVITATION_RECOVERY}}
 EOF
 elif [ -n "$LINK" ] && [ "$LANE" = "standard-first" ]; then
@@ -153,7 +153,7 @@ Hi $FIRST_NAME — your company is set up and ready for you to make it yours. It
 {{INVITATION_VALIDITY}}
 Answers are saved as you go. You can stop and return later.
 
-Bookmark your private interview page after signing in: $DASH/interview
+Keep this message. This same link opens your interview again on any phone or computer.
 {{INVITATION_RECOVERY}}
 EOF
 elif [ -n "$LINK" ]; then
@@ -163,7 +163,7 @@ Hi $FIRST_NAME — your company setup is ready. It takes about 12 minutes: 15 sh
 {{INVITATION_VALIDITY}}
 Answers are saved as you go. You can stop and return later.
 
-Bookmark your private interview page after signing in: $DASH/interview
+Keep this message. This same link opens your interview again on any phone or computer.
 {{INVITATION_RECOVERY}}
 EOF
 
@@ -210,6 +210,33 @@ if [ "$DRY_RUN" -eq 1 ]; then
   sed -e 's/{{INVITATION_VALIDITY}}/The link'"'"'s validity is stated in the message when the private sign-in link is issued./g' -e 's/{{INVITATION_RECOVERY}}/Recovery instructions depend on the issued link. Saved answers stay in place./g' "$TMP_MSG"
   echo "-------------------"
   exit 0
+fi
+
+# ── Prove the link from outside before anything reaches the client ───────────
+# From now on this public proof is the ONLY accepted definition of "the link
+# works" (a local pass has said "ready" for links no phone could open). It runs
+# through the very public origin this message is about to carry, and on failure
+# nothing is sent and the failed step is named once. Only a state with the
+# verified public-origin receipt (the state the installer invites from) has an
+# address the proof can traverse; anything else keeps today's exact behaviour.
+PROOF_ORIGIN=""
+if python3 - "$STATE_FILE" <<'PYEOF'
+import json,sys
+try: s=json.load(open(sys.argv[1]))
+except Exception: sys.exit(1)
+o=s.get('commandCenterPublicOrigin') if isinstance(s,dict) else None
+sys.exit(0 if isinstance(o,dict) and o.get('verified') is True and o.get('origin') else 1)
+PYEOF
+then PROOF_ORIGIN="${DASH:-}"; fi
+if [ -n "$PROOF_ORIGIN" ] && [ -f "$SCRIPT_DIR/prove-interview-link.sh" ]; then
+  PROOF_OK=0
+  PROOF_RESULT="$(bash "$SCRIPT_DIR/prove-interview-link.sh" --state "$STATE_FILE" --origin "$PROOF_ORIGIN" --target "$CHAT_ID" 2>&1)" && PROOF_OK=1
+  if [ "$PROOF_OK" -ne 1 ]; then
+    FAILED_STEP="$(printf '%s\n' "$PROOF_RESULT" | grep -oE 'FAILED step [0-9]+' | head -1 || true)"
+    echo "[send-interview-link] REFUSED: the public link proof failed (${FAILED_STEP:-step unknown}); nothing was sent." >&2
+    printf '%s\n' "$PROOF_RESULT" >&2
+    exit 8
+  fi
 fi
 
 # Supported gateway contract + durable acceptance/uncertainty ledger. Owner chat

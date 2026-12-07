@@ -32,6 +32,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export GT_CHECK="$HERE/general-task-check.sh"
+export LGC_HERE="$HERE"
 
 PY="${WORKFORCE_PYTHON:-$(command -v python3 || true)}"
 if [ -z "$PY" ] || ! "$PY" -c 'import sys' >/dev/null 2>&1; then
@@ -108,10 +109,121 @@ elif isinstance(company_root, str) and os.path.isabs(company_root) and (Path(com
 else:
     dd = ws / "departments"
 
+# ---- the departments, in EVERY layout (FR5, Monique Tucker roll 2026-12-06) ----
+# After the ten-department consolidation a box holds departments/<department>/<specialty>/
+# and every old departments/<specialty> is a symbolic link to the new folder (see
+# 23-ai-workforce-blueprint/scripts/department_layout.py). Walking the top level naively
+# counted every specialty TWICE (once through its link, once inside the container) and
+# scored each specialty inside a container as a ROLE of the container ("missing
+# how-to.md"). On Monique's box that was 121 of the 245 reported files. Now:
+#   * one folder is examined once: the key is its resolved real path;
+#   * a container's specialty children are departments of their own, never its roles;
+#   * the container's own role folders (00-director-of-<department>/...) stay its roles.
+# A flat (pre-consolidation) box walks exactly as before.
+def _load_layout_map():
+    """{specialty-or-alias: department id} from department-groups.json, or {} if unreadable."""
+    here = os.environ.get("LGC_HERE", "")
+    override = os.environ.get("WORKFORCE_DEPARTMENT_GROUPS")
+    cands = [override] if override is not None else []   # set => ONLY that file ("none" = no map)
+    if here and override is None:
+        cands.append(os.path.join(here, "..", "..", "23-ai-workforce-blueprint", "department-groups.json"))
+    if override is None:
+        cands += [str(oc / "skills" / "23-ai-workforce-blueprint" / "department-groups.json"),
+                  str(Path.home() / ".openclaw" / "skills" / "23-ai-workforce-blueprint" / "department-groups.json")]
+    for c in cands:
+        if not c or not os.path.isfile(c):
+            continue
+        try:
+            data = json.loads(Path(c).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out = {}
+        for dep_id, dep in (data.get("departments") or {}).items():
+            if not isinstance(dep, dict):
+                continue
+            out[dep_id] = dep_id
+            for key in ("specialties", "industry", "library_only", "compatibility"):
+                for n in dep.get(key) or []:
+                    out.setdefault(str(n), dep_id)
+        for alias, target in (data.get("aliases") or {}).items():
+            if target in out:
+                out.setdefault(alias, out[target])
+        return out
+    return {}
+
+
+def _visible(p):
+    return not p.name.startswith((".", "_")) and not BAK.search(p.name)
+
+
+def _is_role_dir(r):
+    return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE \
+        and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())
+
+
+def _real(p):
+    try:
+        return p.resolve()
+    except (OSError, RuntimeError):
+        return p
+
+
+def department_folders(root):
+    """[(label, real_path, specialty_child_names)] -- one row per real folder."""
+    layout = _load_layout_map()
+    top = [e for e in sorted(root.iterdir()) if _visible(e) and e.is_dir()]
+    link_targets = {_real(e) for e in top if e.is_symlink()}
+
+    def specialty_child(container, child):
+        if layout.get(child.name) == container.name and child.name != container.name:
+            return True
+        # no naming map: a linked child that holds role folders is a specialty, while a
+        # linked role folder (00-director-of-<department>) holds none and stays a role.
+        return _real(child) in link_targets and any(_is_role_dir(g) for g in child.iterdir())
+
+    rows, seen, covered = [], set(), set()
+    for e in top:
+        if e.is_symlink():
+            continue
+        kids = [c for c in sorted(e.iterdir()) if c.is_dir() and _visible(c)]
+        spec = [c for c in kids if specialty_child(e, c)] \
+            if ((e / ".department-container").is_file() or kids) else []
+        real = _real(e)
+        if real in seen:
+            continue
+        seen.add(real)
+        rows.append((e.name, real, {c.name for c in spec}))
+        covered.update(_real(c) for c in kids if c not in spec)   # the container's role folders
+        for c in spec:
+            cr = _real(c)
+            if cr not in seen:
+                seen.add(cr)
+                rows.append(("%s/%s" % (e.name, c.name), cr, set()))
+    for e in top:
+        if not e.is_symlink():
+            continue
+        real = _real(e)
+        # an alias of a folder already examined (a specialty, or a container's role folder)
+        if real in seen or real in covered or not real.is_dir():
+            continue
+        seen.add(real)
+        rows.append((e.name, real, set()))
+    return rows
+
+
 depts = []
 if dd.is_dir():
-    depts = [d for d in sorted(dd.iterdir())
-             if d.is_dir() and not d.name.startswith((".", "_")) and not BAK.search(d.name)]
+    depts = department_folders(dd)
+dd_real = _real(dd)
+
+
+def rel(p):
+    try:
+        return str(Path(p).relative_to(dd_real))
+    except ValueError:
+        return str(p)
+
+
 if not depts:
     print("[library-gate-check] UNDETERMINED: no departments found under %s -- cannot check (exit 5)" % dd, file=sys.stderr)
     sys.exit(5)
@@ -121,11 +233,12 @@ files = {}          # path -> reason (None = fine); one entry per file examined
 residue = []        # other dept-level .md files (ROSTER.md ...) still carrying placeholder text
 no_director = []
 empty_depts = []   # no role folders at all: repair-directors-doctrine.py skips these (skipped_empty), so the gate only warns
-for dept in depts:
+for label, dept, specialty_kids in depts:
     names = []
     for r in sorted(dept.iterdir()):
-        if r.is_dir() and not r.name.startswith((".", "_")) and r.name.lower() not in NONROLE \
-                and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file()):
+        if r.name in specialty_kids:
+            continue   # a specialty inside a container is its own department (examined on its own row)
+        if _is_role_dir(r):
             names.append(r.name)
             h = r / "how-to.md"
             files[h] = bad_reason(h, True) if h.is_file() else "missing how-to.md"
@@ -141,17 +254,18 @@ for dept in depts:
         if f.is_file() and not f.is_symlink() and f.name != "how-to.md" and SIG.search(head_text(f)):
             residue.append(f)
     for root, dirs, fs in os.walk(str(dept)):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() != "memory"]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() != "memory"
+                   and not (root == str(dept) and d in specialty_kids)]
         if any(part.lower() in SOPDIRS for part in Path(root).relative_to(dept).parts):
             for n in fs:
                 p = Path(root) / n
                 # inherited core files (USER.md, TOOLS.md ...) are shared copies/links, not SOPs
                 if n.endswith(".md") and n not in CORE and p.is_file() and not p.is_symlink():
                     files.setdefault(p, bad_reason(p, False, True))
-    if not names:
-        empty_depts.append(dept.name)
-    elif not any(DIRECTOR.search(n) for n in names):
-        no_director.append(dept.name)
+    if not names and not specialty_kids:
+        empty_depts.append(label)
+    elif not any(DIRECTOR.search(n) for n in names):   # a container still needs its own director
+        no_director.append(label)
 
 placeholders = sorted((p, why) for p, why in files.items() if why)
 
@@ -237,7 +351,7 @@ warned = 0
 if placeholders:
     failed += 1
     line("placeholder-files", "FAIL", "%d of %d role playbooks / SOP files are empty, thin or placeholder" % (len(placeholders), len(files)))
-    show(placeholders, lambda x: "%s (%s)" % (x[0].relative_to(dd), x[1]))
+    show(placeholders, lambda x: "%s (%s)" % (rel(x[0]), x[1]))
 else:
     line("placeholder-files", "PASS", "0 of %d role playbooks / SOP files are placeholders" % len(files))
 if no_director:
@@ -274,7 +388,7 @@ if empty_depts:
 if residue:
     warned += 1
     line("placeholder-residue", "WARN", "%d other department files still carry placeholder text (warning only)" % len(residue))
-    show(residue, lambda p: str(p.relative_to(dd)))
+    show(residue, rel)
 if failed:
     print("[library-gate-check] RESULT: FAIL (%d item%s failed, %d warning%s)" % (failed, "" if failed == 1 else "s", warned, "" if warned == 1 else "s"))
     sys.exit(1)

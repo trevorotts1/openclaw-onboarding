@@ -53,6 +53,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -145,6 +146,45 @@ def title_from_id(dept_id: str) -> str:
     return " ".join(w.capitalize() for w in dept_id.replace("_", "-").split("-") if w)
 
 
+def split_items(text: str) -> list:
+    """A list answer, one item per line (or pipe-separated when it is one line).
+
+    The owners type into one box; the page may hand the lines straight through or
+    join them with pipes the way the multi-choice answers already do.
+    """
+    parts = [p.strip() for p in (text or "").splitlines() if p.strip()]
+    if len(parts) == 1 and "|" in parts[0]:
+        parts = [p.strip() for p in parts[0].split("|") if p.strip()]
+    return parts
+
+
+def item_title(item: str) -> str:
+    """The short title before the first colon, or '' when the item has none."""
+    head, sep, _rest = item.partition(":")
+    return head.strip() if sep else ""
+
+
+def trim_names(text: str, limit: int) -> str:
+    """CORE-11: keep every given name to `limit` characters (section 5.2).
+
+    One entry per line or comma: "Marketing: Tom, Sales: Ana". Only the part after
+    the first colon is a name, so the department title before it is left alone; a
+    piece with no colon is a bare name and is trimmed whole.
+    """
+    pieces = re.split(r"([,\n])", text or "")
+    for i, piece in enumerate(pieces):
+        if i % 2:                                   # a separator, not an entry
+            continue
+        head, sep, rest = piece.partition(":")
+        if not sep:                                 # a bare name: trim the piece whole
+            lead = piece[:len(piece) - len(piece.lstrip())]
+            pieces[i] = lead + piece.strip()[:limit]
+            continue
+        lead = rest[:len(rest) - len(rest.lstrip())]
+        pieces[i] = head + sep + lead + rest.strip()[:limit]
+    return "".join(pieces)
+
+
 def parse_decisions(raw: str | None):
     """The team screen's decisions object: inline JSON or @FILE. None/empty -> {}.
 
@@ -212,6 +252,8 @@ class Gate:
 
     # ---- applicability, order, completion -------------------------------------------------
     def applicable(self, q: dict) -> bool:
+        if q.get("askedWith"):
+            return False         # asked inside its carrier question, never walked on its own
         cond = q.get("askIf")
         if not cond:
             return True
@@ -297,6 +339,16 @@ class Gate:
         if short:
             ex = q.get("example")
             return False, "too-short", ("Can you add a little more?" + (f" For example: {ex}" if ex else ""))
+        max_items = q.get("maxItems")
+        if max_items:
+            items = split_items(t)
+            if len(items) > int(max_items):
+                return False, "too-many", f"Please list no more than {max_items}, one per line."
+            if q.get("titleRequired") and len(items) > 1:
+                # With more than one item each needs a short title, so the build can
+                # tell one team or procedure from another; a single item needs none.
+                if any(not item_title(i) for i in items):
+                    return False, "needs-title", "Give each one a short title first, then a colon, then the sentence."
         return True, "", ""
 
     # ---- commands -------------------------------------------------------------------------
@@ -338,7 +390,22 @@ class Gate:
                         "knownValue": (known or {}).get("value") if isinstance(known, dict) else None,
                         "knownSource": (known or {}).get("source") if isinstance(known, dict) else None,
                         **self.counts()})
+        inline = [self.inline_payload(i) for i in self.inline_questions(q)]
+        if inline:
+            payload["inlineQuestions"] = inline
         return 0, payload
+
+    def inline_questions(self, q: dict) -> list:
+        """Questions asked inside this one (askedWith == q.id), in order, unanswered only."""
+        return [i for i in self.questions
+                if i.get("askedWith") == q["id"] and i["id"] not in self.state["answers"]
+                and i["id"] not in self.state["skipped"]]
+
+    def inline_payload(self, i: dict) -> dict:
+        return {"id": i["id"], "prompt": i.get("prompt", ""), "help": i.get("help"),
+                "example": i.get("example"), "required": False, "maxItems": i.get("maxItems"),
+                "maxNameChars": i.get("maxNameChars"),
+                "allowUnsure": bool(i.get("allowUnsure"))}
 
     def board_decisions_on_file(self) -> dict:
         """canonicalReconciliation.decisions from <workspace>/.workforce-build-state.json, or {}."""
@@ -354,10 +421,17 @@ class Gate:
         q = self.by_id.get(qid)
         if q is None:
             return 2, {"accepted": False, "reason": "unknown-question", "qid": qid}
+        if q.get("maxNameChars"):
+            text = trim_names(text, int(q["maxNameChars"]))   # CORE-11: names keep to 24
         cur = self.current()
         is_edit = qid in self.state["answers"]
         is_circle_back = qid in self.state["skipped"]
-        if not (is_edit or is_circle_back or (cur and cur["id"] == qid)):
+        # A question asked inside another (askedWith) is answered while its carrier is
+        # current, and may be added later once the carrier is answered -- the same edit
+        # path the team screen already allows. It is never walked as its own step.
+        inline_ok = bool(q.get("askedWith")) and (
+            (cur and cur["id"] == q["askedWith"]) or q["askedWith"] in self.state["answers"])
+        if not (is_edit or is_circle_back or inline_ok or (cur and cur["id"] == qid)):
             return 2, {"accepted": False, "reason": "out-of-order", "expected": cur["id"] if cur else None}
         checked = decisions
         if q.get("kind") == "board" and (text or "").strip() == "edited" and not decisions:
@@ -408,7 +482,8 @@ class Gate:
     def cmd_skip(self, qid: str, unsure: bool) -> tuple:
         q = self.by_id.get(qid)
         cur = self.current()
-        if q is None or not cur or cur["id"] != qid:
+        inline_now = bool(q and q.get("askedWith") and cur and cur["id"] == q["askedWith"])
+        if q is None or not cur or (cur["id"] != qid and not inline_now):
             return 2, {"skipped": False, "reason": "not-the-current-question", "expected": cur["id"] if cur else None}
         if unsure:
             if not q.get("allowUnsure"):

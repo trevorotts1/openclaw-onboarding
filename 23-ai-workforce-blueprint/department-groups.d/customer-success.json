@@ -3,6 +3,7 @@
   "label": "Customer Success",
   "charter": "Support, client relationships, renewals and retention.",
   "boundary": "Support owns the customer case. Finance retains authority over payment/refund execution.",
+  "agent": "dept-customer-success",
   "specialties": [
     "customer-support",
     "account-management"
@@ -17,5 +18,13 @@
     "client-meeting-intelligence",
     "relationships"
   ],
-  "compatibility": []
+  "compatibility": [],
+  "soul": {
+    "standards": [
+      "Every client message gets a reply the same day.",
+      "We fix the problem first, then say what changed.",
+      "A renewal is earned in the month before it, not the week of."
+    ],
+    "voice": "Calm and plain: say what we did and when it will be done."
+  }
 }
