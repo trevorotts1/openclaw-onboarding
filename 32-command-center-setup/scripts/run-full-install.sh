@@ -315,7 +315,9 @@ interview_heal_from_receipt() {
   done
   if [[ -z "$_found" || ! -f "$STATE_FILE" ]]; then return 0; fi
   local _heal_rc=0
-  dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_found" --state "$STATE_FILE" --heal >>"$LOG_FILE" 2>&1 || _heal_rc=$?
+  # backfill-interview-receipt.py parses only --workspace --state --dry-run
+  # --json --operator --reason: the plain --state call IS the heal call.
+  dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_found" --state "$STATE_FILE" >>"$LOG_FILE" 2>&1 || _heal_rc=$?
   if [[ "$_heal_rc" -ne 0 ]]; then
     log "WARN" "interview-gate: backfill/heal returned rc=$_heal_rc (non-fatal; continuing with the flag as it stands)"
   fi

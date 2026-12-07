@@ -11,6 +11,9 @@
 #   3. apply-standard-placeholder.py : a receipt makes the placeholder ineligible.
 #   4. Both readers answer correctly when the receipt module is present, and fall
 #      back to today's rules when it is absent (DONE-A may not have landed).
+#   5. The heal call actually runs: both callers invoke
+#      backfill-interview-receipt.py with only flags its parser accepts, and the
+#      flag really ends up true afterwards.
 #
 # DONE-A owns interview_receipt.py and it is NOT on main yet, so the behaviour
 # cases use a stub module that offers the same two functions the real one does
@@ -166,6 +169,98 @@ JSON
 reader "$BEH/workspace/.workforce-build-state.json" \
   && pass "installer reader: a receipt under company-discovery reads PRESENT" \
   || fail "installer reader: a receipt under company-discovery read ABSENT"
+
+# --- 5. the heal call actually runs (supervisor-QC 2026-12-06) ------------------
+# The supervisor QC reproduced rc=2: both callers used to pass a flag the healer's
+# argparse rejects, so the heal never ran and a lost interviewComplete flag stayed
+# lost. Two proofs here: (a) each call site passes only flags the parser accepts,
+# executed for real on a fixture state; (b) the healed flag is really true after.
+BACKFILL="$ROOT/23-ai-workforce-blueprint/scripts/backfill-interview-receipt.py"
+HEALH="$TMP/heal"
+mkdir -p "$HEALH/scripts" "$HEALH/23-ai-workforce-blueprint/scripts" \
+         "$HEALH/32-command-center-setup" "$HEALH/workspace"
+# The real backfill (it is THIS repo's file, not DONE-A's) imports
+# interview_receipt from scripts/ and workforce_state from beside itself; the
+# deadline runner comes from scripts/, exactly as on a box.
+cp "$BACKFILL" "$HEALH/23-ai-workforce-blueprint/scripts/"
+cp "$ROOT/23-ai-workforce-blueprint/scripts/workforce_state.py" "$HEALH/23-ai-workforce-blueprint/scripts/"
+cp "$ROOT/scripts/interview_receipt.py" "$HEALH/scripts/"
+cp "$ROOT/scripts/run-with-deadline.py" "$HEALH/scripts/"
+heal_fixture_state="$HEALH/workspace/.workforce-build-state.json"
+heal_receipt_dir="$HEALH/workspace/company-discovery"
+# A receipt on disk (as if a completion was accepted, then the flag rewritten).
+# The real receipt module's read() is what the healer consults; no stub here.
+mkdir -p "$heal_receipt_dir"
+cat > "$heal_receipt_dir/interview-completion-receipt.json" <<'JSON'
+{"version": 1, "when": "2026-01-01T00:00:00Z", "how": "backfill",
+ "evidence": {"note": "fixture for the heal test"}, "qualityVerdict": "pass",
+ "companyName": "Heal Fixture Co"}
+JSON
+
+# 5a. the installer call. The scratch script carries the REAL dd_bounded and
+#     interview_heal_from_receipt extracted from run-full-install.sh, so the
+#     argv the heal line runs is exercised for real, through the deadline runner.
+SCR5A="$TMP/heal-installer.sh"
+{
+  echo 'log() { :; }'
+  awk '/^dd_bounded\(\)/,/^}$/' "$RFI"
+  awk '/^interview_heal_from_receipt\(\)/,/^}$/' "$RFI"
+  printf '%s\n' \
+    'STATE_FILE="$1"; SKILL_DIR="$2"; LOG_FILE="$3"' \
+    'WORKFORCE_PYTHON="$(command -v python3)"' \
+    'interview_heal_from_receipt'
+} > "$SCR5A"
+echo '{"interviewComplete": false, "companyName": "Heal Fixture Co"}' > "$heal_fixture_state"
+out="$(timeout 120 env HOME="$TMP/home" bash "$SCR5A" \
+  "$heal_fixture_state" "$HEALH/32-command-center-setup" "$TMP/heal-install.log" 2>&1)"; rc=$?
+flag_now="$(jq -r '.interviewComplete // false' "$heal_fixture_state")"
+if [[ "$rc" -eq 0 && "$flag_now" == "true" ]]; then
+  pass "installer heal: backfill ran under the flags its parser accepts and the flag became true (rc=$rc)"
+else
+  fail "installer heal: rc=$rc flag=$flag_now out=$(head -3 <<<"$out")"
+fi
+
+# 5b. the resume cron call, same way against a fresh flag: the REAL _dd_bounded
+#     and the REAL heal lines extracted from resume-workforce-build.sh.
+SCR5B="$TMP/heal-resume.sh"
+{
+  echo 'log() { :; }'
+  # the extracted backfill block is LIVE code, not a definition: it must see
+  # its variables when it runs, so they are set before it is extracted here.
+  printf '%s\n' \
+    'STATE_FILE="$1"; SCRIPT_DIR="$2"; OC_ROOT="$3"; LOG_FILE="$4"' \
+    'WORKFORCE_PYTHON="$(command -v python3)"'
+  awk '/^_dd_bounded\(\)/,/^}$/' "$RESUME"
+  sed -n '/^_DD_BACKFILL=""$/,/^fi$/p' "$RESUME"
+} > "$SCR5B"
+echo '{"interviewComplete": false, "companyName": "Heal Fixture Co"}' > "$heal_fixture_state"
+out2="$(timeout 120 env HOME="$TMP/home" bash "$SCR5B" \
+  "$heal_fixture_state" "$HEALH/23-ai-workforce-blueprint/scripts" "$HEALH" "$TMP/heal-resume.log" 2>&1)"; rc2=$?
+flag_now2="$(jq -r '.interviewComplete // false' "$heal_fixture_state")"
+if [[ "$rc2" -eq 0 && "$flag_now2" == "true" ]]; then
+  pass "resume heal: backfill ran under the flags its parser accepts and the flag became true (rc=$rc2)"
+else
+  fail "resume heal: rc=$rc2 flag=$flag_now2 out=$(head -3 <<<"$out2")"
+fi
+
+# 5c. the receipt is really what healed it: without one, the flag stays false.
+echo '{"interviewComplete": false, "companyName": "Heal Fixture Co"}' > "$heal_fixture_state"
+rm -f "$heal_receipt_dir/interview-completion-receipt.json"
+timeout 120 env HOME="$TMP/home" python3 -I "$BACKFILL" --state "$heal_fixture_state" \
+  --workspace "$HEALH/workspace" >/dev/null 2>&1
+flag_now3="$(jq -r '.interviewComplete // false' "$heal_fixture_state")"
+if [[ "$flag_now3" == "false" ]]; then
+  pass "heal is receipt-driven: no receipt, flag stays false (no invention)"
+else
+  fail "heal invented a flag with no receipt: interviewComplete=$flag_now3"
+fi
+
+# 5d. neither caller passes the rejected flag any more (belt and braces over 5a/5b).
+if ! grep -q -- '\-\-heal' "$RFI" && ! grep -q -- '\-\-heal' "$RESUME"; then
+  pass "call sites: no rejected flag remains in either caller"
+else
+  fail "call sites: a rejected flag remains in one of the callers"
+fi
 
 echo "$P checks: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]] || exit 1

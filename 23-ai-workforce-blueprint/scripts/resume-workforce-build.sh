@@ -677,7 +677,9 @@ for _dd_cand in "$SCRIPT_DIR/backfill-interview-receipt.py" \
 done
 if [[ -n "$_DD_BACKFILL" ]] && [[ -f "$STATE_FILE" ]]; then
   _dd_heal_rc=0
-  _dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_DD_BACKFILL" --state "$STATE_FILE" --heal \
+  # backfill-interview-receipt.py parses only --workspace --state --dry-run
+  # --json --operator --reason: the plain --state call IS the heal call.
+  _dd_bounded 120 heal "$WORKFORCE_PYTHON" "$_DD_BACKFILL" --state "$STATE_FILE" \
     >>"$LOG_FILE" 2>&1 || _dd_heal_rc=$?
   [[ "$_dd_heal_rc" -eq 0 ]] || log "DONE-D: backfill/heal returned rc=$_dd_heal_rc (non-fatal; continuing with the flag as it stands)"
 fi
