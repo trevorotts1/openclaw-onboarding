@@ -343,10 +343,19 @@ PY
   if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
 import json, pathlib, sys
 root, manifest_path, groups_path = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-ids = set(json.load(open(groups_path))["departments"])
+sys.path.insert(0, str(pathlib.Path(groups_path).parent / "scripts"))
+import department_groups
+# One real folder per PHYSICAL department, never one per map id: CORE-02's
+# `general` owns general-task's WORK while its FOLDER stays under
+# operations-delivery (department_groups.PHYSICAL_HOME), so a box has no
+# departments/general/ -- test_core_department_general asserts exactly that.
+groups = json.load(open(groups_path))["departments"]
+ids = {department_groups.department_of(specialty)
+       for card in groups.values() for specialty in card.get("specialties") or []}
 real = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
-assert len(real) == 10 and {p.name for p in real} == ids, (
-    "expected the ten real department folders, got: %s" % sorted(p.name for p in real))
+assert real and {p.name for p in real} == ids, (
+    "expected one real folder per physical department (%s), got: %s"
+    % (sorted(ids), sorted(p.name for p in real)))
 before = json.load(open(manifest_path))
 specialties = sorted({rel.split("/", 1)[0] for rel in before["files"]})
 for specialty in specialties:
@@ -358,13 +367,13 @@ for specialty in specialties:
     assert dept in ids and target.name == specialty, "unexpected target for %s: %s" % (specialty, target)
     for rel in [r for r in before["files"] if r.startswith(specialty + "/")]:
         assert (old / rel.split("/", 1)[1]).is_file(), "old path does not open: %s" % rel
-print("ten real department folders: %s" % ", ".join(sorted(ids)))
+print("real department folders: %s" % ", ".join(sorted(ids)))
 print("specialties inside, every old workspace path opens: %d" % len(specialties))
 PY
   then
-    ok "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    ok "1-2. a real folder per physical department; specialties inside; every old workspace path opens"
   else
-    bad "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    bad "1-2. a real folder per physical department; specialties inside; every old workspace path opens"
   fi
 
   if "$PY" -B - "$state" "$COMPANY/digests-before.json" "$S23" <<'PY'

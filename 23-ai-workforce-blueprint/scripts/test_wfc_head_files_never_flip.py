@@ -36,10 +36,18 @@ VERSIONS = (1, 2, 3)
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
 
-# The ten department ids and one real specialty per department, read from the
-# committed naming map so the fixture can never drift from the layout it proves.
+# One real specialty per PHYSICAL department folder, read from the committed
+# naming map so the fixture can never drift from the layout it proves. The map
+# has eleven departments but only ten folders: CORE-02's `general` owns
+# general-task's WORK while its FOLDER stays under operations-delivery
+# (department_groups.PHYSICAL_HOME), so a box has no departments/general/. A
+# fixture that invented one would build a tree no box ever has, and
+# is_department_container rightly refuses it.
 GROUPS = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))["departments"]
-SPECIALTY_OF = {dept: card["specialties"][0] for dept, card in sorted(GROUPS.items())}
+SPECIALTY_OF = {}
+for _dept, _card in sorted(GROUPS.items()):
+    for _specialty in _card.get("specialties") or []:
+        SPECIALTY_OF.setdefault(department_groups.department_of(_specialty), _specialty)
 
 
 def _write(path, text="body\n"):
