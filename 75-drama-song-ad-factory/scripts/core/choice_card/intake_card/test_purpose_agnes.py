@@ -161,11 +161,15 @@ def test_purpose_is_first_and_carries_its_own_wording():
 
 def test_each_purpose_gets_the_right_follow_up_and_the_right_lengths():
     # choice 1: EPISODE LENGTH is the length question, in LENGTH's own slot
+    # DEC6 F8: AI MODELS no longer sits in the asked list (it rides the recap as
+    # a defaulted line), so the asked neighbour LENGTH's own slot points to is
+    # MUSIC -- the screen that follows it where LENGTH used to be.
     camp, _ = _plan(purpose=1)
     ids = _ids(camp)
     assert ids[0] == "purpose"
     assert "episode_length" in ids and "length" not in ids
-    assert ids.index("episode_length") == ids.index("models") + 1
+    assert ids.index("episode_length") == ids.index("music") - 1
+    assert ids.index("models") > ids.index("spend")   # AI MODELS: a recap line, not an asked screen
     assert _labels(camp, "episode_length") == [
         "60 seconds", "90 seconds", "2 minutes", "3 minutes", "5 minutes"]
     assert "shape" in ids

@@ -8,20 +8,32 @@ recognises which one a client reply belongs to, and posts the client's exact
 words back. It NEVER sends a Telegram or chat message itself.
 
 Subcommands
-  open   [--json]
-  match  --text TEXT [--json]
-  answer --ref Q-XXXXXX|ID --text TEXT --chat-id CHAT_ID --source-message-ref MSG_ID [--channel telegram|webchat] [--json]
+  open    [--json]
+  match   --text TEXT [--json]
+  answer  --ref Q-XXXXXX|ID --text TEXT --chat-id CHAT_ID --source-message-ref MSG_ID [--channel CHANNEL] [--json]
+  waiting [--json]
+  reply   --text TEXT --chat-id CHAT_ID --source-message-ref MSG_ID [--channel CHANNEL] [--json]
+
+waiting prints the one "waiting on you" list (the Command Center's /api/attention,
+E7): each item's code, title, plain text and link. When that route is missing on an
+older Command Center it falls back to the open owner questions.
+
+reply is the ONE door for a client reply. It finds the item by its code in the text
+(or the single open item) and posts to the right Command Center door: a question
+answer, or an approval decision (yes = approve, anything with a change word or no
+yes = changes). Any channel name is passed through.
 
 Exit codes
   0  success (answer applied, listing printed, or a question matched)
-  1  match found nothing / ambiguous (match only)
+  1  match found nothing / ambiguous, or reply does not know which item
   2  bad usage
   3  Command Center unreachable, or no MC_API_TOKEN on this box
   4  Command Center needs updating (the owner-questions route is missing)
   5  unknown question (404 from a Command Center that has the route)
-  6  already answered (409)
-  7  message not verified by the Command Center (422)
+  6  already answered (409) / approval door unreachable or refused
+  7  message not verified by the Command Center (422) / approval decision refused
   8  any other Command Center error
+  9  the item has no reply door here; its link says where to answer
 
 Python 3 standard library only. The token is read, sent as a bearer header and
 never printed.
@@ -107,9 +119,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
-SMR_FULL = re.compile(r"^(telegram|webchat):[^:\s]+:[^:\s]+$")
+SMR_FULL = re.compile(r"^([a-z0-9_-]{1,32}):[^:\s]+:[^:\s]+$")
 SMR_PART = re.compile(r"^[^:\s]+$")
+CHANNEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 REF_OK = re.compile(r"^(Q-[A-Z0-9]{4,12}|[A-Za-z0-9-]{8,64})$")
+YES_WORDS = ("yes", "yeah", "yep", "y", "ok", "okay", "sure", "approve", "approved",
+             "go ahead", "go for it", "do it", "looks good", "perfect", "yes please")
+CHANGE_WORDS = ("no", "nope", "not yet", "wait", "hold", "stop", "changes", "change",
+                "fix", "edit", "redo", "revise", "different")
+ATTENTION_PATH = "/api/attention"
+APPROVAL_DECISION_PATH = "/api/approval-requests/%s/chat-decision"
 
 
 class CCError(Exception):
@@ -219,39 +238,45 @@ def cmd_answer(args):
     if not args.text.strip():
         print("The answer text is empty.", file=sys.stderr)
         return 2
-    smr = args.source_message_ref.strip()
-    if not smr:
-        print("--source-message-ref is required (the real inbound message id).", file=sys.stderr)
+    smr, problem = _source_ref(args.chat_id, args.source_message_ref, args.channel)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
-    if SMR_FULL.match(smr):
-        if smr.split(":", 1)[0] != args.channel:
-            print("--source-message-ref starts with a different channel than --channel.", file=sys.stderr)
-            return 2
-    else:
-        chat = (args.chat_id or "").strip()
-        if not chat:
-            print("--chat-id is required when --source-message-ref is only the message id "
-                  "(use the client's chat id for this message).", file=sys.stderr)
-            return 2
-        if not SMR_PART.match(chat) or not SMR_PART.match(smr):
-            print("--chat-id and --source-message-ref must have no spaces or colons.", file=sys.stderr)
-            return 2
-        smr = "%s:%s:%s" % (args.channel, chat, smr)
     ref = args.ref.strip()
     if ref[:2].upper() == "Q-":
         ref = ref.upper()
     if ".." in ref or not REF_OK.match(ref):
         print("--ref must look like Q-ABC123 or a question id.", file=sys.stderr)
         return 2
+    return _post_answer(ref, args.text, args.channel, smr, args.json)
+
+def _source_ref(chat_id, message_id, channel):
+    """'<channel>:<chat>:<message>' from the pieces, or (None, why it is wrong)."""
+    smr = (message_id or "").strip()
+    if not smr:
+        return None, "--source-message-ref is required (the real inbound message id)."
+    full = SMR_FULL.match(smr)
+    if full:
+        if full.group(1) != channel:
+            return None, "--source-message-ref starts with a different channel than --channel."
+        return smr, None
+    chat = (chat_id or "").strip()
+    if not chat:
+        return None, ("--chat-id is required when --source-message-ref is only the message id "
+                      "(use the client's chat id for this message).")
+    if not SMR_PART.match(chat) or not SMR_PART.match(smr):
+        return None, "--chat-id and --source-message-ref must have no spaces or colons."
+    return "%s:%s:%s" % (channel, chat, smr), None
+
+def _post_answer(ref, text, channel, smr, as_json):
     path = "/api/owner-questions/%s/chat-answer" % urllib.parse.quote(ref, safe="")
-    body = {"answer": args.text, "channel": args.channel,
-            "source_message_ref": smr}
+    body = {"answer": text, "channel": channel, "source_message_ref": smr}
     status, parsed, _ = _request("POST", path, body)
     if status == 200:
         if not (isinstance(parsed, dict) and parsed.get("success") is True):
             raise CCError(8, "The Command Center did not confirm the answer was saved.")
         out = parsed
-        print(json.dumps(out) if args.json else
+        print(json.dumps(out) if as_json else
               "Answer recorded for %s%s." % (ref, "" if out.get("applied") is not False else
                                               " (recorded, not yet applied)"))
         return 0
@@ -265,6 +290,119 @@ def cmd_answer(args):
         raise CCError(7, "The Command Center could not verify that chat message: %s" %
                       _msg(parsed, "message not verified"))
     raise CCError(8, "Command Center returned HTTP %s: %s" % (status, _msg(parsed, "error")))
+
+def list_waiting():
+    """The E7 one list. (rows, from_attention): falls back to open questions on an older box."""
+    status, parsed, _ = _request("GET", ATTENTION_PATH)
+    if status == 200 and isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+        return parsed, True
+    if not _is_route_missing(status, parsed) and status != 404:
+        raise CCError(8, "Command Center returned HTTP %s for the waiting list." % status)
+    return {"count": len(list_open()), "items": [
+        {"code": q.get("short_code") or q.get("id"), "source": "question",
+         "title": q.get("task_title") or q.get("question", ""), "text": _show(q),
+         "link": "/tasks/all"} for q in list_open()]}, False
+
+def cmd_waiting(args):
+    listing, from_attention = list_waiting()
+    if args.json:
+        print(json.dumps(listing))
+        return 0
+    items = listing.get("items") or []
+    if not items:
+        print("Nothing is waiting on the client.")
+        return 0
+    for it in items:
+        print("%s  %s\n%s\nOpen it: %s" % (it.get("code"), it.get("title", ""),
+                                           it.get("text", ""), it.get("link", "")))
+    return 0
+
+def _norm(text):
+    return re.sub(r"\s+", " ", (text or "").lower())
+
+def _has_word(text, words):
+    return any(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), text) for w in words)
+
+def _decision_for(text):
+    """A yes is a yes word with no change word; anything unclear is changes, never an approval."""
+    t = _norm(text).replace("n't", " not")
+    if _has_word(t, CHANGE_WORDS):
+        return "changes"
+    return "approve" if _has_word(t, YES_WORDS) else "changes"
+
+def _find_item(items, text):
+    """The item whose code the text carries, the single item, or (None, why)."""
+    low = _norm(text)
+    for it in items:
+        code = str(it.get("code") or "")
+        if code and _has_word(low, [code.lower()]):
+            return it, None
+    if len(items) == 1:
+        return items[0], None
+    if not items:
+        return None, "Nothing is waiting on the client, so there is no reply door for this message."
+    return None, ("More than one item is waiting (%s); ask the client once which one, then run "
+                  "reply with that item's code." % ", ".join(str(i.get("code")) for i in items))
+
+def cmd_reply(args):
+    if not args.text.strip():
+        print("The reply text is empty.", file=sys.stderr)
+        return 2
+    channel = args.channel.strip().lower()
+    if not CHANNEL_RE.match(channel):
+        print("--channel must be a short lowercase name such as telegram, webchat, sms, whatsapp.",
+              file=sys.stderr)
+        return 2
+    smr, problem = _source_ref(args.chat_id, args.source_message_ref, channel)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    listing, _ = list_waiting()
+    item, problem = _find_item(listing.get("items") or [], args.text)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    source, code = item.get("source"), str(item.get("code") or "")
+    if source == "question":
+        return _post_answer(code, args.text, channel, smr, args.json)
+    if source == "approval":
+        request_id = str(item.get("key") or "").split(":", 1)[-1]
+        if not re.match(r"^[A-Za-z0-9_-]{6,128}$", request_id):
+            print("The waiting list gave no usable approval id for %s; open %s instead." %
+                  (code, item.get("link") or "/approvals"), file=sys.stderr)
+            return 9
+        return _post_decision(request_id, code, args.text, channel, smr, args.json)
+    print("%s has no reply door here. Send the client to %s to answer it." %
+          (code, item.get("link") or "the Command Center"), file=sys.stderr)
+    return 9
+
+def _post_decision(request_id, code, text, channel, smr, as_json):
+    decision = _decision_for(text)
+    body = {"decision": decision, "channel": channel, "source_message_ref": smr,
+            "verification_class": "recorded_consent_not_cryptographically_sealed",
+            "received_at": _now(), "verbatim_text": text[:2000]}
+    note = text.split(":", 1)[1].strip() if ":" in text else text.strip()
+    if decision == "changes" and note:
+        body["note"] = note[:2000]
+    path = APPROVAL_DECISION_PATH % urllib.parse.quote(request_id, safe="")
+    status, parsed, _ = _request("POST", path, body)
+    if status == 200 and isinstance(parsed, dict):
+        print(json.dumps(parsed) if as_json else
+              "Reply recorded for %s (%s)." % (code, decision))
+        return 0
+    if _is_route_missing(status, parsed):
+        raise CCError(4, NEEDS_UPDATE)
+    if status == 409:
+        raise CCError(6, "That approval was already answered (%s)." % _msg(parsed, "conflict"))
+    if status == 422:
+        raise CCError(7, "The Command Center could not verify that chat message: %s" %
+                      _msg(parsed, "message not verified"))
+    raise CCError(6, "Command Center returned HTTP %s for the approval reply: %s" %
+                  (status, _msg(parsed, "error")))
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def build_parser():
@@ -280,8 +418,16 @@ def build_parser():
     a.add_argument("--text", required=True)
     a.add_argument("--source-message-ref", required=True)
     a.add_argument("--chat-id", default="", help="the client's chat id for the inbound message")
-    a.add_argument("--channel", default="telegram", choices=["telegram", "webchat"])
+    a.add_argument("--channel", default="telegram", help="telegram, webchat, sms, ... (kept as sent)")
     a.add_argument("--json", action="store_true")
+    w = sub.add_parser("waiting", help="the one waiting-on-you list (E7)")
+    w.add_argument("--json", action="store_true")
+    r = sub.add_parser("reply", help="the one door: post a client reply to the right Command Center door")
+    r.add_argument("--text", required=True, help="the client's words, verbatim")
+    r.add_argument("--source-message-ref", required=True)
+    r.add_argument("--chat-id", default="", help="the client's chat id for the inbound message")
+    r.add_argument("--channel", default="telegram", help="telegram, webchat, sms, ... (kept as sent)")
+    r.add_argument("--json", action="store_true")
     return p
 
 
@@ -291,7 +437,8 @@ def main(argv=None):
     except SystemExit as e:
         return 2 if e.code else 0
     try:
-        return {"open": cmd_open, "match": cmd_match, "answer": cmd_answer}[args.cmd](args)
+        return {"open": cmd_open, "match": cmd_match, "answer": cmd_answer,
+                "waiting": cmd_waiting, "reply": cmd_reply}[args.cmd](args)
     except CCError as e:
         print(e.message, file=sys.stderr)
         return e.code
