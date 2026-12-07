@@ -1,4 +1,9 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.25 - 2026-12-07 - finalized holds never re-run the paid generator (DEC6 FIN-A fix-r3)
+
+- `scripts/run-closeout.sh` `generate_rate_gate`: a key listed in `.closeoutFinalizedHolds` is skipped-only (GATE result `held`, not re-added to `.qualityHeld`) -- the finalize branch removes the key from `.qualityHeld`, so a later closeout fire used to fall through and spend the paid backend again (supervisor-QC defect 4 at bf956591f; reproduced: pre-fix head re-ran the video generator 3x on the fire after finalization, fixed head runs it 0x).
+- `scripts/test-closeout-watchdog.sh` T5 re-pointed at the shipped skip-only missing-kie.ai-key rule (FIN-2): the test now proves the QC gate is passed INTO the preflight chain (missing-key legs skipped, run stops at the downstream missing-verifier gate) instead of asserting main's old fail-closed `preflight: KIE_API_KEY` rule, which made main's watchdog 32/1.
+
 ## v13.2.24 - 2026-12-06 - celebrate first, nothing blocks anything else (DEC6 FIN-A)
 
 - `scripts/run-closeout.sh`: stage one (announcement, org chart, Command Center link) is sent as soon as the build is done; stage-two items (picture two, video, Notion guide) each land alone with their own follow-up message.

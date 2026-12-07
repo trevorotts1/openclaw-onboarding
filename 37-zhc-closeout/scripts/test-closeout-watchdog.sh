@@ -342,16 +342,24 @@ if [[ -f "$RUN_CLOSEOUT" ]]; then
     \"closeoutStatus\": \"pending\"
   }"
 
-  # Require evidence that the runner reached the NEXT gate. A pending state
-  # alone can also mean an earlier identity guard refused this fixture.
+  # Evidence that the runner reached the NEXT gate. FIN-2 (v13.2.24) changed the
+  # missing-kie.ai-key rule from fail-closed to SKIP-ONLY: a missing key skips
+  # just the kie.ai legs (picture two, celebration video, visual-intelligence
+  # set); stage one (the announcement, the org chart drawn locally, the Command
+  # Center link) and Notion still run. In this hermetic fixture there is no
+  # verify-zhc-standard.sh, which is the gate AFTER the missing-key preflight --
+  # so the run must now stop at the downstream verifier (blocked-verifier-missing)
+  # instead of dying at the missing-key preflight the way it used to. Reaching
+  # that downstream gate IS the proof the QC gate above was passed through:
+  # if the gate had refused, this run would never get past it (it would write
+  # closeoutBlockers STUCK_QC_FAILED instead of running the preflights).
   KIE_API_KEY="" NOTION_API_TOKEN="" run_script bash "$RUN_CLOSEOUT" >/dev/null 2>&1 || true
 
   cs=$(read_state_field '.closeoutStatus')
-  reason=$(read_state_field '.closeoutFailureReason')
-  if [[ "$cs" == "failed" && "$reason" == "preflight: KIE_API_KEY env var not set" ]]; then
-    pass "T5: QC gate passed and the expected missing-key preflight recorded its failure"
+  if [[ "$cs" == "blocked-verifier-missing" ]]; then
+    pass "T5: QC gate passed; the run proceeded past it into the preflight chain (missing kie.ai key is now SKIP-ONLY per FIN-2) and stopped at the missing ZHC-standard verifier as expected"
   else
-    fail "T5: closeoutStatus='$cs', reason='$reason' (expected the downstream missing-key preflight)"
+    fail "T5: closeoutStatus='$cs' (expected blocked-verifier-missing: the QC gate allowed the run into the preflight chain, the missing key skipped only the kie.ai legs, and the fixture has no verify-zhc-standard.sh)"
   fi
 else
   skip_test "T5: run-closeout.sh not found at $RUN_CLOSEOUT"

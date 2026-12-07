@@ -868,6 +868,22 @@ generate_rate_gate() {
   eval "GATE_${name}_ATTEMPTS=0"
   eval "GATE_${name}_RC=0"
 
+  # Supervisor-QC defect 4: a hold that has already been FINALIZED (the 3-day
+  # quality loop below is exhausted, one operator summary is owed) must never
+  # re-run the paid generator on the next closeout fire. Finalization removes
+  # the key from .qualityHeld, so the held-list guard further down cannot see
+  # it any more; .closeoutFinalizedHolds -- the ledger THIS finalize branch
+  # writes -- is the authoritative record. Read it the same way the closeout
+  # does (a key match on the ledger array) and skip-only, exactly like the
+  # held items: GATE result stays "held" so the delivery steps and the final
+  # verification keep treating the leg as not-produced, without spending the
+  # paid backend again. The item is still named once in the operator summary.
+  _zhc_fin_hold="$(state_get '.closeoutFinalizedHolds // [] | map(select(.key == "'"${key}"'")) | first // empty')"
+  if [[ -n "$_zhc_fin_hold" ]]; then
+    log "INFO" "gate[$key]: hold already finalized (at $(state_get '.closeoutFinalizedHolds // [] | map(select(.key == "'"${key}"'")) | first | .finalizedAt // empty')) -- skip-only, the paid generator is never re-run on a finalized hold"
+    eval "GATE_${name}_RESULT=held"
+    return 0
+  fi
   # FIN-B (v12.7.0): a held item is retried ONCE A DAY for three days, then it is
   # listed once in the operator summary with its best score and stops blocking the
   # closeout. The 8.5 mark itself is unchanged. Prior behavior: "awaiting operator
