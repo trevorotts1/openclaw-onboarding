@@ -156,8 +156,12 @@ state_of "$B3"
 B4="$WORK/box-pending"
 rr028_make_box "$B4"
 state_of "$B4"
-[ "$STATE" = "ENROLLED_PENDING" ] && [ "$REASON" = "cron_absent" ] \
-  && ok "ENROLLED_PENDING: enrolled but no cron (reason=$REASON)" || bad "ENROLLED_PENDING absent" "$STATE/$REASON"
+# RR-E15a: the every-2-minute pick-up job is retired, so an enrolled box with
+# no such job is the INTENDED state — SCHEDULED (no receipt yet), reason
+# pickup_retired — never a pending step waiting for a job that must not exist.
+[ "$STATE" = "SCHEDULED" ] && [ "$REASON" = "pickup_retired" ] \
+  && ok "SCHEDULED: enrolled, no pick-up job, reason names the retirement (reason=$REASON)" \
+  || bad "SCHEDULED pickup_retired" "$STATE/$REASON"
 
 B5="$WORK/box-nodereq"
 rr028_make_box "$B5"
@@ -553,7 +557,9 @@ rr028_make_box "$B20"
 : > "$B20/.openclaw/skills/65-rescue-receiver/.wired-v99.0.0"
 : > "$B20/.openclaw/skills/65-rescue-receiver/.wired-v1.2.3"
 state_of "$B20"
-[ "$STATE" = "ENROLLED_PENDING" ] && [ "$REASON" = "cron_absent" ] \
+# A `.wired-<version>` sentinel is NEVER evidence of a scheduling; with the
+# pick-up job retired, no sentinel can make a box look retired-and-done either.
+[ "$STATE" = "SCHEDULED" ] && [ "$REASON" = "pickup_retired" ] \
   && ok "a .wired-<version> sentinel is NEVER evidence of a scheduled cron (state=$STATE)" \
   || bad "sentinel mistaken for scheduling" "$STATE/$REASON"
 # Static guard: the engine's CODE must not read any version marker at all
@@ -693,23 +699,28 @@ BW="$WEIRD/box"
 rr028_make_box "$BW"
 [ -f "$BW/.openclaw/skills/65-rescue-receiver/rescue-poll.sh" ] \
   && ok "a box root containing spaces, ';' and \$( ) installs normally" || bad "weird root install failed"
-# Register through the same weird root and inspect the REAL argv vector of the
-# mock CLI: the poll path must arrive as ONE element (the path contains a
-# space, so a re-split would show two fragments and a wrong --command value).
+# RR-E15a: the every-2-minute pick-up job is retired, so wire.sh registers NO
+# poll cron any more — the register path it still drives is the TWO DAILY jobs
+# (rr-intake-auth-check, rr-escalate-flush). Those are the same argv path under
+# test here, so the weird-root assertions moved onto THEM: the recorded `cron
+# add` for a daily job must still carry the whole spaced box path as ONE argv
+# element, with --name its own element, and the stored job must round-trip the
+# full command. rr028_argv_blocks excludes the daily adds by design (they are
+# not the poll job), so the vectors come from rr028_aux_argv.
 printf '{"jobs":[]}' > "$BW/jobs.json"
 rr028_wire "$BW" >/dev/null 2>&1
-WANT_CMD="sh $BW/.openclaw/skills/65-rescue-receiver/rescue-poll.sh"
-ADD_BLOCK="$(rr028_argv_blocks "$BW" | grep -F -e '--name' | head -1 || true)"
+ADD_BLOCK="$(rr028_aux_argv "$BW" | grep -F -e 'rr-intake-auth-check' | head -1 || true)"
 if [ -z "$ADD_BLOCK" ]; then
   bad "no cron add argv was recorded for the weird-root box"
 else
   printf '%s' "$ADD_BLOCK" | tr '\037' '\n' > "$WORK/add-argv.txt"
-  if grep -qxF -- "$WANT_CMD" "$WORK/add-argv.txt"; then
-    ok "the cron --command argument is ONE argv element carrying the spaced poll path"
+  WANT_AUTH="bash $BW/.openclaw/skills/65-rescue-receiver/rr-intake-auth-check.sh"
+  if grep -qxF -- "$WANT_AUTH" "$WORK/add-argv.txt"; then
+    ok "the cron --command argument is ONE argv element carrying the spaced daily-check path"
   else
-    bad "poll path was split/altered in argv" "$(grep -c . "$WORK/add-argv.txt") elements"
+    bad "daily-check path was split/altered in argv" "$(grep -c . "$WORK/add-argv.txt") elements"
   fi
-  if grep -qxF -- '--name' "$WORK/add-argv.txt" && grep -qxF -- 'rescue-rr-box-poll' "$WORK/add-argv.txt"; then
+  if grep -qxF -- '--name' "$WORK/add-argv.txt" && grep -qxF -- 'rr-intake-auth-check' "$WORK/add-argv.txt"; then
     ok "the cron --name argument is its own argv element (no string re-splitting)"
   else
     bad "--name/--value not separate argv elements"
@@ -721,8 +732,11 @@ ls "$WEIRD" 2>/dev/null | grep -q 'PWNED' && bad "injection: a PWNED file appear
 # Read through rr028_stored_command -- the SAME order the engine readback uses --
 # because `payload.command` is a field the real CLI never populates, and reading
 # it directly is how this battery once agreed with a double that was wrong.
-SCMD="$(rr028_stored_command "$BW/jobs.json")"
-if [ -n "$SCMD" ] && [ "$SCMD" != "${SCMD% *}" ] && [ "$SCMD" = "$WANT_CMD" ]; then
+# RR-E15a: the stored job is the DAILY check now (the poll job is retired), so
+# the round-trip reads the aux store the mock writes daily jobs to.
+SCMD="$(rr028_stored_command "$BW/jobs.json.aux")"
+WANT_AUTH="bash $BW/.openclaw/skills/65-rescue-receiver/rr-intake-auth-check.sh"
+if [ -n "$SCMD" ] && [ "$SCMD" != "${SCMD% *}" ] && [ "$SCMD" = "$WANT_AUTH" ]; then
   ok "the job the mock STORED carries the full spaced command (round-trip intact)"
 else
   bad "stored job command is truncated or split" "[$SCMD]"

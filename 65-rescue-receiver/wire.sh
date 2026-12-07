@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# 65-rescue-receiver/wire.sh — idempotent box-side wiring for the RR coaching poll.
-# Registers the */2-minute command cron ONLY when the box is enrolled
-# (RR_RECEIVER_URL + RR_BOX_TOKEN present in <ocroot>/secrets/.env).
+# 65-rescue-receiver/wire.sh — idempotent box-side wiring for the RR receiver.
+# RR-E15a: the every-2-minute pick-up job is RETIRED. This script never
+# registers it. On every install and update pass it REMOVES an existing one by
+# exact name only (rescue-rr-box-poll, legacy rescue-rangers-poll) through the
+# engine's guarded removal, and keeps the two sending-leg jobs (the 5-minute
+# re-send rr-escalate-flush and the daily rr-intake-auth-check). The removal
+# never depends on the enrollment store or on rescue-poll.sh existing, and runs
+# whenever the openclaw command is found.
 #
 # RR-027 credential hygiene: enrollment values are PARSED out of the store
 # with the SHARED dotenv parser (shared-utils/rescue-env.sh) — this script
@@ -142,10 +147,12 @@ if command -v ocd_target >/dev/null 2>&1; then
   ocd_state_db || true
 fi
 
-if [ ! -f "$_SECRETS" ] || [ ! -f "$_POLL" ]; then
-  echo "65-rescue-receiver: secrets file or rescue-poll.sh missing; nothing to wire" >&2
-  _wire_status false secrets_or_poll_missing
-  exit 0
+# RR-E15a: neither the store nor the pick-up script gates this pass any more.
+# The store is read when it exists; the retirement never needs either file.
+_STORE_OK=0
+[ -f "$_SECRETS" ] && _STORE_OK=1
+if [ "$_STORE_OK" = "0" ]; then
+  echo "65-rescue-receiver: enrollment store not present ($_SECRETS); enrollment read skipped" >&2
 fi
 
 # Parse ONLY the required enrollment values — never the whole store, never
@@ -155,9 +162,11 @@ RR_RECEIVER_URL=""
 RR_BOX_TOKEN=""
 RR_BOX_SLUG=""
 _rc_url=0; _rc_tok=0; _rc_slug=0
-RR_RECEIVER_URL=$(rescue_env_get "$_SECRETS" RR_RECEIVER_URL); _rc_url=$?
-RR_BOX_TOKEN=$(rescue_env_get "$_SECRETS" RR_BOX_TOKEN); _rc_tok=$?
-RR_BOX_SLUG=$(rescue_env_get "$_SECRETS" RR_BOX_SLUG); _rc_slug=$?
+if [ "$_STORE_OK" = "1" ]; then
+  RR_RECEIVER_URL=$(rescue_env_get "$_SECRETS" RR_RECEIVER_URL); _rc_url=$?
+  RR_BOX_TOKEN=$(rescue_env_get "$_SECRETS" RR_BOX_TOKEN); _rc_tok=$?
+  RR_BOX_SLUG=$(rescue_env_get "$_SECRETS" RR_BOX_SLUG); _rc_slug=$?
+fi
 case "$_rc_url$_rc_tok$_rc_slug" in
   *2*)
     echo "65-rescue-receiver: secrets store unreadable ($_SECRETS) — poll cron NOT registered" >&2
@@ -172,16 +181,23 @@ if [ "$_rc_url" = 3 ] || [ "$_rc_tok" = 3 ] || [ "$_rc_slug" = 3 ] \
   # malformed lines are a NEW visible failure with the reason already on
   # stderr from the parser (line numbers named, values never printed).
   if [ "$_rc_url" = 3 ] || [ "$_rc_tok" = 3 ] || [ "$_rc_slug" = 3 ]; then
-    echo "65-rescue-receiver: malformed enrollment config in $_SECRETS (see rescue-env lines above) — poll cron NOT registered" >&2
+    echo "65-rescue-receiver: malformed enrollment config in $_SECRETS (see rescue-env lines above)" >&2
     _wire_status false enrollment_malformed
     exit 1
   fi
 fi
-# Enrollment values stay NON-exported for the rest of this script: the token is
-# only EXISTENCE-checked here, and the poll re-reads the store itself at every
-# fire (the cron carries no credential — the cron command is just the poll
-# script path). The slug is not used by the wiring path at all.
-#
+# Enrollment values must NOT be in this process's environment when ANY child
+# runs: RR-027 pins that no `openclaw` child ever sees the store's token, and
+# this process itself is such a child's parent — every `cron list`/`cron rm`
+# the retire pass below shells inherits nothing. The values are existence-checked
+# HERE into a name-only summary, then dropped from the environment before the
+# first CLI invocation.
+_MISSING_ENROLL=""
+[ -n "${RR_RECEIVER_URL:-}" ] || _MISSING_ENROLL="$_MISSING_ENROLL RR_RECEIVER_URL"
+[ -n "${RR_BOX_TOKEN:-}" ]    || _MISSING_ENROLL="$_MISSING_ENROLL RR_BOX_TOKEN"
+[ -n "${RR_BOX_SLUG:-}" ]     || _MISSING_ENROLL="$_MISSING_ENROLL RR_BOX_SLUG"
+_MISSING_ENROLL="${_MISSING_ENROLL# }"
+unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
 # RR-028 requirement 4: slug AND token AND URL must all RESOLVE before a cron is
 # registered. Registering a poller for a box the poll itself would dark-exit
 # (rescue-poll.sh requires all three) is a false success, so the wiring gate is
@@ -348,43 +364,6 @@ register_escalate_flush_cron() {
   return 0
 }
 
-if [ -z "${RR_RECEIVER_URL:-}" ] || [ -z "${RR_BOX_TOKEN:-}" ] || [ -z "${RR_BOX_SLUG:-}" ]; then
-  # Report WHY, by NAME, from the engine's explicit state machine when it is
-  # installed; otherwise fall back to the historical prose line.
-  _ENGINE_EARLY=""
-  for _cand in "$_OCROOT/skills/shared-utils/rr-readiness.sh" \
-               "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/shared-utils/rr-readiness.sh"; do
-    [ -n "$_cand" ] && [ -f "$_cand" ] && { _ENGINE_EARLY="$_cand"; break; }
-  done
-  _MISSING_EARLY=""
-  [ -n "${RR_RECEIVER_URL:-}" ] || _MISSING_EARLY="$_MISSING_EARLY RR_RECEIVER_URL"
-  [ -n "${RR_BOX_TOKEN:-}" ]    || _MISSING_EARLY="$_MISSING_EARLY RR_BOX_TOKEN"
-  [ -n "${RR_BOX_SLUG:-}" ]     || _MISSING_EARLY="$_MISSING_EARLY RR_BOX_SLUG"
-  if [ -n "$_ENGINE_EARLY" ]; then
-    # shellcheck disable=SC1090
-    . "$_ENGINE_EARLY"
-    # Enrollment-only resolution for the STATE machine. RRX-012: the cron view
-    # is still not consulted for readiness here, but an unenrolled box now
-    # registers the two daily jobs (intake check + outbox flush) and no poll.
-    rrr_tools_resolve
-    rrr_enrollment_resolve "$_SECRETS"
-    rrr_evaluate
-    echo "65-rescue-receiver: readiness=$RRR_STATE reason=$RRR_REASON detail=$RRR_DETAIL"
-  else
-    echo "65-rescue-receiver: box not enrolled (missing:${_MISSING_EARLY}) — poll cron NOT registered"
-  fi
-  unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
-  # RRX-012: a box that is not enrolled on the reply leg can still SEND cases.
-  # It gets the daily check of the sending channel and the outbox flush too.
-  if [ -n "$_OC_BIN" ]; then
-    register_intake_auth_cron
-    register_escalate_flush_cron
-  fi
-  _wire_status false not_enrolled
-  exit 0
-fi
-unset RR_RECEIVER_URL RR_BOX_TOKEN RR_BOX_SLUG
-
 # ---------------------------------------------------------------------------
 # RR-028 engine. Absent (an older skills bundle, or a self-test fixture that
 # ships only the RR-027 helper) => keep the historical registration path and
@@ -396,12 +375,6 @@ for _cand in "$_OCROOT/skills/shared-utils/rr-readiness.sh" \
              "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../shared-utils/rr-readiness.sh"; do
   [ -n "$_cand" ] && [ -f "$_cand" ] && { _ENGINE="$_cand"; break; }
 done
-
-if [ -z "$_OC_BIN" ]; then
-  echo "65-rescue-receiver: openclaw CLI not found" >&2
-  _wire_status false cli_not_found
-  exit 1
-fi
 
 # The engine is SOURCED here — definitions only; `rrr_init` and the reconcile
 # ladder still run below, in order — because the legacy cleanup immediately
@@ -428,73 +401,102 @@ if [ -n "$_ENGINE" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Legacy cleanup MUST precede the canonical reconciliation below, or boxes
-# wired under the old name accumulate a second poller every time this script
-# runs (both crons firing = double delivery).
-#
-# AD-6 (RR-028 review): this is the ONE removal outside the reconcile ladder, so
-# it asks the LADDER'S OWN question first — `rrr_cron_removable` against the
-# engine's own two-view readback of the legacy name. A legacy job is therefore
-# removed only when the CLI's OWN listing shows it, its enabled bit was
-# OBSERVED, and it was observed enabled (never disabled). A legacy job that is
-# disabled, or whose enabled bit no view reports, is LEFT IN PLACE and said so —
-# deleting it would destroy operator intent exactly as re-enabling it would.
-# (The historical `cron list --json | grep` + unconditional `cron rm` removed
-# whatever the DEFAULT listing showed, which on a build whose default listing
-# includes disabled jobs — or whose rows omit the enabled bit — is the same
-# destruction class as AD-2/AD-7.)
-#
-# Without the engine there is no guarded readback, so no removal is attempted:
-# wire.sh and the engine ship together, and a bundle that cannot check the
-# switch state must not delete a job on a guess.
+# rrr_retire_pickup <exact-name> — RR-E15a. Removes every ENABLED job carrying
+# that EXACT name through the engine's own guarded removal `rrr_cron_removable`
+# (the CLI's OWN listing must show the id with an OBSERVED enabled=true). A job
+# the owner switched off, or whose switch state no view reports, is LEFT and
+# reported in one line. Names are matched whole; the operator rescue desk's
+# jobs (rr-repair-desk-*) can never match.
 # ---------------------------------------------------------------------------
-if [ "$_RRR_LOADED" = "1" ]; then
-  _RRR_NAME_KEEP="$RRR_NAME"
-  RRR_NAME="$_LEGACY_NAME"
+rrr_retire_pickup() {
+  _retire_name="$1"
+  [ -n "${_OC_BIN:-}" ] || return 0
+  if [ "${_RRR_LOADED:-0}" != "1" ]; then
+    _cron_count "$_retire_name" || true
+    [ "$_CRON_N" = "0" ] && return 0
+    echo "65-rescue-receiver: retired pick-up job $_retire_name is present or unknown but the RR-028 engine is not installed, so its switch state cannot be read — NOT removed" >&2
+    return 0
+  fi
+  _retire_keep="$RRR_NAME"
+  RRR_NAME="$_retire_name"
   rrr_cron_readback || true
   rrr_cron_eval
-  RRR_NAME="$_RRR_NAME_KEEP"
-  for _LEGACY_ID in $RRR_CRON_IDS; do
-    if rrr_cron_removable "$_LEGACY_ID"; then
-      if "$_OC_BIN" cron rm "$_LEGACY_ID" >&2; then
-        echo "65-rescue-receiver: removed legacy cron $_LEGACY_NAME (id $_LEGACY_ID)"
+  RRR_NAME="$_retire_keep"
+  for _retire_id in $RRR_CRON_IDS; do
+    if rrr_cron_removable "$_retire_id"; then
+      if "$_OC_BIN" cron rm "$_retire_id" >&2; then
+        echo "65-rescue-receiver: removed retired pick-up job $_retire_name (id $_retire_id)"
       else
-        echo "65-rescue-receiver: legacy cron $_LEGACY_NAME rm FAILED (id $_LEGACY_ID); left in place" >&2
+        echo "65-rescue-receiver: retired pick-up job $_retire_name rm FAILED (id $_retire_id); left in place, the next pass retries" >&2
       fi
     else
-      echo "65-rescue-receiver: legacy cron $_LEGACY_NAME (id $_LEGACY_ID) NOT removed — the CLI's own listing must show the row with an OBSERVED enabled=true before this script may delete it (never-seen-DISABLED is not proof of enabled), and this readback does not, so deleting it could destroy a job the operator switched off" >&2
+      echo "65-rescue-receiver: retired pick-up job $_retire_name (id $_retire_id) NOT removed — the owner switched it off, or its switch state cannot be read; left exactly as the owner left it" >&2
     fi
   done
-elif _cron_count "$_LEGACY_NAME"; then
-  echo "65-rescue-receiver: legacy cron $_LEGACY_NAME is present or unknown but the RR-028 engine is NOT installed, so its enabled state cannot be checked — NOT removed (remove it by hand if it is genuinely yours)" >&2
+  return 0
+}
+
+# RR-E15a: the retirement runs BEFORE any gate below can exit — enrolled or
+# not, whether or not rescue-poll.sh exists. RR-E15d deletes that script, and an
+# early exit on it would leave the job firing a missing file forever.
+rrr_retire_pickup "$_NAME"
+rrr_retire_pickup "$_LEGACY_NAME"
+
+if [ -n "$_MISSING_ENROLL" ]; then
+  # Report WHY, by NAME, from the engine's explicit state machine when it is
+  # installed; otherwise fall back to the historical prose line. The enrollment
+  # values themselves left the environment above (RR-027: no CLI child ever
+  # inherits them), so only the NAMES of what is missing are reported.
+  _ENGINE_EARLY=""
+  for _cand in "$_OCROOT/skills/shared-utils/rr-readiness.sh" \
+               "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/shared-utils/rr-readiness.sh"; do
+    [ -n "$_cand" ] && [ -f "$_cand" ] && { _ENGINE_EARLY="$_cand"; break; }
+  done
+  _MISSING_EARLY="$_MISSING_ENROLL"
+  if [ -n "$_ENGINE_EARLY" ]; then
+    # shellcheck disable=SC1090
+    . "$_ENGINE_EARLY"
+    # Enrollment-only resolution for the STATE machine. RRX-012: the cron view
+    # is still not consulted for readiness here, but an unenrolled box now
+    # registers the two daily jobs (intake check + outbox flush) and no poll.
+    rrr_tools_resolve
+    rrr_enrollment_resolve "$_SECRETS"
+    rrr_evaluate
+    echo "65-rescue-receiver: readiness=$RRR_STATE reason=$RRR_REASON detail=$RRR_DETAIL"
+  else
+    echo "65-rescue-receiver: box not enrolled (missing:${_MISSING_EARLY}) — poll cron NOT registered"
+  fi
+  # RRX-012: a box that is not enrolled on the reply leg can still SEND cases.
+  # It gets the daily check of the sending channel and the outbox flush too.
+  if [ -n "$_OC_BIN" ]; then
+    register_intake_auth_cron
+    register_escalate_flush_cron
+  fi
+  _wire_status false not_enrolled
+  exit 0
 fi
 
-if [ -n "$_ENGINE" ]; then
+if [ -z "$_OC_BIN" ]; then
+  echo "65-rescue-receiver: openclaw CLI not found" >&2
+  _wire_status false cli_not_found
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# RR-E15a: the every-2-minute pick-up job is retired. Nothing below registers
+# it. Readiness is REPORTED (never reconciled): the state machine runs with the
+# retirement flag, so the absence of that job is the intended state, not a
+# pending step. A verified receipt still proves the receiver end to end.
+# ---------------------------------------------------------------------------
+if [ "$_RRR_LOADED" = "1" ]; then
+  RRR_RETIRED=1
   rrr_init "$_OCROOT" "$_SECRETS" "$_POLL" "$_OCROOT/state/rr-receiver"
-  rrr_cron_reconcile
-  _recon_rc=$RRR_RECONCILE_RC
-  case "$_recon_rc" in
-    0) echo "65-rescue-receiver: cron $_NAME reconciled and READ BACK (action=$RRR_RECONCILE_ACTION state=$RRR_RECONCILE_STATE)" ;;
-    3) echo "65-rescue-receiver: cron $_NAME could NOT be read back ($RRR_RECONCILE_STATE) — nothing claimed" >&2 ;;
-    4) echo "65-rescue-receiver: cron $_NAME NOT proven after reconciliation ($RRR_RECONCILE_STATE)" >&2 ;;
-    6) echo "65-rescue-receiver: cron $_NAME NOT mutated — $RRR_RECONCILE_STATE (operator intent respected)" >&2 ;;
-    7) echo "65-rescue-receiver: cron mutation command FAILED ($RRR_RECONCILE_STATE)" >&2 ;;
-    8) case "$RRR_RECONCILE_STATE" in
-         enabled_unobservable) echo "65-rescue-receiver: cron $_NAME NOT touched — $RRR_RECONCILE_STATE: no view reported this job's enabled bit, so it cannot be told apart from a job the operator switched OFF; nothing was edited, replaced or removed (fail-closed refusal)" >&2 ;;
-         *) echo "65-rescue-receiver: cron $_NAME NOT registered — $RRR_RECONCILE_STATE: this readback cannot prove the name is free (a DISABLED job would be hidden), so adding could create a second ENABLED poller beside an operator-disabled one (fail-closed refusal, nothing mutated)" >&2 ;;
-       esac ;;
-  esac
-  # Re-observe after the reconciliation so the reported state is the state the
-  # readback now shows (never the state the mutation intended).
-  rrr_cron_readback || true
-  rrr_cron_eval
-  rrr_desired_digest || true
+  # The receipt still proves the receiver end to end; without this read the
+  # ladder can never leave SCHEDULED, so a probed box would regress silently.
   if [ "$RRR_DIGEST_STATE" = "resolved" ]; then
-    rrr_receipt_read "$RRR_STATE_DIR" "$RRR_DIGEST"
+    rrr_receipt_read "$_OCROOT/state/rr-receiver" "$RRR_DIGEST"
   fi
   rrr_evaluate
-  # RRX-019: the claim is checked, not printed. Every file the poll needs must
-  # exist, be non-empty and parse.
   _iv_tool="$_OCROOT/skills/65-rescue-receiver/rr_install_verify.py"
   _iv_ok=0
   if [ -f "$_iv_tool" ] && command -v python3 >/dev/null 2>&1; then
@@ -508,7 +510,7 @@ if [ -n "$_ENGINE" ]; then
   else
     echo "65-rescue-receiver: files-installed=0 detail=$_iv_out" >&2
   fi
-  [ "$_RECONCILE_ONLY" = "1" ] && echo "65-rescue-receiver: reconcile-only pass (files are copied by the roll; this pass reconciles and reports)"
+  [ "$_RECONCILE_ONLY" = "1" ] && echo "65-rescue-receiver: reconcile-only pass (the roll copies files; this pass reports)"
   echo "65-rescue-receiver: readiness=$RRR_STATE reason=$RRR_REASON digest=${RRR_DIGEST:-none} runtime=${RRR_RUNTIME_ID:-unresolved} coverage=$RRR_COVERAGE"
   echo "65-rescue-receiver: detail=$RRR_DETAIL"
   if [ "$RRR_STATE" != "VERIFIED" ]; then
@@ -516,44 +518,26 @@ if [ -n "$_ENGINE" ]; then
   fi
   register_intake_auth_cron
   register_escalate_flush_cron
-  # The exit code repeats the reconciler's own verdict (see the header contract):
-  # 3/4/5/7 mean the desired cron is NOT proven, so this script must not exit 0;
-  # 6/8 are deliberate no-mutation outcomes (operator intent respected, or a
-  # fail-closed refusal) and are honestly zero. There is no fall-through: an
-  # unexpected code is a failure, never a silent success.
   [ "$_iv_ok" = "1" ] || exit 1
-  case "$_recon_rc" in
-    0) _wire_status true "$RRR_RECONCILE_STATE" ;;
-    3) _wire_status unknown "$RRR_RECONCILE_STATE" ;;
-    *) _wire_status false "${RRR_RECONCILE_STATE:-reconcile_rc_$_recon_rc}" ;;
+  # The exit code repeats the readiness verdict: a box whose scheduling is not
+  # proven must not exit 0, or a roll prints ✓ over a receiver that cannot
+  # collect answers. The reasons below are DELIBERATE non-mutations — nothing
+  # was attempted and nothing is claimed — and stay zero, exactly as the
+  # reconciler's own 6/8 codes did before the pick-up job was retired.
+  case "$RRR_REASON" in
+    ""|pickup_retired|ready_receipt_*|cron_disabled_by_owner|cron_tombstoned|cron_state_unverifiable|cron_enabled_unobservable) ;;
+    *) exit 1 ;;
   esac
-  case "$_recon_rc" in
-    0|6|8) exit 0 ;;
-    *)     exit 1 ;;
-  esac
-fi
-
-# ---------------------------------------------------------------------------
-# Historical path (engine not installed): presence check + add. Documented as
-# UNKNOWN readiness — never as success.
-# ---------------------------------------------------------------------------
-echo "65-rescue-receiver: readiness=UNKNOWN reason=engine_not_installed detail=shared-utils/rr-readiness.sh not found beside rescue-env.sh; registration falls back to the presence-only path (no readback)" >&2
-if _cron_count "$_NAME"; then
-  echo "65-rescue-receiver: cron $_NAME already registered (presence only; NOT read back)"
-  _wire_status unknown presence_only_not_read_back
-  register_intake_auth_cron
-  register_escalate_flush_cron
+  # RRX-042: poll_registered is FALSE for good — the job is retired, not broken.
+  # The reason is the constant retirement marker, never the ladder's verdict:
+  # this pass registers nothing whatever the readback says, and a later update
+  # pass must recognise the retirement from this file alone.
+  _wire_status false pickup_retired
   exit 0
 fi
-if "$_OC_BIN" cron add --name "$_NAME" --cron "*/2 * * * *" --no-deliver --command "sh $_POLL" >&2; then
-  :
-else
-  # RRX-018: never fall back to a poll that DELIVERS. A job that runs every 2
-  # minutes with delivery on can post into the owner's chat every 2 minutes.
-  echo "65-rescue-receiver: cron add FAILED - the CLI refused the add with --no-deliver, and nothing was registered without it on purpose" >&2
-  exit 1
-fi
-echo "65-rescue-receiver: registered cron $_NAME (*/2) -> sh $_POLL (presence path; NOT read back)"
-_wire_status unknown presence_only_not_read_back
+
+echo "65-rescue-receiver: readiness=UNKNOWN reason=engine_not_installed detail=shared-utils/rr-readiness.sh not found beside rescue-env.sh; nothing is registered by this pass (the pick-up job is retired)" >&2
+_wire_status false engine_not_installed
 register_intake_auth_cron
 register_escalate_flush_cron
+exit 0
