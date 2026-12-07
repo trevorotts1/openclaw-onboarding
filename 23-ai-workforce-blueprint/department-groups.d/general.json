@@ -1,0 +1,21 @@
+{
+  "id": "general",
+  "label": "General",
+  "charter": "Anything that does not belong to another department.",
+  "boundary": "The one catch-all. It takes what no department matches and hands it on once a better home is known.",
+  "agent": "dept-general-task",
+  "specialties": [
+    "general-task"
+  ],
+  "industry": [],
+  "library_only": [],
+  "compatibility": [],
+  "soul": {
+    "standards": [
+      "Anything with no department still gets a home and an answer.",
+      "We route work to the right department the moment we know which it is.",
+      "Nothing sits in the catch-all for a day without a note saying why."
+    ],
+    "voice": "Helpful and brief: name the next step even when the answer is no."
+  }
+}

@@ -141,46 +141,76 @@ personas_and_interview() {
     bad "both persona-selector-v2.py copies are byte-identical"
   fi
 
-  # F-13: state the shape of the workforce the checks just proved.
-  if "$PY" -B - "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
-import json, sys
+  # F-13: state the shape of the workforce the checks just proved. Neither
+  # number is typed: the department count must equal the committed fragments
+  # (eleven since CORE-02 added `general`) and the specialty total must equal
+  # the live floor, so the shape is proved against its own source.
+  if "$PY" -B - "$ROOT/23-ai-workforce-blueprint/department-groups.json" \
+      "$ROOT/23-ai-workforce-blueprint/department-groups.d" "$S23" <<'PY'
+import glob, json, os, sys
 groups = json.load(open(sys.argv[1]))["departments"]
+fragments = sorted(glob.glob(os.path.join(sys.argv[2], "*.json")))
+expected_departments = sum(1 for path in fragments
+                           if json.load(open(path)).get("id"))
 specialties = sum(len(card.get("specialties", [])) for card in groups.values())
-assert len(groups) == 10, "expected 10 departments, found %d" % len(groups)
-assert specialties == 30, "expected 30 specialties, found %d" % specialties
+sys.path.insert(0, sys.argv[3])
+import importlib.util
+spec = importlib.util.spec_from_file_location(
+    "df", os.path.join(sys.argv[3], "department-floor.py"))
+df = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(df)
+nm = df.load_naming_map()
+floor_ids = set(df.mandatory_ids(nm)) | set(df.universal_primary_vertical_departments(nm))
+assert expected_departments, "no committed department fragments found"
+assert len(groups) == expected_departments, (
+    "expected %d departments (one per committed fragment), found %d"
+    % (expected_departments, len(groups)))
+assert specialties == len(floor_ids), (
+    "expected %d specialties (the live floor), found %d"
+    % (len(floor_ids), specialties))
 print("%d specialties inside %d departments" % (specialties, len(groups)))
 PY
   then
-    ok "30 specialties inside 10 departments"
+    ok "every floor specialty inside the departments the fragments define"
   else
-    bad "30 specialties inside 10 departments"
+    bad "every floor specialty inside the departments the fragments define"
   fi
 
   run_check "interview records the ten departments (test_answers_to_config.py)" \
     "$PY" -B "$S23/test_answers_to_config.py"
 
   if "$PY" -B - "$S23" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 scripts, groups_path = sys.argv[1], sys.argv[2]
 spec = importlib.util.spec_from_file_location("ps", scripts + "/persona-selector-v2.py")
 sys.path.insert(0, scripts)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+# The selector canonicalises --department BEFORE the lookup (main() runs it
+# through canonical_dept_slug), so an id that is not idempotent-canonical is
+# looked up under its canonical slug: `general` -> `general-task`. Model that
+# here, or this check would report a pool the selector never asks for.
+sys.path.insert(0, os.path.join(os.path.dirname(scripts), "..", "shared-utils"))
+from canonical_slug import canonical_dept_slug  # noqa: E402
+
+def pool_for(identity):
+    return module.DEPT_DOMAIN_TAGS.get(canonical_dept_slug(identity) or identity)
+
 groups = json.load(open(groups_path))["departments"]
 missing = []
 for department, card in groups.items():
-    if not module.DEPT_DOMAIN_TAGS.get(department):
+    if not pool_for(department):
         missing.append(department)
     for specialty in card.get("specialties", []):
-        if not module.DEPT_DOMAIN_TAGS.get(specialty):
+        if not pool_for(specialty):
             missing.append(specialty)
 assert not missing, "no non-generic persona pool for: %s" % missing
 print("all %d departments and their specialties return a non-generic persona pool" % len(groups))
 PY
   then
-    ok "6. all ten department identifiers and their specialties return a non-generic pool"
+    ok "6. every department identifier and its specialties return a non-generic pool"
   else
-    bad "6. all ten department identifiers and their specialties return a non-generic pool"
+    bad "6. every department identifier and its specialties return a non-generic pool"
   fi
 }
 
