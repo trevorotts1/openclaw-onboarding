@@ -294,7 +294,11 @@ send_video() {
 # undelivered + record it) rather than deliver sub-bar work. The slot stays
 # unsent so the resume cron can regenerate the artifact and a later run delivers
 # the real one once it passes — never marking a held slot "delivered".
-_held_list=",${ZHC_QUALITY_HELD:-},"
+# A hold FINALIZED after the three-day loop leaves .qualityHeld but stays below
+# 8.5 for good: it must never ship, so its key is read from the ledger here too
+# (defence in depth -- the caller's export is not the only line of defence).
+_final_held="$(state_get '(.closeoutFinalizedHolds // []) | map(.key) | join(",")')"
+_held_list=",${ZHC_QUALITY_HELD:-},${_final_held},"
 _is_held() { case "$_held_list" in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 # WF-090 (decision D-8): a leg recorded in closeoutWaivedLegs was deliberately

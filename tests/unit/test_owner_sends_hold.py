@@ -157,13 +157,94 @@ class TestCloseoutPaths(_Box):
         self.assertLess(c.start(), a.start(), f"{path.name}: hold check must come first")
         return src
 
+    # ---- run-closeout.sh: EVERY send call site must follow a hold check that exits ----
+    _CALL = re.compile(r'^(\s*)(?:if\s+)?(_zhc_stage2?_send)\s+"([a-z0-9-]+)"')
+    _CHECK = re.compile(r'^(\s*)if owner_sends_held; then\s*$')
+
+    @classmethod
+    def hold_problems(cls, text):
+        """Every problem with how run-closeout.sh orders the hold check and the sends.
+
+        A send call site is a line that CALLS _zhc_stage_send / _zhc_stage2_send with a
+        literal label (the wrapper's own `"$1"` forwarding line is not a call site).
+        A call at indent N is governed by the nearest PRECEDING hold check at the SAME
+        indent: a main-path call (indent 0) is therefore never excused by the check
+        inside the --redeliver block (indent 2). The governing check's block must
+        exit. The stage-one and final-pass sends must additionally have no other send
+        between their check and themselves, so deleting either main-path check fails.
+        """
+        lines = text.splitlines()
+        calls = []   # (lineno, indent, label)
+        checks = []  # (lineno, indent, exits)
+        for i, line in enumerate(lines):
+            m = cls._CALL.match(line)
+            if m:
+                calls.append((i, len(m.group(1)), m.group(3)))
+            m = cls._CHECK.match(line)
+            if m:
+                indent, exits = len(m.group(1)), False
+                for j in range(i + 1, len(lines)):
+                    if re.match(r'^' + ' ' * indent + r'fi\b', lines[j]):
+                        break
+                    if re.search(r'\bexit\b', lines[j]):
+                        exits = True
+                checks.append((i, indent, exits))
+        problems = []
+        if not calls:
+            problems.append("no send call sites found (pattern drift)")
+        for (ln, indent, label) in calls:
+            governing = [c for c in checks if c[0] < ln and c[1] == indent]
+            if not governing:
+                problems.append(f"send '{label}' (line {ln + 1}) has no preceding hold check at its indent")
+                continue
+            chk = governing[-1]
+            if not chk[2]:
+                problems.append(f"send '{label}' (line {ln + 1}): governing hold check (line {chk[0] + 1}) does not exit")
+            if label in ("stage-one", "final-pass"):
+                between = [c for c in calls if chk[0] < c[0] < ln and c[1] == indent]
+                if between:
+                    problems.append(f"send '{label}' (line {ln + 1}): another send (line {between[0][0] + 1}) sits between it and its hold check")
+        labels = [c[2] for c in calls]
+        for needed in ("redeliver", "stage-one", "final-pass"):
+            if needed not in labels:
+                problems.append(f"expected send call site '{needed}' not found")
+        return problems
+
     def test_every_launch_path_checks_the_hold_first(self):
-        self._before(S37 / "run-closeout.sh", r"if owner_sends_held; then",
-                     r'if _zhc_stage_send "')   # FIN-A: every send goes through _zhc_stage_send
+        src = (S37 / "run-closeout.sh").read_text()
+        self.assertEqual(self.hold_problems(src), [])
         self._before(S37 / "resume-closeout-cron.sh", r"if owner_sends_held; then",
                      r'nohup bash "\$_CLOSEOUT_SCRIPT"')
         self._before(S23 / "resume-workforce-build.sh", r"owner_sends_hold\.py\" check",
                      r'nohup bash "\$_CLOSEOUT_SCRIPT"')
+
+    def test_hold_guard_bites_when_a_main_path_check_is_deleted(self):
+        """Mutation proof: deleting either main-path check (or both) must be caught."""
+        src = (S37 / "run-closeout.sh").read_text()
+        lines = src.splitlines()
+        main_checks = [i for i, l in enumerate(lines) if re.match(r'^if owner_sends_held; then\s*$', l)]
+        self.assertGreaterEqual(len(main_checks), 2, "expected the stage-one and final-pass main-path checks")
+
+        def delete_check(idx_list):
+            out, skip = [], False
+            for i, l in enumerate(lines):
+                if i in idx_list:
+                    skip = True
+                if skip:
+                    if re.match(r'^fi\b', l):
+                        skip = False
+                    continue
+                out.append(l)
+            return "\n".join(out)
+
+        for label, victims in (("first", [main_checks[0]]), ("last", [main_checks[-1]]), ("both", [main_checks[0], main_checks[-1]])):
+            self.assertTrue(self.hold_problems(delete_check(victims)),
+                            f"deleting the {label} main-path hold check was NOT caught")
+        # And a check that does not exit is caught too.
+        loose = src.replace('stage one NOT sent; closeout stops before delivery', 'x').replace(
+            "  exit 0\nfi\nexport ZHC_VIDEO_STATUS=skipped", "fi\nexport ZHC_VIDEO_STATUS=skipped", 1)
+        self.assertNotEqual(loose, src)
+        self.assertTrue(self.hold_problems(loose), "a hold check that does not exit was NOT caught")
 
     def test_lib_function_reports_held(self):
         self.write(ready_state(ownerSendsHold=True))

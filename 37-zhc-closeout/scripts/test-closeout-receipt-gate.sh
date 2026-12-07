@@ -15,6 +15,8 @@ fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 [[ -f "$MOD" ]] || { echo "FAIL: receipt module missing at $MOD"; exit 1; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/receipt-gate.XXXXXX")" || exit 1
+case "$T" in "$HOME/.openclaw"*|/data/.openclaw*) echo "REFUSING: temp folder is inside a real OpenClaw root ($T)"; rm -rf "$T"; exit 1 ;; esac
+REAL_BEFORE="$(ls -la "$HOME/.openclaw/.interview-completion-receipt.json" 2>&1 | tail -1)"
 trap 'rm -rf "$T"' EXIT
 FN="$T/fn.sh"
 # Pull the real function text out of run-closeout.sh (not a copy).
@@ -46,11 +48,26 @@ run_gate "$SKILLS_WITH_MOD" "$B" "$B/workspace/.workforce-build-state.json"; rc=
 
 # 2. module present, receipt written by the real module -> must pass
 B=$(mk_box goodbox)
-python3 -I -c '
-import sys; sys.path.insert(0, sys.argv[1]); import interview_receipt as r
+# SAFETY: the writer plants a REAL receipt, which on a client box permanently
+# bypasses the interview check. It may only ever write inside $T: HOME and every
+# OpenClaw root variable are pointed at temp folders for this call, and the call
+# refuses to write unless every path the module would use is inside $T.
+write_receipt_in_temp() {  # <box>
+  local box="$1"
+  env -i PATH="$PATH" HOME="$T/emptyhome" OPENCLAW_ROOT="$box" OC_CONFIG="$box" OC_ROOT="$box" \
+    python3 -I -c '
+import sys, os
+sys.path.insert(0, sys.argv[1]); import interview_receipt as r
+tmp = os.path.realpath(sys.argv[4])
+paths = list(r.receipt_paths(workspace=sys.argv[2], state_path=sys.argv[3])) + r._every_path(workspace=sys.argv[2], state_path=sys.argv[3])
+bad = [str(p) for p in paths if not os.path.realpath(str(p)).startswith(tmp + os.sep)]
+if bad:
+    sys.stderr.write("REFUSING to write a receipt outside the temp folder: %s\n" % bad); sys.exit(97)
 r.write("operator", evidence={"note":"t"}, quality_verdict="pass", company_name="X",
         workspace=sys.argv[2], state_path=sys.argv[3])
-' "$REPO_ROOT/scripts" "$B/workspace" "$B/workspace/.workforce-build-state.json"
+' "$REPO_ROOT/scripts" "$box/workspace" "$box/workspace/.workforce-build-state.json" "$T"
+}
+write_receipt_in_temp "$B" || { echo "FAIL: could not write the temp receipt safely"; exit 1; }
 HOME="$T/emptyhome" OPENCLAW_ROOT="$B" run_gate "$SKILLS_WITH_MOD" "$B" "$B/workspace/.workforce-build-state.json"; rc=$?
 [[ $rc -eq 0 ]] && pass "good receipt -> check passes" || fail "good receipt rejected (rc=$rc)"
 
@@ -75,5 +92,8 @@ HOME="$T/emptyhome" OPENCLAW_ROOT="$B" python3 -I "$MOD" exists "$B/workspace/.w
 [[ $rc -eq 0 ]] && pass "MUT: old 'python3 module exists' form passes with no receipt (the defect)" \
                 || fail "MUT: old form no longer fail-open; revisit this test (rc=$rc)"
 
+# The run must not have created or changed a receipt in the real OpenClaw folder.
+REAL_AFTER="$(ls -la "$HOME/.openclaw/.interview-completion-receipt.json" 2>&1 | tail -1)"
+[[ "$REAL_BEFORE" == "$REAL_AFTER" ]] && pass "no receipt was written outside the temp folder" || fail "the REAL OpenClaw folder's receipt changed during the test"
 echo "receipt gate: $PASS pass, $FAIL fail"
 [[ $FAIL -eq 0 ]]

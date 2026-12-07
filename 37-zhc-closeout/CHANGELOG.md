@@ -1,4 +1,12 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.26 - 2026-12-07 - FIN-A independent-QC round 3
+
+- A FINALIZED hold is never delivered: `run-closeout.sh` re-derives the held list (live `.qualityHeld` plus every `.closeoutFinalizedHolds` key) on every send, and `send-telegram-celebration.sh` also reads the finalized ledger itself.
+- Warnings (routing defect, provider probe, passive Telegram preflight) no longer make a closeout partial and never skip the operator summary; a partial closeout now sends the operator summary too, and the summary names warnings and finalized holds. The direct operator hold notice (first hold, and hold finalized) is restored.
+- Stage-two follow-ups (picture two, video) go out after the media-library upload again, so the open-it-directly link is not lost.
+- `--redeliver` now runs after the build, interview-QC and department-floor gates (and the already-done check).
+- Tests: `scripts/test-closeout-fin-a-delivery.sh` (stage one with kie.ai and Notion missing, provider-probe warning, hold day 2 / stop after day 3 / never delivered, redeliver once, upload order, redeliver gates, mutation proofs); `scripts/test-closeout-receipt-gate.sh` now writes only inside its own temp folder; both run in the closeout-watchdog fast guard. Removed dead `_zhc_to` and `tg_gateway_ok`.
+
 ## v13.2.25 - 2026-12-07 - finalized holds never re-run the paid generator (DEC6 FIN-A fix-r3)
 
 - New `scripts/test-closeout-receipt-gate.sh`: proves the interview-receipt check (`_zhc_receipt_ok`) can fail -- refuses with the module present and no receipt, on a corrupt or empty receipt, and with the module absent; passes on a receipt written by the real module; a mutation case shows the old script-style call passed with no receipt. Removed a duplicated comment block above `_zhc_stage_send`.

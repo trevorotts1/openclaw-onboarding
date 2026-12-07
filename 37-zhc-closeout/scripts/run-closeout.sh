@@ -39,16 +39,6 @@ for _zhc_arg in "$@"; do
   [[ "$_zhc_arg" == "--redeliver" ]] && ZHC_REDELIVER=1
 done
 
-# Every blocking external command gets a deadline. macOS ships no timeout(1);
-# the fallback runs unwrapped only where neither util exists.
-# ponytail: fallback has no deadline; install coreutils if that matters.
-_zhc_to() {
-  local secs="$1"; shift
-  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"; return $?; fi
-  if command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@"; return $?; fi
-  "$@"
-}
-
 # ---- durable jq resolution (2026-08-20, mirrors 23-ai-workforce-blueprint) ----
 # The OpenClaw container image does not ship jq, and a jq installed with the
 # distro package manager VANISHES on container recreate. ~/.openclaw is a
@@ -237,6 +227,15 @@ _zhc_skip_leg() {
      | .closeoutWaivedLegs = (((.closeoutWaivedLegs // []) - [$tok]) + [$tok] | unique)' || true
 }
 
+# Direct operator notice for a quality hold (main sent one when an artifact was
+# held; the rewrite dropped it). Operator-only, opt-in (no chat configured means
+# no send), and never fatal. Sent when a hold FIRST lands and when it is finalized.
+_zhc_operator_notice() {
+  [[ -n "${OPERATOR_CHAT_ID:-}" ]] && command -v openclaw >/dev/null 2>&1 || return 0
+  openclaw message send --channel telegram --target "$OPERATOR_CHAT_ID" \
+    --message "$1 State: $STATE_FILE" >>"$LOG_FILE" 2>&1 || true
+}
+
 # A slot counts delivered only with a non-empty messageId (same rule the sender uses).
 _zhc_slot_delivered() {
   jq -e --argjson n "$1" \
@@ -248,8 +247,20 @@ _zhc_slot_delivered() {
 # later call sends only what has not landed yet. The sender's own closeoutStatus
 # writes are rolled back here: the step matrix and the verified --closeout decide
 # the real final status, never a half-filled pass of the sender.
+# Every artifact the client must NOT receive: the live quality holds PLUS every
+# hold that was finalized after the three-day loop. Finalizing removes a key from
+# .qualityHeld (so the closeout stops blocking on it), but the artifact is still
+# below the 8.5 mark and must never be delivered -- the sender's only quality
+# block is this list, so the finalized keys have to ride along in it.
+_zhc_held_all() {
+  state_get '((.qualityHeld // []) + ((.closeoutFinalizedHolds // []) | map(.key)) | unique) | join(",")'
+}
+
 _zhc_stage_send() {
   local _why="$1" _rc=0 _s _r
+  # Re-derived on EVERY send, never trusted from an earlier export.
+  export ZHC_QUALITY_HELD="$(_zhc_held_all)"
+  export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
   _s=$(state_get '.closeoutStatus')
   _r=$(state_get '.closeoutFailureReason')
   # The sender must read the SAME state file this process resolved from the env.
@@ -320,43 +331,6 @@ _lock_slug="$(jq -r '.companySlug // .companyName // empty' "$STATE_FILE" 2>/dev
 RUN_CLOSEOUT_LOCK_FILE="$OC_ROOT/workspace/.run-closeout.${_lock_slug}.lock"
 if [[ "${WORKFORCE_RUNNER_OWNER:-}" != "$PPID" ]]; then
   exec "$WORKFORCE_PYTHON" "$_WORKFORCE_STATE_DIR/workforce_state.py" run "$STATE_FILE.closeout-runner" bash "$0" "$@"
-fi
-
-# ---- FIN-D: --redeliver -- re-send only, never regenerate ------------------
-# For a client whose closeout is anything other than done: re-sends stage one
-# and any FINISHED stage-two item straight from what is already in state. The
-# sender is slot-idempotent, so running this twice sends nothing the second time.
-if [[ "$ZHC_REDELIVER" -eq 1 ]]; then
-  _rd_status=$(state_get '.closeoutStatus')
-  if [[ "$_rd_status" == "done" || "$_rd_status" == "sent" ]]; then
-    log "INFO" "redeliver: closeoutStatus=$_rd_status -- nothing to redeliver"
-    exit 0
-  fi
-  if owner_sends_held; then
-    log "WARN" "redeliver: OWNER SENDS HELD (${OWNER_SENDS_HOLD_REASON}) -- nothing sent"
-    exit 0
-  fi
-  _rd_held="$(state_get '.qualityHeld | join(",")')"
-  export ZHC_QUALITY_HELD="$_rd_held"
-  _rd_waived=",$(state_get '.closeoutWaivedLegs // [] | join(",")'),"
-  _rd_held_csv=",${_rd_held},"
-  # A finished stage-two item is one whose artifact exists and is not held/waived.
-  _rd_gate() { case "$_rd_held_csv" in *",$1,"*) printf 'held' ;; *) printf 'pass' ;; esac; }
-  export ZHC_GATE_ORG_CHART="$(_rd_gate org_chart)"
-  export ZHC_GATE_FLOW_DIAGRAM="$(_rd_gate flow_diagram)"
-  export ZHC_GATE_CLOSEOUT_DOCS="$(_rd_gate closeout_docs)"
-  _rd_video="pass"
-  [[ "$_rd_held_csv" == *",celebration_video,"* ]] && _rd_video=held
-  case "$_rd_waived" in *",celebration-video,"*) _rd_video=skipped ;; esac
-  export ZHC_VIDEO_STATUS="$_rd_video"
-  export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
-  log "INFO" "redeliver: re-sending stage one and finished stage-two items (no regeneration)"
-  if _zhc_stage_send "redeliver"; then
-    log "INFO" "redeliver: done"
-  else
-    log "WARN" "redeliver: at least one slot is still undelivered -- the resume cron retries it"
-  fi
-  exit 0
 fi
 
 # ---- PRD-2.15 (v12.3.12): EARLY interviewQc check (before API-key preflight) ----
@@ -454,7 +428,6 @@ fi
 # the check the spec asks for. What remains here is passive reachability:
 # an operator chat configured but no openclaw binary is a named skipped leg,
 # never a page and never a refusal.
-tg_gateway_ok=2
 if [[ -n "${OPERATOR_CHAT_ID:-}" ]] && ! command -v openclaw >/dev/null 2>&1; then
   log "WARN" "preflight: operator chat configured but openclaw not found -- delivery will retry; named in the operator summary"
   _zhc_skip_leg "telegram-preflight" "openclaw binary not found at preflight"
@@ -584,6 +557,46 @@ closeout_status=$(state_get '.closeoutStatus')
 if [[ "$closeout_status" == "done" || "$closeout_status" == "sent" ]] && "$WORKFORCE_PYTHON" "$COMPLETION_SCRIPT" "$STATE_FILE" --closeout >>"$LOG_FILE" 2>&1; then
   "$WORKFORCE_PYTHON" "$SKILL_DIR/scripts/cleanup-closeout.py" "$STATE_FILE" >>"$LOG_FILE" 2>&1 || log "WARN" "Verified cleanup pending; recovery identity retained"
   log "INFO" "closeoutStatus=$closeout_status -- verified completion; cleanup retried"
+  exit 0
+fi
+
+# ---- FIN-D: --redeliver -- re-send only, never regenerate ------------------
+# For a client whose closeout is anything other than done: re-sends stage one
+# and any FINISHED stage-two item straight from what is already in state.
+# It sits AFTER the build, interview-QC and department-floor gates and the
+# already-done check, so it can never tell a client "your company is built" on a
+# box that fails them. The
+# sender is slot-idempotent, so running this twice sends nothing the second time.
+if [[ "$ZHC_REDELIVER" -eq 1 ]]; then
+  _rd_status=$(state_get '.closeoutStatus')
+  if [[ "$_rd_status" == "done" || "$_rd_status" == "sent" ]]; then
+    log "INFO" "redeliver: closeoutStatus=$_rd_status -- nothing to redeliver"
+    exit 0
+  fi
+  if owner_sends_held; then
+    log "WARN" "redeliver: OWNER SENDS HELD (${OWNER_SENDS_HOLD_REASON}) -- nothing sent"
+    exit 0
+  fi
+  _rd_held="$(_zhc_held_all)"
+  export ZHC_QUALITY_HELD="$_rd_held"
+  _rd_waived=",$(state_get '.closeoutWaivedLegs // [] | join(",")'),"
+  _rd_held_csv=",${_rd_held},"
+  # A finished stage-two item is one whose artifact exists and is not held/waived.
+  _rd_gate() { case "$_rd_held_csv" in *",$1,"*) printf 'held' ;; *) printf 'pass' ;; esac; }
+  export ZHC_GATE_ORG_CHART="$(_rd_gate org_chart)"
+  export ZHC_GATE_FLOW_DIAGRAM="$(_rd_gate flow_diagram)"
+  export ZHC_GATE_CLOSEOUT_DOCS="$(_rd_gate closeout_docs)"
+  _rd_video="pass"
+  [[ "$_rd_held_csv" == *",celebration_video,"* ]] && _rd_video=held
+  case "$_rd_waived" in *",celebration-video,"*) _rd_video=skipped ;; esac
+  export ZHC_VIDEO_STATUS="$_rd_video"
+  export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
+  log "INFO" "redeliver: re-sending stage one and finished stage-two items (no regeneration)"
+  if _zhc_stage_send "redeliver"; then
+    log "INFO" "redeliver: done"
+  else
+    log "WARN" "redeliver: at least one slot is still undelivered -- the resume cron retries it"
+  fi
   exit 0
 fi
 
@@ -902,6 +915,7 @@ generate_rate_gate() {
         '.closeoutFinalizedHolds = (((.closeoutFinalizedHolds // []) | map(select(.key != $k))) + [{"key":$k,"bestScore":$best,"finalizedAt":(now|todate)}])
          | .closeoutWaivedLegs = (((.closeoutWaivedLegs // []) - [$note]) + [$note] | unique)
          | .qualityHeld = ((.qualityHeld // []) - [$k])' || true
+      _zhc_operator_notice "Quality gate HOLD FINALIZED: closeout artifact '$key' stayed below $ZHC_QUALITY_MIN/10 for $_zhc_hold_days days (best score ${_zhc_hold_best:-unknown}). It is NOT delivered to the client and will not be."
       eval "GATE_${name}_RESULT=held"
       return 0
     fi
@@ -987,6 +1001,7 @@ generate_rate_gate() {
     '.qualityHeld = ((.qualityHeld // []) + [$k] | unique)
      | .qualityHeldAttempts[$k].best = $s
      | .closeoutHoldReason = ("quality-gate: " + $k + " below " + $min + " after " + $tries + " attempts")' || true
+  [[ "$_zhc_is_held" -eq 0 ]] && _zhc_operator_notice "Quality gate HOLD: closeout artifact '$key' could not reach $ZHC_QUALITY_MIN/10 after $ZHC_QUALITY_MAX_ATTEMPTS attempts. NOT delivered. It is retried once a day for $ZHC_HOLD_MAX_DAYS days."
   return 0
 }
 
@@ -1119,7 +1134,7 @@ export ZHC_VIDEO_STATUS=skipped
 export ZHC_GATE_ORG_CHART="$GATE_INF1_RESULT"
 export ZHC_GATE_FLOW_DIAGRAM=held
 export ZHC_GATE_CLOSEOUT_DOCS=held
-export ZHC_QUALITY_HELD="$(state_get '.qualityHeld | join(",")')"
+export ZHC_QUALITY_HELD="$(_zhc_held_all)"
 log "INFO" "STAGE ONE: delivering the announcement, the org chart and the Command Center link"
 if _zhc_stage_send "stage-one"; then
   STAGE1_DELIVERED=1
@@ -1207,9 +1222,7 @@ if [[ "$GATE_INF2_RESULT" == "pass" ]]; then
   inf2_url=$(state_get '.infographic2Url')
   state_set ".closeoutDeliverables.infographic2Url = \"$inf2_url\"" || true
 fi
-# FIN-A: one follow-up message as this item lands (the sender skips held/missing).
 export ZHC_GATE_FLOW_DIAGRAM="$GATE_INF2_RESULT"
-_zhc_stage2_send "picture-two"
 
 # ----------------------------------------------------------------------
 # STEP 4 -- Celebration Video -- STAGE TWO, kie.ai only.
@@ -1260,11 +1273,8 @@ if [[ "${GATE_VIDEO_RESULT:-}" != "pass" && "$STEP_VIDEO_STATUS" != "ok" \
   log "WARN" "step=4 celebration-video: failed ${GATE_VIDEO_ATTEMPTS} attempts -- WAIVING the leg (closeout completes without the video; operator summary reports it)"
   state_set ".closeoutWaivedLegs = (((.closeoutWaivedLegs // []) + [\"celebration-video\"]) | unique) | .qualityHeld = ((.qualityHeld // []) - [\"celebration_video\"])" || true
 fi
-# FIN-A: one follow-up message as this item lands (waived/held slots are skipped
-# by the sender, so a vendor failure never turns into a wrong message).
 export ZHC_VIDEO_STATUS="$STEP_VIDEO_STATUS"
 export ZHC_GATE_CLOSEOUT_DOCS=held
-_zhc_stage2_send "video"
 
 # ----------------------------------------------------------------------
 # STEP 5.5 -- GHL media-library upload (conditional) -- v10.x
@@ -1282,6 +1292,13 @@ _zhc_stage2_send "video"
 if [[ -x "$SKILL_DIR/scripts/upload-ghl-media.sh" ]]; then
   bash "$SKILL_DIR/scripts/upload-ghl-media.sh" || log "WARN" "ghl-media upload step returned non-zero (non-fatal)"
 fi
+
+# FIN-A: the stage-two follow-up messages go out only now, AFTER the media-library
+# upload, so each carries its durable "open it directly" link (the upload is a
+# one-shot: a send before it loses the link for good). The sender reads the link
+# from state on every call. Picture two and the video are each their own message.
+_zhc_stage2_send "picture-two"
+_zhc_stage2_send "video"
 
 # ----------------------------------------------------------------------
 # STEP 5 -- Notion Page Tree
@@ -1349,7 +1366,7 @@ export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
 export ZHC_GATE_ORG_CHART="$GATE_INF1_RESULT"
 export ZHC_GATE_FLOW_DIAGRAM="$GATE_INF2_RESULT"
 export ZHC_GATE_CLOSEOUT_DOCS="$GATE_NOTION_RESULT"
-export ZHC_QUALITY_HELD="$(state_get '.qualityHeld | join(",")')"
+export ZHC_QUALITY_HELD="$(_zhc_held_all)"
 if [[ -n "$ZHC_QUALITY_HELD" ]]; then
   log "WARN" "delivery: artifacts HELD by quality gate (not delivered): $ZHC_QUALITY_HELD"
 fi
@@ -1455,11 +1472,13 @@ fi
 # Visual intelligence set failure is soft -- the individual infographics serve as fallback
 [[ "$STEP_VISUAL_STATUS"   == "failed" ]] && soft_failed+=("visual-intelligence-set")
 
-# FIN-A: every leg this run deliberately did not produce (missing kie.ai key,
-# missing Notion token, unfinished Command Center, routing/provider warnings, a
-# finalized hold) is named here so the final status says "partial" and the
-# operator summary lists it. Nothing here can turn a delivered stage one back.
-_skipped_json="$(state_get '.closeoutSkippedLegs // [] | map(.leg)')"
+# FIN-A: a leg this run deliberately did not PRODUCE (missing kie.ai key, missing
+# Notion token, unfinished Command Center) is named here so the final status says
+# "partial" and the operator summary lists it. WARNING legs (routing defect,
+# provider probe, passive Telegram preflight) are NOT soft failures: they are
+# reported in the operator summary and the closeout still reaches done. Nothing
+# here can turn a delivered stage one back.
+_skipped_json="$(state_get '.closeoutSkippedLegs // [] | map(.leg) | map(select(. != "routing" and . != "provider-probe" and . != "telegram-preflight"))')"
 if [[ -n "$_skipped_json" && "$_skipped_json" != "null" && "$_skipped_json" != "[]" ]]; then
   while IFS= read -r _leg; do
     [[ -n "$_leg" ]] && soft_failed+=("$_leg")
@@ -1480,6 +1499,12 @@ elif (( ${#soft_failed[@]} > 0 )); then
   partial=$(printf '%s\n' "${soft_failed[@]}" | jq -R . | jq -s .)
   state_set ".closeoutStatus = \"partial\" | .closeoutPartialArtifacts = $partial | .closeoutPendingSlots = $partial | .closeoutCompletedAt = \"$(now_iso)\""
   log "WARN" "closeout finalize: partial -- soft-failed: ${soft_failed[*]}"
+  # The operator summary names every skipped, held and waived item, so a partial
+  # closeout must send it too (once; the script is idempotent via operatorSummarySentAt).
+  [[ -n "${ZHC_OPERATOR_CHAT_ID:-}" ]] && export ZHC_OPERATOR_CHAT_ID
+  if [[ -x "$SKILL_DIR/scripts/send-operator-summary.sh" ]]; then
+    bash "$SKILL_DIR/scripts/send-operator-summary.sh" || log "WARN" "operator-summary step returned non-zero (non-fatal)"
+  fi
   exit 0
 else
   # ------------------------------------------------------------------
