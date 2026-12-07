@@ -61,17 +61,16 @@ if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 
 import storyboard_director.approval_package as AP   # noqa: E402
+import client_yes   # noqa: E402  (DEC6 F6: the one reader of a plain yes)
 
 LIMIT = 4000   # Telegram message cap, same margin the choice card uses
 STAGE = "video-generation"
 OWNER = "storyboard-approval"
 
 #: 5.2: no magic word. One pending approval + shots already presented means
-#: ordinary approve wording is unambiguous. Anchored: a named-shot revision
-#: or any other text never approves.
-_APPROVE = re.compile(
-    r"^(?:go|yes|y|yeah|yep|ok|okay|approve|approved|looks? good|looks? great"
-    r"|lgtm|ship it|approve all|approve them|approve everything)[.!]*$", re.I)
+#: ordinary approve wording is unambiguous ("GO", "looks good", "ok", a
+#: thumbs-up). The one list lives in client_yes; a named-shot revision
+#: (``_REVISE`` below) or any other text never approves.
 #: Named-shot revision: "shot 2: change ...", "shot s2 - ...", "shots 2 and
 #: 4: ...". Names are plan ordinals or shot ids; the text after the separator
 #: is the change.
@@ -585,16 +584,21 @@ def _clear_consumed(run_dir, shot_ids):
 
 
 def _parse_reply(text):
-    """("approve", None) | ("revise", (names, change)) | ("other", None)."""
+    """("approve", None) | ("revise", (names, change)) | ("other", None).
+
+    A named-shot revision is read FIRST: "shot 2: make it perfect" redoes shot
+    2, it never approves the whole board just because the change text carries a
+    yes word.
+    """
     t = (text or "").strip()
-    if _APPROVE.fullmatch(t):
-        return "approve", None
     m = _REVISE.match(t)
     if m:
         names = _NAME.findall(_ROLE.sub(" ", m.group(1)))
         change = m.group(2).strip()
         if names and change:
             return "revise", (names, change)
+    if client_yes.is_yes(t):
+        return "approve", None
     return "other", None
 
 

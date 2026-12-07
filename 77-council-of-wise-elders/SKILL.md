@@ -1,5 +1,5 @@
 ---
-version: 1.0.86
+version: 1.0.87
 name: council-of-wise-elders
 description: Convene a source-grounded Council of Wise Elders for business or
   personal decisions, test alternatives, explain disagreements, produce one

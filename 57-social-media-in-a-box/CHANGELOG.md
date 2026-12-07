@@ -1,4 +1,8 @@
 # Changelog — Social Media in a Box (Skill 57)
+## v1.8.7 - 2026-12-06 - plain stop message wired into preflight (DEC6 E9)
+
+- `PLAIN_STOP_MESSAGE_V1` (`shared-utils/plain_stop.py`, fifth-grade stop messages) wired into `scripts/preflight_gate.py`; `references/client-messages.md` gains the stop-message wording the chat shows.
+
 ## v1.8.5 - 2026-11-12 - the owner approves the week in chat, and every message links to the content (docs only)
 
 - `SKILL.md` "Owner approval of the week": chat reply, Telegram button or Command Center all work (`owner_approval.py chat-decision`); every approval message and reminder carries the posts inline and a "View it here" link (`--view-url`) to the Google Sheet, Doc, PDF or Command Center preview; an unreadable sheet still sends the link and posts.
