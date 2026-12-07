@@ -530,15 +530,25 @@ class RealPairedMint(unittest.TestCase):
                     break
         record('service_headers_carried_end_to_end', headers_ok,
                'the edge never saw Bearer + CF-Access-Client-Id/-Secret on a real readiness/invitation request')
-        # An incomplete service pair is refused BEFORE any network call.
-        incomplete = dict(f.validator_env)
-        incomplete.pop('CF_ACCESS_CLIENT_SECRET', None)
+        # LINK-7 (DEC6 LINK-F, d9be67159): the Cloudflare service pair is
+        # OPTIONAL on the sender — a lone half carries NO CF headers and is
+        # never a refusal mid-config; only a complete pair is carried. The
+        # real end-to-end proof that the complete pair reaches the edge is
+        # the record() above; this closes the same step on the config side.
+        lone_half = dict(f.validator_env)
+        lone_half.pop('CF_ACCESS_CLIENT_SECRET', None)
+        headers_ok = True
         try:
-            self.validator.curl_auth_config(incomplete)
+            config = self.validator.curl_auth_config(lone_half)
         except self.validator.Pending:
-            record('incomplete_service_pair_refused', True, '')
+            record('incomplete_service_pair_ignored_and_not_refused', False,
+                   'a lone service half still refuses (LINK-7 contract regressed)')
         else:
-            record('incomplete_service_pair_refused', False, 'an incomplete CF Access pair was accepted')
+            headers_ok = ('cf-access-client-id:' not in config.lower()
+                          and 'cf-access-client-secret:' not in config.lower()
+                          and 'authorization: bearer' in config.lower())
+            record('incomplete_service_pair_ignored_and_not_refused', headers_ok,
+                   'a lone service half was carried instead of ignored (headers: ' + config[:80] + ')')
 
     def test_03_wrong_identity_fails_the_real_validator(self):
         f = self.fixture
