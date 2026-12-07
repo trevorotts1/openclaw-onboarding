@@ -36,10 +36,16 @@ VERSIONS = (1, 2, 3)
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
 
-# The ten department ids and one real specialty per department, read from the
-# committed naming map so the fixture can never drift from the layout it proves.
+# One real specialty per department CONTAINER, read from the committed naming map
+# so the fixture can never drift from the layout it proves. CORE-02: keyed by
+# department_of (the PHYSICAL home), not the declared id -- `general` owns
+# general-task's work but that folder stays inside operations-delivery, so a
+# fixture built from the eleven ids would invent a `general/` container that the
+# migration never creates and that is therefore not a container at all.
 GROUPS = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))["departments"]
-SPECIALTY_OF = {dept: card["specialties"][0] for dept, card in sorted(GROUPS.items())}
+SPECIALTY_OF = {}
+for _specialty in sorted(s for card in GROUPS.values() for s in card.get("specialties", [])):
+    SPECIALTY_OF.setdefault(department_groups.department_of(_specialty), _specialty)
 
 
 def _write(path, text="body\n"):
