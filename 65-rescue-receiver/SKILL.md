@@ -16,12 +16,12 @@ metadata:
 
 ## What this is
 
-The box-side half of the Rescue Rangers coaching loop. When the fleet's n8n
-Relay Brain mints a ticket and the RR-07 receiver gateway queues a coaching
-instruction for THIS box in `rr_outbox`, this skill's `rescue-poll.sh`
-(registered as a `kind:command` cron, every 2 minutes) claims it, runs the
-pre-proven local delivery command, and acks separate transport and repair
-facts.
+The box-side half of the Rescue Rangers loop. This skill wires the SENDING
+half: the one command (`rr_escalate.py`) that files a repair request, the
+flusher that re-sends a stored request, and the daily escalation-intake auth
+check (`rr-intake-auth-check.sh`). DEC6 RR-E15d removed the 2-minute pick-up
+client (`rescue-poll.sh`) and its helpers; a box no longer pulls coaching
+instructions from an n8n outbox.
 
 For a claim carrying an authorized Telegram `notification_origin`, the receiver
 durably queues an initial received/applying update and a final verified outcome
@@ -91,9 +91,8 @@ CLI's matching JSON response; it is not proof that a user read the message.
   listing from a failed command is never turned into a two-view contradiction
   against the store. The legacy-name cleanup that
   runs before reconciliation is a removal too and goes through the same guard.
-- Requires `65-rescue-receiver/rescue-poll.sh` and
-  `65-rescue-receiver/rr-readiness.sh` to exist under the box's skills dir; the
-  skill dir ships via the normal update-skills roll.
+- Requires `65-rescue-receiver/rr-readiness.sh` to exist under the box's
+  skills dir; the skill dir ships via the normal update-skills roll.
 - Requires `shared-utils/rr-readiness.sh` (RR-028): the readiness engine —
   explicit states UNENROLLED / ENROLLED_PENDING / SCHEDULED / VERIFIED with an
   explicit reason each, keyed by a desired-config digest (name, schedule,
