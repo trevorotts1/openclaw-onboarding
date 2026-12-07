@@ -4,11 +4,11 @@
 # =============================================================================
 # RRX-018. Two rules, both about DELIBERATE REFUSAL rather than a guess:
 #
-#   CASE 1 — never register the poll with delivery on. The poll runs every 2
-#   minutes. The historical path used to add it WITHOUT --no-deliver whenever
-#   the CLI refused the add WITH it, so a box could post into the owner's chat
-#   every 2 minutes forever. Now the refusal is final: wire.sh exits 1 and the
-#   poll is never registered by the delivering form.
+#   CASE 1 — the pick-up poll is RETIRED (RR-E15a) and nothing may register it
+#   again, least of all in a delivering form. The historical path used to add it
+#   WITHOUT --no-deliver whenever the CLI refused the add WITH it, so a box could
+#   post into the owner's chat every 2 minutes forever. Now no `cron add` for the
+#   poll name is issued at all, delivering or not, whatever the CLI refuses.
 #
 #   CASE 2 — never decide by grep. When the cron list cannot be parsed as JSON
 #   (no node, no python3, or a non-JSON answer) the count is UNKNOWN, not
@@ -90,7 +90,7 @@ SH
 # CASE 1: the CLI refuses the add WITH --no-deliver. wire.sh must exit 1 and
 # must never call `cron add` without --no-deliver.
 # -----------------------------------------------------------------------------
-echo "--- case 1: refused --no-deliver, historical path ---"
+echo "--- case 1: the poll is never registered, delivering or not ---"
 BOX1="$WORK/box1"
 make_box "$BOX1" yes
 printf 'RR_RECEIVER_URL=http://127.0.0.1:1/rr\nRR_BOX_TOKEN=synthetic-not-a-credential\nRR_BOX_SLUG=box-synthetic\n' \
@@ -112,9 +112,14 @@ OUT1="$(env \
   bash "$BOX1/.openclaw/skills/65-rescue-receiver/wire.sh" 2>&1)"
 RC1=$?
 
-[ "$RC1" -eq 1 ] \
-  && pass "A1: wire.sh exits 1 when the CLI refuses the --no-deliver add" \
-  || fail "A1: wire.sh exited $RC1, expected 1; output: $OUT1"
+# RR-E15a: nothing is registered for the poll, so a CLI that refuses
+# --no-deliver is irrelevant to it — the pass completes without it.
+[ "$RC1" -eq 0 ] \
+  && pass "A1: wire.sh exits 0 (it registers no poll, so a refused --no-deliver add cannot fail it)" \
+  || fail "A1: wire.sh exited $RC1, expected 0; output: $OUT1"
+printf '%s' "$OUT1" | grep -q 'pick-up job is retired\|pickup_retired\|the pick-up job is retired' \
+  && pass "A1b: the output names the retirement" \
+  || fail "A1b: the output does not say the poll is retired"
 
 if [ -s "$BOX1/argv.jsonl" ]; then
   pass "C0: the stub recorded calls (the instrument is live)"
@@ -138,20 +143,26 @@ def adds(name):
             if len(c) >= 2 and c[0] == "cron" and c[1] == "add" and name in c]
 
 poll = adds("rescue-rr-box-poll")
+legacy = adds("rescue-rangers-poll")
 print("POLL_ADDS %d" % len(poll))
 print("POLL_NODELIVER %d" % len([c for c in poll if "--no-deliver" in c]))
+print("LEGACY_ADDS %d" % len(legacy))
 sys.exit(0)
 PY
 )"
 _pa="$(printf '%s\n' "$_report1" | sed -n 's/^POLL_ADDS \([0-9][0-9]*\)$/\1/p')"
 _pn="$(printf '%s\n' "$_report1" | sed -n 's/^POLL_NODELIVER \([0-9][0-9]*\)$/\1/p')"
+_la="$(printf '%s\n' "$_report1" | sed -n 's/^LEGACY_ADDS \([0-9][0-9]*\)$/\1/p')"
 
-[ "$_pn" = "1" ] \
-  && pass "A2: the poll add WAS attempted once, with --no-deliver (it was really tried)" \
-  || fail "A2: expected one poll add with --no-deliver, got ${_pn:-none}"
-[ "$_pa" = "1" ] \
-  && pass "A3: the poll was NEVER added again without --no-deliver" \
-  || fail "A3: the poll add was retried without --no-deliver (adds: ${_pa:-none})"
+[ "$_pa" = "0" ] \
+  && pass "A2: NO cron add was issued for the poll name (not with --no-deliver, not without)" \
+  || fail "A2: the poll was registered ($_pa add(s), $_pn with --no-deliver)"
+[ "$_pn" = "0" ] \
+  && pass "A3: no delivering form of the poll was ever attempted" \
+  || fail "A3: the poll add was attempted with --no-deliver ($_pn) — the retirement must register nothing"
+[ "$_la" = "0" ] \
+  && pass "A4: the legacy name was not registered either" \
+  || fail "A4: the legacy poll name was registered ($_la add(s))"
 
 # -----------------------------------------------------------------------------
 # CASE 2: `cron list` answers "not json". The count is UNKNOWN, so the intake
