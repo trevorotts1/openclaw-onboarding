@@ -32,6 +32,23 @@
 
 set -u
 
+# FIN-A / FIN-D: --redeliver re-sends stage one and any FINISHED stage-two item
+# to a client whose closeout is not done, without regenerating anything.
+ZHC_REDELIVER=0
+for _zhc_arg in "$@"; do
+  [[ "$_zhc_arg" == "--redeliver" ]] && ZHC_REDELIVER=1
+done
+
+# Every blocking external command gets a deadline. macOS ships no timeout(1);
+# the fallback runs unwrapped only where neither util exists.
+# ponytail: fallback has no deadline; install coreutils if that matters.
+_zhc_to() {
+  local secs="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"; return $?; fi
+  if command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@"; return $?; fi
+  "$@"
+}
+
 # ---- durable jq resolution (2026-08-20, mirrors 23-ai-workforce-blueprint) ----
 # The OpenClaw container image does not ship jq, and a jq installed with the
 # distro package manager VANISHES on container recreate. ~/.openclaw is a
@@ -186,6 +203,68 @@ now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # advisory (recorded in .interviewQc for the operator either way).
 _qc_closeout_eligible() { workforce_interview_eligible status "${1:-}"; }
 
+# FIN-1: a completion receipt satisfies the interview check. The receipt module is
+# DONE-A's scripts/interview_receipt.py; when it is not installed yet this returns 1
+# and every caller keeps today's rule (the dependency note in the build doc).
+_zhc_receipt_ok() {
+  local _mod=""
+  for _c in "${SKILL_DIR%/*}/scripts/interview_receipt.py" \
+            "$OC_ROOT/scripts/interview_receipt.py" \
+            "$OC_ROOT/skills/scripts/interview_receipt.py"; do
+    [[ -f "$_c" ]] && _mod="$_c" && break
+  done
+  [[ -n "$_mod" ]] || return 1
+  # FAIL-CLOSED (supervisor-QC defect 1): the module is a LIBRARY with no
+  # __main__, so "python3 <module> exists <state>" runs nothing and exits 0
+  # for any input -- a bypass whenever the file merely exists. Import it as a
+  # module instead and call exists()-for-real; broken import/args exit nonzero,
+  # so a working invocation is green and EVERYTHING ELSE is red.
+  python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import interview_receipt as r
+sys.exit(0 if r.exists(state_path=sys.argv[2]) else 1)
+' "$(dirname "$_mod")" "$STATE_FILE" >/dev/null 2>&1
+}
+
+# Record a leg that this run deliberately did not produce, with its reason.
+# Mirrored into closeoutWaivedLegs under a namespaced token so the EXISTING
+# operator summary (which already prints that list) names it, and so the final
+# --closeout verification waives the leg instead of demanding it.
+_zhc_skip_leg() {
+  workforce_state_set "$STATE_FILE" --arg leg "$1" --arg why "$2" --arg tok "skip:$1" \
+    '.closeoutSkippedLegs = (((.closeoutSkippedLegs // []) | map(select(.leg != $leg))) + [{"leg":$leg,"reason":$why}])
+     | .closeoutWaivedLegs = (((.closeoutWaivedLegs // []) - [$tok]) + [$tok] | unique)' || true
+}
+
+# A slot counts delivered only with a non-empty messageId (same rule the sender uses).
+_zhc_slot_delivered() {
+  jq -e --argjson n "$1" \
+    '(.messagesDelivered // []) | any(.[]; (.n == $n) and ((.messageId // "") | tostring | length > 0))' \
+    "$STATE_FILE" >/dev/null 2>&1
+}
+
+# Deliver whatever is ready. send-telegram-celebration.sh is slot-idempotent, so a
+# later call sends only what has not landed yet. Its own closeoutStatus writes are
+# restored here: the step matrix and the verified --closeout decide the real final
+# status, never a half-filled pass of the sender.
+# Deliver whatever is ready. send-telegram-celebration.sh is slot-idempotent, so a
+# later call sends only what has not landed yet. The sender's own closeoutStatus
+# writes are rolled back here: the step matrix and the verified --closeout decide
+# the real final status, never a half-filled pass of the sender.
+_zhc_stage_send() {
+  local _why="$1" _rc=0 _s _r
+  _s=$(state_get '.closeoutStatus')
+  _r=$(state_get '.closeoutFailureReason')
+  # The sender must read the SAME state file this process resolved from the env.
+  export ZHC_STATE_FILE="$STATE_FILE"
+  log "INFO" "delivery[$_why]: running slot-idempotent sender"
+  bash "$SKILL_DIR/scripts/send-telegram-celebration.sh" >>"$LOG_FILE" 2>&1 || _rc=$?
+  workforce_state_set "$STATE_FILE" --arg s "${_s:-generating}" --arg r "$_r" \
+    '.closeoutStatus = $s | (if $r == "" then del(.closeoutFailureReason) else .closeoutFailureReason = $r end)' \
+    >>"$LOG_FILE" 2>&1 || true
+  return "$_rc"
+}
 # FIX-S36-06: fail-soft Command Center card for the closeout ITSELF, keyed per
 # client slug, so a stuck closeout is board-VISIBLE. The helper never fails the
 # caller and never messages a client (no MC_API_TOKEN -> silent no-op). Callable
@@ -247,12 +326,49 @@ if [[ "${WORKFORCE_RUNNER_OWNER:-}" != "$PPID" ]]; then
   exec "$WORKFORCE_PYTHON" "$_WORKFORCE_STATE_DIR/workforce_state.py" run "$STATE_FILE.closeout-runner" bash "$0" "$@"
 fi
 
+# ---- FIN-D: --redeliver -- re-send only, never regenerate ------------------
+# For a client whose closeout is anything other than done: re-sends stage one
+# and any FINISHED stage-two item straight from what is already in state. The
+# sender is slot-idempotent, so running this twice sends nothing the second time.
+if [[ "$ZHC_REDELIVER" -eq 1 ]]; then
+  _rd_status=$(state_get '.closeoutStatus')
+  if [[ "$_rd_status" == "done" || "$_rd_status" == "sent" ]]; then
+    log "INFO" "redeliver: closeoutStatus=$_rd_status -- nothing to redeliver"
+    exit 0
+  fi
+  if owner_sends_held; then
+    log "WARN" "redeliver: OWNER SENDS HELD (${OWNER_SENDS_HOLD_REASON}) -- nothing sent"
+    exit 0
+  fi
+  _rd_held="$(state_get '.qualityHeld | join(",")')"
+  export ZHC_QUALITY_HELD="$_rd_held"
+  _rd_waived=",$(state_get '.closeoutWaivedLegs // [] | join(",")'),"
+  _rd_held_csv=",${_rd_held},"
+  # A finished stage-two item is one whose artifact exists and is not held/waived.
+  _rd_gate() { case "$_rd_held_csv" in *",$1,"*) printf 'held' ;; *) printf 'pass' ;; esac; }
+  export ZHC_GATE_ORG_CHART="$(_rd_gate org_chart)"
+  export ZHC_GATE_FLOW_DIAGRAM="$(_rd_gate flow_diagram)"
+  export ZHC_GATE_CLOSEOUT_DOCS="$(_rd_gate closeout_docs)"
+  _rd_video="pass"
+  [[ "$_rd_held_csv" == *",celebration_video,"* ]] && _rd_video=held
+  case "$_rd_waived" in *",celebration-video,"*) _rd_video=skipped ;; esac
+  export ZHC_VIDEO_STATUS="$_rd_video"
+  export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
+  log "INFO" "redeliver: re-sending stage one and finished stage-two items (no regeneration)"
+  if _zhc_stage_send "redeliver"; then
+    log "INFO" "redeliver: done"
+  else
+    log "WARN" "redeliver: at least one slot is still undelivered -- the resume cron retries it"
+  fi
+  exit 0
+fi
+
 # ---- PRD-2.15 (v12.3.12): EARLY interviewQc check (before API-key preflight) ----
 # If the interview QC hasn't passed, refuse immediately - no point checking API keys
 # for a closeout we're about to refuse. This is a cheap token-free read.
 _early_qc=$(jq -r '.interviewQc.status // empty' "$STATE_FILE" 2>/dev/null || true)
 _early_build_done=$(jq -r '.buildCompletedAt // empty' "$STATE_FILE" 2>/dev/null || true)
-if [[ -n "$_early_build_done" && "$_early_build_done" != "null" ]] && ! _qc_closeout_eligible "$_early_qc"; then
+if [[ -n "$_early_build_done" && "$_early_build_done" != "null" ]] && ! _qc_closeout_eligible "$_early_qc" && ! _zhc_receipt_ok; then
   # QC script search (best-effort, non-fatal if absent)
   _EARLY_QC_SCRIPT=""
   for _cand in \
@@ -268,7 +384,7 @@ if [[ -n "$_early_build_done" && "$_early_build_done" != "null" ]] && ! _qc_clos
     python3 "$_EARLY_QC_SCRIPT" --write-state --state "$STATE_FILE" >>"$LOG_FILE" 2>&1 || true
     _early_qc=$(jq -r '.interviewQc.status // empty' "$STATE_FILE" 2>/dev/null || true)
   fi
-  if ! _qc_closeout_eligible "$_early_qc"; then
+  if ! _qc_closeout_eligible "$_early_qc" && ! _zhc_receipt_ok; then
     # FIX (false-negative #2): distinguish a QC GAP from an actually-incomplete
     # interview. When the owner HAS completed the interview (interviewComplete
     # =true) but interviewQc has not yet passed, this is a QC-PENDING state, NOT
@@ -311,36 +427,41 @@ if [[ -n "$_early_build_done" && "$_early_build_done" != "null" ]] && ! _qc_clos
   fi
 fi
 
+# ---- fresh run: drop last run's skip records so a key that has since been
+# supplied clears its warning instead of leaving it in the summary for ever.
+# Finalized holds ("quality-held:") are NOT cleared: those are reported once.
+workforce_state_set "$STATE_FILE" \
+  '.closeoutSkippedLegs = [] | .closeoutWaivedLegs = ((.closeoutWaivedLegs // []) | map(select(startswith("skip:") | not)))' || true
+
 if [[ -z "${KIE_API_KEY:-}" ]]; then
-  fail_closeout "preflight: KIE_API_KEY env var not set"
+  # FIN-2: only kie.ai items need kie.ai. Picture two and the video are skipped;
+  # stage one (org chart is drawn locally, the announcement, the Command Center
+  # link) and Notion still run. Reported in the operator summary.
+  log "WARN" "preflight: KIE_API_KEY not set -- skipping kie.ai items (picture two, celebration video); everything else runs"
+  _zhc_skip_leg "kie-ai" "KIE_API_KEY not set"
 fi
 if [[ -z "${NOTION_API_TOKEN:-}" ]]; then
-  fail_closeout "preflight: NOTION_API_TOKEN env var not set"
+  # FIN-3: only Notion needs the Notion token. Reported exactly like the
+  # no-shared-parent-page waiver at the Notion step.
+  log "WARN" "preflight: NOTION_API_TOKEN not set -- skipping Notion only; everything else runs"
+  _zhc_skip_leg "notion" "NOTION_API_TOKEN not set"
 fi
 
-# PRD-2.8: TELEGRAM GATEWAY PREFLIGHT -- fail LOUD before any generation if
-# the gateway is unreachable. Sending 6 celebration messages to a client
-# against a non-functional gateway is the definition of "silent mid-way fail."
-# Skip this check when ZHC_SKIP_TG_PREFLIGHT=1 (e.g. unit tests).
-if [[ "${ZHC_SKIP_TG_PREFLIGHT:-0}" != "1" ]]; then
-  log "INFO" "preflight: checking Telegram gateway health"
-  tg_gateway_ok=0
-  if command -v openclaw >/dev/null 2>&1; then
-    gw_status_output=$(openclaw gateway status 2>&1 || true)
-    if printf '%s' "$gw_status_output" | grep -qiE '"status"\s*:\s*"(ok|running|healthy)"|gateway.*(running|ok|healthy)|status.*ok'; then
-      tg_gateway_ok=1
-      log "INFO" "preflight: Telegram gateway healthy"
-    else
-      # Try a lighter check: can we reach the gateway process at all?
-      if openclaw gateway status 2>/dev/null | grep -qi 'running\|online\|ok'; then
-        tg_gateway_ok=1
-        log "INFO" "preflight: Telegram gateway reachable (running)"
-      fi
-    fi
-  fi
-  if [[ "$tg_gateway_ok" -eq 0 ]]; then
-    fail_closeout "preflight: Telegram gateway not reachable or not healthy -- cannot deliver celebration messages; resolve gateway before retrying"
-  fi
+# PRD-2.8 / FIN-4: TELEGRAM GATEWAY PREFLIGHT, PASSIVE (FIN-A r2, supervisor-QC
+# defect 3). The old preflight sent a real "closeout gateway test" message to
+# the operator's chat on EVERY fire -- and it ran before the department-floor
+# gate that exits 0 for the 15-minute resume job to retry, so a box stuck at the
+# floor paged the operator once per fire, and a failed send blocked the whole
+# closeout. The delivery step's own confirmed send (send-telegram-celebration.sh,
+# slot-idempotent, messageId recorded in state) stays the health proof of
+# record: stage one is REQUIRED to reach the person, so its success is exactly
+# the check the spec asks for. What remains here is passive reachability:
+# an operator chat configured but no openclaw binary is a named skipped leg,
+# never a page and never a refusal.
+tg_gateway_ok=2
+if [[ -n "${OPERATOR_CHAT_ID:-}" ]] && ! command -v openclaw >/dev/null 2>&1; then
+  log "WARN" "preflight: operator chat configured but openclaw not found -- delivery will retry; named in the operator summary"
+  _zhc_skip_leg "telegram-preflight" "openclaw binary not found at preflight"
 fi
 
 build_completed_at=$(state_get '.buildCompletedAt')
@@ -357,7 +478,7 @@ fi
 # Gate is placed BEFORE the expensive generation preflight (KIE/Notion/TG checks)
 # so a stalled interview is surfaced immediately without requiring API keys.
 _qc_status=$(state_get '.interviewQc.status')
-if ! _qc_closeout_eligible "$_qc_status"; then
+if ! _qc_closeout_eligible "$_qc_status" && ! _zhc_receipt_ok; then
   # Try to (re)compute it autonomously before deciding
   _QC_SCRIPT=""
   for _cand in \
@@ -376,7 +497,7 @@ if ! _qc_closeout_eligible "$_qc_status"; then
     log "INFO" "interviewQc.status after inline QC run: ${_qc_status}"
   fi
 fi
-if ! _qc_closeout_eligible "$_qc_status"; then
+if ! _qc_closeout_eligible "$_qc_status" && ! _zhc_receipt_ok; then
   # FIX (false-negative #2): as in the early gate, a QC gap with a COMPLETE
   # interview (interviewComplete=true) is a QC-PENDING state, not an incomplete
   # interview. buildCompletedAt is already set (checked above), so the interview
@@ -430,7 +551,7 @@ done
 if [[ -n "$ZHC_STD_SCRIPT" ]]; then
   bash "$ZHC_STD_SCRIPT" >> "$LOG_FILE" 2>&1
   ZHC_STD_RC=$?
-  # v10.x HARD FLOOR: rc 3 = department floor not met ON DISK (fewer than the 16
+  # v10.x HARD FLOOR: rc 3 = department floor not met ON DISK (fewer than the
   # mandatory + industry vertical-pack departments, minus explicit declines -
   # measured against real folders, NOT the build-state JSON). rc 4 = role library
   # not done, rc 5 = SOP library not done. ALL THREE block closeout so a
@@ -438,7 +559,7 @@ if [[ -n "$ZHC_STD_SCRIPT" ]]; then
   # build-state fiction) can never reach a celebration. The resume cron keeps
   # driving (never-stop) until the floor is instantiated + the libraries fill.
   if [[ "$ZHC_STD_RC" == "3" ]]; then
-    log "ERROR" "ZHC-standard preflight FAILED (rc=3): DEPARTMENT FLOOR NOT MET ON DISK. The 16 mandatory + matched vertical-pack departments are not all present as real folders (and were not explicitly declined). REFUSING to close out a HEAVILY-REDUCED workforce. The resume cron will re-fire the department floor + the build."
+    log "ERROR" "ZHC-standard preflight FAILED (rc=3): DEPARTMENT FLOOR NOT MET ON DISK. The mandatory + matched vertical-pack departments are not all present as real folders (and were not explicitly declined). REFUSING to close out a HEAVILY-REDUCED workforce. The resume cron will re-fire the department floor + the build."
     state_set ".closeoutStatus = \"blocked-floor-incomplete\" | .closeoutBlockReason = \"verify-zhc-standard rc=3 (department floor not met on disk)\""
     exit 0
   fi
@@ -518,15 +639,17 @@ if [[ "${ZHC_SKIP_ROUTING_PREFLIGHT:-0}" != "1" ]]; then
     bash "$VERIFY_ROUTING_SCRIPT" >> "$LOG_FILE" 2>&1
     VERIFY_ROUTING_RC=$?
     if [[ "$VERIFY_ROUTING_RC" != "0" ]]; then
-      log "ERROR" "verify-routing.sh preflight FAILED (rc=$VERIFY_ROUTING_RC): routing defect detected — CEO master agent is missing one or more routing-fix layers. REFUSING to close out a box with broken routing. Fix: run scripts/apply-routing-fix.sh then retry closeout."
-      state_set ".closeoutStatus = \"blocked-routing-defect\" | .closeoutBlockReason = \"verify-routing.sh rc=$VERIFY_ROUTING_RC (routing defect present — run apply-routing-fix.sh)\""
-      exit 1
+      # FIN-5: routing is a warning in the operator summary, not a block. Nothing
+      # about the celebration needs routing to be clean; a defect is surfaced, and
+      # the remediation path stays the same (apply-routing-fix.sh).
+      log "WARN" "verify-routing.sh preflight rc=$VERIFY_ROUTING_RC: routing defect detected (CEO missing one or more routing-fix layers). Continuing (FIN-5: warning in the operator summary); fix with scripts/apply-routing-fix.sh."
+      _zhc_skip_leg "routing" "verify-routing.sh rc=$VERIFY_ROUTING_RC (routing defect — run apply-routing-fix.sh)"
+    else
+      log "INFO" "verify-routing.sh preflight rc=$VERIFY_ROUTING_RC (routing verified clean)"
     fi
-    log "INFO" "verify-routing.sh preflight rc=$VERIFY_ROUTING_RC (routing verified clean)"
   else
-    log "ERROR" "Required verifier unavailable: verify-routing.sh"
-  state_set '.closeoutStatus = "blocked-verifier-missing"'
-  exit 1
+    log "WARN" "verify-routing.sh not found -- routing check skipped (FIN-5: warning only)"
+    _zhc_skip_leg "routing" "verify-routing.sh not installed (routing unchecked)"
   fi
 fi
 
@@ -559,21 +682,23 @@ if [[ "${ZHC_SKIP_PROVIDER_SMOKE:-0}" != "1" ]]; then
     bash "$PROVIDER_SMOKE_SCRIPT" >> "$LOG_FILE" 2>&1
     PROVIDER_SMOKE_RC=$?
     if [[ "$PROVIDER_SMOKE_RC" != "0" ]]; then
-      log "ERROR" "smoke-test-provider-capabilities.sh preflight FAILED (rc=$PROVIDER_SMOKE_RC): provider capability mismatch or live probe failure. REFUSING to close out — config must match the client's real provider capabilities. Check the log and fix openclaw.json before retrying."
-      state_set ".closeoutStatus = \"blocked-provider-mismatch\" | .closeoutBlockReason = \"smoke-test-provider-capabilities.sh rc=$PROVIDER_SMOKE_RC (capability mismatch or probe failure — fix memorySearch config)\""
-      exit 1
-    fi
-    log "INFO" "smoke-test-provider-capabilities.sh preflight rc=$PROVIDER_SMOKE_RC (provider capabilities verified)"
-    if [[ -n "$_smoke_build_id" ]]; then
-      state_set ".providerSmokeBuildId = \"$_smoke_build_id\""
-      log "INFO" "providerSmokeBuildId=$_smoke_build_id recorded -- the provider smoke runs once per build"
+      # FIN-5: a failing provider probe is a WARNING in the operator summary, not
+      # a block. The celebration does not depend on the probe; the operator gets
+      # the mismatch named so the config still gets fixed (memorySearch et al).
+      log "WARN" "smoke-test-provider-capabilities.sh rc=$PROVIDER_SMOKE_RC: provider capability mismatch or live probe failure. Continuing (FIN-5: warning in the operator summary); check the log and fix openclaw.json."
+      _zhc_skip_leg "provider-probe" "smoke-test-provider-capabilities.sh rc=$PROVIDER_SMOKE_RC (capability mismatch or probe failure — fix memorySearch config)"
     else
-      log "WARN" "buildId is absent from state -- providerSmokeBuildId not recorded; the provider smoke will run again on the next fire"
+      log "INFO" "smoke-test-provider-capabilities.sh preflight rc=$PROVIDER_SMOKE_RC (provider capabilities verified)"
+      if [[ -n "$_smoke_build_id" ]]; then
+        state_set ".providerSmokeBuildId = \"$_smoke_build_id\""
+        log "INFO" "providerSmokeBuildId=$_smoke_build_id recorded -- the provider smoke runs once per build"
+      else
+        log "WARN" "buildId is absent from state -- providerSmokeBuildId not recorded; the provider smoke will run again on the next fire"
+      fi
     fi
   else
-    log "ERROR" "Required verifier unavailable: smoke-test-provider-capabilities.sh"
-  state_set '.closeoutStatus = "blocked-verifier-missing"'
-  exit 1
+    log "WARN" "smoke-test-provider-capabilities.sh not installed -- provider probe skipped (FIN-5: warning only)"
+    _zhc_skip_leg "provider-probe" "smoke-test-provider-capabilities.sh not installed (provider probe unchecked)"
   fi
 fi
 
@@ -632,83 +757,21 @@ else
 fi
 
 # ----------------------------------------------------------------------
-# STEP 1 -- Skill 32 (Command Center) -- v10.14.20: REAL 8-phase orchestrator
+# STEP 1 -- Command Center (FIN-6): READ the existing link, install nothing.
 # ----------------------------------------------------------------------
-# Through v10.14.19, this step invoked only materialize-dept-agents.sh (Phase 4
-# of the INSTALL.md 8-phase plan) and then marked commandCenterStatus=done.
-# Phases 6 (dashboard deploy on :4000), 6b (n8n webhook + cloudflared tunnel),
-# 7 (verification) never ran on any client. That's why no BlackCEO Command
-# Center dashboard came up + Trevor never got n8n notifications for completed
-# builds. The closeout was claiming "done" on a 12.5%-complete install.
-#
-# v10.14.20: delegate to run-full-install.sh which runs all 8 phases in order
-# with idempotent state checkpoints. Closeout still owns the failure path --
-# if Skill 32's orchestrator marks commandCenterStatus=failed with a reason,
-# we fail_closeout with the actual error so the resume cron can pick it up
-# instead of cascading into infographic generation against a broken install.
-log "INFO" "step=1 command-center: starting (delegating to run-full-install.sh)"
+# Through the 8-phase-inline era this step ran Skill 32's full installer. Any
+# unfinished install deferred the whole closeout and nothing was delivered. Now
+# the closeout only reads .commandCenterUrl and .commandCenterStatus: a finished
+# install ships its link in the stage-one message; an unfinished one is NAMED in
+# the message and left for the 15-minute build-resume job (resume-workforce-
+# build.sh) to finish. Nothing here blocks a celebration.
 cc_status=$(state_get '.commandCenterStatus')
-if [[ "$cc_status" == "done" ]]; then
-  log "INFO" "step=1 command-center: already done -- skipping"
+_cc_url_step1=$(state_get '.commandCenterUrl')
+if [[ "$cc_status" == "done" && -n "$_cc_url_step1" && "$_cc_url_step1" != "null" ]]; then
+  log "INFO" "step=1 command-center: done -- link=$_cc_url_step1"
 else
-  # v10.14.17 schema extension carries these into state at interview time.
-  COMPANY_NAME_CC=$(state_get '.companyName')
-  OWNER_EMAIL_CC=$(state_get '.ownerEmail')
-  COMPANY_DOMAIN_CC=$(state_get '.companyDomain')
-
-  if [[ -z "$COMPANY_NAME_CC" ]]; then
-    log "WARN" "step=1 command-center: companyName missing from state -- using slug fallback"
-    COMPANY_NAME_CC="$(state_get '.companySlug')"
-    [[ -z "$COMPANY_NAME_CC" ]] && COMPANY_NAME_CC="Unnamed Company"
-  fi
-
-  if [[ -z "$OWNER_EMAIL_CC" ]]; then
-    if [[ -n "$COMPANY_DOMAIN_CC" ]]; then
-      OWNER_EMAIL_CC="noreply@$COMPANY_DOMAIN_CC"
-    else
-      OWNER_EMAIL_CC="noreply@example.com"
-    fi
-    log "WARN" "step=1 command-center: ownerEmail missing from state -- using placeholder $OWNER_EMAIL_CC (will not block install)"
-  fi
-
-  # Derive a client slug for the tunnel subdomain -- prefer existing
-  # companySlug field, fall back to a sanitized company name.
-  CLIENT_SLUG_CC=$(state_get '.companySlug')
-  if [[ -z "$CLIENT_SLUG_CC" ]]; then
-    CLIENT_SLUG_CC=$(echo "$COMPANY_NAME_CC" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
-    [[ -z "$CLIENT_SLUG_CC" ]] && CLIENT_SLUG_CC="client"
-  fi
-
-  RUN_FULL_INSTALL="$OC_ROOT/skills/32-command-center-setup/scripts/run-full-install.sh"
-  if [[ ! -x "$RUN_FULL_INSTALL" ]]; then
-    log "ERROR" "step=1 command-center: run-full-install.sh missing/not-executable at $RUN_FULL_INSTALL"
-    state_set '.commandCenterStatus = "failed"'
-    fail_closeout "Skill 32 run-full-install.sh not installed (re-run install.sh or update-skills.sh)"
-  fi
-
-  log "INFO" "step=1 command-center: invoking run-full-install.sh $CLIENT_SLUG_CC \"$COMPANY_NAME_CC\" $OWNER_EMAIL_CC"
-  if ! bash "$RUN_FULL_INSTALL" "$CLIENT_SLUG_CC" "$COMPANY_NAME_CC" "$OWNER_EMAIL_CC" >>"$LOG_FILE" 2>&1; then
-    # run-full-install.sh already wrote commandCenterFailureReason into state
-    actual_reason=$(state_get '.commandCenterFailureReason')
-    [[ -z "$actual_reason" ]] && actual_reason="run-full-install.sh exited non-zero (see $LOG_FILE)"
-    log "ERROR" "step=1 command-center: $actual_reason"
-    fail_closeout "Skill 32 orchestrator failed: $actual_reason"
-  fi
-
-  # U072: run-full-install.sh exits 0 for BOTH completion (done/done-degraded)
-  # AND deferral (interview-pending, interview-qc-unverified). The process
-  # exit code alone is ambiguous -- read the RECORDED commandCenterStatus
-  # from state before deciding that the install completed.
-  _cc_post_status=$(state_get ".commandCenterStatus")
-  if [[ "$_cc_post_status" != "done" ]]; then
-    _cc_reason=$(state_get ".commandCenterGateReason")
-    [[ -z "$_cc_reason" ]] && _cc_reason="commandCenterStatus=${_cc_post_status:-<unset>} (terminal completed state not reached)"
-    log "WARN" "step=1 command-center: deferred -- $_cc_reason"
-    state_set ".closeoutStatus = \"deferred-cc-not-complete\" | .closeoutBlockReason = \"$_cc_reason\""
-    exit 0   # clean exit so the resume cron retries; this is not a hard fail
-  fi
-
-  log "INFO" "step=1 command-center: done (status=${_cc_post_status}) -- commandCenterUrl=$(state_get ".commandCenterUrl")"
+  log "WARN" "step=1 command-center: not finished (status=${cc_status:-<unset>}) -- the stage-one message says so; the 15-minute build-resume job finishes it"
+  _zhc_skip_leg "command-center" "Command Center install not finished (status=${cc_status:-<unset>}) — the build-resume job continues it"
 fi
 # FIX-S36-06: land a card on the Command Center kanban the closeout just built,
 # and move it to in_progress (pending -> generating). Fail-soft: never blocks.
@@ -766,6 +829,9 @@ run_step() {
 # ----------------------------------------------------------------------
 ZHC_QUALITY_MIN="${ZHC_QUALITY_MIN:-8.5}"
 ZHC_QUALITY_MAX_ATTEMPTS="${ZHC_QUALITY_MAX_ATTEMPTS:-3}"
+# FIN-B: how many DAYS a held item keeps being retried before it is reported once
+# and stops blocking. The 8.5 mark above is unchanged.
+ZHC_HOLD_MAX_DAYS="${ZHC_HOLD_MAX_DAYS:-3}"
 
 # rate_meets_gate <score> -> returns 0 if score >= ZHC_QUALITY_MIN
 rate_meets_gate() {
@@ -802,18 +868,43 @@ generate_rate_gate() {
   eval "GATE_${name}_ATTEMPTS=0"
   eval "GATE_${name}_RC=0"
 
-  # G3-CLOSEOUT-LOCK (re-entry guard): if this artifact is ALREADY on the held
-  # list, a prior run exhausted its attempts (or it failed an assertion) and it
-  # is awaiting human review. Re-invoking the generator here would RE-SPEND on the
-  # paid backend (KIE.AI image / Veo video) on every resume-cron re-entry. Stay
-  # held -- do NOT regenerate. An operator releases it by clearing the artifact
-  # from .qualityHeld (and/or writing a passing .qualityRatings.<key>), after which
-  # the per-step idempotency guard or a cleared hold lets a fresh cycle run.
-  if state_get '.qualityHeld // [] | index("'"$key"'")' | grep -q '[0-9]'; then
-    log "WARN" "gate[$key]: already HELD (in .qualityHeld) from a prior run -- skipping regeneration to avoid duplicate paid generation; awaiting operator review"
-    eval "GATE_${name}_RESULT=held"
-    return 0
+  # FIN-B (v12.7.0): a held item is retried ONCE A DAY for three days, then it is
+  # listed once in the operator summary with its best score and stops blocking the
+  # closeout. The 8.5 mark itself is unchanged. Prior behavior: "awaiting operator
+  # review" forever, released by nobody.
+  # Day accounting lives in .qualityHeldAttempts.<key>: "days" holds each UTC day
+  # that generation actually ran (the first run counts), "best" the best score so
+  # far. A retry is a run on a LATER day; a second fire on the same day is skipped
+  # so the paid backend is never spent twice in one day.
+  _zhc_hold_today="${ZHC_HOLD_TODAY:-$(date -u +%Y-%m-%d)}"
+  _zhc_hold_days=$(jq -r --arg k "$key" '.qualityHeldAttempts[$k].days // [] | length' "$STATE_FILE" 2>/dev/null)
+  [[ "$_zhc_hold_days" =~ ^[0-9]+$ ]] || _zhc_hold_days=0
+  _zhc_hold_last=$(jq -r --arg k "$key" '.qualityHeldAttempts[$k].days // [] | last // empty' "$STATE_FILE" 2>/dev/null)
+  _zhc_is_held=0
+  state_get '.qualityHeld // [] | index("'"$key"'")' | grep -q '[0-9]' && _zhc_is_held=1
+  if [[ "$_zhc_is_held" -eq 1 ]]; then
+    if [[ "$_zhc_hold_days" -ge "$ZHC_HOLD_MAX_DAYS" ]]; then
+      _zhc_hold_best=$(state_get ".qualityHeldAttempts.$key.best")
+      log "ERROR" "gate[$key]: still below $ZHC_QUALITY_MIN after $_zhc_hold_days days of trying -- finalizing the hold (best score=${_zhc_hold_best:-unknown}); it is reported ONCE in the operator summary and no longer blocks the closeout"
+      workforce_state_set "$STATE_FILE" --arg k "$key" --arg best "${_zhc_hold_best:-}" --arg note "quality-held:${key}@${_zhc_hold_best:-unknown}" \
+        '.closeoutFinalizedHolds = (((.closeoutFinalizedHolds // []) | map(select(.key != $k))) + [{"key":$k,"bestScore":$best,"finalizedAt":(now|todate)}])
+         | .closeoutWaivedLegs = (((.closeoutWaivedLegs // []) - [$note]) + [$note] | unique)
+         | .qualityHeld = ((.qualityHeld // []) - [$k])' || true
+      eval "GATE_${name}_RESULT=held"
+      return 0
+    fi
+    if [[ "$_zhc_hold_last" == "$_zhc_hold_today" ]]; then
+      log "WARN" "gate[$key]: held; already tried today ($_zhc_hold_today, day $_zhc_hold_days/$ZHC_HOLD_MAX_DAYS) -- waiting for tomorrow's retry"
+      eval "GATE_${name}_RESULT=held"
+      return 0
+    fi
+    log "INFO" "gate[$key]: held; daily retry $_zhc_hold_days->$((_zhc_hold_days + 1))/$ZHC_HOLD_MAX_DAYS today ($_zhc_hold_today)"
   fi
+
+  # Record today's attempt up front (idempotent per day) so a crash mid-cycle
+  # can never retry twice in one day.
+  workforce_state_set "$STATE_FILE" --arg k "$key" --arg d "$_zhc_hold_today" \
+    '.qualityHeldAttempts[$k].days = (((.qualityHeldAttempts[$k].days // []) - [$d]) + [$d])' || true
 
   while (( attempt < ZHC_QUALITY_MAX_ATTEMPTS )); do
     attempt=$((attempt + 1))
@@ -829,7 +920,8 @@ generate_rate_gate() {
       # a generator hard-failure is not a rating failure; let the step matrix
       # handle it. Stop the gate loop -- there is nothing to rate.
       eval "GATE_${name}_RESULT=held"
-      state_set ".qualityHeld = ((.qualityHeld // []) + [\"$key\"] | unique)" || true
+      workforce_state_set "$STATE_FILE" --arg k "$key" \
+        '.qualityHeld = ((.qualityHeld // []) + [$k] | unique)' || true
       return 0
     fi
     eval "GATE_${name}_ATTEMPTS=$attempt"
@@ -877,15 +969,12 @@ generate_rate_gate() {
     state_set "del(.qualityRatings.${key})" || true
   done
 
-  log "ERROR" "gate[$key]: could not reach $ZHC_QUALITY_MIN after $ZHC_QUALITY_MAX_ATTEMPTS attempts -- HOLDING (not delivering) + flagging for human review"
+  log "ERROR" "gate[$key]: could not reach $ZHC_QUALITY_MIN after $ZHC_QUALITY_MAX_ATTEMPTS attempts -- HOLDING (not delivering); retried once a day for $ZHC_HOLD_MAX_DAYS days, then reported once to the operator (FIN-B)"
   eval "GATE_${name}_RESULT=held"
-  state_set ".qualityHeld = ((.qualityHeld // []) + [\"$key\"] | unique) | .closeoutHoldReason = \"quality-gate: $key below $ZHC_QUALITY_MIN after $ZHC_QUALITY_MAX_ATTEMPTS attempts\"" || true
-  # escalate to operator -- a held artifact needs a human, do not ship subpar.
-  # Resolved once, near the top of this file, via the shared resolver.
-  if [[ -n "${OPERATOR_CHAT_ID:-}" ]]; then
-    openclaw message send --channel telegram --target "$OPERATOR_CHAT_ID" \
-      --message "Quality gate HOLD: closeout artifact '$key' could not reach $ZHC_QUALITY_MIN/10 after $ZHC_QUALITY_MAX_ATTEMPTS attempts. NOT delivered. State: $STATE_FILE" >/dev/null 2>&1 || true
-  fi
+  workforce_state_set "$STATE_FILE" --arg k "$key" --arg s "$score" --arg min "$ZHC_QUALITY_MIN" --arg tries "$ZHC_QUALITY_MAX_ATTEMPTS" \
+    '.qualityHeld = ((.qualityHeld // []) + [$k] | unique)
+     | .qualityHeldAttempts[$k].best = $s
+     | .closeoutHoldReason = ("quality-gate: " + $k + " below " + $min + " after " + $tries + " attempts")' || true
   return 0
 }
 
@@ -901,35 +990,6 @@ GATE_INF2_RESULT=held
 GATE_VIDEO_RESULT=held
 GATE_NOTION_RESULT=held
 
-# ----------------------------------------------------------------------
-# STEP 2.0 -- Visual Intelligence Set (PRD step 3, v12.6.0)
-# Generates the full set of 3-30 images using generate-visual-intelligence.sh.
-# Writes .visualIntelligenceUrls (array) + .infographic1Url + .infographic2Url
-# (backward compat). If already populated (>= 3 URLs), skips.
-# This step REPLACES the old separate infographic-1 / infographic-2 steps as
-# the primary generation path. The individual steps 2 and 3 still run as
-# a fallback safety net for the specific QC-gated org-chart assertion.
-# ----------------------------------------------------------------------
-VISUAL_INTEL_SCRIPT="$SKILL_DIR/scripts/generate-visual-intelligence.sh"
-existing_vi_count=$(state_get '.visualIntelligenceUrls | length' 2>/dev/null || echo "0")
-[[ -z "$existing_vi_count" || "$existing_vi_count" == "null" ]] && existing_vi_count=0
-if [[ "$existing_vi_count" -ge 3 ]]; then
-  log "INFO" "step=2.0 visual-intelligence: already has $existing_vi_count images -- skipping"
-  STEP_VISUAL_STATUS=ok
-elif [[ -x "$VISUAL_INTEL_SCRIPT" || -f "$VISUAL_INTEL_SCRIPT" ]]; then
-  log "INFO" "step=2.0 visual-intelligence: generating image set"
-  if bash "$VISUAL_INTEL_SCRIPT" 2>>"$LOG_FILE"; then
-    STEP_VISUAL_STATUS=ok
-    log "INFO" "step=2.0 visual-intelligence: complete"
-  else
-    STEP_VISUAL_STATUS=failed
-    log "WARN" "step=2.0 visual-intelligence: failed (non-critical -- individual infographic steps will run as fallback)"
-  fi
-else
-  log "WARN" "step=2.0 visual-intelligence: generate-visual-intelligence.sh not found -- falling back to individual infographic steps"
-  STEP_VISUAL_STATUS=skipped
-fi
-
 # Write set-level deliverable to state
 if [[ "$STEP_VISUAL_STATUS" == "ok" ]]; then
   vi_urls=$(state_get '.visualIntelligenceUrls')
@@ -937,10 +997,12 @@ if [[ "$STEP_VISUAL_STATUS" == "ok" ]]; then
 fi
 
 # ----------------------------------------------------------------------
-# STEP 2 -- Infographic #1 (Workforce Structure)
+# STEP 2 -- Infographic #1 (Workforce Structure) -- STAGE ONE, drawn locally.
 # PRD-2.8: after the 8.5 quality gate passes, ASSERT the connector-tree
 # requirement programmatically via qc-assert-org-chart-connector-tree.sh.
 # This is NOT just documentation - it is a hard check.
+# FIN-A: this step moved AHEAD of the kie.ai visual set: the org chart is drawn
+# locally and free, so stage one never waits on a vendor.
 # ----------------------------------------------------------------------
 if [[ -n "$(state_get '.infographic1Url')" && "$(state_get '.infographic1Url')" != "null" && "$(gate_get_score org_chart)" != "" ]] && rate_meets_gate "$(gate_get_score org_chart)" && [[ "$(gate_get_qc org_chart)" == "pass" ]]; then
   log "INFO" "step=2 infographic-1: already done + gate-passed -- skipping"
@@ -1028,10 +1090,95 @@ if [[ "$GATE_INF1_RESULT" == "pass" ]]; then
   state_set ".closeoutDeliverables.infographic1Url = \"$inf1_url\"" || true
 fi
 
+# ======================================================================
+# STAGE ONE -- always, as soon as the build is done (FIN-A).
+# "Your company is built", the org chart (drawn locally above, free), and the
+# Command Center link. Needs only a finished build and a working Telegram send.
+# The sender is slot-idempotent, so slots 3/4/5 (the stage-two items) simply go
+# out on a later call as each one lands. --redeliver re-runs this same send.
+# ======================================================================
+STAGE1_DELIVERED=0
+if owner_sends_held; then
+  log "WARN" "OWNER SENDS HELD: ${OWNER_SENDS_HOLD_REASON} -- stage one NOT sent; closeout stops before delivery. Release: python3 <skills>/shared-utils/owner_sends_hold.py release $STATE_FILE"
+  state_set ".closeoutOwnerSendsHeld = $(jq -Rn --arg r "$OWNER_SENDS_HOLD_REASON" '$r')" || true
+  exit 0
+fi
+export ZHC_VIDEO_STATUS=skipped
+export ZHC_GATE_ORG_CHART="$GATE_INF1_RESULT"
+export ZHC_GATE_FLOW_DIAGRAM=held
+export ZHC_GATE_CLOSEOUT_DOCS=held
+export ZHC_QUALITY_HELD="$(state_get '.qualityHeld | join(",")')"
+log "INFO" "STAGE ONE: delivering the announcement, the org chart and the Command Center link"
+if _zhc_stage_send "stage-one"; then
+  STAGE1_DELIVERED=1
+  log "INFO" "STAGE ONE: all stage-one slots delivered"
+else
+  log "WARN" "STAGE ONE: at least one slot is not delivered yet -- stage two retries it and the operator summary names it"
+fi
+state_set ".closeoutStage1SentAt = \"$(now_iso)\"" || true
+
 # ----------------------------------------------------------------------
-# STEP 3 -- Infographic #2 (How Work Flows)
+# STAGE TWO -- best effort, each item alone (FIN-A).
+# Picture two, the video, the Notion booklet; one follow-up message as each
+# lands. A missing kie.ai key skips only the kie.ai items; a missing Notion
+# token skips only Notion. Nothing here can take stage one back.
 # ----------------------------------------------------------------------
-if [[ -n "$(state_get '.infographic2Url')" && "$(state_get '.infographic2Url')" != "null" && "$(gate_get_score flow_diagram)" != "" ]] && rate_meets_gate "$(gate_get_score flow_diagram)" && [[ "$(gate_get_qc flow_diagram)" == "pass" ]]; then
+_zhc_kie_ok=1
+[[ -z "${KIE_API_KEY:-}" ]] && _zhc_kie_ok=0
+_zhc_notion_ok=1
+[[ -z "${NOTION_API_TOKEN:-}" ]] && _zhc_notion_ok=0
+# Deliver whatever the last step produced, without regenerating anything.
+_zhc_stage2_send() {
+  _zhc_stage_send "$1" || log "WARN" "stage two[$1]: slot not delivered yet; it is retried on the next fire and named in the operator summary"
+}
+
+# ----------------------------------------------------------------------
+# STEP 2.0 -- Visual Intelligence Set (PRD step 3, v12.6.0) -- kie.ai only.
+# Generates image #1 (the org chart, already drawn locally above), picture two and
+# the extra set. Restores infographic1Url afterwards so the free local org chart
+# is never replaced by a paid image.
+# ----------------------------------------------------------------------
+VISUAL_INTEL_SCRIPT="$SKILL_DIR/scripts/generate-visual-intelligence.sh"
+existing_vi_count=$(state_get '.visualIntelligenceUrls | length' 2>/dev/null || echo "0")
+[[ -z "$existing_vi_count" || "$existing_vi_count" == "null" ]] && existing_vi_count=0
+_vi_keep_inf1=$(state_get '.infographic1Url')
+if [[ "$_zhc_kie_ok" -eq 0 ]]; then
+  log "WARN" "step=2.0 visual-intelligence: KIE_API_KEY not set -- skipping kie.ai image set (reported in the operator summary)"
+  STEP_VISUAL_STATUS=skipped
+elif [[ "$existing_vi_count" -ge 3 ]]; then
+  log "INFO" "step=2.0 visual-intelligence: already has $existing_vi_count images -- skipping"
+  STEP_VISUAL_STATUS=ok
+elif [[ -x "$VISUAL_INTEL_SCRIPT" || -f "$VISUAL_INTEL_SCRIPT" ]]; then
+  log "INFO" "step=2.0 visual-intelligence: generating image set"
+  if bash "$VISUAL_INTEL_SCRIPT" 2>>"$LOG_FILE"; then
+    STEP_VISUAL_STATUS=ok
+    log "INFO" "step=2.0 visual-intelligence: complete"
+  else
+    STEP_VISUAL_STATUS=failed
+    log "WARN" "step=2.0 visual-intelligence: failed (non-critical -- individual infographic steps will run as fallback)"
+  fi
+  # The set writes infographic1Url for backward compat; keep the local one.
+  if [[ -n "$_vi_keep_inf1" && "$_vi_keep_inf1" != "null" ]]; then
+    workforce_state_set "$STATE_FILE" --arg u "$_vi_keep_inf1" '.infographic1Url = $u' || true
+  fi
+else
+  log "WARN" "step=2.0 visual-intelligence: generate-visual-intelligence.sh not found -- falling back to individual infographic steps"
+  STEP_VISUAL_STATUS=skipped
+fi
+
+# Write set-level deliverable to state
+if [[ "$STEP_VISUAL_STATUS" == "ok" ]]; then
+  vi_urls=$(state_get '.visualIntelligenceUrls')
+  state_set ".closeoutDeliverables.visualIntelligenceUrls = $vi_urls" 2>/dev/null || true
+fi
+
+# ----------------------------------------------------------------------
+# STEP 3 -- Infographic #2 (How Work Flows) -- STAGE TWO, kie.ai only.
+# ----------------------------------------------------------------------
+if [[ "$_zhc_kie_ok" -eq 0 ]]; then
+  log "WARN" "step=3 infographic-2: KIE_API_KEY not set -- skipping picture two only (FIN-2)"
+  STEP_INF2_STATUS=skipped
+elif [[ -n "$(state_get '.infographic2Url')" && "$(state_get '.infographic2Url')" != "null" && "$(gate_get_score flow_diagram)" != "" ]] && rate_meets_gate "$(gate_get_score flow_diagram)" && [[ "$(gate_get_qc flow_diagram)" == "pass" ]]; then
   log "INFO" "step=3 infographic-2: already done + gate-passed -- skipping"
   STEP_INF2_STATUS=ok
   GATE_INF2_RESULT=pass
@@ -1048,11 +1195,17 @@ if [[ "$GATE_INF2_RESULT" == "pass" ]]; then
   inf2_url=$(state_get '.infographic2Url')
   state_set ".closeoutDeliverables.infographic2Url = \"$inf2_url\"" || true
 fi
+# FIN-A: one follow-up message as this item lands (the sender skips held/missing).
+export ZHC_GATE_FLOW_DIAGRAM="$GATE_INF2_RESULT"
+_zhc_stage2_send "picture-two"
 
 # ----------------------------------------------------------------------
-# STEP 4 -- Celebration Video
+# STEP 4 -- Celebration Video -- STAGE TWO, kie.ai only.
 # ----------------------------------------------------------------------
-if [[ -n "$(state_get '.celebrationVideoUrl')" && "$(state_get '.celebrationVideoUrl')" != "null" && "$(gate_get_score celebration_video)" != "" ]] && rate_meets_gate "$(gate_get_score celebration_video)" && [[ "$(gate_get_qc celebration_video)" == "pass" ]]; then
+if [[ "$_zhc_kie_ok" -eq 0 ]]; then
+  log "WARN" "step=4 celebration-video: KIE_API_KEY not set -- skipping the video only (FIN-2)"
+  STEP_VIDEO_STATUS=skipped
+elif [[ -n "$(state_get '.celebrationVideoUrl')" && "$(state_get '.celebrationVideoUrl')" != "null" && "$(gate_get_score celebration_video)" != "" ]] && rate_meets_gate "$(gate_get_score celebration_video)" && [[ "$(gate_get_qc celebration_video)" == "pass" ]]; then
   log "INFO" "step=4 celebration-video: already done + gate-passed -- skipping"
   STEP_VIDEO_STATUS=ok
   GATE_VIDEO_RESULT=pass
@@ -1095,6 +1248,11 @@ if [[ "${GATE_VIDEO_RESULT:-}" != "pass" && "$STEP_VIDEO_STATUS" != "ok" \
   log "WARN" "step=4 celebration-video: failed ${GATE_VIDEO_ATTEMPTS} attempts -- WAIVING the leg (closeout completes without the video; operator summary reports it)"
   state_set ".closeoutWaivedLegs = (((.closeoutWaivedLegs // []) + [\"celebration-video\"]) | unique) | .qualityHeld = ((.qualityHeld // []) - [\"celebration_video\"])" || true
 fi
+# FIN-A: one follow-up message as this item lands (waived/held slots are skipped
+# by the sender, so a vendor failure never turns into a wrong message).
+export ZHC_VIDEO_STATUS="$STEP_VIDEO_STATUS"
+export ZHC_GATE_CLOSEOUT_DOCS=held
+_zhc_stage2_send "video"
 
 # ----------------------------------------------------------------------
 # STEP 5.5 -- GHL media-library upload (conditional) -- v10.x
@@ -1122,11 +1280,16 @@ fi
 # share instruction when nothing is shared. Self-heals boxes that onboarded
 # before this fix shipped. Never blocks closeout.
 _ENSURE_PARENT="$SKILL_DIR/scripts/ensure-notion-parent-page.sh"
-if [[ -f "$_ENSURE_PARENT" ]]; then
+if [[ "$_zhc_notion_ok" -eq 1 && -f "$_ENSURE_PARENT" ]]; then
   ZHC_STATE_FILE="$STATE_FILE" bash "$_ENSURE_PARENT" >>"$LOG_FILE" 2>&1 \
     || log "WARN" "step=5 notion: ensure-notion-parent-page.sh returned non-zero (non-fatal -- in-script resolution + fail-clear staging still apply)"
 fi
-if [[ -n "$(state_get '.notionRootPageUrl')" && "$(state_get '.notionRootPageUrl')" != "null" && "$(gate_get_score closeout_docs)" != "" ]] && rate_meets_gate "$(gate_get_score closeout_docs)" && [[ "$(gate_get_qc closeout_docs)" == "pass" ]]; then
+if [[ "$_zhc_notion_ok" -eq 0 ]]; then
+  # FIN-3: reported the same way the missing-parent-page waiver is below.
+  log "WARN" "step=5 notion: NOTION_API_TOKEN not set -- skipping Notion only; everything else runs"
+  STEP_NOTION_STATUS=skipped
+  state_set ".closeoutLegStatus.notion = \"skipped:no-token\"" || true
+elif [[ -n "$(state_get '.notionRootPageUrl')" && "$(state_get '.notionRootPageUrl')" != "null" && "$(gate_get_score closeout_docs)" != "" ]] && rate_meets_gate "$(gate_get_score closeout_docs)" && [[ "$(gate_get_qc closeout_docs)" == "pass" ]]; then
   log "INFO" "step=5 notion: already done + gate-passed -- skipping"
   STEP_NOTION_STATUS=ok
   GATE_NOTION_RESULT=pass
@@ -1155,12 +1318,13 @@ if [[ "${GATE_NOTION_RESULT:-}" != "pass" && "${GATE_NOTION_RC:-0}" -eq 2 ]]; th
   log "WARN" "step=5 notion: exited 2 (no verified client-owned parent page) -- WAIVING the leg (booklet stays staged; closeout completes without the Notion tree)"
   state_set ".closeoutWaivedLegs = (((.closeoutWaivedLegs // []) + [\"notion\"]) | unique) | .qualityHeld = ((.qualityHeld // []) - [\"closeout_docs\"])" || true
 fi
+# FIN-A: one follow-up message as this item lands.
+export ZHC_GATE_CLOSEOUT_DOCS="$GATE_NOTION_RESULT"
+_zhc_stage2_send "notion"
 
 # ----------------------------------------------------------------------
-# STEP 6 -- Telegram Delivery
-#
-# Exports ZHC_VIDEO_STATUS to send-telegram-celebration.sh so slot 4 can
-# substitute a text-only "video deferred" message when the video step failed.
+# STEP 6 -- Telegram Delivery (stage two already covers slots 3/4/5; this pass
+# retries any stage-one slot that has not landed yet and writes the deliverables).
 # ----------------------------------------------------------------------
 export ZHC_VIDEO_STATUS="$STEP_VIDEO_STATUS"
 # v10.x: expose the GHL media-library shareable link to the Telegram step so it
@@ -1185,7 +1349,15 @@ if owner_sends_held; then
   state_set ".closeoutOwnerSendsHeld = $(jq -Rn --arg r "$OWNER_SENDS_HOLD_REASON" '$r')" || true
   exit 0
 fi
-run_step TELEGRAM "$SKILL_DIR/scripts/send-telegram-celebration.sh"
+_zhc_saved_pre_send=$(state_get '.closeoutStatus')
+if _zhc_stage_send "final-pass"; then
+  STEP_TELEGRAM_STATUS=ok
+else
+  STEP_TELEGRAM_STATUS=failed
+fi
+# STAGE_ONE_DELIVERED stays the honest stage-one record; the final-pass above
+# retries any slot still missing and the operator summary names every one.
+[[ "$STAGE1_DELIVERED" -eq 0 ]] && _zhc_slot_delivered 1 && STAGE1_DELIVERED=1
 
 # PRD-2.8: write closeoutDeliverables.telegramSequenceSent and ccUrlDelivered
 # after the Telegram step. These are written here (not in send-telegram-celebration.sh)
@@ -1244,6 +1416,11 @@ fi
 # ----------------------------------------------------------------------
 # Finalize -- evaluate step matrix
 # ----------------------------------------------------------------------
+# FIN-A (v12.7.0): NOTHING BLOCKS ANYTHING ELSE. Only the delivery itself is
+# critical -- if not one celebration message landed, there is nothing to report
+# as a closeout. Every other leg (org chart, picture two, the video, Notion, the
+# Command Center install, wiring/routing/provider warnings) is a soft item: it
+# is named, the closeout ends "partial", and stage one stays delivered.
 critical_failed=()
 soft_failed=()
 # WF-080/WF-090 (decision D-8): a leg recorded in closeoutWaivedLegs was
@@ -1253,14 +1430,29 @@ soft_failed=()
 # waiver exists to remove.
 _waived_csv=",$(state_get '.closeoutWaivedLegs // [] | join(",")'),"
 _is_waived_leg() { case "$_waived_csv" in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-[[ "$STEP_INF1_STATUS"     == "failed" ]] && critical_failed+=("infographic-1")
-[[ "$STEP_INF2_STATUS"     == "failed" ]] && critical_failed+=("infographic-2")
-[[ "$STEP_TELEGRAM_STATUS" == "failed" ]] && critical_failed+=("telegram")
+# Telegram: only critical when NO stage-one slot landed. A missing stage-two slot
+# is retried on the next fire and named; it never un-delivers stage one.
+if [[ "$STEP_TELEGRAM_STATUS" == "failed" ]] && ! _zhc_slot_delivered 1; then
+  critical_failed+=("telegram")
+fi
+[[ "$STEP_INF1_STATUS"     == "failed" ]] && soft_failed+=("infographic-1")
+[[ "$STEP_INF2_STATUS"     == "failed" ]] && soft_failed+=("infographic-2")
 [[ "$STEP_VIDEO_STATUS"    == "failed" ]] && ! _is_waived_leg celebration-video && soft_failed+=("celebration-video")
 [[ "$STEP_NOTION_STATUS"   == "failed" ]] && ! _is_waived_leg notion && soft_failed+=("notion")
 [[ "${STEP_N8N_STATUS:-skipped}" == "failed" ]] && soft_failed+=("n8n")
 # Visual intelligence set failure is soft -- the individual infographics serve as fallback
 [[ "$STEP_VISUAL_STATUS"   == "failed" ]] && soft_failed+=("visual-intelligence-set")
+
+# FIN-A: every leg this run deliberately did not produce (missing kie.ai key,
+# missing Notion token, unfinished Command Center, routing/provider warnings, a
+# finalized hold) is named here so the final status says "partial" and the
+# operator summary lists it. Nothing here can turn a delivered stage one back.
+_skipped_json="$(state_get '.closeoutSkippedLegs // [] | map(.leg)')"
+if [[ -n "$_skipped_json" && "$_skipped_json" != "null" && "$_skipped_json" != "[]" ]]; then
+  while IFS= read -r _leg; do
+    [[ -n "$_leg" ]] && soft_failed+=("$_leg")
+  done < <(printf '%s' "$_skipped_json" | jq -r '.[]' 2>/dev/null)
+fi
 
 if (( ${#critical_failed[@]} > 0 )); then
   reason="critical-failed: $(IFS=,; echo "${critical_failed[*]}")"
@@ -1321,6 +1513,12 @@ else
     greason="phantom-closeout-guard: $(IFS=,; echo "${guard_reasons[*]}")"
     state_set ".closeoutStatus = \"partial\" | .closeoutPartialReason = \"$greason\" | .closeoutCompletedAt = \"$(now_iso)\""
     log "WARN" "closeout finalize: guard blocked done -- $greason"
+    # FIN-B: the operator still gets the one summary (it is idempotent and names
+    # every held/skipped item), otherwise a held artifact is invisible forever.
+    [[ -n "${ZHC_OPERATOR_CHAT_ID:-}" ]] && export ZHC_OPERATOR_CHAT_ID
+    if [[ -x "$SKILL_DIR/scripts/send-operator-summary.sh" ]]; then
+      bash "$SKILL_DIR/scripts/send-operator-summary.sh" || log "WARN" "operator-summary step returned non-zero (non-fatal)"
+    fi
     exit 0
   fi
 
