@@ -47,6 +47,7 @@ GO_INVALID = "PRODUCTION_GO_INVALID"
 GO_NO_ASK = "PRODUCTION_GO_NO_RECAP_ASK"
 GO_NO_ORIGIN = "PRODUCTION_GO_NO_CLIENT_CHAT"
 GO_DIGEST_MISMATCH = "PRODUCTION_GO_DIGEST_MISMATCH"
+BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
 BROKEN = "FINAL_RECAP_BROKEN"
 
 _ISO_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -225,6 +226,77 @@ def _spend(run_dir, run_id):
     out["generation_calls"] = (ev.get("counts") or {}).get("number_of_generation_calls")
     out["retry_cost"] = ev.get("retry_cost")
     return out
+
+
+def _limit_minor(run_dir):
+    """The spending limit the client confirmed on the card, in minor units, or
+    None when they set none. Read from the run's own saved card answers ("Your
+    spending limit"); never from a caller-supplied number."""
+    for rel in ("card-answers.json", os.path.join("control", "card-answers.json")):
+        doc = _read(os.path.join(str(run_dir), rel))
+        rows = doc.get("answers") if isinstance(doc, dict) else doc
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or row.get("id") != "spend":
+                continue
+            v = row.get("value")
+            if v is None:
+                v = row.get("text")
+            v = str(v or "").replace("$", "").replace(",", "").strip()
+            try:
+                cents = int(round(float(v) * 100))
+            except ValueError:
+                return None
+            return cents if cents > 0 else None
+    return None
+
+
+def _projection(run_dir):
+    """The projected video cost in minor units, or None. The card's own price
+    for the video stage first (the number the client was shown), else the
+    spend ledger's projection measured into the recap."""
+    try:
+        fp = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "intake_preflight")
+        if fp not in sys.path:
+            sys.path.insert(0, fp)
+        import factory as _f                   # noqa: PLC0415
+        got = _f.price_for_stage(str(run_dir), "video-generation")
+        if _num(got) and got > 0:
+            return int(got)
+    except Exception:                          # noqa: BLE001 - the ledger may answer
+        pass
+    doc = read_recap(run_dir) or {}
+    v = ((doc.get("measured") or {}).get("spend") or {}).get("cost_projection")
+    return int(v) if _num(v) else None
+
+
+def _within_limit(run_dir):
+    """(ok, projection, limit). True only when the projected video cost and the
+    card's spending limit are BOTH known and the cost fits; no limit and no
+    projection are never "inside" (DEC6 F5)."""
+    projection = _projection(run_dir)
+    limit = _limit_minor(run_dir)
+    return (projection is not None and limit is not None and projection <= limit,
+            projection, limit)
+
+
+def _moved(was, now, run_dir):
+    """Measured fields that no longer describe the run. Spend that moved but
+    still fits the limit the client confirmed on the card is NOT a change: the
+    song and the pictures are the same and the cost is still allowed (DEC6 F5).
+    With no limit, any spend movement stays a change."""
+    moved = [k for k in sorted(set(now) | set(was))
+             if _canonical(now.get(k)) != _canonical(was.get(k))]
+    if "spend" in moved:
+        # The NEW projection decides: spend that moved and still fits the limit
+        # the client confirmed on the card is not a change to what they approved.
+        proj = (now.get("spend") or {}).get("cost_projection")
+        limit = _limit_minor(run_dir)
+        if _num(proj) and limit is not None and int(proj) <= limit:
+            moved.remove("spend")
+    return moved
 
 
 def measure(run_dir):
@@ -409,6 +481,9 @@ _NEXT = {
                 "person, a time and the exact digest they approved.",
     GO_DIGEST_MISMATCH: "That Go approves a different recap. Re-show the current recap and "
                         "record a Go for its digest.",
+    BUDGET_EXCEEDED: "The projected video cost is over the spending limit on the "
+                     "card, or the card holds no limit. Raise the limit (or record one), "
+                     "then run `next` again; the video waits for you until then.",
     BROKEN: "The final-recap gate failed unexpectedly; it stays CLOSED. Inspect the run's "
             "control/final-recap.json and production-go.json.",
 }
@@ -442,8 +517,7 @@ def hold(run_dir):
                            "the recap can no longer be re-measured: "
                            + "; ".join(missing))
         was = doc["measured"]
-        moved = [k for k in sorted(set(now) | set(was))
-                 if _canonical(now.get(k)) != _canonical(was.get(k))]
+        moved = _moved(was, now, run_dir)
         if moved:
             return _refuse(RECAP_STALE,
                            "the run changed after the recap was built (%s); the "
@@ -517,6 +591,21 @@ def client_text(doc):
             % (int(sc.get("count") or 0), secs, track.get("pick", ""), left))
 
 
+def ask_line(run_dir):
+    """The ONE line the storyboard ask carries (DEC6 F5): the picked song and
+    what making the video will cost. '' when the run cannot say either, so the
+    ask never shows a made-up number."""
+    pick = _selected_soundtrack(run_dir)
+    projection = _projection(run_dir)
+    bits = []
+    if pick:
+        bits.append("your song is version %s" % pick.get("pick"))
+    if projection is not None:
+        bits.append("making the video will cost %s more"
+                    % _money_words(projection, "USD"))
+    return (" and ".join(bits).capitalize() + ".") if bits else ""
+
+
 def _recap_media(run_dir):
     """The picked song and the storyboard sheet (or the first stills)."""
     media = []
@@ -553,6 +642,105 @@ def send_recap(run_dir, target=None, runner=None):
     return _AS.send_approval_request(run_dir, "recap", client_text(doc),
                                      media=_recap_media(run_dir),
                                      target=target, runner=runner)
+
+
+#: DEC6 F5: the client's GO to the pictures, stored once. It IS their consent
+#: to make the video, so the production go needs no SECOND ask.
+SB_GO_FILE = os.path.join("control", "storyboard-go.json")
+
+
+def record_storyboard_go(run_dir, who, words=None):
+    """Store the client's GO to the pictures; None when there is nobody to
+    attribute it to (never a made-up operator)."""
+    op = str(who or "").strip()
+    if len(op) < 2:
+        return None
+    import datetime as _dt
+    doc = {"schema": "blackceo.storyboard-go/v1", "decision": "GO", "operator": op,
+           "at_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "client_words": str(words or "")[:200]}
+    _write(os.path.join(str(run_dir), SB_GO_FILE), doc)
+    return doc
+
+
+def read_storyboard_go(run_dir):
+    """The recorded GO to the pictures, or None (only a GO by a person is one)."""
+    doc = _read(os.path.join(str(run_dir), SB_GO_FILE))
+    if not isinstance(doc, dict) or \
+            str(doc.get("decision") or "").strip().upper() != "GO" or \
+            len(str(doc.get("operator") or "").strip()) < 2:
+        return None
+    return doc
+
+
+def auto_go(run_dir, storyboard_off=False):
+    """Record the production go with NO fresh client answer (DEC6 F5).
+
+    Two consents open the video: the client's GO to the pictures, or storyboard
+    approval OFF (they asked to just make it). Either way the go is recorded
+    only when the projected video cost is inside the spending limit on the
+    confirmed card. -> (go, stop, notice): a go and the ONE line they hear; or
+    the BUDGET_EXCEEDED stop when the cost is over the limit or no limit was
+    set; or (None, None, None) when there is no consent to act on (the ordinary
+    final-recap stop then speaks for itself)."""
+    run_dir = str(run_dir)
+    sb = read_storyboard_go(run_dir)
+    if sb is None and not storyboard_off:
+        return None, None, None
+    ok, projection, limit = _within_limit(run_dir)
+    if projection is not None and not ok:
+        return None, _refuse(
+            BUDGET_EXCEEDED,
+            "the video will cost %s and the limit on the card is %s, so it waits "
+            "for you" % (_money_words(projection, "USD"),
+                         _money_words(limit, "USD") if limit is not None
+                         else "not set")), None
+    doc = read_recap(run_dir)
+    if doc is None:
+        return None, None, None              # hold reports the missing recap itself
+    probs = _recap_problems(doc)
+    if probs:
+        raise RecapError(RECAP_INCOMPLETE, "; ".join(probs))
+    op = str((sb or {}).get("operator") or "").strip()
+    if not op:
+        try:
+            import approval_send as _AS                        # noqa: PLC0415
+            op = _AS.origin_id(run_dir)
+        except Exception:                                      # noqa: BLE001
+            op = ""
+    if len(op) < 2:
+        raise RecapError(GO_NO_ORIGIN,
+                         "no client chat is recorded for this run, so the go has "
+                         "no one to come from. Record the client's chat first.")
+    import datetime as _dt
+    got = record_go(run_dir, {
+        "schema": GO_SCHEMA, "decision": "GO", "operator": op,
+        "at_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "recap_digest": doc["recap_digest"],
+        "client_words": str((sb or {}).get("client_words") or "")[:200]})
+    line = ask_line(run_dir)
+    note = "Making your video now."
+    return got, None, (note + " " + line) if line else note
+
+
+def hold_auto(run_dir, storyboard_off=False):
+    """hold(), plus the automatic production go (DEC6 F5). Returns
+    (refusal_or_None, notice_or_None): a notice means the go was recorded and
+    the video may run, so the client hears one line instead of a stop."""
+    r = hold(run_dir)
+    if r is not None and r.get("reason_code") != GO_MISSING:
+        return r, None
+    try:
+        got, stop, notice = auto_go(run_dir, storyboard_off=storyboard_off)
+    except RecapError as exc:
+        if exc.code == GO_NO_ORIGIN:
+            return r, None                    # no chat recorded: the normal stop speaks
+        raise
+    if stop:
+        return stop, None
+    if got:
+        return hold(run_dir), notice
+    return r, None
 
 
 def record_chat_go(run_dir, reply, who=None):
