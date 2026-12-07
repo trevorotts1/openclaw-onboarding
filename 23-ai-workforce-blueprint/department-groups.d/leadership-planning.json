@@ -3,6 +3,7 @@
   "label": "Leadership & Planning",
   "charter": "Company priorities, research, project design and oversight.",
   "boundary": "Keep local research specialists in their teams. The master orchestrator retains its routing role.",
+  "agent": "dept-leadership-planning",
   "specialties": [
     "research",
     "project-architecture-office",
@@ -19,5 +20,13 @@
   ],
   "compatibility": [
     "daily-briefing"
-  ]
+  ],
+  "soul": {
+    "standards": [
+      "Every plan names the owner, the first step and the finish line.",
+      "We decide with the best evidence on hand and write down the reason.",
+      "A recommendation without a trade-off is not finished."
+    ],
+    "voice": "Direct and structured: the answer first, the reasoning under it."
+  }
 }

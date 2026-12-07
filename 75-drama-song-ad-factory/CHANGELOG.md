@@ -4,6 +4,15 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.225 - 2026-12-07 - the unsupported-architecture preflight test derives the host architecture
+
+- `scripts/core/intake_preflight/test_preflight_capability_derivation.py`, check `incompatibility named precisely`: it looked for the raw `platform.machine()` string in the message, but the preflight names the host by its canonical architecture (`aarch64` -> `arm64`, `amd64`/`x64` -> `x86_64`). On Linux arm64 (Docker on Apple silicon) the message says `linux/arm64` and the test looked for `aarch64`, so it failed on a correct message; it only passed on hosts whose raw name is already canonical (macOS, Linux x86_64). The test now derives the host architecture itself, supports only a real architecture that is guaranteed not to be this host's for its negative case, and requires `<platform>/<arch>` in the message plus a new check that the message names the supported set (`supported: <platforms> x <arch>`). No production code changed. Proof: passes with `machine()` forced to `arm64`, `x86_64`, `aarch64` and `amd64`; the old check fails on `aarch64` and `amd64`; dropping the architecture or the supported set from the message makes the new checks fail.
+
+## v2.9.224 - 2026-12-06 - one reader for the client's plain yes; a constituent-held song no longer blocks the run (DEC6 F6, F4)
+
+- `scripts/core/client_yes.py` (DEC6 F6): the ONE reader of the client's plain yes, used by every Skill 75 gate that asks the client to approve something (script and lyrics, character bible, storyboard, final recap). A yes word or thumbs-up with no question mark and no change word is a yes; "ok but make it shorter" and "approve, change the ending" are edit requests; "not yet" / "no" / "wait" / "he said approve it" decide nothing; "no changes" and "as is" stay yes. Each gate keeps its own context screens. Tests: `scripts/core/test_dec6_F6_client_yes.py` (6 tests, 42 replies at all four gates, empty-HOME green) plus the two forced test re-buckets whose old never-a-go lists asserted the words the card reverses.
+- `scripts/core/song_choices/song_choices.py` (DEC6 F4): a song the client did not pick (constituent-held) no longer hard-blocks the run; treated as recoverable. Mutation-proof test `scripts/core/test_dec6_F4_constituent_hold_picked_song.py`.
+
 ## v2.9.223 - 2026-12-05 - ffmpeg 7.1 (arm64) assembler and song-tolerance fixes ported from 999
 
 - The assembler declares the master frame rate on every filter chain that feeds an `xfade` or `concat`. ffmpeg 7.1 on arm64 refuses a link whose declared rate is still `1/0` after `trim`+`settb` ("The inputs needs to be a constant frame rate; current rate of 1/0 is invalid", `FFMPEG_FAILED`, zero frames); ffmpeg 8/9 dropped that check, which is why the same test was green on the operator box. `fps=<master>` is an identity copy on a chain already at that rate, so an H3 clip still passes through untouched.

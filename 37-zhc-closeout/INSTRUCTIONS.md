@@ -153,19 +153,21 @@ Stylized flow diagram. Less text-heavy than Step 2, so AI image gen is still app
 
 **Model selection (read this carefully):**
 
-- **Default for THIS skill (Skill 37 celebration):** `gemini-omni-video` via KIE.ai. Endpoint: `POST /api/v1/jobs/createTask` + `GET /api/v1/jobs/recordInfo`. Reason: Gemini Omni accepts an image reference (we hand it the just-rendered workforce-chart PNG via `image_urls`), so brand colors and the CEO agent name carry through into the video.
-- **Fallback (and the general-purpose default elsewhere in OpenClaw):** `veo3_fast` (or `veo3`) via KIE.ai. Endpoint: `POST /api/v1/veo/generate` + `GET /api/v1/veo/record-info`. Veo 3.1 cannot accept image guidance, which is why it is the fallback here even though it is the project-wide default everywhere else.
+- **Default for THIS skill (Skill 37 celebration), in order:** `minimax-h3/reference-to-video`, then `minimax-h3/text-to-video`, then `gemini-omni-video`. All three go through `POST /api/v1/jobs/createTask` + `GET /api/v1/jobs/recordInfo`. The reference route takes up to 9 pictures, so the just-rendered workforce-chart PNG and the client logo still carry brand colour and the agent name into the film. With no reference picture that can be made public, the first attempt is the text route instead, because the reference route requires at least one picture.
+- **Previous default, kept as the last backstop:** `gemini-omni-video`.
+- **General-purpose default elsewhere in OpenClaw:** `veo3_fast` (or `veo3`). Endpoint: `POST /api/v1/veo/generate` + `GET /api/v1/veo/record-info`.
 
-Override via env `ZHC_CELEBRATION_VIDEO_MODEL` (default `gemini-omni-video`; also accepts `veo3` / `veo3_fast`).
+Override via env `ZHC_CELEBRATION_VIDEO_MODEL` (default `minimax-h3/reference-to-video`; also accepts `minimax-h3/text-to-video`, `gemini-omni-video`, `veo3`, `veo3_fast`). When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to `veo3_fast`.
 
 1. If `celebrationVideoUrl` already set AND `celebrationVideoLocalPath` exists on disk, skip.
-2. Fill `templates/veo-prompt.txt` with `{{COMPANY_NAME}}`, `{{OWNER_NAME}}`, `{{AGENT_NAME}}`, `{{INDUSTRY}}`.
+2. Fill the template with `{{COMPANY_NAME}}`, `{{OWNER_NAME}}`, `{{AGENT_NAME}}`, `{{INDUSTRY}}`: `templates/minimax-h3-prompt.txt` for the H3 routes, `templates/veo-prompt.txt` for the Gemini and Veo routes. The H3 prompt is about 6,650 characters because Skill 74's adapter refuses any H3 submit below the 5,000-character owner floor; do not shrink it.
 3. Invoke `scripts/generate-celebration-video.sh`. The script:
-   - Picks the model based on `ZHC_CELEBRATION_VIDEO_MODEL` (default `gemini-omni-video`).
-   - Snaps `ZHC_VIDEO_DURATION` to a valid value for the chosen model (Gemini Omni: 4-8, default 8; Veo: 4/6/8, default 8).
-   - If using `gemini-omni-video` AND `infographic1Url` is a real public URL (not `file://`), passes it as `input.image_urls[0]` so brand carries through.
+   - Picks the model from the order above (`ZHC_CELEBRATION_VIDEO_MODEL` overrides it).
+   - Snaps `ZHC_VIDEO_DURATION` to a valid value for the chosen model (H3: whole number 4-15, default 8; Gemini Omni: 4/6/8/10, default 8, sent as a string; Veo: 4/6/8, default 8).
+   - H3 requests send `reference_image_urls` (org chart, then logo), `aspect_ratio` `16:9`, a whole-number `duration`, and `resolution` `768P`.
+   - When `ZHC_CELEBRATION_AUDIO_URL` names one short clip (15 seconds or less), its public URL is passed through `reference_audio_urls`. H3 has no native sound of its own (decision 4), so without a clip the film is silent.
    - Submits the job, polls the appropriate endpoint until success.
-   - On attempt 3, if primary was `gemini-omni-video`, falls back to `veo3_fast`.
+   - On attempt 2 uses `minimax-h3/text-to-video`; on attempt 3 uses `gemini-omni-video` (or `veo3_fast` when the model was overridden).
 4. **Always downloads the MP4 bytes to disk** at `$OC_ROOT/workspace/.zhc-celebration-video.mp4` via `curl -fL --max-time 180`, verifies size > 0, and (if `file` is on PATH) sniff-checks for `ISO Media`. Writes both `celebrationVideoUrl` (remote) and `celebrationVideoLocalPath` (local) to state.
 5. The Telegram step ALWAYS prefers the local path and uploads bytes via `openclaw message send --media`, which produces an inline `sendVideo` upload rather than a download-card-style link preview.
 
@@ -315,7 +317,7 @@ Skill 37 adds these top-level fields to `.workforce-build-state.json`:
   "infographic2Url": "https://tempfile.kie.ai/...",
   "celebrationVideoUrl": "https://tempfile.kie.ai/...",
   "celebrationVideoLocalPath": "/data/.openclaw/workspace/.zhc-celebration-video.mp4",
-  "celebrationVideoModel": "gemini-omni-video",
+  "celebrationVideoModel": "minimax-h3/reference-to-video",
   "notionRootPageUrl": "https://www.notion.so/...",
 
   "closeoutDeliverables": {

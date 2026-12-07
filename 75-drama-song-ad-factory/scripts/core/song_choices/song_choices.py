@@ -2601,18 +2601,35 @@ def _refuse_constituent(why):
                                          "SONG_CONSTITUENT_EVIDENCE_MISSING", why)]}
 
 
+def _picked_number(run_dir):
+    """The version number the client picked, or None when no pick is recorded."""
+    try:
+        with open(_path(run_dir, "pick.json"), encoding="utf-8") as f:
+            return str((json.load(f) or {}).get("pick") or "").strip() or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def constituent_hold(run_dir):
     """WW-08 item 3: every OFFERED song must carry a current constituent-evidence
     receipt (its required gates all PASS). A missing or blocked receipt closes
-    the gate at every later purchase and at delivery. None = nothing to hold."""
+    the gate at every later purchase and at delivery. None = nothing to hold.
+
+    DEC6 F4: once the client HAS picked, only the picked song's receipt is on
+    the path, so a song they did not pick can no longer block the run. With no
+    pick, every offered song is still checked."""
     try:
         st = _state(run_dir)
     except (OSError, ValueError):
         return _refuse_constituent("the song-choices state is unreadable")
     if not st or not st.get("required"):
         return None
+    offered = st.get("offered") or {}
+    picked = _picked_number(run_dir)
+    if picked in offered:
+        offered = {picked: offered[picked]}
     bad = []
-    for n, o in (st.get("offered") or {}).items():
+    for n, o in offered.items():
         ok, why = _SD.constituent_ok((o or {}).get("receipt"))
         if not ok and client_kept(run_dir, n) is not None:
             continue            # the client kept this one; their word is final

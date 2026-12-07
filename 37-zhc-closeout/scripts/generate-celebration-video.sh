@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
 # generate-celebration-video.sh - ZHC celebration video, with local MP4 download.
 #
-# Model strategy (v10.14.3 / v10.15.3, codified from live fleet closeout
-# lessons, 2026-05-26):
-#
-#   DEFAULT for Skill 37 celebration: Gemini Omni Video via KIE.ai
-#     (model slug: gemini-omni-video). Reason: Gemini Omni accepts image
-#     references (we can hand it the just-rendered workforce-chart PNG so
-#     brand colors and CEO agent name carry through into the video).
-#
-#   FALLBACK: Veo 3.1 via KIE.ai (model slug: veo3 or veo3_fast).
-#     Veo 3.1 / veo3_fast is the GENERAL-PURPOSE default video model
-#     elsewhere in OpenClaw - it just isn't ideal for *this* celebration
-#     use case because Veo3 cannot accept an image guidance reference.
+# Model strategy (DEC6 FIN-C, 2026-12-06): MiniMax H3 first.
+#   1. minimax-h3/reference-to-video  default; up to 9 pictures, so the workforce-chart PNG
+#      and the client logo still carry through.
+#   2. minimax-h3/text-to-video       prompt only; also the FIRST attempt when no reference
+#      picture could be made public (the reference route requires at least one).
+#   3. gemini-omni-video              the previous default, kept as the last backstop.
+# Three things a name-only switch breaks, all handled below: Gemini Omni needs duration as a
+# STRING and H3 a whole NUMBER; H3's prompt floor is 5,000 characters (Skill 74 refuses a
+# shorter paid submit), so the H3 routes use templates/minimax-h3-prompt.txt; and a supplied
+# short celebration clip (<=15s) goes through reference_audio_urls (decision 4).
+#   OVERRIDE: ZHC_CELEBRATION_VIDEO_MODEL keeps the old order: that model twice, then veo3_fast.
 #
 # KIE transport: every call (upload, createTask, poll, download) is Skill 74's CLI via lib-kie74.sh; Skill 74
 # submits to the path each model's schema declares. If Skill 74 is not installed this script stops with a clear
 # error. The veo3 / veo3_fast fallback therefore needs a model whose schema Skill 74 can read.
 #
 # Env overrides:
-#   ZHC_CELEBRATION_VIDEO_MODEL  default: gemini-omni-video
-#                                accepts:  gemini-omni-video | veo3 | veo3_fast
-#   ZHC_VIDEO_DURATION           default: 8 (Gemini Omni and Veo)
-#                                Gemini Omni typically supports 4-8s.
-#                                Veo3 supports 4, 6, or 8s.
+#   ZHC_CELEBRATION_VIDEO_MODEL  default: minimax-h3/reference-to-video
+#                                accepts:  minimax-h3/reference-to-video | minimax-h3/text-to-video
+#                                          | gemini-omni-video | veo3 | veo3_fast
+#   ZHC_VIDEO_DURATION           default: 8 (H3, Gemini Omni and Veo)
+#                                H3: whole number 4-15. Gemini Omni: 4/6/8/10 (sent as a string).
+#                                Veo3: 4, 6 or 8.
 #   ZHC_CELEBRATION_VIDEO_ASPECT default: 16:9. Accepts 16:9 or 9:16.
-#                                (KIE Gemini Omni only supports those two.)
+#   ZHC_CELEBRATION_AUDIO_URL    default: empty. One optional clip of 15s or less, public or
+#                                on disk, sent as reference_audio_urls. A real render came back
+#                                with sound on its own (2026-12-06), so this is an override.
 #   ZHC_VIDEO_POLL_TIMEOUT_SEC   default: 1800 (was 900 in v10.X.3).
 #                                Veo3 jobs commonly take 5-20 min; 900s
 #                                aborted before completion on a prior run.
@@ -76,7 +78,9 @@ fi
 STATE_FILE="${ZHC_STATE_FILE:-$OC_ROOT/workspace/.workforce-build-state.json}"
 LOG_FILE="${ZHC_LOG_FILE:-$OC_ROOT/workspace/.zhc-closeout.log}"
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Gemini Omni / Veo share the original prompt; the H3 routes need their own (5,000-char floor).
 TEMPLATE="$SKILL_DIR/templates/veo-prompt.txt"
+TEMPLATE_H3="$SKILL_DIR/templates/minimax-h3-prompt.txt"
 STEP_LABEL="celebration-video"
 # SK1-15: isolate the rendered video per client. run-closeout.sh's lock is
 # per-slug so different clients run concurrently; a fixed .zhc-celebration-video.mp4
@@ -267,6 +271,29 @@ if [[ ! -f "$TEMPLATE" ]]; then
   exit 1
 fi
 
+# Optional celebration audio (decision 4): one clip of 15s or less, made public like the
+# images and passed as reference_audio_urls. Unusable -> dropped with a warning, never fatal.
+CELEBRATION_AUDIO_URL=""
+if [[ -n "${ZHC_CELEBRATION_AUDIO_URL:-}" && "${ZHC_CELEBRATION_AUDIO_URL}" != "null" ]]; then
+  _asrc="$(_local_to_disk "$ZHC_CELEBRATION_AUDIO_URL")"
+  _alen=""
+  if [[ -f "$_asrc" ]] && command -v ffprobe >/dev/null 2>&1; then
+    _alen=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$_asrc" 2>/dev/null || true)
+  fi
+  if [[ -n "$_alen" ]] && awk -v d="$_alen" 'BEGIN{exit !(d>15)}'; then
+    log "WARN" "celebration audio is ${_alen}s (limit 15s); dropping it"
+  elif _pub=$(ensure_public_url "$ZHC_CELEBRATION_AUDIO_URL"); then
+    CELEBRATION_AUDIO_URL="$_pub"; log "INFO" "celebration audio -> public URL: $_pub"
+  else
+    log "WARN" "celebration audio could not be made public; dropping it"
+  fi
+fi
+# The H3 routes need their own prompt; the Gemini one is refused below the 5,000-char floor.
+if [[ ! -f "$TEMPLATE_H3" ]]; then
+  log "ERROR" "H3 video prompt template missing: $TEMPLATE_H3"
+  exit 1
+fi
+
 # BU-76: values are substituted literally, never through sed. A company name with
 # `&` or `|` used to corrupt the prompt: sed treats `&` as the matched text in the
 # replacement, and `|` ended the `s|..|..|g` delimiter early. _literal_replace is
@@ -279,50 +306,92 @@ _literal_replace() {  # <haystack> <needle> <replacement> -> stdout (literal)
   done
   printf '%s' "$out$rest"
 }
-PROMPT="$(cat "$TEMPLATE")"
-PROMPT="$(_literal_replace "$PROMPT" '{{COMPANY_NAME}}' "$COMPANY_NAME")"
-PROMPT="$(_literal_replace "$PROMPT" '{{OWNER_NAME}}'   "$OWNER_NAME")"
-PROMPT="$(_literal_replace "$PROMPT" '{{AGENT_NAME}}'   "$AGENT_NAME")"
-PROMPT="$(_literal_replace "$PROMPT" '{{INDUSTRY}}'     "$INDUSTRY")"
+build_prompt() {
+  local p; p="$(cat "$1")"
+  p="$(_literal_replace "$p" '{{COMPANY_NAME}}' "$COMPANY_NAME")"
+  p="$(_literal_replace "$p" '{{OWNER_NAME}}'   "$OWNER_NAME")"
+  p="$(_literal_replace "$p" '{{AGENT_NAME}}'   "$AGENT_NAME")"
+  p="$(_literal_replace "$p" '{{INDUSTRY}}'     "$INDUSTRY")"
+  printf '%s' "$p"
+}
+PROMPT="$(build_prompt "$TEMPLATE")"
+PROMPT_H3="$(build_prompt "$TEMPLATE_H3")"
 
-MODEL="${ZHC_CELEBRATION_VIDEO_MODEL:-${ZHC_VIDEO_MODEL:-gemini-omni-video}}"
+MODEL="${ZHC_CELEBRATION_VIDEO_MODEL:-${ZHC_VIDEO_MODEL:-minimax-h3/reference-to-video}}"
+# An operator override keeps the old attempt order: that model twice, then veo3_fast.
+OVERRODE=0
+[[ -n "${ZHC_CELEBRATION_VIDEO_MODEL:-}${ZHC_VIDEO_MODEL:-}" ]] && OVERRODE=1
 
-# Snap duration to a model-valid value.
-DURATION_INPUT="${ZHC_VIDEO_DURATION:-}"
-case "$MODEL" in
-  gemini-omni-video)
-    # Gemini Omni Video accepts 4-8 (passed as a string per docs).
-    # PRD step 4: default changed from 4 to 8 to meet the 8s floor requirement.
-    case "$DURATION_INPUT" in
-      4|5|6|7|8) DURATION="$DURATION_INPUT" ;;
-      "")        DURATION="8" ;;
-      *)
-        log "WARN" "ZHC_VIDEO_DURATION='$DURATION_INPUT' is out of Gemini Omni range (4-8); falling back to 8"
-        DURATION="8"
-        ;;
-    esac
-    ;;
-  veo3|veo3_fast)
-    case "$DURATION_INPUT" in
-      4|6|8) DURATION="$DURATION_INPUT" ;;
-      "")    DURATION="8" ;;
-      *)
-        log "WARN" "ZHC_VIDEO_DURATION='$DURATION_INPUT' is not a Veo duration (4/6/8); falling back to 8"
-        DURATION="8"
-        ;;
-    esac
-    ;;
-  *)
-    log "WARN" "unrecognized ZHC_CELEBRATION_VIDEO_MODEL=$MODEL; falling back to gemini-omni-video"
-    MODEL="gemini-omni-video"
-    DURATION="4"
-    ;;
-esac
+# Snap duration to a model-valid value for the model about to run.
+snap_duration() {
+  local m="$1" i="${ZHC_VIDEO_DURATION:-}"
+  if [[ "$m" == minimax-h3/* ]]; then
+    if [[ "$i" =~ ^[0-9]+$ ]] && (( i >= 4 && i <= 15 )); then DURATION="$i"; else
+      DURATION="8"; [[ -n "$i" ]] && log "WARN" "ZHC_VIDEO_DURATION='$i' is not a whole number in the H3 range (4-15); using 8"
+    fi
+  elif [[ "$m" == "gemini-omni-video" ]]; then
+    case "$i" in 4|6|8|10) DURATION="$i" ;; "") DURATION="8" ;;
+      *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a Gemini Omni duration (4/6/8/10); using 8" ;; esac
+  else
+    case "$i" in 4|6|8) DURATION="$i" ;; "") DURATION="8" ;;
+      *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a Veo duration (4/6/8); using 8" ;; esac
+  fi
+}
+
+# The reference route needs at least one public picture; with none, attempt 1 is the text route.
+H3_PRIMARY="minimax-h3/reference-to-video"
+if [[ -z "$INFOGRAPHIC1_URL" && -z "$LOGO_URL" ]]; then
+  H3_PRIMARY="minimax-h3/text-to-video"
+  log "INFO" "no public reference image: first H3 attempt is $H3_PRIMARY"
+fi
+(( OVERRODE == 0 )) && MODEL="$H3_PRIMARY"
+snap_duration "$MODEL"
+PRIMARY_MODEL="$MODEL"
 
 # ----------------------------------------------------------------------
 # Request: Gemini Omni Video (default) or Veo 3.x (general-purpose fallback). Skill 74 runs it:
 # validate against the model's live schema, submit to the path that schema declares, poll, save.
 # ----------------------------------------------------------------------
+# _ref_ok <url>: only a model-reachable http(s) URL is ever sent as a reference.
+_ref_ok() { [[ "$1" == https://* || "$1" == http://* ]]; }
+
+# _aspect16x9: 16:9 or 9:16 (validated); the H3 enum also carries "adaptive", unused here.
+_aspect16x9() {
+  local a="${ZHC_CELEBRATION_VIDEO_ASPECT:-16:9}"
+  case "$a" in 16:9|9:16) printf '%s' "$a" ;;
+    *) log "WARN" "ZHC_CELEBRATION_VIDEO_ASPECT='$a' not in [16:9, 9:16]; using 16:9"; printf '16:9' ;; esac
+}
+
+# build_request_h3 <reference-to-video|text-to-video>: the two H3 input shapes.
+# reference carries reference_image_urls (org chart, then logo) and an optional audio clip;
+# text is the prompt trio. Both send duration as a NUMBER and resolution 768P.
+build_request_h3() {
+  local route="$1" aspect imgs="[]" input_obj
+  aspect="$(_aspect16x9)"
+  PROMPT="$PROMPT_H3"
+  if [[ "$route" == "reference-to-video" ]]; then
+    _ref_ok "$INFOGRAPHIC1_URL" && imgs=$(jq -n --arg i "$INFOGRAPHIC1_URL" '[$i]')
+    _ref_ok "$LOGO_URL" && imgs=$(printf '%s' "$imgs" | jq --arg l "$LOGO_URL" '. + [$l]')
+    if [[ $(printf '%s' "$imgs" | jq 'length') -eq 0 ]]; then
+      log "WARN" "submit: reference route needs a public picture and none is available"
+      return 1
+    fi
+    if _ref_ok "$CELEBRATION_AUDIO_URL"; then
+      input_obj=$(jq -n --arg prompt "$PROMPT" --argjson imgs "$imgs" --argjson auds "$(jq -n --arg a "$CELEBRATION_AUDIO_URL" '[$a]')" \
+        --argjson dur "$DURATION" --arg aspect "$aspect" \
+        '{prompt: $prompt, reference_image_urls: $imgs, reference_audio_urls: $auds,
+          aspect_ratio: $aspect, duration: $dur, resolution: "768P"}')
+    else
+      input_obj=$(jq -n --arg prompt "$PROMPT" --argjson imgs "$imgs" --argjson dur "$DURATION" --arg aspect "$aspect" \
+        '{prompt: $prompt, reference_image_urls: $imgs, aspect_ratio: $aspect, duration: $dur, resolution: "768P"}')
+    fi
+  else
+    input_obj=$(jq -n --arg prompt "$PROMPT" --argjson dur "$DURATION" --arg aspect "$aspect" \
+      '{prompt: $prompt, aspect_ratio: $aspect, duration: $dur, resolution: "768P"}')
+  fi
+  jq -n --arg model "minimax-h3/$route" --argjson input "$input_obj" '{model: $model, input: $input}'
+}
+
 build_request_gemini_omni() {
   # v10.X.4: KIE rejects requests without aspect_ratio with 422 "Aspect ratio
   # only supports [16:9, 9:16]". Always inject one. Env override is validated
@@ -351,7 +420,7 @@ build_request_gemini_omni() {
   # preferred; a plain-http public URL is still model-reachable, so we keep it
   # but warn.)
   local img_urls_arr="[]"
-  _ref_ok() { [[ "$1" == https://* || "$1" == http://* ]]; }
+  PROMPT="$(build_prompt "$TEMPLATE")"
   if _ref_ok "$INFOGRAPHIC1_URL"; then
     [[ "$INFOGRAPHIC1_URL" == http://* ]] && log "WARN" "submit: infographic reference is plain http (https preferred): $INFOGRAPHIC1_URL"
     img_urls_arr=$(jq -n --arg img "$INFOGRAPHIC1_URL" '[$img]')
@@ -382,6 +451,7 @@ build_request_gemini_omni() {
 }
 
 build_request_veo() {
+  PROMPT="$(build_prompt "$TEMPLATE")"
   jq -n \
     --arg model "$MODEL" \
     --arg prompt "$PROMPT" \
@@ -412,10 +482,23 @@ run_video_job() {
 }
 
 # ----------------------------------------------------------------------
-# Retry loop with model fallback. Attempts 1+2 use the configured primary;
-# if both fail, attempt 3 falls back to veo3_fast (unless already Veo).
+# Retry loop. Default order: H3 reference (or text), H3 text, Gemini Omni.
+# Override order: the named model twice, then veo3_fast.
 # ----------------------------------------------------------------------
-PRIMARY_MODEL="$MODEL"
+# next_model <attempt>: pick this attempt's model.
+next_model() {
+  local a="$1"
+  if (( OVERRODE == 1 )); then
+    (( a == 3 )) && { MODEL="veo3_fast"; log "INFO" "attempt $a: falling back to $MODEL"; }
+    return 0
+  fi
+  case "$a" in
+    1) MODEL="$H3_PRIMARY" ;;
+    2) MODEL="minimax-h3/text-to-video" ;;
+    3) MODEL="gemini-omni-video" ;;
+  esac
+  log "INFO" "attempt $a: using $MODEL"
+}
 # Inter-attempt backoff base (seconds): sleep grows as BASE**attempt. Overridable
 # so the test harness can run with no real waits; production keeps 4 (4s,16s,64s).
 ZHC_VIDEO_RETRY_BACKOFF_BASE="${ZHC_VIDEO_RETRY_BACKOFF_BASE:-4}"
@@ -424,24 +507,27 @@ result_url=""
 SAVED_MP4=""
 while (( attempt < 3 )); do
   attempt=$((attempt + 1))
-  if (( attempt == 3 )) && [[ "$MODEL" == "gemini-omni-video" ]]; then
-    MODEL="veo3_fast"
-    DURATION="8"
-    log "INFO" "attempt $attempt: falling back to $MODEL (general-purpose video default)"
-  fi
+  next_model "$attempt"
+  snap_duration "$MODEL"
 
   log "INFO" "attempt $attempt/3: submitting video job model=$MODEL duration=${DURATION}s (Skill 74)"
   REQ_FILE="$(mktemp "${TMPDIR:-/tmp}/zhc-video-req.XXXXXX")"
   case "$MODEL" in
-    gemini-omni-video) build_request_gemini_omni > "$REQ_FILE" ;;
-    veo3|veo3_fast)    build_request_veo > "$REQ_FILE" ;;
+    minimax-h3/reference-to-video) build_request_h3 reference-to-video > "$REQ_FILE" || { rm -f "$REQ_FILE"; REQ_FILE=""; } ;;
+    minimax-h3/text-to-video)      build_request_h3 text-to-video      > "$REQ_FILE" ;;
+    gemini-omni-video)             build_request_gemini_omni           > "$REQ_FILE" ;;
+    veo3|veo3_fast)                build_request_veo                   > "$REQ_FILE" ;;
   esac
-  run_video_job "$REQ_FILE"; job_rc=$?
-  rm -f "$REQ_FILE"
+  if [[ -z "$REQ_FILE" ]]; then
+    job_rc=1
+  else
+    run_video_job "$REQ_FILE"; job_rc=$?
+    rm -f "$REQ_FILE"
+  fi
   if (( job_rc == 0 )); then
     result_url=$(printf '%s' "$JOB_JSON" | jq -r '.result_urls[0] // empty' 2>/dev/null)
     SAVED_MP4=$(printf '%s' "$JOB_JSON" | jq -r '.saved_paths[0] // empty' 2>/dev/null)
-  elif (( job_rc == 2 )) && [[ "$MODEL" == "gemini-omni-video" ]]; then
+  elif (( job_rc == 2 )); then
     # rc=2 -> transient "image fetch failed": the model couldn't pull a reference. Re-host the ORIGINAL
     # references to brand-new public KIE URLs so the next submit hands the model fresh, fetchable URLs.
     log "WARN" "attempt $attempt: image-fetch transient; re-hosting references to fresh public URLs before re-submit"

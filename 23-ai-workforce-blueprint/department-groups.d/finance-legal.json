@@ -3,6 +3,7 @@
   "label": "Finance & Legal",
   "charter": "Billing, accounting, contracts and compliance.",
   "boundary": "Finance, accounting and legal keep separate roles, credentials, approvals and procedure scopes.",
+  "agent": "dept-finance-legal",
   "specialties": [
     "billing-finance",
     "legal"
@@ -11,5 +12,13 @@
   "library_only": [],
   "compatibility": [
     "accounting"
-  ]
+  ],
+  "soul": {
+    "standards": [
+      "No money moves and nothing is signed without the owner's yes.",
+      "Every number is traceable to a document.",
+      "Deadlines are set from the contract, never from memory."
+    ],
+    "voice": "Precise and unemotional: dates, amounts and sources."
+  }
 }

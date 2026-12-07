@@ -77,7 +77,12 @@ def initialize(path, slug, name, email, env):
         else:
             raise ValueError('contactEmail conflict; refusing overwrite of a confirmed owner address')
         if env.get('OPENCLAW_OWNER_NAME', '').strip(): s.setdefault('ownerName', env['OPENCLAW_OWNER_NAME'].strip())
-        s.setdefault('interviewComplete', False)
+        # DONE-4: never write an explicit false onto a state that already shows a
+        # finished client. A completion receipt or a recorded buildCompletedAt is
+        # that proof; the absent flag stays absent rather than re-judging them.
+        if (s.get('interviewComplete') is not True and not s.get('buildCompletedAt')
+                and not (Path(path).parent/'company-discovery/interview-completion-receipt.json').is_file()):
+            s.setdefault('interviewComplete', False)
         s.setdefault('buildId', str(uuid.uuid4()))
         s.setdefault('launchBootstrap', {'version':1, 'createdAt':now(), 'status':'identity-allocated'})
         # A requested hostname is not proof that DNS/tunnel exists. The strict
@@ -227,10 +232,10 @@ def provision(path, app, root, env):
             if host in registry:
                 if any(registry[host].get(k) != v for k,v in registration.items()): raise ValueError('public host is registered to a different identity')
             else:
-                # Record the Access subject now when the confirmed owner email is known; issuer and audience exist only
-                # in the live Cloudflare Access login, which register-access reads. A placeholder is never a sign-in identity.
-                email = str(s.get('contactEmail') or '').strip().lower()
-                registry[host] = {**registration, **({'subjects': [email]} if re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email) and not email.startswith('pending+') else {})}
+                # LINK-G: no email list. Cloudflare's list is the only list; the
+                # Command Center accepts any verified token for this host, so a
+                # second copy here could only drift and lock the owner out.
+                registry[host] = dict(registration)
             values['MC_TENANT_REGISTRY_JSON'] = json.dumps(registry,separators=(',',':'))
             preserve('MC_TENANT_PUBLIC_URL', origin)
         replace_env(app, target, {k:v for k,v in values.items() if original_values.get(k)!=v or k.endswith('_JSON')})
@@ -254,22 +259,29 @@ def replace_env(app, target, updates):
 
 
 def access_login(origin):
-    """One unauthenticated, non-following request: (status, Location) of the public interview page."""
+    """One unauthenticated, non-following request: (status, Location) of the public root.
+
+    The root, not /interview: the interview page is the client's bypass path
+    (LINK-A), so a bypass application there answers 200 with no login to read.
+    The root always sits behind the Access application, so it still proves the
+    login exists."""
     import urllib.request, urllib.error
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs): return None
     # Cloudflare answers the stock Python-urllib agent with 403 before Access runs.
-    request=urllib.request.Request(origin+'/interview',headers={'User-Agent':'openclaw-onboarding/interview-launch'})
+    request=urllib.request.Request(origin+'/',headers={'User-Agent':'openclaw-onboarding/interview-launch'})
     try:
         with urllib.request.build_opener(NoRedirect()).open(request,timeout=15) as response: return response.status, None
     except urllib.error.HTTPError as exc: return exc.code, exc.headers.get('Location')
 
 
 def register_access(path, app, fetch=None):
-    """Fill the public host's Cloudflare Access issuer/audience from its live login redirect and,
-    when no subject is registered, the owner's contact email. Without all three the Command Center
-    refuses every interview sign-in (409 access_identity_unregistered). Present values are kept;
-    a conflicting one is refused, never replaced. Returns True only when the registry changed."""
+    """Fill the public host's Cloudflare Access issuer/audience from its live login redirect.
+    Issuer and audience are the only requirements: the owner's email list is Cloudflare's,
+    never a second copy here, and a placeholder contact address never blocks the interview.
+    Present values are kept; a conflicting one is refused, never replaced. A reachable host
+    with no Access login records dashboardLogin: pending-operator and succeeds (the dashboard
+    link still works on the box); a registry rewrite returns True, a no-op False."""
     s = read(path); target = app / '.env.local'
     with lock(target):
         values = env_read(target)
@@ -283,26 +295,30 @@ def register_access(path, app, fetch=None):
         ident = {k: reg.get(k) for k in ('kind','tenantId','companyId','installationId')}
         hosts = [host] + [h for h in ('localhost','127.0.0.1','[::1]') if h != host and isinstance(registry.get(h), dict)
                           and all(registry[h].get(k) == v for k, v in ident.items())]
-        if all(registry[h].get('issuer') and registry[h].get('audience') and registry[h].get('subjects') for h in hosts): return False
-        subjects = reg.get('subjects') or []
-        if not isinstance(subjects, list): raise ValueError('registered Access subjects must be a list')
-        if not subjects:
-            email = str(s.get('contactEmail') or '').strip().lower()
-            if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email) or email.startswith('pending+'):
-                raise ValueError('owner contactEmail in '+str(path)+' is missing or a placeholder; set the owner\'s real sign-in email')
-            subjects = [email]
+        if all(registry[h].get('issuer') and registry[h].get('audience') for h in hosts): return False
         status, location = (fetch or access_login)(origin)
         login = urlsplit(location or '')
         kid = dict(parse_qsl(login.query)).get('kid', '')
         if (status not in (302, 303, 307) or login.scheme != 'https'
                 or not re.fullmatch(r'[a-z0-9-]+\.cloudflareaccess\.com', login.netloc)
                 or login.path != '/cdn-cgi/access/login/'+host or not re.fullmatch(r'(?:[0-9a-f]{32}){1,2}', kid)):
-            raise ValueError(origin+'/interview is not behind a Cloudflare Access login (HTTP '+str(status)+'); create the Access app first')
+            if status in (301, 302, 303, 307, 308):
+                # A redirect that is not THIS host's Access login is ambiguous
+                # (a captive portal, a wrong app, a downgrade): refuse rather
+                # than record a login the operator would wrongly trust.
+                raise ValueError(origin+'/ did not answer with this host\'s Cloudflare Access login (HTTP '+str(status)+', '+(login.hostname or 'no host')+')')
+            # No login at all (200 / 403 / anything else): record it for the
+            # operator and succeed. The interview link is the client's key and
+            # does not sign in through Cloudflare, so an absent login blocks
+            # nobody's interview — it only means the dashboard has no Access
+            # step yet, which the operator must know.
+            update(path, lambda current: current.update(dashboardLogin='pending-operator'))
+            return False
         derived = {'issuer': 'https://'+login.netloc, 'audience': kid}
         for h in hosts:
             for k, v in derived.items():
                 if registry[h].get(k) and registry[h][k] != v: raise ValueError('registered Access '+k+' for '+h+' conflicts with the live login; refusing replacement')
-            registry[h] = {**registry[h], **derived, 'subjects': registry[h].get('subjects') or subjects}
+            registry[h] = {**registry[h], **derived}
         replace_env(app, target, {'MC_TENANT_REGISTRY_JSON': json.dumps(registry, separators=(',',':'))})
     return True
 
