@@ -179,6 +179,131 @@ def _default_runner():
     return CS._run_send
 
 
+#: F11: the stage card each approval kind parks (the skill's own STAGES slugs).
+CARD_STAGE = {"script": "script-lyrics", "document": "script-lyrics",
+              "song": "music", "storyboard": "storyboard",
+              "character": "continuity-bible", "recap": "video-generation",
+              "image": "image-keyframes", "video": "video-generation"}
+
+
+def _card_outbox(run_dir):
+    """(outbox, job_id) for this run's campaign card, or (None, None).
+
+    Best effort only: a box with no Command Center configured, a run that never
+    created a campaign card, or a broken board all answer (None, None) and the
+    chat path is never delayed by any of them.
+    """
+    if not (os.environ.get("CC_WORKSPACE") or "").strip():
+        return None, None
+    try:
+        from cc_sync import Outbox                      # noqa: PLC0415
+        order = {}
+        try:
+            with open(os.path.join(str(run_dir), "control", "studio-order.json"),
+                      encoding="utf-8") as f:
+                order = json.load(f)
+        except (OSError, ValueError):
+            order = {}
+        job_id = str(order.get("order_id") or os.path.basename(
+            os.path.abspath(str(run_dir))) or "")
+        if not job_id:
+            return None, None
+        out = Outbox(run_id=job_id)
+        return out, job_id
+    except Exception:                        # noqa: BLE001 - no board, no card
+        return None, None
+
+
+def park_card(run_dir, kind, ask, actor="skill75"):
+    """F11: park the stage card on the SAME question the chat just asked.
+
+    Runs AFTER the chat send, never before, and never raises: the client has
+    already been asked, so a board that is down can only make the card late,
+    never make the chat path late.
+    """
+    stage = CARD_STAGE.get(str(kind or "").strip().lower())
+    if not stage or not run_dir:
+        return "skipped"
+    out, job_id = _card_outbox(run_dir)
+    if out is None:
+        return "skipped"
+    try:
+        import media_campaign_adapter as _adapter       # noqa: PLC0415
+        # F11: every run gets the cards, not only studio orders; a run whose
+        # card already exists enqueues nothing here.
+        from batch_mode.batch import STAGES             # noqa: PLC0415
+        _adapter.ensure(out, job_id, _run_title(run_dir),
+                        [{"slug": s[0]} for s in STAGES])
+        _adapter.park(out, job_id, stage, actor, str(ask or ""))
+        _adapter.flush(out)
+        return "ok"
+    except Exception as exc:                 # noqa: BLE001 - best effort, never blocks
+        return "failed: %s" % str(exc)[:120]
+
+
+def _run_title(run_dir):
+    """The run's own name for the card title: its brief, else its folder."""
+    try:
+        with open(os.path.join(str(run_dir), "control", "brief.json"),
+                  encoding="utf-8") as f:
+            name = str((json.load(f) or {}).get("show_name") or "").strip()
+        if name:
+            return name
+    except (OSError, ValueError, AttributeError):
+        pass
+    return os.path.basename(os.path.abspath(str(run_dir))) or "Drama Song Ad"
+
+
+def clear_card(run_dir, kind, actor="skill75", evidence=None):
+    """F11: the client answered in chat, so the stage card leaves blocked.
+
+    Called from the chat reply path after the answer is recorded exactly as it
+    is today. Best effort in the same way as :func:`park_card`.
+    """
+    stage = CARD_STAGE.get(str(kind or "").strip().lower())
+    if not stage or not run_dir:
+        return "skipped"
+    out, job_id = _card_outbox(run_dir)
+    if out is None:
+        return "skipped"
+    try:
+        import media_campaign_adapter as _adapter       # noqa: PLC0415
+        _adapter.release(out, job_id, stage, actor,
+                         evidence=str(evidence or "client answered in chat"))
+        _adapter.flush(out)
+        return "ok"
+    except Exception as exc:                 # noqa: BLE001 - best effort, never blocks
+        return "failed: %s" % str(exc)[:120]
+
+
+def card_answer(run_dir, kind):
+    """F11: the client's answer left on the CARD for this stage, or None.
+
+    The mirror of a chat answer: on each `next`, a card the client answered is
+    handed back to the same reply path a chat answer takes. A board that cannot
+    answer, a stage with no question, or a question still open all return None.
+    """
+    stage = CARD_STAGE.get(str(kind or "").strip().lower())
+    if not stage or not run_dir:
+        return None
+    out, job_id = _card_outbox(run_dir)
+    if out is None:
+        return None
+    try:
+        import media_campaign_adapter as _adapter       # noqa: PLC0415
+        for row in _adapter.card_answers(out, job_id):
+            if row.get("stage_slug") != stage:
+                continue
+            answer = str(row.get("answer") or "").strip()
+            if answer and row.get("answered_at"):
+                return {"value": answer, "who": row.get("answer_source") or "board",
+                        "at": row.get("answered_at"), "stage": stage,
+                        "digest": None, "card_id": row.get("card_id")}
+        return None
+    except Exception:                        # noqa: BLE001 - no board answer, no card answer
+        return None
+
+
 def _mirror_to_studio(run_dir, kind, text, media):
     """Best effort. Never raises, never blocks the chat send."""
     try:
@@ -241,12 +366,16 @@ def send_approval_request(run_dir, kind, text, media=(), *, video_url=None,
     receipt = (runner or _default_runner())(argv)
     mirrored = _mirror_to_studio(run_dir, kind, text, paths) if (mirror and run_dir) \
         else "skipped"
+    # F11: the card asks the SAME question the chat just asked. After the send,
+    # never before, and best effort: a board that is down never delays this path.
+    card = park_card(run_dir, kind, text) if run_dir else "skipped"
     _log(run_dir, {"kind": kind, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                    "channel": channel, "target": dest, "media": [os.path.basename(p) for p in paths],
                    "video_url": url or None})
     return {"ok": True, "kind": kind, "channel": channel, "target": dest,
             "argv": list(argv), "media": paths, "video_url": url or None,
             "studio_mirror": mirrored, "receipt": receipt,
+            "card_parked": card,
             "legacy_channel_default": defaulted}
 
 

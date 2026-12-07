@@ -996,25 +996,45 @@ def cmd_capability(args):
 
 # --- poll (SPEC §6) ----------------------------------------------------------
 
-def _board_epic(skill_root, order_id, title):
-    """One epic card when `CC_WORKSPACE` is set; a silent skip when it is not."""
+def ensure_campaign(skill_root, job_id, title):
+    """Create this run's campaign card when a Command Center is configured.
+
+    F11: EVERY run gets the cards, not only studio orders, so every approval
+    ask in chat has a card to park on and every card answer has a run to release.
+    Idempotent: `enqueue_create` dedupes on the campaign identity key, so a
+    second call for the same run enqueues nothing and sends nothing.
+    Returns the outbox, or None when there is no board or it refuses.
+    """
     if not (os.environ.get("CC_WORKSPACE") or "").strip():
-        return
+        return None
     core = str(pathlib.Path(skill_root) / "scripts" / "core")
     if core not in sys.path:
         sys.path.insert(0, core)
     try:
         from cc_sync import Outbox  # noqa: PLC0415
         from batch_mode.batch import STAGES  # noqa: PLC0415
-        out = Outbox(run_id=order_id)
-        out.enqueue_create(job_id=order_id, show_name=title,
+        out = Outbox(run_id=job_id)
+        out.enqueue_create(job_id=job_id, show_name=(title or "Drama Song Ad")[:500],
                            stages=[{"slug": s[0]} for s in STAGES],
                            workspace=out.workspace,
                            department="video",
                            title_prefix="Drama Song Ad")
         out.flush()
+        return out
     except Exception as exc:  # noqa: BLE001 - a down board never stops the order
         sys.stderr.write("studio_bridge: board card not created: %s\n" % exc)
+        return None
+
+
+def _board_epic(skill_root, order_id, title):
+    """One epic card when `CC_WORKSPACE` is set; a silent skip when it is not.
+
+    F11: the campaign cards are created for EVERY run that reaches this point,
+    not only studio orders. The caller runs it once the run is materialized, so
+    a chat run gets the same board the studio order does and every approval ask
+    has a card to park on.
+    """
+    ensure_campaign(skill_root, order_id, title)
 
 
 #: The card's own step line: the one place its question count is written out
