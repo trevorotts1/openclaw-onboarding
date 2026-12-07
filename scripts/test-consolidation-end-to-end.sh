@@ -8,7 +8,7 @@
 #      1fdaa68d (the pre-consolidation builder/materializer);
 #   2. finalise it (workforce_completion.finalize -> verified, buildCompletedAt);
 #   3. run the update with the migration (migrate-departments-to-ten.py --apply);
-#   4. assert plan section 7 on the result: ten real department folders, every
+#   4. assert plan section 7 on the result: the real department folders, every
 #      specialty inside its department, every old workspace path opens through
 #      a relative link, the completion digest is invariant for versions 1/2/3,
 #      zero content and zero SOP-section loss, the floor verdict is met, the
@@ -340,13 +340,22 @@ PY
   fi
 
   head_ "Plan section 7 - one line at a time"
-  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" <<'PY'
+  if "$PY" -B - "$depts" "$COMPANY/manifest-before.json" "$ROOT/23-ai-workforce-blueprint/department-groups.json" "$S23" <<'PY'
 import json, pathlib, sys
 root, manifest_path, groups_path = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+sys.path.insert(0, sys.argv[4])
+import department_groups as dg
 ids = set(json.load(open(groups_path))["departments"])
+# The folder set is the departments' PHYSICAL homes, not the table ids: a
+# general identity lives under its PHYSICAL_HOME (general-task ->
+# operations-delivery), so `general` has no folder of its own. Derived from the
+# naming map, so a new department can never drift this count again.
+homes = {dg.department_of(name)
+         for card in json.load(open(groups_path))["departments"].values()
+         for key in dg.LISTS for name in (card.get(key) or [])} - {"custom"}
 real = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
-assert len(real) == 10 and {p.name for p in real} == ids, (
-    "expected the ten real department folders, got: %s" % sorted(p.name for p in real))
+assert {p.name for p in real} == homes, (
+    "expected the real department folders, got: %s" % sorted(p.name for p in real))
 before = json.load(open(manifest_path))
 specialties = sorted({rel.split("/", 1)[0] for rel in before["files"]})
 for specialty in specialties:
@@ -358,13 +367,13 @@ for specialty in specialties:
     assert dept in ids and target.name == specialty, "unexpected target for %s: %s" % (specialty, target)
     for rel in [r for r in before["files"] if r.startswith(specialty + "/")]:
         assert (old / rel.split("/", 1)[1]).is_file(), "old path does not open: %s" % rel
-print("ten real department folders: %s" % ", ".join(sorted(ids)))
+print("real department folders: %s" % ", ".join(sorted(homes)))
 print("specialties inside, every old workspace path opens: %d" % len(specialties))
 PY
   then
-    ok "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    ok "1-2. real department folders; specialties inside; every old workspace path opens"
   else
-    bad "1-2. ten real department folders; specialties inside; every old workspace path opens"
+    bad "1-2. real department folders; specialties inside; every old workspace path opens"
   fi
 
   if "$PY" -B - "$state" "$COMPANY/digests-before.json" "$S23" <<'PY'
