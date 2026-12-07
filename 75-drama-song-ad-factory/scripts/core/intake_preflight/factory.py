@@ -1356,7 +1356,7 @@ def _song_hold(run_dir):
         return {"reason_code": "SONG_GATE_BROKEN", "detail": repr(exc)[:200]}
 
 
-def _recap_hold(run_dir):
+def _recap_hold(run_dir, storyboard_off=False):
     """Gate 4 (v3.0 B7/B8): the ONE final scene/music/cost recap plus the
     operator's production Go, read as a HOLD on the video paid stage.
 
@@ -1364,14 +1364,34 @@ def _recap_hold(run_dir):
     sources -- shot list, picked song and its file digest, locked video model,
     duration, spend ledger projection -- and refuses with a typed code naming
     whichever measurement is missing. No flag opens this; the Go approves the
-    digest of the recap it was shown, never a different one."""
+    digest of the recap it was shown, never a different one.
+
+    DEC6 F5: with ``storyboard_off`` (the client asked to just make it) or with
+    the client's GO to the pictures on the run, ``final_recap.hold_auto``
+    records the production go itself when the projected video cost is inside
+    the spending limit on the confirmed card, and answers the ONE line the
+    client hears instead of a stop. Over the limit, or with no limit on the
+    card, the stop that remains is BUDGET_EXCEEDED."""
     fr = _core_mod("final_recap")
     if fr is None:
         return {"reason_code": "FINAL_RECAP_BROKEN",
                 "detail": "final_recap is not on this box",
                 "next_action": "install scripts/core/final_recap.py; the video "
                                "stage stays closed without the recap gate."}
-    return fr.hold(str(run_dir))
+    return _recap_read(fr, run_dir, storyboard_off)[0]
+
+
+def _recap_read(fr, run_dir, storyboard_off=False):
+    """(refusal_or_None, one_line_notice_or_None) from the recap gate.
+
+    The notice is set only when the production go was recorded automatically
+    (DEC6 F5): the client asked to just make it, or already said GO to the
+    pictures, and the cost fits the limit on their card. It is what they hear
+    INSTEAD of a stop."""
+    hold_fn = getattr(fr, "hold_auto", None)
+    if callable(hold_fn):
+        return hold_fn(str(run_dir), storyboard_off=bool(storyboard_off))
+    return fr.hold(str(run_dir)), None
 
 _PLAIN_MUSIC_WAIT = ("Your song is not finished yet. If you already told me which one "
                      "you like, I am saving your choice now. If not, tell me the "
@@ -4821,6 +4841,7 @@ def _next_stage(a, *, boot_snapshot=None):
             "PERMISSION = Yes, so stage %r never runs: get the permission and "
             "confirm the card's recap again." % next_stage,
             data={"stage": next_stage, "method": method_block})
+    recap_notice = None
     if next_stage == "video-generation":      # storyboard approval point
         ar = _approval_runner()
         if ar is not None and not ar.gate_open(str(run_dir)):
@@ -4845,7 +4866,17 @@ def _next_stage(a, *, boot_snapshot=None):
         # B7/B8 Gate 4: the LAST thing before any video spend is the ONE final
         # recap and the operator's Go bound to its digest. Read once, here, the
         # same way the song hold is read -- a flag never satisfies it.
-        recap = _recap_hold(run_dir)
+        off = False
+        if ar is not None:
+            try:
+                off = not ar.wants_approval(str(run_dir))   # DEC6 F5: they asked to just make it
+            except Exception:                               # noqa: BLE001 - a broken reader never opens the ask switch
+                off = False
+        _fr = _core_mod("final_recap")
+        if _fr is None:
+            recap, recap_notice = _recap_hold(run_dir, storyboard_off=off), None
+        else:
+            recap, recap_notice = _recap_read(_fr, run_dir, storyboard_off=off)
         if recap:
             return envelope("next", str(sid), "rejected",
                             str(recap.get("reason_code") or "FINAL_RECAP_BROKEN"),
@@ -5161,6 +5192,9 @@ def _next_stage(a, *, boot_snapshot=None):
                              sorted(CHILD_EXIT_CODES[_tool].items())}
     if stage_price is not None:
         nxt["cost_minor"] = stage_price
+    if recap_notice:
+        # DEC6 F5: the go was recorded for them; they hear one line, not a stop.
+        nxt["client_notice"] = {"message": recap_notice}
     if row_id != present_id:
         nxt["method_stage"] = row_id
     if method_block is not None:
