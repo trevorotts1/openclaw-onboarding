@@ -184,7 +184,12 @@ def main() -> int:
         check("an unanswered question adds no key", "missingKey" not in owner
               and set(owner) <= {"bestCustomer", "whyCustomersChooseYou", "customerFeeling",
                                  "whereCustomersFindYou", "businessStage", "priority90Days",
-                                 "anythingElse"})
+                                 "anythingElse",
+                                 # CORE-13 (build doc 7D, added 2:30 PM) adds five goal
+                                 # answers to this same block; the closed set widens by
+                                 # exactly those five and nothing else.
+                                 "salesWin12Months", "fiveYearVision", "timeDrain",
+                                 "biggestFrustration", "whatYouLove"})
 
         # CUST-5 (skill 1): up to three titled procedures are recorded, one each.
         sops = ((json.loads(state.read_text(encoding="utf-8")).get("canonicalReconciliation") or {})
