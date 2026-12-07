@@ -60,6 +60,14 @@ DEPT_RUNTIME_DIRS=frozenset({'memory','conversational-logs','logs','artifacts','
 # the agent rewrites them as it works, and they are state, not build artifacts.
 DIGEST_VERSION=3
 RUNTIME_FILE_NAMES=frozenset({'MEMORY.md','HEARTBEAT.md','AGENTS.md','TOOLS.md','USER.md','persona-matrix.md','dept-default-models.json'})
+# CORE-07: the seven agent files that ARE a department head's own workspace, at
+# the top of its department folder, are state written after finalize (and by the
+# head itself as it works) -- never build artifacts. They are skipped at every
+# digest version, and ONLY when the folder really is a department container: an
+# old flat layout keeps every specialty folder a workspace, so a legacy box's
+# hash is byte-identical to the released code's (no finished client flips). A
+# specialty folder's own SOUL.md/IDENTITY.md are still hashed.
+HEAD_FILE_NAMES=frozenset({'AGENTS.md','TOOLS.md','USER.md','MEMORY.md','HEARTBEAT.md','SOUL.md','IDENTITY.md'})
 # WF-05: a department folder above the specialty is not part of a file's
 # identity. Dropping it for EVERY version makes the digest of a regrouped tree
 # equal the digest before the regroup, so no finished client is un-finished and
@@ -101,10 +109,17 @@ def is_department_container(path):
 def artifact_digest(root,version=DIGEST_VERSION):
     if not root or not Path(root).is_dir():
         return None
-    entries=[]
+    entries=[]; _containers={}
     for path in Path(root).rglob('*'):
         if path.is_file() and not path.is_symlink() and path.suffix in ('.md','.json'):
             rel=path.relative_to(root)
+            # CORE-07: a head file directly inside a department CONTAINER is that
+            # head's workspace, not an artifact -- skipped at EVERY version. An
+            # old flat layout has no containers, so its hash is unchanged.
+            if len(rel.parts)==2 and path.name in HEAD_FILE_NAMES and rel.parts[0] in department_ids():
+                if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
+                else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
+                if container:continue
             # F-02: drop the department segment ONLY when it really is a
             # container; a client folder that merely shares a department's
             # name keeps every one of its path parts.

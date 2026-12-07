@@ -2,9 +2,9 @@
   "id": "operations-delivery",
   "label": "Operations & Delivery",
   "charter": "Scheduling, fulfillment, service delivery and business task coordination.",
-  "boundary": "General Task stays available as the business catch-all. Client training programs remain opt-in service modules.",
+  "boundary": "Client training programs remain opt-in service modules. The business catch-all moved to the General department.",
+  "agent": "dept-operations-delivery",
   "specialties": [
-    "general-task",
     "scheduling-dispatch",
     "logistics-fulfillment"
   ],
@@ -31,5 +31,13 @@
     "operations",
     "hr-people",
     "hr"
-  ]
+  ],
+  "soul": {
+    "standards": [
+      "Every commitment has a date and a named person behind it.",
+      "A schedule that cannot be met is changed the day we learn it.",
+      "We hand over finished work, not status reports."
+    ],
+    "voice": "Clear and practical: what happens, when, and by whom."
+  }
 }

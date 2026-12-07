@@ -1,4 +1,9 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.23 - 2026-12-06 - read-only closeout-status.sh with tests (DEC6 FIN-D)
+
+- New `scripts/closeout-status.sh`: read-only closeout status (wip, smoke-checked).
+- New `scripts/test-closeout-status.sh`: fails before the script exists, passes after.
+
 ## v13.2.3 - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.

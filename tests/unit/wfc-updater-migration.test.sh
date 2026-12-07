@@ -241,6 +241,79 @@ ln -s "$D8/target/missing" "$D8/skills/good/broken"
   oc_assert_no_dangling_skill_links
 ) && fail "dangling-assert: broken tree passed" || pass "dangling-assert: broken tree fails"
 
+# 9/10. OpenClaw 2026.12.x holds workspace records for the moved folders: the updater hands the
+# migration <oc-root>/scripts/oc-atomic-upgrade.sh --rebind-workspaces. A fake of that script records its
+# arguments and either rebinds the records (9: status migrated, 0 repointed) or is blocked
+# (10: status workspace-rebind-pending, the path named, never "migrated").
+rebind_case() {   # <name> <fake mode: rebind|blocked>
+  local name="$1" mode="$2" home="$TMP/$1/home" tree
+  tree="$home/.openclaw/workspace/departments"
+  mkdir -p "$home/.openclaw/state" "$home/.openclaw/scripts"; mk_flat_tree "$tree"
+  python3 - "$home/.openclaw/state/openclaw.sqlite" "$tree" <<'PY'
+import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("create table workspace_path_aliases (alias_key text primary key, alias_path text, workspace_key text, workspace_path text, updated_at_ms integer)")
+for n in ("marketing", "video"):
+    p = os.path.join(os.path.realpath(sys.argv[2]), n)
+    c.execute("insert into workspace_path_aliases values (?,?,?,?,0)", (n, p, n, p))
+c.commit()
+PY
+  : > "$home/.openclaw/scripts/oc-schema-migrate.py"
+  cat > "$home/.openclaw/scripts/oc-atomic-upgrade.sh" <<FAKE
+#!/bin/bash
+echo "\$*" >> "$TMP/$name/atomic-args"
+if [ "$mode" = "blocked" ]; then
+  echo "BLOCKED $tree/marketing -> $tree/marketing-growth/marketing: saved records already belong to the destination"
+  echo "WORKSPACE_REBIND repointed=2 ready=1 blocked=1 result=blocked"; exit 78
+fi
+python3 - "$home/.openclaw/state/openclaw.sqlite" <<'PY'
+import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+for a, w in c.execute("select alias_path, workspace_path from workspace_path_aliases").fetchall():
+    if os.path.exists(a) and os.path.realpath(a) != w:
+        c.execute("update workspace_path_aliases set workspace_path=? where alias_path=?", (os.path.realpath(a), a))
+c.commit()
+PY
+echo "WORKSPACE_REBIND repointed=0 result=rebound"
+FAKE
+  (
+    export HOME="$home" OC_CONFIG="$home/.openclaw" MASTER_FILES_DIR="" ZERO_HUMAN_COMPANY_DIR=""
+    export PATH="$TMP/$name/bin:$PATH"
+    mk_fake_openclaw "$TMP/$name/bin"
+    export SKILLS_DIR="$ROOT"
+    export OC_MIGRATE_HEALTH_CMD="sh $FAKE_HEALTH"
+    export OC_MIGRATE_REINDEX_CMD="sh $FAKE_REINDEX"
+    unset WORKFORCE_BUILD_STATE_FILE OC_MIGRATE_REBIND_CMD OC_MIGRATE_STATE_DB ONBOARDING_DIR EXTRACTED_DIR
+    . "$FUNCS"
+    oc_migrate_departments_to_ten >"$TMP/$name/out.log" 2>&1
+  )
+}
+repointed_left() {
+  python3 - "$1/.openclaw/state/openclaw.sqlite" <<'PY'
+import os, sqlite3, sys
+rows = sqlite3.connect(sys.argv[1]).execute("select alias_path, workspace_path from workspace_path_aliases").fetchall()
+print(sum(1 for a, w in rows if os.path.exists(a) and os.path.realpath(a) != w))
+PY
+}
+rebind_case rebind-ok rebind
+if status_has "$TMP/rebind-ok/home" "migrated" && [ "$(cat "$TMP/rebind-ok/atomic-args" 2>/dev/null)" = "--rebind-workspaces" ] \
+   && [ "$(repointed_left "$TMP/rebind-ok/home")" = "0" ]; then
+  pass "rebind-ok: the updater ran <oc-root>/scripts/oc-atomic-upgrade.sh --rebind-workspaces once; 0 workspaces repointed; status migrated"
+else
+  fail "rebind-ok: args=$(cat "$TMP/rebind-ok/atomic-args" 2>/dev/null) left=$(repointed_left "$TMP/rebind-ok/home")"
+  sed 's/^/    /' "$TMP/rebind-ok/out.log" | head -20
+fi
+rebind_case rebind-blocked blocked
+if status_has "$TMP/rebind-blocked/home" "workspace-rebind-pending" && ! status_has "$TMP/rebind-blocked/home" "migrated" \
+   && grep -q 'workspace records were NOT rebound' "$TMP/rebind-blocked/out.log" \
+   && grep -q 'rebind: BLOCKED .*/departments/marketing -> ' "$TMP/rebind-blocked/out.log" \
+   && grep -q -- '--rebind-workspaces' "$TMP/rebind-blocked/out.log" && [ "$(repointed_left "$TMP/rebind-blocked/home")" = "2" ]; then
+  pass "rebind-blocked: a blocked rebind is reported as workspace-rebind-pending (never migrated), with the blocked path and the fix command"
+else
+  fail "rebind-blocked: status=$(cut -f2 "$TMP/rebind-blocked/home/.openclaw/departments-migration.status" 2>/dev/null | tr '\n' ' ')"
+  sed 's/^/    /' "$TMP/rebind-blocked/out.log" | head -20
+fi
+
 say ""
 say "=============================================="
 say "PASSED=$PASSED FAILED=$FAILED"

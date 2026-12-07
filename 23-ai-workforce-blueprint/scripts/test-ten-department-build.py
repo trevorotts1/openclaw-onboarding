@@ -2,9 +2,12 @@
 """test-ten-department-build.py — WF-10 build fixture.
 
 Builds a standard workforce into a scratch company and asserts:
-  1. departments/ holds exactly TEN real department folders;
+  1. departments/ holds exactly one real folder per committed department;
   2. every standard specialty exists as a real folder at
-     departments/<department>/<specialty>/;
+     departments/<its PHYSICAL department>/<specialty>/ — the folder the loader
+     says it lives in, which is not the owning department for general-task
+     (General Task belongs to `general`; its folder stays under
+     operations-delivery and never moves, CORE-02);
   3. every old path departments/<specialty> OPENS and resolves to that real
      folder (the relative link);
   4. a second build changes nothing (idempotent).
@@ -26,6 +29,16 @@ bw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bw)
 
 groups = json.loads((SKILL_DIR / "department-groups.json").read_text(encoding="utf-8"))
+
+sys.path.insert(0, str(SCRIPT_DIR))
+import department_groups as _groups  # noqa: E402
+
+# WHERE each specialty's folder really goes. For every specialty but
+# general-task this is its owning department; General Task's owning department
+# is `general` while its folder stays under operations-delivery, which is the
+# one fact this fixture has to model to test the build and not the table.
+def physical_home(specialty):
+    return _groups.department_of(specialty)
 
 fail = 0
 def check(cond, msg):
@@ -67,12 +80,20 @@ try:
                 "description": specialty,
             }
             bw.create_department_workspace(specialty, info, answers)
-            built.append((dept_id, specialty))
+            built.append((physical_home(specialty), specialty))
 
-    real = sorted(p.name for p in departments.iterdir()
-                  if p.is_dir() and not p.is_symlink())
-    check(real == sorted(groups["departments"]),
-          f"exactly the ten real department folders exist (got {real})")
+    real_folders = sorted(p.name for p in departments.iterdir()
+                          if p.is_dir() and not p.is_symlink())
+    expected_folders = sorted({home for home, _spec in built})
+    check(real_folders == expected_folders,
+          f"exactly the real department folders the specialties need exist "
+          f"(got {real_folders}, expected {expected_folders})")
+    # Every committed department is represented by a folder this build made,
+    # except a department whose only specialty is the catch-all: `general` owns
+    # General Task and creates no folder of its own (its folder does not move).
+    unmade = sorted(set(groups["departments"]) - set(expected_folders))
+    check(unmade in ([], ["general"]),
+          f"only `general` may own no folder of its own (unmade: {unmade})")
 
     missing = []
     wrong_home = []
