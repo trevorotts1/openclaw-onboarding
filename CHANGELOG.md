@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-07  -  Skill 75's unsupported-architecture preflight test passes on Linux arm64
+
+- 75-drama-song-ad-factory: `scripts/core/intake_preflight/test_preflight_capability_derivation.py` (check `incompatibility named precisely`) looked for the raw `platform.machine()` string, but the preflight names the host by its canonical architecture, so on Linux arm64 (`aarch64`, e.g. the batch merger's Docker check on Apple silicon) a correct `linux/arm64` message failed the test and `# Skill 75 empty-home test suite (manual 02 B6)` was red on main in Docker. The test now derives the host architecture itself, picks a real architecture that is guaranteed foreign for its negative case, and asserts `<platform>/<arch>` plus the supported set in the message. Passes on x86_64 and arm64, Linux and macOS. Test-only; no production code changed. Skill 75 v2.9.224 -> **v2.9.225** (skill-version.txt + SKILL.md frontmatter in lockstep, skill CHANGELOG entry). Not merged, not deployed, not rolled onto any client box.
+
 ## [Unreleased]  -  2026-12-06  -  DEC6 batch on the onboarding repo (F4, F6, LINK-H, FIN-D, E9, RV-01)
 
 - F4 (75-drama-song-ad-factory): a song the client did not pick (constituent-held) no longer blocks the drama-song run — `scripts/core/song_choices/song_choices.py` now treats a client-unpicked song as a recoverable state instead of a hard gate, with mutation-proof test `test_dec6_F4_constituent_hold_picked_song.py`.

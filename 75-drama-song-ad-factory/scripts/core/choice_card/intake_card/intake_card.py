@@ -972,6 +972,25 @@ def _ai_setup_remembered(client_dir):
         return None
 
 
+def _registry_setup():
+    """The pair the registry recommends, applied when this box has none saved
+    (DEC6 F8, gate A2: the client is never asked which AI setup to use).
+
+    None when ``ai_models`` cannot be read, so the recap falls back to the
+    screen's own first option instead of inventing a pair."""
+    try:
+        from choice_card.intake_card import ai_models as AM
+    except ImportError:
+        _loud("warn", "AI_SETUP_UNAVAILABLE",
+              "ai_models could not be imported; no default AI setup applies.")
+        return None
+    try:
+        return AM.recommended()
+    except (KeyError, ValueError, AttributeError) as e:
+        _loud("warn", "AI_SETUP_UNREADABLE", str(e))
+        return None
+
+
 def _default_row(q, purpose_n=None, client_dir=None):
     """The default a recap line shows for a defaulted screen: {"n", "text", ...}."""
     if q["id"] == "model":
@@ -984,11 +1003,15 @@ def _default_row(q, purpose_n=None, client_dir=None):
         return {"n": 1, "text": q.get("default_text", "none yet - send them any time"),
                 "id": q["id"]}
     if q["id"] == "models":
-        saved = _ai_setup_remembered(client_dir)
-        if saved:
-            return {"n": 1, "value": dict(saved), "id": q["id"],
-                    "text": "%s builds, %s checks" % (_plain_label(saved["build"]),
-                                                      _plain_label(saved["check"]))}
+        #: DEC6 F8 (gate A2): the client is never asked which AI setup to use.
+        #: This box's saved pair wins; with none saved the registry's own
+        #: recommended pair applies silently, so the recap line carries the
+        #: pair the run will really bind, not an option label.
+        pair = _ai_setup_remembered(client_dir) or _registry_setup()
+        if pair:
+            return {"n": 1, "value": dict(pair), "id": q["id"],
+                    "text": "%s builds, %s checks" % (_plain_label(pair["build"]),
+                                                      _plain_label(pair["check"]))}
         return {"n": 1, "text": q["options"][0][0], "id": q["id"]}
     return {"n": 1, "text": q.get("default_text", ""), "id": q["id"]}
 
@@ -1060,13 +1083,18 @@ def _shaped(qs, answers, client_dir=None):
     MODELS and the rest keep the order they already had; AGNES sits after VIDEO
     STYLE unless the client already said no, and only while the chosen length is
     one Agnes can make. The screen that is not asked one by one -- the video
-    model, the shape, the photos and a saved AI setup -- rides at the END,
-    marked ``defaulted``, so the recap can number it and the client can change
-    it. The conditional ids are stripped before the rebuild, so shaping twice
-    on the same answers gives the same list.
+    model, the AI setup, the shape and the photos -- rides at the END, marked
+    ``defaulted``, so the recap can number it and the client can change it.
+    DEC6 F8 (gate A2): the AI setup is never asked at all; the registry's pair
+    applies silently. The conditional ids are stripped before the rebuild, so
+    shaping twice on the same answers gives the same list.
     """
-    base = [q for q in qs if q["id"] not in _CONDITIONAL_IDS and not q.get("defaulted")]
-    tail = [q for q in qs if q.get("defaulted")]
+    base = [q for q in qs if q["id"] not in _CONDITIONAL_IDS
+            and not q.get("defaulted") and q["id"] != "models"]
+    #: DEC6 F8 (gate A2): AI MODELS is a recap line on EVERY card this flow
+    #: shapes -- a saved pair, or the registry's pair, applied silently.
+    tail = [dict(q, defaulted=True) if q["id"] == "models" else q
+            for q in qs if q.get("defaulted") or q["id"] == "models"]
     out, pos = [], {}
 
     def place(q):
@@ -1091,8 +1119,9 @@ def _shaped(qs, answers, client_dir=None):
                 place(q)
             continue
         if qid == "models":
-            if _ai_setup_remembered(client_dir) is None:
-                place(q)
+            #: DEC6 F8 (gate A2): the client is never asked which AI setup to
+            #: use. The registry's pair applies silently and the screen rides
+            #: on the recap as a default line (see the tail below).
             continue
         if qid == "length":
             #: EPISODE LENGTH for a campaign is the LENGTH question in its own
@@ -1128,8 +1157,8 @@ def _shaped(qs, answers, client_dir=None):
             if purpose_n in _SHAPE_PURPOSES:
                 place(q)
         elif q["id"] == "models":
-            if _ai_setup_remembered(client_dir) is not None:
-                place(q)
+            #: DEC6 F8 (gate A2): a recap line on every shaped card.
+            place(q)
         else:
             place(q)
     return out
