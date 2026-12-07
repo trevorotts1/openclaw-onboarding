@@ -21,6 +21,7 @@ rr028_require_files() {
   _miss=""
   for _f in "$RR028_REPO/65-rescue-receiver/wire.sh" \
             "$RR028_REPO/65-rescue-receiver/rr-readiness.sh" \
+            "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" \
             "$RR028_REPO/shared-utils/rr-readiness.sh" \
             "$RR028_REPO/shared-utils/rescue-env.sh" \
             "$RR028_REPO/shared-utils/oc-env-descriptor.sh"; do
@@ -45,6 +46,7 @@ rr028_make_box() {
            "$_box/.openclaw/state/rr-receiver" \
            "$_box/.openclaw/workspace" \
            "$_box/bin"
+  cp "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" "$_box/.openclaw/skills/65-rescue-receiver/"
   cp "$RR028_REPO/65-rescue-receiver/wire.sh"        "$_box/.openclaw/skills/65-rescue-receiver/"
   cp "$RR028_REPO/65-rescue-receiver/rr-readiness.sh" "$_box/.openclaw/skills/65-rescue-receiver/"
   cp "$RR028_REPO/shared-utils/rescue-env.sh"        "$_box/.openclaw/skills/shared-utils/"
@@ -58,12 +60,15 @@ rr028_make_box() {
   # credential-leak case (test_safe_probe.sh) stays honest.
   mkdir -p "$_box/.openclaw/skills/65-rescue-receiver/contracts"
   for _rr028_rel in \
+      65-rescue-receiver/rescue-notification.py \
       65-rescue-receiver/rr-intake-auth-check.sh \
       65-rescue-receiver/rr_install_verify.py \
       65-rescue-receiver/rr_escalate.py \
+      65-rescue-receiver/rr_journal_check.py \
+      65-rescue-receiver/rr_owner_message.py \
       65-rescue-receiver/rr_intake_classify.py \
       65-rescue-receiver/contracts/result-v3.schema.json \
-      ; do
+      shared-utils/rescue-supervise.py; do
     _rr028_dst="$_box/.openclaw/skills/$_rr028_rel"
     if [ -f "$RR028_REPO/$_rr028_rel" ]; then
       cp "$RR028_REPO/$_rr028_rel" "$_rr028_dst"
