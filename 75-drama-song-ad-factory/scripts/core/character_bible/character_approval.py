@@ -71,6 +71,8 @@ try:
 except ImportError:  # loaded with this directory on sys.path
     import character_bible as CB  # type: ignore
 
+import client_yes  # noqa: E402  (DEC6 F6: the one reader of a plain yes)
+
 TOOL_NAME = "character_approval"
 TOOL_VERSION = "1.0.0"
 
@@ -160,22 +162,19 @@ STAGE_CONTRACT = {
     "completion_proof": ("character/bible.json", "character/approval.json"),
 }
 
-#: The words that approve. Same family as the script approval's, plus the
-#: scoped phrase the combined cards use. Never a magic word requirement: an
+#: The words that approve: the one shared reader (``client_yes.is_yes``, DEC6
+#: F6), so the character gate reads the client's yes exactly as the script,
+#: storyboard and final-go gates do. Never a magic word requirement: an
 #: unambiguous ordinary reply resolves from context (``_resolves_approve``).
-_APPROVE = ("yes", "y", "approve", "approved", "go", "ok", "okay",
-            "looks good", "looks good to me", "lgtm", "start", "approve both",
-            "go ahead", "ship it")
 #: Words that scope a generic reply to THIS approval among several pending.
 _SCOPE_WORDS = ("character", "characters", "bible", "cast", "them", "her", "him")
-#: Words that carry no decision of their own in an approval reply.
+
+#: Words that carry no decision of their own beside a scoped approval
+#: ("approve the character bible").
 _FILLER = set(_SCOPE_WORDS) | {
     "the", "a", "an", "please", "now", "both", "it", "this", "that", "all",
-    "and", "to", "me", "for", "us", "on", "with", "is", "looks",
+    "and", "to", "me", "for", "us", "on", "with", "is",
 }
-#: Every word an approval reply may be made of (stem phrases included).
-_APPROVE_WORDS = set(" ".join(_APPROVE).split()) | {
-    "good", "fine", "great", "perfect", "yes", "yeah", "yep", "ok", "okay"}
 
 APPROVED = "approved"
 PENDING = "pending"
@@ -438,6 +437,49 @@ def card_text(entry, index, total, revision):
 INSTRUCTION = ('Say "approve" if they look right, or tell me what to change '
                'and I will send new pictures.')
 
+#: DEC6 F7: the same pictures, sent as a NOTICE when the client did not ask to
+#: approve them (CHECKPOINTS option 2 or 3). Nothing is held; a change asked
+#: for here is still a revision request and is applied the usual way.
+NOTICE = ('These are the character pictures I am using. Tell me if you want '
+          'changes and I will send new pictures.')
+
+#: The SCRIPT APPROVAL card question (script_approval.QUESTION_ID). CHECKPOINTS
+#: (S75-006) is not recorded itself; its expansion is, and the pair of saved
+#: answers IS the checkpoint: 1 = storyboard Yes + script Yes, 2 = storyboard
+#: Yes + script No, 3 = both No.
+_SCRIPT_QUESTION = "script"
+
+def wants_approval(run_dir):
+    """Did this client ask to approve the character pictures?
+
+    Mirrors ``storyboard_director.approval_runner.wants_approval``, which reads
+    the client's own card answer and never a default. The two saved answers
+    name the checkpoint (see ``_SCRIPT_QUESTION``); only "Everything" asked to
+    see every artifact, so only that choice holds the pictures. A missing,
+    corrupt or unreadable answer HOLDS: an approval the client asked for is
+    never skipped on an unknown.
+    """
+    try:
+        try:
+            from storyboard_director import approval_runner as _AR
+        except ImportError:
+            from scripts.core.storyboard_director import approval_runner as _AR
+        if not _AR.wants_approval(run_dir):
+            return False                 # storyboard No: checkpoint 2 or 3
+    except Exception:  # noqa: BLE001 - an unreadable answer is never permission
+        return True
+    try:
+        try:
+            from script_approval import card_answers as _CA
+        except ImportError:
+            from scripts.core.script_approval import card_answers as _CA
+        st = _CA.load(run_dir)
+        if st.get("state") != _CA.OK:
+            return True
+        return _CA.decision(st, _SCRIPT_QUESTION)["state"] == _CA.YES
+    except Exception:  # noqa: BLE001 - an unreadable answer is never permission
+        return True
+
 
 def chat_sink(run_dir, target=None, channel=None, sender=None):
     """The conversation sink for ``present``: each character card goes out as
@@ -526,7 +568,7 @@ def _presentation_state(run_dir):
     return rec if isinstance(rec, dict) else None
 
 
-def _save_presentation(run_dir, doc, cards, attachments, envelope, sent):
+def _save_presentation(run_dir, doc, cards, attachments, envelope, sent, notice=False):
     """The versioned presentation record. The version is CONTENT-versioned:
     it bumps only when the presented bytes (card text + image hashes) change,
     so unchanged character images keep one presentation and one approval."""
@@ -544,12 +586,12 @@ def _save_presentation(run_dir, doc, cards, attachments, envelope, sent):
                             for a in attachments},
            "message_sha256": [sha256_text(c["text"]) for c in cards],
            "origin": origin_of(run_dir), "envelope_sha256": (envelope or {}).get("sha256"),
-           "sent": bool(sent), "at": time.time()}
+           "sent": bool(sent), "notice": bool(notice), "at": time.time()}
     _write_json(os.path.join(run_dir, PRESENTATION_NAME), rec)
     return rec
 
 
-def present(run_dir, send=None, run_id=""):
+def present(run_dir, send=None, run_id="", notice=False):
     """Present every character card with its actual reference pictures in the
     ORIGINATING conversation.
 
@@ -559,6 +601,11 @@ def present(run_dir, send=None, run_id=""):
     envelope is built and queued in the durable outbox FIRST (prepared/queued
     are not sent), then delivered. Returns
     {"outcome", "messages", "attachments", "envelope", "presentation"}.
+
+    ``notice=True`` (DEC6 F7): the client chose not to approve character
+    pictures, so the same cards go out as a notice -- the instruction becomes
+    "tell me if you want changes" and the approval state recorded is not
+    pending. No hold follows.
     """
     doc = load_bible(run_dir)
     if doc is None:
@@ -566,6 +613,12 @@ def present(run_dir, send=None, run_id=""):
     # the pictures first: a missing picture refuses by name (IMAGE_MISSING),
     # never as a placeholder and never as a bare path
     cards, attachments = presentation_pieces(doc)
+    if notice:
+        last = cards[-1]["text"]
+        if last.endswith(INSTRUCTION):
+            cards[-1]["text"] = last[:-len(INSTRUCTION)] + NOTICE
+        else:
+            cards[-1]["text"] = last + "\n\n" + NOTICE
     r = ready(run_dir)
     if not r["ready"]:
         raise ApprovalError("INPUTS_NOT_STABLE", "; ".join(r["missing"]))
@@ -578,8 +631,9 @@ def present(run_dir, send=None, run_id=""):
             origin.get("tenant_id", ""), "character-bible", ARTIFACT_KIND,
             doc.get("revision") or 1, origin,
             text="\n\n".join(c["text"] for c in cards),
-            attachments=attachments, approval_state=PENDING,
-            allowed_actions=("approve", "revise"))
+            attachments=attachments,
+            approval_state="not-required" if notice else PENDING,
+            allowed_actions=("revise",) if notice else ("approve", "revise"))
         DO.Outbox(run_dir).enqueue(envelope)
     sent = False
     if send is not None:
@@ -599,7 +653,8 @@ def present(run_dir, send=None, run_id=""):
                              receipt={"ok": True, "via": "direct-chat-send"})
             except Exception:  # noqa: BLE001 - bookkeeping never hides a delivered send
                 pass
-    rec = _save_presentation(run_dir, doc, cards, attachments, envelope, sent)
+    rec = _save_presentation(run_dir, doc, cards, attachments, envelope, sent,
+                             notice=notice)
     return {"outcome": "waiting", "reason": "character-cards-presented",
             "messages": [c["text"] for c in cards],
             "attachments": [(a.get("caption"), a["path"]) for a in attachments],
@@ -649,7 +704,8 @@ def _pending_approvals(run_dir):
     pending = []
     pres = _presentation_state(run_dir)
     rec = approval_record(run_dir)
-    if pres is not None and not (rec and rec.get("status") == APPROVED):
+    if (pres is not None and not (rec and rec.get("status") == APPROVED)
+            and wants_approval(run_dir)):
         pending.append("character-bible")
     for name, key in (("creative/script-approval.json", "script"),
                       ("song-choices/state.json", "song"),
@@ -664,20 +720,19 @@ def _pending_approvals(run_dir):
 
 
 def _resolves_approve(reply):
-    """True when the reply unambiguously approves: the known approval words,
-    or an ordinary sentence made only of approval words, filler and scope
-    words ("approve the character bible"). A reply carrying ANY other content
-    ("make her taller") is a revision request, never an approval."""
-    s = str(reply or "").strip().lower().strip(" .!")
-    if s in _APPROVE:
+    """True when the reply is the client's plain yes (``client_yes.is_yes``),
+    optionally scoped to this one approval among several pending ("approve the
+    character bible"). A reply carrying a change ("make her taller"), a
+    question or another decision ("not yet") is a revision request, never an
+    approval."""
+    if client_yes.is_yes(reply):
         return True
-    if not s:
+    s = str(reply or "").strip().lower().strip(" .!")
+    if not _scoped(reply):
         return False
-    words = [w for w in re.split(r"[^a-z']+", s) if w]
-    if not words:
-        return False
-    return (all(w in _FILLER or w in _APPROVE_WORDS for w in words)
-            and any(w in _APPROVE_WORDS for w in words))
+    rest = " ".join(w for w in re.split(r"[^a-z']+", s)
+                    if w and w not in _SCOPE_WORDS and w not in _FILLER)
+    return bool(rest) and client_yes.is_yes(rest)
 
 
 def _scoped(reply):
@@ -773,6 +828,10 @@ def check(run_dir, need=LOCK_IMAGE, bible=None):
         return None                      # no character work: nothing to gate
     rec = approval_record(run_dir)
     if not rec or rec.get("status") != APPROVED:
+        if not wants_approval(run_dir):
+            # DEC6 F7: the client chose not to approve character pictures
+            # (CHECKPOINTS option 2 or 3), so there is no approval to wait for.
+            return None
         return {"reason_code": REASON_REQUIRED,
                 "detail": "the character bible is not approved yet; locked "
                           "character references may not feed dependent work"}
@@ -932,8 +991,21 @@ def run_stage(run_dir, send=None, reply=None, apply_edit=None):
     if reply is None:
         pres = _presentation_state(run_dir)
         if pres is not None and pres.get("sent"):
+            if pres.get("notice") and not wants_approval(run_dir):
+                # DEC6 F7: a notice never holds. The cards went out once; the
+                # run continues exactly as the storyboard does on a No.
+                return {"outcome": "go", "reason": "character-approval-not-asked",
+                        "messages": []}
             return {"outcome": "waiting", "reason": "awaiting-client-reply",
                     "messages": []}
+        if not wants_approval(run_dir):
+            # DEC6 F7: checkpoint 2 or 3. Send the pictures as a notice and
+            # continue; the client can still ask for changes from the message.
+            p = present(run_dir, send=send, notice=True)
+            return {"outcome": "go", "reason": "character-approval-not-asked",
+                    "messages": p.get("messages", []),
+                    "attachments": p.get("attachments", []),
+                    "presentation": p.get("presentation")}
         p = present(run_dir, send=send)
         return {"outcome": "waiting", "reason": p.get("reason"),
                 "messages": p.get("messages", []),
@@ -960,7 +1032,14 @@ def run_stage(run_dir, send=None, reply=None, apply_edit=None):
             return {"outcome": "blocked",
                     "problems": ["the revision produced no characters"]}
         save_bible(run_dir, new)
-        p = present(run_dir, send=send)
+        hold = wants_approval(run_dir)
+        p = present(run_dir, send=send, notice=not hold)
+        if not hold:
+            # DEC6 F7: still no hold -- the revision went out as a fresh notice.
+            return {"outcome": "go", "reason": "revised-and-noticed",
+                    "messages": p.get("messages", []),
+                    "attachments": p.get("attachments", []),
+                    "presentation": p.get("presentation")}
         return {"outcome": "waiting", "reason": "revised-and-presented",
                 "messages": p.get("messages", []),
                 "attachments": p.get("attachments", []),

@@ -1,6 +1,6 @@
 ---
 name: zhc-closeout
-version: "v13.2.22"
+version: "v13.2.24"
 description: Delivers the full ZeroHumanWorkforce closeout experience — KIE.ai infographics, Veo celebration video, 9-section Notion page tree, 7-message Telegram sequence, Command Center fire, and n8n wire-up. Every deliverable must pass the 8.5 quality gate before delivery.
 ---
 
@@ -84,7 +84,7 @@ By the end of Skill 37 execution, the client has received **all of the following
 | 1 | "🎉 Your zero-human company is built!" + summary stats | Composed from state file |
 | 2 | Workforce Structure infographic (Telegram sendPhoto) | HTML + Playwright Chromium screenshot (local, deterministic text) |
 | 3 | How Work Flows infographic (Telegram sendPhoto) | KIE.AI GPT Image 2.6 sunburst (`gpt-image-2-6/sunburst-text-to-image`; fallback `nano-banana-2`) |
-| 4 | 4–8 sec celebration video (Telegram sendVideo, bytes uploaded) | KIE.AI Gemini Omni Video (fallback: Veo 3.1) |
+| 4 | 8 sec celebration video (Telegram sendVideo, bytes uploaded) | KIE.AI MiniMax H3 reference-to-video (fallbacks: H3 text-to-video, then Gemini Omni) |
 | 5 | "Your full Notion closeout doc → [link]" | Notion API |
 | 6 | "Your BlackCEO Command Center → [URL]" | Skill 32 output |
 
@@ -157,7 +157,7 @@ Same reason Skill 23's build-resume layer is a separate component:
 |------|-------|-------------|-----|
 | Infographic #1 | Local HTML + Playwright Chromium (no model call) | $0 | 0 retries needed (deterministic) |
 | Infographic #2 | `gpt-image-2-6/sunburst-text-to-image` (fallback `nano-banana-2`) | price: see price authority below | 3 retries |
-| Celebration video | `gemini-omni-video` (fallback `veo3_fast`) | price: see price authority below | 3 retries (with model fallback) |
+| Celebration video | `minimax-h3/reference-to-video` (fallbacks `minimax-h3/text-to-video`, then `gemini-omni-video`) | price: see price authority below | 3 retries (with model fallback) |
 | Notion pages | Notion API (free per workspace) | $0 | 3 retries per page |
 | Telegram sends | openclaw message send | $0 | 3 retries per send |
 
@@ -173,17 +173,26 @@ Every KIE call this skill makes (image job, video job, reference upload and re-h
 
 **Default video model across OpenClaw:** Veo 3.1 via KIE.ai (model slug `veo3` or `veo3_fast`). Any video gen elsewhere in the codebase should default to Veo 3.1.
 
-**For Skill 37 (ZHC closeout) celebration video specifically:** Gemini Omni Video via KIE.ai (model slug `gemini-omni-video`). Reason: Gemini Omni accepts an image reference (we pass the just-rendered workforce-chart PNG), so the company's brand color, monogram, and CEO agent name carry through into the video. Veo 3.1 cannot accept image guidance.
+**For Skill 37 (ZHC closeout) celebration video specifically:** MiniMax H3 via KIE.ai, in this order:
 
-Override via env var `ZHC_CELEBRATION_VIDEO_MODEL`:
+1. `minimax-h3/reference-to-video` — up to 9 reference pictures, so the just-rendered workforce-chart PNG and the client logo still carry brand colour and the agent name into the film. When no reference picture can be made public, the first attempt is `minimax-h3/text-to-video` instead, because the reference route requires at least one picture.
+2. `minimax-h3/text-to-video` — same family, prompt only.
+3. `gemini-omni-video` — the previous default, kept as the last backstop.
+
+The H3 routes use their own prompt file, `templates/minimax-h3-prompt.txt` (about 6,650 characters): H3 has an owner band of floor 5,000, target 5,000–6,800, hard maximum 7,000 characters, and Skill 74's adapter refuses any paid submit below the floor. The 2,011-character `templates/veo-prompt.txt` therefore stays with the Gemini and Veo routes.
+
+Three field rules that a name-only switch breaks, all handled in the script: H3 takes `duration` as a whole number (Gemini Omni requires a string), H3 takes `resolution` `768P` or `2K` (we send `768P`), and `aspect_ratio` is `16:9`.
+
+**Sound (decision 4).** The registry records no native audio for the H3 text and image routes and "audio input driving" for the reference route, so the film is silent unless a clip is supplied. Set `ZHC_CELEBRATION_AUDIO_URL` to one short celebration clip (15 seconds or less, public URL or on-disk path); it is uploaded like the images and passed through `reference_audio_urls`. An over-long or unusable clip is dropped with a warning rather than failing the video.
+
+Override via env var `ZHC_CELEBRATION_VIDEO_MODEL`. When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to `veo3_fast` — the pre-DEC6 behaviour, unchanged:
 
 ```bash
-ZHC_CELEBRATION_VIDEO_MODEL=gemini-omni-video   # default (this skill)
-ZHC_CELEBRATION_VIDEO_MODEL=veo3_fast           # general-purpose fallback
-ZHC_CELEBRATION_VIDEO_MODEL=veo3                # higher-quality Veo
+ZHC_CELEBRATION_VIDEO_MODEL=minimax-h3/reference-to-video  # default (this skill)
+ZHC_CELEBRATION_VIDEO_MODEL=gemini-omni-video              # previous default
+ZHC_CELEBRATION_VIDEO_MODEL=veo3_fast                      # general-purpose fallback
+ZHC_CELEBRATION_VIDEO_MODEL=veo3                           # higher-quality Veo
 ```
-
-The script also auto-falls-back from `gemini-omni-video` to `veo3_fast` on its third attempt if the Gemini Omni endpoint is unavailable on the KIE account.
 
 ## Workforce-Structure Infographic: HTML, not AI image gen
 
@@ -207,14 +216,15 @@ The renderer lives in `templates/workforce-org-chart/`. See its README for detai
 | `scripts/run-closeout.sh` | Top-level orchestrator |
 | `scripts/lib-kie74.sh` | The one KIE path: thin wrappers over Skill 74's CLI (image job, upload, re-host, run) used by the three generators |
 | `scripts/generate-infographics.sh` | Infographic #1 local render; Infographic #2 KIE.AI call (sunburst first, `nano-banana-2` fallback) |
-| `scripts/generate-celebration-video.sh` | KIE.AI celebration video (primary `gemini-omni-video`; fallback `veo3_fast`/`veo3`) |
+| `scripts/generate-celebration-video.sh` | KIE.AI celebration video (primary `minimax-h3/reference-to-video`; fallbacks `minimax-h3/text-to-video`, then `gemini-omni-video`) |
 | `scripts/create-notion-closeout.sh` | Notion API page-tree creation |
 | `scripts/send-telegram-celebration.sh` | 7-message Telegram delivery |
 | `scripts/send-operator-summary.sh` | Success-path operator Telegram summary with LINKS to every delivered artifact (via OpenClaw gateway; opt-in `env.vars.OPERATOR_ESCALATION_CHAT_ID`, back-compat `ZHC_OPERATOR_CHAT_ID` — NO hardcoded default; skips send when unset). Idempotent. |
 | `scripts/upload-ghl-media.sh` | Conditional GHL media-library upload of the closeout media (Version 2021-07-28, LOCATION PIT only). Skips gracefully if GHL/Convert-and-Flow + a working PIT are absent. |
 | `templates/infographic-1-prompt.md` | Structure infographic prompt template |
 | `templates/infographic-2-prompt.md` | Workflow infographic prompt template |
-| `templates/veo-prompt.txt` | Veo video prompt template |
+| `templates/veo-prompt.txt` | Gemini Omni / Veo video prompt template (about 2,000 characters) |
+| `templates/minimax-h3-prompt.txt` | MiniMax H3 video prompt template (about 6,650 characters, inside the H3 5,000–6,800 band) |
 | `templates/notion-page-tree.json` | 9-section page-tree template |
 
 ## Prerequisites

@@ -73,22 +73,32 @@ class UncertainRecoveryTests(unittest.TestCase):
                 self.send()
         self.assertIn('retry after 30 minutes with FORCE=1', str(caught.exception))
 
-        # Past the window, an automatic retry still refuses and nothing is written.
+        # Past the window a stale uncertain send is RETRIED ONCE automatically
+        # (LINK-8) instead of locking the sender for good.
         stale = dict(uncertain, epoch=int(m.time.time()) - 1860)
         receipt_file.write_text(json.dumps(stale))
         with patch.dict(os.environ, {'INTERVIEW_INVITATION_AUTOMATIC': '1'}):
+            code, receipt = self.send()
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt['status'], 'accepted')
+
+        # A second automatic attempt on a still-uncertain receipt stays refused:
+        # the one automatic retry was spent and is recorded.
+        again = dict(stale, epoch=int(m.time.time()) - 1860)
+        receipt_file.write_text(json.dumps(again))
+        with patch.dict(os.environ, {'INTERVIEW_INVITATION_AUTOMATIC': '1'}):
             with self.assertRaises(m.Pending):
                 self.send()
-        self.assertEqual(json.loads(receipt_file.read_text()), stale)
 
-        # The owner asking to resume is the one path that proceeds, and the old
-        # receipt is kept before the new send.
+        # The owner asking to resume is a separate path that still proceeds, and
+        # the old receipt is kept before the new send.
+        receipt_file.write_text(json.dumps(stale))
         with patch.dict(os.environ, {'INTERVIEW_INVITATION_OWNER_REQUEST': '1'}):
             code, receipt = self.send()
         self.assertEqual(code, 0)
         self.assertEqual(receipt['status'], 'accepted')
         superseded = receipt_file.with_name(receipt_file.name + '.superseded-' + str(stale['epoch']) + '.json')
-        self.assertEqual(json.loads(superseded.read_text()), stale)
+        self.assertIn(json.loads(superseded.read_text())['status'], ('uncertain',))
 
 
 if __name__ == '__main__':

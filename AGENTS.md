@@ -219,13 +219,13 @@ chat id unset — the empty envelope is by design (`mc-route.sh` omits the reque
 instead.
 
 <!-- CC_OWNER_QUESTIONS_V1 -->
-### Command Center questions
-The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`. Never send those questions yourself.
-- A client message that quote-replies to such a question, contains a `Q-XXXXXX` code, or is a short yes or no right after one is an ANSWER, not new work. Never route it with `mc-route.sh task`.
-- Post it back with the client's exact words and the real inbound message id: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" answer --ref Q-XXXXXX --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id>`. If you do not know the code, run `... match --text "<client words>"` first. Then tell the client in one plain sentence what was done.
-- If two or more questions are open and the reply is ambiguous, ask once which one. If the helper says the Command Center needs updating, tell the client you are passing it to the operator.
+### Command Center questions — the one reply door
+The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`; approval requests carry a code too. Never send those questions yourself.
+- Any client reply that carries a code, or a yes or no right after a Command Center message, is an ANSWER, not new work. Never route it with `mc-route.sh task`. Post it with one command: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" reply --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id> --channel <the channel it came in on>`. It finds the item by its code (or the single open item) and posts to the right door: a question answer or an approval decision. Then tell the client in one plain sentence what was done.
+- If two or more items are open and the reply is ambiguous, ask the client once which one; the helper says so and posts nothing. If it says the Command Center needs updating, tell the client you are passing it to the operator. An item with no reply door says so and gives its link.
+- When the client asks what is waiting on them, run `... waiting` and say each item with its code, its plain text, its link and your recommendation.
 - When you yourself tell the client about anything the Command Center needs, always include your recommendation.
-- Never show the client an internal fault (dispatch caps, API quota or 401 errors, gateway errors) as their question.
+- If a stop is one the client can see, say it once, in plain words: what happened, then Try again or Tell support. Never a reason code, a path or an error line. The four-part wording rule in PLAIN_STOP_MESSAGE_V1 governs it.
 <!-- END CC_OWNER_QUESTIONS_V1 -->
 
 ### Idempotency note
@@ -1513,6 +1513,25 @@ Note 2026-10-05: KIE live schema 2026-10-05 reports a 20,000-character maxLength
 
 ## CLIENT WISHES ARE FINAL (operator directive, Trevor Otts, 2026-12-01)
 When the client says post, it posts. When the client says do it, it gets done. A client approval given anywhere is valid: in the Telegram chat, in the OpenClaw Mac app, in the Command Center, or any other channel she uses. Never require the client to go back to the Command Center to approve. If an action truly needs an approval, ask for it in the same chat she is using and treat her reply there as the approval. Never block, delay or second-guess an explicit client instruction.
+
+## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule for every skill (operator directive, Trevor Otts, 2026-12-06)
+When a rule or a problem stops work, the client is never left with a reason code, an error line or a file name. Every skill that tells a client it stopped sends ONE four-part message, in fifth-grade words:
+
+1. **What happened** — the fact, with the real numbers when there are any.
+2. **Why it matters** — whose side it is on: what it saves the client, or what it protects them from.
+3. **Best next step:** — the exact reply or button the client gives.
+4. **One or two other choices** — each with its exact reply.
+
+The message always ends with something the client can do ("Tell support" counts). When the agent fixes it alone the message ends "Nothing for you to do." — the client is told once and asked nothing.
+
+**Checker limits (all four must hold):** sentences of 15 words or fewer; reading grade 6 or lower (Flesch-Kincaid); never a reason code, a file path, a web request or a command; never the words SOP, gateway, runtime, schema, migration, token, dispatch, lease, sovereign, triad, persona, QC, PATCH, npm, backlog.
+
+Rules:
+- Codes, paths and raw details stay in operator logs, receipts, `--json` and `client_explanations` fields. They NEVER reach the client.
+- A stop a client cannot act on (content-band repair, contract schema, a retry the agent makes) still gets a message — plain, once, ending "Nothing for you to do."
+- A skill keeps one row per code it can emit in a client-message table beside its references, and a test proving every client-facing code has a row that passes the checker.
+- The format and the checker live in `shared-utils/plain_stop.py` (`format_stop`, `check`, `load_table`, `message_for`); `python3 shared-utils/plain_stop.py check "<text>"` checks any message.
+- Skill 75's four-part rule is this rule, now fleet-wide. Skill 83's `launcher_core/stop_explain.py` obeys the same four parts and limits.
 
 ---
 

@@ -185,6 +185,39 @@ def find_departments_dir() -> Path | None:
     return None
 
 
+def _completion_receipt(state_path: Path):
+    """DEC6 DONE-E (DONE-4): (receipt, its path) for this box, or (None, "").
+
+    The receipt (scripts/interview_receipt.py) is written the one moment an
+    interview finishes and is never changed or deleted, so a stub created
+    beside a missing state file must not claim the interview was never done.
+    Imported defensively: a box whose install predates the module behaves
+    exactly as before.
+    """
+    here = Path(__file__).resolve().parent
+    for directory in (here,
+                      here.parent.parent / "scripts",
+                      here.parent.parent.parent / "scripts"):
+        if (directory / "interview_receipt.py").is_file():
+            if str(directory) not in sys.path:
+                sys.path.insert(0, str(directory))
+            break
+    else:
+        return None, ""
+    try:
+        from interview_receipt import read as _read_receipt, receipt_paths as _receipt_paths
+    except Exception:  # noqa: BLE001 — a receipt read never fails a backfill
+        return None, ""
+    try:
+        receipt = _read_receipt(state_path=state_path)
+        if receipt is None:
+            return None, ""
+        paths = _receipt_paths(workspace=state_path.parent, state_path=state_path)
+        return receipt, str(next((path for path in paths if path.is_file()), paths[0]))
+    except Exception:  # noqa: BLE001
+        return None, ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Backfill build-state gate fields for pre-v10.16.8 clients")
     parser.add_argument("--dry-run", action="store_true")
@@ -198,6 +231,11 @@ def main() -> int:
     print(f"[backfill-build-state] State: {state_path}")
     print(f"[backfill-build-state] Departments: {departments_dir}")
 
+    # DEC6 DONE-E (DONE-4): a receipt written the moment this interview
+    # finished is the record that a fresh stub must not contradict. Read once,
+    # before the stub is built, and seeded as complete when it exists.
+    receipt, receipt_path = _completion_receipt(state_path)
+
     # Load or create state
     if state_path.exists():
         try:
@@ -205,6 +243,19 @@ def main() -> int:
         except Exception as e:
             print(f"[backfill-build-state] WARN: could not parse {state_path}: {e}", file=sys.stderr)
             state = {}
+        if receipt is not None and state.get("interviewComplete") is not True:
+            # A state that lost the flag is repaired from the receipt, never the
+            # other way round: the receipt was written at completion and is
+            # create-only.
+            state["interviewComplete"] = True
+            state["interviewCompletionReceipt"] = receipt_path
+            print(f"[backfill-build-state] interviewComplete was not true; the completion "
+                  f"receipt {receipt_path} says it finished — keeping it complete")
+    elif receipt is not None:
+        print(f"[backfill-build-state] Build-state not found at {state_path}; the completion "
+              f"receipt {receipt_path} says the interview finished — creating it complete")
+        state = {"version": 1, "interviewComplete": True, "ownerChat": 0, "departments": {},
+                 "interviewCompletionReceipt": receipt_path}
     else:
         print(f"[backfill-build-state] Build-state not found at {state_path}; will create minimal stub")
         state = {"version": 1, "interviewComplete": False, "ownerChat": 0, "departments": {}}

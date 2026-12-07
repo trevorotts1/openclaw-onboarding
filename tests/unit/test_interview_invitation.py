@@ -177,11 +177,15 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
             self.assertIn('Authorization: Bearer fixture-secret',config)
             self.assertNotIn('--location',argv)
 
-    def test_partial_or_injected_access_credentials_reject_before_network(self):
+    def test_partial_or_injected_access_credentials_never_refuse_the_send(self):
+        # LINK-7: the Cloudflare service password is OPTIONAL. A lone half is a
+        # configuration mistake with no meaning, so it is ignored rather than
+        # turning into a refusal; a complete valid pair is still carried.
         for extra in ({'CF_ACCESS_CLIENT_ID':'id'},{'CF_ACCESS_CLIENT_SECRET':'secret'},{'CF_ACCESS_CLIENT_ID':'id','CF_ACCESS_CLIENT_SECRET':''},{'CF_ACCESS_CLIENT_ID':'id','CF_ACCESS_CLIENT_SECRET':'bad\nheader'}):
-            with self.subTest(extra=extra),patch.object(m.subprocess,'run') as run,self.assertRaisesRegex(m.Pending,'complete valid'):
-                m.resolve_public_origin(self.state,dict(self.env,**extra))
-            run.assert_not_called()
+            with self.subTest(extra=extra),patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(self.receipt)+'\n200','')) as run:
+                self.assertEqual(m.resolve_public_origin(self.state,dict(self.env,**extra))['origin'],'https://client.example.com')
+            self.assertEqual(run.call_count,1)
+            self.assertNotIn('CF-Access-Client-Id',run.call_args.kwargs['input'])
 
     def test_access_redirect_is_auth_required_without_following_or_minting(self):
         for status in ('302','303','307'):
@@ -552,7 +556,10 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         message=json.loads(self.capture.read_text())['message']
         self.assertIn('Welcome back',message)
         self.assertEqual(message.count('?enroll='),1)
-        self.assertIn('after signing in: https://client.example.com/interview\n',message)
+        # LINK-5: the bookmark line promised a page with no ticket. It is
+        # replaced by the keep-this-message sentence and must not come back.
+        self.assertIn('Keep this message. This same link opens your interview again on any phone or computer.',message)
+        self.assertNotIn('Bookmark your private interview page',message)
         self.assertIn('resume my interview',message)
         self.assertIn('expires on ',message);self.assertIn(' UTC.',message)
         self.assertNotIn('re-open this same link',message)
