@@ -405,7 +405,7 @@
       "askedWith": "department_review",
       "maxItems": 3,
       "titleRequired": true,
-      "prompt": "Is there a team you need that is not on this list?",
+      "prompt": "Is there a team or a helper you need that is not on this list?",
       "help": "Optional. Name it and say in a sentence what it does. Add up to three, one per line.",
       "example": "Grant Writing: finds grants and writes the applications",
       "minChars": 8,
@@ -414,9 +414,25 @@
       "storeOn": "canonicalReconciliation.customDepartments"
     },
     {
-      "id": "focus_dept_1",
+      "id": "agent_names",
       "section": "team",
       "order": 20,
+      "kind": "text",
+      "required": false,
+      "askedWith": "department_review",
+      "maxNameChars": 24,
+      "prompt": "Want to give your team leaders names? Each department has a leader, like Head Of Marketing. Give any of them a name, like Tom, or skip this and they keep their titles.",
+      "help": "Optional. Reply like this: Marketing: Tom, Sales: Ana. Or skip this and they keep their titles.",
+      "example": "Marketing: Tom, Sales: Ana",
+      "minChars": 2,
+      "minWords": 1,
+      "allowUnsure": true,
+      "storeOn": "company.agentNames"
+    },
+    {
+      "id": "focus_dept_1",
+      "section": "team",
+      "order": 21,
       "kind": "text",
       "required": true,
       "askIf": {
@@ -444,7 +460,7 @@
     {
       "id": "special_procedure",
       "section": "team",
-      "order": 21,
+      "order": 22,
       "kind": "text",
       "required": false,
       "maxItems": 3,
@@ -460,7 +476,7 @@
     {
       "id": "anything_else",
       "section": "wrapup",
-      "order": 22,
+      "order": 23,
       "kind": "text",
       "required": false,
       "prompt": "Anything else we should know before we build?",
@@ -473,7 +489,7 @@
     {
       "id": "command_center_name",
       "section": "wrapup",
-      "order": 23,
+      "order": 24,
       "kind": "text",
       "required": false,
       "prompt": "What do you want to call your dashboard?",

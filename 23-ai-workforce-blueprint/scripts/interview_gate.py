@@ -53,6 +53,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -161,6 +162,27 @@ def item_title(item: str) -> str:
     """The short title before the first colon, or '' when the item has none."""
     head, sep, _rest = item.partition(":")
     return head.strip() if sep else ""
+
+
+def trim_names(text: str, limit: int) -> str:
+    """CORE-11: keep every given name to `limit` characters (section 5.2).
+
+    One entry per line or comma: "Marketing: Tom, Sales: Ana". Only the part after
+    the first colon is a name, so the department title before it is left alone; a
+    piece with no colon is a bare name and is trimmed whole.
+    """
+    pieces = re.split(r"([,\n])", text or "")
+    for i, piece in enumerate(pieces):
+        if i % 2:                                   # a separator, not an entry
+            continue
+        head, sep, rest = piece.partition(":")
+        if not sep:                                 # a bare name: trim the piece whole
+            lead = piece[:len(piece) - len(piece.lstrip())]
+            pieces[i] = lead + piece.strip()[:limit]
+            continue
+        lead = rest[:len(rest) - len(rest.lstrip())]
+        pieces[i] = head + sep + lead + rest.strip()[:limit]
+    return "".join(pieces)
 
 
 def parse_decisions(raw: str | None):
@@ -382,6 +404,7 @@ class Gate:
     def inline_payload(self, i: dict) -> dict:
         return {"id": i["id"], "prompt": i.get("prompt", ""), "help": i.get("help"),
                 "example": i.get("example"), "required": False, "maxItems": i.get("maxItems"),
+                "maxNameChars": i.get("maxNameChars"),
                 "allowUnsure": bool(i.get("allowUnsure"))}
 
     def board_decisions_on_file(self) -> dict:
@@ -398,6 +421,8 @@ class Gate:
         q = self.by_id.get(qid)
         if q is None:
             return 2, {"accepted": False, "reason": "unknown-question", "qid": qid}
+        if q.get("maxNameChars"):
+            text = trim_names(text, int(q["maxNameChars"]))   # CORE-11: names keep to 24
         cur = self.current()
         is_edit = qid in self.state["answers"]
         is_circle_back = qid in self.state["skipped"]
