@@ -148,6 +148,20 @@ try:
 except Exception:  # noqa: BLE001
     _read_interview_receipt = None
 
+# ── CORE-08: the core roster and the core agent files. Guarded, because those
+# siblings may land after this branch (CORE-04/CORE-05): absent, the build takes
+# today's path line for line and registers nothing from core_roster.
+try:
+    from core_roster import roster as _core_roster  # noqa: E402
+except Exception:  # noqa: BLE001
+    _core_roster = None
+try:
+    import core_agent_files as _core_agent_files  # noqa: E402
+except Exception:  # noqa: BLE001
+    _core_agent_files = None
+
+CORE_ROSTER_MODEL = "core-v1"
+
 
 def _interview_completion_receipt():
     """The completion receipt for this box's build-state, or None. Never raises."""
@@ -1071,6 +1085,51 @@ def _standard_first_mode(build_state=None):
         return raw.strip().lower() == "standard-first"
     except Exception:  # noqa: BLE001 — fail-safe to the legacy lane, never raise
         return False
+
+
+def _core_roster_mode(build_state=None):
+    """True when this build registers the core roster (CORE-08).
+
+    A state that already carries ``rosterModel: "core-v1"`` is a core box. A box
+    an EARLIER build already ran on (it recorded ``applyStandardEdits``, a
+    ``buildCompletedAt``, a ``wiringStatus`` or a ``closeoutStatus``) is an
+    existing box with no marker: it builds exactly as before, line for line. Any
+    other state is a box being built for the first time — the case this unit is
+    for — and becomes a core box. A prebuilt ``departments`` list does NOT make a
+    box "existing": the standard-first lane writes it before the interview.
+    """
+    try:
+        state = build_state if isinstance(build_state, dict) else _load_build_state()
+        if not isinstance(state, dict):
+            return False
+        marker = str(state.get("rosterModel") or "").strip()
+        if marker:
+            return marker == CORE_ROSTER_MODEL
+        return not any(state.get(key) for key in (
+            "applyStandardEdits", "buildCompletedAt", "wiringStatus", "closeoutStatus"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _mark_core_roster(state):
+    """Write ``rosterModel: "core-v1"`` into a build-state dict (idempotent)."""
+    if isinstance(state, dict) and _core_roster is not None:
+        state["rosterModel"] = CORE_ROSTER_MODEL
+
+
+def _stamp_core_roster_marker():
+    """Persist ``rosterModel: "core-v1"`` on a NEW build (7D's one state marker).
+
+    A state that has no marker but already recorded work is an existing box: it
+    keeps behaving exactly as before and is never stamped here.
+    """
+    if _core_roster is None or not _core_roster_mode():
+        return
+    try:
+        from workforce_state import update
+        update(_build_state_path(), _mark_core_roster)
+    except Exception as _mk_e:  # noqa: BLE001
+        print(f"[CORE-ROSTER WARN] could not stamp rosterModel: {_mk_e}", file=sys.stderr)
 
 
 # ============================================================
@@ -4221,6 +4280,12 @@ def apply_standard_edits(config):
     registration_failures = []
     _expected_dept_agent_ids = {f"dept-{d}" for d in selected_departments
                                 if d not in ("ceo", "dept-ceo")}
+    # CORE-08: the wiring check expects the core roster, not one entry per
+    # specialty — the same set register_core_roster() writes.
+    _core_rows = core_roster_entries() if _core_roster_mode() else None
+    if _core_rows:
+        _expected_dept_agent_ids |= {r["id"] for r in _core_rows
+                                     if r["kind"] == "head"}
     if os.path.isfile(OPENCLAW_CONFIG):
         try:
             backup_path = backup_config()
@@ -4228,11 +4293,23 @@ def apply_standard_edits(config):
                   file=sys.stderr)
             config_data = load_openclaw_config()
             _expected_dept_agent_ids.add(ensure_ceo_foundation_agent(config_data))
+            _core_ws = {}
+            if _core_roster_mode(_load_build_state()):
+                try:
+                    register_core_roster(config_data, selected_departments=selected_departments)
+                    _core_ws = write_core_head_files()
+                except Exception as _cr_e:  # noqa: BLE001
+                    registration_failures.append(f"core-roster:{_cr_e}")
             for dept_id, dept_info in selected_departments.items():
                 try:
                     add_agent_to_config(config_data, dept_id, dept_info)
                 except Exception as _add_e:  # noqa: BLE001
                     registration_failures.append(f"{dept_id}:{_add_e}")
+            if _core_ws:
+                print(f"[CORE-ROSTER] head files: "
+                      f"{sum(1 for v in _core_ws.values() if v != 'unchanged')} written, "
+                      f"{sum(1 for v in _core_ws.values() if v == 'unchanged')} unchanged",
+                      file=sys.stderr)
             if not registration_failures:
                 save_openclaw_config(config_data)
                 print(f"[STANDARD-FIRST] Registered {len(selected_departments)} "
@@ -4303,6 +4380,9 @@ def apply_standard_edits(config):
         state = _load_build_state()
         state["confirmationsComplete"] = True
         state["confirmationsCompletedAt"] = datetime.now().isoformat()
+        # CORE-08: a new build is a core box from now on (7D's rosterModel marker).
+        if _core_roster is not None:
+            _mark_core_roster(state)
         _declined_now = _shared_canonical_decline_set(_load_build_state())
         depts = state.get("departments")
         if isinstance(depts, list):
@@ -4341,6 +4421,9 @@ def apply_standard_edits(config):
             state["departments"] = depts
         state.pop("buildCompletedAt", None)
         state["buildType"] = "standard-first"
+        # CORE-08: a new build is a core box from now on (7D's rosterModel marker).
+        if _core_roster is not None:
+            _mark_core_roster(state)
         # STD001: the real interview supersedes an active standard placeholder
         # (the vertical-derivation guard re-arms by itself; nothing is deleted).
         _sp_superseded = (state.get("companyMode") == "standard-placeholder")
@@ -5019,6 +5102,7 @@ def build_from_config(config):
             # schema-valid form for the box's own OpenClaw version.
 
             registration_failures = []
+            _core_mode = _core_roster_mode(_load_build_state())
             if any(os.path.isfile(os.path.join(DEPARTMENTS_DIR, d, "SOUL.md")) for d in ("master-orchestrator", "ceo")):
                 ensure_ceo_foundation_agent(config_data)
             for dept_id, dept_info in selected_departments.items():
@@ -5032,11 +5116,22 @@ def build_from_config(config):
                 except Exception as _reg_e:
                     print(f"[NON-INTERACTIVE ERROR] Registration failed for {dept_id}: {_reg_e}", file=sys.stderr)
                     registration_failures.append(f"{dept_id}:{_reg_e}")
+            # CORE-08: the core roster, through core_roster.py / core_agent_files.py.
+            if _core_mode:
+                try:
+                    register_core_roster(config_data)
+                    _core_ws = write_core_head_files()
+                    if _core_ws:
+                        print(f"[CORE-ROSTER] head files: {len(_core_ws)} checked",
+                              file=sys.stderr)
+                except Exception as _cr_e:  # noqa: BLE001
+                    registration_failures.append(f"core-roster:{_cr_e}")
             if registration_failures:
                 print(f"[NON-INTERACTIVE ERROR] {len(registration_failures)} dept(s) failed registration: {registration_failures}", file=sys.stderr)
             else:
                 save_openclaw_config(config_data)
                 print(f"[NON-INTERACTIVE] Config updated with {len(selected_departments)} department agents", file=sys.stderr)
+                _stamp_core_roster_marker()
         except Exception as e:
             print(f"[NON-INTERACTIVE ERROR] Config update block failed: {e}", file=sys.stderr)
             # registration_failures is defined at the top of the try block, so it
@@ -5082,6 +5177,10 @@ def build_from_config(config):
     # /data/openclaw-master-files/... on VPS) and registers all departments.
     # Fail loud if still incomplete after the repair attempt.
     _expected_dept_agent_ids = {f"dept-{d}" for d in selected_departments}
+    _core_rows = core_roster_entries() if _core_roster_mode() else None
+    if _core_rows:
+        _expected_dept_agent_ids |= {r["id"] for r in _core_rows
+                                     if r["kind"] == "head"}
     if _expected_dept_agent_ids and os.path.isfile(OPENCLAW_CONFIG):
         try:
             _cfg_chk = load_openclaw_config()
@@ -8828,6 +8927,8 @@ def _registered_dept_agent_id(rows, dept_id):
     rows = [a for a in rows if isinstance(a, dict)]
     if any(a.get("id") == agent_id for a in rows):
         return agent_id
+    if not DEPARTMENTS_DIR:
+        return None  # no company tree resolved: only an id can match
     ws = os.path.realpath(os.path.join(DEPARTMENTS_DIR, dept_id))
     for a in rows:
         if a.get("workspace") and os.path.realpath(os.path.expanduser(a["workspace"])) == ws:
@@ -8840,6 +8941,166 @@ def _missing_dept_agents(config, expected_ids):
     rows = _registry_rows(config)
     return {aid for aid in expected_ids
             if not _registered_dept_agent_id(rows, aid[len("dept-"):])}
+
+
+# ── CORE-08: the core roster, registered by the build ───────────────────────
+# Every agent that can work needs to be able to start its own subagents. A
+# per-agent tools.allow is a HARD list in OpenClaw: a tool it does not name is
+# removed, so an agent with a list and no sessions_spawn cannot fan out.
+SUBAGENT_TOOLS = ("sessions_spawn", "sessions_yield", "subagents",
+                  "sessions_list", "sessions_history", "memory_search", "memory_get")
+
+# The "different model for quality control" rule, keyed by DEPARTMENT (plan 6):
+# quality control must never run on the model that produces the decks.
+QC_DEPT = "quality-reliability"
+QC_PRODUCER_DEPT = "creative-media"
+
+
+def _core_state(build_state=None):
+    """The build state the roster reads; {} when there is none (never raises)."""
+    if isinstance(build_state, dict):
+        return build_state
+    try:
+        state = _load_build_state()
+    except Exception:  # noqa: BLE001
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def core_roster_entries(build_state=None):
+    """Every roster row this build registers: the heads, the kept three, the CEO.
+
+    ``core_roster.roster()`` is the one place that works out a box's roster
+    (CORE-04). Absent (a branch without CORE-04 merged yet) there is no core
+    roster: the build takes today's path and registers only departments.
+    """
+    if _core_roster is None:
+        return None
+    result = _core_roster(_core_state(build_state), config={})
+    rows = []
+    for head in result.get("heads") or ():
+        rows.append({"id": head["id"], "name": head["name"],
+                     "department": head["department"], "workspace": head["department"],
+                     "origin": head.get("origin", "standard"), "kind": "head"})
+    for row in result.get("custom_heads") or ():
+        rows.append({"id": row["id"], "name": row["name"],
+                     "department": row["department"], "workspace": row["department"],
+                     "origin": "client", "kind": "head"})
+    for row in result.get("kept_agents") or ():
+        if row.get("kind") == "agent":
+            # The three kept agents read their department's folder; the operator
+            # rescue desk keeps its own (D15: never moved, renamed or rebound).
+            dept = str(row["id"]).replace("dept-", "", 1)
+            rows.append({"id": row["id"], "name": None, "department": dept,
+                         "workspace": dept, "origin": "kept", "kind": "kept"})
+    rows.append({"id": "main", "name": (result.get("ceo") or {}).get("name"),
+                 "department": None, "workspace": None, "origin": "ceo", "kind": "ceo"})
+    return rows
+
+
+def _with_subagent_tools(entry):
+    """Add the subagent tools to a hard tool list; a tool list is never widened."""
+    tools = entry.get("tools")
+    if not isinstance(tools, dict) or not isinstance(tools.get("allow"), list):
+        return entry
+    allow = tools["allow"]
+    for tool in SUBAGENT_TOOLS:
+        if tool not in allow:
+            allow.append(tool)
+    return entry
+
+
+def register_core_roster(config, build_state=None, selected_departments=None):
+    """Register the core roster in ``config``; return the ids that changed.
+
+    The heads come from ``core_roster.roster()``. A department the build keeps
+    that the roster does not name (CUST-C's created team, a vertical pack) is
+    registered from its own dept info: every kept department has exactly one
+    head, and nothing the build keeps is dropped. A registered entry is never
+    touched again, so a second run adds nothing and an owner's settings survive.
+    Absent core_roster.py this is a no-op and the build behaves as before.
+    """
+    rows = core_roster_entries(build_state)
+    if rows is None:
+        return []
+    covered = {r["workspace"] for r in rows}
+    for slug, info in (selected_departments or {}).items():
+        if slug in covered or slug in ("ceo", "dept-ceo"):
+            continue
+        rows.append({"id": "dept-%s" % slug, "name": (info or {}).get("head"),
+                     "department": slug, "workspace": slug, "origin": "client",
+                     "kind": "head"})
+    changed = []
+    for row in rows:
+        if row["kind"] == "ceo" or not row["workspace"]:
+            # The CEO is the main agent, which the build does not write.
+            continue
+        if not _registered_dept_agent_id(_registry_rows(config), row["workspace"]):
+            head = row["name"] or row["workspace"].replace("-", " ").title()
+            if add_agent_to_config(config, row["workspace"], {"head": head}):
+                changed.append(row["id"])
+        entry = next((a for a in _registry_rows(config)
+                      if isinstance(a, dict) and a.get("id") == row["id"]), None)
+        if not isinstance(entry, dict):
+            continue
+        before = list((entry.get("tools") or {}).get("allow") or ())
+        _with_subagent_tools(entry)
+        if ((entry.get("tools") or {}).get("allow") or []) != before:
+            changed.append(row["id"])
+    _apply_qc_model_rule(config)
+    return changed
+
+
+def _apply_qc_model_rule(config):
+    """Quality control never runs on the creative producer's model (plan 6).
+
+    Keyed by DEPARTMENT: the Quality & Reliability head against the Creative &
+    Media head. Only a DIFFERENT model is ever written, and only the client's own
+    configured default; nothing is invented and a box without both heads is a
+    no-op.
+    """
+    rows = {str(a.get("id")): a for a in _registry_rows(config) if isinstance(a, dict)}
+    qc, producer = rows.get("dept-%s" % QC_DEPT), rows.get("dept-%s" % QC_PRODUCER_DEPT)
+    if not qc or not producer:
+        return
+    _model_of = lambda e: (e.get("model") or {}).get("primary") \
+        if isinstance(e.get("model"), dict) else e.get("model")
+    primary, own = _model_of(producer), _model_of(qc)
+    if not isinstance(primary, str) or not primary.strip():
+        return
+    if isinstance(own, str) and own.strip() and own != primary:
+        return  # an independent model is already in place
+    _alt = _client_configured_default_model()
+    if _alt and _alt != primary:
+        qc["model"] = {"primary": _alt}
+
+
+def write_core_head_files(build_state=None):
+    """Write a head's own IDENTITY/SOUL/MEMORY index; create only if missing.
+
+    ``core_agent_files`` (CORE-05) owns the content, the limits and the "only
+    between my own markers" rule. Absent, or with no company tree, nothing is
+    written.
+    """
+    if _core_agent_files is None or not DEPARTMENTS_DIR:
+        return {}
+    rows = core_roster_entries(build_state)
+    if rows is None:
+        return {}
+    status = {}
+    for row in rows:
+        if row["kind"] != "head":
+            continue
+        dept_dir = os.path.join(DEPARTMENTS_DIR, row["workspace"])
+        if not os.path.isdir(dept_dir):
+            continue
+        try:
+            status.update(_core_agent_files.write_head_files(
+                row["department"], dept_dir, row["name"]))
+        except Exception as exc:  # noqa: BLE001 — a head file never fails the build
+            print(f"[CORE-ROSTER WARN] head files for '{row['department']}': {exc}",
+                  file=sys.stderr)
+    return status
 
 
 def add_agent_to_config(config, dept_id, dept_info):
@@ -8933,13 +9194,16 @@ def add_agent_to_config(config, dept_id, dept_info):
         None,
     )
     _primary, _dept_default = resolve_dept_agent_model(dept_id, existing_entry=_seed_entry)
-    # FIX B (model-tiering / no self-grading FM-1/FM-2): quality-control must run
-    # on a DIFFERENT model than the presentations producer. If the selector resolves
-    # both to the same primary, override quality-control to the designated
-    # independent heavy-vision model.
-    if dept_id == "quality-control":
+    # FIX B (model-tiering / no self-grading FM-1/FM-2): quality control must run
+    # on a DIFFERENT model than the producer it grades. CORE-08 keys the rule by
+    # DEPARTMENT (plan 6): the Quality & Reliability head is graded against the
+    # Creative & Media head. The specialty pair stays for a build that still keys
+    # specialties, so an existing behavior is not removed.
+    _qc_producers = {"quality-control": "presentations",
+                     QC_DEPT: QC_PRODUCER_DEPT}
+    if dept_id in _qc_producers:
         try:
-            _producer_primary = resolve_dept_agent_model("presentations")[0]
+            _producer_primary = resolve_dept_agent_model(_qc_producers[dept_id])[0]
             if _primary == _producer_primary:
                 # Resolve an INDEPENDENT model through the class cascade
                 # (JUDGMENT + vision), never a named pin: the client's own
@@ -9010,7 +9274,10 @@ def add_agent_to_config(config, dept_id, dept_info):
     # web_search. Without the explicit allow, a parent deny on `main` shadowed
     # those tools and the dept agent stalled headless with "no permission." Grant
     # presentations the SAME protective set so a per-agent allow re-grants them.
-    GENERATION_DEPT_IDS = {"graphics", "video", "audio", "presentations"}
+    GENERATION_DEPT_IDS = {"graphics", "video", "audio", "presentations",
+                           # CORE-08: under the core roster the creative HEAD owns
+                           # the generation tools its four specialties had.
+                           "creative-media"}
     GENERATION_TOOLS_ALLOW = [
         "image_generate",
         "video_generate",
@@ -9185,6 +9452,15 @@ def add_agent_to_config(config, dept_id, dept_info):
         # parent deny on main (e.g. image_generate denied) would otherwise
         # shadow these tools when the dept agent is invoked as a sub-agent.
         agent_entry["tools"] = {"allow": GENERATION_TOOLS_ALLOW}
+
+    # CORE-08: a per-agent tools.allow is a HARD list — a tool it does not name
+    # is removed. Every hard list this build writes therefore carries the
+    # subagent tools, so no registered agent is unable to start its own.
+    _allow = (agent_entry.get("tools") or {}).get("allow")
+    if isinstance(_allow, list):
+        for _tool in SUBAGENT_TOOLS:
+            if _tool not in _allow:
+                _allow.append(_tool)
 
     # FIX A.3 (model-tiering): force a HIGH reasoning budget for the deck producer
     # AND its independent QC grader. thinkingDefault is the schema-valid per-agent
