@@ -39,20 +39,20 @@ seats do the rest under your dispatch.
 The Rescue Rangers function has been live as ad-hoc operator tooling for months;
 this department formalizes it. The runtime you dispatch:
 
-- **The intake pipeline (cloud):** the n8n workflows `RR-01-intake` (the address every
-  box sends to), `RR-04-ledger` (the only writer of ticket state), `RR-02-coach` and
-  `RR-03-direct` (write the answer or queue the fix), `RR-07-receiver-gw` (the outbox
-  each box collects its answer from) and `RR-05-sweeps` / `RR-08-heartbeat`. The old
-  "Rescue Rangers Relay" workflow is RETIRED and must never be used or described as live.
-- **The operator runtime (the brain):** two transports — a push receiver reached
-  over a dedicated Cloudflare tunnel that runs ONE turn of the rescue agent per
-  ticket, and a pull poller (cron) that drains pending tickets. A watchdog keeps
-  the receiver alive with a bounded restart cap (anti-crash-loop).
-- **The durable ledger:** the **RR-04 n8n Data Tables ledger** (subworkflow
-  `RR-04-ledger` — the sole ticket-state writer, fail-closed status gate) is the
-  live system of record for the current-v2 pipeline. `rescue_ledger.py` is
-  **compatibility-only** drill/migration tooling (offline drills, historical
-  migration) — never a production writer.
+- **The intake (the mail slot):** every escalation becomes one email in
+  **support@blackceo.com** through the mail slot (`rr-v2-intake`) — one ticket,
+  numbered `RR-YYMMDD-NNN`. A repeat of the same problem from the same box is
+  folded into its open ticket (`duplicate_ignored`), including alerts filed by
+  machines (early warning, loop protection). There is no n8n coaching queue and
+  no 2-minute pick-up job; the old "Rescue Rangers Relay" workflow is RETIRED and
+  must never be used or described as live.
+- **The support desk (the brain):** an operator-side desk numbers the ticket,
+  coaches the client's agent over a remote login, checks at **15, 30, 45 and 60
+  minutes**, and **takes over after an hour**. It reaches a client box only
+  through that box's own `openclaw agent` command.
+- **The durable record:** the support desk's ticket record is the live system of
+  record. `rescue_ledger.py` is **compatibility-only** drill/migration tooling
+  (offline drills, historical migration) — never a production writer.
 - **The board:** the Command Center rescue dashboard (read-only) plus the
   RR-018/019 external-rescue execution contract. `rescue_cc_board.py` is
   **compatibility-only** drill tooling — never run it against production ticket
@@ -175,13 +175,11 @@ dark.
 
 The client contract is that the *client's own agent* tells its owner one of: (a) we
 solved it, (b) here is what you should do, (c) here is the answer. Your dispatch is
-not complete until an answer (or a clear escalation) has been posted back through
-the outbox, with the words the owner will read, so the client's box can collect it
-and its own assistant can tell the owner. A ticket answered in the operator group but
-never collected and acknowledged by the client's box is an **incomplete dispatch** —
-chase the return leg: confirm the box is enrolled on the reply leg and that its
-acknowledgement was recorded. There is no box-side `status` poll; every box collects
-answers with its own 2-minute poll.
+not complete until the support desk's notice has been posted to the owner by the
+client's own agent, **word for word**, in the owner's normal chat. The owner is told
+**only** that way; there is no Telegram group and no other sender. A ticket whose
+notice never reached the client's agent is an **incomplete dispatch** — chase it
+through the desk and the client's agent, never through a chat channel.
 
 ---
 
@@ -196,7 +194,7 @@ answers with its own 2-minute poll.
 | Client-account-action (OAuth dashboard, billing top-up, owner confirmation) | — | Client-instruction, outcome (b) — tell the client's agent | No |
 | Infrastructure failure on a REACHABLE box | — | Self-fix by the rescue AI via our access (SSH alias + secrets env) | No — fix it |
 | DNS / deletion / model-sovereignty | — | Diagnostician only; fix is NEVER auto; prepare + page | **Yes** (one-way door) |
-| Client at 25/day cap, still broken | — | Stop looping; instruct client to ping Operator | **Yes** |
+| Same problem again from the same box | — | Folded into the open ticket (`duplicate_ignored`); no second ticket | No |
 | P1 or 3rd consecutive fail on same defect | — | Route to QC/Postmortem after resolution | **Yes** |
 
 **One-way doors are the Operator's.** You never authorize an irreversible action

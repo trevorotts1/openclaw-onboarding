@@ -65,6 +65,13 @@
 #   bash add-department.sh --slug podcast --name "Podcast Production"
 #   bash add-department.sh --slug podcast --name "Podcast Production" \
 #     --icon 🎙️ --head-name "Podcast Lead" --description "..."
+#   bash add-department.sh --slug grant-writing --name "Grant Writing" --given-name Ana
+#
+# The head is named by CORE-04's one name function (23-ai-workforce-blueprint/
+# scripts/core_roster.py, head_display_name): "Head Of <Name>", or
+# "Head Of <Name> - <given name>" when --given-name is passed. The new
+# department is recorded in the roster state with origin: client. An explicit
+# --head-name still wins, and an existing department is never renamed.
 #
 # Output: prints human-readable progress, then a single JSON line at the end:
 #   {"slug":"podcast","workspace_id":"podcast","head_agent_id":"abcd1234",
@@ -94,6 +101,7 @@ SLUG=""
 NAME=""
 ICON=""
 HEAD_NAME=""
+GIVEN_NAME=""
 DESCRIPTION=""
 
 while [[ $# -gt 0 ]]; do
@@ -102,6 +110,7 @@ while [[ $# -gt 0 ]]; do
     --name)         NAME="${2:-}";        shift 2 ;;
     --icon)         ICON="${2:-}";        shift 2 ;;
     --head-name)    HEAD_NAME="${2:-}";   shift 2 ;;
+    --given-name)   GIVEN_NAME="${2:-}";  shift 2 ;;
     --description)  DESCRIPTION="${2:-}"; shift 2 ;;
     -h|--help)
       sed -n '2,40p' "$0"
@@ -130,7 +139,6 @@ SLUG="$SLUG_NORM"
 
 # Defaults derived from --name
 [[ -z "$ICON" ]] && ICON="📁"
-[[ -z "$HEAD_NAME" ]] && HEAD_NAME="$NAME Lead"
 [[ -z "$DESCRIPTION" ]] && DESCRIPTION="$NAME department workspace"
 
 # ─── Platform detection (mirror materialize-dept-agents.sh) ──────────────────
@@ -172,7 +180,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "[add-department] OC_ROOT=$OC_ROOT"
 echo "[add-department] DB=$DB_PATH"
-echo "[add-department] slug=$SLUG name=$NAME icon=$ICON head=$HEAD_NAME"
+echo "[add-department] slug=$SLUG name=$NAME icon=$ICON head=${HEAD_NAME:-auto} given=${GIVEN_NAME:-}"
 
 # ─── All mutation happens in one Python heredoc (no bash JSON acrobatics) ───
 export AD_DB_PATH="$DB_PATH"
@@ -180,6 +188,7 @@ export AD_SLUG="$SLUG"
 export AD_NAME="$NAME"
 export AD_ICON="$ICON"
 export AD_HEAD_NAME="$HEAD_NAME"
+export AD_GIVEN_NAME="$GIVEN_NAME"
 export AD_DESCRIPTION="$DESCRIPTION"
 export AD_OC_ROOT="$OC_ROOT"
 export AD_SCRIPT_DIR="$SCRIPT_DIR"
@@ -199,9 +208,39 @@ SLUG          = os.environ["AD_SLUG"]
 NAME          = os.environ["AD_NAME"]
 ICON          = os.environ["AD_ICON"]
 HEAD_NAME     = os.environ["AD_HEAD_NAME"]
+GIVEN_NAME    = os.environ["AD_GIVEN_NAME"]
 DESCRIPTION   = os.environ["AD_DESCRIPTION"]
 OC_ROOT       = os.environ["AD_OC_ROOT"]
 SCRIPT_DIR    = os.environ["AD_SCRIPT_DIR"]
+
+# ─── CORE-04's one name function (imported, never copied) ─────────────
+# head_display_name("Grant Writing", None)  -> "Head Of Grant Writing"
+# head_display_name("Grant Writing", "Ana") -> "Head Of Grant Writing - Ana"
+def _skill23_scripts():
+    for cand in (
+        Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts"),
+        Path.home() / ".openclaw/skills/23-ai-workforce-blueprint/scripts",
+        Path(SCRIPT_DIR).resolve().parent.parent / "23-ai-workforce-blueprint/scripts",
+    ):
+        if (cand / "core_roster.py").is_file():
+            return cand
+    return None
+
+_SKILL23 = _skill23_scripts()
+if _SKILL23 is None:
+    # No skill 23 on this box: the roster format does not exist here either, so
+    # fall back to the pre-CORE-15 default rather than refusing to add a
+    # department. Never reached on an installed box (install.sh always ships
+    # 23-ai-workforce-blueprint); reached only by a bare scripts/ copy.
+    print("[add-department] WARN: 23-ai-workforce-blueprint/scripts/core_roster.py not "
+          "found -- using the plain '<name> Lead' head name", file=sys.stderr)
+    HEAD_NAME = HEAD_NAME or "%s Lead" % NAME
+else:
+    sys.path.insert(0, str(_SKILL23))
+    from core_roster import head_display_name  # noqa: E402
+    import workforce_state  # noqa: E402  (sibling serialized state writer)
+    # An explicit --head-name always wins; otherwise "Head Of <Name>".
+    HEAD_NAME = HEAD_NAME or head_display_name(NAME, GIVEN_NAME)
 
 NOW = datetime.now(timezone.utc).isoformat()
 
@@ -240,10 +279,20 @@ def main():
             # missing if this dept was created before the no_specialist_runtime
             # fix below -- re-running add-department.sh on ANY existing
             # department now self-heals it onto the real OpenClaw runtime.)
+            # An EXISTING department is never renamed: keep the head name the
+            # department already has, falling back to ours only when it has none.
+            row = db.execute(
+                "SELECT name FROM agents WHERE workspace_id = ? AND role LIKE '%Department Head' "
+                "ORDER BY created_at LIMIT 1", (ws_id,)).fetchone()
+            if row and row[0]:
+                head_name = str(row[0])
+                print(f"[add-department] keeping existing head name: {head_name}")
+            else:
+                head_name = HEAD_NAME
             upsert_role_library(SLUG, NAME)
-            scaffold_agent_files(SLUG, HEAD_NAME)
+            scaffold_agent_files(SLUG, head_name)
             mark_persona_stale()
-            runtime_status = wire_department_runtime(SLUG, HEAD_NAME)
+            runtime_status = wire_department_runtime(SLUG, head_name)
             register_routing_dept(SLUG)
             emit_summary({
                 "slug": SLUG,
@@ -459,6 +508,13 @@ def main():
 
     # ─── 4. Role-library _index.json upsert ──────────────────────────────────
     upsert_role_library(SLUG, NAME)
+
+    # ─── 4b. Record the department in the roster state (origin: client) ─────
+    # CORE-04's core_roster.py reads the state, not this script: a department
+    # recorded here is printed as a client head named "Head Of <Name>". Only
+    # the NAME is recorded; the name an existing department already has is left
+    # alone (an existing department is never renamed).
+    record_custom_department(SLUG, NAME, GIVEN_NAME)
 
     # ─── 5. openclaw.json bindings (append topic binding if structure exists) ─
     append_telegram_binding(SLUG, NAME)
@@ -871,6 +927,55 @@ def wire_department_runtime(slug, head_name):
           file=sys.stderr)
     return "wiring_failed"
 
+
+def record_custom_department(slug, name, given_name):
+    """Record this department in the build state as a client department.
+
+    ``customDepartments[slug] = {slug, name, origin: client}`` is the exact
+    shape core_roster.py's _custom_departments() reads, so the box's roster
+    prints this head as ``origin: client`` and never offers it for retirement.
+
+    Idempotent and non-destructive: an entry that already exists keeps its own
+    recorded name (an existing department is never renamed); only a missing
+    entry is created. ``company.agentNames['custom:<slug>']`` carries the
+    optional --given-name, which head_display_name() renders as the title
+    suffix. Nothing is written when the state file does not exist (the
+    installer has not started the workforce build yet).
+    """
+    state_path = Path(OC_ROOT) / "workspace" / ".workforce-build-state.json"
+    if not state_path.is_file():
+        print(f"  [roster] build state not found at {state_path} -- skipping roster record")
+        return False
+    if _SKILL23 is None:
+        # No skill 23 on this box means no roster reader either; nothing can
+        # consume the record, and there is no serialized state writer to use.
+        print("  [roster] skill 23 absent -- skipping roster record")
+        return False
+
+    def mutate(state):
+        rows = state.get("customDepartments")
+        if not isinstance(rows, list):
+            rows = []
+        by_slug = {str(r.get("slug") or r.get("id") or ""): r
+                   for r in rows if isinstance(r, dict)}
+        existing = by_slug.get(slug)
+        if isinstance(existing, dict):
+            existing.setdefault("name", name)
+            existing["origin"] = "client"
+            print(f"  = roster         custom department '{slug}' already recorded")
+        else:
+            rows.append({"slug": slug, "name": name, "origin": "client"})
+            print(f"  + roster         custom department '{slug}' recorded (origin: client)")
+        state["customDepartments"] = rows
+        if given_name:
+            company = state.get("company") if isinstance(state.get("company"), dict) else {}
+            names = dict(company.get("agentNames") or {})
+            names.setdefault("custom:%s" % slug, given_name)
+            company["agentNames"] = names
+            state["company"] = company
+
+    workforce_state.update(str(state_path), mutate)
+    return True
 
 def mark_persona_stale():
     """Drop a marker file so persona-selector-v2.py knows to rebuild any

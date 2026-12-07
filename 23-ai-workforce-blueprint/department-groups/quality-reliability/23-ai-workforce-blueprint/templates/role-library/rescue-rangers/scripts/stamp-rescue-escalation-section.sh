@@ -219,14 +219,14 @@ try:
         failures.append("case 3 exit %d" % r.returncode)
     elif "refreshed escalation section" not in r.stdout:
         failures.append("case 3 refresh notice")
-    elif "V3" not in text or text.count(START) != 1:
-        failures.append("case 3 not refreshed to one V3 block")
+    elif "V4" not in text or "V3" in text or text.count(START) != 1:
+        failures.append("case 3 not refreshed to one V4 block")
     elif "Keep me." not in text or "Trailing note." not in text:
         failures.append("case 3 surrounding text lost")
     elif "Old text." in text:
         failures.append("case 3 old block text kept")
     else:
-        print("  case 3 (a V2 block is refreshed to V3, one start marker): PASS")
+        print("  case 3 (a V2 block is refreshed to V4, one start marker): PASS")
 
     bad = os.path.join(tmp, "HEADING-ONLY.md")
     original = ("# Agent Instructions\n\n"

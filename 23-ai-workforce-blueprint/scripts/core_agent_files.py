@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""CORE-05: the own files, short and strong (requirement 11).
+
+Writes an agent's own files from the plan's templates (Fable 12.2 IDENTITY,
+12.3 SOUL) and the department's ``soul`` card (CORE-02): IDENTITY.md (first
+line is the roster name), SOUL.md, a new head's MEMORY.md index, and the CEO's
+stamped SOUL block (owner goals <=500 characters, authority in five lines, the
+morning report duty, the two tools).
+
+Limits (7D.2, plan 12): IDENTITY 1,200; a head's SOUL 1,800; the CEO's SOUL
+3,000 not counting its existing CEO rule block; a new head's MEMORY.md 1,500.
+Create only if missing; later runs change only text between this module's own
+markers, so client text outside them is byte-identical. No block appears in two
+files. An over-limit file or card fails, naming the file. The name comes from
+``core_roster.head_display_name`` (CORE-04): imported, never copied.
+"""
+
+import importlib.util
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GROUPS_JSON = HERE.parent / "department-groups.json"
+
+IDENTITY_LIMIT = 1200
+HEAD_SOUL_LIMIT = 1800
+CEO_SOUL_LIMIT = 3000
+MEMORY_LIMIT = 1500
+OWNER_GOALS_LIMIT = 500
+
+BLOCK = "<!-- CORE-05:BEGIN %s -->"
+END = "<!-- CORE-05:END %s -->"
+IDENTITY_BLOCK, SOUL_BLOCK, MEMORY_BLOCK, CEO_BLOCK = (
+    "IDENTITY", "SOUL", "MEMORY", "CEO-SOUL")
+
+# Trevor's existing CEO rule block (decision C9) does not count against the
+# CEO's own-file budget.
+CEO_RULE_REGION = re.compile(
+    r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
+    re.S)
+
+class AgentFileTooLarge(ValueError):
+    """A generated file or card is over its limit; the message names the file."""
+
+    def __init__(self, path, size, limit):
+        self.path, self.size, self.limit = str(path), size, limit
+        super().__init__("%s is %d characters, over its %d limit" % (path, size, limit))
+
+class DuplicateBlock(ValueError):
+    """A block would land in two files (the 1,789-character operating-protocol defect)."""
+
+def _roster():
+    spec = importlib.util.spec_from_file_location("core05_roster", str(HERE / "core_roster.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def head_display_name(label, given_name=None):
+    """CORE-04's one name function, imported (never copied)."""
+    return _roster().head_display_name(label, given_name)
+
+def department_table():
+    return json.loads(GROUPS_JSON.read_text(encoding="utf-8"))
+
+def library(dept):
+    """Every specialty the department owns, in one list."""
+    names = []
+    for key in ("specialties", "industry", "library_only", "compatibility"):
+        for name in dept.get(key) or ():
+            if str(name) not in names:
+                names.append(str(name))
+    return names
+
+def render_identity(display_name, dept, company="the company"):
+    """Fable 12.2: who I am. First line is the roster name."""
+    lines = [
+        "# %s" % display_name,
+        BLOCK % IDENTITY_BLOCK,
+        "I lead %s for %s. I report to the CEO. I never message the owner; the CEO does."
+        % (str(dept.get("label") or dept.get("id") or "").strip(), company),
+        "",
+        "I own: %s." % str(dept.get("charter") or "").strip(),
+        "My library: %s." % (", ".join(library(dept)) or "none yet"),
+        "My line: %s." % str(dept.get("boundary") or "").strip(),
+        "",
+        "I do not: start work that has no task card. Guess when there is no procedure.",
+        "Do another department's work; I hand it to the CEO or to General.",
+        END % IDENTITY_BLOCK,
+    ]
+    return "\n".join(lines) + "\n"
+
+def render_head_soul(display_name, dept, owner_goal=None):
+    """Fable 12.3: how I work, strengthened by the department's soul card."""
+    soul = dept.get("soul") if isinstance(dept.get("soul"), dict) else {}
+    lines = [
+        BLOCK % SOUL_BLOCK,
+        "# %s" % display_name,
+        "Why I am here: %s" % str(owner_goal or dept.get("charter") or "").strip(),
+        "",
+        "For every task:",
+        "1. Read the card. It names the specialty, the procedure and the persona.",
+        "2. Open that specialty's folder. Pick the role. Read that specialty's MEMORY.md.",
+        "3. One piece of work: do it by the role's how-to. Several: one subagent per piece, "
+        "up to five at once.",
+        "4. Check the result against the procedure.",
+        "5. End with the four-line report. Notes go in the specialty's memory file.",
+        "",
+        "My three standards:",
+    ]
+    for standard in soul.get("standards") or ():
+        if str(standard).strip():
+            lines.append("- %s" % str(standard).strip())
+    lines.append("My voice: %s" % str(soul.get("voice") or "").strip())
+    lines.append(END % SOUL_BLOCK)
+    return "\n".join(lines) + "\n"
+
+def render_memory_index(dept, dept_dir):
+    """A new head's MEMORY.md: an index, not a copy (13.5)."""
+    rows = []
+    for name in library(dept):
+        path = Path(dept_dir) / name / "MEMORY.md"
+        if path.is_file():
+            stat = path.stat()
+            rows.append("- %s/MEMORY.md - %d characters, changed %s" % (
+                name, stat.st_size,
+                datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d")))
+        else:
+            rows.append("- %s/MEMORY.md - not written yet" % name)
+    lines = [
+        BLOCK % MEMORY_BLOCK,
+        "# %s - memory index" % str(dept.get("label") or dept.get("id") or "").strip(),
+        "Read a specialty's MEMORY.md before working in it. Write new lasting notes there.",
+        "",
+    ]
+    lines.extend(rows or ["- no specialties yet"])
+    lines.append(END % MEMORY_BLOCK)
+    return "\n".join(lines) + "\n"
+
+def render_ceo_soul_block(owner_goals, report_time="the morning report time"):
+    """The CEO's stamped block: goals, five lines of authority, duty, two tools."""
+    goals = " ".join(str(owner_goals or "").split())
+    if len(goals) > OWNER_GOALS_LIMIT:
+        raise AgentFileTooLarge("CEO SOUL owner goals", len(goals), OWNER_GOALS_LIMIT)
+    lines = [
+        BLOCK % CEO_BLOCK,
+        "## My company (stamped by the core roll)",
+        "",
+        "**The owner's goals:** %s" % (goals or "none recorded yet"),
+        "",
+        "**What I can do:**",
+        "1. Give work to any department: mc-route.sh task.",
+        "2. Check any work: mc-route.sh existing status.",
+        "3. Change or stop any work: mc-route.sh existing update, existing cancel.",
+        '4. See and message any agent: tools.sessions.visibility "all", tools.agentToAgent.',
+        "5. Start any agent as a subagent; I am the only voice to the owner.",
+        "",
+        "**The morning report:** once a day at %s, never twice in one day." % report_time,
+        "**To add a department or name a leader, I use these two tools:** add-department.sh "
+        "and core_roster.py --name-set.",
+        END % CEO_BLOCK,
+    ]
+    return "\n".join(lines) + "\n"
+
+def ceo_soul_size(text):
+    """CEO SOUL characters, not counting the existing CEO rule block (12.1)."""
+    return len(CEO_RULE_REGION.sub("", str(text)))
+
+def enforce(text, limit, path):
+    """Fail, naming the file, when a generated file or card is over its limit."""
+    if len(text) > limit:
+        raise AgentFileTooLarge(path, len(text), limit)
+    return text
+
+def first_line(text):
+    """The first line that is neither blank nor one of our markers."""
+    for line in str(text).splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("<!-- CORE-05:"):
+            return stripped
+    return ""
+
+def identity_first_line_is_name(text, display_name):
+    return first_line(text) == "# %s" % display_name
+
+def shared_text(rendered_pair):
+    """Long lines that appear in two generated files (the protocol-in-both defect)."""
+    seen, dupes = {}, []
+    for path, text in rendered_pair:
+        for line in str(text).splitlines():
+            stripped = line.strip()
+            if len(stripped) <= 60 or stripped.startswith("<!-- CORE-05:"):
+                continue
+            if stripped in seen and seen[stripped] != str(path):
+                dupes.append("%s also in %s" % (seen[stripped], path))
+            seen.setdefault(stripped, str(path))
+    return dupes
+
+def _replace_between(text, block, rendered):
+    """Swap only our span; every byte outside it stays put.
+
+    IDENTITY's span starts at line 1 (its ``# name`` heading) so a rename
+    refreshes the name with it.
+    """
+    begin, end = BLOCK % block, END % block
+    start, stop_ = text.find(begin), text.find(end)
+    if start < 0 or stop_ < start:
+        return None
+    if block == IDENTITY_BLOCK and text.startswith("# "):
+        start = 0
+    return text[:start] + rendered.strip() + text[stop_ + len(end):]
+
+
+def apply(path, block, rendered, limit):
+    """Create if missing; otherwise change only text between our own markers.
+
+    Returns ``created``, ``updated``, ``unchanged``, or ``kept`` for an existing
+    file with no markers of ours -- the client's, never touched.
+    """
+    path = Path(path)
+    enforce(rendered, limit, path)
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(rendered, encoding="utf-8")
+        return "created"
+    current = path.read_text(encoding="utf-8")
+    replaced = _replace_between(current, block, rendered)
+    if replaced is None:
+        return "kept"
+    if replaced == current:
+        return "unchanged"
+    path.write_text(replaced, encoding="utf-8")
+    return "updated"
+
+def head_files(dept, dept_dir, display_name, owner_goal=None):
+    """(path, block, rendered, limit) for a head's IDENTITY, SOUL and MEMORY index."""
+    dept_dir = Path(dept_dir)
+    return [
+        (dept_dir / "IDENTITY.md", IDENTITY_BLOCK,
+         render_identity(display_name, dept), IDENTITY_LIMIT),
+        (dept_dir / "SOUL.md", SOUL_BLOCK,
+         render_head_soul(display_name, dept, owner_goal), HEAD_SOUL_LIMIT),
+        (dept_dir / "MEMORY.md", MEMORY_BLOCK,
+         render_memory_index(dept, dept_dir), MEMORY_LIMIT),
+    ]
+
+def write_head_files(dept, dept_dir, display_name, owner_goal=None):
+    """Write a head's own files; one status word per file."""
+    plan = head_files(dept, dept_dir, display_name, owner_goal)
+    for path, block, rendered, limit in plan:
+        enforce(rendered, limit, path)
+        if block == IDENTITY_BLOCK and not identity_first_line_is_name(rendered, display_name):
+            raise ValueError("%s first line is not the roster name %r" % (path, display_name))
+    dupes = shared_text([(path.name, rendered) for path, _, rendered, _ in plan])
+    if dupes:
+        raise DuplicateBlock("same block in two files: %s" % "; ".join(dupes))
+    return {str(path): apply(path, block, rendered, limit)
+            for path, block, rendered, limit in plan}
+
+def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time"):
+    """Stamp the CEO's block at the end of SOUL.md; nothing else in it changes."""
+    rendered = render_ceo_soul_block(owner_goals, report_time)
+    soul_path = Path(soul_path)
+    if not soul_path.is_file():
+        soul_path.parent.mkdir(parents=True, exist_ok=True)
+        enforce(rendered, CEO_SOUL_LIMIT, soul_path)
+        soul_path.write_text(rendered, encoding="utf-8")
+        return "created"
+    current = soul_path.read_text(encoding="utf-8")
+    merged = _replace_between(current, CEO_BLOCK, rendered)
+    if merged is None:
+        merged = current.rstrip("\n") + "\n\n" + rendered
+    # Never fail on text the client already had: only new growth is budgeted.
+    enforce(CEO_RULE_REGION.sub("", merged),
+            max(CEO_SOUL_LIMIT, ceo_soul_size(current)), soul_path)
+    if merged == current:
+        return "unchanged"
+    soul_path.write_text(merged, encoding="utf-8")
+    return "updated"
