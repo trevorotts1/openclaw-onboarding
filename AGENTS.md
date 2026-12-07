@@ -219,13 +219,13 @@ chat id unset — the empty envelope is by design (`mc-route.sh` omits the reque
 instead.
 
 <!-- CC_OWNER_QUESTIONS_V1 -->
-### Command Center questions
-The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`. Never send those questions yourself.
-- A client message that quote-replies to such a question, contains a `Q-XXXXXX` code, or is a short yes or no right after one is an ANSWER, not new work. Never route it with `mc-route.sh task`.
-- Post it back with the client's exact words and the real inbound message id: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" answer --ref Q-XXXXXX --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id>`. If you do not know the code, run `... match --text "<client words>"` first. Then tell the client in one plain sentence what was done.
-- If two or more questions are open and the reply is ambiguous, ask once which one. If the helper says the Command Center needs updating, tell the client you are passing it to the operator.
+### Command Center questions — the one reply door
+The Command Center asks the client its own questions and messages the client itself, ending with `(ref Q-XXXXXX)`; approval requests carry a code too. Never send those questions yourself.
+- Any client reply that carries a code, or a yes or no right after a Command Center message, is an ANSWER, not new work. Never route it with `mc-route.sh task`. Post it with one command: `python3 "$OC_ROOT/skills/shared-utils/cc_owner_questions/cc_owner_questions.py" reply --text "<client words>" --chat-id <the client's chat id> --source-message-ref <the inbound message id> --channel <the channel it came in on>`. It finds the item by its code (or the single open item) and posts to the right door: a question answer or an approval decision. Then tell the client in one plain sentence what was done.
+- If two or more items are open and the reply is ambiguous, ask the client once which one; the helper says so and posts nothing. If it says the Command Center needs updating, tell the client you are passing it to the operator. An item with no reply door says so and gives its link.
+- When the client asks what is waiting on them, run `... waiting` and say each item with its code, its plain text, its link and your recommendation.
 - When you yourself tell the client about anything the Command Center needs, always include your recommendation.
-- Never show the client an internal fault (dispatch caps, API quota or 401 errors, gateway errors) as their question.
+- If a stop is one the client can see, say it once, in plain words: what happened, then Try again or Tell support. Never a reason code, a path or an error line. The four-part wording rule in PLAIN_STOP_MESSAGE_V1 governs it.
 <!-- END CC_OWNER_QUESTIONS_V1 -->
 
 ### Idempotency note
