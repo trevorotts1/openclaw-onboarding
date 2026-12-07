@@ -1592,6 +1592,118 @@ def _collapse_to_canonical(did):
     return did
 
 
+# ── CUSTOM DEPARTMENTS FROM THE INTERVIEW (CUST-C) ───────────────────────────
+# The owner answers "is there a team you need that is not on this list?"
+# (answers_to_config writes config["customDepartments"], one {"name","sentence"}
+# per team). Each is checked with the EXISTING net-new-department.py
+# --check-only: a team that maps to a department the company already has is
+# never created -- the owner's sentence is attached to that department instead --
+# and only a genuinely new team is created with the existing add-department.sh.
+# Name words are matched against each department's own words because the net-new
+# guard answers one slug at a time and a name can span two ("Billing and Legal").
+_CUSTOM_STOPWORDS = frozenset("a an and the of for to in on our my with plus".split())
+
+def _name_words(text):
+    """The meaningful lower-case words of a name (articles/prepositions dropped)."""
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _CUSTOM_STOPWORDS}
+
+def _department_words(did):
+    """Every word that names this department: its id, canonical alias and variants."""
+    parts = [str(did), str(CANONICAL_ID_ALIASES.get(did, did))]
+    parts += [str(v) for v in CANONICAL_VARIANT_SLUGS.get(did, [])]
+    return {w for part in parts for w in _name_words(part)}
+
+def _net_new_check(name):
+    """(rc, verdict) from net-new-department.py --check-only, or (None, {}) if it cannot run."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "net-new-department.py")
+    if not os.path.isfile(script):
+        return None, {}
+    try:
+        proc = subprocess.run([sys.executable, "-B", script, "--name", name, "--check-only", "--json"],
+                              capture_output=True, text=True, timeout=60)
+        verdict = json.loads(proc.stdout)
+    except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+        print(f"[CUSTOM-DEPT] net-new-department.py could not run ({exc})", file=sys.stderr)
+        return None, {}
+    return proc.returncode, verdict if isinstance(verdict, dict) else {}
+
+def _attach_sentence(departments_config, selected_departments, did, sentence):
+    """Append the owner's sentence to what this department builds from (never replace)."""
+    entry = departments_config.get(did)
+    if not isinstance(entry, dict):
+        entry = departments_config[did] = {}
+    prior = str(entry.get("activities") or "").strip()
+    entry["activities"] = f"{prior}\n{sentence}" if prior else sentence
+    info = selected_departments.get(did)
+    if isinstance(info, dict) and not str(info.get("description") or "").strip():
+        info["description"] = sentence
+
+def apply_custom_departments(config, selected_departments, departments_config):
+    """Route or create every team the owner named. Never raises, never fails a build.
+
+    Returns the records (routed/created/failed) written to the build state. A
+    missing add-department.sh or a failed create is a loud WARNING: the team is
+    reported and the rest of the build proceeds.
+    """
+    records = []
+    items = config.get("customDepartments")
+    if not isinstance(items, list):
+        return records
+    add_script = os.environ.get("CUSTOM_DEPT_ADD_SCRIPT") or os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "..", "32-command-center-setup", "scripts", "add-department.sh"))
+    for raw in items:
+        name = str((raw or {}).get("name") if isinstance(raw, dict) else raw or "").strip()
+        sentence = str((raw or {}).get("sentence") or "").strip() if isinstance(raw, dict) else ""
+        name = name or sentence                  # one untitled line: the line is the name
+        if not name:
+            continue
+        rc, verdict = _net_new_check(name)
+        routes = [str(verdict["maps_to"])] if rc in (2, 3) and verdict.get("maps_to") else []
+        words = _name_words(name)
+        routes += [d for d in list(selected_departments) + list(departments_config)
+                   if d not in routes and words & _department_words(d)]
+        routes = [r for r in routes if r in selected_departments or r in departments_config]
+        if routes:
+            for did in routes:
+                _attach_sentence(departments_config, selected_departments, did, sentence or name)
+            records.append({"name": name, "outcome": "routed", "departments": routes})
+            print(f"[CUSTOM-DEPT] '{name}' routes to existing department(s) "
+                  f"{', '.join(routes)} -- nothing created.", file=sys.stderr)
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
+        if slug in selected_departments or slug in departments_config:
+            _attach_sentence(departments_config, selected_departments, slug, sentence or name)
+            records.append({"name": name, "outcome": "routed", "departments": [slug]})
+            continue
+        if not os.path.isfile(add_script):
+            records.append({"name": name, "outcome": "failed", "reason": "add-department.sh not found"})
+            print(f"[CUSTOM-DEPT WARNING] '{name}' is new but add-department.sh is not on this "
+                  f"box ({add_script}); the team was not created.", file=sys.stderr)
+            continue
+        try:
+            created = subprocess.run(
+                ["bash", add_script, "--slug", slug, "--name", name,
+                 "--head-name", f"Head of {name}",
+                 "--description", f"{name} department (net-new from the interview)"],
+                capture_output=True, text=True, timeout=180)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            created = type("R", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
+        if created.returncode != 0:
+            tail = ((created.stdout or "") + (created.stderr or ""))[-300:]
+            records.append({"name": name, "outcome": "failed", "reason": f"rc={created.returncode}"})
+            print(f"[CUSTOM-DEPT WARNING] add-department.sh exited {created.returncode} for "
+                  f"'{name}': {tail}", file=sys.stderr)
+            continue
+        selected_departments[slug] = {"name": name, "emoji": "\U0001f4c1",
+                                      "head": f"Head of {name}", "description": sentence}
+        departments_config[slug] = {"enabled": True, "name": name, "activities": sentence,
+                                    "kpis": "", "tools": "", "challenges": ""}
+        records.append({"name": name, "outcome": "created", "department": slug})
+        print(f"[CUSTOM-DEPT] created new department '{slug}' for '{name}'.", file=sys.stderr)
+    return records
+
+
 def _write_provisioning_receipt(company_name, selected_departments, config, core_answers):
     """
     Bulletproofing (c): write provisioning-receipt.json with an EXPECTED-SET
@@ -3911,6 +4023,22 @@ def apply_standard_edits(config):
         if (_dcfg or {}).get("enabled", True) and _decline_norm(_did) not in _floor_norm
     ])
 
+    # CUST-C: the teams the owner named that are not on the list. Same rule as the
+    # from-scratch lane: a name that overlaps a department the company already has
+    # routes its sentence there and creates nothing; only a genuinely new name
+    # creates exactly one department (add-department.sh). Runs before reconcile so
+    # a created team joins the same materialization pass. Never fails the build.
+    _custom_records = apply_custom_departments(config, selected_departments, departments_config)
+    if _custom_records:
+        try:
+            _cp = _build_state_path()
+            _cs = _load_build_state()
+            _cs["customDepartmentsApplied"] = _custom_records
+            _commit(_cp, _cs)
+        except OSError as _cr_e:
+            print(f"[CUSTOM-DEPT WARNING] could not record customDepartmentsApplied: {_cr_e}",
+                  file=sys.stderr)
+
     # ── RETIRE PASS (reconcile's standard-first branch honors provenanced
     # declines by calling retire-confirmed-decline.sh — archive, never delete;
     # it re-adds NOTHING; keeps flow through below) ──────────────────────────
@@ -4505,6 +4633,24 @@ def build_from_config(config):
             selected_departments.pop(_did, None)
             print(f"[CUSTOM-DECLINE] Dropped provenance-declined department '{_did}' "
                   f"(owner opted out in Phase 5.5).", file=sys.stderr)
+
+    # CUST-C: the teams the owner named that are not on the list. Each is checked
+    # with the existing net-new guard: a name that overlaps a department the
+    # company already has routes its sentence there and creates nothing; only a
+    # genuinely new name creates exactly one department (add-department.sh).
+    # Runs after the custom-decline filter (a declined custom is never routed to)
+    # and before reconcile, so a created team joins the same build as everything
+    # else. Never fails the build.
+    _custom_records = apply_custom_departments(config, selected_departments, departments_config)
+    if _custom_records:
+        try:
+            _cp = _build_state_path()
+            _cs = _load_build_state()
+            _cs["customDepartmentsApplied"] = _custom_records
+            _commit(_cp, _cs)
+        except OSError as _cr_e:
+            print(f"[CUSTOM-DEPT WARNING] could not record customDepartmentsApplied: {_cr_e}",
+                  file=sys.stderr)
 
     # v10.x - Enforce the canonical department floor (standard-unless-declined).
     # Builds all canonical depts (21 in v2.5.0; minus any the client explicitly
@@ -8225,6 +8371,20 @@ def write_company_config_json(company_name, industry, brand_colors=None,
     if isinstance(company_kpis, str):
         company_kpis = [k.strip() for k in company_kpis.split(",") if k.strip()]
 
+    # CUST-C: the interview answers nothing else read (best customer, why
+    # customers choose the company, how a customer should feel, where customers
+    # find it, stage, 90-day priority, anything else), one settings block.
+    # Precedence: this config's own block, then the build state's record
+    # (answers_to_config writes it there). Absent in both -> no block, never {}.
+    owner_context = full_config.get("ownerContext")
+    if not isinstance(owner_context, dict) or not owner_context:
+        try:
+            owner_context = _load_build_state().get("ownerContext")
+        except Exception:  # noqa: BLE001 — settings must never fail a build
+            owner_context = None
+    if not isinstance(owner_context, dict):
+        owner_context = {}
+
     departments_cfg = full_config.get("departments", {}) or {}
     dept_kpis = {}
     for dept_id, dept_info in selected_departments.items():
@@ -8273,6 +8433,12 @@ def write_company_config_json(company_name, industry, brand_colors=None,
     for _key in ("companyId", "company_id", "id", "companySlug", "company_slug", "companyName"):
         if _key in existing:
             cfg[_key] = existing[_key]
+    # CUST-C: the owner context survives a rebuild the same way, merged newest-wins
+    # so a later interview answer replaces an older one and no recorded key is lost.
+    _prior_owner_context = existing.get("ownerContext") if isinstance(existing.get("ownerContext"), dict) else {}
+    _merged_owner_context = {**_prior_owner_context, **owner_context}
+    if _merged_owner_context:
+        cfg["ownerContext"] = _merged_owner_context
     if not any(_key in cfg for _key in ("companyId", "company_id", "id")):
         _state_company_id = _load_build_state().get("companyId")
         if isinstance(_state_company_id, str) and _state_company_id:
