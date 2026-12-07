@@ -107,6 +107,26 @@ def _no_stores(monkey=True):
     return orig
 
 
+# platform.machine() -> the architecture name the preflight reports. Written
+# out here on purpose (not read from preflight.py) so the test derives the
+# host architecture on its own. macOS says "arm64" or "x86_64"; Linux says
+# "aarch64" on arm64 (Docker on Apple silicon) or "x86_64"; some hosts say
+# "amd64" / "x64".
+_HOST_ARCH_NAMES = {"x86_64": "x86_64", "amd64": "x86_64", "x64": "x86_64",
+                    "arm64": "arm64", "aarch64": "arm64"}
+
+
+def _host_arch():
+    """-> (raw platform.machine(), the canonical name for this host)."""
+    raw = P._platform.machine()
+    return raw, _HOST_ARCH_NAMES.get(raw, raw)
+
+
+def _foreign_arch(host_arch):
+    """A real architecture name that is guaranteed NOT to be this host's."""
+    return "x86_64" if host_arch == "arm64" else "arm64"
+
+
 def test_empty_lists_derive_real_checks_and_never_pass():
     """The D05 counterexample: empty tool/module/credential lists on a media
     production derive real checks and fail or repair -- never preflight-pass."""
@@ -521,16 +541,31 @@ def test_unsupported_python_or_arch_names_incompatibility_no_loop():
                                        ["ffmpeg", "ffprobe"])
         real_archs, real_min = P.SUPPORTED_ARCHS, P.MIN_PYTHON
         try:
-            P.SUPPORTED_ARCHS = ("no-such-arch-w07u1",)
+            # Support only a real architecture this host is not, whatever the
+            # host is (x86_64 or arm64, Linux or macOS).
+            raw_arch, host_arch = _host_arch()
+            foreign_arch = _foreign_arch(host_arch)
+            P.SUPPORTED_ARCHS = (foreign_arch,)
             r = P.check(_payload(env=dict(ENV_OK)))
             check("unsupported arch -> platform-unsupported",
                   r.get("reason_code") == "platform-unsupported",
                   "%s/%s" % (r.get("outcome"), r.get("reason_code")))
+            # The message names this host as <platform>/<arch>. Linux arm64
+            # reports machine() "aarch64" and the preflight names it "arm64",
+            # so the expected text is derived, never the raw machine() string.
+            host_named = "%s/%s" % (sys.platform, host_arch)
+            plan_text = json.dumps(r.get("repair_plan"), default=str)
             check("incompatibility named precisely",
-                  P._platform.machine() in (r.get("next_action") or "")
-                  or P._platform.machine() in json.dumps(r.get("repair_plan"),
-                                                         default=str),
-                  repr(r.get("next_action")))
+                  host_named in (r.get("next_action") or "")
+                  or host_named in plan_text,
+                  "want %r (machine() %r) in %r" % (
+                      host_named, raw_arch, r.get("next_action")))
+            supported_named = "supported: %s x %s" % (
+                ",".join(P.SUPPORTED_PLATFORMS), foreign_arch)
+            check("incompatibility names the supported architecture",
+                  supported_named in (r.get("next_action") or "")
+                  or supported_named in plan_text,
+                  "want %r in %r" % (supported_named, r.get("next_action")))
             calls = []
             rep = P.repair(_payload(env=dict(ENV_OK)),
                            runner=lambda argv: calls.append(argv) or
