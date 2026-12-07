@@ -159,7 +159,7 @@ class TestCloseoutPaths(_Box):
 
     def test_every_launch_path_checks_the_hold_first(self):
         self._before(S37 / "run-closeout.sh", r"if owner_sends_held; then",
-                     r'run_step TELEGRAM "\$SKILL_DIR/scripts/send-telegram-celebration.sh"')
+                     r'if _zhc_stage_send "')   # FIN-A: every send goes through _zhc_stage_send
         self._before(S37 / "resume-closeout-cron.sh", r"if owner_sends_held; then",
                      r'nohup bash "\$_CLOSEOUT_SCRIPT"')
         self._before(S23 / "resume-workforce-build.sh", r"owner_sends_hold\.py\" check",
