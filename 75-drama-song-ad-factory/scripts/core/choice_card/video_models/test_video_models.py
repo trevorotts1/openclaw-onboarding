@@ -41,8 +41,32 @@ NAMES = ["MiniMax H3", "Seedance 2.5", "Seedance 2.0 Mini", "Google Veo 3.1"]
 #: line, opened only by replying its number. The client folder below answers
 #: AGNES "no" and remembers this computer's AI setup, so neither extra screen is
 #: asked. Both line numbers come off the card, never from a count.
-LENGTH_N = [q["id"] for q in IC.QUESTIONS].index("length") + 1
-MODEL_N = [q["id"] for q in IC.QUESTIONS].index("model") + 1
+#: DEC6 F8 (gate A2): the AI setup is never asked and rides the recap as the
+#: default line right above VIDEO MODEL, so the recap number is read off the
+#: card the campaign just rendered, in its own order.
+
+def _recap_n(recap, marker):
+    """A recap line's number, found by its label on the rendered card."""
+    return next(int(l.split(".", 1)[0]) for l in recap.split("\n")
+                if l.split(".", 1)[0].strip().isdigit() and marker in l)
+
+
+def _campaign(length_reply):
+    """One reply per screen the card asks, in card order (S75-006)."""
+    return ["1", "My course, https://example.com/course", "Women 35-55",
+            "Tasha, 40, locs", length_reply, "1", "1", "1", "$25"]
+
+
+def _model_n(length_reply):
+    """VIDEO MODEL's recap line number on the card of this campaign."""
+    return _recap_n(IC.conversation(_campaign(length_reply), client_dir=CLIENT,
+                                    purpose_flow=True)["message"], "Video model:")
+
+
+def _length_n(length_reply):
+    """EPISODE LENGTH's recap line number on the card of this campaign."""
+    return _recap_n(IC.conversation(_campaign(length_reply), client_dir=CLIENT,
+                                    purpose_flow=True)["message"], "Episode length")
 
 
 def _client_dir():
@@ -56,15 +80,9 @@ def _client_dir():
 CLIENT = _client_dir()
 
 
-def _campaign(length_reply):
-    """One reply per screen the card asks, in card order (S75-006)."""
-    return ["1", "My course, https://example.com/course", "Women 35-55",
-            "Tasha, 40, locs", length_reply, "1", "1", "1", "$25"]
-
-
 def _model_turn(length_reply):
     """The VIDEO MODEL question, opened from its recap line, priced for that length."""
-    return IC.conversation(_campaign(length_reply) + [str(MODEL_N)],
+    return IC.conversation(_campaign(length_reply) + [str(_model_n(length_reply))],
                            client_dir=CLIENT, purpose_flow=True)["message"]
 
 
@@ -151,26 +169,28 @@ def test_question_price_equals_card_with_real_skill_74_registry_prices():
 
 def test_recap_line_is_plain_and_priced():
     """S75-006 / U-GEN425: the recap names the model and its exact price, in plain words."""
-    msg = IC.conversation(_campaign(_length_reply(180)) + [str(MODEL_N), "2"],
+    n = _model_n(_length_reply(180))
+    msg = IC.conversation(_campaign(_length_reply(180)) + [str(n), "2"],
                           client_dir=CLIENT, purpose_flow=True)["message"]
-    recap = [l for l in msg.split("\n") if l.startswith("%d. Video model: " % MODEL_N)]
+    recap = [l for l in msg.split("\n") if l.startswith("%d. Video model: " % n)]
     assert len(recap) == 1, msg
     cents = _expect(*EXPECT["Seedance 2.5"], 180)
     price = "%d.%02d" % (cents // 100, cents % 100)
     #: the WHOLE line, not a prefix of it: a price that merely starts with the
     #: right digits ("$85.715") must fail as surely as a plain line does.
-    expected = "%d. Video model: Seedance 2.5 - about $%s" % (MODEL_N, price)
+    expected = "%d. Video model: Seedance 2.5 - about $%s" % (n, price)
     assert recap[0] == expected, recap[0]
     assert _question_price(_length_reply(180), "Seedance 2.5") == price
 
 
 def test_changing_length_keeps_the_model_and_moves_the_length():
     # the full card at 60 s with Seedance 2.5, then change LENGTH to 3 minutes
+    n, length_n = _model_n(_length_reply(60)), _length_n(_length_reply(60))
     msg = IC.conversation(_campaign(_length_reply(60))
-                          + [str(MODEL_N), "2", str(LENGTH_N), _length_reply(180)],
+                          + [str(n), "2", str(length_n), _length_reply(180)],
                           client_dir=CLIENT, purpose_flow=True)["message"]
-    assert ("%d. Video model: Seedance 2.5" % MODEL_N) in msg, msg
-    assert ("%d. Episode length: 3 minutes" % LENGTH_N) in msg, msg
+    assert ("%d. Video model: Seedance 2.5" % n) in msg, msg
+    assert ("%d. Episode length: 3 minutes" % length_n) in msg, msg
 
 
 # ---- payload tests: lock -> dispatch -> the request Skill 74 would submit ----
@@ -218,7 +238,7 @@ def _dispatch_choice(n, first_frame=None):
     tmp = tempfile.mkdtemp(prefix="vm-")
     state, ledger = os.path.join(tmp, "state.db"), os.path.join(tmp, "spend.db")
     L.init_run(ledger, "run-vm", 10000)
-    IC.conversation(_campaign(_length_reply(60)) + [str(MODEL_N), str(n)], client_dir=CLIENT,
+    IC.conversation(_campaign(_length_reply(60)) + [str(_model_n(_length_reply(60))), str(n)], client_dir=CLIENT,
                     purpose_flow=True, state_store=state, run_id="run-vm")   # the client answers; run state is written
     shot_s = 6 if n == 1 else 8   # H3/Seedance take any whole second; Veo only 4, 6 or 8
     start = (first_frame or "https://example.invalid/start.png") if n == 1 else first_frame
@@ -308,7 +328,7 @@ def test_client_pick_reaches_card_row_and_dispatch_payload_for_every_model():
         assert env["outcome"] == "ok" and sub["model"] == kie and sub["input"]["resolution"] == res, (n, env, sub)
         tmp = tempfile.mkdtemp(prefix="vm-")
         state = os.path.join(tmp, "state.db")
-        IC.conversation(_campaign(_length_reply(60)) + [str(MODEL_N), str(n)], client_dir=CLIENT,
+        IC.conversation(_campaign(_length_reply(60)) + [str(_model_n(_length_reply(60))), str(n)], client_dir=CLIENT,
                         purpose_flow=True, state_store=state, run_id="r")
         text, _ok = CR.render({"length": "60 seconds"}, _fake74, state_store=state, run_id="r")   # no card field: run state decides
         assert "Video model: %s" % row in " ".join(text.split()), text
@@ -317,7 +337,7 @@ def test_client_pick_reaches_card_row_and_dispatch_payload_for_every_model():
 def test_dispatch_stamps_the_chosen_resolution_over_a_wrong_one():
     tmp = tempfile.mkdtemp(prefix="vm-")
     state = os.path.join(tmp, "state.db")
-    IC.conversation(_campaign(_length_reply(60)) + [str(MODEL_N), "2"], client_dir=CLIENT,
+    IC.conversation(_campaign(_length_reply(60)) + [str(_model_n(_length_reply(60))), "2"], client_dir=CLIENT,
                     purpose_flow=True, state_store=state, run_id="r")
     req = {"model": "bytedance/seedance-2-5", "input": {"prompt": "x", "duration": 8, "resolution": "1080p"}}
     assert VM.apply_locked_choice(req, ML.read_locked_model(state, "r"))["input"]["resolution"] == "720p"
