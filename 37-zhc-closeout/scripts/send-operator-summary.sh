@@ -90,6 +90,11 @@ GHL_VID="$(state_get '.ghlVideoPublicUrl')"
 GHL_INF1="$(state_get '.ghlInfographic1PublicUrl')"
 GHL_INF2="$(state_get '.ghlInfographic2PublicUrl')"
 HELD="$(state_get '.qualityHeld | join(", ")')"
+# Holds finalized after the three-day loop: still below 8.5, never delivered.
+FINAL_HELD="$(state_get '(.closeoutFinalizedHolds // []) | map(.key + " (best " + ((.bestScore // "unknown") | tostring) + ")") | join(", ")')"
+# Legs this run skipped or warned about (missing keys, routing / provider probe, ...).
+SKIPPED="$(state_get '(.closeoutSkippedLegs // []) | map(.leg + ": " + .reason) | join("; ")')"
+CSTATUS="$(state_get '.closeoutStatus')"
 # WF-090 (decision D-8): legs deliberately not delivered are REPORTED here so the
 # operator sees exactly what the owner did not receive.
 WAIVED="$(state_get '.closeoutWaivedLegs | join(", ")')"
@@ -100,7 +105,11 @@ line() { local label="$1" val="$2"; [[ -n "$val" && "$val" != "null" ]] && print
 # (ephemeral) KIE/remote URL. So the operator summary links match what the client
 # can actually open.
 MSG="$(
-  printf 'ZHC Closeout finished -- %s\n\n' "${COMPANY:-(unnamed company)}"
+  if [[ "$CSTATUS" == "partial" ]]; then
+    printf 'ZHC Closeout PARTIAL (stage one delivered, items below still open) -- %s\n\n' "${COMPANY:-(unnamed company)}"
+  else
+    printf 'ZHC Closeout finished -- %s\n\n' "${COMPANY:-(unnamed company)}"
+  fi
   printf 'Delivered to the client. Links:\n'
   if [[ -n "$WAIVED" && "$WAIVED" != "null" ]]; then printf 'Not delivered (waived): %s\n' "$WAIVED"; fi
   printf '\n'
@@ -111,6 +120,8 @@ MSG="$(
   line "Notion closeout page" "$NOTION"
   if [[ -n "$GHL" && "$GHL" == "true" ]]; then line "GHL media library" "$GHL_LIB"; fi
   if [[ -n "$HELD" && "$HELD" != "null" ]]; then printf '\nHELD (not delivered, needs review): %s\n' "$HELD"; fi
+  if [[ -n "$FINAL_HELD" ]]; then printf '\nHELD after 3 days, never delivered (below %s): %s\n' "${ZHC_QUALITY_MIN:-8.5}" "$FINAL_HELD"; fi
+  if [[ -n "$SKIPPED" ]]; then printf '\nWarnings / skipped this run: %s\n' "$SKIPPED"; fi
 )"
 
 if ! command -v openclaw >/dev/null 2>&1; then

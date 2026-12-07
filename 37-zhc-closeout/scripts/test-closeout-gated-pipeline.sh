@@ -779,8 +779,11 @@ fi
 #           live process env) must resolve -- no false-negative failure.
 #   T19c:   the fixture reaches a clean, deterministic stop (buildCompletedAt
 #           unset) rather than proceeding into any real generation/network step.
-#   T19d:   a genuinely-absent key still fails LOUD -- nothing invented, no
-#           silent substitution of a value the client does not own.
+#   T19d:   a genuinely-absent key is still reported absent -- nothing invented,
+#           no silent substitution of a value the client does not own -- and
+#           (FIN-A, FIN-2/FIN-3) it skips ONLY its own items: the run is not
+#           failed, the skip is recorded in closeoutSkippedLegs for the
+#           operator summary, and the run reaches the same downstream stop.
 #   T19e:   the candidate store list stays OC_ROOT-scoped (never reaches for
 #           an operator-side path such as ~/clawd/secrets/.env).
 #   T19-MUT: the SAME fixture against a copy of the script with the bootstrap
@@ -849,7 +852,7 @@ SHIM
     # T19a: a key present ONLY in the box's own secrets/.env must resolve.
     BOX19A="$(_t19_mkbox t19a $'KIE_API_KEY=fixture-test-kie-only-value\nNOTION_API_TOKEN=fixture-test-notion-only-value')"
     _t19_run "$BOX19A"; rc19a=$?
-    if grep -q 'KIE_API_KEY env var not set' "$BOX19A/run.out" 2>/dev/null; then
+    if grep -q 'preflight: KIE_API_KEY not set' "$BOX19A/run.out" 2>/dev/null; then
       fail "T19a: KIE_API_KEY read as unset even though present in the box's own secrets/.env (false negative NOT fixed)"
     else
       pass "T19a: KIE_API_KEY resolved from the box's own secrets/.env (no false-negative preflight failure)"
@@ -863,7 +866,7 @@ SHIM
     # script before the Notion check is ever reached.
     BOX19B_ISO="$(_t19_mkbox t19b-iso 'NOTION_API_TOKEN=fixture-test-notion-only-value')"
     _t19_run_kie_live "$BOX19B_ISO"; rc19biso=$?
-    if grep -q 'NOTION_API_TOKEN env var not set' "$BOX19B_ISO/run.out" 2>/dev/null; then
+    if grep -q 'preflight: NOTION_API_TOKEN not set' "$BOX19B_ISO/run.out" 2>/dev/null; then
       fail "T19b: NOTION_API_TOKEN read as unset even though present in the box's own secrets/.env (false negative NOT fixed)"
     else
       pass "T19b: NOTION_API_TOKEN resolved from the box's own secrets/.env (no false-negative preflight failure, isolated from KIE)"
@@ -876,13 +879,21 @@ SHIM
       fail "T19c: fixture did not reach the expected deterministic stopping point"
     fi
 
-    # T19d: no key anywhere -- must still fail LOUD (never invents/substitutes).
+    # T19d: no key anywhere -- the absence is still reported (never invents or
+    # substitutes a value), but FIN-A: a missing kie.ai key skips only kie.ai
+    # items and a missing Notion token skips only Notion; the run is not failed.
     BOX19B="$(_t19_mkbox t19b '')"
     _t19_run "$BOX19B"; rc19b=$?
-    if grep -q 'KIE_API_KEY env var not set' "$BOX19B/run.out" 2>/dev/null && [[ "$rc19b" -eq 1 ]]; then
-      pass "T19d: with NO key anywhere, preflight still fails LOUD (rc=1) -- nothing invented, nothing substituted"
+    t19d_legs="$(jq -r '[.closeoutSkippedLegs[]?.leg] | sort | join(",")' \
+      "$BOX19B/.openclaw/workspace/.workforce-build-state.json" 2>/dev/null || true)"
+    if grep -q 'preflight: KIE_API_KEY not set' "$BOX19B/run.out" 2>/dev/null \
+       && grep -q 'preflight: NOTION_API_TOKEN not set' "$BOX19B/run.out" 2>/dev/null \
+       && grep -q 'buildCompletedAt not set yet' "$BOX19B/run.out" 2>/dev/null \
+       && [[ "$rc19b" -eq 0 && "$t19d_legs" == "kie-ai,notion" ]]; then
+      pass "T19d: with NO key anywhere, both are reported absent and skipped alone (legs=$t19d_legs, rc=0) -- nothing invented, nothing else blocked"
     else
-      fail "T19d: genuinely-absent key did not fail preflight as expected (rc=$rc19b)"
+      info "T19d: rc=$rc19b legs=${t19d_legs:-<none>} -- $(tail -3 "$BOX19B/run.out" | tr '\n' ' ')"
+      fail "T19d: genuinely-absent keys were not reported-and-skipped alone as FIN-A requires (rc=$rc19b)"
     fi
 
     # T19e: the candidate list stays OC_ROOT-scoped -- never an operator path.
@@ -936,7 +947,7 @@ SHIM
         env -i PATH="$BOX19M/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" HOME="$BOX19M" \
           TMPDIR="${TMPDIR:-/tmp}" ZHC_SKIP_TG_PREFLIGHT=1 \
           bash "$MUT19" >"$BOX19M/run.out" 2>&1
-        if grep -q 'KIE_API_KEY env var not set' "$BOX19M/run.out" 2>/dev/null; then
+        if grep -q 'preflight: KIE_API_KEY not set' "$BOX19M/run.out" 2>/dev/null; then
           pass "T19-MUT: without the bootstrap the SAME fixture reproduces the false negative -- T19a/b are real, non-vacuous checks"
         else
           fail "T19-MUT: without the bootstrap the false negative did NOT reproduce -- T19a/b prove nothing"
