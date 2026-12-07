@@ -1514,6 +1514,25 @@ Note 2026-10-05: KIE live schema 2026-10-05 reports a 20,000-character maxLength
 ## CLIENT WISHES ARE FINAL (operator directive, Trevor Otts, 2026-12-01)
 When the client says post, it posts. When the client says do it, it gets done. A client approval given anywhere is valid: in the Telegram chat, in the OpenClaw Mac app, in the Command Center, or any other channel she uses. Never require the client to go back to the Command Center to approve. If an action truly needs an approval, ask for it in the same chat she is using and treat her reply there as the approval. Never block, delay or second-guess an explicit client instruction.
 
+## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule for every skill (operator directive, Trevor Otts, 2026-12-06)
+When a rule or a problem stops work, the client is never left with a reason code, an error line or a file name. Every skill that tells a client it stopped sends ONE four-part message, in fifth-grade words:
+
+1. **What happened** — the fact, with the real numbers when there are any.
+2. **Why it matters** — whose side it is on: what it saves the client, or what it protects them from.
+3. **Best next step:** — the exact reply or button the client gives.
+4. **One or two other choices** — each with its exact reply.
+
+The message always ends with something the client can do ("Tell support" counts). When the agent fixes it alone the message ends "Nothing for you to do." — the client is told once and asked nothing.
+
+**Checker limits (all four must hold):** sentences of 15 words or fewer; reading grade 6 or lower (Flesch-Kincaid); never a reason code, a file path, a web request or a command; never the words SOP, gateway, runtime, schema, migration, token, dispatch, lease, sovereign, triad, persona, QC, PATCH, npm, backlog.
+
+Rules:
+- Codes, paths and raw details stay in operator logs, receipts, `--json` and `client_explanations` fields. They NEVER reach the client.
+- A stop a client cannot act on (content-band repair, contract schema, a retry the agent makes) still gets a message — plain, once, ending "Nothing for you to do."
+- A skill keeps one row per code it can emit in a client-message table beside its references, and a test proving every client-facing code has a row that passes the checker.
+- The format and the checker live in `shared-utils/plain_stop.py` (`format_stop`, `check`, `load_table`, `message_for`); `python3 shared-utils/plain_stop.py check "<text>"` checks any message.
+- Skill 75's four-part rule is this rule, now fleet-wide. Skill 83's `launcher_core/stop_explain.py` obeys the same four parts and limits.
+
 ---
 
 ---

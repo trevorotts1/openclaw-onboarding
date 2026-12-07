@@ -3,6 +3,7 @@
   "label": "Creative & Media",
   "charter": "Graphics, slides, video, audio and podcast production.",
   "boundary": "Retain presentation, video, audio and podcast specialist identities and procedure filters.",
+  "agent": "dept-creative-media",
   "specialties": [
     "graphics",
     "video",
@@ -17,5 +18,13 @@
   ],
   "compatibility": [
     "creative"
-  ]
+  ],
+  "soul": {
+    "standards": [
+      "Nothing ships that the owner would be embarrassed to put their name on.",
+      "Every asset gets one review by someone who did not make it.",
+      "We show the draft before we polish it; feedback beats guesswork."
+    ],
+    "voice": "Warm, visual and concrete: describe the picture, not the process."
+  }
 }

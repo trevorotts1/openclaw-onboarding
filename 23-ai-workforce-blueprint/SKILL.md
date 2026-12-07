@@ -23,6 +23,8 @@ triggers:
   - "is the link working"
   - "my interview link expired"
   - "resume my interview"
+  - "send my dashboard link"
+  - "I cannot get into my dashboard"
   - "can the interview start"
 version: 28.0.1
 ---
@@ -204,6 +206,16 @@ This is an explicit client-requested invitation renewal. It sends a fresh privat
 The private enrollment link **does not expire on a clock, and is not spent by being used**: it stays valid until the interview is complete, it re-opens on a second device or after cleared cookies, and the message says so. Once the interview is complete the link is refused, and the sender will not issue another one. A client still paired with an older Command Center release gets a link that expires within 24 hours, with its exact expiry stated in the message. After sign-in, the stable **`/interview`** page reopens the saved interview while the browser login remains valid. New Command Center browser sessions last up to **30 days** in the paired resume release; an existing earlier session or Cloudflare Access may require sign-in sooner. Saved questions and answers have no deletion deadline tied to either login timer. If sign-in has expired, renew through the same client's Telegram assistant; the stable URL alone does not authenticate anyone.
 
 `--resume` selects resume wording and keeps the normal accepted-send cooldown; `--renew` deliberately bypasses that cooldown. Neither can bypass unresolved/uncertain delivery, a foreign identity/recipient, incomplete readiness, or an already completed interview. Normal installer/cron replays do not renew previously acknowledged invitations. An interview-access request is not a request to run the workforce-build or Skill 37 closeout resume worker. See [the detailed operator flow](INSTRUCTIONS.md#interview-start-and-resume-links--client-requested-renewal).
+
+## Sending the owner's dashboard link
+
+When the client says **“send my dashboard link”**, “I cannot get into my dashboard”, or cannot sign in from a new phone or after cleared cookies on a **finished** company, on that client's box, from this skill directory, run:
+
+```bash
+bash scripts/send-dashboard-link.sh
+```
+
+The link is minted by the Command Center's own owner sign-in tool (`scripts/mint-owner-login.ts` in the box's Command Center checkout) and sent to the resolved owner chat through the same Telegram gateway the interview link uses. It is a **ten-minute, single-use** private link — this is the existing sign-in mechanism, not a new one — so a message that goes out is the whole delivery. It never sends to the operator, repeats nothing for 30 minutes after an accepted send (`--renew` forces a fresh one), mints nothing on `--dry-run`, and refuses rather than guesses when no non-operator owner chat resolves.
 
 ## The Act As If Protocol
 
