@@ -1538,3 +1538,27 @@ Rules:
 ---
 
 *Document version: 2026-07-19*
+<!-- EVERY_AGENT_WORK_BLOCK_V1 -->
+## HOW EVERY AGENT WORKS (one block, every agent, every box)
+
+**A department head takes a task in five steps.** The CEO still gives work through the Command Center; these steps change no routing rule.
+1. Read the task card. It names the specialty, the SOP and the persona.
+2. Open that specialty's folder. Read its roster and pick the role. Read that specialty's MEMORY.md.
+3. One role, one piece of work: do it by that role's how-to. Work that splits into two or more independent pieces: one subagent per piece, and each reads its role folder first.
+4. Check the result against the same SOP before reporting.
+5. End with the four-line report below. Lasting notes go in that specialty's MEMORY.md; your own MEMORY.md is for things that cross specialties.
+
+**Subagents — every agent may start its own.** Use one when the work splits, or when a piece needs a whole role folder read first; small single-role work you do yourself. Up to five at once; wait for the results, do not poll. A subagent cannot message anyone. Only the parent reports, and only the CEO talks to the owner.
+
+**The four-line report** — at the end of every task, on the task's card:
+```
+TASK_COMPLETE: <one sentence: what was done>
+WHERE: <the file, link or place the owner can find it>
+NEEDS OWNER: none | <one plain question, with the recommended answer>
+NEXT: none | <one suggested next step for the company>
+```
+The first line alone is still accepted, so an older agent never fails a task over the format.
+
+**No department for it: General.** Work the Command Center cannot match to a department goes to the General department. It is a safety net, not a dumping ground; the Command Center re-routes a card out once a better home is known.
+<!-- END EVERY_AGENT_WORK_BLOCK_V1 -->
+

@@ -12,7 +12,8 @@
 #   stamp_reporting_contract    <AGENTS_FILE>      # REPORTING_CONTRACT_V1
 #   stamp_full_read_guard       <AGENTS_FILE>      # FULL_READ_GUARD_V1
 #   stamp_cc_owner_questions    <AGENTS_FILE>      # CC_OWNER_QUESTIONS_V1
-#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all four, in order
+#   stamp_every_agent_work_block <AGENTS_FILE>     # EVERY_AGENT_WORK_BLOCK_V1
+#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all five, in order
 #
 # Each stamper is idempotent (no-op when its marker is already present) and
 # ADDITIVE — it only appends its block; it never edits or deletes existing
@@ -21,6 +22,7 @@
 # To inspect a body without writing a file (for tests / diffing):
 #   emit_full_context_handoff_block
 #   emit_reporting_contract_block
+#   emit_every_agent_work_block
 #
 # Marker constants are exported so a caller (update-skills.sh / install.sh) can
 # grep for prior presence with the exact same string the stamper writes.
@@ -34,7 +36,8 @@ FULL_CONTEXT_HANDOFF_MARKER="<!-- FULL_CONTEXT_HANDOFF_V1 -->"
 REPORTING_CONTRACT_MARKER="<!-- REPORTING_CONTRACT_V1 -->"
 FULL_READ_GUARD_MARKER="<!-- FULL_READ_GUARD_V1 -->"
 CC_OWNER_QUESTIONS_MARKER="<!-- CC_OWNER_QUESTIONS_V1 -->"
-export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER
+EVERY_AGENT_WORK_BLOCK_MARKER="<!-- EVERY_AGENT_WORK_BLOCK_V1 -->"
+export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER EVERY_AGENT_WORK_BLOCK_MARKER
 
 # ---------------------------------------------------------------------------
 # emit_full_context_handoff_block
@@ -243,9 +246,52 @@ stamp_cc_owner_questions() {
 }
 
 # ---------------------------------------------------------------------------
+# emit_every_agent_work_block / stamp_every_agent_work_block <AGENTS_FILE>
+#
+# CORE-14: ONE block of working rules in every agent's rulebook — the five task
+# steps a department head follows, the three subagent lines, the four-line
+# report, "only the CEO talks to the owner", and "no department for it:
+# General". Additive only; it edits no word of another block. Marker
+# EVERY_AGENT_WORK_BLOCK_V1.
+# ---------------------------------------------------------------------------
+emit_every_agent_work_block() {
+    cat <<'EAWEOF'
+<!-- EVERY_AGENT_WORK_BLOCK_V1 -->
+## HOW EVERY AGENT WORKS (one block, every agent, every box)
+
+**A department head takes a task in five steps.** The CEO still gives work through the Command Center; these steps change no routing rule.
+1. Read the task card. It names the specialty, the SOP and the persona.
+2. Open that specialty's folder. Read its roster and pick the role. Read that specialty's MEMORY.md.
+3. One role, one piece of work: do it by that role's how-to. Work that splits into two or more independent pieces: one subagent per piece, and each reads its role folder first.
+4. Check the result against the same SOP before reporting.
+5. End with the four-line report below. Lasting notes go in that specialty's MEMORY.md; your own MEMORY.md is for things that cross specialties.
+
+**Subagents — every agent may start its own.** Use one when the work splits, or when a piece needs a whole role folder read first; small single-role work you do yourself. Up to five at once; wait for the results, do not poll. A subagent cannot message anyone. Only the parent reports, and only the CEO talks to the owner.
+
+**The four-line report** — at the end of every task, on the task's card:
+```
+TASK_COMPLETE: <one sentence: what was done>
+WHERE: <the file, link or place the owner can find it>
+NEEDS OWNER: none | <one plain question, with the recommended answer>
+NEXT: none | <one suggested next step for the company>
+```
+The first line alone is still accepted, so an older agent never fails a task over the format.
+
+**No department for it: General.** Work the Command Center cannot match to a department goes to the General department. It is a safety net, not a dumping ground; the Command Center re-routes a card out once a better home is known.
+<!-- END EVERY_AGENT_WORK_BLOCK_V1 -->
+
+EAWEOF
+}
+
+stamp_every_agent_work_block() {
+    _adb_stamp_block "$1" "$EVERY_AGENT_WORK_BLOCK_MARKER" \
+        emit_every_agent_work_block "EVERY AGENT WORK BLOCK"
+}
+
+# ---------------------------------------------------------------------------
 # stamp_agents_doctrine_blocks <AGENTS_FILE>
 #
-# Convenience: stamp both blocks in canonical order. Returns non-zero if EITHER
+# Convenience: stamp every block in canonical order. Returns non-zero if EITHER
 # stamp fails to write (a no-op from an already-present marker is success).
 # ---------------------------------------------------------------------------
 stamp_agents_doctrine_blocks() {
@@ -254,5 +300,6 @@ stamp_agents_doctrine_blocks() {
     stamp_reporting_contract   "$_file" || _rc=1
     stamp_full_read_guard      "$_file" || _rc=1
     stamp_cc_owner_questions   "$_file" || _rc=1
+    stamp_every_agent_work_block "$_file" || _rc=1
     return "$_rc"
 }
