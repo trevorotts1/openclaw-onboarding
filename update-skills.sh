@@ -13257,6 +13257,11 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
           fi
         fi
         echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        # Report a branch switch the installer made (checkout was not on the default branch).
+        _CC_BRANCH_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt"
+        if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
+          echo "  ⚠ NOTE FOR OPERATOR (Command Center branch): $(cat "$_CC_BRANCH_NOTE_FILE")"
+        fi
         # Refresh outcome and parity outcome are separate facts. The installer
         # no longer fails an --update-only roll on a parity finding, so surface
         # it here as its own line instead of letting a green refresh imply a
