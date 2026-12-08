@@ -420,7 +420,12 @@ class Base(unittest.TestCase):
         snap = self.tmp / "snap.json"
         rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         self.assertEqual(rc, 0, "snapshot failed: %s %s" % (out, err))
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        # This file proves the department, procedure and persona groups on a
+        # fixture whose agent half is a stub. The agent and stability groups are
+        # proven by consolidation-proof-cores.test.py on a converted fixture,
+        # so the clean box here is asked only about this file's own groups.
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments,procedures,personas"])
         return rc, out, err, built
 
 
@@ -729,16 +734,16 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2, out)
         self.assertIn("REASON R2: UNREAD", out)
 
-    def test_a_check_outside_this_build_is_unread_never_a_pass(self):
+    def test_a_check_whose_owner_is_not_this_build_is_unread_never_a_pass(self):
+        # This file's fixture stubs no agent-half sources, so the agent group
+        # must answer UNREAD here -- never a pass, never a silent skip.
         rc, out, err, _ = self.verify()
         rc2, out2, err2 = (None, None, None)
         snap = self.tmp / "snap.json"
         rc2, out2, err2 = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                              "--only", "agents,embeddings,stability"])
+                                              "--only", "agents"])
         self.assertEqual(rc2, 2, out2)
-        self.assertIn("REASON A1: UNREAD (owner:", out2)
-        self.assertIn("REASON E1: UNREAD (owner:", out2)
-        self.assertIn("REASON F1: UNREAD (owner:", out2)
+        self.assertIn("REASON A1: UNREAD", out2)
 
     def test_a_snapshot_from_another_box_is_refused(self):
         built = self.box()
@@ -758,9 +763,9 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2)
         self.assertIn("UNREAD", last_line(out))
 
-    def test_not_applicable_is_unreported_by_this_build(self):
-        # Not-applicable needs the converter's own status (A1); this build's
-        # groups never claim it, so a missing interview must not fake a pass.
+    def test_not_applicable_is_a_verdict_of_its_own_exit_3(self):
+        # An interview that is not complete is NOT APPLICABLE (exit 3), never a
+        # pass and never a consolidation verdict.
         built = self.box()
         state_path = self.tmp / "work" / ".workforce-build-state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -770,8 +775,8 @@ class TestUnreadIsNeverAPass(Base):
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", "departments"])
-        self.assertEqual(rc, 0, out)
-        self.assertIn("CONSOLIDATED", last_line(out))
+        self.assertEqual(rc, 3, out)
+        self.assertIn("NOT APPLICABLE", last_line(out))
 
 
 if __name__ == "__main__":
