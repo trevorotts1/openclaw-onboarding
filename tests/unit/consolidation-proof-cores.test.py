@@ -411,11 +411,15 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
     return {"root": work, "tree": tree, "bin": bin_dir}
 
 
-def run_tool(cwd, args, bin_dir=None):
+def run_tool(cwd, args, bin_dir=None, health_url=None):
     env = dict(os.environ)
     env.pop("CC_DIR", None)
     env["OC_CONFIG"] = str(cwd / ".openclaw")
     env["WORKFORCE_BUILD_STATE_FILE"] = str(cwd / "work" / ".workforce-build-state.json")
+    if health_url:
+        env["CONSOLIDATION_HEALTH_URL"] = health_url
+    else:
+        env.pop("CONSOLIDATION_HEALTH_URL", None)
     if bin_dir is not None:
         env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     fixture_tool = cwd / "work" / "scripts" / "consolidation-proof.py"
@@ -442,7 +446,43 @@ def unread_reasons(out):
 
 
 class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One /healthz server for the whole file: S2 and C1 must be able to be
+        # clean on a clean box, and a fixture never binds a gateway port.
+        import socket
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            healthy = True
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                code = 200 if (self.path.startswith("/healthz") and self.healthy) else 503
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        cls.handler = Handler
+        cls.health_server = HTTPServer(("127.0.0.1", 0), Handler)
+        cls.health_url = "http://127.0.0.1:%d" % cls.health_server.server_address[1]
+        cls.health_thread = threading.Thread(target=cls.health_server.serve_forever,
+                                             daemon=True)
+        cls.health_thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.health_server.shutdown()
+        cls.health_server.server_close()
+
     def setUp(self):
+        self.handler.healthy = True
         self.tmp = Path(tempfile.mkdtemp(prefix="consolidation-cores-"))
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
 
@@ -451,7 +491,8 @@ class Base(unittest.TestCase):
 
     def snapshot(self):
         snap = self.tmp / "snap.json"
-        rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)],
+                                health_url=self.health_url)
         self.assertEqual(rc, 0, "snapshot failed: %s %s" % (out, err))
         return snap
 
@@ -459,7 +500,8 @@ class Base(unittest.TestCase):
         built = self.box(**kwargs)
         snap = self.snapshot()
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", groups], built["bin"])
+                                           "--only", groups], built["bin"],
+                                health_url=self.health_url)
         return rc, out, err, built
 
     def assert_only(self, group, check, rc, out, err, built=None):
@@ -484,7 +526,8 @@ class TestCleanConvertedBox(Base):
     def test_the_whole_default_run_is_clean(self):
         built = self.box()
         snap = self.snapshot()
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)], built["bin"])
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)], built["bin"],
+                                health_url=self.health_url)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("CONSOLIDATED", last_line(out))
 
@@ -539,7 +582,8 @@ class TestOneFixturePerAgentCheck(Base):
         config["agents"]["entries"]["client-helper"]["model"] = "rewritten/by/the/update"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assert_only("agents", "A5", rc, out, err)
 
     def test_a6_a_lost_binding(self):
@@ -554,7 +598,8 @@ class TestOneFixturePerAgentCheck(Base):
                                     "agentId": "main"}]), encoding="utf-8")
         stub.chmod(0o755)
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assert_only("agents", "A6", rc, out, err)
 
     def test_a6_a_job_still_naming_a_folded_agent(self):
@@ -569,7 +614,8 @@ class TestOneFixturePerAgentCheck(Base):
         ]), encoding="utf-8")
         stub.chmod(0o755)
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assert_only("agents", "A6", rc, out, err)
 
     def test_a7_a_head_named_something_else(self):
@@ -595,7 +641,8 @@ class TestOneFixturePerStabilityCheck(Base):
         config["channels"]["marker"] = "different"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "stability"], built["bin"])
+                                           "--only", "stability"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("S1", failed, out)
         self.assertEqual(rc, 1)
@@ -612,7 +659,8 @@ class TestOneFixturePerStabilityCheck(Base):
                                   connected="0"), encoding="utf-8")
         stub.chmod(0o755)
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "stability"], built["bin"])
+                                           "--only", "stability"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("S2", failed, out)
         self.assertEqual(rc, 1)
@@ -640,7 +688,8 @@ class TestOneFixturePerStabilityCheck(Base):
         target = built["tree"] / "creative-media" / "creative-media" / "MEMORY.md"
         target.write_text("rewritten\n", encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "stability"], built["bin"])
+                                           "--only", "stability"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("S3", failed, out)
 
@@ -661,7 +710,8 @@ class TestOneFixturePerStabilityCheck(Base):
         (self.tmp / ".openclaw" / "agents" / "dept-podcast" / "AGENTS.md").write_text(
             "different\n", encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "stability"], built["bin"])
+                                           "--only", "stability"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("F2", failed, out)
 
@@ -674,7 +724,8 @@ class TestOneFixturePerEmbeddingCheck(Base):
         stub.write_text(EMBED_HEALTH_STUB.replace(
             "FIXTURE_LIVE_DB", repr("/somewhere/else/mission-control.db")), encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "embeddings"], built["bin"])
+                                           "--only", "embeddings"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("E1", failed, out)
 
@@ -690,7 +741,8 @@ class TestOneFixturePerEmbeddingCheck(Base):
         conn.commit()
         conn.close()
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "embeddings"], built["bin"])
+                                           "--only", "embeddings"], built["bin"],
+                                health_url=self.health_url)
         self.assertIn("E2", failing_reasons(out), out)
 
     def test_e3_a_before_id_missing(self):
@@ -701,7 +753,8 @@ class TestOneFixturePerEmbeddingCheck(Base):
         conn.commit()
         conn.close()
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "embeddings"], built["bin"])
+                                           "--only", "embeddings"], built["bin"],
+                                health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("E3", failed, out)
         self.assertNotIn("E2", failed, out)
@@ -722,7 +775,8 @@ class TestContract(Base):
             json.dumps(state), encoding="utf-8")
         snap = self.snapshot()
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assertEqual(rc, 3, out)
         self.assertIn("NOT APPLICABLE (interview not complete)", last_line(out))
 
@@ -733,7 +787,8 @@ class TestContract(Base):
         data["departments_trees"] = []
         snap.write_text(json.dumps(data), encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assertEqual(rc, 3, out)
         self.assertIn("NOT APPLICABLE (no departments tree)", last_line(out))
 
@@ -742,7 +797,8 @@ class TestContract(Base):
         snap = self.snapshot()
         (self.tmp / ".openclaw" / "openclaw.json").write_text("{broken", encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assertEqual(rc, 2, out)
         self.assertIn("A1", unread_reasons(out), out)
         self.assertIn("A7", unread_reasons(out), out)
@@ -751,7 +807,8 @@ class TestContract(Base):
         built = self.box()
         snap = self.snapshot()
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "nonsense"], built["bin"])
+                                           "--only", "nonsense"], built["bin"],
+                                health_url=self.health_url)
         self.assertEqual(rc, 2, out)
 
     def test_the_four_last_lines_are_exact(self):
@@ -770,7 +827,8 @@ class TestContract(Base):
         snap = self.snapshot()
         (self.tmp / ".openclaw" / "openclaw.json").write_text("{broken", encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                           "--only", "agents"], built["bin"])
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
         self.assertRegex(last_line(out), r"^CONSOLIDATION-PROOF: UNREAD \(")
         self.assertEqual(rc, 2)
 

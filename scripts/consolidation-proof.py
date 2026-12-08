@@ -1372,11 +1372,16 @@ def check_embeddings(before, results):
 
 
 def healthz(port):
-    """'200' or a short reason word. Never raises, never long."""
+    """'200' or a short reason word. Never raises, never long.
+
+    CONSOLIDATION_HEALTH_URL overrides the address; tests use it so a fixture
+    box can answer its own /healthz without binding a gateway port.
+    """
     import urllib.error
     import urllib.request
+    base = os.environ.get("CONSOLIDATION_HEALTH_URL") or "http://127.0.0.1:%d" % port
     try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/healthz" % port,
+        with urllib.request.urlopen(base.rstrip("/") + "/healthz",
                                     timeout=10) as resp:
             return str(resp.status)
     except urllib.error.HTTPError as exc:
@@ -2222,14 +2227,18 @@ def check_agents(before, results, state):
             live_moved[low] = live_moved.get(low, 0) + 1
             live_still.append((low, digest))
         moved = 0
+        snap_projected = []
         for row in snap_bindings:
-            agent_id = str((row or {}).get("agentId") or "")
-            if agent_id.lower() in folded:
+            if not isinstance(row, dict):
+                continue
+            # the snapshot already holds the projection; never project twice
+            snap_projected.append((str(row.get("agentId") or ""),
+                                   str(row.get("rest") or "")))
+            if str(row.get("agentId") or "").lower() in folded:
                 moved += 1
         # every non-moved binding's payload must survive byte-identically
         snap_rest = {}
-        for row in snap_bindings:
-            agent_id, digest = binding_projection(row)
+        for agent_id, digest in snap_projected:
             if agent_id.lower() in folded:
                 continue
             snap_rest[(agent_id.lower(), digest)] = snap_rest.get((agent_id.lower(), digest), 0) + 1
