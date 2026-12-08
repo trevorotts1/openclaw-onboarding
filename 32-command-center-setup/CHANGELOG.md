@@ -3,6 +3,7 @@
 ## v13.1.90 - 2026-12-08 - fix(32): Command Center update leftovers (ONB-CCLEFTOVERS)
 
 - A client-edited file that upstream deleted is kept under `.client-preserved/`, and an interrupted earlier update (unmerged index, merge/rebase/cherry-pick/revert in progress) is saved on a `cc-rescue/<stamp>` branch plus plain copies, then cleared. A failed recovery makes the update-skills.sh gate skip the refresh; a client rename hit by an upstream deletion is refused; ignored or untracked client files are never overwritten; paths are read NUL-separated; the operator note lists only the client's own paths.
+- The recovery builds the rescue commit with a temporary index and changes the live checkout (index, HEAD, MERGE_HEAD) only after the rescue is recorded. Any failure leaves `<git-dir>/onboarding-cc-leftover-unresolved`, which the update-skills.sh gate, the Command Center currency probe and the content-recheck fast path all honour on every later roll until a recovery succeeds. A client's `git rm --cached` file stays untracked. Skip notes name a rescue branch or an open git operation only when it exists.
 
 ## v13.1.89 - 2026-12-07 - fix(32): the watchdog cron lookup reads a cron list larger than one environment string
 

@@ -7030,8 +7030,13 @@ u009_presentations_sync_check() {
     _lo_gd="$(git -C "$_d" rev-parse --absolute-git-dir 2>/dev/null || true)"
     if [ -n "$_lo_gd" ] && { [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
          || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] \
          || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
-      echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh clears it (client edits kept) and runs in this roll."
+      if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout and an earlier recovery of it FAILED (marker onboarding-cc-leftover-unresolved); the refresh retries the recovery in this roll and does NOT refresh Command Center until it succeeds."
+      else
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh clears it (client edits kept) and runs in this roll."
+      fi
       _cc_write_marker "$_marker" "dirty" "$_d" "$_head" ""
       return 1
     fi
@@ -7766,6 +7771,7 @@ print(state + " " + str(len(headers)))
         # is load-bearing (the probe's own comment: "uncommitted work on a
         # client box is load-bearing") — do NOT reset it; report and let the
         # full pass (which also refuses to touch it) surface the same state.
+        # >>> CC-FASTPATH-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
         for _fast_p in "${CC_APP_DIR:-}" "${BLACKCEO_COMMAND_CENTER_ROOT:-}" \
                       "$HOME/projects/command-center" "/data/projects/command-center" \
                       "$HOME/projects/blackceo-command-center" \
@@ -7776,6 +7782,16 @@ print(state + " " + str(len(headers)))
           [ -d "$_fast_p/.git" ] || continue
           _fast_remote="$(git -C "$_fast_p" remote get-url origin 2>/dev/null || true)"
           case "$_fast_remote" in *command-center*) : ;; *) continue ;; esac
+          # ONB-CCLEFTOVERS: an unfinished earlier git operation, or a marker left by a recovery that
+          # failed, means the checkout is NOT fast-forwarded here (the full pass retries the recovery).
+          _fast_gd="$(git -C "$_fast_p" rev-parse --absolute-git-dir 2>/dev/null || true)"
+          if [ -n "$_fast_gd" ] && { [ -e "$_fast_gd/onboarding-cc-leftover-unresolved" ] \
+               || [ -e "$_fast_gd/MERGE_HEAD" ] || [ -d "$_fast_gd/rebase-merge" ] || [ -d "$_fast_gd/rebase-apply" ] \
+               || [ -e "$_fast_gd/CHERRY_PICK_HEAD" ] || [ -e "$_fast_gd/REVERT_HEAD" ] \
+               || [ -n "$(git -C "$_fast_p" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+            echo "    [fast-path] CC checkout $_fast_p has an unfinished earlier git operation (or a failed-recovery marker) — NOT fast-forwarded; the full pass retries the recovery."
+            break
+          fi
           # TRACKED changes only — the canonical spelling, inline because this
           # block is extracted verbatim and sourced standalone by
           # tests/unit/content-recheck-convergence-probes.test.sh.
@@ -7809,6 +7825,7 @@ print(state + " " + str(len(headers)))
           fi
           break
         done
+        # <<< CC-FASTPATH-END
         # --- the Command Center DB both SOP repairs below read ---------------
         # The shared resolver (shared-utils/resolve_db.py) is the DB the running
         # CC uses: env/.env.local first, 0-byte decoys skipped, layout candidates
@@ -13270,8 +13287,12 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     _CC_LEFTOVER_LIB="$(dirname "$_CC_RUN_INSTALL")/cc-leftover-lib.sh"
     _CC_LEFTOVER_FAILED=0
     _CC_GD="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_CC_GD" ] && [ ! -f "$_CC_LEFTOVER_LIB" ] && [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ]; then
+      # a failed recovery left its marker and the recovery code is not here: fail CLOSED
+      _CC_LEFTOVER_FAILED=1
+    fi
     if [ -f "$_CC_LEFTOVER_LIB" ] && [ -n "$_CC_GD" ] \
-       && { [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+       && { [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ] || [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
             || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
             || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
       rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
@@ -13281,7 +13302,7 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         _CC_LEFTOVER_FAILED=0
         echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
       else
-        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — nothing was lost or discarded; the refresh is SKIPPED." >&2
+        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — no client edit was lost; the refresh is SKIPPED." >&2
       fi
       if [ -s "$_CC_GD/onboarding-cc-leftover-note.txt" ]; then
         while IFS= read -r _cc_lo_line; do
@@ -13316,7 +13337,29 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     if [ -n "$_CC_DIRTY_STATUS" ]; then
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
         echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
-        echo "    Nothing was pulled, reset, or discarded; the client's edits are kept (see the NOTE FOR OPERATOR above: rescue branch and copies)." >&2
+        # Only claim what is true right now: read the failed recovery's marker and the live git state.
+        _CC_LO_MARK="$_CC_GD/onboarding-cc-leftover-unresolved"
+        _CC_LO_RESCUE=""; _CC_LO_CHANGED="unchanged"
+        if [ -f "$_CC_LO_MARK" ]; then
+          _CC_LO_RESCUE="$(sed -n 's/^rescue=//p' "$_CC_LO_MARK" 2>/dev/null | head -n 1)"
+          _CC_LO_CHANGED="$(sed -n 's/^checkout=//p' "$_CC_LO_MARK" 2>/dev/null | head -n 1)"
+        fi
+        if [ -n "$_CC_LO_RESCUE" ] && ! git -C "$_CC_DIR" rev-parse -q --verify "refs/heads/$_CC_LO_RESCUE" >/dev/null 2>&1; then _CC_LO_RESCUE=""; fi
+        _CC_LO_OPEN=0
+        if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+           || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+           || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OPEN=1; fi
+        if [ "$_CC_LO_CHANGED" = "changed" ]; then
+          echo "    Nothing was pulled and no client edit was discarded; the checkout was PARTLY cleaned (tracked files were returned to the committed version only after their edits were saved)." >&2
+        else
+          echo "    Nothing was pulled, reset, or discarded; the checkout was left exactly as found." >&2
+        fi
+        if [ -n "$_CC_LO_RESCUE" ]; then
+          echo "    The client's edits are saved on git branch '$_CC_LO_RESCUE' and as copies in .client-preserved/ (see the NOTE FOR OPERATOR above)." >&2
+        else
+          echo "    No rescue branch exists; the client's files are still in place in the working tree or in the copies named in the NOTE FOR OPERATOR above." >&2
+        fi
+        echo "    The updater retries the recovery on every roll and does not refresh Command Center until it succeeds." >&2
       else
         echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
         echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
@@ -13329,8 +13372,8 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       echo "    REMEDIATION: on this box, run:" >&2
       echo "      cd \"$_CC_DIR\" && git status --short" >&2
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
-        echo "      git branch --list 'cc-rescue*'   # the client's edits are already saved there and in .client-preserved/" >&2
-        echo "      then finish or abandon the unfinished git operation by hand" >&2
+        [ -z "$_CC_LO_RESCUE" ] || echo "      git show $_CC_LO_RESCUE   # the client's edits are saved on this branch and in .client-preserved/" >&2
+        [ "$_CC_LO_OPEN" != "1" ] || echo "      then finish or abandon the unfinished git operation by hand (or leave it: the next roll retries the recovery)" >&2
       else
         echo "      git stash                    # to park the changes, OR" >&2
         echo "      git add -A && git commit      # to keep them" >&2

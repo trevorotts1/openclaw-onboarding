@@ -2596,7 +2596,7 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
   # ONB-CCLEFTOVERS: an unmerged index, in-progress merge or leftover stash-pop conflict
   # from an earlier run is preserved on a rescue branch and cleared BEFORE the update.
   cc_recover_interrupted_state "$DASHBOARD_DIR" \
-    || fail_install "phase=6 (update-only): the checkout still carries an unfinished earlier git operation that could not be cleared safely. Nothing was lost or deployed; the client's files are untouched. See $LOG_FILE."
+    || fail_install "phase=6 (update-only): the checkout still carries an unfinished earlier git operation that could not be cleared safely. Nothing was deployed and no client edit was lost (the leftover marker onboarding-cc-leftover-unresolved in the git directory keeps every later update from refreshing it until a recovery succeeds). See $LOG_FILE."
   cc_resolve_pinned_target \
     || fail_install "phase=6 (update-only): the pinned Command Center release (cc-compat.json pinnedTag) could not be resolved in $DASHBOARD_DIR. Nothing was deployed; an update never falls back to origin/main."
   CC_ZERO_DOWNTIME=0
