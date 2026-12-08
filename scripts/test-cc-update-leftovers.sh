@@ -42,12 +42,12 @@ extract_func() {
 FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
-          cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
+          cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_preserve_dir_ignore|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -272,8 +272,95 @@ mkdir -p "$ROOT/wt/.client-preserved"; : > "$ROOT/wt/.client-preserved/x"
 ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_preserve_dir_ignore "$ROOT/wt" )
 [ -z "$(git -C "$ROOT/wt" status --porcelain | grep client-preserved)" ] && ok "F1: not shown in git status" || bad "F1: .client-preserved shows in a linked worktree"
 
+# ── G. reverse modify/delete cases (QC round 2 INV / INV2): the CLIENT deleted, upstream changed ──────
+no_note()   { [ ! -e "$1/.git/onboarding-cc-leftover-note.txt" ] && [ -z "$(ls "$1"/.client-preserved 2>/dev/null)" ]; }
+
+hdr "G1 - INV: the client committed 'git rm logo-config.json', upstream then changed it: refused, nothing removed, no false note"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+git -C "$CO" rm -q logo-config.json; git -C "$CO" commit --quiet -m "client removes logo-config.json"
+printf 'logo=UPSTREAM-NEW-FEATURE\nnewkey=required\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am "upstream logo"; git -C "$SEED" push --quiet origin main
+BEFORE="$(git -C "$CO" rev-parse HEAD)"
+if ! run_sync "$CO" >/dev/null 2>&1 && [ "$(git -C "$CO" rev-parse HEAD)" = "$BEFORE" ] && [ ! -e "$CO/.git/MERGE_HEAD" ] \
+   && [ -z "$(porcelain "$CO")" ] && no_note "$CO"; then
+  ok "G1: merge refused (aborted), HEAD unchanged, no operator note, nothing saved as a 'client copy'"
+else bad "G1: reverse case was settled (HEAD moved, or a false note/copy was written)"; fi
+
+hdr "G2 - INV2: detached HEAD; local main deleted a file that HEAD (origin/main) changed: refused, nothing removed, no false note"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+git -C "$CO" rm -q logo-config.json; git -C "$CO" commit --quiet -am "client removes logo-config.json"
+printf 'logo=UPSTREAM-NEW-FEATURE\nnewkey=required\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am "upstream logo"; git -C "$SEED" push --quiet origin main
+MAIN0="$(git -C "$CO" rev-parse main)"
+git -C "$CO" checkout -q --detach "$(git -C "$CO" rev-parse HEAD~1)"
+if ! run_sync "$CO" >/dev/null 2>&1 && [ "$(git -C "$CO" rev-parse main)" = "$MAIN0" ] && [ ! -e "$CO/.git/MERGE_HEAD" ] \
+   && grep -q 'UPSTREAM-NEW-FEATURE' "$CO/logo-config.json" 2>/dev/null && no_note "$CO"; then
+  ok "G2: refused; client's main commit intact; upstream's file still present; no false note"
+else bad "G2: reverse case in the detached merge was settled wrongly"; fi
+
+hdr "G3 - the function itself: client stage is required to match (2 for HEAD, 3 for the merged ref)"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" commit --quiet -am "client edit"
+origin_deletes_cron_prompt; git -C "$CO" fetch --quiet origin
+if ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_merge_keep_client_edits "$CO" origin/main 3 ) >/dev/null 2>&1; then
+  bad "G3a: a client-is-stage-3 call accepted a client-is-stage-2 conflict"; else ok "G3a: wrong client stage refused (merge aborted)"; fi
+[ -z "$(porcelain "$CO")" ] && [ ! -e "$CO/.git/MERGE_HEAD" ] && grep -q 'CLIENT EDIT' "$CO/cron-prompt.txt" && no_note "$CO" \
+  && ok "G3b: checkout exactly as it was" || bad "G3b: checkout disturbed"
+( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_merge_keep_client_edits "$CO" origin/main 2 ) >/dev/null 2>&1 \
+  && grep -q 'CLIENT EDIT' "$CO"/.client-preserved/cron-prompt.txt.* 2>/dev/null && ok "G3c: right client stage accepted" || bad "G3c: right stage refused"
+
+# ── H. a failed recovery never leaves the checkout on cc-rescue/<stamp> ──────────────────────────
+hdr "H1 - A8: commit.gpgsign=true with no usable key must not break the rescue commit"
+make_stash_pop_conflict
+git -C "$CO" config commit.gpgsign true; git -C "$CO" config gpg.program false
+if run_recover "$CO" >/dev/null 2>&1 && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && [ -z "$(git -C "$CO" ls-files -u)" ] \
+   && [ -n "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ]; then
+  ok "H1: rescue commit made despite gpgsign, back on main, clean"; else bad "H1: gpgsign broke the recovery ($(git -C "$CO" status -sb | head -1))"; fi
+
+hdr "H2 - A2: a 'git rm --cached' file still on disk makes the return checkout refuse: box is NOT left on the rescue branch, note written"
+make_stash_pop_conflict
+git -C "$CO" rm -q --cached main.txt
+add_untracked "$CO"
+run_recover "$CO" >/dev/null 2>&1; RC=$?
+if [ "$RC" -ne 0 ] && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && [ -f "$CO/main.txt" ] && untracked_intact "$CO" \
+   && [ -s "$CO/.git/onboarding-cc-leftover-note.txt" ] && grep -q 'could not be cleared safely' "$CO/.git/onboarding-cc-leftover-note.txt" \
+   && [ -n "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ] && grep -q 'CLIENT-EDIT' "$CO"/.client-preserved/leftover-*/logo-config.json; then
+  ok "H2: back on main, nothing lost, edits on the rescue branch and in copies, failure note written"
+else bad "H2: box left on '$(git -C "$CO" symbolic-ref --short HEAD 2>/dev/null)' rc=$RC"; fi
+
+# ── I. ordinary live edits moved to the rescue branch are named in the operator line ───────────
+hdr "I1 - A1/A4: an unstaged edit and a staged new file are moved with the leftover; the operator line lists them"
+make_stash_pop_conflict
+printf 'v1 plus client edit\n' > "$CO/main.txt"
+mkdir -p "$CO/src/custom"; printf 'export const mine = 1\n' > "$CO/src/custom/mine.ts"; git -C "$CO" add src/custom/mine.ts
+if run_recover "$CO" >/dev/null 2>&1; then
+  NOTE="$(cat "$CO/.git/onboarding-cc-leftover-note.txt" 2>/dev/null)"
+  printf '%s' "$NOTE" | grep -q 'main.txt' && printf '%s' "$NOTE" | grep -q 'src/custom/mine.ts' \
+    && printf '%s' "$NOTE" | grep -q 'no longer live' && printf '%s' "$NOTE" | grep -q 'cc-rescue/' && printf '%s' "$NOTE" | grep -q '.client-preserved/leftover-' \
+    && ok "I1: operator line names both files, says they are no longer live, and where they were kept" || bad "I1: note incomplete: $NOTE"
+else bad "I1: recovery failed"; fi
+
+# ── J. a leftover on a box already stamped current is work to do (content recheck must not exit first) ─
+hdr "J - the content recheck counts a leftover as work, so the recovery runs in the same roll"
+PROBE_FN="$(awk '/^  _cc_currency_probe\(\) \{/{p=1} p{print} p&&/^  }$/{exit}' "$UPDATER")"
+run_probe() { ( SKILLS_DIR="$ROOT/skills"; mkdir -p "$SKILLS_DIR"; CC_APP_DIR="$1"; export CC_APP_DIR SKILLS_DIR
+    _cc_write_marker() { :; }; eval "$DIRTY_FN"; eval "$PROBE_FN"; _cc_currency_probe 2>&1; echo "PROBE-RC=$?" ); }
+if [ -z "$PROBE_FN" ]; then bad "J0: _cc_currency_probe not found in update-skills.sh"; else
+  new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+  ln -s "$ORIGIN" "$ROOT/command-center.git"; git -C "$CO" remote set-url origin "$ROOT/command-center.git"
+  OUT="$(run_probe "$CO")"; printf '%s' "$OUT" | grep -q 'PROBE-RC=0' && ok "J1: a clean current checkout still returns 0" || bad "J1: clean checkout flagged: $OUT"
+  printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+  printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+  git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+  OUT="$(run_probe "$CO")"
+  if printf '%s' "$OUT" | grep -q 'PROBE-RC=1' && printf '%s' "$OUT" | grep -q 'unfinished earlier git operation'; then
+    ok "J2: a leftover merge makes the probe return 1 (a convergence trigger, so the recheck cannot exit before the gate)"
+  else bad "J2: leftover not counted as work: $OUT"; fi
+  GOUT="$(run_gate "$CO")"
+  [ ! -e "$CO/.git/MERGE_HEAD" ] && gate_proceeds "$GOUT" && ok "J3: the refresh gate then clears it and proceeds in the same roll" || bad "J3: gate did not recover"
+  OUT="$(run_probe "$CO")"; printf '%s' "$OUT" | grep -q 'unfinished earlier git operation' && bad "J4: still reported as a leftover" || ok "J4: probe no longer reports a leftover once recovered"
+fi
+
 hdr "C - static: no destructive git command in the new functions; update-only runs the recovery first"
-BODY="$(for f in cc_leftover_note_add cc_preserve_dir_ignore cc_recover_interrupted_state cc_merge_keep_client_edits; do extract_func "$f" "$INSTALLER"; done | sed 's/#.*$//')"
+BODY="$(for f in cc_leftover_note_add cc_preserve_dir_ignore cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits; do extract_func "$f" "$INSTALLER"; done | sed 's/#.*$//')"
 if [ -n "$BODY" ] && ! printf '%s\n' "$BODY" | grep -Eq 'reset[[:space:]]+--hard|checkout[[:space:]]+(-f|--force)|clean[[:space:]]+-|stash[[:space:]]+(drop|pop|clear)|branch[[:space:]]+-D|rm[[:space:]]+-rf'; then
   ok "C1: no reset --hard / checkout -f / clean / stash drop|pop|clear / branch -D / rm -rf"
 else bad "C1: new functions missing or contain a destructive command"; fi

@@ -313,6 +313,7 @@
     ],
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
@@ -324,6 +325,7 @@
     ],
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
@@ -3440,6 +3442,7 @@
      "cc-compat.json",
      "tests/unit/cc-runtime-preflight.test.py",
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/test-updater-traps-1-and-3.sh",
      "scripts/test-loop-protection-wiring.sh",
      "scripts/setup-weekly-update.sh",
@@ -3460,6 +3463,7 @@
      "cc-compat.json",
      "tests/unit/cc-runtime-preflight.test.py",
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/test-updater-traps-1-and-3.sh",
      "scripts/test-loop-protection-wiring.sh",
      "scripts/setup-weekly-update.sh",
@@ -6241,6 +6245,7 @@
     ],
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "update-skills.sh",
      "scripts/test-cc-update-leftovers.sh",
      "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"
@@ -6250,6 +6255,7 @@
     "branches": null,
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "update-skills.sh",
      "scripts/test-cc-update-leftovers.sh",
      "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"

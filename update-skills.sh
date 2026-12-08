@@ -7018,6 +7018,18 @@ u009_presentations_sync_check() {
     _untracked="$(printf '%s' "${_untracked:-0}" | tr -d '[:space:]')"
 
     _preserved=""
+    # ONB-CCLEFTOVERS: an interrupted earlier git operation (merge/rebase/cherry-pick/revert in
+    # progress, unmerged index) is WORK TO DO, not a state to wave through: the refresh gate
+    # clears it (client edits kept on a cc-rescue branch) and the refresh then proceeds. Return 1
+    # so a re-roll on a box already stamped current does not exit before that gate runs.
+    _lo_gd="$(git -C "$_d" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_lo_gd" ] && { [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh clears it (client edits kept) and runs in this roll."
+      _cc_write_marker "$_marker" "dirty" "$_d" "$_head" ""
+      return 1
+    fi
     if [ -n "$_dirty" ]; then
       # Local edits only block when upstream touched the same files.
       _ov=""; _ov_rc=2

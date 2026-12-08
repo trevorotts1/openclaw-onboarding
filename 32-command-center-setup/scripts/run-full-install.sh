@@ -1652,14 +1652,14 @@ cc_git_sync_to_default_branch() {
     current="$branch"
   fi
   local tgt="${CC_UPDATE_TARGET:-origin/$branch}"
-  cc_merge_keep_client_edits "$dir" "$tgt" || return 1
+  cc_merge_keep_client_edits "$dir" "$tgt" 2 || return 1
 
   if [[ "$current" != "$branch" ]]; then
     # Preserve any commits reachable only from an existing local main before
     # repointing it at the fully-merged current tip.
     if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch" \
        && ! git -C "$dir" merge-base --is-ancestor "refs/heads/$branch" HEAD; then
-      cc_merge_keep_client_edits "$dir" "refs/heads/$branch" || return 1
+      cc_merge_keep_client_edits "$dir" "refs/heads/$branch" 3 || return 1
     fi
     git -C "$dir" branch -f "$branch" HEAD >>"$LOG_FILE" 2>&1 || return 1
     git -C "$dir" checkout "$branch" >>"$LOG_FILE" 2>&1 || return 1
