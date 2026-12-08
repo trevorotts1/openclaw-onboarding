@@ -417,43 +417,54 @@ PY
 [ $? -eq 0 ] || fail=1
 
 # ===========================================================================
-# u6b: the shared-file unify step (link_shared_core_files) runs AFTER the one
-# conversion, so every head the conversion registers gets its AGENTS/TOOLS/USER
-# copies from the unify step in the SAME roll (spec WS2 item 2: "prove by test
-# that every new head has byte-identical AGENTS.md, TOOLS.md, USER.md after
-# it"). On main the conversion ran at :13855 (retire) and link_shared_core_files
-# at :14825 -- that ordering held; it is asserted here so a later reorder of
-# this file cannot silently break it.
+# u6b: item 2's full chain. The single conversion call must sit AFTER the
+# Command Center refresh (its retire proofs read that build) and BEFORE the
+# shared-file unify step, so every head it registers gets byte-identical
+# AGENTS.md, TOOLS.md and USER.md from link_shared_core_files in the SAME roll.
+# On main this fails two ways: the conversion is called twice (8711 add, 13855
+# retire) and the early add runs before the Command Center refresh, so heads
+# registered there are outside this ordering contract.
 # ===========================================================================
 python3 -I - "$US" <<'PY'
 import io, sys
 lines = io.open(sys.argv[1], encoding="utf-8").read().splitlines()
 start = next((i for i, l in enumerate(lines) if l.startswith("main() {")), 0)
-conv, unify = None, None
+conv, unify, cc_end = [], None, None
 for offset in range(start, len(lines)):
     stripped = lines[offset].strip()
+    # The Command Center refresh end is a comment marker; read it before the
+    # comment skip below.
+    if cc_end is None and "TRAP3-CC-BOOTSTRAP-BRANCH-END" in stripped:
+        cc_end = offset + 1
     if stripped.startswith("#") or "()" in stripped:
         continue
     code = stripped.split("#", 1)[0]
-    if conv is None and "oc_convert_core_company" in code:
-        conv = offset + 1
-    if unify is None and "link_shared_core_files" in code and code.strip().startswith("if link_shared_core_files"):
+    if "oc_convert_core_company" in code:
+        conv.append(offset + 1)
+    if unify is None and code.strip().startswith("if link_shared_core_files"):
         unify = offset + 1
 problems = []
-if conv is None:
-    problems.append("no conversion call in main()")
+if len(conv) != 1:
+    problems.append("exactly one conversion call is required for this ordering, found %d at %s"
+                    % (len(conv), conv))
 if unify is None:
     problems.append("no `if link_shared_core_files` step in main()")
-if conv and unify and unify < conv:
-    problems.append("link_shared_core_files (line %d) runs BEFORE the conversion (line %d): "
-                    "a new head would get no shared copies this roll"
-                    % (unify, conv))
+if cc_end is None:
+    problems.append("no Command Center refresh end marker in main()")
+if len(conv) == 1 and unify and cc_end:
+    if conv[0] < cc_end:
+        problems.append("the conversion (line %d) runs BEFORE the Command Center refresh "
+                        "ends (line %d)" % (conv[0], cc_end))
+    if conv[0] > unify:
+        problems.append("the conversion (line %d) runs AFTER the shared-file unify "
+                        "(line %d): a new head would get no shared copies this roll"
+                        % (conv[0], unify))
 if problems:
     for p in problems:
         print("FAIL u6b " + p)
     sys.exit(1)
-print("PASS u6b the shared-file unify step (line %d) runs after the conversion (line %d)"
-      % (unify, conv))
+print("PASS u6b one conversion (line %d) after the Command Center refresh (line %d), "
+      "before the shared-file unify (line %d)" % (conv[0], cc_end, unify))
 PY
 [ $? -eq 0 ] || fail=1
 
