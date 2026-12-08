@@ -30,13 +30,17 @@ fail=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
+extract_block() {  # $1 = BEGIN marker ; $2 = END marker; prints the block
+  awk -v b="$1" -v e="$2" 'index($0, b) == 1 { f = 1 } f { print } f && index($0, e) == 1 { exit }' "$US"
+}
 extract_fn() {
   awk -v n="$1" 'index($0, n "() {") == 1 { f = 1 } f { print } f && /^\}$/ { exit }' "$US"
 }
 
 # ---- paths and stand-ins ---------------------------------------------------
-mkdir -p "$T/skills/23-ai-workforce-blueprint" "$T/bin" "$T/box/logs" "$T/home"
-ln -s "$REPO/23-ai-workforce-blueprint/scripts" "$T/skills/23-ai-workforce-blueprint/scripts"
+# The skills dir holds ONLY this test's scripted converter: no symlink into the
+# checkout, so nothing here can ever write over the real tool.
+mkdir -p "$T/skills/23-ai-workforce-blueprint/scripts" "$T/bin" "$T/box/logs" "$T/home" "$T/tmp"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/openclaw"
 chmod +x "$T/bin/openclaw"
 
@@ -69,9 +73,7 @@ run_updater() {  # $1 = mode (full|add|check|off); rest = KEY=VAL env for the ru
   local mode="$1"; shift
   { echo 'set -u'
     echo '_OC_RUN_RECORD_STARTED_AT=""; _OC_RUN_RECORD_ARMED=1'
-    extract_fn oc_run_record_path
-    extract_fn oc_run_record_write
-    extract_fn oc_run_warn
+    extract_block '#=== BEGIN ONB-RUNRECORD ===' '#=== END ONB-RUNRECORD ==='
     extract_fn oc_convert_core_company
     echo 'oc_convert_core_company convert'
     echo 'oc_run_record_write running ""'

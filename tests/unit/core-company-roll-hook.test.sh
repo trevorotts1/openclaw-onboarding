@@ -31,6 +31,9 @@ fail=0
 ok() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
+extract_block() {  # $1 = BEGIN marker ; $2 = END marker; prints the block
+  awk -v b="$1" -v e="$2" 'index($0, b) == 1 { f = 1 } f { print } f && index($0, e) == 1 { exit }' "$US"
+}
 extract_fn() {  # $1 = function name; prints its definition from update-skills.sh
   awk -v n="$1" 'index($0, n "() {") == 1 { f = 1 } f { print } f && /^\}$/ { exit }' "$US"
 }
@@ -138,9 +141,7 @@ run_step() {  # $1 = box dir ; $2 = shell line to run ; $3.. = KEY=VAL env
   local box="$1" call="$2"; shift 2
   { echo 'set -u'
     echo '_OC_RUN_RECORD_STARTED_AT=""; _OC_RUN_RECORD_ARMED=1'
-    extract_fn oc_run_record_path
-    extract_fn oc_run_record_write
-    extract_fn oc_run_warn
+    extract_block '#=== BEGIN ONB-RUNRECORD ===' '#=== END ONB-RUNRECORD ==='
     extract_fn oc_departments_status
     extract_fn oc_departments_progress_running
     extract_fn oc_migrate_departments_to_ten
@@ -157,7 +158,7 @@ count_agents() {  # $1 box
   python3 -I -c 'import json,sys; e=(json.load(open(sys.argv[1]))["agents"] or {}).get("entries") or {}; print(len(e))' \
     "$1/openclaw.json"
 }
-box_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1); }
+box_sha() { (cd "$1" && find . -path ./logs -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1); }  # ./logs is the roll's own log dir, not box state
 status_word() { grep -o 'STATUS=[a-z-]*' <<<"$1" | tail -1 | cut -d= -f2; }
 record_status() {  # coreCompany.status from the record, or empty
   python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
@@ -274,7 +275,9 @@ OUT="$(STEP_PATH="$T/shims:$T/bin:$REAL_PATH" run_step "$B" "$CALL" \
   && ok "u7 OC_CORE_COMPANY=off invokes nothing and changes nothing" \
   || bad "u7 off mode invoked the tool or changed the box"
 
-# ---- u7 = check: read-only, box byte-identical, never applies ------------
+# ---- u7 = check: read-only, box byte-identical, never applies, and the plan
+# call is one the tool accepts (main passes --check, which the tool rejects:
+# defect 1, twice per roll).
 B="$T/box4"; make_box "$B" true; make_ten_tree "$B/workspace/departments"
 sha_before="$(box_sha "$B")"
 : > "$T/py.log"
@@ -283,6 +286,9 @@ OUT="$(STEP_PATH="$T/shims:$T/bin:$REAL_PATH" run_step "$B" "$CALL" \
 [ "$(box_sha "$B")" = "$sha_before" ] \
   && ok "u7 check mode changes nothing" || bad "u7 check mode changed the box"
 grep -q -- '--apply' "$T/py.log" && bad "u7 check mode applied" || ok "u7 check mode never applies"
+grep -Eq -- '--check|--role|--fix' "$T/py.log" \
+  && bad "u7 check mode passed a flag the tool rejects: $(grep -E -- '--check|--role|--fix' "$T/py.log" | head -1)" \
+  || ok "u7 check mode calls the plan with no flag the tool rejects"
 
 # ===========================================================================
 # u3: a refused conversion leaves a core-company entry in the record warnings.
