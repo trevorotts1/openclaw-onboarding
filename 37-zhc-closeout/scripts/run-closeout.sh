@@ -285,15 +285,6 @@ cc_card() {
     bash "$helper" "$sub" "$@" >>"$LOG_FILE" 2>&1 || true
 }
 
-fail_closeout() {
-  local reason="$1"
-  log "ERROR" "marking closeout failed: $reason"
-  state_set ".closeoutStatus = \"failed\" | .closeoutFailureReason = \"$reason\""
-  # FIX-S36-06: mark the closeout card blocked so the stall is visible (fail-soft).
-  cc_card blocked "$reason"
-  exit 1
-}
-
 # ---- preflight ----
 if [[ ! -f "$STATE_FILE" ]]; then
   log "ERROR" "no state file at $STATE_FILE -- nothing to close out"
@@ -417,21 +408,12 @@ if [[ -z "${NOTION_API_TOKEN:-}" ]]; then
   _zhc_skip_leg "notion" "NOTION_API_TOKEN not set"
 fi
 
-# PRD-2.8 / FIN-4: TELEGRAM GATEWAY PREFLIGHT, PASSIVE (FIN-A r2, supervisor-QC
-# defect 3). The old preflight sent a real "closeout gateway test" message to
-# the operator's chat on EVERY fire -- and it ran before the department-floor
-# gate that exits 0 for the 15-minute resume job to retry, so a box stuck at the
-# floor paged the operator once per fire, and a failed send blocked the whole
-# closeout. The delivery step's own confirmed send (send-telegram-celebration.sh,
-# slot-idempotent, messageId recorded in state) stays the health proof of
-# record: stage one is REQUIRED to reach the person, so its success is exactly
-# the check the spec asks for. What remains here is passive reachability:
-# an operator chat configured but no openclaw binary is a named skipped leg,
-# never a page and never a refusal.
-if [[ -n "${OPERATOR_CHAT_ID:-}" ]] && ! command -v openclaw >/dev/null 2>&1; then
-  log "WARN" "preflight: operator chat configured but openclaw not found -- delivery will retry; named in the operator summary"
-  _zhc_skip_leg "telegram-preflight" "openclaw binary not found at preflight"
-fi
+# PRD-2.8 / FIN-4: there is no Telegram gateway preflight here. The old one sent a
+# real "closeout gateway test" message on EVERY fire, and could page the operator
+# once per resume fire. The delivery step's own confirmed send
+# (send-telegram-celebration.sh, slot-idempotent, messageId recorded in state) is
+# the health proof of record: stage one must reach the person, so its success is
+# exactly the check the spec asks for.
 
 build_completed_at=$(state_get '.buildCompletedAt')
 if [[ -z "$build_completed_at" || "$build_completed_at" == "null" ]]; then
@@ -1017,11 +999,6 @@ GATE_INF2_RESULT=held
 GATE_VIDEO_RESULT=held
 GATE_NOTION_RESULT=held
 
-# Write set-level deliverable to state
-if [[ "$STEP_VISUAL_STATUS" == "ok" ]]; then
-  vi_urls=$(state_get '.visualIntelligenceUrls')
-  state_set ".closeoutDeliverables.visualIntelligenceUrls = $vi_urls" 2>/dev/null || true
-fi
 
 # ----------------------------------------------------------------------
 # STEP 2 -- Infographic #1 (Workforce Structure) -- STAGE ONE, drawn locally.
@@ -1475,10 +1452,10 @@ fi
 # FIN-A: a leg this run deliberately did not PRODUCE (missing kie.ai key, missing
 # Notion token, unfinished Command Center) is named here so the final status says
 # "partial" and the operator summary lists it. WARNING legs (routing defect,
-# provider probe, passive Telegram preflight) are NOT soft failures: they are
+# provider probe) are NOT soft failures: they are
 # reported in the operator summary and the closeout still reaches done. Nothing
 # here can turn a delivered stage one back.
-_skipped_json="$(state_get '.closeoutSkippedLegs // [] | map(.leg) | map(select(. != "routing" and . != "provider-probe" and . != "telegram-preflight"))')"
+_skipped_json="$(state_get '.closeoutSkippedLegs // [] | map(.leg) | map(select(. != "routing" and . != "provider-probe"))')"
 if [[ -n "$_skipped_json" && "$_skipped_json" != "null" && "$_skipped_json" != "[]" ]]; then
   while IFS= read -r _leg; do
     [[ -n "$_leg" ]] && soft_failed+=("$_leg")
