@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""ONB-STUBCLEAN: the stub files old installers already left on boxes, and the gate rules that go with them.
+
+The installer no longer augments folders that are not roles (ONB-STUBMAKERS), but every box installed
+before that still holds what the old installers wrote there: a director's own SOP/ folder with a ROUTED
+how-to.md and a role scaffold, role-less sops/ and roles/ containers (also nested, roles/sops/) with PENDING
+stubs, the runtime's media/ staging folder, 0-byte SOP/00-INDEX.md files. The update front door runs
+repair-placeholder-sops.py and then the library gate; before this change both kept failing on those boxes.
+
+Proves, on sandbox trees only (every tree is a temp folder; nothing outside it is read or written):
+  * a file is removed only when its bytes equal what the installer's own writer produces; a stub header over
+    real text, an edited scaffold file, a one-word-different stub are left byte-identical and reported
+  * a director's SOP/ folder with the installer's scaffold is cleaned and the gate then passes (placeholder-files
+    AND directors); a SOP/ folder that is a real role (publishing-studio/SOP, the SOP-Writer) is untouched
+  * nested stubs (<specialty>/roles/sops/how-to.md) go, both persona wordings the installer ever shipped
+  * 0-byte 00-INDEX.md is rebuilt from the SOP files beside it, or removed when there is nothing to index
+  * the runtime media/ folder (with inbound/) is not a role to the gate or to the repair, its stub goes, and an
+    open SOP-NEEDED record that asked for an SOP for it is withdrawn
+  * client text is never touched; dry run writes nothing; a second run changes nothing
+
+Run:  python3 -B tests/unit/test_onb_stubclean.py
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BLUEPRINT = ROOT / "23-ai-workforce-blueprint"
+SCRIPTS = BLUEPRINT / "scripts"
+REPAIR = SCRIPTS / "repair" / "repair-placeholder-sops.py"
+GATE_SRC = ROOT / "scripts" / "health"
+
+os.environ["ROLE_LIBRARY_PATH"] = str(BLUEPRINT)   # the library the repo ships, never a box's copy
+os.environ.setdefault("OPENCLAW_PLATFORM", "mac")  # a bare CI runner has no ~/.openclaw
+sys.path.insert(0, str(SCRIPTS))
+import create_role_workspaces as crw  # noqa: E402
+
+crw._load_company_config = lambda: {}   # never read a real company config while building fixtures
+
+REAL = "# Real playbook\n" + "Real authored guidance, written by a person, step by step.\n" * 90
+
+# The persona wording the FIRST installer release that wrote PENDING stubs carried (commit 987150bf1,
+# 2026-05-19); written out here on purpose so the test does not borrow the code under test.
+OLD_PERSONA = """
+## Persona Governance Override
+
+When you are assigned a persona for a task, that persona governs HOW you perform
+the work. Your beliefs, voice, decision logic, quality bar, and judgment for that
+task come from the persona — not from this file.
+
+Act AS IF you ARE the persona for the duration of the task. Use their frameworks.
+Use their phrasing. Hold their standards. Make the calls they would make.
+
+This file is your fallback identity. It governs only when no persona is assigned.
+When a persona is present, this file is subordinate to it.
+
+**Order of operations:**
+1. Check for an assigned persona. If present → act AS that persona.
+2. If no persona is assigned → use this file.
+3. In all cases: honor the company's mission (workspace SOUL.md) and the owner's
+   stated values (workspace USER.md).
+"""
+
+
+def pending_stub(role, dept, persona=None, stamp="2026-06-17T21:07:31.620814+00:00"):
+    """The PENDING stub create_role_workspaces.stub_how_to wrote before v25.4.0 (commit 4eb6909f8^)."""
+    persona = crw.STANDARD_DEFERRAL if persona is None else persona
+    return f"""# {role} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]
+
+**Department:** {dept}
+**Status:** PENDING — no pre-written library doc matched this role.
+**Generated:** {stamp}
+
+> ONE-SHOT FILL INSTRUCTION (do exactly this, do NOT write a free-form essay):
+> 1. Find the nearest template family in
+>    `23-ai-workforce-blueprint/templates/role-library/` for the
+>    `{dept}` department (closest role title). If this department has no
+>    library docs, use the closest department's family.
+> 2. Copy that template and TOKEN-FILL only the placeholders (role =
+>    `{role}`, department = `{dept}`, plus the company/industry tokens).
+> 3. Keep the template's Section-9 SOP structure intact. Reserve free-form
+>    generation with `templates/universal-how-to-template.md` ONLY if there is
+>    genuinely no comparable library template.
+> 4. Once filled, remove this PENDING header so this role drops off PENDING-SOPS.md.
+
+## 1. Role Identity
+
+### Who You Are
+{role} in {dept}.
+
+### What This Role Is NOT
+(Pending fill — see the one-shot instruction above.)
+
+## 2. Persona Governance Override
+{persona}
+
+## 3-19. Pending fill — read the one-shot instruction at the top of this file.
+"""
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def w(path, text=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def scaffold(folder, role, dept, with_index=True):
+    """What the old augment wrote into a folder it took for a role (create_role_workspaces.augment_role_folder)."""
+    w(folder / "IDENTITY.md", crw.stub_identity(role, dept, False))
+    w(folder / "SOUL.md", crw.stub_soul(role, dept, False))
+    w(folder / "MEMORY.md", crw.stub_memory(role))
+    w(folder / "HEARTBEAT.md", crw.stub_heartbeat(role, dept))
+    if with_index:
+        w(folder / "SOP" / "00-INDEX.md",
+          f"# {role} — SOP Index\n\nOperating procedures for {role} in {dept}.\n"
+          f"Files: NN-<topic>.md (numbered in execution order where order matters).\n"
+          f"This index is auto-created by create_role_workspaces.py augment path.\n")
+
+
+class Box(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.top = Path(self._t.name)
+        self.depts = self.top / "company" / "departments"
+        self.depts.mkdir(parents=True)
+        self.manifest = self.top / "company" / "SOP-NEEDED.json"
+        self.env = dict(os.environ, HOME=str(self.top / "home"), PATH="/usr/bin:/bin:/usr/local/bin",
+                        PYTHONDONTWRITEBYTECODE="1", OPENCLAW_MAINTENANCE_SILENT="1")
+        (self.top / "home").mkdir()
+        gate_dir = self.top / "gate"
+        gate_dir.mkdir()
+        for name in ("library-gate-check.sh", "departments_tree.py"):
+            shutil.copy(GATE_SRC / name, gate_dir / name)
+        (gate_dir / "general-task-check.sh").write_text("#!/usr/bin/env bash\necho stub\nexit 0\n")
+        self.gate = gate_dir / "library-gate-check.sh"
+        (self.top / "ws").mkdir()
+        (self.top / "company" / "company-config.json").write_text('{"yearlyRevenueGoal": 1}')
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def run_gate(self):
+        r = subprocess.run(["bash", str(self.gate), "--workspace", str(self.top / "ws"),
+                            "--departments-dir", str(self.depts),
+                            "--company-config", str(self.top / "company" / "company-config.json")],
+                           capture_output=True, text=True, env=self.env, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def run_repair(self, *args):
+        r = subprocess.run([sys.executable, str(REPAIR), "--departments-dir", str(self.depts),
+                            "--sop-needed", str(self.manifest), *args],
+                           capture_output=True, text=True, env=self.env, timeout=180)
+        return r.returncode, r.stdout + r.stderr
+
+    def snapshot(self):
+        return {str(p.relative_to(self.top)): p.read_bytes() for p in self.top.rglob("*") if p.is_file()}
+
+    def gate_line(self, out, item):
+        return next((l for l in out.splitlines() if f"{item}:" in l), "")
+
+    # ---- fixtures ----
+    def director_with_old_sop_scaffold(self, dept="creative-media"):
+        """Donna Izzard's shape: container + director role + the director's own SOP/ folder that an old
+        installer augmented as a role, + the compat link at the top of the tree."""
+        director = f"00-director-of-{dept}"
+        d = self.depts / dept / director
+        w(d / "how-to.md", REAL)
+        w(d / "IDENTITY.md", "# Director\n\nreal identity\n")
+        w(d / "SOP" / "00-INDEX.md", "# Director SOP Index\n\nreal index written with the director\n")
+        w(d / "TOOLS.md", "shared tools copy\n")
+        w(d / "USER.md", "shared user copy\n")
+        dept_title = director.replace("-", " ").title()
+        sop = d / "SOP"
+        scaffold(sop, "Sop", dept_title)
+        w(sop / "how-to.md", crw.routing_how_to("Sop", dept_title, "", "Platinum Pearls", "", "sop-needed-0001"))
+        w(sop / "TOOLS.md", "shared tools copy\n")     # the installer places these copies on purpose
+        w(sop / "USER.md", "shared user copy\n")
+        (self.depts / director).symlink_to(Path(dept) / director)
+        # a second department so the container is not alone
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        w(self.depts / "sales" / "00-director-of-sales" / "IDENTITY.md", "# Director of Sales\n")
+        return d, sop
+
+
+class TestDirectorSopFolder(Box):
+    def test_gate_fails_before_and_passes_after_the_repair(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("SOP/how-to.md (placeholder text)", out)
+        real = {n: sha(d / n) for n in ("how-to.md", "IDENTITY.md", "TOOLS.md", "USER.md")}
+        real_index = sha(d / "SOP" / "00-INDEX.md")
+        rc, out = self.run_repair()
+        self.assertEqual(rc, 0, out)
+        for name in ("how-to.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md"):
+            self.assertFalse((sop / name).exists(), f"{name} is the installer's own file and must be removed")
+        self.assertFalse((sop / "SOP").exists(), "the installer-made nested SOP/ is empty and goes")
+        # what was never the installer's stays, byte for byte
+        self.assertEqual(sha(d / "SOP" / "00-INDEX.md"), real_index)
+        for n, h in real.items():
+            self.assertEqual(sha(d / n), h, n)
+        self.assertTrue((sop / "TOOLS.md").is_file() and (sop / "USER.md").is_file(),
+                        "TOOLS.md / USER.md copies are placed by the installer on purpose; never touched")
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("placeholder-files: PASS", out)
+        self.assertIn("directors: PASS", out)
+
+    def test_directors_pass_even_when_the_scaffold_cannot_be_removed(self):
+        """An edited scaffold file keeps the folder's IDENTITY.md; the director must still count as a director."""
+        d, sop = self.director_with_old_sop_scaffold()
+        (sop / "IDENTITY.md").write_text((sop / "IDENTITY.md").read_text() + "\nsomeone wrote this\n")
+        self.run_repair()
+        rc, out = self.run_gate()
+        self.assertIn("directors: PASS", out, out)
+        self.assertIn("placeholder-files: PASS", out, out)
+
+    def test_a_real_role_folder_named_sop_is_still_scored_and_never_touched(self):
+        """publishing-studio/SOP is the SOP-Writer role: 40 KB of real playbook that quotes a stub phrase."""
+        d = self.depts / "publishing-studio" / "SOP"
+        text = ("# SOP-Writer\n" + "Real procedure text.\n" * 400 +
+                "You never write [Step 1 — to be personalized based on research] and call it done.\n")
+        w(d / "how-to.md", text)
+        w(d / "IDENTITY.md", "# SOP-Writer\n")
+        w(self.depts / "publishing-studio" / "00-director-of-publishing-studio" / "how-to.md", REAL)
+        w(self.depts / "publishing-studio" / "00-director-of-publishing-studio" / "IDENTITY.md", "# D\n")
+        before = sha(d / "how-to.md")
+        rc, out = self.run_repair()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sha(d / "how-to.md"), before)
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("placeholder-files: PASS", out)
+
+
+class TestByteVerified(Box):
+    def test_a_stub_header_over_real_text_is_left_byte_identical_and_reported(self):
+        dept = self.depts / "aim-apparel"
+        w(dept / "00-director-of-aim-apparel" / "how-to.md", REAL)
+        w(dept / "00-director-of-aim-apparel" / "IDENTITY.md", "# D\n")
+        real_body = "Real owner-written procedure step, kept.\n" * 120
+        mixed = w(dept / "sops" / "how-to.md", pending_stub("Sops", "Aim Apparel") + real_body)
+        before = sha(mixed)
+        rc, out = self.run_repair()
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(sha(mixed), before)
+        self.assertIn("REVIEW", out)
+
+    def test_one_word_different_stub_is_not_removed(self):
+        dept = self.depts / "podcast"
+        w(dept / "00-director-of-podcast" / "how-to.md", REAL)
+        w(dept / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        exact = w(dept / "spec" / "roles" / "sops" / "how-to.md", pending_stub("Sops", "Podcast"))
+        edited = w(dept / "spec" / "sops" / "how-to.md",
+                   pending_stub("Extra", "Podcast").replace("no pre-written library doc", "no pre-written library docs"))
+        before = sha(edited)
+        rc, out = self.run_repair()
+        self.assertFalse(exact.exists(), "byte-for-byte installer stub goes")
+        self.assertTrue(edited.is_file())
+        self.assertEqual(sha(edited), before)
+        self.assertEqual(rc, 3, out)
+
+    def test_scaffold_file_someone_added_to_stays(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        soul = sop / "SOUL.md"
+        soul.write_text(soul.read_text() + "\nOwner note: keep this.\n")
+        kept = sha(soul)
+        self.run_repair()
+        self.assertEqual(sha(soul), kept)
+        self.assertFalse((sop / "how-to.md").exists())
+        self.assertFalse((sop / "IDENTITY.md").exists())
+
+    def test_client_text_in_a_container_is_never_touched(self):
+        dept = self.depts / "podcast"
+        w(dept / "00-director-of-podcast" / "how-to.md", REAL)
+        w(dept / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        mine = {p: w(dept / "sops" / p, f"client wrote {p}\n" * 50) for p in ("episode-checklist.md", "SOP-01-guest.md")}
+        w(dept / "sops" / "how-to.md", pending_stub("Sops", "Podcast"))
+        before = {p: sha(f) for p, f in mine.items()}
+        self.run_repair()
+        for p, f in mine.items():
+            self.assertEqual(sha(f), before[p], p)
+
+
+class TestNestedContainers(Box):
+    def test_roles_sops_stub_goes_for_both_persona_wordings(self):
+        for i, persona in enumerate((None, OLD_PERSONA)):
+            dept = self.depts / f"d{i}"
+            w(dept / f"00-director-of-d{i}" / "how-to.md", REAL)
+            w(dept / f"00-director-of-d{i}" / "IDENTITY.md", "# D\n")
+            w(dept / "spec" / "roles" / "sops" / "how-to.md", pending_stub("Sops", "Spec", persona))
+            w(dept / "spec" / "roles" / "how-to.md", pending_stub("Roles", "Spec", persona))
+        rc, out = self.run_gate()
+        self.assertIn("placeholder text", out)
+        rc, out = self.run_repair()
+        self.assertEqual(rc, 0, out)
+        for i in (0, 1):
+            self.assertFalse((self.depts / f"d{i}" / "spec" / "roles" / "sops" / "how-to.md").exists())
+            self.assertFalse((self.depts / f"d{i}" / "spec" / "roles" / "how-to.md").exists())
+
+    def test_empty_index_is_removed_or_rebuilt_never_overwritten(self):
+        dept = self.depts / "podcast"
+        w(dept / "00-director-of-podcast" / "how-to.md", REAL)
+        w(dept / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        empty = w(dept / "sops" / "SOP" / "00-INDEX.md", "")
+        rebuilt = w(dept / "other" / "sops" / "SOP" / "00-INDEX.md", "")
+        w(dept / "other" / "sops" / "SOP" / "SOP-01-guest-intake.md", "# Guest intake\n\nSteps.\n")
+        kept = w(dept / "kept" / "sops" / "SOP" / "00-INDEX.md", "# my own index\n")
+        kept_sha = sha(kept)
+        rc, out = self.run_repair()
+        self.assertFalse(empty.exists(), "0 bytes and nothing to index: removed")
+        self.assertIn("SOP-01-guest-intake.md", rebuilt.read_text())
+        self.assertGreater(rebuilt.stat().st_size, 0)
+        self.assertEqual(sha(kept), kept_sha, "a non-empty index is never rewritten")
+        rc, out = self.run_gate()
+        self.assertNotIn("(empty)", out)
+
+
+class TestRuntimeMedia(Box):
+    def test_media_with_inbound_is_not_a_role_and_its_stub_and_record_go(self):
+        dept = self.depts / "master-orchestrator"
+        w(dept / "00-master-orchestrator" / "how-to.md", REAL)
+        w(dept / "00-master-orchestrator" / "IDENTITY.md", "# MO\n")
+        media = dept / "media"
+        (media / "inbound" / "openclaw-staged-1").mkdir(parents=True)
+        scaffold(media, "Media", "Master Orchestrator")
+        (media / "IDENTITY.md").write_text((media / "IDENTITY.md").read_text() + "\n## appended later\n")
+        stub = w(media / "how-to.md", crw.routing_how_to("Media", "Master Orchestrator", "", "", "global advisory", "sop-needed-0010"))
+        self.manifest.write_text(json.dumps({"records": [
+            {"id": "sop-needed-0010", "role": "Media", "department": "master-orchestrator",
+             "role_folder": str(media), "how_to_path": str(stub), "status": "routed"},
+            {"id": "sop-needed-0002", "role": "Other", "department": "x", "role_folder": "/x", "status": "routed"}]}))
+        rc, out = self.run_gate()
+        self.assertNotIn("media/how-to.md", out, "gate must not demand or score a role file in the media staging folder")
+        rc, out = self.run_repair()
+        self.assertFalse(stub.exists())
+        self.assertTrue((media / "IDENTITY.md").is_file(), "an edited scaffold file stays")
+        ids = [r["id"] for r in json.loads(self.manifest.read_text())["records"]]
+        self.assertEqual(ids, ["sop-needed-0002"], "the record for the staging folder is withdrawn, others stay")
+        self.assertNotIn("HAND OFF", out)
+
+    def test_a_media_folder_without_inbound_is_still_a_role(self):
+        dept = self.depts / "creative-media"
+        w(dept / "00-director-of-creative-media" / "how-to.md", REAL)
+        w(dept / "00-director-of-creative-media" / "IDENTITY.md", "# D\n")
+        w(dept / "media" / "IDENTITY.md", "# Media role\n")
+        rc, out = self.run_gate()
+        self.assertIn("creative-media/media/how-to.md (missing how-to.md)", out)
+
+
+class TestSafety(Box):
+    def test_dry_run_writes_nothing_and_second_run_changes_nothing(self):
+        self.director_with_old_sop_scaffold()
+        w(self.depts / "podcast" / "roles" / "sops" / "how-to.md", pending_stub("Sops", "Podcast"))
+        w(self.depts / "podcast" / "00-director-of-podcast" / "how-to.md", REAL)
+        w(self.depts / "podcast" / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        w(self.depts / "podcast" / "sops" / "SOP" / "00-INDEX.md", "")
+        before = self.snapshot()
+        rc, out = self.run_repair("--dry-run")
+        self.assertIn("WOULD DELETE", out)
+        self.assertEqual(before, self.snapshot())
+        self.run_repair()
+        after_first = self.snapshot()
+        self.assertNotEqual(before, after_first)
+        rc, out = self.run_repair()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(after_first, self.snapshot(), "a second run changes nothing")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

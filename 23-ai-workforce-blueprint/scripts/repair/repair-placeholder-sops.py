@@ -17,6 +17,16 @@ boilerplate:
   3. DELETE aggregate department-level stubs: a stub how-to.md sitting directly in a
      department folder or in a non-role container folder (sops/, scripts/, ...). Those
      belong to no role and nothing reads them.
+  3b. INSTALLER LEFTOVERS: old installers also augmented folders that are not roles (a director's own
+     SOP/ folder, a sops/ or roles/ container at any depth, intake/, the runtime's media/ staging folder).
+     A stub how-to.md there is deleted only when its bytes equal what the installer itself wrote (the
+     installer's writer is run again with the values read from the file; every persona wording it ever
+     shipped is tried), together with the role scaffold beside it that is byte-for-byte installer output
+     (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md, the SOP/00-INDEX.md of the installer-made nested SOP/).
+     Anything that differs by one byte (a stub header over real text, a scaffold file someone added to)
+     is left byte-identical and reported as "needs manual review". An open SOP-NEEDED.json record that
+     asked for an SOP for such a folder is withdrawn. A 0-byte SOP/00-INDEX.md is rebuilt from the SOP
+     files beside it (regenerate-sop-index.py's table) or, with nothing to index, removed.
   4. CONTAINERS OF ROLE DOCUMENTS: a folder named roles--from-<old-department> (what an old
      department merge left behind) is treated exactly like roles/: a folder of flat role
      documents (<role>.md) beside the old department's scaffold files, never a role folder of
@@ -52,7 +62,7 @@ A role file that merely mentions a signature, or has real content under a stub h
 reported as "needs manual review" and left alone; a devils-advocate file is never shortened (step 5). Symlinked how-to.md files are never
 touched. Nothing but how-to.md files (a thin devils-advocate one included), thin or placeholder role
 documents inside roles--from-* folders and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
-an aggregate stub how-to.md;
+an aggregate stub how-to.md, the byte-verified installer leftovers of step 3b and a 0-byte 00-INDEX.md;
 openclaw.json is never read or written. Idempotent: a second run changes nothing.
 
 Usage:
@@ -310,7 +320,7 @@ def iter_candidates(ddir, depts):
         yield dept, "aggregate", dept / "how-to.md"
         for sub in sorted(p for p in dept.iterdir() if p.is_dir() and not p.name.startswith(".")
                           and ".bak" not in p.name and p.name.lower() not in NOT_ROLES):
-            yield dept, ("aggregate" if is_container(sub.name) else "role"), sub / "how-to.md"
+            yield dept, ("aggregate" if is_container(sub.name) or is_runtime_media_dir(sub) or is_own_sop_folder(sub) else "role"), sub / "how-to.md"
 
 
 SCAFFOLD = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md",
@@ -476,11 +486,339 @@ def fill_devils_advocate(ddir, depts, apply, counts):
             log(f"ERROR {rel}: {e}")
 
 
+# --- installer leftovers in folders that are not roles ------------------------
+#
+# Old installers augmented folders that are not roles (a director's SOP/ folder, a role-less
+# sops/ or roles/ container, the runtime's media/ staging folder, intake/) as if they were roles.
+# Each got a stub how-to.md plus a role scaffold (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md and
+# an SOP/00-INDEX.md). The installer no longer does that (ONB-STUBMAKERS),
+# but the files stay on every box that was installed before.
+#
+# THE RULE: a file is removed only when its bytes are EXACTLY what the installer writes. The
+# installer's own writer is run again with the values read from the file and the result must equal the
+# file byte for byte (PENDING stubs: every persona-governance wording the installer ever shipped;
+# ROUTED notices: crw.routing_how_to; scaffold files: crw.stub_*). Anything else, a stub header over
+# real text, a scaffold file someone added to, a copy that differs from the original, is left
+# byte-identical and reported for review. TOOLS.md / USER.md / AGENTS.md copies are never touched (the
+# installer places those on purpose). Folders are never moved, renamed or removed (only the
+# installer-made nested SOP/ that holds nothing but its verified index is removed once it is empty).
+
+# The persona-governance wording create_role_workspaces.STANDARD_DEFERRAL / CEO_DEFERRAL had in
+# the first release that wrote PENDING stubs (v10.6.1, commit 987150bf1, 2026-05-19). The current
+# wording is crw's own constant. Boxes installed in between carry one or the other.
+_LEGACY_STANDARD_DEFERRAL = """
+## Persona Governance Override
+
+When you are assigned a persona for a task, that persona governs HOW you perform
+the work. Your beliefs, voice, decision logic, quality bar, and judgment for that
+task come from the persona — not from this file.
+
+Act AS IF you ARE the persona for the duration of the task. Use their frameworks.
+Use their phrasing. Hold their standards. Make the calls they would make.
+
+This file is your fallback identity. It governs only when no persona is assigned.
+When a persona is present, this file is subordinate to it.
+
+**Order of operations:**
+1. Check for an assigned persona. If present → act AS that persona.
+2. If no persona is assigned → use this file.
+3. In all cases: honor the company's mission (workspace SOUL.md) and the owner's
+   stated values (workspace USER.md).
+"""
+ROLE_PREFIX = re.compile(r"^\d+-")   # 00-director-of-<department>, 35-infographic-checklist
+
+
+def is_own_sop_folder(path):
+    """A SOP/ folder directly inside a role folder: that role's own procedures, never a role. A SOP/ folder
+    anywhere else can be a real role (publishing-studio/SOP is the SOP-Writer). Same test as
+    library-gate-check.sh _is_own_sop_dir."""
+    return path.name.lower() == "sop" and bool(ROLE_PREFIX.match(path.parent.name))
+
+
+_PENDING_TITLE = re.compile(r"^# (.+?) — how-to\.md \(stub\)  \[PENDING — FILL FROM LIBRARY\]\n")
+_ROUTED_TITLE = re.compile(r"^# (.+?) — how-to\.md  \[ROUTED — WORK HANDLED BY GENERAL-TASK\]\n")
+_NO_DESC = "(no description supplied in the install spec)"
+SCAFFOLD_FILES = ("IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md")
+
+
+def is_runtime_media_dir(path):
+    """media/ holding an inbound/ folder: the runtime's staging area for received files, not a role.
+    Same test as library-gate-check.sh _is_runtime_media_dir."""
+    return path.name.lower() == "media" and (path / "inbound").is_dir()
+
+
+def _field(text, name):
+    m = re.search(rf"^\*\*{name}:\*\* ?(.*)$", text, re.M)
+    return m.group(1) if m else None
+
+
+def _legacy_pending_stub(role, dept, generated, deferral):
+    """create_role_workspaces.stub_how_to as it was before v25.4.0 removed it (commit 4eb6909f8^)."""
+    return f"""# {role} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]
+
+**Department:** {dept}
+**Status:** PENDING — no pre-written library doc matched this role.
+**Generated:** {generated}
+
+> ONE-SHOT FILL INSTRUCTION (do exactly this, do NOT write a free-form essay):
+> 1. Find the nearest template family in
+>    `23-ai-workforce-blueprint/templates/role-library/` for the
+>    `{dept}` department (closest role title). If this department has no
+>    library docs, use the closest department's family.
+> 2. Copy that template and TOKEN-FILL only the placeholders (role =
+>    `{role}`, department = `{dept}`, plus the company/industry tokens).
+> 3. Keep the template's Section-9 SOP structure intact. Reserve free-form
+>    generation with `templates/universal-how-to-template.md` ONLY if there is
+>    genuinely no comparable library template.
+> 4. Once filled, remove this PENDING header so this role drops off PENDING-SOPS.md.
+
+## 1. Role Identity
+
+### Who You Are
+{role} in {dept}.
+
+### What This Role Is NOT
+(Pending fill — see the one-shot instruction above.)
+
+## 2. Persona Governance Override
+{deferral}
+
+## 3-19. Pending fill — read the one-shot instruction at the top of this file.
+"""
+
+
+def installer_stub_tokens(text):
+    """(kind, role, department) when ``text`` is byte-for-byte an installer stub how-to.md, else None.
+    kind is 'pending' (pre-v25.4.0 PENDING stub) or 'routed' (v25.4.0+ ROUTED notice)."""
+    m = _PENDING_TITLE.match(text)
+    if m:
+        role, dept, gen = m.group(1), _field(text, "Department"), _field(text, "Generated")
+        if dept is None or gen is None:
+            return None
+        defers = {crw.STANDARD_DEFERRAL, crw.CEO_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
+        if any(_legacy_pending_stub(role, dept, gen, d) == text for d in defers):
+            return "pending", role, dept
+        return None
+    m = _ROUTED_TITLE.match(text)
+    if m:
+        role, dept = m.group(1), _field(text, "Department")
+        company, industry = _field(text, "Company"), _field(text, "Industry")
+        rec = re.search(r"^\*\*SOP-needed record:\*\* `([^`]+)`", text, re.M)
+        d = re.search(r"^## Role description \(from the install spec\)\n\n(.*?)\n\n## Hard rules", text, re.S | re.M)
+        if None in (dept, company, industry) or not rec or not d:
+            return None
+        desc = "" if d.group(1) == _NO_DESC else d.group(1)
+        saved = crw._load_company_config
+        crw._load_company_config = lambda: {}   # the stub's own Company/Industry lines are the inputs
+        try:
+            again = crw.routing_how_to(role, dept, "", company, industry, rec.group(1), desc)
+        finally:
+            crw._load_company_config = saved
+        return ("routed", role, dept) if again == text else None
+    return None
+
+
+def _scaffold_text(name, role, dept, text):
+    """What the installer's augment writes for ``name`` in a folder called ``role`` under ``dept``,
+    or None when ``text`` is not that. The Generated stamp is the only free value; it is read from the file."""
+    stamp = re.search(r"^\*\*Generated:\*\* (\S+)$", text, re.M)
+    saved = crw._now_iso
+    try:
+        if stamp:
+            crw._now_iso = lambda s=stamp.group(1): s
+        for ceo in (False, True):
+            made = {"IDENTITY.md": lambda: crw.stub_identity(role, dept, ceo),
+                    "SOUL.md": lambda: crw.stub_soul(role, dept, ceo),
+                    "MEMORY.md": lambda: crw.stub_memory(role),
+                    "HEARTBEAT.md": lambda: crw.stub_heartbeat(role, dept)}[name]()
+            if made == text:
+                return made
+    finally:
+        crw._now_iso = saved
+    return None
+
+
+def _sop_index_text(role, dept):
+    """The 00-INDEX.md create_role_workspaces.augment_role_folder writes into a new SOP/ folder."""
+    return (f"# {role} — SOP Index\n\n"
+            f"Operating procedures for {role} in {dept}.\n"
+            f"Files: NN-<topic>.md (numbered in execution order where order matters).\n"
+            f"This index is auto-created by create_role_workspaces.py augment path.\n")
+
+
+def _readable_text(path):
+    try:
+        return path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _still_installer_file(f, how_to, role, dept):
+    """The exact test each file passed when it was selected, repeated right before it is deleted."""
+    body = _readable_text(f)
+    if body is None:
+        return False
+    if f == how_to:
+        return installer_stub_tokens(body) is not None
+    if f.name in SCAFFOLD_FILES:
+        return _scaffold_text(f.name, role, dept, body) is not None
+    if f.name == "00-INDEX.md":
+        return body == _sop_index_text(role, dept)
+    return False
+
+
+def _iter_non_role_folders(ddir, depts):
+    """Every folder (real path, once) under the departments tree that is not a role: a container named
+    in CONTAINERS, a role's own SOP/ folder, or the runtime media/ folder. Top-level links (the compat links of the
+    ten-department layout) are followed; nothing deeper is."""
+    seen = set()
+    tops = sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name)
+    for top in tops:
+        if depts and top.name not in depts:
+            continue
+        real_top = top.resolve()
+        if real_top in seen:
+            continue
+        seen.add(real_top)
+        for root, dirs, _files in os.walk(str(real_top), followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and ".bak" not in d
+                             and d.lower() != "memory")
+            here = Path(root)
+            if here != real_top and (here.name.lower() in CONTAINERS or is_runtime_media_dir(here)
+                                     or is_own_sop_folder(here)):
+                real = here.resolve()
+                if real not in seen:
+                    seen.add(real)
+                    yield real_top, here
+
+
+def _withdraw_records(manifest, folder, role, how_to):
+    """Drop the open SOP-NEEDED.json records that asked for an SOP for a folder that is not a role."""
+    gone = [r for r in manifest.records if r.get("status") != crw.SOP_NEEDED_AUTHORED
+            and (r.get("role_folder") == str(folder) or r.get("how_to_path") == str(how_to)
+                 or (str(r.get("role", "")).lower() == role.lower()
+                     and r.get("department") in (folder.parent.name, folder.parent.parent.name)))]
+    for r in gone:
+        manifest.records.remove(r)
+        manifest.dirty = True
+        log(f"WITHDREW SOP-NEEDED record {r.get('id')} ({r.get('role')}): {folder.name}/ is not a role")
+    return len(gone)
+
+
+def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
+    """Remove the installer's own stub how-to.md and role scaffold from folders that are not roles."""
+    for real_top, folder in _iter_non_role_folders(ddir, depts):
+        how_to = folder / "how-to.md"
+        rel = f"{real_top.name}/{folder.relative_to(real_top)}"
+        if not how_to.is_file() or how_to.is_symlink():
+            continue
+        text = _readable_text(how_to)
+        if text is None or not GATE_SIG.search(text[:600]):
+            continue
+        tokens = installer_stub_tokens(text)
+        if tokens is None:
+            continue   # not byte-for-byte the installer's stub: the main pass or the final sweep reports it
+        kind, role, dept = tokens
+        handled.add(how_to.resolve())
+        log(f"{'DELETE' if apply else 'WOULD DELETE'} installer {kind} stub {rel}/how-to.md")
+        counts["aggregate_stubs_deleted"] += 1
+        removals = []
+        for name in SCAFFOLD_FILES:
+            f = folder / name
+            body = _readable_text(f) if f.is_file() and not f.is_symlink() else None
+            if body is not None and _scaffold_text(name, role, dept, body) is not None:
+                removals.append(f)
+            elif f.is_file() or f.is_symlink():
+                counts["scaffold_files_kept"] += 1
+                log(f"KEEP {rel}/{name}: not byte-for-byte what the installer writes (left untouched, for review)")
+        index_dir = folder / "SOP"
+        index = index_dir / "00-INDEX.md"
+        if index.is_file() and not index.is_symlink() and _readable_text(index) == _sop_index_text(role, dept):
+            removals.append(index)
+        counts["scaffold_files_removed"] += len(removals)
+        for f in removals:
+            log(f"{'DELETE' if apply else 'WOULD DELETE'} installer scaffold {rel}/{f.relative_to(folder)}")
+        if apply:
+            for f in [how_to] + removals:
+                if not f.is_symlink() and _still_installer_file(f, how_to, role, dept):   # re-verify right before the write
+                    f.unlink()
+            try:
+                index_dir.rmdir()   # the installer-made SOP/ goes only when nothing else is in it
+            except OSError:
+                pass
+        counts["sop_records_withdrawn"] += _withdraw_records(manifest, folder, role, how_to) if apply else 0
+
+
+def sweep_unverified_stubs(ddir, depts, handled, mark_review):
+    """After every other step: a placeholder how-to.md still sitting in a folder that is not a role, and
+    not handled above, is not the installer's own stub byte for byte. Report it, once, for review."""
+    for real_top, folder in _iter_non_role_folders(ddir, depts):
+        how_to = folder / "how-to.md"
+        if how_to.is_symlink() or not how_to.is_file() or how_to.resolve() in handled:
+            continue
+        text = _readable_text(how_to)
+        if text is not None and GATE_SIG.search(text[:600]) and mark_review(how_to):
+            log(f"REVIEW {real_top.name}/{folder.relative_to(real_top)}/how-to.md: placeholder signature but not "
+                f"byte-for-byte the installer's stub -- left untouched")
+
+
+def fix_empty_indexes(ddir, depts, apply, counts):
+    """A 0-byte SOP/00-INDEX.md (an old writer left them) is rebuilt from the SOP files beside it with
+    regenerate-sop-index.py's own table, or removed when there is nothing to index. Only 0-byte files."""
+    spec = importlib.util.spec_from_file_location("regenerate_sop_index", S23 / "regenerate-sop-index.py")
+    regen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(regen)
+    seen = set()
+    for top in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name):
+        if depts and top.name not in depts:
+            continue
+        real_top = top.resolve()
+        if real_top in seen:
+            continue
+        seen.add(real_top)
+        for root, dirs, files in os.walk(str(real_top), followlinks=False):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and ".bak" not in d and d.lower() != "memory"]
+            if "00-INDEX.md" not in files:
+                continue
+            here = Path(root)
+            parts = [p.lower() for p in here.relative_to(real_top).parts]
+            idx = here / "00-INDEX.md"
+            if not any(p in ("sop", "sops", "_sops") for p in parts) or idx.is_symlink() or idx.stat().st_size != 0:
+                continue
+            rel = f"{real_top.name}/{idx.relative_to(real_top)}"
+            others = [f for f in sorted(here.glob("*.md")) if f.name != "00-INDEX.md" and f.is_file()]
+            if others:
+                text = regen.index_text(here, here.parent.name)
+                log(f"{'REBUILT' if apply else 'WOULD REBUILD'} empty index {rel} ({len(others)} SOPs)")
+                if apply and idx.stat().st_size == 0:
+                    write_atomic(idx, text)
+            else:
+                log(f"{'DELETE' if apply else 'WOULD DELETE'} empty index {rel} (0 bytes, no SOP beside it to index)")
+                if apply and idx.stat().st_size == 0:
+                    idx.unlink()
+            counts["empty_indexes_fixed"] += 1
+
+
 def repair(ddir, manifest, depts, apply):
     c = dict(scanned=0, placeholders=0, filled_from_library=0, handed_to_authoring=0,
              already_awaiting_authoring=0, aggregate_stubs_deleted=0, needs_manual_review=0,
              skipped_symlink=0, role_documents_checked=0, role_documents_filled=0,
              devils_advocate_filled=0, errors=0)
+    c.update(scaffold_files_removed=0, scaffold_files_kept=0, empty_indexes_fixed=0, sop_records_withdrawn=0)
+    reviewed = set()
+
+    def mark_review(path):
+        """Count a file once for manual review, however many passes reach it; True the first time."""
+        key = path.resolve()
+        if key in reviewed:
+            return False
+        reviewed.add(key)
+        c["needs_manual_review"] += 1
+        return True
+
+    handled = set()   # how-to.md files already dealt with (deleted, or would be in a dry run)
+    clean_installer_leftovers(ddir, manifest, depts, apply, c, handled)
+    fix_empty_indexes(ddir, depts, apply, c)
     for dept, kind, how_to in iter_candidates(ddir, depts):
         if not (how_to.is_file() or how_to.is_symlink()):
             continue
@@ -498,11 +836,12 @@ def repair(ddir, manifest, depts, apply):
                 continue
             c["placeholders"] += 1
             if found == "review" or (kind == "aggregate" and found != "stub"):
-                c["needs_manual_review"] += 1
-                log(f"REVIEW {rel}: signature present but not pure boilerplate -- left untouched")
+                if mark_review(how_to):
+                    log(f"REVIEW {rel}: signature present but not pure boilerplate -- left untouched")
                 continue
             if kind == "aggregate":
                 c["aggregate_stubs_deleted"] += 1
+                handled.add(how_to.resolve())
                 log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
                 if apply and classify(read(how_to)) == "stub":  # re-verify right before the write
                     how_to.unlink()
@@ -533,6 +872,7 @@ def repair(ddir, manifest, depts, apply):
         except (OSError, ValueError, KeyError) as e:
             c["errors"] += 1
             log(f"ERROR {rel}: {e}")
+    sweep_unverified_stubs(ddir, depts, handled, mark_review)
     fill_role_documents(ddir, depts, apply, c)
     fill_devils_advocate(ddir, depts, apply, c)
     return c
