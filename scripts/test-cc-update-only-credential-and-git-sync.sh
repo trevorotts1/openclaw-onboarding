@@ -116,7 +116,7 @@ extract_func() {
     $0 ~ pat { p=1 }
     p { print }
     p && /^}/ { exit }
-  ' "$file"
+  ' "$file" "$(dirname "$file")/cc-leftover-lib.sh" 2>/dev/null
 }
 
 FRAG="$(mktemp)"

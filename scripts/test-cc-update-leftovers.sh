@@ -19,6 +19,8 @@
 set -u
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALLER="${INSTALLER:-$REPO_ROOT/32-command-center-setup/scripts/run-full-install.sh}"
+UPDATER="${UPDATER:-$REPO_ROOT/update-skills.sh}"
+[ -f "$UPDATER" ] || { echo "FATAL: updater not found at $UPDATER"; exit 2; }
 [ -f "$INSTALLER" ] || { echo "FATAL: installer not found at $INSTALLER"; exit 2; }
 
 PASS=0; FAIL=0
@@ -34,7 +36,7 @@ git config --global user.name Test
 git config --global init.defaultBranch main
 
 extract_func() {
-  awk -v pat="^${1}\\\\(\\\\) \\\\{" '$0 ~ pat { p=1 } p { print } p && /^}/ { exit }' "$2"
+  awk -v pat="^${1}\\\\(\\\\) \\\\{" '$0 ~ pat { p=1 } p { print } p && /^}/ { exit }' "$2" "$(dirname "$2")/cc-leftover-lib.sh" 2>/dev/null
 }
 
 FRAG="$SANDBOX/frag.sh"
@@ -177,6 +179,98 @@ new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
 if run_recover "$CO" >/dev/null 2>&1 && [ -z "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ] \
    && [ ! -e "$CO/.client-preserved" ] && [ ! -e "$CO/.git/onboarding-cc-leftover-note.txt" ]; then
   ok "B4: nothing created on a clean checkout"; else bad "B4: clean checkout was disturbed"; fi
+
+# ── D. the REAL update-skills.sh gate (extracted verbatim between its CC-GATE markers) ──────────
+GATE_BLOCK="$(awk '/# >>> CC-GATE-BEGIN/{p=1;next} /# <<< CC-GATE-END/{p=0} p' "$UPDATER")"
+DIRTY_FN="$(extract_func cc_dirty_overlap "$UPDATER")"
+run_gate() { # $1=checkout. prints gate output; the LAST line says GATE-PROCEED when the refresh would run
+  ( LOG_FILE="$ROOT/gate.log"; _CC_DIR="$1"; _CC_RUN_INSTALL="$(dirname "$INSTALLER")/run-full-install.sh"
+    eval "$DIRTY_FN"
+    # the block ends inside `if [ -n "$_CC_DIRTY_STATUS" ]; then <skip messages>`; the real script's else branch is the refresh
+    eval "$GATE_BLOCK
+else
+  echo GATE-PROCEED
+fi" 2>&1 )
+}
+gate_proceeds() { printf '%s\n' "$1" | tail -n 1 | grep -q '^GATE-PROCEED$'; }
+add_untracked() { printf 'registry=https://example.invalid/\n_authToken=NOT-A-REAL-TOKEN\n' > "$1/.npmrc"; printf 'my notes\nline 2\n' > "$1/MY-NOTES.md"
+  cp -p "$1/.npmrc" "$ROOT/npmrc.orig"; cp -p "$1/MY-NOTES.md" "$ROOT/notes.orig"; }
+untracked_intact() { cmp -s "$ROOT/npmrc.orig" "$1/.npmrc" && cmp -s "$ROOT/notes.orig" "$1/MY-NOTES.md"; }
+latest_ok() { git -C "$1" merge-base --is-ancestor "$(git -C "$SEED" rev-parse main)" HEAD && [ -z "$(porcelain "$1")" ] && [ ! -e "$1/.git/MERGE_HEAD" ]; }
+
+hdr "D0 - the gate markers exist in update-skills.sh"
+if [ -n "$GATE_BLOCK" ] && [ -n "$DIRTY_FN" ]; then ok "D0: gate block found"; else bad "D0: no CC-GATE markers (the gate cannot run the recovery)"; fi
+
+hdr "D1 - Donna Izzard's shape: staged cron-prompt edit + conflicted file + untracked .npmrc; origin later deletes cron-prompt.txt"
+make_stash_pop_conflict
+printf 'cron prompt CLIENT STAGED EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" add cron-prompt.txt
+add_untracked "$CO"
+git -C "$SEED" rm -q cron-prompt.txt; printf 'v2\n' > "$SEED/main.txt"; git -C "$SEED" commit --quiet -am "remove cron-prompt.txt (v8.0.1)"; git -C "$SEED" push --quiet origin main
+OUT="$(run_gate "$CO")"
+if gate_proceeds "$OUT" && ! printf '%s' "$OUT" | grep -q 'SKIPPED'; then ok "D1a: gate does not skip (recovery ran before it)"; else bad "D1a: gate skipped the refresh: $(printf '%s' "$OUT" | head -3 | tr '\n' '|')"; fi
+printf '%s' "$OUT" | grep -q 'NOTE FOR OPERATOR (Command Center leftovers)' && ok "D1b: operator line printed by the gate" || bad "D1b: no operator line"
+untracked_intact "$CO" && ok "D1c: untracked .npmrc and MY-NOTES.md byte-identical" || bad "D1c: untracked files lost or changed"
+RB="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -1)"
+[ -n "$RB" ] && git -C "$CO" show "$RB:cron-prompt.txt" 2>/dev/null | grep -q 'CLIENT STAGED EDIT' && ! git -C "$CO" ls-tree -r --name-only "$RB" | grep -Eq '^(\.npmrc|MY-NOTES\.md)$' \
+  && ok "D1d: staged edit on $RB, untracked files NOT committed there" || bad "D1d: rescue branch wrong"
+if run_sync "$CO" >/dev/null 2>&1 && latest_ok "$CO" && untracked_intact "$CO"; then ok "D1e: update then completes to latest origin/main, untracked files still intact"; else bad "D1e: update did not complete cleanly"; fi
+
+hdr "D2 - stash-pop leftover after origin moved the same file again"
+make_stash_pop_conflict; add_untracked "$CO"
+printf 'logo=UPSTREAM-AGAIN\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am again; git -C "$SEED" push --quiet origin main
+STASHES="$(git -C "$CO" stash list | wc -l | tr -d ' ')"
+OUT="$(run_gate "$CO")"
+gate_proceeds "$OUT" && ok "D2a: gate proceeds" || bad "D2a: gate skipped"
+[ "$(git -C "$CO" stash list | wc -l | tr -d ' ')" = "$STASHES" ] && untracked_intact "$CO" && ok "D2b: stash kept, untracked intact" || bad "D2b: stash or untracked changed"
+run_sync "$CO" >/dev/null 2>&1 && latest_ok "$CO" && ok "D2c: update completes" || bad "D2c: update failed"
+
+hdr "D3 - in-progress merge, origin moved"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+add_untracked "$CO"
+printf 'logo=UPSTREAM2\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up2; git -C "$SEED" push --quiet origin main
+OUT="$(run_gate "$CO")"
+if [ -e "$CO/.git/MERGE_HEAD" ]; then bad "D3a: merge still in progress after the gate"; else ok "D3a: merge state cleared by the gate"; fi
+gate_proceeds "$OUT" && untracked_intact "$CO" && ok "D3b: gate proceeds, untracked intact" || bad "D3b: skipped or untracked changed"
+
+hdr "D4 - mixed conflict (client-edited deleted file + real content conflict): refused, nothing lost, untracked intact"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"; printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client edits"
+add_untracked "$CO"
+git -C "$SEED" rm -q cron-prompt.txt; printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+BEFORE="$(git -C "$CO" rev-parse HEAD)"
+if ! run_sync "$CO" >/dev/null 2>&1 && [ "$(git -C "$CO" rev-parse HEAD)" = "$BEFORE" ] && grep -q 'CLIENT EDIT' "$CO/cron-prompt.txt" \
+   && [ -z "$(porcelain "$CO")" ] && untracked_intact "$CO"; then ok "D4: refused, checkout exactly as it was"; else bad "D4: wrong handling"; fi
+
+hdr "D5 - clean checkout (untracked files only): gate proceeds, nothing created"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"; add_untracked "$CO"
+OUT="$(run_gate "$CO")"
+if gate_proceeds "$OUT" && [ -z "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ] && [ ! -e "$CO/.client-preserved" ] && untracked_intact "$CO"; then
+  ok "D5: left alone"; else bad "D5: clean checkout disturbed"; fi
+
+hdr "D6 - the gate stays strict for an ordinary uncommitted client edit upstream also changed"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT-UNCOMMITTED\nother=keep\n' > "$CO/logo-config.json"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+OUT="$(run_gate "$CO")"
+if ! gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'refresh SKIPPED' && grep -q 'CLIENT-UNCOMMITTED' "$CO/logo-config.json" && [ -z "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ]; then
+  ok "D6: still SKIPPED, edit untouched, no rescue branch"; else bad "D6: gate loosened or edit disturbed"; fi
+
+hdr "E - detached HEAD: merge of local main whose client edit upstream deleted (stages 1+3)"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" commit --quiet -am "client edit"
+origin_deletes_cron_prompt
+git -C "$CO" checkout -q --detach "$(git -C "$CO" rev-parse HEAD~1)"
+if run_sync "$CO" >/dev/null 2>&1 && latest_ok "$CO" && grep -q 'CLIENT EDIT' "$CO"/.client-preserved/cron-prompt.txt.* 2>/dev/null; then
+  ok "E1: detached-HEAD sync completes and keeps the client's copy"; else bad "E1: detached-HEAD sync refused or lost the copy"; fi
+
+hdr "F - linked worktree: .client-preserved is ignored through the common exclude file"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"; git -C "$CO" worktree add -q "$ROOT/wt" -b wtbranch
+mkdir -p "$ROOT/wt/.client-preserved"; : > "$ROOT/wt/.client-preserved/x"
+( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_preserve_dir_ignore "$ROOT/wt" )
+[ -z "$(git -C "$ROOT/wt" status --porcelain | grep client-preserved)" ] && ok "F1: not shown in git status" || bad "F1: .client-preserved shows in a linked worktree"
 
 hdr "C - static: no destructive git command in the new functions; update-only runs the recovery first"
 BODY="$(for f in cc_leftover_note_add cc_preserve_dir_ignore cc_recover_interrupted_state cc_merge_keep_client_edits; do extract_func "$f" "$INSTALLER"; done | sed 's/#.*$//')"

@@ -13181,6 +13181,32 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # is extracted verbatim and sourced standalone by
     # scripts/test-updater-traps-1-and-3.sh. A tree whose only difference is
     # untracked files pulls fine, so it is refreshed, not skipped.
+    # >>> CC-GATE-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
+    # ONB-CCLEFTOVERS: an interrupted earlier update (unmerged index, merge/rebase/cherry-pick in
+    # progress, stash-pop conflict) is tracked dirt to the gate below, so the refresh used to be
+    # SKIPPED and the installer's own recovery never ran. Run the SAME recovery first (the client's
+    # edits go to a cc-rescue/<stamp> branch plus copies; untracked files are never touched). The gate
+    # below is unchanged: ordinary uncommitted client edits are still judged exactly as before.
+    _CC_LEFTOVER_LIB="$(dirname "$_CC_RUN_INSTALL")/cc-leftover-lib.sh"
+    _CC_GD="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -f "$_CC_LEFTOVER_LIB" ] && [ -n "$_CC_GD" ] \
+       && { [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+            || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+            || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      if ( log() { printf '%s [%-5s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LOG_FILE"; }
+           source "$_CC_LEFTOVER_LIB" && cc_recover_interrupted_state "$_CC_DIR" ) >>"$LOG_FILE" 2>&1; then
+        echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
+      else
+        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — nothing was lost or discarded." >&2
+      fi
+      if [ -s "$_CC_GD/onboarding-cc-leftover-note.txt" ]; then
+        while IFS= read -r _cc_lo_line; do
+          [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+        done < "$_CC_GD/onboarding-cc-leftover-note.txt"
+        rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      fi
+    fi
     _CC_DIRTY_STATUS="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -v '^??' || true)"
     _CC_UNTRACKED_N="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -c '^??' || true)"
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
@@ -13213,6 +13239,7 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       echo "      git add -A && git commit      # to keep them" >&2
       echo "    then re-run the updater to pick up the Command Center refresh." >&2
       echo "    Skills content is current; the rest of this update continues normally." >&2
+    # <<< CC-GATE-END
     else
       # CONTRACT CHECK (WARN-only on an update roll). The CC ships
       # scripts/openclaw-contract-check.mjs, which proves the config/runtime
@@ -13304,6 +13331,12 @@ except Exception:
           echo "PENDING: skills content is current; interview launch prerequisites remain unresolved (this is not proof of a failed app deployment)." >&2
           echo "         Read the client-scoped interviewLaunch receipt and $OC_WORKSPACE_DEFAULT/.command-center-install.log; resume through this updater." >&2
           exit 8
+        fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line" >&2
+          done < "$_CC_LEFTOVER_NOTE_FILE"
         fi
         echo "FATAL: Command Center refresh failed or rolled back; skills content is current but CC web-app is NOT fully refreshed." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run the updater." >&2
