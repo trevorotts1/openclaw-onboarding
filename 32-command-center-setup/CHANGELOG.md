@@ -1,5 +1,9 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.90 - 2026-12-08 - fix(32): Command Center update leftovers (ONB-CCLEFTOVERS)
+
+- A client-edited file that upstream deleted is kept under `.client-preserved/`, and an interrupted earlier update (unmerged index, merge/rebase/cherry-pick/revert in progress) is saved on a `cc-rescue/<stamp>` branch plus plain copies, then cleared. A failed recovery makes the update-skills.sh gate skip the refresh; a client rename hit by an upstream deletion is refused; ignored or untracked client files are never overwritten; paths are read NUL-separated; the operator note lists only the client's own paths.
+
 ## v13.1.89 - 2026-12-07 - fix(32): the watchdog cron lookup reads a cron list larger than one environment string
 
 - `cc_watchdog_cron_lookup` passed `openclaw cron list --all --json` to Python in an environment variable; on Linux a string over 128 KB cannot be passed, so a big list read as unknown. It now travels on file descriptor 3. No other change.
