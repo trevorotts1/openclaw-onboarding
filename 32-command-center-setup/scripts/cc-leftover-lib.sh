@@ -177,7 +177,10 @@ cc_leftover_where() {
   fi
   if [[ $n -eq 1 ]]; then where="kept on git branch $where"
   elif [[ $n -gt 1 ]]; then where="kept on git branches $where"; fi
-  [[ -z "$fold" ]] || where="${where:+$where and }as a plain copy in $fold/"
+  if [[ -n "$fold" ]]; then
+    if [[ -L "$d/$fold/$p" ]]; then where="${where:+$where and }as a copy of the link in $fold/"
+    else where="${where:+$where and }as a plain copy in $fold/"; fi
+  fi
   printf '%s' "$where"
 }
 
@@ -198,6 +201,8 @@ cc_leftover_history_text() {
     if [[ $skip -eq 1 ]]; then i=$((i+1)); continue; fi
     if [[ -e "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" || -L "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" ]]; then fold=".client-preserved/leftover-$(cc_leftover_branch_stamp "$b")"; fi
     where="$(cc_leftover_where "$dir" "$p" "$fold" "$b")"
+    # a branch that records only the deletion holds no older version: do not name it for a deleted path
+    if cc_leftover_live_deleted "$dir" "$p" && [[ -z "$fold" ]] && ! git -C "$dir" cat-file -e "$b:$p" 2>/dev/null; then where=""; fi
     if cc_leftover_live_deleted "$dir" "$p"; then DELITEMS[${#DELITEMS[@]}]="$p${where:+ ($where)}"
     elif cc_leftover_live_edited "$dir" "$p"; then LIVEITEMS[${#LIVEITEMS[@]}]="$p${where:+ ($where)}"
     else ITEMS[${#ITEMS[@]}]="$p${where:+ ($where)}"; fi
@@ -632,7 +637,10 @@ cc_recover_interrupted_state() {
     isgone=0; for ch in ${GONE[@]+"${GONE[@]}"}; do [[ "$ch" == "$p" ]] && { isgone=1; break; }; done
     if [[ $isgone -eq 1 ]]; then
       # the client's newest change is the deletion (on the rescue branch); what an earlier attempt saved is the OLDER version
-      OLDG[${#OLDG[@]}]="$p${where:+ (the older version: $where)}"
+      # named only when an older version really exists: a copy folder, or a branch that holds content for the path
+      if [[ -n "$fold" ]] || { [[ -n "${LB2[$i]}" ]] && git -C "$dir" cat-file -e "${LB2[$i]}:$p" 2>/dev/null; }; then
+        OLDG[${#OLDG[@]}]="$p${where:+ (the older version: $where)}"
+      fi
     else
       LIVE[${#LIVE[@]}]="$p${where:+ ($where)}"
     fi
@@ -669,7 +677,7 @@ cc_recover_interrupted_state() {
   resc_note=""; [[ $rescue_reused -eq 0 ]] || resc_note=" (the tree an earlier attempt had already saved; that branch was reused)"
   kc=0; for p in ${KEPT[@]+"${KEPT[@]}"}; do cc_leftover_mode_only "$dir" "$rescue" "$p" || kc=1; done
   cp_note=""; [[ $kc -eq 0 ]] || cp_note=" and as copies in $keep"
-  cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state). The client's edits were kept on git branch '$rescue'$resc_note (git show $rescue)$cp_note; the checkout was cleaned and the update continued. $live_part$gone_note$up_note Untracked files were not touched. Nothing was dropped.$rb_note$hist_nf"
+  cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state). The client's edits were kept on git branch '$rescue'$resc_note (git show $rescue)$cp_note; the checkout was cleaned and the update continued.$live_part$gone_note$up_note Untracked files were not touched. Nothing was dropped.$rb_note$hist_nf"
   return 0
 }
 
@@ -755,7 +763,7 @@ cc_leftover_return_to() {
 # Any other conflict, including the reverse cases (the client DELETED a file the other side
 # changed), gets merge --abort and return 1: nothing is removed and nothing is claimed.
 cc_merge_keep_client_edits() {
-  local dir="$1" ref="$2" cstage="${3:-2}" want stamp f keep ent meta p st i n b up in_base
+  local lt dir="$1" ref="$2" cstage="${3:-2}" want stamp f keep ent meta p st i n b up in_base
   local -a PP=() SS=()
   case "$cstage" in 2|3) ;; *) return 1 ;; esac
   want="1$cstage"
@@ -795,7 +803,12 @@ cc_merge_keep_client_edits() {
     keep="$dir/.client-preserved/$f.$stamp"
     mkdir -p "$(dirname "$keep")" || { git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
     # the client's edited copy is the index stage named by <client_stage>; works whether or not the file is still on disk
-    git -C "$dir" show ":${cstage}:$f" >"$keep" 2>>"$LOG_FILE" || { rm -f "$keep"; git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+    # a client's re-pointed symlink is saved as a link (same target), not as a file holding the link text
+    if git -C "$dir" ls-files -u -z -- "$f" 2>/dev/null | tr '\0' '\n' | awk -F'[ \t]' -v s="$cstage" '$3==s && $1=="120000"{f=1} END{exit !f}'; then
+      lt="$(git -C "$dir" show ":${cstage}:$f" 2>>"$LOG_FILE")" && ln -s -- "$lt" "$keep" 2>>"$LOG_FILE" || { rm -f "$keep"; git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+    else
+      git -C "$dir" show ":${cstage}:$f" >"$keep" 2>>"$LOG_FILE" || { rm -f "$keep"; git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+    fi
   done
   for ((i=0; i<n; i++)); do
     f="${PP[$i]}"

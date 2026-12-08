@@ -888,6 +888,35 @@ roll_skips "X8Lb roll 3" "$CO" "$HEAD0"; OUT3="$LAST_GATE"
 if [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then ok "X8Lb roll 3: every branch named exists"; else bad "X8Lb roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1000)"; fi
 chmod 755 "$CO/cfg"
 
+hdr "X8Lc - the client deletes main.txt twice (roll 1 saved only the deletion); roll 3 succeeds and must not claim an older version of main.txt"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+rm -f "$CO/main.txt"
+roll_skips "X8Lc roll 1" "$CO" "$HEAD0"
+rm -f "$CO/main.txt"; : > "$CO/.git/index.lock"
+roll_skips "X8Lc roll 2" "$CO" "$HEAD0"
+rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && ! printf '%s' "$OUT3" | grep -q 'saved an older version' \
+   && ! printf '%s' "$OUT3" | grep -q 'main.txt (the older version' && printf '%s' "$OUT3" | grep -q 'main.txt' \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "X8Lc roll 3: no older version of main.txt is claimed (the earlier branch records only a deletion)"
+else bad "X8Lc roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1600)"; fi
+
+hdr "X8Ld - X8Lc plus a client edit before roll 3 (a new branch is made): still no older version of main.txt is claimed"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+rm -f "$CO/main.txt"
+roll_skips "X8Ld roll 1" "$CO" "$HEAD0"
+rm -f "$CO/main.txt"; : > "$CO/.git/index.lock"
+roll_skips "X8Ld roll 2" "$CO" "$HEAD0"
+rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
+printf 'export const a = 1; // CLIENT EDIT BEFORE ROLL 3\n' > "$CO/src/app/route.ts"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && ! printf '%s' "$OUT3" | grep -q 'saved an older version' \
+   && ! printf '%s' "$OUT3" | grep -q 'main.txt (the older version' \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "X8Ld roll 3: no older version of main.txt is claimed after a new rescue branch"
+else bad "X8Ld roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1600)"; fi
+
 hdr "CPI - a marker with checkout=changed but no reverted= path (only the index was rewritten): the skip text never says tracked files were returned"
 new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
 printf 'checkout=changed\nindex=replaced\n' > "$CO/$MARKER"
