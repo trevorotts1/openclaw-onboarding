@@ -598,7 +598,14 @@ def _legacy_pending_stub(role, dept, generated, deferral):
 
 
 _ISO_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00", re.ASCII)
-_RECORD_ID = re.compile(r"sop-needed-\d{4,}", re.ASCII)
+_RECORD_ID = re.compile(r"sop-needed-(\d{4,})", re.ASCII)
+
+
+def _installer_record_id(value):
+    """True only for the exact form create_role_workspaces.record_sop_needed and Manifest.next_id write:
+    f"sop-needed-{n:04d}" for its own integer n >= 1 ("sop-needed-0000" and "sop-needed-00007" are never written)."""
+    m = _RECORD_ID.fullmatch(value)
+    return bool(m) and int(m.group(1)) >= 1 and value == f"sop-needed-{int(m.group(1)):04d}"
 
 
 def _installer_timestamp(value):
@@ -683,7 +690,11 @@ def installer_stub_tokens(data, folder, ddir):
         role, dept, gen = m.group(1), _field(text, "Department"), _field(text, "Generated")
         if dept is None or gen is None or role not in roles or dept not in depts or not _installer_timestamp(gen):
             return None
-        defers = {crw.STANDARD_DEFERRAL, crw.CEO_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
+        # The installer set is_ceo (and so wrote CEO_DEFERRAL) only for the master-orchestrator role, whose
+        # folder is the un-numbered well-known name master-orchestrator; any other folder holds the standard wording.
+        defers = {crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
+        if folder.name.lower() == "master-orchestrator":
+            defers.add(crw.CEO_DEFERRAL)
         if any(_legacy_pending_stub(role, dept, gen, d).encode("utf-8") == data for d in defers):
             return "pending", role, dept
         return None
@@ -695,7 +706,7 @@ def installer_stub_tokens(data, folder, ddir):
         d = re.search(r"^## Role description \(from the install spec\)\n\n(.*?)\n\n## Hard rules", text, re.S | re.M)
         if None in (dept, company, industry) or not rec or not d:
             return None
-        if role not in roles or dept not in depts or not _RECORD_ID.fullmatch(rec.group(1)):
+        if role not in roles or dept not in depts or not _installer_record_id(rec.group(1)):
             return None
         if d.group(1) != _NO_DESC:
             return None   # an owner-supplied description is the owner's text (and lives in the SOP-NEEDED record): never auto-removed
@@ -958,7 +969,7 @@ def repair(ddir, manifest, depts, apply):
                     if classify(view) or GATE_SIG.search(view[:600]):
                         c["placeholders"] += 1
                         if mark_review(how_to):
-                            log(f"REVIEW {rel}: placeholder but not byte-for-byte the installer's stub -- left untouched")
+                            log(f"REVIEW {rel}: placeholder but not proven byte-for-byte the installer's stub (a ROUTED notice also needs a readable company-config.json with both an industry and a company-name key to prove its Company and Industry lines) -- left untouched")
                     continue
                 c["placeholders"] += 1
                 c["aggregate_stubs_deleted"] += 1

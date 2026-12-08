@@ -537,6 +537,15 @@ class TestRawByteMatrix(Box):
         name, d = dept_with_director()
         put("depth two behind a top-level link", d / "spec" / "intake", "Intake", "Spec")
         (self.depts / f"link-{name}").symlink_to(name)
+        name, d = dept_with_director()
+        put("director SOP/ with no top-level link", d / f"00-director-of-{name}" / "SOP", "Sop",
+            title_of(f"00-director-of-{name}"))
+        name, d = dept_with_director()
+        put("depth two sops/ behind a top-level link", d / "spec" / "sops", "Sops", "Spec")
+        (self.depts / f"link-{name}").symlink_to(name)
+        name, d = dept_with_director()
+        put("depth two intake/ with no link", d / "spec" / "intake", "Intake", "Spec")
+        self.assertEqual(len(placed), 15, "the matrix places exactly 15 placements")
         return placed
 
     def survive(self, make_stub, label):
@@ -792,6 +801,45 @@ class TestDirectorLinkIsARoleNotADepartment(Box):
                 before = (d / "how-to.md").read_bytes()
                 self.run_repair()
                 self.assertEqual((d / "how-to.md").read_bytes(), before, "the director's own how-to.md is untouched")
+
+
+class TestRecordIdAndPersonaSlotsAreInstallerForms(Box):
+    """Round 4 QC: a slot value the installer never writes is not an installer stub. The record id is
+    f"sop-needed-{n:04d}" for n >= 1 (create_role_workspaces.record_sop_needed / Manifest.next_id); the CEO persona
+    wording is written only for the master-orchestrator role (is_ceo)."""
+
+    def _one(self, rel, raw):
+        f = self.depts / rel
+        w(f, "")
+        f.write_bytes(raw)
+        self.run_repair()
+        return f
+
+    def test_record_id_forms_the_installer_never_writes_survive(self):
+        for i, rec in enumerate(("sop-needed-00007", "sop-needed-0000", "sop-needed-000000")):
+            with self.subTest(rec):
+                name = f"keep{'abc'[i]}"
+                w(self.depts / name / f"00-director-of-{name}" / "how-to.md", REAL)
+                f = self._one(f"{name}/sops/how-to.md", routed_notice("Sops", title_of(name), rec=rec).encode())
+                self.assertTrue(f.is_file(), f"{rec}: deleted although the installer never writes it")
+
+    def test_record_id_forms_the_installer_writes_are_deleted(self):
+        for i, rec in enumerate(("sop-needed-0001", "sop-needed-0007", "sop-needed-12345")):
+            with self.subTest(rec):
+                name = f"zone{i}"
+                w(self.depts / name / f"00-director-of-{name}" / "how-to.md", REAL)
+                f = self._one(f"{name}/sops/how-to.md", routed_notice("Sops", title_of(name), rec=rec).encode())
+                self.assertFalse(f.exists(), f"{rec}: an installer record id must still be removed")
+
+    def test_ceo_persona_wording_only_in_the_master_orchestrator_folder(self):
+        ceo = pending_stub("Sops", "Zone", crw.CEO_DEFERRAL, STAMP).encode()
+        w(self.depts / "zone" / "00-director-of-zone" / "how-to.md", REAL)
+        f = self._one("zone/sops/how-to.md", ceo)
+        self.assertTrue(f.is_file(), "CEO wording in a non-CEO folder is not an installer stub")
+        w(self.depts / "master-orchestrator" / "00-director-of-master-orchestrator" / "how-to.md", REAL)
+        g = self._one("master-orchestrator/how-to.md",
+                      pending_stub("Master Orchestrator", "Departments", crw.CEO_DEFERRAL, STAMP).encode())
+        self.assertFalse(g.exists(), "the master-orchestrator folder's own CEO-wording stub is still removed")
 
 
 if __name__ == "__main__":
