@@ -197,5 +197,41 @@ class ApplyRefusals(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class WorkflowTriggersCi(unittest.TestCase):
+    """GUARD (ONB-PINBOT): the default GITHUB_TOKEN never starts other workflows,
+    so the bump PR got no CI and the batch merger waited forever (#4119). The
+    workflow must either use PIN_FOLLOW_TOKEN for the push and PR, or explicitly
+    dispatch the PR workflows on the bump branch."""
+
+    _WF = _SCRIPT.parent.parent / ".github" / "workflows" / "cc-pin-follow.yml"
+
+    def _text(self):
+        return self._WF.read_text(encoding="utf-8")
+
+    def test_pat_is_used_for_push_and_pr(self):
+        s = self._text()
+        self.assertIn("token: ${{ secrets.PIN_FOLLOW_TOKEN || github.token }}", s)
+        self.assertIn("GH_TOKEN: ${{ secrets.PIN_FOLLOW_TOKEN || github.token }}", s)
+
+    def test_fallback_dispatches_ci_on_the_bump_branch(self):
+        s = self._text()
+        self.assertRegex(s, r"(?m)^\s+actions: write\b")
+        self.assertIn("gh workflow run", s)
+        self.assertIn("--ref cc-pin-bump", s)
+        self.assertIn("PIN_FOLLOW_TOKEN != ''", s)
+
+    def test_dispatch_step_runs_after_pr_step_and_only_for_real_runs(self):
+        s = self._text()
+        pr = s.index("gh pr create")
+        step = s.index("Start CI on the bump branch")
+        self.assertGreater(step, pr)
+        tail = s[step:]
+        self.assertIn("steps.decide.outputs.newer == 'true' && !inputs.dry_run", tail)
+
+    def test_schedule_has_a_redundant_trigger(self):
+        crons = re.findall(r'(?m)^\s+- cron: "([^"]+)"', self._text())
+        self.assertGreaterEqual(len(crons), 2, crons)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -39,6 +39,10 @@ on:
   schedule:
     # Hourly at :17 — off the :00/:30 marks every other automation uses.
     - cron: "17 * * * *"
+    # Second, offset trigger: GitHub silently drops scheduled runs under load
+    # (the :17 schedule went quiet for 11 hours on 2026-12-06/07). The
+    # concurrency group below and the compare step make a double run harmless.
+    - cron: "47 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -49,6 +53,8 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # actions:write lets the fallback step below start CI with `gh workflow run`.
+  actions: write
 
 concurrency:
   group: cc-pin-follow
@@ -224,3 +230,42 @@ jobs:
               --title "chore(cc-pin): follow Command Center ${NEWEST}" \
               --body-file "$body_file"
           fi
+
+      # GitHub does not start other workflows for pushes or PRs made with the
+      # default GITHUB_TOKEN, so without PIN_FOLLOW_TOKEN the bump PR would get
+      # no CI at all and the batch merger would wait forever. When no PAT is
+      # configured, start every PR-gating workflow that supports manual runs on
+      # the bump branch. workflow_dispatch and the default token ARE allowed to
+      # chain, and the check runs attach to the branch head the PR shows.
+      - name: Start CI on the bump branch when no PIN_FOLLOW_TOKEN is set
+        if: steps.decide.outputs.newer == 'true' && !inputs.dry_run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAVE_PAT: ${{ secrets.PIN_FOLLOW_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAVE_PAT" = "true" ]; then
+            echo "PIN_FOLLOW_TOKEN is set: the push/PR started CI natively; nothing to dispatch."
+            exit 0
+          fi
+          started=0; failed=0; skipped=""
+          for f in .github/workflows/*.yml; do
+            name=$(basename "$f")
+            [ "$name" = "cc-pin-follow.yml" ] && continue
+            grep -qE '^[[:space:]]+pull_request' "$f" || continue
+            if grep -q 'workflow_dispatch' "$f"; then
+              if gh workflow run "$name" --ref cc-pin-bump; then
+                started=$((started+1))
+              else
+                echo "::warning::could not dispatch $name"; failed=$((failed+1))
+              fi
+            else
+              skipped="$skipped $name"
+            fi
+          done
+          echo "dispatched $started PR workflow(s) on cc-pin-bump; $failed failed"
+          if [ -n "$skipped" ]; then
+            echo "::warning::these PR workflows have no workflow_dispatch and cannot start without PIN_FOLLOW_TOKEN:$skipped"
+          fi
+          [ "$failed" -eq 0 ] || exit 1
