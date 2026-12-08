@@ -791,14 +791,17 @@ def core_roster_expected(build_state):
         return None
     import core_roster  # sibling module; the marker is written by the build that ships it
     config_path = _openclaw_config_path()
-    config = {}
-    if config_path:
-        try:
-            config = json.loads(open(config_path, encoding="utf-8").read())
-        except (OSError, ValueError):
-            config = {}
-    bindings = config.get("bindings") if isinstance(config, dict) and \
-        isinstance(config.get("bindings"), list) else []
+    if not config_path:
+        # No settings file, no box: never run the CLI against a fixture HOME.
+        return list(core_roster.roster(build_state, config={}, jobs=[],
+                                       bindings=[])["expected_agents"])
+    try:
+        config = json.loads(open(config_path, encoding="utf-8").read())
+    except (OSError, ValueError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    bindings = config.get("bindings") if isinstance(config.get("bindings"), list) else []
     result = core_roster.roster(build_state, config=config, jobs=_cron_jobs(),
                                 bindings=bindings)
     return list(result["expected_agents"])

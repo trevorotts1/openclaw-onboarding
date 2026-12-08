@@ -930,10 +930,11 @@ def _cap_check(box, agents):
     version); the cap itself is applied by that tool's own step, so the note is
     recorded and the conversion proceeds.
     """
-    for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",
-                 HERE.parent.parent / "scripts" / "oc-sqlite-store-cap.py",
-                 Path(__file__).resolve().parent.parent.parent / "scripts"
-                 / "oc-sqlite-store-cap.py"):
+    # Only the copy delivered TO the box is run: the checkout's own copy probes
+    # the live build (npm prefix, gateway process) and must never be invoked
+    # against a test box or from a test. A box without the tool records that
+    # fact; the tool's own install step is what maintains the cap.
+    for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",):
         if cand.is_file():
             code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
@@ -1445,6 +1446,7 @@ def do_convert(box):
     pending = None
     failure = None
     deferred_heads = []
+    pending_detail = []
 
     def add_head_now(dept_id, head):
         """Register one head when the budget allows; defer it otherwise (item 10)."""
@@ -1474,8 +1476,10 @@ def do_convert(box):
                 folded += 1
             elif word == "retire-pending":
                 pending = pending or why
+                pending_detail.append((agent_id, why))
             else:
                 failure = failure or why
+                pending_detail.append((agent_id, why))
                 break
 
     # Pass 1, id order: departments that fold agents, each head registered then
@@ -1559,7 +1563,11 @@ def do_convert(box):
         reason = "scheduled jobs unread"
     else:
         reason = pending or "%d live, %d expected" % (len(live_now), len(expected_now))
-    receipt["pending"] = {"left": reason}
+    pending_rows = {}
+    for agent_id, why in pending_detail:
+        if agent_id:
+            pending_rows[agent_id] = why
+    receipt["pending"] = pending_rows or {"left": reason}
     flush_receipt(box, receipt)
     print("%s retire-pending: %s" % (P, reason))
     return _emit(box, "retire-pending", reason=reason, plan=plan2)

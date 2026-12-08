@@ -444,7 +444,8 @@ class Converter(unittest.TestCase):
         proc = self.run_conv(root, "--apply", "--phase", "convert")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         proc = self.run_conv(root, "--rollback", "--remove-heads")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Pre-conversion box again: the plan would change something -> "work".
+        self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
         after = self.entries(root)
         for agent_id, entry in entries_before.items():
             self.assertEqual(after.get(agent_id), entry, agent_id)
