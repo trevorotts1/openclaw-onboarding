@@ -152,16 +152,19 @@ class FixtureTruth(Base):
         self.assertTrue(os.path.isfile(SCRIPT))
         scan, _ = self.sites()
         self.assertGreater(cap.budget(70), cap.uniform_value(scan))
+        self.assertEqual(cap.uniform_value(scan), 64)
 
 
 class Budget(unittest.TestCase):
-    def test_formula(self):
-        self.assertEqual(cap.budget(0), 160)
-        self.assertEqual(cap.budget(54), 160)      # 2*54+32 = 140 -> floor
-        self.assertEqual(cap.budget(64), 160)      # 160
-        self.assertEqual(cap.budget(65), 162)
-        self.assertEqual(cap.budget(70), 172)      # the operator Mac
-        self.assertEqual(cap.budget(92), 216)
+    def test_budget_is_exactly_200_whatever_the_agent_count(self):
+        for n in (0, 1, 54, 64, 65, 70, 92, 500):
+            self.assertEqual(cap.budget(n), 200)
+        self.assertEqual(cap.TARGET_CAP, 200)
+
+    def test_real_need_is_reported_not_applied(self):
+        self.assertEqual(cap.real_need(70), 172)   # the operator Mac: 2 x 70 + 32
+        self.assertEqual(cap.real_need(54), 140)
+        self.assertEqual(cap.real_need(92), 216)   # above 200: reported only
 
     def test_agent_count_reads_folders_and_config(self):
         with tempfile.TemporaryDirectory() as t:
@@ -181,7 +184,7 @@ class ApplyPatch(Base):
         self.assertEqual(rc, 0, out)
         scan, tot = self.sites()
         self.assertEqual(tot, {"const": 5, "max_stores": 10, "reserve": 20, "pending": 10})
-        self.assertEqual(cap.uniform_value(scan), 172)
+        self.assertEqual(cap.uniform_value(scan), 200)
         self.assertEqual(sum(tot.values()), 45)
         after = tree_hash(self.dist, skip=(cap.MARKER_NAME,))
         self.assertEqual(after["unrelated.mjs"], before["unrelated.mjs"])
@@ -197,16 +200,22 @@ class ApplyPatch(Base):
         left = [f for _b, _d, fs in os.walk(self.dist) for f in fs if f.startswith(".sqlitecap-")]
         self.assertEqual(left, [])
 
-    def test_budget_follows_the_real_agent_count_and_floor(self):
+    def test_budget_is_200_for_a_small_box_and_a_huge_box(self):
         rc, _ = run(self.args("--no-restart", "--agents", "10"))
         self.assertEqual(rc, 0)
-        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 160)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
+
+    def test_box_needing_more_than_200_still_gets_exactly_200_and_a_warning(self):
+        rc, out = run(self.args("--no-restart", "--agents", "100"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
+        self.assertIn("above the fixed 200", out)
 
     def test_marker_records_version_budget_and_hashes(self):
         run(self.args("--no-restart"))
         m = json.load(open(os.path.join(self.dist, cap.MARKER_NAME)))
         self.assertEqual(m["openclaw_version"], "2026.12.5")
-        self.assertEqual(m["budget"], 172)
+        self.assertEqual(m["budget"], 200)
         self.assertEqual(m["previous_cap"], 64)
         self.assertEqual(len(m["files"]), 15)
         for rel, h in m["files"].items():
@@ -232,22 +241,25 @@ class ApplyPatch(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(tree_hash(self.dist), snap)
 
-    def test_more_agents_later_raises_from_our_own_budget(self):
+    def test_more_agents_later_does_not_change_the_number(self):
         run(self.args("--no-restart"))
+        snap = tree_hash(self.dist)
         rc, _ = run(self.args("--no-restart", "--agents", "100"))
         self.assertEqual(rc, 0)
-        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 232)
+        self.assertEqual(tree_hash(self.dist), snap)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
 
     def test_check_mode_writes_nothing_and_reports(self):
         before = tree_hash(self.dist)
         rc, out = run(self.args("--check"))
         self.assertEqual(rc, 10, out)
         self.assertIn("cap=64", out)
-        self.assertIn("needed=172", out)
+        self.assertIn("needed=200", out)
+        self.assertIn("need_over_200=false", out)
         self.assertEqual(tree_hash(self.dist), before)
         rc, out = run(self.args("--check", "--json"))
         j = json.loads(out)
-        self.assertEqual((j["cap"], j["needed"], j["status"], j["agents"]), (64, 172, "needs-patch", 70))
+        self.assertEqual((j["cap"], j["needed"], j["status"], j["agents"]), (64, 200, "needs-patch", 70))
         run(self.args("--no-restart"))
         rc, out = run(self.args("--check"))
         self.assertEqual(rc, 0, out)
@@ -326,8 +338,8 @@ class SettingSupported(Base):
         rc, out = run(self.args("--no-restart"))
         self.assertEqual(rc, 0, out)
         self.assertEqual(tree_hash(self.dist), before)
-        self.assertEqual(open(state).read().strip(), "172")
-        self.assertIn("config set database.sqlite.maxStores 172", open(log).read())
+        self.assertEqual(open(state).read().strip(), "200")
+        self.assertIn("config set database.sqlite.maxStores 200", open(log).read())
         # second run: value already covers the need -> no set call
         open(log, "w").close()
         rc, out = run(self.args("--no-restart"))
@@ -435,7 +447,7 @@ class FunctionalBroker(Base):
         self.assertEqual(rc, 0, out)
         for rel in RELS:
             r = self.admitted(rel)
-            self.assertEqual(r, {"n": 172, "failed": "overloaded"}, "patched " + rel)
+            self.assertEqual(r, {"n": 200, "failed": "overloaded"}, "patched " + rel)
             self.assertGreater(r["n"], 64)
 
 

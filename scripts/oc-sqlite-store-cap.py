@@ -9,14 +9,15 @@ PROBLEM
     old runtime generation still holds its handles, so the cap is crossed and every open fails
     with  "SqliteWorkerError: SQLite worker store capacity reached: code=overloaded"
     (15 of them at 11:38:50 AM Eastern, Dec 8 2026). Upstream: openclaw/openclaw #162497 (open,
-    P1), #192602 (closed duplicate; a local 64->160 patch for 92 agents worked); the PRs that
+    P1), #192602 (closed duplicate; a local 64->160 patch for 92 agents worked; this fleet uses exactly 200); the PRs that
     would have made it a setting (#182165, #185767) were closed unmerged.
 
 WHAT THIS DOES (in this order)
     1. If the installed OpenClaw has a real setting for the store budget
        (database.sqlite.maxStores) it sets THAT with `openclaw config set` and patches nothing.
     2. Otherwise it raises the cap in the installed dist by EXACT pattern match only, to a
-       budget computed from the box's real need (see budget()). Every site changes or none:
+       budget of exactly 200 (Trevor's order, Dec 8 2026, 2:15 PM Eastern: "Raise it to 200.").
+       Every site changes or none:
        when the count of patterns differs from what this OpenClaw version is known to carry
        (KNOWN_VERSIONS), or any file is partially patched, it REFUSES, changes nothing and
        prints a plain warning. Writes are atomic (temp file in the same folder, same mode,
@@ -63,8 +64,8 @@ TOOL_VERSION = "1.0.0"
 MARKER_NAME = ".onboarding-sqlite-cap.json"
 SETTING_KEY = "database.sqlite.maxStores"
 STOCK_CAP = 64
-FLOOR = 160
-SHARED_RESERVE = 32
+TARGET_CAP = 200  # Trevor's order: the new limit is exactly 200 on every box, never a computed number
+SHARED_RESERVE = 32  # used only by real_need(), which is reported, never applied
 HEALTH_TIMEOUT_DEFAULT = 300  # Big Fleet Roll SKILL section 7: never more than 5 minutes down
 
 # Exact patterns. Group 1 is always the number that is rewritten; nothing else is touched.
@@ -237,35 +238,27 @@ def count_agents(root, override=None):
     return max(on_disk, in_config), "max(agent folders=%d, agents.list=%d)" % (on_disk, in_config)
 
 
-def budget(agents):
-    """The store budget this box needs.
+def budget(agents=None):
+    """The store budget every box gets: exactly 200 (Trevor, Dec 8 2026 2:15 PM Eastern).
 
-    needed = max(160, 2 x agents + 32)
-
-    Evidence (OpenClaw 2026.12.5 installed dist, and the operator Mac's running gateway):
-      * One broker client per agent database: openclaw-agent.sqlite, opened through
-        SqliteWorkerBroker.open() -> reserveSqliteWorkerClient(this.clients, ..., 64, client)
-        (managed-handoff-runtime.mjs:102464); path built at managed-handoff-runtime.mjs:68201
-        (agents/<id>/agent/openclaw-agent.sqlite) and :76975.
-      * The per-agent generation-lock / generation-writer / reindex-lock .sqlite files exist on
-        disk (70 each on the operator Mac) but are NOT opened by 2026.12.5: they are weeks old
-        (Sep 4 / Oct 22 / Oct 28), no 2026.12.5 code opens them, and the reindex lock is an
-        in-process keyed task that only uses the file name in its error text
-        (dist/manager-vector-warning-l4ax1ELk.mjs:5, waitForMemoryReindexLock). They are
-        therefore not counted; an old build that did open them is covered by the doubling.
-      * x2: a model-runtime reload for all agents re-opens every agent database while the old
-        runtime generation still holds its handles (managed-handoff-runtime.mjs:102464-102478
-        reserve first, reclaim idle second), so peak clients = 2 x agents. That is the exact
-        event that failed 15 opens at 64 on Dec 8 11:38:50 AM Eastern (70 agents x 2 = 140).
-      * +32: shared stores admitted through the same broker. Live count on the operator Mac's
-        gateway (lsof): openclaw.sqlite x18, owner.sqlite x4, openclaw-quarantine.sqlite,
-        credentials.sqlite = 24; plus workboard/services/handoff databases opened on demand
-        (managed-handoff-runtime.mjs:70245, :175859, :195162).
-      * floor 160: the size of the local patch upstream reported working for 92 agents
-        (openclaw/openclaw #192602), and the minimum for this fleet's ~54 department agents.
-      Same budget for every broker copy: each worker thread has its own broker with its own cap.
+    The agent count is NOT an input. A box that would need more than 200 is reported by
+    real_need() in --check output (need_over_200=true); the number written is still 200.
     """
-    return max(FLOOR, 2 * int(agents) + SHARED_RESERVE)
+    return TARGET_CAP
+
+
+def real_need(agents):
+    """Reported only, never applied: the peak open-store count a model-runtime reload can reach.
+
+    One broker client per agent database (agents/<id>/agent/openclaw-agent.sqlite, opened through
+    SqliteWorkerBroker.open() -> reserveSqliteWorkerClient(this.clients, ..., 64, client),
+    managed-handoff-runtime.mjs:102464). A reload for all agents re-opens every agent database
+    while the old runtime generation still holds its handles (reserve first, reclaim idle second,
+    :102464-102478), so peak = 2 x agents, plus ~32 shared stores (openclaw.sqlite, owner.sqlite,
+    quarantine, credentials, workboard/services/handoff). The per-agent generation-lock,
+    generation-writer and reindex-lock files are not opened by 2026.12.5.
+    """
+    return 2 * int(agents) + SHARED_RESERVE
 
 
 # --------------------------------------------------------------------------- scanning
@@ -606,7 +599,8 @@ def build_state(args):
     scan = scan_dist(dist) if os.path.isdir(dist) else {}
     state = {"prefix": prefix, "prefix_source": how, "package": pkg, "dist": dist, "version": version,
              "root": root, "agents": agents, "agents_source": agents_how, "needed": need,
-             "formula": "max(%d, 2 x agents + %d)" % (FLOOR, SHARED_RESERVE), "scan": scan,
+             "formula": "fixed %d" % TARGET_CAP, "real_need": real_need(agents),
+             "need_over_200": real_need(agents) > TARGET_CAP, "scan": scan,
              "marker": read_marker(dist)}
     state["setting_supported"] = setting_supported(dist, list(scan)) if os.path.isdir(dist) else False
     return state
@@ -675,7 +669,7 @@ def summarize(state):
 
 def public(state):
     keep = ("status", "mode", "version", "prefix", "prefix_source", "root", "agents", "agents_source", "cap",
-            "needed", "formula", "reason", "note", "setting_supported", "restart_pending", "result")
+            "needed", "formula", "real_need", "need_over_200", "reason", "note", "setting_supported", "restart_pending", "result")
     out = {k: state[k] for k in keep if k in state}
     if state.get("scan"):
         out["broker_files"] = len(state["scan"])
@@ -697,6 +691,7 @@ def do_check(args):
     res = public(state)
     line = ("status=%s mode=%s openclaw=%s cap=%s needed=%s agents=%s" %
             (state["status"], state.get("mode"), state["version"], state["cap"], state["needed"], state["agents"]))
+    line += " real_peak_need=%s need_over_200=%s" % (state["real_need"], str(state["need_over_200"]).lower())
     if state.get("restart_pending"):
         line += " restart_pending=true"
     if state.get("reason"):
@@ -734,6 +729,9 @@ def do_apply(args):
         if args.json:
             print(json.dumps(public(state), sort_keys=True))
         return 0
+    if state.get("need_over_200"):
+        say("WARNING: this box's real peak need is %d stores (%d agents), above the fixed 200; "
+            "applying exactly 200 as ordered" % (state["real_need"], state["agents"]))
     health_url = "http://127.0.0.1:%d/healthz" % gateway_port(state["root"])
     window = float(os.environ.get("OC_SQLITECAP_HEALTH_TIMEOUT", HEALTH_TIMEOUT_DEFAULT))
     if state["mode"] == "setting":
