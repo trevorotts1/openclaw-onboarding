@@ -7,13 +7,15 @@ specialty, in the container branch and in the link branch of iter_specialties.
 Class 2: role names on disk that differ from the library title only by
 decoration resolve to the real library template; a template under 3072 bytes is
 never used to fill.
-Front door: author-missing-sops.py is run with --apply (without it the script is
-a dry run that exits 0, which used to be reported "ok" while nothing was authored).
+Front door: the role folder name reaches the matcher on every path the roll runs, and the
+front door runs author-missing-sops.py --deterministic-only: real template fills only, never
+model authoring, records still open are reported (exit 3), never "ok".
 
 Every tree is a sandbox under a temp folder. Run:
     python3 -B tests/unit/test_onb_stubmakers.py
 """
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -177,21 +179,133 @@ class MatcherAliases(_Sandbox):
         self.assertIn("no comparable template", how)
 
 
-class FrontDoorRunsTheRealAuthoringStep(unittest.TestCase):
-    def test_author_step_gets_apply_and_dry_run_is_not_ok(self):
+# Nicole Hill's real stubs (diagnosis 2026-12-07): container, department, folder, title on disk.
+NICOLE = [
+    ("creative-media", "presentations", "35-infographic-checklist", "Infographic Checklist"),
+    ("customer-success", "account-management", "03-email-deliverability",
+     "Email Deliverability"),
+    ("operations-delivery", "course-creator", "20-brainstorming-buddy-video",
+     "Brainstorming Buddy (NEW -- v12.1.0)"),
+    ("personal-assistance", "personal-assistant", "06-research-answers", "Research Answers"),
+    ("technology-automation", "engineering", "17-brainstorming-buddy-app-development",
+     "Brainstorming Buddy (NEW -- v12.1.0)"),
+]
+FILLED = NICOLE[1:]  # the four with a real template; infographic-checklist is under the floor
+
+
+def _routed(title, dept):
+    return crw.routing_how_to(title, dept.replace("-", " ").title(), dept, "Test Co", "Testing", "SOPN-1")
+
+
+def _py(script, *args, tmp):
+    import subprocess
+    env = dict(os.environ, ROLE_LIBRARY_PATH=str(BLUEPRINT), TMPDIR=str(tmp),
+               OPENCLAW_MAINTENANCE_SILENT="1")
+    r = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / script), *args],
+                       capture_output=True, text=True, env=env, timeout=300)
+    return r.returncode, (r.stderr or "") + (r.stdout or "")
+
+
+class NicoleFrontDoorOrder(unittest.TestCase):
+    """Hint-free front-door order on Nicole's real departments: repair with no hint
+    argument, then the author step in the front door's own mode."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.base = Path(self._t.name)
+        self.manifest = self.base / "SOP-NEEDED.json"
+        self.roles = {}
+        for container, dept, folder, title in NICOLE:
+            d = self.base / "departments" / container / dept / folder
+            _write(d / "how-to.md", _routed(title, dept))
+            self.roles[folder] = (container, dept, d)
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def test_repair_then_author_fills_four_and_refuses_infographic(self):
+        for container, dept, folder, _t in NICOLE:
+            rc, out = _py("repair/repair-placeholder-sops.py", "--departments-dir",
+                          str(self.base / "departments" / container),
+                          "--sop-needed", str(self.manifest), tmp=self.base)
+            self.assertIn(rc, (0, 3), out)
+        sizes = {}
+        for container, dept, folder, _t in FILLED:
+            text = self.roles[folder][2].joinpath("how-to.md").read_text(encoding="utf-8")
+            self.assertNotIn("ROUTED", text.splitlines()[1] if text.startswith("<!--") else text[:300], folder)
+            self.assertIn("workforce-provenance", text, folder)
+            sizes[folder] = len(text.encode("utf-8"))
+            self.assertGreaterEqual(sizes[folder], 3072, folder)
+        # about 19.8 KB, 20.0 KB, 97.2 KB, 40.4 KB (real templates, in library order of the list)
+        self.assertGreater(sizes["03-email-deliverability"], 90000)
+        self.assertGreater(sizes["06-research-answers"], 35000)
+        info = self.roles["35-infographic-checklist"][2] / "how-to.md"
+        self.assertIn("ROUTED", info.read_text(encoding="utf-8"))
+        rec = json.loads(self.manifest.read_text(encoding="utf-8"))["records"]
+        open_ = [r for r in rec if r.get("status") != "authored"]
+        self.assertEqual([r["role"] for r in open_], ["Infographic Checklist"])
+        # author step, front-door mode: nothing left to fill, one record still open -> exit 3
+        rc, out = _py("author-missing-sops.py", "--sop-needed", str(self.manifest),
+                      "--deterministic-only", tmp=self.base)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("gaps-left-for-human: 1 roles need authoring", out)
+        self.assertNotIn("sub-agent spawn", out)
+
+    def test_author_step_fills_template_records_without_any_model_call(self):
+        """NOT mocked: records the installer left open are filled from the real templates."""
+        recs = []
+        for n, (container, dept, folder, title) in enumerate(NICOLE):
+            recs.append({"id": f"SOPN-{n}", "role": title, "department": dept,
+                         "role_folder": str(self.roles[folder][2]), "status": "open",
+                         "reason": "no template matched"})
+        self.manifest.write_text(json.dumps({"records": recs}), encoding="utf-8")
+        mod = _load("author_missing_sops_under_test", "author-missing-sops.py")
+        for rec, (_c, _d, folder, _t) in zip(recs, NICOLE):
+            ok, why = mod.deterministic_fill(rec, None)
+            if folder == "35-infographic-checklist":
+                self.assertFalse(ok)
+                self.assertIn("below floor", why)
+                continue
+            self.assertTrue(ok, why)
+            self.assertIn("deterministic fill via", why)
+            text = (self.roles[folder][2] / "how-to.md").read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("<!-- workforce-provenance:"), folder)
+            self.assertEqual(text.splitlines()[0].count("\\n"), 0)  # real newline, not a literal \n
+            self.assertGreaterEqual(len(text.encode("utf-8")), 3072)
+
+    def test_deterministic_only_never_starts_model_authoring(self):
+        llama = self.base / "departments" / "technology-automation" / "engineering" / "09-llama-whisperer"
+        _write(llama / "how-to.md", _routed("Llama Whisperer", "engineering"))
+        recs = [{"id": "SOPN-9", "role": "Llama Whisperer", "department": "engineering",
+                 "role_folder": str(llama),
+                 "status": "open", "reason": "x"}]
+        self.manifest.write_text(json.dumps({"records": recs}), encoding="utf-8")
+        mod = _load("author_missing_sops_under_test2", "author-missing-sops.py")
+        mod.openclaw_available = lambda: (_ for _ in ()).throw(AssertionError("model path touched"))
+        mod.author_one_inline_queue = mod.author_one_subagent = \
+            lambda *a, **k: (_ for _ in ()).throw(AssertionError("model path touched"))
+        rc = mod.main(["--sop-needed", str(self.manifest), "--deterministic-only"])
+        self.assertEqual(rc, 3)
+        self.assertFalse((self.base / ".sop-author-queue").exists())
+
+
+class FrontDoorNeverStartsModelAuthoring(unittest.TestCase):
+    def test_author_step_is_deterministic_only(self):
         extra = {name: x for name, _p, x in oct4_frontdoor.REPAIR_PY}
-        self.assertIn("--apply", extra["author-missing-sops"])
+        self.assertEqual(extra["author-missing-sops"], ["--deterministic-only"])
+        self.assertNotIn("--apply", extra["author-missing-sops"])
+
+    def test_records_left_are_reported_not_ok(self):
         with tempfile.TemporaryDirectory() as td:
             skills = Path(td)
             rel = dict((n, p) for n, p, _x in oct4_frontdoor.REPAIR_PY)["author-missing-sops"]
             script = skills / rel
             script.parent.mkdir(parents=True)
-            # Behaves like the real script: no --apply is a dry run that exits 0;
-            # --apply with the inline queue exits 4.
-            script.write_text("import sys\nsys.exit(4 if '--apply' in sys.argv else 0)\n")
+            # Real contract: --deterministic-only with records left exits 3.
+            script.write_text("import sys\nsys.exit(3 if '--deterministic-only' in sys.argv else 4)\n")
             rep = oct4_frontdoor.run_repair_runner(skills)
             step = rep["steps"]["author-missing-sops"]
-            self.assertEqual(step["meaning"], "queued-inline-work", step)
+            self.assertEqual(step["meaning"], "gaps-left-for-human", step)
             self.assertNotEqual(rep["status"], "ok")
 
 

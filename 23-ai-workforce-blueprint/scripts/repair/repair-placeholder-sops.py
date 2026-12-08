@@ -189,9 +189,10 @@ class Manifest:
 
 # --- the repair --------------------------------------------------------------
 
-def library_fill(dept_dir, title, desc):
+def library_fill(dept_dir, title, desc, role_dir=None):
     """(text, why) from the nearest library template, or (None, reason)."""
-    doc, entry, how = fpm.nearest_template(title, dept_dir.name, CUTOFF, LIBRARY_CUTOFF)
+    doc, entry, how = fpm.nearest_template(title, dept_dir.name, CUTOFF, LIBRARY_CUTOFF,
+                                           slug_hint=role_dir.name if role_dir else None)
     if not doc:
         return None, how
     dept_name = dept_dir.name.replace("-", " ").title()
@@ -253,7 +254,7 @@ def repair(ddir, manifest, depts, apply):
             role_dir = how_to.parent
             title = fpm.role_title(role_dir)
             desc = owner_description(text) if found == "stub" else ""
-            new, why = library_fill(dept, title, desc)
+            new, why = library_fill(dept, title, desc, role_dir)
             if new is not None:
                 c["filled_from_library"] += 1
                 log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why})")

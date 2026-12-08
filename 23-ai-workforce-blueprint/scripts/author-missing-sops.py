@@ -50,6 +50,7 @@ EXIT CODES:
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -309,12 +310,14 @@ def deterministic_fill(record, departments_dir):
         # Already replaced (authored meanwhile) — never overwrite real content.
         return False, "how-to.md no longer a routing notice"
 
-    sys.path.insert(0, str(HERE))
     try:
-        import fill_pending_howtos as fph  # noqa: E402
-    except ImportError as e:
+        # The file is fill-pending-howtos.py (dashes), so it cannot be imported by name.
+        spec = importlib.util.spec_from_file_location("fill_pending_howtos", HERE / "fill-pending-howtos.py")
+        fph = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fph)
+    except Exception as e:  # noqa: BLE001 - report, never crash the run
         return False, f"fill-pending-howtos unavailable: {e}"
-    doc, entry, how = fph.nearest_template(title, dept_slug, 0.6, 0.85)
+    doc, entry, how = fph.nearest_template(title, dept_slug, 0.6, 0.85, slug_hint=role_dir.name)
     if not doc:
         return False, how
     dept_name = dept_slug.replace("-", " ").title()
@@ -326,7 +329,7 @@ def deterministic_fill(record, departments_dir):
               f"dept={entry.get('dept', '?')} content_sha={entry.get('content_sha', 'sha256:UNKNOWN')} "
               f"content_version={entry.get('content_version', '?')} "
               f"instantiated={datetime.now(timezone.utc).strftime('%Y-%m-%d')} "
-              f"generator=author-missing-sops.py match={how} -->\\n")
+              f"generator=author-missing-sops.py match={how} -->\n")
     tmp = how_to.with_name(f".how-to.md.tmp-{os.getpid()}")
     tmp.write_text(header + filled, encoding="utf-8")
     os.replace(tmp, how_to)
@@ -516,11 +519,38 @@ def finalize_record(record, sop_token_text, manifest_path, data):
 
 # ─── MAIN ─────────────────────────────────────────────────────────────────────
 
+def deterministic_only(open_recs, records, data, manifest_path, departments_dir):
+    """The update front door's mode: template fills only, no model, no queue, no spend."""
+    filled = 0
+    for r in open_recs:
+        ok, why = deterministic_fill(r, departments_dir)
+        if ok:
+            r["status"] = "authored"
+            r["authored_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            r["authored_via"] = "deterministic-fill"
+            save_manifest(manifest_path, data)
+            filled += 1
+            log(f"{r.get('id', '?')}: {why} -> authored")
+        else:
+            log(f"{r.get('id', '?')}: needs authoring ({why})")
+    remaining = [r for r in records if r.get("status") != "authored"]
+    log(f"deterministic-only: {filled} filled from templates, {len(remaining)} still need authoring")
+    if remaining:
+        log(f"gaps-left-for-human: {len(remaining)} roles need authoring "
+            "(run author-missing-sops.py --apply separately; the update never starts model authoring)")
+        return 3
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--sop-needed", help="path to SOP-NEEDED.json")
     ap.add_argument("--departments-dir", help="built workforce departments dir")
     ap.add_argument("--apply", action="store_true", help="perform the work (default: dry run)")
+    ap.add_argument("--deterministic-only", action="store_true",
+                    help="apply ONLY the no-model template fills; never start model authoring "
+                         "(no subagents, no inline queue). Records still open are reported and "
+                         "the exit code is 3.")
     ap.add_argument("--timeout-seconds", type=int, default=1800)
     ap.add_argument("--finalize", metavar="WORKFILE",
                     help="finalize one inline work file: read its SOP, QC, harvest, mark authored")
@@ -558,6 +588,9 @@ def main(argv=None):
                 departments_dir = str(Path(company) / "departments")
         except Exception:
             pass
+
+    if a.deterministic_only:
+        return deterministic_only(open_recs, records, data, manifest_path, departments_dir)
 
     if not a.apply:
         for r in open_recs:

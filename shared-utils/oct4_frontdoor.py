@@ -61,10 +61,11 @@ REPAIR_PY = (
      []),
     ("author-missing-sops",
      "23-ai-workforce-blueprint/scripts/author-missing-sops.py",
-     # author-missing-sops.py is a DRY RUN that exits 0 without --apply, which this
-     # stage used to report as "ok" while nothing was authored (Nicole/Monique/Donna
-     # roll, Dec 2026). The front door runs the real authoring step.
-     ["--apply"]),
+     # The update never starts language-model authoring (client credits, hours of
+     # wait, real templates replaced by model text): it runs only the deterministic
+     # template fills and reports records still needing authoring as exit 3
+     # (gaps-left-for-human), never "ok". Model authoring is a separate run.
+     ["--deterministic-only"]),
 )
 HEALTH_GATE_SH = "scripts/health/library-gate-check.sh"
 
