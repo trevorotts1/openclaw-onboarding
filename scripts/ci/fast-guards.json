@@ -6332,5 +6332,39 @@
     ]
    }
   }
+ },
+ {
+  "name": "onb-fastupdate-guard",
+  "was": "onb-fastupdate-guard.yml",
+  "script": "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "47-movie-producer/install.sh",
+     "tests/unit/onb-fastupdate.test.sh",
+     "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh",
+     "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "47-movie-producer/install.sh",
+     "tests/unit/onb-fastupdate.test.sh",
+     "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh",
+     "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh"
+    ]
+   }
+  }
  }
 ]

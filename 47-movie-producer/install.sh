@@ -32,6 +32,28 @@ SKILL_NAME="movie-producer"
 # re-verified the pipeline table against the new tree.
 OPENMONTAGE_PINNED_SHA="${OPENCLAW_OPENMONTAGE_SHA:-ce11f6a24f5c92e97d1461ffe1cd7a238dda1417}"
 
+# >>> SKILL47-PLATFORM-LIMIT-BEGIN (extracted verbatim by tests/unit/skill47-no-apt-platform-limit.test.sh)
+# skill47_render_libs_not_installable_here: exit 0 only when the Chromium system libraries
+# are missing AND this box cannot install them (Linux; no apt-get, or no rights to run it,
+# or apt-get update itself fails, e.g. a container). Exit 1 in every other case, so a real
+# failure on a box that CAN install them is still a failure.
+skill47_render_libs_not_installable_here() {
+  [ "$(uname -s 2>/dev/null)" = "Linux" ] || return 1
+  # libasound is the library the live container lacked; if it is present the cause is something else.
+  if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libasound\.so'; then
+    return 1
+  fi
+  command -v apt-get >/dev/null 2>&1 || return 0
+  local _sudo=""
+  if [ "$(id -u 2>/dev/null || echo 1)" != "0" ]; then
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then _sudo="sudo -n"; else return 0; fi
+  fi
+  # The package lists must be refreshable; if they are not, nothing can be installed.
+  $_sudo apt-get update -y >/dev/null 2>&1 || return 0
+  return 1
+}
+# <<< SKILL47-PLATFORM-LIMIT-END
+
 red()    { printf "\033[31mFAIL\033[0m %s\n" "$1"; }
 green()  { printf "\033[32mPASS\033[0m %s\n" "$1"; }
 yellow() { printf "\033[33mWARN\033[0m %s\n" "$1"; }
@@ -128,6 +150,20 @@ if [ "${SKILL47_SKIP_RENDER_PROVISION:-0}" = "1" ]; then
   yellow "SKILL47_SKIP_RENDER_PROVISION=1 — skipping render-runtime provisioning (free-path-only box)."
 else
   OPENCLAW_OPENMONTAGE_DIR="$OPENMONTAGE_DIR" bash "$SKILL_DIR/provision-render-deps.sh" || {
+    if skill47_render_libs_not_installable_here; then
+      # PLATFORM LIMITATION, not a broken install (ONB-FASTUPDATE). On a container with no
+      # apt rights the Chromium system libraries (libasound2 ...) can NEVER be installed by
+      # this script, so exiting 1 here made the updater withhold the .wired sentinel and
+      # repeat a full 104-minute content sync on every roll. Say it plainly and use the
+      # updater's existing "client input / not possible here" exit (78): the skill is
+      # recorded as waiting, not retried as a failure. NOTHING is pretended to be installed.
+      yellow "Skill 47 is NOT fully installed: the headless-Chromium system libraries cannot be installed on this box"
+      yellow "(Linux without apt rights, e.g. a container: apt-get update/install is not possible here)."
+      yellow "The Remotion / HyperFrames render paths will NOT work on this box. This is a platform limitation,"
+      yellow "not a failed install. The free ffmpeg + Kie paths do not need a browser."
+      yellow "To enable renders: build the image with the libraries (see Dockerfile) or run install.sh on a box with apt rights."
+      exit 78
+    fi
     red "Render-runtime provisioning FAILED (Remotion/HyperFrames/Chromium libs). Fix the errors"
     red "above, or set SKILL47_SKIP_RENDER_PROVISION=1 for a free-path-only install, then re-run"
     red "install.sh. (Piper is optional/opt-in and never causes this failure.)"
