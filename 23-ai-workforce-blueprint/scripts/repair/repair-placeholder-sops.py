@@ -240,11 +240,15 @@ def handoff_may_rewrite(raw, role_dir, ddir):
         return False
     m = _PENDING_TITLE.match(text)
     dept, generated = _field(text, "Department"), _field(text, "Generated")
-    if m and dept is not None and generated is not None and any(
+    roles, depts = _installer_names(role_dir, ddir)
+    # the Generated stamp, the role and the department fed back into the writer must be values the installer
+    # itself could have produced, or the match below would accept client words sitting in those fields
+    if m and dept is not None and generated is not None and _installer_timestamp(generated) \
+            and m.group(1) in roles and dept in depts and any(
             _legacy_pending_stub(m.group(1), dept, generated, d).encode("utf-8") == raw
             for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL)):
         return True
-    return _only_installer_lines(text)
+    return _only_installer_lines(text, depts)
 
 
 def _persona_lines():
@@ -273,7 +277,7 @@ _STUB_TITLE_LINE = re.compile(r"^# (.+?) (?:\u2014|-) how-to\.md(?: \(stub\))?  
                               r"(?:OWNER-REQUESTED CUSTOM ROLE (?:\u2014|-) )?FILL FROM LIBRARY\]$")
 
 
-def _only_installer_lines(text):
+def _only_installer_lines(text, depts):
     """True when every non-blank line of a PENDING stub is a line the installer's stub writers wrote, so that a
     HAND OFF cannot lose any client text: the title, '<role> in <department>.', the Department, Generated and
     Owner request fields (the owner description is carried into the SOP-NEEDED record) and the allowed lines, compared whole and exactly. A line added or changed anywhere makes this False."""
@@ -284,6 +288,11 @@ def _only_installer_lines(text):
         return False
     role, dept = m.group(1), _field(text, "Department")
     owner = _field(text, "Owner request")
+    # at most one Department line, exactly '**Department:** <name>' with a name the installer derives from the
+    # folders; any other Department line (extra, edited, with text added) is client text and makes this False
+    dept_lines = [l for l in lines if l.lstrip().startswith("**Department:**")]
+    if len(dept_lines) > 1 or (dept_lines and not (dept in depts and dept_lines[0] == f"**Department:** {dept}")):
+        return False
     allowed = set(_STATIC_LINES) | _persona_lines()
     for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL):
         allowed.update(x.strip() for x in _legacy_pending_stub(role, dept or "", "", d).splitlines() if x.strip())
@@ -294,7 +303,9 @@ def _only_installer_lines(text):
             in_what = s == "## What This Role Does"
         if not s or s in allowed:
             continue
-        if s.startswith("**Department:**") or (s.startswith("**Generated:**") and _installer_timestamp(s[14:].strip())):
+        if s.startswith("**Department:**"):
+            continue   # already vetted above: exactly one, exactly the installer's wording
+        if (s.startswith("**Generated:**") and _installer_timestamp(s[14:].strip())):
             continue
         if dept and s == f"{role} in {dept}." or (s.startswith("**Owner request:**") and owner):
             continue

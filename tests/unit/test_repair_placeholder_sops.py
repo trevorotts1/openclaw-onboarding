@@ -27,16 +27,16 @@ SCRIPT = ROOT / "23-ai-workforce-blueprint" / "scripts" / "repair" / "repair-pla
 
 STUB_HYPHEN = ("# {t} - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
                "**Status:** PENDING - no role-library template matched this role.\n")
-STUB_ORIGINAL = ("# {t} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]\n\n**Department:** X\n"
+STUB_ORIGINAL = ("# {t} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]\n\n**Department:** Showings\n"
                  "**Status:** PENDING — no pre-written library doc matched this role.\n\n"
-                 "## 1. Role Identity\n\n### Who You Are\n{t} in X.\n\n### What This Role Is NOT\n"
+                 "## 1. Role Identity\n\n### Who You Are\n{t} in Showings.\n\n### What This Role Is NOT\n"
                  "(Pending fill — see the one-shot instruction above.)\n\n## 2. Persona Governance Override\n"
                  "Defer to the governing persona.\n\n## 3-19. Pending fill — read the one-shot instruction.\n")
 STUB_OWNER = ("# {t} - how-to.md  [PENDING - OWNER-REQUESTED CUSTOM ROLE - FILL FROM LIBRARY]\n\n"
               "**Owner request:** Handle the quarterly vendor audit for the owner.\n"
               "**Status:** PENDING - owner-requested custom role.\n\n## What This Role Does\n\n"
               "Handle the quarterly vendor audit for the owner.\n")
-STUB_ADDROLE = ("# {t} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]\n\n**Department:** x\n"
+STUB_ADDROLE = ("# {t} — how-to.md (stub)  [PENDING — FILL FROM LIBRARY]\n\n**Department:** Showings\n"
                 "**Status:** PENDING — fill this file with the role's SOPs before assigning work.\n\n"
                 "## Quick-start\n1. Read IDENTITY.md to understand who this role is.\n"
                 "2. Read SOUL.md to understand the mission and values.\n\n## Responsibilities\n"
