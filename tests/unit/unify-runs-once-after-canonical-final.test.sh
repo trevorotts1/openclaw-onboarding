@@ -70,7 +70,7 @@ extract_function() {
 LIB="$SANDBOX/lib.sh"
 {
   for fn in oc_resolve_workspace_announced oc_file_size_bytes _strip_update_pending_sections \
-            _update_pending_flag_unchanged write_update_pending_flag link_shared_core_files; do
+            _update_pending_flag_unchanged write_update_pending_flag clear_update_pending_flag link_shared_core_files; do
     extract_function "$fn"; echo
   done
 } > "$LIB"
@@ -91,7 +91,7 @@ printf '# AGENTS.md\n\nOperator rulebook text.\n\nOPS-ONLY standing order that e
 printf 'ops identity\n' > "$DB/IDENTITY.md"
 printf 'sales identity\n' > "$DA/IDENTITY.md"
 
-roll() {  # roll <date> <version>
+roll() {  # roll <date> <version>|CLEAR  (CLEAR = the gate passed: remove the notice)
   local d="$1" v="$2"
   (
     set +e
@@ -108,7 +108,7 @@ roll() {  # roll <date> <version>
     note() { :; }; warn() { :; }
     date() { if [ "${1:-}" = "+%Y-%m-%d" ]; then echo "$d"; else command date "$@"; fi; }
     . "$LIB"
-    write_update_pending_flag "$v" "" >/dev/null 2>&1
+    if [ "$v" = CLEAR ]; then clear_update_pending_flag >/dev/null 2>&1; else write_update_pending_flag "$v" "" >/dev/null 2>&1; fi
     link_shared_core_files "$WS" >/dev/null 2>&1
   )
 }
@@ -169,6 +169,43 @@ if grep -q 'Skill Update to v28.0.2' "$WS/AGENTS.md" && ! grep -q 'Skill Update 
 else
   bad "D1 the new-version notice did not land / the copies did not follow"
 fi
+
+# ------------------- E. the notice REMOVED (gate went green), then clean updates ----
+echo "== E. notice removed: two identical clean updates in a row rewrite nothing =="
+roll 2026-12-09 CLEAR
+snapshot "$SANDBOX/c1.txt"
+roll 2026-12-10 CLEAR
+snapshot "$SANDBOX/c2.txt"
+roll 2026-12-11 CLEAR
+snapshot "$SANDBOX/c3.txt"
+if diff -q "$SANDBOX/c1.txt" "$SANDBOX/c2.txt" >/dev/null 2>&1 && diff -q "$SANDBOX/c2.txt" "$SANDBOX/c3.txt" >/dev/null 2>&1; then
+  ok "E1 after the notice is removed, the next two clean updates change nothing (no rewrite, no backup, no copy)"
+else
+  bad "E1 a clean update after the removal wrote files:"
+  diff "$SANDBOX/c1.txt" "$SANDBOX/c2.txt" | sed 's/^/        /' | cut -c1-170 | head -20
+  diff "$SANDBOX/c2.txt" "$SANDBOX/c3.txt" | sed 's/^/        /' | cut -c1-170 | head -20
+fi
+grep -q 'UPDATE PENDING' "$WS/AGENTS.md" && bad "E2 a notice is still in the canonical file" || ok "E2 the notice is gone from the canonical file"
+[ "$(tail -c 2 "$WS/AGENTS.md" | od -An -c | tr -d ' ')" != '\n\n' ] && [ -n "$(tail -n 1 "$WS/AGENTS.md")" ] \
+  && ok "E3 the file ends in exactly one newline after the removal" || bad "E3 the file ends in a blank line after the removal"
+cmp -s "$WS/AGENTS.md" "$DA/AGENTS.md" && cmp -s "$WS/AGENTS.md" "$DB/AGENTS.md" \
+  && ok "E4 department copies match the canonical file after the removal" || bad "E4 department copy differs after the removal"
+
+# --------------------- F. a notice ADDED to a clean file, then the same update again ----
+echo "== F. notice added to a clean file: the identical update again rewrites nothing =="
+roll 2026-12-12 v28.0.3
+snapshot "$SANDBOX/n1.txt"
+roll 2026-12-13 v28.0.3
+snapshot "$SANDBOX/n2.txt"
+diff -q "$SANDBOX/n1.txt" "$SANDBOX/n2.txt" >/dev/null 2>&1 \
+  && ok "F1 first-time notice, then the identical update: nothing rewritten" \
+  || { bad "F1 the identical update after a first-time notice wrote files:"; diff "$SANDBOX/n1.txt" "$SANDBOX/n2.txt" | sed 's/^/        /' | cut -c1-170 | head -20; }
+cmp -s "$WS/AGENTS.md" "$DA/AGENTS.md" && cmp -s "$WS/AGENTS.md" "$DB/AGENTS.md" \
+  && ok "F2 department copies match after the added notice" || bad "F2 department copy differs after the added notice"
+# and the full cycle again: remove it once more, then two clean updates are quiet
+roll 2026-12-14 CLEAR; roll 2026-12-15 CLEAR; snapshot "$SANDBOX/d1.txt"; roll 2026-12-16 CLEAR; snapshot "$SANDBOX/d2.txt"
+diff -q "$SANDBOX/d1.txt" "$SANDBOX/d2.txt" >/dev/null 2>&1 \
+  && ok "F3 add, remove, clean, clean: quiet" || bad "F3 a clean update after add+remove wrote files"
 
 echo ""
 echo "=== unify-runs-once-after-canonical-final: $PASS passed, $FAIL failed ==="

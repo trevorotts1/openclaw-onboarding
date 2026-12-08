@@ -2112,6 +2112,16 @@ new = stripped
 # Collapse >2 blank lines left behind.
 new = re.sub(r'\n{3,}', '\n\n', new)
 
+# BYTE-STABLE ENDING (ONB-UNIFYORDER round 3). Removing a section that sat at
+# the end of the file leaves it ending in blank lines ('-->\n\n'). Skill 38
+# renders a notice-free file ending in exactly ONE newline, so the next update
+# rewrote the canonical file (and every department copy) to drop the extra
+# blank line. Whenever this strip removed something, end the file with exactly
+# one newline, so the clear path, the replace path and the write path all leave
+# the same bytes. Trailing blank lines only; the check below proves it.
+if new.strip():
+    new = new.rstrip("\n") + "\n"
+
 # The collapse above is allowed to touch blank lines and nothing else.
 if "".join(new.split()) != "".join(stripped.split()):
     die("internal check failed: collapsing blank lines changed real content.\n"
