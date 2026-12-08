@@ -89,13 +89,19 @@ def _db_max_migration(db_path: str) -> str | None:
 
 
 def _stale_database(db_path: str) -> tuple[int, str] | None:
-    """(checkout id, db id) when the database is behind the checkout, else None."""
+    """(checkout id, db id) when the database is behind the checkout, else None.
+
+    Only the box's OWN statement of its checkout (`.command-center-state`'s
+    `dir=`) is used. Without it there is no checkout to compare against, and
+    guessing one from the database's parent folders would invent a verdict —
+    so the staleness gate simply does not fire."""
     db_id = _db_max_migration(db_path)
     if db_id is None or not str(db_id).isdigit():
         return None
     state_dir = _state_dir_candidate()
-    checkout = _checkout_max_migration(state_dir if state_dir else
-                                       Path(db_path).resolve().parent.parent.parent)
+    if state_dir is None:
+        return None
+    checkout = _checkout_max_migration(state_dir)
     if checkout is None or int(db_id) >= checkout:
         return None
     return checkout, int(db_id)
