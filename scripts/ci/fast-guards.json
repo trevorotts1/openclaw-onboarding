@@ -3366,6 +3366,34 @@
   }
  },
  {
+  "name": "updater-run-record-guard",
+  "was": "updater-run-record-guard.yml",
+  "script": "scripts/ci/fast-guards.d/updater-run-record-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "tests/unit/update-skills-run-record.test.sh",
+     "scripts/ci/fast-guards.d/updater-run-record-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "tests/unit/update-skills-run-record.test.sh",
+     "scripts/ci/fast-guards.d/updater-run-record-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "updater-skill-box-state-guard",
   "was": "updater-skill-box-state-guard.yml",
   "script": "scripts/ci/fast-guards.d/updater-skill-box-state-guard.sh",

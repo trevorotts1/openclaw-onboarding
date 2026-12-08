@@ -107,12 +107,96 @@ def pending_roles(departments_dir, depts=None):
     return out
 
 
-def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85):
+# Words a library title may carry on top of the short role name a client's folder
+# uses ("03-email-deliverability" -> "Email Deliverability Optimization Specialist").
+_ALIAS_EXTRA_OK = {"specialist", "optimization", "phase", "phase2", "agent", "unit", "qc",
+                   "independent", "manager", "dept", "department"}
+_ALIAS_DROP = {"new", "v", "flagship", "role", "full", "time", "permanent"}
+
+
+def _alias_tokens(text):
+    """Tokens of a role name with decorations removed: parentheticals ("(NEW -- v12.1.0)"),
+    version numbers, a leading folder number and employment words are not part of the role."""
+    text = re.sub(r"\([^)]*\)", " ", str(text or ""))
+    text = re.sub(r"(?i)\bv?\d+(\.\d+)+\b", " ", text)
+    text = re.sub(r"^\s*\d+[-_ ]+", "", text)
+    toks = re.sub(r"[^a-z0-9]+", " ", text.lower()).split()
+    return [t for t in toks if t not in _ALIAS_DROP and not t.isdigit()]
+
+
+def alias_template(title, dept_slug, slug_hint=None, skill_dir=None, exact_only=False):
+    """Match an on-disk role name that differs from the library title only by decoration.
+
+    Candidates come from the how-to title AND the folder name. A library role matches when
+    its own (title or slug) tokens equal the candidate, or contain it and add only words the
+    library routinely appends (specialist, optimization, ...) or the department's own name
+    ("brainstorming buddy" + video). Same-department roles win; across the library only a
+    UNIQUE role matches. ``exact_only`` keeps just the folder name and demands token equality
+    with a library role, so a folder called ``20-brainstorming-buddy-video`` is never pulled
+    to the marketing Brainstorming Buddy by a loose title. Returns (entry, how) or (None, None). The size floor is NOT applied
+    here: the caller refuses a template under MIN_BYTES, so a short template is reported as
+    such, never silently filled.
+    """
+    skill_dir = skill_dir or crw._resolve_skill_dir()
+    by_dept = crw._build_library_index(skill_dir)
+    own = crw.normalize_dept(dept_slug)
+    dept_words = set(re.sub(r"[^a-z0-9]+", " ", str(dept_slug).lower()).split())
+    cands = [t for t in ((_alias_tokens(slug_hint),) if exact_only
+                         else (_alias_tokens(title), _alias_tokens(slug_hint))) if len(t) >= 2]
+    if not cands:
+        return None, None
+    entries = {}
+    for dept in by_dept:
+        for e in by_dept[dept].values():
+            entries[(e.get("dept"), e.get("slug"))] = e
+
+    def keysets(e):
+        out = [set(_alias_tokens(e.get("slug", "").replace("-", " ")))]
+        if e.get("title") and "{{" not in e["title"]:
+            out.append(set(_alias_tokens(e["title"])))
+        return [k for k in out if k]
+
+    def score(e, cand):
+        c = set(cand)
+        best = None
+        allowed = _ALIAS_EXTRA_OK | dept_words | set(re.sub(r"[^a-z0-9]+", " ", str(e.get("dept", "")).lower()).split())
+        for k in keysets(e):
+            if c <= k and (k - c) <= allowed and (not exact_only or k == c):
+                extra = len(k - c)
+                best = extra if best is None else min(best, extra)
+        return best
+
+    for scope in ("dept", "library"):
+        hits = {}
+        for key, e in entries.items():
+            if scope == "dept" and crw.normalize_dept(e.get("dept", "")) != own:
+                continue
+            for cand in cands:
+                sc = score(e, cand)
+                if sc is not None:
+                    hits[key] = min(sc, hits.get(key, sc))
+        if not hits:
+            continue
+        low = min(hits.values())
+        top = sorted(k for k, v in hits.items() if v == low)
+        if len(top) == 1:
+            return entries[top[0]], f"alias-{scope}"
+        # several equally close roles: refuse to guess
+    return None, None
+
+
+def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=None):
     """(doc_path, role_entry, how) for the nearest template, or (None, None, reason)."""
     doc, entry = crw.library_lookup(title, dept_slug)
     if doc:
         return doc, entry, "exact"
     skill_dir = crw._resolve_skill_dir()
+    if slug_hint:
+        entry, how = alias_template(title, dept_slug, slug_hint, skill_dir, exact_only=True)
+        if entry is not None:
+            doc = skill_dir / entry.get("path", "")
+            if doc.is_file():
+                return doc, entry, how
     by_dept = crw._build_library_index(skill_dir)
     key = crw._clean_role_key(title, "and")
 
@@ -130,6 +214,8 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85):
                 everything.setdefault(k, e)
         entry, how = best(everything, library_cutoff), "nearest-in-library"
     if entry is None:
+        entry, how = alias_template(title, dept_slug, slug_hint, skill_dir)
+    if entry is None:
         return None, None, f"no comparable template (dept >= {cutoff}, library >= {library_cutoff})"
     doc = skill_dir / entry.get("path", "")
     if not doc.is_file():
@@ -139,7 +225,8 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85):
 
 def fill_one(dept_dir, role_dir, cutoff, apply, library_cutoff=0.85, title=None):
     title = title or role_title(role_dir)
-    doc, entry, how = nearest_template(title, dept_dir.name, cutoff, library_cutoff)
+    doc, entry, how = nearest_template(title, dept_dir.name, cutoff, library_cutoff,
+                                       slug_hint=role_dir.name)
     if not doc:
         return False, how
     dept_name = dept_dir.name.replace("-", " ").title()
