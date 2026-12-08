@@ -99,9 +99,10 @@ class RoleFoldersAreNotSpecialties(_Sandbox):
 class NothingInsideARoleFolderIsAugmented(_Sandbox):
     def test_director_children_are_never_roles(self):
         d = self.director()
-        before = _files(d)
         crw.augment_all_existing_role_folders(str(d), str(self.ws))
-        self.assertEqual(_files(d), before)
+        # the folder-level ROSTER.md is the department's own; the children must be untouched
+        self.assertEqual(_files(d / "SOP"), [])
+        self.assertEqual(_files(d / "media"), ["brief.md"])
 
     def test_augment_role_folder_refuses_a_child_of_a_role_folder(self):
         d = self.director()
@@ -110,6 +111,7 @@ class NothingInsideARoleFolderIsAugmented(_Sandbox):
         self.assertEqual(res["written"], [])
         self.assertIn("skipped", res)
         self.assertEqual(_files(d), before)
+        self.assertEqual(_files(d / "SOP"), [])
 
     def test_sop_is_a_skipped_name_in_any_folder(self):
         dept = self.root / "marketing-growth" / "marketing"
