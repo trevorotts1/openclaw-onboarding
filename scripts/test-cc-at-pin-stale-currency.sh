@@ -52,13 +52,17 @@ extract_func() {
     $0 ~ pat { p=1 }
     p { print }
     p && /^}/ { exit }
-  ' "$file"
+  ' "$file" "$(dirname "$file")/cc-leftover-lib.sh" 2>/dev/null
 }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 FRAG="$WORK/helpers.frag"
 {
+  extract_func cc_leftover_note_add            "$INSTALLER"
+  extract_func cc_preserve_dir_ignore          "$INSTALLER"
+  extract_func cc_leftover_return_to           "$INSTALLER"
+  extract_func cc_merge_keep_client_edits      "$INSTALLER"
   extract_func cc_git_sync_to_default_branch "$INSTALLER"
   extract_func cc_zero_downtime_ready          "$INSTALLER"
 } > "$FRAG"

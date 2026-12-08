@@ -1611,8 +1611,31 @@ cc_leave_non_default_branch() {
 # The operator note belongs to ONE run. Every update path (already-current,
 # zero-downtime, sync) clears it first; only a switch made by THIS run writes it.
 cc_clear_branch_note() {
-  rm -f "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt" 2>/dev/null || true
+  local _gd; _gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  rm -f "${_gd:?}/onboarding-cc-branch-note.txt" "${_gd:?}/onboarding-cc-leftover-note.txt" 2>/dev/null || true
 }
+
+# ---------------------------------------------------------------------------
+# ONB-CCLEFTOVERS — two leftovers a client Command Center checkout can carry.
+#
+#  1. An interrupted earlier update (a stash pop or merge that stopped on a
+#     conflict) leaves an unmerged index, MERGE_HEAD, a rebase or a cherry-pick
+#     in progress. cc_recover_interrupted_state copies every affected file into
+#     <checkout>/.client-preserved/leftover-<UTC stamp>/, commits the client's
+#     edits to a tagged rescue branch (cc-rescue/<UTC stamp>), and returns the
+#     checkout to a clean tree at its previous HEAD so the normal update goes on.
+#     Stashes are never dropped or popped.
+#  2. A file the client edited that Command Center main deleted (modify/delete
+#     conflict, e.g. cron-prompt.txt removed in v8.0.1). cc_merge_keep_client_edits
+#     keeps the client's copy at <checkout>/.client-preserved/<file>.<UTC stamp>,
+#     takes the upstream deletion and completes the merge.
+# Both write one plain operator line to <git-dir>/onboarding-cc-leftover-note.txt
+# (update-skills.sh prints it). Never reset --hard / checkout -f / clean / stash drop.
+# ---------------------------------------------------------------------------
+# ONB-CCLEFTOVERS: the leftover helpers (cc_leftover_note_add, cc_preserve_dir_ignore,
+# cc_recover_interrupted_state, cc_merge_keep_client_edits) live in cc-leftover-lib.sh so that
+# update-skills.sh can run the same recovery BEFORE its dirty-checkout gate.
+source "$(dirname "${BASH_SOURCE[0]}")/cc-leftover-lib.sh" || exit 1
 
 cc_git_sync_to_default_branch() {
   local dir="$1" branch current
@@ -1629,22 +1652,14 @@ cc_git_sync_to_default_branch() {
     current="$branch"
   fi
   local tgt="${CC_UPDATE_TARGET:-origin/$branch}"
-  if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
-      merge --no-edit "$tgt" >>"$LOG_FILE" 2>&1; then
-    git -C "$dir" merge --abort >/dev/null 2>&1 || true
-    return 1
-  fi
+  cc_merge_keep_client_edits "$dir" "$tgt" 2 || return 1
 
   if [[ "$current" != "$branch" ]]; then
     # Preserve any commits reachable only from an existing local main before
     # repointing it at the fully-merged current tip.
     if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch" \
        && ! git -C "$dir" merge-base --is-ancestor "refs/heads/$branch" HEAD; then
-      if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
-          merge --no-edit "refs/heads/$branch" >>"$LOG_FILE" 2>&1; then
-        git -C "$dir" merge --abort >/dev/null 2>&1 || true
-        return 1
-      fi
+      cc_merge_keep_client_edits "$dir" "refs/heads/$branch" 3 || return 1
     fi
     git -C "$dir" branch -f "$branch" HEAD >>"$LOG_FILE" 2>&1 || return 1
     git -C "$dir" checkout "$branch" >>"$LOG_FILE" 2>&1 || return 1
@@ -2578,6 +2593,10 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
   # A note from an earlier run must not be re-reported as this run's result, on
   # ANY path below (already-current and zero-downtime never reach the sync helper).
   cc_clear_branch_note "$DASHBOARD_DIR"
+  # ONB-CCLEFTOVERS: an unmerged index, in-progress merge or leftover stash-pop conflict
+  # from an earlier run is preserved on a rescue branch and cleared BEFORE the update.
+  cc_recover_interrupted_state "$DASHBOARD_DIR" \
+    || fail_install "phase=6 (update-only): the checkout still carries an unfinished earlier git operation that could not be cleared safely. Nothing was deployed and no client edit was lost (the leftover marker onboarding-cc-leftover-unresolved in the git directory keeps every later update from refreshing it until a recovery succeeds). See $LOG_FILE."
   cc_resolve_pinned_target \
     || fail_install "phase=6 (update-only): the pinned Command Center release (cc-compat.json pinnedTag) could not be resolved in $DASHBOARD_DIR. Nothing was deployed; an update never falls back to origin/main."
   CC_ZERO_DOWNTIME=0
