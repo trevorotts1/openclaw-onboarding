@@ -488,11 +488,26 @@ OUT="$(run_step "$B" 'oc_migrate_departments_to_ten; oc_run_record_write running
 if [ "${TREE_COUNT:-0}" -lt 2 ]; then
   bad "u8 the resolver saw ${TREE_COUNT:-0} tree(s), so item 6 (every tree's word reaches the record) cannot be proven here"
 else
-  case "$(warn_word departments)" in
+  # The proof is the SECOND tree's word specifically: a warning that names the
+  # second tree's path. A first tree's own warning must not stand in for it.
+  SEC_WARN="$(python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    rec = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    raise SystemExit(0)
+for row in rec.get("warnings") or []:
+    if isinstance(row, dict) and row.get("step") == "departments" \
+       and "second-company" in (row.get("detail") or ""):
+        print("%s|%s" % (row.get("word"), row.get("detail")))
+        break
+PY
+)"
+  case "${SEC_WARN%%|*}" in
     refused|failed|reindex-pending|workspace-rebind-pending)
-      ok "u8 with $TREE_COUNT trees, the refusal reaches the record (word=$(warn_word departments))" ;;
+      ok "u8 with $TREE_COUNT trees, the second tree's refusal reaches the record (word=${SEC_WARN%%|*})" ;;
     *)
-      bad "u8 with $TREE_COUNT trees the record has no departments warning (word='$(warn_word departments)')" ;;
+      bad "u8 with $TREE_COUNT trees the record has no departments warning naming the second tree (got='${SEC_WARN:-none}'; first-word='$(warn_word departments)')" ;;
   esac
 fi
 
