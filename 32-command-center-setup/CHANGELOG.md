@@ -1,5 +1,13 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.92 - 2026-12-08 - fix(32): materialize never re-creates a retired agent (spec WS3 item 1)
+
+- `materialize-dept-agents.sh` registers department folders as runtime agents. After consolidation the old specialty folders are still on disk (retire keeps files by design), and the core-v1 branch only knows the heads of the CURRENT marker -- so on a converted box whose marker had not yet reached `retired` (the window inside `--phase convert`), and on a converted box that lost its marker, a retired specialty agent was registered again by the very step that runs after the conversion.
+- The converter's receipt (`workspace/.core-company-convert.receipt.json`) is now read on every run, in every phase, at the root or beside the build state. An id it lists under `retired` is skipped by name and never re-created. An absent or unreadable receipt changes nothing.
+- On a core-v1 box the planner now receives the live config, the gateway's `cron list --json` jobs and the config's `bindings`, so the head list is the list WS1's converter acts on. The call reads the planner's own signature, so it works with both today's `roster(state, live, config, table)` and WS1's `roster(..., jobs, bindings)`. `OC_CRON_JSON` names a saved `cron list --json` for tests and reviewers; unreadable jobs mean the planner keeps every agent, never that it retires one.
+- No model, `thinkingDefault` or provider setting is written on any agent (asserted by test).
+- Names were already never overwritten on a core-v1 box (`:805-812`); the test that proves it now exists. Tests: `materialize-dept-agents-roster-shape.test.sh` T7 (m1: converted box -- retired ids not re-created, client head name preserved, head with no name gets one, no model setting written) and `materialize-dept-agents-company-scope.test.sh` Test 3 (m2: half-converted box, heads added, receipt lists 10 retired -- none of the 10 re-created, no name changed). Both fail on main: no receipt is read there, and the build state still lists the retired slugs as departments, so the planner's custom_heads registers them again.
+
 ## v13.1.91 - 2026-12-08 - fix(32): the parity guard learns the core-v1 roster (CORE-06 / spec WS3)
 
 - `guard-department-runtime-parity.py` demanded one registered agent per Command Center `workspaces` row. After consolidation that is false by design: 48 specialty rows stay on the board, only the 11 department heads are registered, so a CORRECTLY consolidated box could never pass the gate that proves it is wired (and Phase 6e2 is install-blocking).

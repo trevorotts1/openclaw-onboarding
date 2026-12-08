@@ -96,5 +96,71 @@ pass "Test 2: with no resolvable company slug, falls back to the old glob-all be
 rm -rf "$TMP2"
 trap - EXIT
 
+# ─── Test 3 (WS3/m2): half-converted box — heads added, receipt shows 10
+# retired, the marker has NOT landed. That is exactly the window WS3 names:
+# the heads are registered, the receipt records 10 retired specialties, and the
+# build state carries no `rosterModel` yet (the converter pops the marker on a
+# failed add and writes it only at the end). The retired folders are still on
+# disk by design. On main every discovered folder is registered in this state,
+# so all 10 come back; on the branch the receipt stops them.
+TMP3="$(setup_fixture)"
+trap 'rm -rf "$TMP3"' EXIT
+# Ten shipped specialty folders still on disk (by design: retire keeps files).
+TEN="graphics video audio research crm social-media paid-advertisement engineering content-clips accounting"
+for s in $TEN; do
+  mkdir -p "$TMP3/Downloads/openclaw-master-files/zero-human-company/wanted-woman/departments/$s"
+  echo 'role-definition' > "$TMP3/Downloads/openclaw-master-files/zero-human-company/wanted-woman/departments/$s/role-definition.md"
+done
+printf '{"interviewComplete": true, "companySlug": "wanted-woman"}' \
+  > "$TMP3/.openclaw/workspace/.workforce-build-state.json"
+python3 - "$TMP3/.openclaw/workspace/.core-company-convert.receipt.json" $TEN <<'PY'
+import json, sys
+ten = sys.argv[2:]
+json.dump({"version": 1, "phase": "convert", "completed": False,
+           "added": [{"id": "dept-marketing-growth", "entry": {}},
+                     {"id": "dept-general-task", "entry": {}}],
+           "retired": [{"id": "dept-%s" % s, "entry": {}, "done": True} for s in ten]},
+          open(sys.argv[1], "w"))
+PY
+# The heads are already registered and one carries the client's own name.
+python3 - "$TMP3/.openclaw/openclaw.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+cfg = json.load(open(p))
+cfg["agents"] = {"ownership": "explicit", "entries": {
+    "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
+    "dept-marketing-growth": {"name": "Ana - Marketing Lead",
+                              "workspace": "~/.openclaw/workspace"},
+    "dept-general-task": {"name": "Head Of General",
+                          "workspace": "~/.openclaw/workspace"}}}
+json.dump(cfg, open(p, "w"), indent=2)
+PY
+printf '[]' > "$TMP3/cron-jobs.json"
+OUT3="$(HOME="$TMP3" OC_CRON_JSON="$TMP3/cron-jobs.json" bash "$SCRIPT" 2>&1)" \
+  || fail "Test 3: script exited non-zero: $OUT3"
+RC3=0
+python3 - "$TMP3/.openclaw/openclaw.json" $TEN <<'PY' || RC3=1
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+entries = cfg["agents"]["entries"]
+ten = ["dept-%s" % s for s in sys.argv[2:]]
+back = [i for i in ten if i in entries]
+if back:
+    print("RE-CREATED: %s" % ", ".join(back)); raise SystemExit(1)
+if entries["dept-marketing-growth"]["name"] != "Ana - Marketing Lead":
+    print("NAME CHANGED: %r" % entries["dept-marketing-growth"]["name"]); raise SystemExit(1)
+bad = [k for k, v in entries.items() if isinstance(v, dict)
+       and ({"model", "thinkingDefault", "provider"} & set(v))]
+if bad:
+    print("MODEL SETTING WRITTEN: %s" % bad); raise SystemExit(1)
+PY
+[ "$RC3" -eq 0 ] || fail "Test 3: m2 failed on the half-converted box (see above). Output: $OUT3"
+echo "$OUT3" | grep -q "dept-graphics .*retired by the converter's receipt" \
+  || fail "Test 3: a retired id was skipped without saying why. Output: $OUT3"
+pass "Test 3: half-converted box (heads added, receipt lists 10 retired, no marker) re-creates none of the 10 and changes no name"
+
+rm -rf "$TMP3"
+trap - EXIT
+
 echo ""
 echo "All materialize-dept-agents.sh company-scope tests passed."

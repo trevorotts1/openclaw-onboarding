@@ -96,7 +96,12 @@ mkbox() {
 
 runbox() {  # runbox <box> ; prints output, returns the script's real exit code
   local box="$1" rc=0
-  env -i PATH="$PATH" HOME="$box" LANG="${LANG:-C}" bash "$SCRIPT" > "$box/run.out" 2>&1 || rc=$?
+  # OC_CRON_JSON: the jobs the planner would read, as a saved `cron list --json`
+  # file. The suite never calls a real gateway; "[]" is a readable empty list.
+  printf '[]' > "$WORK/cron-jobs.json"
+  env -i PATH="$PATH" HOME="$box" LANG="${LANG:-C}" \
+    OC_CRON_JSON="$WORK/cron-jobs.json" \
+    bash "$SCRIPT" > "$box/run.out" 2>&1 || rc=$?
   cat "$box/run.out"
   return $rc
 }
@@ -241,6 +246,71 @@ runbox "$BOXO2" >/dev/null || fail "T6b: script exited non-zero"
 [ "$(cfg_probe "$BOXO2/.openclaw/openclaw.json" "ag.get('ownership')")" = "explicit" ] \
   || fail "T6b: an existing agents.ownership value was changed"
 pass "T6b: an existing agents.ownership value is preserved untouched"
+
+# ─── T7: core-v1 -- a name is NEVER overwritten, a retired id is NEVER re-created
+# WS3/m1: the client's own head name ("Head Of Marketing & Growth - Ana") must
+# survive every run on a core-v1 box, and an id the converter's receipt lists
+# as retired must never come back from its department folder (which is still on
+# disk by design). Fails on main: no receipt is read there, and the build state
+# still lists podcast/graphics as departments, so the planner's custom_heads
+# names them and they are registered again. Passes on the branch either way --
+# before WS1 (custom heads) and after WS1 (shipped names are never custom),
+# because the receipt check is independent of both.
+BOXCV="$WORK/core-v1"
+mkbox "$BOXCV" "$MODERN" marketing presentations podcast graphics sales-partnerships marketing-growth
+# The marker that makes this a core-v1 box, plus its client-given head names.
+python3 - "$BOXCV/.openclaw/workspace/.workforce-build-state.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+st = json.load(open(p))
+st["rosterModel"] = "core-v1"
+st["departments"] = [{"slug": s, "name": s.title()}
+                     for s in ("marketing", "presentations", "podcast", "graphics",
+                               "sales-partnerships", "marketing-growth")]
+st["company"] = {"agentNames": {"marketing-growth": "Ana"}}
+json.dump(st, open(p, "w"))
+PY
+# The converter's receipt: graphics and podcast were retired by it.
+cat > "$BOXCV/.openclaw/workspace/.core-company-convert.receipt.json" <<'JSON'
+{"version": 1, "phase": "convert", "completed": false,
+ "added": [{"id": "dept-marketing-growth", "entry": {}}],
+ "retired": [{"id": "dept-graphics", "entry": {}, "done": true},
+             {"id": "dept-podcast", "entry": {}, "done": true}]}
+JSON
+# A head already registered under the client's own name, and a model setting
+# the client already has on main (must survive: never touch a client's model).
+python3 - "$BOXCV/.openclaw/openclaw.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+cfg = json.load(open(p))
+cfg["agents"]["entries"]["dept-marketing-growth"] = {
+    "name": "Ana - Marketing Lead", "workspace": "~/.openclaw/workspace"}
+cfg["agents"]["entries"]["main"]["model"] = "box-default-model"
+json.dump(cfg, open(p, "w"), indent=2)
+PY
+CFGCV="$BOXCV/.openclaw/openclaw.json"
+OUT7="$(runbox "$BOXCV")" || fail "T7: script exited non-zero: $OUT7"
+[ "$(cfg_probe "$CFGCV" "ag['entries']['dept-marketing-growth']['name']")" = "Ana - Marketing Lead" ] \
+  || fail "T7: a core-v1 box OVERWROTE the client's head name"
+pass "T7: a core-v1 box never overwrites the client's head name"
+for gone in dept-graphics dept-podcast; do
+  [ "$(cfg_probe "$CFGCV" "'$gone' in ag['entries']")" = "False" ] \
+    || fail "T7: $gone was RE-CREATED although the converter's receipt lists it as retired"
+done
+pass "T7: an id the receipt lists as retired is never re-created (m1, converted box)"
+# A name that is absent entirely is still created (only create, never change).
+# sales-partnerships is a STANDARD head with no client-given name in this box's
+# build state, so its head name comes from CORE-04's one name function.
+[ "$(cfg_probe "$CFGCV" "ag['entries'].get('dept-sales-partnerships', {}).get('name')")" = "Head Of Sales & Partnerships" ] \
+  || fail "T7: a head with no name at all did not get one"
+pass "T7: a head with no name at all still gets one"
+
+# WS3 item 3: no model, thinkingDefault or provider setting on any agent. The
+# box starts with one on `main` and the run must not add a second -- and must
+# not strip the client's either.
+[ "$(cfg_probe "$CFGCV" "[k for k,v in ag['entries'].items() if isinstance(v,dict) and ({'model','thinkingDefault','provider','models'} & set(v))]")" = "['main']" ] \
+  || fail "T7: this run wrote a model/thinkingDefault/provider/models setting onto an agent (only main's pre-existing one may carry one)"
+pass "T7: no model, thinkingDefault, provider or models setting is written on any agent"
 
 echo ""
 echo "All materialize-dept-agents.sh roster-shape tests passed."
