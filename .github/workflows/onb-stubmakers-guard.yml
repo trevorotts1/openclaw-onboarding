@@ -2,7 +2,8 @@ name: onb-stubmakers-guard
 
 # FLEETFIX ONB-STUBMAKERS: the installer must not write stub playbooks into a role
 # folder's own sub-folders, must match decorated role names to real templates, and
-# the front door must run the real authoring step. Sandbox trees only.
+# the front door must run only the no-model template fills and leave any record that
+# still needs authoring to a human (it must NOT run model authoring). Sandbox trees only.
 
 on:
   pull_request:

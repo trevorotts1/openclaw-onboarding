@@ -54,10 +54,36 @@ CONTAINERS = list(layout.physical_container_ids())
 assert len(CONTAINERS) == 10 and "general" not in CONTAINERS
 
 
+def _old_iter_specialties(departments_dir):
+    """A local copy of department_layout.iter_specialties as it was on main BEFORE
+    this fix: the same walk, but a role folder is yielded like any other folder.
+    It deliberately does not call the live iter_specialties, so the "before"
+    counts below stay meaningful whatever the live walk does."""
+    root = Path(departments_dir).resolve()
+    ids = set(layout.department_ids())
+    rows = {}
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.name in ids and entry.is_dir() and layout.is_department_container(entry):
+            for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.is_dir():
+                    rows[(entry.name, child.name)] = child.resolve()
+            continue
+        if entry.name in ids and entry.is_dir():
+            rows[("custom", entry.name)] = entry.resolve()
+            continue
+        if entry.is_symlink():
+            if entry.is_dir():
+                rows.setdefault((layout.department_of(entry.name), entry.name), entry.resolve())
+            continue
+        if entry.is_dir():
+            rows.setdefault((layout.department_of(entry.name), entry.name), entry.resolve())
+    return sorted((d, s, r) for (d, s), r in rows.items())
+
+
 def main_logic_provisioned(departments_dir):
-    """What main's read_provisioned returned BEFORE the fix: every specialty
-    iter_specialties yields, no Director-folder exclusion."""
-    return sorted({spec for _d, spec, _r in layout.iter_specialties(departments_dir)
+    """What main's read_provisioned returned BEFORE the fix: every specialty the
+    old walk yields, no Director-folder exclusion."""
+    return sorted({spec for _d, spec, _r in _old_iter_specialties(departments_dir)
                    if not spec.startswith((".", "_")) and not df._is_backup_dirname(spec)})
 
 

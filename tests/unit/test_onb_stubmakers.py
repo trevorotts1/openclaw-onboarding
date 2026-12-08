@@ -252,6 +252,36 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         self.assertIn("gaps-left-for-human: 1 roles need authoring", out)
         self.assertNotIn("sub-agent spawn", out)
 
+    def test_whole_departments_folder_repair_in_one_run(self):
+        """The real front-door call: ONE repair run over the whole departments folder, no
+        container or department hint. Each filled file carries its own role slug in the
+        provenance line, and the brainstorming roles keep their real template sizes."""
+        import re
+        # The real layout: each specialty is linked at the top of departments/ next to
+        # the ten containers (the old path), so a whole-folder walk reaches its roles.
+        for container, dept, _f, _t in NICOLE:
+            os.symlink(f"{container}/{dept}", self.base / "departments" / dept,
+                       target_is_directory=True)
+        rc, out = _py("repair/repair-placeholder-sops.py", "--departments-dir",
+                      str(self.base / "departments"), "--sop-needed", str(self.manifest),
+                      tmp=self.base)
+        self.assertIn(rc, (0, 3), out)
+        expected = {"03-email-deliverability": "email-deliverability-optimization-specialist",
+                    "06-research-answers": "research-answers-specialist-phase2",
+                    "20-brainstorming-buddy-video": "brainstorming-buddy-video",
+                    "17-brainstorming-buddy-app-development": "brainstorming-buddy-app-development"}
+        for container, dept, folder, _t in FILLED:
+            text = self.roles[folder][2].joinpath("how-to.md").read_text(encoding="utf-8")
+            m = re.match(r"<!-- workforce-provenance: .*?role-slug=(\S+)", text)
+            self.assertIsNotNone(m, folder)
+            self.assertEqual(m.group(1), expected[folder], folder)
+            self.assertGreaterEqual(len(text.encode("utf-8")), 3072, folder)
+        for folder in ("20-brainstorming-buddy-video", "17-brainstorming-buddy-app-development"):
+            size = len(self.roles[folder][2].joinpath("how-to.md").read_bytes())
+            self.assertTrue(19000 < size < 21000, (folder, size))  # the real ~20 KB template
+        info = self.roles["35-infographic-checklist"][2] / "how-to.md"
+        self.assertIn("ROUTED", info.read_text(encoding="utf-8"))
+
     def test_author_step_fills_template_records_without_any_model_call(self):
         """NOT mocked: records the installer left open are filled from the real templates."""
         recs = []
@@ -291,6 +321,12 @@ class NicoleFrontDoorOrder(unittest.TestCase):
 
 
 class FrontDoorNeverStartsModelAuthoring(unittest.TestCase):
+    def test_unresolved_company_folder_is_not_run_and_not_ok(self):
+        mod = _load("author_missing_sops_under_test3", "author-missing-sops.py")
+        mod.find_sop_needed = lambda explicit=None: None
+        mod.company_dir_resolved = lambda: False
+        self.assertEqual(mod.main(["--deterministic-only"]), 1)
+
     def test_author_step_is_deterministic_only(self):
         extra = {name: x for name, _p, x in oct4_frontdoor.REPAIR_PY}
         self.assertEqual(extra["author-missing-sops"], ["--deterministic-only"])

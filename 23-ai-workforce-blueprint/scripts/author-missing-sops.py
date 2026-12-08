@@ -36,13 +36,17 @@ The boundary status is still logged per record for audit.
 
 Usage:
   author-missing-sops.py [--sop-needed PATH] [--departments-dir DIR]
-                         [--apply] [--timeout-seconds N] [--max-parallel N]
+                         [--apply] [--deterministic-only] [--timeout-seconds N]
 Dry run by default (prints what it would do). --apply performs the work.
+--deterministic-only applies ONLY the no-model template fills (no subagents,
+no inline queue); records still open are reported with exit 3.
 
 EXIT CODES:
   0 = every record authored (nothing left open)
   0 also when no SOP-NEEDED.json exists and none was passed (no gaps recorded)
-  1 = SOP-NEEDED.json malformed, or --sop-needed names a missing file
+  1 = SOP-NEEDED.json malformed, or --sop-needed names a missing file, or the
+      company folder could not be resolved ("not run: company folder could not
+      be resolved") -- the step did NOT run, which is never "no gaps"
   2 = one or more records failed authoring/QC (manifest unchanged for them)
   3 = records remain open (deterministic fill done, LLM step pending/failed)
   4 = inline-queue mode: work files WRITTEN but SOPs not yet authored.
@@ -105,9 +109,18 @@ def find_sop_needed(explicit=None):
             p = Path(company) / "SOP-NEEDED.json"
             if p.is_file():
                 return p
-    except Exception:
+    except (Exception, SystemExit):  # detect_platform exits when no platform is found
         pass
     return None
+
+
+def company_dir_resolved():
+    """True when the company folder can be resolved on this box."""
+    try:
+        from detect_platform import get_openclaw_paths  # noqa: E402
+        return bool(get_openclaw_paths().get("company_dir"))
+    except (Exception, SystemExit):
+        return False
 
 
 def load_manifest(path):
@@ -560,6 +573,10 @@ def main(argv=None):
     if not manifest_path:
         if a.sop_needed:
             log("SOP-NEEDED.json not found at %s" % a.sop_needed)
+            return 1
+        if not company_dir_resolved():
+            # We could not even look: this is "not run", never "no gaps recorded".
+            log("not run: company folder could not be resolved")
             return 1
         # No manifest and none asked for: no SOP gap was ever recorded, so there is nothing to author.
         log("no SOP-NEEDED.json on this box -- no SOP gaps recorded, nothing to do")

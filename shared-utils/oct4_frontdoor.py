@@ -27,8 +27,8 @@ never touch openclaw.json. The repair scripts each print their own counts; the
 tail of their output is kept in the report.
 
 Callee exit codes read as: 0 = ok; 2 = content gap needs attention; 3 = gaps
-left for a human / unresolved; 4 = queued inline work files (author); anything
-else = that stage failed.
+left for a human / unresolved (the front door never queues inline authoring
+work: model authoring is a separate run); anything else = that stage failed.
 """
 
 from __future__ import annotations
