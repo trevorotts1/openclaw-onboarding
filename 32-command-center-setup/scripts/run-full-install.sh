@@ -1608,6 +1608,12 @@ cc_leave_non_default_branch() {
   return 0
 }
 
+# The operator note belongs to ONE run. Every update path (already-current,
+# zero-downtime, sync) clears it first; only a switch made by THIS run writes it.
+cc_clear_branch_note() {
+  rm -f "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt" 2>/dev/null || true
+}
+
 cc_git_sync_to_default_branch() {
   local dir="$1" branch current
   branch="$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
@@ -2569,6 +2575,9 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
   # rejection reason, and the --app-dir remedy.
   # Never returns if the resolved directory is not a validated CC checkout.
   cc_assert_update_only_checkout
+  # A note from an earlier run must not be re-reported as this run's result, on
+  # ANY path below (already-current and zero-downtime never reach the sync helper).
+  cc_clear_branch_note "$DASHBOARD_DIR"
   cc_resolve_pinned_target \
     || fail_install "phase=6 (update-only): the pinned Command Center release (cc-compat.json pinnedTag) could not be resolved in $DASHBOARD_DIR. Nothing was deployed; an update never falls back to origin/main."
   CC_ZERO_DOWNTIME=0

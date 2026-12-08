@@ -122,7 +122,7 @@ extract_func() {
 FRAG="$(mktemp)"
 for fn in log cc_env_has_nonempty cc_env_set_if_absent cc_env_get \
           cc_mirror_api_auth_to_agent_secrets cc_resolve_sovereign_model \
-          cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_git_sync_to_default_branch \
+          cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_clear_branch_note cc_git_sync_to_default_branch \
           cc_zero_downtime_ready cc_resolve_pinned_target; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
@@ -649,6 +649,50 @@ FN_SRC="$(extract_func cc_leave_non_default_branch "$INSTALLER")"
 if [ -z "$FN_SRC" ] || printf '%s\n' "$FN_SRC" | grep -Eq 'reset[[:space:]]+--hard|checkout[[:space:]]+-f|clean[[:space:]]+-f|branch[[:space:]]+-[dD]'; then
   bad "T22: helper missing or destructive git command found in cc_leave_non_default_branch"
 else ok "T22: cc_leave_non_default_branch has no destructive git command"; fi
+
+hdr "T23 — the operator note belongs to one run: a stale note is never re-reported"
+# Runs the REAL phase-6 update-only ladder (extracted verbatim) with the git work real
+# and only the heavy helpers stubbed. Pin = origin/main at c1.
+LADDER="$(awk '/^  cc_assert_update_only_checkout$/{p=1} p{print} p && /cc_security_preflight --checkout/{exit}' "$INSTALLER")"
+run_ladder() { # $1 checkout, $2 root, $3 zero-downtime-ready(0/1), $4 pin commit
+  ( LOG_FILE="$2/ladder.log"; DASHBOARD_DIR="$1"; CC_UPDATE_TARGET="$4"; ZDR="$3"
+    # shellcheck disable=SC1090
+    source "$FRAG"
+    log() { :; }; fail_install() { echo "FAIL_INSTALL: $*" >&2; exit 9; }
+    cc_assert_update_only_checkout() { :; }; cc_resolve_pinned_target() { :; }
+    cc_zero_downtime_ready() { [ "$ZDR" = 1 ]; }; cc_security_preflight() { :; }
+    eval "$LADDER"
+    echo "AT_PIN=$CC_AT_PIN ZD=$CC_ZERO_DOWNTIME" ) 2>&1
+}
+if [ -z "$LADDER" ] || ! printf '%s\n' "$LADDER" | grep -q 'elif cc_zero_downtime_ready'; then
+  bad "T23: could not extract the update-only ladder (shape drift?)"
+else
+  read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+  CO="$ROOT/checkout-t23"; git clone --quiet "$ORIGIN" "$CO"; git_cfg "$CO"
+  PIN="$(git -C "$CO" rev-parse origin/main)"
+  NOTE="$CO/.git/onboarding-cc-branch-note.txt"
+  # switch path: branch with unique work, ladder moves it to main and writes the note
+  git -C "$CO" checkout --quiet -b fix/x; printf 'u\n' > "$CO/u.txt"; git -C "$CO" add u.txt; git -C "$CO" commit --quiet -m "unique x"
+  OUT="$(run_ladder "$CO" "$ROOT" 0 "$PIN")"
+  if [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && grep -q "fix/x" "$NOTE" 2>/dev/null; then
+    ok "T23a: switch path writes the note for this run"; else bad "T23a: switch path did not write the note: $OUT"; fi
+  # already-current path (CC_AT_PIN=1): the earlier run's note must be gone
+  OUT="$(run_ladder "$CO" "$ROOT" 0 "$PIN")"
+  if printf '%s' "$OUT" | grep -q 'AT_PIN=1' && [ ! -e "$NOTE" ]; then
+    ok "T23b: already-current (CC_AT_PIN=1) path: stale note is NOT reported"
+  else bad "T23b: stale note survived the already-current path ($OUT)"; fi
+  # zero-downtime path: origin moves past the pin, a stale note is planted
+  advance_origin_nonconflicting "$SEED"
+  git -C "$CO" fetch --quiet origin
+  printf 'stale note from an earlier run\n' > "$NOTE"
+  OUT="$(run_ladder "$CO" "$ROOT" 1 "$(git -C "$SEED" rev-parse HEAD)")"
+  if printf '%s' "$OUT" | grep -q 'ZD=1' && [ ! -e "$NOTE" ]; then
+    ok "T23c: zero-downtime path: stale note is NOT reported"
+  else bad "T23c: stale note survived the zero-downtime path ($OUT)"; fi
+  rm -rf "$ROOT"
+fi
 
 rm -f "$FRAG"
 
