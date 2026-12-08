@@ -122,7 +122,7 @@ extract_func() {
 FRAG="$(mktemp)"
 for fn in log cc_env_has_nonempty cc_env_set_if_absent cc_env_get \
           cc_mirror_api_auth_to_agent_secrets cc_resolve_sovereign_model \
-          cc_resolve_judge_model cc_write_env_local cc_git_sync_to_default_branch \
+          cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_clear_branch_note cc_git_sync_to_default_branch \
           cc_zero_downtime_ready cc_resolve_pinned_target; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
@@ -581,6 +581,118 @@ else
   ok "T18: an unresolvable pin fails (the caller deploys nothing)"
 fi
 rm -rf "$ROOT"
+
+# ── ONB-CCBRANCH: a checkout on a non-default branch is moved back to main ──
+# The update used to merge origin/main INTO the feature branch and stop on its
+# conflicts. Three shapes: on main, branch fully merged, branch with unique work.
+git_cfg() { git -C "$1" config user.email test@example.test; git -C "$1" config user.name Test; }
+
+hdr "T19 — on main: unchanged behavior, no branch note"
+read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+CO="$ROOT/checkout-t19"; git clone --quiet "$ORIGIN" "$CO"; git_cfg "$CO"
+advance_origin_nonconflicting "$SEED"
+LATEST="$(git -C "$SEED" rev-parse main)"
+if sync_fn "$CO" "$ROOT/s.log" >/dev/null 2>&1 \
+   && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && [ "$(git_id "$CO")" = "$LATEST" ] \
+   && [ ! -e "$CO/.git/onboarding-cc-branch-note.txt" ]; then
+  ok "T19: on main -> fast-forwarded, still on main, no branch note"
+else bad "T19: on-main sync wrong"; fi
+rm -rf "$ROOT"
+
+hdr "T20 — branch fully merged into origin/main: switch to main, branch kept"
+read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+CO="$ROOT/checkout-t20"; git clone --quiet "$ORIGIN" "$CO"; git_cfg "$CO"
+git -C "$CO" checkout --quiet -b fix/old-merged
+printf 'feat\n' > "$CO/feat.txt"; git -C "$CO" add feat.txt; git -C "$CO" commit --quiet -m "old feature"
+# the same change lands on origin/main (different commit id, same patch)
+printf 'feat\n' > "$SEED/feat.txt"; git -C "$SEED" add feat.txt; git -C "$SEED" commit --quiet -m "old feature (merged)"
+git -C "$SEED" push --quiet origin main
+LATEST="$(git -C "$SEED" rev-parse main)"
+if sync_fn "$CO" "$ROOT/s.log" >/dev/null 2>&1 \
+   && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && [ "$(git_id "$CO")" = "$LATEST" ] \
+   && git -C "$CO" show-ref --verify --quiet refs/heads/fix/old-merged \
+   && grep -q "already in origin/main" "$CO/.git/onboarding-cc-branch-note.txt"; then
+  ok "T20: merged branch -> on main at origin/main, branch ref kept, note written"
+else bad "T20: fully-merged branch not switched correctly (branch=$(git -C "$CO" symbolic-ref --short HEAD 2>&1))"; fi
+rm -rf "$ROOT"
+
+hdr "T21 — branch with unique commits + uncommitted edit: never discarded"
+read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+CO="$ROOT/checkout-t21"; git clone --quiet "$ORIGIN" "$CO"; git_cfg "$CO"
+git -C "$CO" checkout --quiet -b fix/sticky-gate
+printf 'only-here\n' > "$CO/unique.txt"; git -C "$CO" add unique.txt; git -C "$CO" commit --quiet -m "unique branch work"
+UNIQ="$(git -C "$CO" rev-parse HEAD)"
+printf 'logo=CLIENT-EDIT\nother=keep\n' > "$CO/logo-config.json"
+advance_origin_nonconflicting "$SEED"
+LATEST="$(git -C "$SEED" rev-parse main)"
+if sync_fn "$CO" "$ROOT/s.log" >/dev/null 2>&1; then
+  if [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && [ "$(git_id "$CO")" = "$LATEST" ]; then
+    ok "T21a: switched to main at latest origin/main"; else bad "T21a: not on main at latest"; fi
+  if [ "$(git -C "$CO" rev-parse refs/heads/fix/sticky-gate)" = "$UNIQ" ]; then
+    ok "T21b: branch kept with its unique commit intact"; else bad "T21b: branch lost or moved"; fi
+  if git -C "$CO" stash list | grep -q "onboarding-updater: leaving fix/sticky-gate"; then
+    ok "T21c: uncommitted edit saved in a tagged, recoverable stash"; else bad "T21c: no tagged stash"; fi
+  N="$CO/.git/onboarding-cc-branch-note.txt"
+  if grep -q "fix/sticky-gate" "$N" && grep -q "unique branch work" "$N"; then
+    ok "T21d: operator note names the branch and its unique commit"; else bad "T21d: note missing branch/commit: $(cat "$N" 2>&1)"; fi
+else bad "T21: sync FAILED for a branch with unique commits"; fi
+rm -rf "$ROOT"
+
+hdr "T22 — static: the branch helper never uses reset --hard / checkout -f / clean -f / branch -D"
+FN_SRC="$(extract_func cc_leave_non_default_branch "$INSTALLER")"
+if [ -z "$FN_SRC" ] || printf '%s\n' "$FN_SRC" | grep -Eq 'reset[[:space:]]+--hard|checkout[[:space:]]+-f|clean[[:space:]]+-f|branch[[:space:]]+-[dD]'; then
+  bad "T22: helper missing or destructive git command found in cc_leave_non_default_branch"
+else ok "T22: cc_leave_non_default_branch has no destructive git command"; fi
+
+hdr "T23 — the operator note belongs to one run: a stale note is never re-reported"
+# Runs the REAL phase-6 update-only ladder (extracted verbatim) with the git work real
+# and only the heavy helpers stubbed. Pin = origin/main at c1.
+LADDER="$(awk '/^  cc_assert_update_only_checkout$/{p=1} p{print} p && /cc_security_preflight --checkout/{exit}' "$INSTALLER")"
+run_ladder() { # $1 checkout, $2 root, $3 zero-downtime-ready(0/1), $4 pin commit
+  ( LOG_FILE="$2/ladder.log"; DASHBOARD_DIR="$1"; CC_UPDATE_TARGET="$4"; ZDR="$3"
+    # shellcheck disable=SC1090
+    source "$FRAG"
+    log() { :; }; fail_install() { echo "FAIL_INSTALL: $*" >&2; exit 9; }
+    cc_assert_update_only_checkout() { :; }; cc_resolve_pinned_target() { :; }
+    cc_zero_downtime_ready() { [ "$ZDR" = 1 ]; }; cc_security_preflight() { :; }
+    eval "$LADDER"
+    echo "AT_PIN=$CC_AT_PIN ZD=$CC_ZERO_DOWNTIME" ) 2>&1
+}
+if [ -z "$LADDER" ] || ! printf '%s\n' "$LADDER" | grep -q 'elif cc_zero_downtime_ready'; then
+  bad "T23: could not extract the update-only ladder (shape drift?)"
+else
+  read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+  CO="$ROOT/checkout-t23"; git clone --quiet "$ORIGIN" "$CO"; git_cfg "$CO"
+  PIN="$(git -C "$CO" rev-parse origin/main)"
+  NOTE="$CO/.git/onboarding-cc-branch-note.txt"
+  # switch path: branch with unique work, ladder moves it to main and writes the note
+  git -C "$CO" checkout --quiet -b fix/x; printf 'u\n' > "$CO/u.txt"; git -C "$CO" add u.txt; git -C "$CO" commit --quiet -m "unique x"
+  OUT="$(run_ladder "$CO" "$ROOT" 0 "$PIN")"
+  if [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && grep -q "fix/x" "$NOTE" 2>/dev/null; then
+    ok "T23a: switch path writes the note for this run"; else bad "T23a: switch path did not write the note: $OUT"; fi
+  # already-current path (CC_AT_PIN=1): the earlier run's note must be gone
+  OUT="$(run_ladder "$CO" "$ROOT" 0 "$PIN")"
+  if printf '%s' "$OUT" | grep -q 'AT_PIN=1' && [ ! -e "$NOTE" ]; then
+    ok "T23b: already-current (CC_AT_PIN=1) path: stale note is NOT reported"
+  else bad "T23b: stale note survived the already-current path ($OUT)"; fi
+  # zero-downtime path: origin moves past the pin, a stale note is planted
+  advance_origin_nonconflicting "$SEED"
+  git -C "$CO" fetch --quiet origin
+  printf 'stale note from an earlier run\n' > "$NOTE"
+  OUT="$(run_ladder "$CO" "$ROOT" 1 "$(git -C "$SEED" rev-parse HEAD)")"
+  if printf '%s' "$OUT" | grep -q 'ZD=1' && [ ! -e "$NOTE" ]; then
+    ok "T23c: zero-downtime path: stale note is NOT reported"
+  else bad "T23c: stale note survived the zero-downtime path ($OUT)"; fi
+  rm -rf "$ROOT"
+fi
 
 rm -f "$FRAG"
 

@@ -426,6 +426,21 @@ if [ "$FU_APPLY" = "1" ]; then
   echo "[force-update] applying via canonical updater (full path) with flags: ${_FU_FLAGS:-none}" >&2
   bash "$_FU_UPDATER" $_FU_FLAGS
   _FU_RC=$?
+  if [ "$_FU_RC" -eq 75 ]; then
+    # EX_TEMPFAIL: the updater's pre-flight paused the run; nothing was installed. Not a failure.
+    echo "[force-update] update paused (pre-flight): nothing was installed; it will retry on the next scheduled run" >&2
+    cat <<EOF
+{
+  "ok": false,
+  "action": "apply-paused",
+  "applied": false,
+  "paused": true,
+  "updater_exit": 75,
+  "note": "the updater paused itself (pre-flight); nothing changed; retry next time"
+}
+EOF
+    exit 75
+  fi
   echo "[force-update] updater exited $_FU_RC (0 = full path clean incl. health gate; 2 = content current, infrastructure needs attention; 1 = failure)" >&2
   cat <<EOF
 {

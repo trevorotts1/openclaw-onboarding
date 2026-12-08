@@ -16,8 +16,12 @@
 # hardcoded operator chat: if none is configured, the operator summary is SKIPPED
 # (opt-in only — a client box never proactively messages an operator).
 #
-# Idempotent: writes .operatorSummarySentAt into state and no-ops if already sent
-# for this closeout (cleared when a new build starts).
+# Idempotent PER CLOSEOUT STATE: the summary goes out once for "partial" and once
+# for "finished", never twice for the same state. So a partial day-one run does not
+# swallow the final "finished" summary (which also lists finalized holds). Sent
+# states are recorded in .operatorSummarySentStates; .operatorSummarySentAt keeps
+# the time of the latest send. A state file from before this change that has only
+# .operatorSummarySentAt counts as already sent (no duplicate after an upgrade).
 
 set -u
 
@@ -53,10 +57,19 @@ if [[ ! -f "$STATE_FILE" ]]; then
   exit 0
 fi
 
-# Idempotency: skip if already sent for this closeout.
+# Which state this summary describes: "partial" while stage-two items are open,
+# otherwise "finished". Idempotency is per state (see header).
+CSTATUS="$(state_get '.closeoutStatus')"
+if [[ "$CSTATUS" == "partial" ]]; then SUMMARY_STATE="partial"; else SUMMARY_STATE="finished"; fi
+already_state="$(jq -r --arg k "$SUMMARY_STATE" '(.operatorSummarySentStates // []) | index($k) // empty' "$STATE_FILE" 2>/dev/null)"
 already="$(state_get '.operatorSummarySentAt')"
-if [[ -n "$already" && "$already" != "null" ]]; then
-  log "INFO" "operator-summary: already sent at $already -- skipping"
+has_states="$(state_get '.operatorSummarySentStates | select(. != null) | length')"
+if [[ -n "$already_state" ]]; then
+  log "INFO" "operator-summary: $SUMMARY_STATE summary already sent at $already -- skipping"
+  exit 0
+fi
+if [[ -z "$has_states" && -n "$already" && "$already" != "null" ]]; then
+  log "INFO" "operator-summary: already sent at $already (before per-state tracking) -- skipping"
   exit 0
 fi
 
@@ -94,7 +107,6 @@ HELD="$(state_get '.qualityHeld | join(", ")')"
 FINAL_HELD="$(state_get '(.closeoutFinalizedHolds // []) | map(.key + " (best " + ((.bestScore // "unknown") | tostring) + ")") | join(", ")')"
 # Legs this run skipped or warned about (missing keys, routing / provider probe, ...).
 SKIPPED="$(state_get '(.closeoutSkippedLegs // []) | map(.leg + ": " + .reason) | join("; ")')"
-CSTATUS="$(state_get '.closeoutStatus')"
 # WF-090 (decision D-8): legs deliberately not delivered are REPORTED here so the
 # operator sees exactly what the owner did not receive.
 WAIVED="$(state_get '.closeoutWaivedLegs | join(", ")')"
@@ -135,8 +147,8 @@ if [[ -z "${OPERATOR_CHAT_ID:-}" ]]; then
 fi
 
 if openclaw message send --channel telegram --target "$OPERATOR_CHAT_ID" --message "$MSG" >>"$LOG_FILE" 2>&1; then
-  state_set ".operatorSummarySentAt = \"$(now_iso)\" | .operatorSummaryChatId = \"$OPERATOR_CHAT_ID\""
-  log "INFO" "operator-summary: sent to $OPERATOR_CHAT_ID"
+  state_set ".operatorSummarySentAt = \"$(now_iso)\" | .operatorSummaryChatId = \"$OPERATOR_CHAT_ID\" | .operatorSummarySentStates = (((.operatorSummarySentStates // []) + [\"$SUMMARY_STATE\"]) | unique)"
+  log "INFO" "operator-summary: $SUMMARY_STATE summary sent to $OPERATOR_CHAT_ID"
 else
   log "WARN" "operator-summary: send failed (see log) -- not fatal"
 fi

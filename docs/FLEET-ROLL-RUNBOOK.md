@@ -325,7 +325,7 @@ blast radius of any single bad box is that one box, and the revert is mechanical
 account standing gate; the roll runner also runs its storage and memory part before taking its
 snapshot). Any enforced failure means **no install on that box this run**. The box ends with the
 documented status **`paused-preflight`**: `update-skills.sh` prints `FLEET-PREFLIGHT-PAUSED: <reasons>`
-and exits 0 (the same shape as the standing hold), the roll runner records outcome `SKIPPED` with the
+and exits **75** (EX_TEMPFAIL; never 0, because nothing was installed; `fleet-refresh.sh` and `weekly-full-update.sh` pass 75 through, the weekly cron command logs it and does not fail, and nobody alerts the client), the roll runner records outcome `SKIPPED` with the
 detail `paused-preflight: <reasons>; nothing was changed`, and `<OpenClaw root>/fleet-preflight/status.json`
 holds every check's result. Nothing is changed, nothing is left half-done, and the next scheduled run
 tries again. A missing helper, missing python3 or any internal error proceeds (fail open).
