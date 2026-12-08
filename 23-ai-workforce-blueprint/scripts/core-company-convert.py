@@ -1231,16 +1231,14 @@ def _retire_candidates(box, state, plan=None):
     rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
         return [], [{"id": "", "reason": "planner missing"}]
-    job_owners = {_job_agent(job) for job in _jobs(cfg) if _job_agent(job)}
+    # Item 6: a job owner is NOT kept for owning a job — its job moves to the
+    # head first and then the agent folds. The only reasons a shipped agent is
+    # kept are the two fixed ones (check A3).
     allow, kept = [], []
     for agent_id in rows.get("retire_allow_list", []):
         if agent_id in FORBIDDEN:
             kept.append({"id": agent_id, "kind": "agent", "reason": (
                 DESK_REASON if agent_id == DESK_AGENT else "kept by name")})
-            continue
-        if agent_id in job_owners:
-            kept.append({"id": agent_id, "kind": "agent",
-                         "reason": "scheduled job belongs to it"})
             continue
         allow.append(agent_id)
     kept += [row for row in (rows.get("kept") or []) if row.get("id")]
