@@ -337,6 +337,45 @@ def gateway_call(method, *args):
         return False, "gateway call %s returned non-JSON" % method
 
 
+def cron_job_owners():
+    """{job name: agentId} from `openclaw cron list --json`, paged to the end.
+
+    Scheduled jobs are NOT stored in openclaw.json on the installed build (the
+    converter's row-8 defect); the gateway owns them. `hasMore`/`nextOffset`
+    are followed so a box with more jobs than one page is not under-counted.
+    (owners, reason): reason != "ok" means the list could not be read whole.
+    """
+    exe = shutil_which("openclaw")
+    if not exe:
+        return None, "openclaw not on PATH"
+    owners, offset, pages = {}, 0, 0
+    while True:
+        cmd = [exe, "cron", "list", "--json", "--all"]
+        if offset:
+            cmd += ["--offset", str(offset)]
+        rc, out, err = run(cmd, timeout=GATEWAY_TIMEOUT)
+        if rc != 0:
+            return None, "cron list rc=%s" % rc
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return None, "cron list printed non-JSON"
+        if not isinstance(data, dict):
+            return None, "cron list printed no object"
+        for job in data.get("jobs") or ():
+            if not isinstance(job, dict):
+                continue
+            owners[str(job.get("name") or job.get("id"))] = str(
+                job.get("agentId") or job.get("effectiveAgentId") or "")
+        pages += 1
+        if not data.get("hasMore") or data.get("nextOffset") is None:
+            break
+        if pages >= 50:
+            return None, "cron list did not end after 50 pages"
+        offset = int(data["nextOffset"])
+    return owners, "ok"
+
+
 def shutil_which(name):
     for part in os.environ.get("PATH", "").split(os.pathsep):
         candidate = Path(part) / name
@@ -867,6 +906,14 @@ def do_snapshot(args):
             jobs = config.get("jobs") if isinstance(config.get("jobs"), list) else []
         snap["job_owners"] = {str(j.get("name") or j.get("id")): str(j.get("agentId") or "")
                               for j in jobs if isinstance(j, dict)}
+        # The gateway's own job list is the truth (row 8: jobs are not in this
+        # file on the installed build). When it answers, it replaces the file's.
+        gateway_owners, gateway_reason = cron_job_owners()
+        if gateway_owners is not None:
+            snap["job_owners"] = gateway_owners
+            snap["read"]["cron"] = "ok: gateway"
+        else:
+            snap["read"]["cron"] = "unread: %s" % gateway_reason
         # S1 needs every top-level section outside agents/bindings, by hash.
         snap["config_sections"] = top_level_section_hashes(config)
     except FileNotFoundError:
@@ -2093,6 +2140,13 @@ def check_agents(before, results, state):
                 continue
             if entry_sha(row.get("entry")) != snap_agents.get(agent_id):
                 wrong.append("%s entry differs" % agent_id)
+            # The receipt must say what moved to the head, even when nothing
+            # did: `bindings_moved` and `jobs_moved` are the audit trail A6
+            # and the job checks cannot rebuild from the entries alone.
+            for key in ("bindings_moved", "jobs_moved"):
+                if key not in row:
+                    wrong.append("%s no %s" % (agent_id, key))
+                    break
             entry = row.get("entry") if isinstance(row.get("entry"), dict) else {}
             for key in ("workspace", "agentDir"):
                 path = entry.get(key)
@@ -2184,12 +2238,33 @@ def check_agents(before, results, state):
             if n < snap_rest[key]:
                 problems.append("a binding outside the fold changed or was lost")
                 break
-        if problems:
-            results.append(Result("A6", "agents", "fail", "; ".join(sorted(set(problems)))))
+        # A job whose owner was folded must now name a live agent. A job that
+        # vanished is a loss the binding count cannot see.
+        prev_jobs = before.get("job_owners")
+        now_jobs, jobs_reason = cron_job_owners()
+        if not isinstance(prev_jobs, dict):
+            problems.append("snapshot holds no job owners")
+        elif now_jobs is None:
+            results.append(Result("A6", "agents", "unread",
+                                  "jobs unread (%s)" % jobs_reason))
+            prev_jobs = None
         else:
-            results.append(Result("A6", "agents", "pass",
-                                  "%d binding(s), %d moved to a head, count unchanged"
-                                  % (len(live_bindings), moved)))
+            vanished = sorted(set(prev_jobs) - set(now_jobs))
+            if vanished:
+                problems.append("%d job(s) gone: %s"
+                                % (len(vanished), ", ".join(vanished[:5])))
+            for name, owner in now_jobs.items():
+                if owner and owner.lower() in folded:
+                    problems.append("a job still names a folded agent")
+                    break
+        if prev_jobs is not None:
+            if problems:
+                results.append(Result("A6", "agents", "fail",
+                                      "; ".join(sorted(set(problems)))))
+            else:
+                results.append(Result("A6", "agents", "pass",
+                                      "%d binding(s), %d moved to a head, %d job(s) kept"
+                                      % (len(live_bindings), moved, len(now_jobs or {}))))
 
     # A7 -- names, using the snapshot only for "the client set one"
     if table is None:

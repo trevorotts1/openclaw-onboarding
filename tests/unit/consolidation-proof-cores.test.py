@@ -125,10 +125,12 @@ print(json.dumps({"kinds": [{"kind": k, "accepted": True} for k in kinds]}))
 '''
 
 CHANNELS_STUB = '''#!/usr/bin/env python3
-"""Stub of the `openclaw` binary: only `channels status --json` and
-`gateway call agents.list`. CONNECTED is the fixture's switch."""
+"""Stub of the `openclaw` binary: only `channels status --json`,
+`cron list --json` and `gateway call agents.list`. CONNECTED is the
+fixture's switch; JOBS names the scheduled jobs the gateway holds."""
 import json, sys
 CONNECTED = FIXTURE_CONNECTED
+JOBS = FIXTURE_JOBS
 args = sys.argv[1:]
 if args[:2] == ["channels", "status"]:
     print(json.dumps({"channels": {
@@ -138,10 +140,13 @@ if args[:2] == ["channels", "status"]:
                      "connected": True},
     }}))
     sys.exit(0)
+if args[:2] == ["cron", "list"]:
+    print(json.dumps({"jobs": JOBS, "hasMore": False, "nextOffset": None}))
+    sys.exit(0)
 if args[:2] == ["gateway", "call"]:
     print(json.dumps({"agents": [{"id": "main"}]}))
     sys.exit(0)
-sys.stderr.write("stub openclaw supports only channels status and gateway call\\n")
+sys.stderr.write("stub openclaw supports only channels status, cron list and gateway call\\n")
 sys.exit(2)
 '''
 
@@ -151,6 +156,13 @@ export async function POST(req: Request) {
   return Response.json({ agent_id: 'dept-head', specialty: 'sales', dry });
 }
 '''
+
+
+def stub_text(jobs, connected="1"):
+    """The openclaw stub with this box's own channel and job answers."""
+    return (CHANNELS_STUB
+            .replace("FIXTURE_CONNECTED", repr(connected))
+            .replace("FIXTURE_JOBS", repr(jobs)))
 
 
 def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",),
@@ -290,7 +302,8 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
         "version": 1, "phase": "retire", "completed": True,
         "added": [{"id": dept["agent"], "entry": entries.get(dept["agent"], {})}
                   for dept in table["departments"].values()],
-        "retired": [{"id": agent_id, "entry": entry, "done": True}
+        "retired": [{"id": agent_id, "entry": entry, "done": True,
+                     "bindings_moved": [], "jobs_moved": []}
                     for agent_id, entry in folded.items()],
         "kept": [{"id": k, "reason": "kept by name"}
                  for k in ("dept-presentations", "dept-podcast", "dept-master-orchestrator")]
@@ -386,12 +399,14 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
         EMBED_HEALTH_STUB.replace("FIXTURE_LIVE_DB", repr(str(db_path))), encoding="utf-8")
     (shared / "owner_approval_selftest.py").write_text(APPROVAL_STUB, encoding="utf-8")
 
-    # the openclaw stub on PATH (channels status, gateway call)
+    # the openclaw stub on PATH (channels status, cron list, gateway call)
     bin_dir = root / "bin"
     bin_dir.mkdir(exist_ok=True)
+    jobs = [{"id": "job-1", "name": "morning-report", "agentId": "main"},
+            {"id": "job-2", "name": "rr-repair-desk-poll",
+             "agentId": "dept-rescue-rangers"}]
     openclaw = bin_dir / "openclaw"
-    openclaw.write_text(CHANNELS_STUB.replace(
-        "FIXTURE_CONNECTED", repr("1" if channels_connected else "0")), encoding="utf-8")
+    openclaw.write_text(stub_text(jobs), encoding="utf-8")
     openclaw.chmod(0o755)
     return {"root": work, "tree": tree, "bin": bin_dir}
 
@@ -530,6 +545,33 @@ class TestOneFixturePerAgentCheck(Base):
     def test_a6_a_lost_binding(self):
         self.assert_only("agents", "A6", *self.verify("agents", drop_binding=True)[:3])
 
+    def test_a6_a_job_that_vanished(self):
+        # the job must vanish BETWEEN the snapshot and the verify
+        built = self.box()
+        snap = self.snapshot()
+        stub = built["bin"] / "openclaw"
+        stub.write_text(stub_text([{"id": "job-1", "name": "morning-report",
+                                    "agentId": "main"}]), encoding="utf-8")
+        stub.chmod(0o755)
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "agents"], built["bin"])
+        self.assert_only("agents", "A6", rc, out, err)
+
+    def test_a6_a_job_still_naming_a_folded_agent(self):
+        built = self.box()
+        snap = self.snapshot()
+        stub = built["bin"] / "openclaw"
+        stub.write_text(stub_text([
+            {"id": "job-1", "name": "morning-report", "agentId": "main"},
+            {"id": "job-2", "name": "rr-repair-desk-poll",
+             "agentId": "dept-rescue-rangers"},
+            {"id": "job-3", "name": "orphan", "agentId": "dept-marketing-growth-specialty"},
+        ]), encoding="utf-8")
+        stub.chmod(0o755)
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "agents"], built["bin"])
+        self.assert_only("agents", "A6", rc, out, err)
+
     def test_a7_a_head_named_something_else(self):
         self.assert_only("agents", "A7",
                          *self.verify("agents", head_name_override="Marketing Boss")[:3])
@@ -563,8 +605,11 @@ class TestOneFixturePerStabilityCheck(Base):
         snap = self.snapshot()
         # the box's own answer changes: buzz drops
         stub = built["bin"] / "openclaw"
-        stub.write_text(CHANNELS_STUB.replace("FIXTURE_CONNECTED", repr("0")),
-                        encoding="utf-8")
+        stub.write_text(stub_text([{"id": "job-1", "name": "morning-report",
+                                    "agentId": "main"},
+                                   {"id": "job-2", "name": "rr-repair-desk-poll",
+                                    "agentId": "dept-rescue-rangers"}],
+                                  connected="0"), encoding="utf-8")
         stub.chmod(0o755)
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", "stability"], built["bin"])
