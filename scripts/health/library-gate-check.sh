@@ -256,12 +256,11 @@ no_director = []
 empty_depts = []   # no role folders at all: repair-directors-doctrine.py skips these (skipped_empty), so the gate only warns
 for label, dept, specialty_kids in depts:
     names = []
-    has_side = False   # a department holding only devils-advocate/intake/roles--from-* is not an "empty" one
+    has_side = False   # a department holding roles--from-* containers is not an "empty" one; intake/ and devils-advocate/ alone are (WARN, as on main)
     for r in sorted(dept.iterdir()):
         if r.name in specialty_kids:
             continue   # a specialty inside a container is its own department (examined on its own row)
-        if _is_side_dir(r):
-            has_side = True
+        if _is_side_dir(r):   # intake/ and devils-advocate/ alone do not stop the empty-department warning
             h = r / "how-to.md"
             if h.is_file():
                 files.setdefault(h, bad_reason(h, False))   # present, so it must not be placeholder text

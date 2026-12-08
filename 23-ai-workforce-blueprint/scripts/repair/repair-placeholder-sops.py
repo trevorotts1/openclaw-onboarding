@@ -27,16 +27,14 @@ boilerplate:
      heading. A stub how-to.md directly inside such a folder is deleted like any aggregate stub.
 
   5. DEVILS-ADVOCATE: a devils-advocate/ folder is not a role (the installer, verify-wiring.sh and
-     the library gate all agree), so it never gets a role-style repair. Only when it holds a
-     how-to.md that is thin (under the floor) or still placeholder text, and the role library
-     ships a devils-advocate template for that department (28 do), the how-to.md is replaced by
-     the real template content. The decision is classify(), the very function role how-to.md
-     files use: a pure stub (stub header, under the floor, at most 3 non-boilerplate lines) or a
-     ROUTED notice is replaced and its boilerplate dropped; any other file that carries a
-     placeholder signature (at or above the floor, or with more than 3 body lines) is "needs
-     manual review" and left byte-identical; a thin file with no signature is replaced and its
-     old text kept in full under a "kept from the original" heading. No template for the
-     department: untouched.
+     the library gate all agree), so it never gets a role-style repair. The rule is: NO BYTE OF THE
+     ORIGINAL FILE IS EVER LOST. A devils-advocate/how-to.md at or above the 3072-byte floor, or one
+     carrying placeholder text over more than 3 lines of other text, is left byte-identical and
+     counted as "needs manual review", whatever its title says (a ROUTED title included). Any other
+     file under the floor (pure stub, ROUTED notice, or thin text) is filled from the library
+     devils-advocate template when the library ships one for the department (28 do), and the ENTIRE
+     original file, header included, is appended verbatim under "## Kept from the original file
+     (verbatim)". No template for the department: untouched. Role how-to.md behaviour is unchanged.
 
 WHICH TREE: with no --departments-dir the repair works on the SAME tree the health gate checks,
 decided by the one shared rule in scripts/health/departments_tree.py (the updater front door
@@ -45,8 +43,8 @@ older detect_platform company_dir/departments, and it says so on a line of its o
 
 Safety: a how-to.md is touched only when it is content-verified as boilerplate (stub
 signature in its title line, under the 3072-byte substance floor, no real body text).
-A file that merely mentions a signature, or has real content under a stub header, is
-reported as "needs manual review" and left alone. Symlinked how-to.md files are never
+A role file that merely mentions a signature, or has real content under a stub header, is
+reported as "needs manual review" and left alone; a devils-advocate file is never shortened (step 5). Symlinked how-to.md files are never
 touched. Nothing but how-to.md files (a thin devils-advocate one included), thin or placeholder role
 documents inside roles--from-* folders and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
 an aggregate stub how-to.md;
@@ -435,19 +433,25 @@ def fill_devils_advocate(ddir, depts, apply, counts):
                 log(f"SKIP {rel}: template {entry['dept']}/{entry['slug']} fills below {fpm.MIN_BYTES}B")
                 continue
             old = read(how_to)
-            found = classify(old)  # the ONE rule role how-to.md files use: pure stub/routed -> fill; anything else with a signature -> review
-            if found not in ("stub", "routed") and GATE_SIG.search(old):
+            # INVARIANT: no byte of the original file is ever lost.
+            # (a) at or above the floor, or placeholder text over client lines: left byte-identical.
+            size = len(old.encode("utf-8"))
+            if size >= fpm.MIN_BYTES or (GATE_SIG.search(old) and residual_lines(old) > 3):
                 counts["needs_manual_review"] += 1
-                log(f"REVIEW {rel}: signature present but not pure boilerplate -- left untouched")
+                log(f"REVIEW {rel}: {size} bytes with client text or at/above the {fpm.MIN_BYTES}B floor "
+                    f"-- left untouched (needs manual review)")
                 continue
             header = (f"<!-- workforce-provenance: source=role-library role-slug={entry.get('slug', '?')} "
                       f"dept={entry.get('dept', '?')} content_sha={entry.get('content_sha', 'sha256:UNKNOWN')} "
                       f"content_version={entry.get('content_version', '?')} "
                       f"instantiated={datetime.now(timezone.utc).strftime('%Y-%m-%d')} "
                       f"generator=repair-placeholder-sops.py match=devils-advocate -->\n")
+            # (b) below the floor: the template, then the ENTIRE original appended verbatim, header included
             new = header + filled
-            if old.strip() and found is None and not filled.startswith(old.rstrip()):
-                new = new.rstrip() + "\n\n## Kept from the original how-to.md\n\n" + old.strip() + "\n"
+            if old:
+                new = new.rstrip("\n") + "\n\n## Kept from the original file (verbatim)\n\n" + old
+                if not old.endswith("\n"):
+                    new += "\n"
             counts["devils_advocate_filled"] += 1
             log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why}) from library {entry['dept']}/{entry['slug']}")
             if apply:

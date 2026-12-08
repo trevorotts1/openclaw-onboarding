@@ -237,7 +237,7 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = (d / "how-to.md").read_text()
         self.assertGreaterEqual(len(text.encode()), 3072)
-        self.assertIn("Kept from the original how-to.md", text)
+        self.assertIn("## Kept from the original file (verbatim)", text)
         self.assertIn(old.strip(), text)
         self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["devils_advocate_filled"], 1)
         self.assertEqual((d / "SOP.md").read_text(), "real SOP\n" * 400)
@@ -270,64 +270,107 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
         self.assertNotIn("FILL FROM LIBRARY", stub.read_text(), "the gate's tree was repaired")
         self.assertIn("FILL FROM LIBRARY", other_stub.read_text(), "the other tree was not touched")
 
-    def test_devils_advocate_stub_header_over_client_text_is_manual_review_and_byte_identical(self):
-        old = ("# Devil's Advocate - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
-               + "".join(f"Client rule {i}: we always confirm the vendor in writing before paying.\n" for i in range(60)))
-        d = self.depts / "crm" / "devils-advocate"
-        d.mkdir(parents=True)
-        (d / "how-to.md").write_text(old)
-        # control: a role how-to.md of exactly the same shape is already left alone
-        role = self.put("crm", "01-closer", old.replace("Devil's Advocate", "Closer"))
-        before = (d / "how-to.md").read_bytes(), role.read_bytes()
+    HDR = "# {t} - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
+
+    def _fixture_of_size(self, title, size, first_line="(client note)\n"):
+        """A stub-headed file of EXACTLY `size` bytes (checked), padded with one blockquote line."""
+        text = self.HDR.format(t=title) + first_line
+        need = size - len(text.encode())
+        text += "> " + "x" * (need - 3) + "\n"
+        assert len(text.encode()) == size, (len(text.encode()), size)
+        return text
+
+    def _run_shape(self, old_da, old_role):
+        shutil.rmtree(self.depts / "audio", ignore_errors=True)
+        da = self.put("audio", "devils-advocate", old_da)
+        role = self.put("audio", "01-closer", old_role)
+        before_role = role.read_bytes()
         r = self.run_repair("--json")
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("REVIEW crm/devils-advocate/how-to.md", r.stdout)
-        self.assertEqual(((d / "how-to.md").read_bytes(), role.read_bytes()), before, "byte-identical")
         counts = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(counts["devils_advocate_filled"], 0)
-        self.assertGreaterEqual(counts["needs_manual_review"], 2)
+        return da, role, before_role, r, counts
 
-    def test_devils_advocate_never_overwrites_client_text_in_any_shape_role_howto_leaves_alone(self):
-        hdr = "# {t} - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
+    def _assert_nothing_lost(self, da, old, r, counts):
+        """Invariant: byte-identical (review) or every original line still in the result."""
+        new = da.read_text()
+        if new == old:
+            self.assertIn("REVIEW audio/devils-advocate/how-to.md", r.stdout)
+            self.assertEqual(counts["devils_advocate_filled"], 0)
+            return "identical"
+        self.assertEqual(counts["devils_advocate_filled"], 1, r.stdout)
+        self.assertIn(old, new, "the ENTIRE original file is appended verbatim")
+        for line in old.splitlines():
+            self.assertIn(line, new.splitlines(), f"original line lost: {line!r}")
+        self.assertGreaterEqual(len(new.encode()), 3072)
+        return "filled"
+
+    def test_devils_advocate_never_loses_a_byte_in_any_shape(self):
         rules = [f"we always confirm vendor {i} in writing before paying" for i in range(60)]
-
-        def pad(text, to):  # pad with a blockquote line (boilerplate) to an exact size
-            need = to - len(text.encode())
-            return text + "> " + "x" * (need - 3) + "\n" if need > 3 else text
-
-        shapes = {
-            "plain lines": "".join(f"Client rule {i}: {r}.\n" for i, r in enumerate(rules)),
-            "what this role does": "## What This Role Does\n\n" + "".join(f"Client rule {i}: {r}.\n" for i, r in enumerate(rules)),
-            "persona override heading": "## Persona Governance Override\n\n" + "".join(f"{r}.\n" for r in rules),
-            "numbered checklist": "".join(f"{i + 1}. Check that {r}.\n" for i, r in enumerate(rules)),
-            "hash headings": "".join(f"### Client rule {i}: {r}\n" for i, r in enumerate(rules)),
-            "blockquotes": "".join(f"> Client rule {i}: {r}\n" for i, r in enumerate(rules)),
-            "parentheses": "".join(f"(Client rule {i}: {r})\n" for i, r in enumerate(rules)),
-            "four plain lines": "".join(f"Client rule {i}: {r}.\n" for i, r in enumerate(rules[:4])),
-            "exactly at the floor": pad(hdr.format(t="X") + "(client note)\n", 3072)[len(hdr.format(t="X")):],
-            "above the floor": pad(hdr.format(t="X") + "(client note)\n", 3500)[len(hdr.format(t="X")):],
+        r20 = rules[:20]
+        t = self.HDR.format(t="Devil's Advocate")
+        shapes = {  # name -> (body, expected outcome)
+            "plain lines (60)": ("".join(f"Client rule {i}: {x}.\n" for i, x in enumerate(rules)), "identical"),
+            "what this role does (60)": ("## What This Role Does\n\n" + "".join(f"Client rule {i}: {x}.\n" for i, x in enumerate(rules)), "identical"),
+            "what this role does (20, under floor)": ("## What This Role Does\n\n" + "".join(f"Client rule {i}: {x}.\n" for i, x in enumerate(r20)), "filled"),
+            "persona override heading (60)": ("## Persona Governance Override\n\n" + "".join(f"{x}.\n" for x in rules), "identical"),
+            "numbered checklist (20)": ("".join(f"{i + 1}. Check that {x}.\n" for i, x in enumerate(r20)), "filled"),
+            "hash headings (20)": ("".join(f"### Client rule {i}: {x}\n" for i, x in enumerate(r20)), "filled"),
+            "blockquotes (20)": ("".join(f"> Client rule {i}: {x}\n" for i, x in enumerate(r20)), "filled"),
+            "parentheses (60)": ("".join(f"(Client rule {i}: {x})\n" for i, x in enumerate(rules)), "identical"),
+            "four plain lines": ("".join(f"Client rule {i}: {x}.\n" for i, x in enumerate(rules[:4])), "identical"),
         }
-        for name, body in shapes.items():
+        for name, (body, want) in shapes.items():
             with self.subTest(shape=name):
-                d = self.depts / "crm" / "devils-advocate"
-                shutil.rmtree(d.parent, ignore_errors=True)
-                da = self.put("crm", "devils-advocate", hdr.format(t="Devil's Advocate") + body)
-                role = self.put("crm", "01-closer", hdr.format(t="Closer") + body)
-                before_da, before_role = da.read_bytes(), role.read_bytes()
-                r = self.run_repair("--json")
-                self.assertEqual(role.read_bytes(), before_role, "control: role how-to.md is left alone")
-                self.assertEqual(da.read_bytes(), before_da, "devils-advocate must be left alone too\n" + r.stdout)
-                self.assertIn("REVIEW crm/devils-advocate/how-to.md", r.stdout)
-                self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["devils_advocate_filled"], 0)
+                old = t + body
+                da, role, before_role, r, counts = self._run_shape(old, old.replace("Devil's Advocate", "Closer"))
+                self.assertEqual(self._assert_nothing_lost(da, old, r, counts), want, f"{name}: {len(old.encode())} bytes")
+        with self.subTest(shape="exactly 3072 bytes"):
+            old = self._fixture_of_size("Devil's Advocate", 3072)
+            da, role, before_role, r, counts = self._run_shape(old, self._fixture_of_size("Closer", 3072))
+            self.assertEqual(len(old.encode()), 3072)
+            self.assertEqual(self._assert_nothing_lost(da, old, r, counts), "identical", "3072 B is AT the floor: untouched")
+            self.assertEqual(role.read_bytes(), before_role, "control: role how-to.md at the floor is untouched")
+        with self.subTest(shape="3071 bytes"):
+            old = self._fixture_of_size("Devil's Advocate", 3071)
+            da, role, before_role, r, counts = self._run_shape(old, self._fixture_of_size("Closer", 3071))
+            self.assertEqual(len(old.encode()), 3071)
+            self.assertEqual(self._assert_nothing_lost(da, old, r, counts), "filled", "3071 B is under the floor: filled")
+        with self.subTest(shape="above the floor (3500)"):
+            old = self._fixture_of_size("Devil's Advocate", 3500)
+            da, role, before_role, r, counts = self._run_shape(old, self._fixture_of_size("Closer", 3500))
+            self.assertEqual(self._assert_nothing_lost(da, old, r, counts), "identical")
 
-    def test_devils_advocate_pure_stub_is_filled_exactly_like_a_pure_role_stub(self):
+    def test_devils_advocate_owner_wording_is_kept_verbatim(self):
+        old = STUB_OWNER.format(t="Devil's Advocate")
+        da, role, before_role, r, counts = self._run_shape(old, STUB_OWNER.format(t="Closer"))
+        self.assertEqual(self._assert_nothing_lost(da, old, r, counts), "filled")
+        self.assertIn("Handle the quarterly vendor audit for the owner", da.read_text())
+
+    def test_devils_advocate_routed_title_over_client_text_above_the_floor_is_untouched(self):
+        old = ("# Devil's Advocate - how-to.md  [ROUTED - WORK HANDLED BY GENERAL-TASK]\n\n"
+               + "".join(f"Client rule {i}: we always confirm vendor {i} in writing before paying, no exceptions at all.\n"
+                         for i in range(40)))
+        self.assertGreaterEqual(len(old.encode()), 3072)
+        da, role, before_role, r, counts = self._run_shape(old, old.replace("Devil's Advocate", "Closer"))
+        self.assertEqual(da.read_text(), old)
+        self.assertIn("REVIEW audio/devils-advocate/how-to.md", r.stdout)
+
+    def test_devils_advocate_routed_notice_under_the_floor_is_filled_and_kept_verbatim(self):
+        old = "# Devil's Advocate - how-to.md  [ROUTED - WORK HANDLED BY GENERAL-TASK]\n\nSee the router.\n"
+        da, role, before_role, r, counts = self._run_shape(old, old)
+        self.assertEqual(self._assert_nothing_lost(da, old, r, counts), "filled")
+
+    def test_devils_advocate_pure_stub_is_filled_and_kept_verbatim(self):
         stub = STUB_HYPHEN.format(t="Devil's Advocate")
         da = self.put("audio", "devils-advocate", stub)
         r = self.run_repair("--json")
         text = da.read_text()
         self.assertGreaterEqual(len(text.encode()), 3072, r.stdout)
-        self.assertNotIn("FILL FROM LIBRARY", text)
-        self.assertNotIn("Kept from the original", text)
+        self.assertIn(stub, text)
+        self.assertIn("## Kept from the original file (verbatim)", text)
+        # second run changes nothing
+        again = da.read_bytes()
+        self.run_repair("--json")
+        self.assertEqual(da.read_bytes(), again)
 
     def test_installed_layout_finds_the_shared_resolver_in_root_scripts(self):
         """The updater puts scripts/ at <root>/scripts and the skill at <root>/skills/23-...; the
