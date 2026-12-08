@@ -169,10 +169,20 @@ class MatcherAliases(_Sandbox):
                 self.assertTrue(ok, how)
                 self.assertTrue(how.endswith("/" + slug), how)
 
-    def test_template_under_the_floor_is_never_used(self):
+    def test_infographic_template_is_now_real_and_fills(self):
         ok, how = self.fill("operations", "35-infographic-checklist", "Infographic Checklist")
+        self.assertTrue(ok, how)  # ONB-SOPGATE: the template grew from 2842 B to a real playbook above the floor
+
+    def test_template_under_the_floor_is_never_used(self):
+        # the refusal path stays covered: raise the floor above the (now real) template
+        old = fph.MIN_BYTES
+        fph.MIN_BYTES = 10 ** 6
+        try:
+            ok, how = self.fill("operations", "35-infographic-checklist", "Infographic Checklist")
+        finally:
+            fph.MIN_BYTES = old
         self.assertFalse(ok)
-        self.assertIn("below 3072B", how)  # matched, then refused; not "no comparable template"
+        self.assertIn("below 1000000B", how)  # matched, then refused; not "no comparable template"
 
     def test_unrelated_role_still_has_no_template(self):
         ok, how = self.fill("operations", "09-llama-whisperer", "Llama Whisperer")
@@ -191,7 +201,7 @@ NICOLE = [
     ("technology-automation", "engineering", "17-brainstorming-buddy-app-development",
      "Brainstorming Buddy (NEW -- v12.1.0)"),
 ]
-FILLED = NICOLE[1:]  # the four with a real template; infographic-checklist is under the floor
+FILLED = NICOLE[1:]  # the four checked for exact template identity below; infographic-checklist is filled too (ONB-SOPGATE made its template real)
 
 
 def _routed(title, dept):
@@ -224,7 +234,7 @@ class NicoleFrontDoorOrder(unittest.TestCase):
     def tearDown(self):
         self._t.cleanup()
 
-    def test_repair_then_author_fills_four_and_refuses_infographic(self):
+    def test_repair_then_author_fills_all_five_including_infographic(self):
         for container, dept, folder, _t in NICOLE:
             rc, out = _py("repair/repair-placeholder-sops.py", "--departments-dir",
                           str(self.base / "departments" / container),
@@ -241,15 +251,16 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         self.assertGreater(sizes["03-email-deliverability"], 90000)
         self.assertGreater(sizes["06-research-answers"], 35000)
         info = self.roles["35-infographic-checklist"][2] / "how-to.md"
-        self.assertIn("ROUTED", info.read_text(encoding="utf-8"))
-        rec = json.loads(self.manifest.read_text(encoding="utf-8"))["records"]
-        open_ = [r for r in rec if r.get("status") != "authored"]
-        self.assertEqual([r["role"] for r in open_], ["Infographic Checklist"])
-        # author step, front-door mode: nothing left to fill, one record still open -> exit 3
+        text = info.read_text(encoding="utf-8")
+        self.assertIn("role-slug=infographic-checklist", text)
+        self.assertGreaterEqual(len(text.encode("utf-8")), 3072)
+        # every role was filled from the library, so nothing was handed to authoring: the repair writes NO manifest
+        self.assertFalse(self.manifest.exists(), "nothing was handed to authoring, so no SOP-NEEDED.json is written")
+        # author step, front-door mode, on an explicit empty manifest: it must run, find nothing open, and exit 0
+        self.manifest.write_text(json.dumps({"records": []}), encoding="utf-8")
         rc, out = _py("author-missing-sops.py", "--sop-needed", str(self.manifest),
                       "--deterministic-only", tmp=self.base)
-        self.assertEqual(rc, 3, out)
-        self.assertIn("gaps-left-for-human: 1 roles need authoring", out)
+        self.assertEqual(rc, 0, out)
         self.assertNotIn("sub-agent spawn", out)
 
     def test_whole_departments_folder_repair_in_one_run(self):
@@ -280,7 +291,9 @@ class NicoleFrontDoorOrder(unittest.TestCase):
             size = len(self.roles[folder][2].joinpath("how-to.md").read_bytes())
             self.assertTrue(19000 < size < 21000, (folder, size))  # the real ~20 KB template
         info = self.roles["35-infographic-checklist"][2] / "how-to.md"
-        self.assertIn("ROUTED", info.read_text(encoding="utf-8"))
+        text = info.read_text(encoding="utf-8")
+        self.assertIn("role-slug=infographic-checklist", text)
+        self.assertGreaterEqual(len(text.encode("utf-8")), 3072)
 
     def test_author_step_fills_template_records_without_any_model_call(self):
         """NOT mocked: records the installer left open are filled from the real templates."""
@@ -293,10 +306,6 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         mod = _load("author_missing_sops_under_test", "author-missing-sops.py")
         for rec, (_c, _d, folder, _t) in zip(recs, NICOLE):
             ok, why = mod.deterministic_fill(rec, None)
-            if folder == "35-infographic-checklist":
-                self.assertFalse(ok)
-                self.assertIn("below floor", why)
-                continue
             self.assertTrue(ok, why)
             self.assertIn("deterministic fill via", why)
             text = (self.roles[folder][2] / "how-to.md").read_text(encoding="utf-8")

@@ -1,0 +1,48 @@
+name: role-howto-completeness-guard
+
+# A role playbook that is a placeholder, under the 3072-byte floor, or a role folder with
+# no how-to.md is what made the library gate (scripts/health/library-gate-check.sh) fail
+# the front-door health check on a box update. This makes shipping one un-mergeable.
+# Static file checks only: no model, no network, finishes in seconds.
+#
+# Also runs the repair's own unit test, which proves a roles--from-* folder is treated as a
+# container of role documents and nothing in it is ever moved, hidden or retired.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 23-ai-workforce-blueprint/**
+      - scripts/health/library-gate-check.sh
+      - scripts/health/departments_tree.py
+      - tests/unit/role-library-howto-completeness.test.py
+      - tests/unit/test_repair_placeholder_sops.py
+      - .github/workflows/role-howto-completeness-guard.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  role-howto-completeness:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: "Role playbooks and how-to.md are real (offline)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: No placeholder, thin or missing role playbook ships
+        run: python3 tests/unit/role-library-howto-completeness.test.py
+
+      - name: The repair fills placeholders and thin role documents (nothing is retired)
+        run: python3 tests/unit/test_repair_placeholder_sops.py

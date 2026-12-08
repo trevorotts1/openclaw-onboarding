@@ -14,7 +14,7 @@ trap 'rm -rf "$T"' EXIT
 # The gate finds general-task-check.sh next to itself, so run a COPY of the gate beside a
 # stub sibling whose exit code the test controls (the real sibling ships in a different change).
 GATE_DIR="$T/gate"; mkdir -p "$GATE_DIR"
-cp "$HERE/../../scripts/health/library-gate-check.sh" "$GATE_DIR/"
+cp "$HERE/../../scripts/health/library-gate-check.sh" "$HERE/../../scripts/health/departments_tree.py" "$GATE_DIR/"
 CHECK="$GATE_DIR/library-gate-check.sh"
 gt_stub() { printf '#!/usr/bin/env bash\necho "[general-task-check] stub verdict"\nexit %s\n' "$1" > "$GATE_DIR/general-task-check.sh"; }
 gt_stub 0
