@@ -144,7 +144,7 @@ RULE 9 — Wait for the client's reply. Do not exit. Stay alive until they respo
 RULE 10 — Act on the client's response:
   (a) "install all" — run the full update (Mac and VPS alike; one command):
         bash <(curl -fsSL https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh)
-      It updates onboarding, 999-setup (only if already installed) and the Command Center, then health-checks the box and rolls everything back automatically if anything broke. Exit 0 = updated. Exit 2 = something failed or was rolled back: tell the client plainly that the update did not take and nothing was left half-done, and include the failing check it printed in the FLEET SUMMARY table.
+      It updates onboarding, 999-setup (only if already installed) and the Command Center, then health-checks the box and rolls everything back automatically if anything broke. Exit 0 = updated. Exit 75 = the update PAUSED itself (the box was busy or low on memory or storage): nothing was installed and nothing is wrong, it retries by itself on the next scheduled run; do NOT message the client about it, do NOT treat it as a failure, just log it. Exit 2 = something failed or was rolled back: tell the client plainly that the update did not take and nothing was left half-done, and include the failing check it printed in the FLEET SUMMARY table.
   (b) "install onboarding" — run only the onboarding update-skills.sh
   (c) "install command center" — run only the command-center update.sh
   (d) "install skills 05, 06, 36" — run update-skills.sh with --only flag:

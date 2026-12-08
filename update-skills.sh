@@ -744,8 +744,9 @@ fi
 #  The checks live in shared-utils/fleet_preflight.py (one place, one set of named
 #  constants, one notice mechanism). Any enforced failure = NO install this run:
 #  the run ends with the documented status PAUSED-PREFLIGHT, printed as the line
-#  "FLEET-PREFLIGHT-PAUSED: <reasons>", exit 0 (the same shape as the standing
-#  hold: nothing changed, nothing broken). Provider standing is warn-only until
+#  "FLEET-PREFLIGHT-PAUSED: <reasons>", exit 75 (EX_TEMPFAIL: nothing changed,
+#  nothing broken, nothing installed, so never exit 0; callers treat 75 as "paused,
+#  retry next time"). Provider standing is warn-only until
 #  FLEET_PREFLIGHT_ENFORCE_FROM; storage and memory pressure are enforced now.
 #  A missing helper or python3, or any internal error, PROCEEDS (fail open).
 #  FLEET_PREFLIGHT_BYPASS=1 skips it (operator).
@@ -796,7 +797,11 @@ fleet_preflight_checks() {
         echo "  update installs on the next scheduled run once it clears."
         echo "============================================================"
         echo ""
-        exit 0
+        # Exit 75 (EX_TEMPFAIL), never 0: a paused run installed NOTHING, and a caller
+        # that sees 0 believes the update happened. Callers read 75 as "paused, retry
+        # next time" (not a failure, no client alert).
+        echo "Update paused (pre-flight check): nothing was installed; it will retry on the next scheduled run."
+        exit 75
     fi
     return 0
 }

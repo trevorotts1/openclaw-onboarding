@@ -36,8 +36,10 @@
 # Never restarts the gateway, never sends a chat message. (The pre-flight note above is the one
 # deliberate exception, sent by shared-utils/fleet_preflight.py, capped and recorded weekly.)
 # Exit: fleet-refresh.sh's exit code (0 ok, 2 rolled back / partial, 3 unknown),
-#       75 DEFERRED — another updater legitimately owns this box, nothing was
-#       changed (critic.C13). 75 is never reported as success.
+#       75 DEFERRED / PAUSED — another updater legitimately owns this box, or the
+#       pre-flight paused the run (memory pressure, storage); nothing was changed
+#       (critic.C13). 75 is never reported as success and is not a failure: retry
+#       next time, never alert the client.
 # =============================================================================
 set -uo pipefail
 
@@ -395,9 +397,13 @@ elif ! { mkdir -p "$(dirname "$R")" && _release_clone_source "$R" "$REPO_URL"; }
   trap 'rm -f "$tmp"' EXIT
   curl -fsSL --max-time 60 "$UPDATER_URL" -o "$tmp" || { log "ERROR: could not download update-skills.sh"; exit 1; }
   bash "$tmp" $WFU_FLAGS
-  exit $?
+  _rc=$?
+  [ "$_rc" -ne 75 ] || log "the updater paused (pre-flight): nothing was installed; exit 75, it will retry on the next scheduled run"
+  exit "$_rc"
 fi
 log "onboarding copy $R: ${PREV:0:12} -> $(git -C "$R" rev-parse --short=12 HEAD)"
 
 export FLEET_PREV_ONBOARDING_SHA="$PREV"   # rollback target for the snapshot
+# Exit 75 from fleet-refresh.sh = the pre-flight paused this box (nothing installed): it passes
+# straight through to the caller, which retries next time.
 exec bash "$R/scripts/fleet-refresh.sh" --local --apply $WFU_FLAGS
