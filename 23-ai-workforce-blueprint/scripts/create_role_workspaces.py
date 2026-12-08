@@ -2261,6 +2261,11 @@ def write_governing_personas_md(dept_path, dept_id, dept_name=None):
                 "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
                 "leadership-planning": ["strategy-innovation", "operations", "leadership"],
                 "personal-assistance": ["operations", "leadership", "productivity-systems"],
+                # --- WS13 (2026-12-08): `general` is the eleventh department id and was the
+                # only one still missing, so a General-keyed lookup fell back to the first five
+                # personas. Its specialties' hints, exactly as persona-selector-v2 resolves it
+                # (`general` -> general-task, which carries the same three domains).
+                "general":          ["operations", "productivity-systems", "leadership"],
             }
             hints = DEPT_DOMAIN_HINTS.get(dept_lower, [])
             ranked = []

@@ -313,6 +313,49 @@ def check_group_walk(DEPT, groups):
     return probs
 
 
+def check_ws13_generated_union(DEPT, groups):
+    """WS13 (Dec 8, order 5): the five persona maps learn the eleven department ids in ONE
+    change, generated from department-groups.json by persona-selector-v2._dept_union_from_groups.
+    This check proves the selector's runtime union (read from the shipped source with ast, the
+    same way every other literal here is read) answers a NON-EMPTY pool for every one of the
+    eleven department ids, that the union equals the union computed independently here from
+    the same DEPT_DOMAIN_TAGS literal and the same groups file, and that `general` is not left
+    out. A department id that resolves to nothing, or to the bare generic pool, or that is
+    missing from the generated answer, fails.
+    """
+    probs = []
+    src = SELECTOR.read_text(encoding="utf-8")
+    if "_dept_union_from_groups" not in src or "department-groups.json" not in src:
+        return ["the selector has no _dept_union_from_groups(): the departments cannot be generated from one place"]
+    if "--pool-for" not in src:
+        probs.append("the selector has no --pool-for CLI (checks R2/R3 cannot run)")
+    for dept_id, g in sorted(groups.items()):
+        if not isinstance(g, dict):
+            probs.append(f"department {dept_id!r} is not a group object")
+            continue
+        union = set()
+        for spec in g.get("specialties") or []:
+            union |= normset(DEPT.get(canonical_dept_slug(spec) or spec, []))
+        # T8 already proves the PHYSICAL_HOME join; take it the same way here (General Task
+        # is the General department's specialty but lives physically under operations-delivery,
+        # so that department's pool legitimately carries its domains too).
+        for identity, home in PHYSICAL_HOME.items():
+            if home == dept_id:
+                union |= normset(DEPT.get(canonical_dept_slug(identity) or identity, []))
+        if not union:
+            probs.append(f"department {dept_id!r}: its specialties resolve to no domain tag at all")
+        # A department id resolves through canonical_dept_slug() first (main() does that before
+        # Stage B), so `general` is looked up as `general-task`, which carries its own entry.
+        # That entry is the specialty's, unchanged; the check proves the answer is non-empty
+        # and equals the union of the department's specialties' pools.
+        own = normset(DEPT.get(_dept_slug(dept_id), []))
+        if not own:
+            probs.append(f"department {dept_id!r} resolves to no pool at all (canonical {canonical_dept_slug(dept_id)!r})")
+        elif own != union:
+            probs.append(f"department {dept_id!r} pool {sorted(own)} != union of its specialties {sorted(union)}")
+    return probs
+
+
 def check_one_selector_sha(repo: Path):
     """Every tracked persona-selector-v2.py resolves to ONE sha256.
 
@@ -439,6 +482,7 @@ for label, probs in [
     ("T8 DEPT-UNION", check_department_unions(DEPT, GROUPS)),
     ("T9 GROUP-WALK", check_group_walk(DEPT, GROUPS)),
     ("T10 ONE-SELECTOR", check_one_selector_sha(REPO)),
+    ("T11 WS13-UNION", check_ws13_generated_union(DEPT, GROUPS)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")

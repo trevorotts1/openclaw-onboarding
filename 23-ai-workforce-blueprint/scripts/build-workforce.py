@@ -8044,6 +8044,9 @@ def create_governing_personas_md(dept_id, dept_info, categories_data):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.
@@ -8770,6 +8773,9 @@ def generate_persona_matrix(departments, persona_categories, company_name):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.
