@@ -27,8 +27,8 @@ never touch openclaw.json. The repair scripts each print their own counts; the
 tail of their output is kept in the report.
 
 Callee exit codes read as: 0 = ok; 2 = content gap needs attention; 3 = gaps
-left for a human / unresolved; 4 = queued inline work files (author); anything
-else = that stage failed.
+left for a human / unresolved (the front door never queues inline authoring
+work: model authoring is a separate run); anything else = that stage failed.
 """
 
 from __future__ import annotations
@@ -61,7 +61,11 @@ REPAIR_PY = (
      []),
     ("author-missing-sops",
      "23-ai-workforce-blueprint/scripts/author-missing-sops.py",
-     []),
+     # The update never starts language-model authoring (client credits, hours of
+     # wait, real templates replaced by model text): it runs only the deterministic
+     # template fills and reports records still needing authoring as exit 3
+     # (gaps-left-for-human), never "ok". Model authoring is a separate run.
+     ["--deterministic-only"]),
 )
 HEALTH_GATE_SH = "scripts/health/library-gate-check.sh"
 
