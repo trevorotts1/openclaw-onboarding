@@ -2,7 +2,7 @@
 
 ## v2.0.5 - 2026-12-08 - fix: the QC self-test no longer fails when the temp folder has a space in its path
 
-- `scripts/aa_director.py --self-test` built its mock dispatch command as an unquoted string run through a shell, so a TMPDIR such as `/Volumes/mac mini m4/...` split at the space, the mock never ran, the dispatch parked, and the self-test crashed reading a RUN-LEDGER.json that was never written. That made `qc-avatar-alchemist.sh` fail, and skill 52 stay "NOT verified", on any box whose temp folder has a space. Both paths are now quoted. No pipeline behaviour changed. `AA-GATE-HASHES.json` re-pinned for the one changed file.
+- `scripts/aa_director.py --self-test` built its mock dispatch command as an unquoted string run through a shell, so a temp folder on an external drive whose name has a space split at the space, the mock never ran, the dispatch parked, and the self-test crashed reading a RUN-LEDGER.json that was never written. That made `qc-avatar-alchemist.sh` fail, and skill 52 stay "NOT verified", on any box whose temp folder has a space. Both paths are now quoted. No pipeline behaviour changed. `AA-GATE-HASHES.json` re-pinned for the one changed file.
 
 ## v2.0.4 - 2026-11-10 - docs: retired 5,000-19,000 prompt band reworded to KIE prompt rule 12 (INST-001 #21)
 
