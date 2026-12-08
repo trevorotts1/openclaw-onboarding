@@ -390,10 +390,13 @@ class Restart(Base):
 NODE = shutil.which("node")
 
 
-@unittest.skipUnless(NODE, "node is required for the functional proof")
 class FunctionalBroker(Base):
     """Run the REAL reserveSqliteWorkerClient from every broker file with the limit that file
     now passes at its call sites, and count how many stores it admits."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertIsNotNone(NODE, "node is required for the functional proof")
 
     def extract_function(self, text):
         i = text.index("function reserveSqliteWorkerClient(")
