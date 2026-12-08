@@ -1,0 +1,50 @@
+name: Pin follow trigger (999-setup)
+
+# Event-driven pin following. The 999-setup helper pins follow onboarding main.
+# On 2026-12-06 GitHub silently skipped the hourly schedules for 9-11 hours and
+# the pins went stale. The moment onboarding main moves, this workflow tells
+# 999-setup to run its pins-follow.yml right away. The hourly schedules in both
+# repos stay as a backup only.
+#
+# Needs a secret named PIN_FOLLOW_DISPATCH_TOKEN: a token allowed to run
+# workflows in trevorotts1/999-setup (fine-grained token, Actions: read and
+# write on that repo). When it is missing this job prints a plain warning and
+# succeeds, so it can never turn main red.
+#
+# The guard test for this file runs from pin-follow-trigger-999-guard.yml.
+#
+# Security note: no event field (title, body, branch name, commit message)
+# reaches a shell. The only value used is the secret, passed through env.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pin-follow-trigger-999-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch-999-pins-follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch 999-setup pins-follow.yml
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PIN_FOLLOW_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::warning::Secret PIN_FOLLOW_DISPATCH_TOKEN is not set, so 999-setup pins-follow.yml was NOT triggered. Pins fall back to the hourly schedule until the secret is added."
+            exit 0
+          fi
+          if gh workflow run pins-follow.yml -R trevorotts1/999-setup --ref main; then
+            echo "Dispatched trevorotts1/999-setup pins-follow.yml"
+          else
+            echo "::warning::Dispatch to trevorotts1/999-setup pins-follow.yml failed. The hourly schedule is the backup."
+          fi
+          exit 0

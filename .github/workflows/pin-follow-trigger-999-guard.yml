@@ -1,0 +1,31 @@
+name: Pin follow trigger guard (999-setup)
+
+# Runs the guard test for pin-follow-trigger-999.yml. The test compares that
+# workflow to a golden copy written inside the test, so any edit to the
+# workflow must update the test in the same pull request, on purpose.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pin-follow-trigger-999.yml
+      - .github/workflows/pin-follow-trigger-999-guard.yml
+      - tests/unit/pin-follow-trigger-999.test.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pin-follow-trigger-999.yml
+      - .github/workflows/pin-follow-trigger-999-guard.yml
+      - tests/unit/pin-follow-trigger-999.test.py
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger wiring guard
+        run: python3 -I tests/unit/pin-follow-trigger-999.test.py
