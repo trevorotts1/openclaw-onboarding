@@ -842,5 +842,55 @@ class TestRecordIdAndPersonaSlotsAreInstallerForms(Box):
         self.assertFalse(g.exists(), "the master-orchestrator folder's own CEO-wording stub is still removed")
 
 
+class TestRound6PersonaSlotsAndOneDecisionPerFile(Box):
+    """Round 5 QC: augment_role_folder sets is_ceo only for a folder named exactly master-orchestrator (case-sensitive),
+    so the CEO wording belongs only there and the standard wording only elsewhere; scaffold files in a folder that
+    is not a role are never the CEO variant; a file reported for review is never deleted later in the same run."""
+
+    def test_ceo_variant_scaffold_files_are_kept_and_the_standard_ones_go(self):
+        w(self.depts / "zone" / "00-director-of-zone" / "how-to.md", REAL)
+        folder = self.depts / "zone" / "sops"
+        w(folder / "how-to.md", pending_stub("Sops", "Zone"))
+        scaffold(folder, "Sops", "Zone")
+        w(folder / "IDENTITY.md", crw.stub_identity("Sops", "Zone", True))
+        w(folder / "SOUL.md", crw.stub_soul("Sops", "Zone", True))
+        ceo_ident, ceo_soul = (folder / "IDENTITY.md").read_bytes(), (folder / "SOUL.md").read_bytes()
+        rc, out = self.run_repair()
+        self.assertFalse((folder / "how-to.md").exists(), out)
+        self.assertEqual((folder / "IDENTITY.md").read_bytes(), ceo_ident, out)
+        self.assertEqual((folder / "SOUL.md").read_bytes(), ceo_soul, out)
+        self.assertFalse((folder / "MEMORY.md").exists(), out)
+        self.assertFalse((folder / "HEARTBEAT.md").exists(), out)
+
+    def test_standard_wording_in_the_master_orchestrator_folder_is_kept_and_reported(self):
+        w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
+        f = self.depts / "leadership-planning" / "master-orchestrator" / "how-to.md"
+        w(f, pending_stub("Master Orchestrator", "Leadership Planning", crw.STANDARD_DEFERRAL, STAMP))
+        (self.depts / "master-orchestrator").symlink_to(Path("leadership-planning") / "master-orchestrator")
+        before = f.read_bytes()
+        rc, out = self.run_repair()
+        self.assertEqual(f.read_bytes(), before, out)
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(out.count("REVIEW"), 1, out)
+        self.assertNotIn("DELETE aggregate stub", out)
+
+    def test_the_ceo_wording_in_a_differently_cased_folder_is_kept(self):
+        w(self.depts / "zone" / "00-director-of-zone" / "how-to.md", REAL)
+        f = self.depts / "zone" / "Master-Orchestrator" / "how-to.md"
+        w(f, pending_stub("Master Orchestrator", "Zone", crw.CEO_DEFERRAL, STAMP))
+        before = f.read_bytes()
+        self.run_repair()
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_a_file_reported_for_review_is_never_deleted_in_the_same_run(self):
+        w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
+        f = self.depts / "leadership-planning" / "master-orchestrator" / "how-to.md"
+        w(f, pending_stub("Master Orchestrator", "Leadership Planning", crw.STANDARD_DEFERRAL, STAMP))
+        (self.depts / "master-orchestrator").symlink_to(Path("leadership-planning") / "master-orchestrator")
+        rc, out = self.run_repair()
+        reviewed = "REVIEW leadership-planning/master-orchestrator" in out or "REVIEW" in out
+        self.assertTrue(not reviewed or f.is_file(), "reported for review and then deleted: " + out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

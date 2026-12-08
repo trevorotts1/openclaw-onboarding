@@ -692,9 +692,12 @@ def installer_stub_tokens(data, folder, ddir):
             return None
         # The installer set is_ceo (and so wrote CEO_DEFERRAL) only for the master-orchestrator role, whose
         # folder is the un-numbered well-known name master-orchestrator; any other folder holds the standard wording.
-        defers = {crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
-        if folder.name.lower() == "master-orchestrator":
-            defers.add(crw.CEO_DEFERRAL)
+        # augment_role_folder tests the name exactly (case-sensitive): in that folder ONLY the CEO wording was
+        # ever written, and in every other folder ONLY the standard and legacy wordings.
+        if folder.name == "master-orchestrator":
+            defers = {crw.CEO_DEFERRAL}
+        else:
+            defers = {crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
         if any(_legacy_pending_stub(role, dept, gen, d).encode("utf-8") == data for d in defers):
             return "pending", role, dept
         return None
@@ -727,7 +730,7 @@ def installer_stub_tokens(data, folder, ddir):
     return None
 
 
-def _scaffold_bytes(name, role, dept, data):
+def _scaffold_bytes(name, role, dept, data, folder_name=""):
     """``data`` when it is, byte for byte, what the installer's augment writes for ``name`` in a folder called
     ``role`` under ``dept``, else None. The Generated stamp is the only free value; it must be in _now_iso's form."""
     if not isinstance(data, (bytes, bytearray)):
@@ -744,13 +747,15 @@ def _scaffold_bytes(name, role, dept, data):
     try:
         if stamp:
             crw._now_iso = lambda s=stamp.group(1): s
-        for ceo in (False, True):
-            made = {"IDENTITY.md": lambda: crw.stub_identity(role, dept, ceo),
-                    "SOUL.md": lambda: crw.stub_soul(role, dept, ceo),
-                    "MEMORY.md": lambda: crw.stub_memory(role),
-                    "HEARTBEAT.md": lambda: crw.stub_heartbeat(role, dept)}[name]()
-            if made.encode("utf-8") == data:
-                return data
+        # The leftover pass only reaches folders that are not roles, so is_ceo (set by augment_role_folder only
+        # for a folder named exactly master-orchestrator) is False here: CEO-variant bytes are never accepted.
+        ceo = (folder_name == "master-orchestrator")
+        made = {"IDENTITY.md": lambda: crw.stub_identity(role, dept, ceo),
+                "SOUL.md": lambda: crw.stub_soul(role, dept, ceo),
+                "MEMORY.md": lambda: crw.stub_memory(role),
+                "HEARTBEAT.md": lambda: crw.stub_heartbeat(role, dept)}[name]()
+        if made.encode("utf-8") == data:
+            return data
     finally:
         crw._now_iso = saved
     return None
@@ -787,7 +792,7 @@ def _still_installer_file(f, how_to, role, dept, ddir):
         tokens = installer_stub_tokens(data, f.parent, ddir)
         return tokens is not None and tokens[1:] == (role, dept)
     if f.name in SCAFFOLD_FILES:
-        return _scaffold_bytes(f.name, role, dept, data) is not None
+        return _scaffold_bytes(f.name, role, dept, data, f.parent.name) is not None
     if f.name == "00-INDEX.md":
         return data == _sop_index_text(role, dept).encode("utf-8")
     return False
@@ -850,7 +855,7 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
         for name in SCAFFOLD_FILES:
             f = folder / name
             body = _raw(f) if f.is_file() and not f.is_symlink() else None
-            if body is not None and _scaffold_bytes(name, role, dept, body) is not None:
+            if body is not None and _scaffold_bytes(name, role, dept, body, folder.name) is not None:
                 removals.append(f)
             elif f.is_file() or f.is_symlink():
                 counts["scaffold_files_kept"] += 1
@@ -884,7 +889,7 @@ def sweep_unverified_stubs(ddir, depts, handled, mark_review):
         data = _raw(how_to)
         if data is not None and GATE_SIG.search(_detect_view(data)[:600]) and mark_review(how_to):
             log(f"REVIEW {real_top.name}/{folder.relative_to(real_top)}/how-to.md: placeholder signature but not "
-                f"byte-for-byte the installer's stub -- left untouched")
+                f"byte-for-byte the installer's stub (a ROUTED notice also needs a readable company-config.json with both an industry and a company-name key to prove its Company and Industry lines) -- left untouched")
 
 
 def fix_empty_indexes(ddir, depts, apply, counts):
@@ -971,6 +976,8 @@ def repair(ddir, manifest, depts, apply):
                         if mark_review(how_to):
                             log(f"REVIEW {rel}: placeholder but not proven byte-for-byte the installer's stub (a ROUTED notice also needs a readable company-config.json with both an industry and a company-name key to prove its Company and Industry lines) -- left untouched")
                     continue
+                if how_to.resolve() in reviewed:
+                    continue   # already reported for review under another path to this same file: one decision per real path
                 c["placeholders"] += 1
                 c["aggregate_stubs_deleted"] += 1
                 handled.add(how_to.resolve())
