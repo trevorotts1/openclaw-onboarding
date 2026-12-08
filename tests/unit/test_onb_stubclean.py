@@ -459,5 +459,233 @@ class TestSafety(Box):
         self.assertEqual(after_first, self.snapshot(), "a second run changes nothing")
 
 
+# ---- round 3: every delete compares RAW BYTES; every slot fed back to the writer is one the installer could write ----
+
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("repair_placeholder_sops", REPAIR)
+repair_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(repair_mod)
+
+STAMP = "2026-06-17T21:07:31.620814+00:00"
+
+
+def title_of(name):
+    return name.replace("-", " ").title()
+
+
+class TestRawByteMatrix(Box):
+    """The same exact installer stub is placed in every folder type and depth; each byte-level variant of it must
+    survive byte-identical and be reported for review, and the exact stub (the control) must go in every place."""
+
+    def build(self, make_stub):
+        """make_stub(role, dept) -> bytes. Returns {placement: path}."""
+        placed = {}
+        n = 0
+
+        def dept_with_director():
+            nonlocal n
+            n += 1
+            name = f"zone{n}"
+            d = self.depts / name
+            w(d / f"00-director-of-{name}" / "how-to.md", REAL)
+            w(d / f"00-director-of-{name}" / "IDENTITY.md", "# D\n")
+            return name, d
+
+        def put(label, folder, role, dept):
+            f = folder / "how-to.md"
+            folder.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(make_stub(role, dept))
+            placed[label] = f
+
+        name, d = dept_with_director()
+        put("department level", d, title_of(name), "Departments")
+        for sub in ("sops", "roles", "intake", "scripts"):
+            name, d = dept_with_director()
+            put(f"{sub}/", d / sub, title_of(sub), title_of(name))
+        name, d = dept_with_director()
+        put("roles--from-old/", d / "roles--from-old", "Old", title_of(name))
+        name, d = dept_with_director()
+        (d / "media" / "inbound").mkdir(parents=True, exist_ok=True)
+        put("media/ with inbound/", d / "media", "Media", title_of(name))
+        name, d = dept_with_director()
+        director = d / f"00-director-of-{name}"
+        put("director SOP/ behind a top-level link", director / "SOP", "Sop", title_of(f"00-director-of-{name}"))
+        (self.depts / f"00-director-of-{name}").symlink_to(Path(name) / f"00-director-of-{name}")
+        name, d = dept_with_director()
+        put("depth two sops/", d / "spec" / "sops", "Sops", "Spec")
+        name, d = dept_with_director()
+        (d / "spec" / "media" / "inbound").mkdir(parents=True, exist_ok=True)
+        put("depth two media/ with inbound/", d / "spec" / "media", "Media", "Spec")
+        name, d = dept_with_director()
+        put("depth three roles/sops/", d / "spec" / "roles" / "sops", "Sops", "Spec")
+        name, d = dept_with_director()
+        put("depth two behind a top-level link", d / "spec" / "intake", "Intake", "Spec")
+        (self.depts / f"link-{name}").symlink_to(name)
+        return placed
+
+    def survive(self, make_stub, label):
+        placed = self.build(make_stub)
+        before = {k: p.read_bytes() for k, p in placed.items()}
+        rc, out = self.run_repair()
+        for k, p in placed.items():
+            self.assertTrue(p.is_file(), f"{label}: {k} was deleted\n{out}")
+            self.assertEqual(p.read_bytes(), before[k], f"{label}: {k} changed")
+        self.assertNotIn("DELETE", out, f"{label}\n{out}")
+        self.assertEqual(rc, 3, f"{label}: must exit 3 (needs review)\n{out}")
+        reviewed = out.count("REVIEW")
+        self.assertGreaterEqual(reviewed, len(placed), f"{label}: every file reported for review once\n{out}")
+        rc2, out2 = self.run_repair()
+        self.assertEqual({k: p.read_bytes() for k, p in placed.items()}, before, f"{label}: second run")
+
+    @staticmethod
+    def pending(role, dept, stamp=STAMP, persona=None):
+        return pending_stub(role, dept, persona, stamp).encode("utf-8")
+
+    @staticmethod
+    def routed(role, dept):
+        return crw.routing_how_to(role, dept, "", "", "", "sop-needed-0001").encode("utf-8")
+
+    def test_control_the_exact_installer_stub_is_deleted_in_every_placement(self):
+        for label, make in (("pending", lambda r, d: self.pending(r, d)), ("routed", self.routed)):
+            with self.subTest(label):
+                placed = self.build(make)
+                rc, out = self.run_repair()
+                for k, p in placed.items():
+                    self.assertFalse(p.exists(), f"{label}: {k} should be deleted\n{out}")
+                self.assertEqual(rc, 0, out)
+                shutil.rmtree(self.depts)
+                self.depts.mkdir()
+
+    def each(self, name, transform, kinds=("pending", "routed")):
+        for kind in kinds:
+            def make(role, dept, kind=kind):
+                raw = self.pending(role, dept) if kind == "pending" else self.routed(role, dept)
+                return transform(raw, role, dept, kind)
+            with self.subTest(f"{name} / {kind}"):
+                self.survive(make, f"{name} / {kind}")
+            shutil.rmtree(self.depts)
+            self.depts.mkdir()
+
+    def test_crlf_line_endings(self):
+        self.each("CRLF", lambda raw, r, d, k: raw.replace(b"\n", b"\r\n"))
+
+    def test_lone_cr_for_one_newline(self):
+        for nth in (1, 9):   # the first line break, and one in the middle of the body
+            def lone(raw, r, d, k, nth=nth):
+                parts = raw.split(b"\n")
+                return b"\n".join(parts[:nth]) + b"\r" + b"\n".join(parts[nth:])
+            self.each(f"lone CR for line break {nth}", lone)
+
+    def test_one_extra_byte_a_cr_before_the_final_newline(self):
+        self.each("one extra byte", lambda raw, r, d, k: raw[:-1] + b"\r\n")
+
+    def test_one_extra_byte_at_the_start_a_bom(self):
+        self.each("BOM", lambda raw, r, d, k: b"\xef\xbb\xbf" + raw)
+
+    def test_invalid_utf8_byte_in_the_role_slot(self):
+        for bad in (b"\xe9", b"\xff"):
+            self.each(f"invalid byte {bad!r} in role", lambda raw, r, d, k, bad=bad: raw.replace(r.encode(), r.encode()[:-1] + bad))
+
+    def test_invalid_utf8_byte_in_the_department_slot(self):
+        self.each("invalid byte in department", lambda raw, r, d, k: raw.replace(d.encode(), d.encode()[:-1] + b"\xe9"))
+
+    def test_generated_value_that_is_not_the_installers_timestamp(self):
+        for stamp in (STAMP + " reviewed-by-owner", "yesterday", "2026-06-17 21:07:31.620814+00:00",
+                      "2026-06-17T21:07:31.620814Z", "2026-06-17T21:07:31.620814+01:00", "2026-06-17T21:07:31.62+00:00",
+                      "2026-13-17T21:07:31.620814+00:00", "", "2026-06-17T21:07:31.620814+00:00-ok"):
+            def make(role, dept, stamp=stamp):
+                return self.pending(role, dept, stamp)
+            with self.subTest(stamp):
+                self.survive(make, f"Generated={stamp!r}")
+            shutil.rmtree(self.depts)
+            self.depts.mkdir()
+
+    def test_generated_value_without_a_fraction_is_what_the_installer_writes_when_the_microsecond_is_zero(self):
+        placed = self.build(lambda r, d: self.pending(r, d, "2026-06-17T21:07:31+00:00"))
+        rc, out = self.run_repair()
+        self.assertFalse(any(p.exists() for p in placed.values()), out)
+
+    def test_extra_text_in_the_role_slot_or_the_department_slot(self):
+        self.each("role slot with extra words", lambda raw, r, d, k: (
+            self.pending(r + " reviewed by owner", d) if k == "pending" else self.routed(r + " reviewed by owner", d)))
+        self.each("department slot with extra words", lambda raw, r, d, k: (
+            self.pending(r, d + " reviewed by owner") if k == "pending" else self.routed(r, d + " reviewed by owner")))
+
+    def test_extra_text_on_a_routed_notice_status_line(self):
+        self.each("a word on the Status line", lambda raw, r, d, k: raw.replace(b"**Status:**", b"**Status:** checked"), kinds=("routed",))
+
+
+class TestScaffoldAndSlotsDirect(Box):
+    def test_scaffold_files_with_one_byte_different_stay_and_the_exact_ones_go(self):
+        pod = self.depts / "podcast"
+        w(pod / "00-director-of-podcast" / "how-to.md", REAL)
+        w(pod / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        folder = pod / "sops"
+        w(folder / "how-to.md", pending_stub("Sops", "Podcast"))
+        scaffold(folder, "Sops", "Podcast")
+        ident = crw.stub_identity("Sops", "Podcast", False).replace("T", "T", 1)
+        stamp_ok = (folder / "IDENTITY.md").read_text()
+        stamp = stamp_ok.split("**Generated:** ")[1].splitlines()[0]
+        cases = {
+            "IDENTITY.md": (stamp_ok.replace(stamp, stamp + "-ok")).encode(),          # word added to the Generated stamp
+            "SOUL.md": crw.stub_soul("Sops", "Podcast", False).replace("\n", "\r\n").encode(),   # CRLF
+            "MEMORY.md": crw.stub_memory("Sops").encode()[:-1] + b"\r\n",           # one extra byte
+            "HEARTBEAT.md": crw.stub_heartbeat("Sops", "Podcast").encode().replace(b"Sops", b"S\xe9ps"),   # invalid UTF-8
+        }
+        for name, data in cases.items():
+            (folder / name).write_bytes(data)
+        (folder / "SOP" / "00-INDEX.md").write_bytes((folder / "SOP" / "00-INDEX.md").read_bytes().replace(b"\n", b"\r\n"))
+        before = {n: (folder / n).read_bytes() for n in cases}
+        index_before = (folder / "SOP" / "00-INDEX.md").read_bytes()
+        rc, out = self.run_repair()
+        self.assertFalse((folder / "how-to.md").exists(), out)
+        for n, b in before.items():
+            self.assertEqual((folder / n).read_bytes(), b, n)
+        self.assertEqual((folder / "SOP" / "00-INDEX.md").read_bytes(), index_before)
+        self.assertEqual(out.count("KEEP"), 4, out)
+
+    def test_the_timestamp_is_only_the_installers_isoformat_utc_form(self):
+        ok = repair_mod._installer_timestamp
+        self.assertTrue(ok("2026-06-17T21:07:31.620814+00:00"))
+        self.assertTrue(ok("2026-06-17T21:07:31+00:00"))
+        for bad in ("2026-06-17T21:07:31.620814+00:00 x", " 2026-06-17T21:07:31+00:00", "2026-06-17T21:07:31Z",
+                    "2026-06-17T21:07:31.620814+00:00\n", "2026-06-17T21:07:31.620814-00:00x", "2026-06-17T21:07:31.620814+05:30",
+                    "2026-06-17T21:07:31.6208+00:00", "2026-02-30T21:07:31+00:00", "\u0662026-06-17T21:07:31+00:00", None, ""):
+            self.assertFalse(ok(bad), bad)
+
+    def test_routed_company_and_industry_lines_must_match_the_company_config_when_there_is_one(self):
+        pod = self.depts / "podcast"
+        folder = pod / "sops"
+        saved = crw._load_company_config
+        try:
+            exact = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care", "sop-needed-0001").encode()
+            crw._load_company_config = lambda: {"companyName": "Acme Co", "industry": "pet care"}
+            self.assertIsNotNone(repair_mod.installer_stub_tokens(exact, folder, self.depts))
+            extra_company = crw.routing_how_to("Sops", "Podcast", "", "Acme Co reviewed", "pet care", "sop-needed-0001").encode()
+            self.assertIsNone(repair_mod.installer_stub_tokens(extra_company, folder, self.depts))
+            extra_industry = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care and more", "sop-needed-0001").encode()
+            self.assertIsNone(repair_mod.installer_stub_tokens(extra_industry, folder, self.depts))
+            empty_company = crw.routing_how_to("Sops", "Podcast", "", "", "pet care", "sop-needed-0001").encode()
+            crw._load_company_config = lambda: {"companyName": "Acme Co", "industry": "pet care"}
+            self.assertIsNotNone(repair_mod.installer_stub_tokens(empty_company, folder, self.depts))
+            bad_id = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care", "sop-needed-0001 x").encode()
+            self.assertIsNone(repair_mod.installer_stub_tokens(bad_id, folder, self.depts))
+        finally:
+            crw._load_company_config = saved
+
+    def test_a_dry_run_counts_an_empty_index_once_even_through_a_compat_link(self):
+        pod = self.depts / "podcast"
+        w(pod / "00-director-of-podcast" / "how-to.md", REAL)
+        w(pod / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
+        w(pod / "00-director-of-podcast" / "SOP" / "00-INDEX.md", "")
+        (self.depts / "00-director-of-podcast").symlink_to(Path("podcast") / "00-director-of-podcast")
+        rc, out = self.run_repair("--dry-run")
+        self.assertEqual(out.count("WOULD REBUILD"), 1, out)
+        self.assertIn("empty_indexes_fixed=1", out)
+        rc, out = self.run_repair()
+        self.assertIn("empty_indexes_fixed=1", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

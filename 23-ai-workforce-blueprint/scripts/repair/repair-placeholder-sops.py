@@ -21,7 +21,7 @@ boilerplate:
      is left untouched and reported as "needs manual review".
   3b. INSTALLER LEFTOVERS: old installers also augmented folders that are not roles (a director's own
      SOP/ folder, a sops/ or roles/ container at any depth, intake/, the runtime's media/ staging folder).
-     A stub how-to.md there is deleted only when its bytes equal what the installer itself wrote (the
+     A stub how-to.md there is deleted only when its RAW BYTES (read_bytes, no decode, no newline translation) equal what the installer itself wrote (the
      installer's writer is run again with the values read from the file; every persona wording it ever
      shipped is tried), together with the role scaffold beside it that is byte-for-byte installer output
      (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md, the SOP/00-INDEX.md of the installer-made nested SOP/).
@@ -496,8 +496,14 @@ def fill_devils_advocate(ddir, depts, apply, counts):
 # an SOP/00-INDEX.md). The installer no longer does that (ONB-STUBMAKERS),
 # but the files stay on every box that was installed before.
 #
-# THE RULE: a file is removed only when its bytes are EXACTLY what the installer writes. The
-# installer's own writer is run again with the values read from the file and the result must equal the
+# THE RULE: a file is removed only when its RAW BYTES are EXACTLY what the installer writes: the file is
+# read with read_bytes(), the writer's output is regenerated and encoded to bytes, and the two byte strings must be
+# identical. No lossy decode and no newline translation anywhere in a delete decision, so CRLF, a lone CR, one
+# extra byte, a BOM or an invalid UTF-8 byte keeps the file byte-identical and reported for review. Every value
+# read from the file and fed back into a writer must be one the installer could have produced: the Generated
+# stamp only in datetime.now(timezone.utc).isoformat() form, the role and department names the folders give,
+# the SOP-needed record id in its own form, Company and Industry the company config's values (or empty).
+# The# installer's own writer is run again with the values read from the file and the result must equal the
 # file byte for byte (PENDING stubs: every persona-governance wording the installer ever shipped;
 # ROUTED notices: crw.routing_how_to; scaffold files: crw.stub_*). Anything else, a stub header over
 # real text, a scaffold file someone added to, a copy that differs from the original, is left
@@ -589,16 +595,94 @@ def _legacy_pending_stub(role, dept, generated, deferral):
 """
 
 
-def installer_stub_tokens(text):
-    """(kind, role, department) when ``text`` is byte-for-byte an installer stub how-to.md, else None.
-    kind is 'pending' (pre-v25.4.0 PENDING stub) or 'routed' (v25.4.0+ ROUTED notice)."""
+_ISO_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00", re.ASCII)
+_RECORD_ID = re.compile(r"sop-needed-\d{4,}", re.ASCII)
+
+
+def _installer_timestamp(value):
+    """True only for what create_role_workspaces._now_iso() writes, datetime.now(timezone.utc).isoformat():
+    2026-06-17T12:34:56.789012+00:00 (the fraction is absent when it is exactly zero). That is the only
+    format of the Generated stamp in the whole git history (987150bf1 through 4eb6909f8^). Anything else,
+    one word or one character more, a date that does not exist, another offset, is not installer output."""
+    if not isinstance(value, str) or not _ISO_UTC.fullmatch(value):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed.utcoffset() is not None and parsed.utcoffset().total_seconds() == 0 and parsed.isoformat() == value
+
+
+def _display_name(name, strip_prefix):
+    """How augment_role_folder turns a folder name into the role name (and, with -dept removed, the department name)."""
+    n = ROLE_PREFIX.sub("", name, count=1) if strip_prefix else name
+    return n.replace("-", " ").title()
+
+
+_TOP_CACHE = {}
+
+
+def _top_level_aliases(ddir):
+    """[(top-level folder name, resolved path)] for the departments dir, read once per run."""
+    key = str(ddir)
+    if key not in _TOP_CACHE:
+        try:
+            _TOP_CACHE[key] = [(p.name, p.resolve()) for p in ddir.iterdir() if p.is_dir()]
+        except OSError:
+            _TOP_CACHE[key] = []
+    return _TOP_CACHE[key]
+
+
+def _installer_names(folder, ddir):
+    """(role names, department names) the installer could have written for a stub inside ``folder``.
+    augment_role_folder derives the role from the folder's own name (a roles--from-<old> folder may still
+    carry the name the department had when the stub was written: <old>) and the department from the name of a
+    folder above it (after removing '-dept'); a stub reached through a top-level compat link may have been
+    written under the link's name, so the names of the top-level entries that lead here are accepted too.
+    A slot holding anything else (extra words, another name) is not installer output."""
+    roles = {_display_name(folder.name, True), _display_name(folder.name, False)}
+    if ROLES_FROM.match(folder.name):
+        old = folder.name.split("--from-", 1)[1]
+        roles |= {_display_name(old, True), _display_name(old, False)}
+    try:
+        real = folder.resolve()
+    except OSError:
+        real = folder
+    names = [q.name for q in list(folder.parents) + list(real.parents) if q.name]
+    names += [n for n, target in _top_level_aliases(ddir) if real == target or target in real.parents]
+    depts = {n.replace("-dept", "").replace("-", " ").title() for n in names}
+    return roles, depts
+
+
+def _plain_slot(value):
+    """A value the installer writes on one line: not empty, printable (no CR, no control character)."""
+    return isinstance(value, str) and value != "" and value.isprintable()
+
+
+def installer_stub_tokens(data, folder, ddir):
+    """(kind, role, department) when ``data`` (the file's RAW BYTES) is byte-for-byte an installer stub
+    how-to.md for ``folder``, else None. kind is 'pending' (pre-v25.4.0 PENDING stub) or 'routed' (v25.4.0+
+    ROUTED notice). The installer's writer is run again from the values on the file and its output, encoded to
+    bytes, must equal ``data`` exactly: no newline translation, no lossy decode, so CRLF, a lone CR, one
+    extra byte or an invalid UTF-8 byte all make it None. Every value fed back into the writer must be one
+    the installer could have produced: Generated in _now_iso's isoformat UTC form, role and department the
+    names derived from the folders, the SOP-needed record id in its own form, Company and Industry the
+    company config's values (or empty), the role description the installer's default."""
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    data = bytes(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    roles, depts = _installer_names(folder, ddir)
     m = _PENDING_TITLE.match(text)
     if m:
         role, dept, gen = m.group(1), _field(text, "Department"), _field(text, "Generated")
-        if dept is None or gen is None:
+        if dept is None or gen is None or role not in roles or dept not in depts or not _installer_timestamp(gen):
             return None
         defers = {crw.STANDARD_DEFERRAL, crw.CEO_DEFERRAL, _LEGACY_STANDARD_DEFERRAL}
-        if any(_legacy_pending_stub(role, dept, gen, d) == text for d in defers):
+        if any(_legacy_pending_stub(role, dept, gen, d).encode("utf-8") == data for d in defers):
             return "pending", role, dept
         return None
     m = _ROUTED_TITLE.match(text)
@@ -609,23 +693,42 @@ def installer_stub_tokens(text):
         d = re.search(r"^## Role description \(from the install spec\)\n\n(.*?)\n\n## Hard rules", text, re.S | re.M)
         if None in (dept, company, industry) or not rec or not d:
             return None
+        if role not in roles or dept not in depts or not _RECORD_ID.fullmatch(rec.group(1)):
+            return None
         if d.group(1) != _NO_DESC:
             return None   # an owner-supplied description is the owner's text (and lives in the SOP-NEEDED record): never auto-removed
-        desc = ""
+        cfg = crw._load_company_config() or {}
+        known_company = {str(cfg[k]) for k in ("companyName", "company_name", "name") if cfg.get(k)}
+        known_industry = {str(cfg["industry"])} if cfg.get("industry") else set()
+        if not company.isprintable() or not industry.isprintable():
+            return None
+        if known_company and company not in known_company | {""}:
+            return None   # the company line is an input from company-config.json: it must be what the config says (or empty)
+        if known_industry and industry not in known_industry | {""}:
+            return None
         saved = crw._load_company_config
         crw._load_company_config = lambda: {}   # the stub's own Company/Industry lines are the inputs
         try:
-            again = crw.routing_how_to(role, dept, "", company, industry, rec.group(1), desc)
+            again = crw.routing_how_to(role, dept, "", company, industry, rec.group(1), "")
         finally:
             crw._load_company_config = saved
-        return ("routed", role, dept) if again == text else None
+        return ("routed", role, dept) if again.encode("utf-8") == data else None
     return None
 
 
-def _scaffold_text(name, role, dept, text):
-    """What the installer's augment writes for ``name`` in a folder called ``role`` under ``dept``,
-    or None when ``text`` is not that. The Generated stamp is the only free value; it is read from the file."""
-    stamp = re.search(r"^\*\*Generated:\*\* (\S+)$", text, re.M)
+def _scaffold_bytes(name, role, dept, data):
+    """``data`` when it is, byte for byte, what the installer's augment writes for ``name`` in a folder called
+    ``role`` under ``dept``, else None. The Generated stamp is the only free value; it must be in _now_iso's form."""
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    data = bytes(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    stamp = re.search(r"^\*\*Generated:\*\* ([^\n]*)$", text, re.M)
+    if stamp and not _installer_timestamp(stamp.group(1)):
+        return None
     saved = crw._now_iso
     try:
         if stamp:
@@ -635,8 +738,8 @@ def _scaffold_text(name, role, dept, text):
                     "SOUL.md": lambda: crw.stub_soul(role, dept, ceo),
                     "MEMORY.md": lambda: crw.stub_memory(role),
                     "HEARTBEAT.md": lambda: crw.stub_heartbeat(role, dept)}[name]()
-            if made == text:
-                return made
+            if made.encode("utf-8") == data:
+                return data
     finally:
         crw._now_iso = saved
     return None
@@ -650,24 +753,32 @@ def _sop_index_text(role, dept):
             f"This index is auto-created by create_role_workspaces.py augment path.\n")
 
 
-def _readable_text(path):
+def _raw(path):
+    """The file's raw bytes, or None when it cannot be read. Never decoded, never newline-translated."""
     try:
-        return path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+        return path.read_bytes()
+    except OSError:
         return None
 
 
-def _still_installer_file(f, how_to, role, dept):
-    """The exact test each file passed when it was selected, repeated right before it is deleted."""
-    body = _readable_text(f)
-    if body is None:
+def _detect_view(data):
+    """Text for DETECTING a placeholder signature only (lossy on purpose, so a CRLF, BOM or invalid-UTF-8 file is
+    still seen and reported). It is never compared with a writer's output and never decides a delete."""
+    return data.decode("utf-8", errors="replace").lstrip("\ufeff")
+
+
+def _still_installer_file(f, how_to, role, dept, ddir):
+    """The exact byte test each file passed when it was selected, repeated right before it is deleted."""
+    data = _raw(f)
+    if data is None:
         return False
     if f == how_to:
-        return installer_stub_tokens(body) is not None
+        tokens = installer_stub_tokens(data, f.parent, ddir)
+        return tokens is not None and tokens[1:] == (role, dept)
     if f.name in SCAFFOLD_FILES:
-        return _scaffold_text(f.name, role, dept, body) is not None
+        return _scaffold_bytes(f.name, role, dept, data) is not None
     if f.name == "00-INDEX.md":
-        return body == _sop_index_text(role, dept)
+        return data == _sop_index_text(role, dept).encode("utf-8")
     return False
 
 
@@ -714,10 +825,10 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
         rel = f"{real_top.name}/{folder.relative_to(real_top)}"
         if not how_to.is_file() or how_to.is_symlink():
             continue
-        text = _readable_text(how_to)
-        if text is None or not GATE_SIG.search(text[:600]):
+        data = _raw(how_to)
+        if data is None or not GATE_SIG.search(_detect_view(data)[:600]):
             continue
-        tokens = installer_stub_tokens(text)
+        tokens = installer_stub_tokens(data, folder, ddir)
         if tokens is None:
             continue   # not byte-for-byte the installer's stub: the main pass or the final sweep reports it
         kind, role, dept = tokens
@@ -727,22 +838,22 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
         removals = []
         for name in SCAFFOLD_FILES:
             f = folder / name
-            body = _readable_text(f) if f.is_file() and not f.is_symlink() else None
-            if body is not None and _scaffold_text(name, role, dept, body) is not None:
+            body = _raw(f) if f.is_file() and not f.is_symlink() else None
+            if body is not None and _scaffold_bytes(name, role, dept, body) is not None:
                 removals.append(f)
             elif f.is_file() or f.is_symlink():
                 counts["scaffold_files_kept"] += 1
                 log(f"KEEP {rel}/{name}: not byte-for-byte what the installer writes (left untouched, for review)")
         index_dir = folder / "SOP"
         index = index_dir / "00-INDEX.md"
-        if index.is_file() and not index.is_symlink() and _readable_text(index) == _sop_index_text(role, dept):
+        if index.is_file() and not index.is_symlink() and _raw(index) == _sop_index_text(role, dept).encode("utf-8"):
             removals.append(index)
         counts["scaffold_files_removed"] += len(removals)
         for f in removals:
             log(f"{'DELETE' if apply else 'WOULD DELETE'} installer scaffold {rel}/{f.relative_to(folder)}")
         if apply:
             for f in [how_to] + removals:
-                if not f.is_symlink() and _still_installer_file(f, how_to, role, dept):   # re-verify right before the write
+                if not f.is_symlink() and _still_installer_file(f, how_to, role, dept, ddir):   # re-verify right before the write
                     f.unlink()
             if index in removals and not index.exists():
                 try:
@@ -759,8 +870,8 @@ def sweep_unverified_stubs(ddir, depts, handled, mark_review):
         how_to = folder / "how-to.md"
         if how_to.is_symlink() or not how_to.is_file() or how_to.resolve() in handled:
             continue
-        text = _readable_text(how_to)
-        if text is not None and GATE_SIG.search(text[:600]) and mark_review(how_to):
+        data = _raw(how_to)
+        if data is not None and GATE_SIG.search(_detect_view(data)[:600]) and mark_review(how_to):
             log(f"REVIEW {real_top.name}/{folder.relative_to(real_top)}/how-to.md: placeholder signature but not "
                 f"byte-for-byte the installer's stub -- left untouched")
 
@@ -771,7 +882,7 @@ def fix_empty_indexes(ddir, depts, apply, counts):
     spec = importlib.util.spec_from_file_location("regenerate_sop_index", S23 / "regenerate-sop-index.py")
     regen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(regen)
-    seen = set()
+    seen, seen_idx = set(), set()
     for top in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name):
         if depts and top.name not in depts:
             continue
@@ -788,6 +899,9 @@ def fix_empty_indexes(ddir, depts, apply, counts):
             idx = here / "00-INDEX.md"
             if not any(p in ("sop", "sops", "_sops") for p in parts) or idx.is_symlink() or idx.stat().st_size != 0:
                 continue
+            if idx.resolve() in seen_idx:
+                continue   # reached once through its container and again through a compat link: one file, counted once
+            seen_idx.add(idx.resolve())
             rel = f"{real_top.name}/{idx.relative_to(real_top)}"
             others = [f for f in sorted(here.glob("*.md")) if f.name != "00-INDEX.md" and f.is_file()]
             # A 0-byte file is never deleted (no writer of it can be byte-verified): it is rebuilt with
@@ -806,6 +920,7 @@ def repair(ddir, manifest, depts, apply):
              devils_advocate_filled=0, errors=0)
     c.update(scaffold_files_removed=0, scaffold_files_kept=0, empty_indexes_fixed=0, sop_records_withdrawn=0)
     reviewed = set()
+    _TOP_CACHE.clear()
 
     def mark_review(path):
         """Count a file once for manual review, however many passes reach it; True the first time."""
@@ -832,25 +947,31 @@ def repair(ddir, manifest, depts, apply):
                     c["skipped_symlink"] += 1
                     log(f"SKIP symlinked how-to.md {rel}")
                 continue
+            if kind == "aggregate":
+                # NEVER a heuristic delete: only a file whose RAW BYTES are exactly what the installer's own writer
+                # produces is removed (CRLF, a lone CR, one extra byte, invalid UTF-8, a BOM: all kept); anything
+                # else (one word changed, real text under a stub header) stays byte-identical and is reported.
+                raw = how_to.read_bytes()
+                tokens = installer_stub_tokens(raw, how_to.parent, ddir)
+                view = _detect_view(raw)
+                if tokens is None:
+                    if classify(view) or GATE_SIG.search(view[:600]):
+                        c["placeholders"] += 1
+                        if mark_review(how_to):
+                            log(f"REVIEW {rel}: placeholder but not byte-for-byte the installer's stub -- left untouched")
+                    continue
+                c["placeholders"] += 1
+                c["aggregate_stubs_deleted"] += 1
+                handled.add(how_to.resolve())
+                log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
+                if apply and installer_stub_tokens(_raw(how_to) or b"", how_to.parent, ddir) is not None:  # re-verify right before the write
+                    how_to.unlink()
+                continue
             text = read(how_to)
             found = classify(text)
             if found is None:
                 continue
             c["placeholders"] += 1
-            if kind == "aggregate":
-                # NEVER a heuristic delete: only a file whose bytes are exactly what the installer's own writer
-                # produces is removed; anything else (one word changed, real text under a stub header) stays
-                # byte-identical and is reported for review.
-                if installer_stub_tokens(text) is None:
-                    if mark_review(how_to):
-                        log(f"REVIEW {rel}: placeholder but not byte-for-byte the installer's stub -- left untouched")
-                    continue
-                c["aggregate_stubs_deleted"] += 1
-                handled.add(how_to.resolve())
-                log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
-                if apply and installer_stub_tokens(read(how_to)) is not None:  # re-verify right before the write
-                    how_to.unlink()
-                continue
             if found == "review":
                 if mark_review(how_to):
                     log(f"REVIEW {rel}: signature present but not pure boilerplate -- left untouched")

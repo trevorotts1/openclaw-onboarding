@@ -93,7 +93,7 @@ class TestRepairPlaceholderSops(_Box):
                                 "# Notes how-to\n\nOld stubs said FILL FROM LIBRARY in their title.\n" + "Real line.\n" * 300),
             "thin_real": self.put("marketing", "03-thin", STUB_HYPHEN.format(t="Thin") + "Owner wrote this.\n" * 40),
             "dept_stub": self.put("showings", None, pending_stub("Showings", "Showings")),
-            "sops_stub": self.put("showings", "sops", pending_stub("Showings Sops", "Showings")),
+            "sops_stub": self.put("showings", "sops", pending_stub("Sops", "Showings")),
             # a heuristic-looking stub (not the installer's bytes) is NEVER deleted: left byte-identical, reported
             "sops_heuristic": self.put("marketing", "sops", STUB_HYPHEN.format(t="Marketing Sops")),
         }
