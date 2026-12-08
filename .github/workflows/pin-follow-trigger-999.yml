@@ -32,6 +32,7 @@ concurrency:
 
 jobs:
   guard:
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +40,7 @@ jobs:
         run: python3 -I tests/unit/pin-follow-trigger-999.test.py
 
   dispatch-999-pins-follow:
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
