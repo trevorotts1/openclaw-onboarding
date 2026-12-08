@@ -99,6 +99,26 @@ class TestRepairPlaceholderSops(_Box):
         }
         return f
 
+    def test_hand_off_never_rewrites_an_older_writer_stub_that_holds_client_text(self):
+        self.put("showings", "00-director-of-showings", REAL.format(t="Director"))
+        self.put("sales", "00-director-of-sales", REAL.format(t="Director"))
+        shapes = {
+            "01-buyer-agent": STUB_ORIGINAL.format(t="Buyer Agent").replace(
+                "Defer to the governing persona.", "Client rule: speak only in the brand voice."),
+            "02-vendor-auditor": STUB_OWNER.format(t="Vendor Auditor") + "Client: cc the owner.\n",
+            "03-zzq-wrangler": STUB_ADDROLE.format(t="Zzq Wrangler").replace(
+                "(Fill from role-library template or write from interview)", "(Never handle payroll.)"),
+            "04-note-taker": STUB_ORIGINAL.format(t="Note Taker") + "> Client note: approve every quote.\n",
+        }
+        files = {k: self.put("showings", k, v) for k, v in shapes.items()}
+        before = {k: f.read_bytes() for k, f in files.items()}
+        r = self.run_repair("--json")
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(counts["handed_to_authoring"], 0, counts)
+        self.assertEqual(counts["needs_manual_review"], 4, counts)
+        for k, f in files.items():
+            self.assertEqual(f.read_bytes(), before[k], k)
+
     def test_apply_repairs_and_protects(self):
         f = self.fixture()
         real_before = {k: f[k].read_bytes() for k in ("real", "mention", "thin_real", "sops_heuristic")}

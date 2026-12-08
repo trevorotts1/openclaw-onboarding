@@ -240,12 +240,68 @@ def handoff_may_rewrite(raw, role_dir, ddir):
         return False
     m = _PENDING_TITLE.match(text)
     dept, generated = _field(text, "Department"), _field(text, "Generated")
-    if not m or dept is None or generated is None:
+    if m and dept is not None and generated is not None and any(
+            _legacy_pending_stub(m.group(1), dept, generated, d).encode("utf-8") == raw
+            for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL)):
+        return True
+    return _only_installer_lines(text)
+
+
+def _persona_lines():
+    out = set()
+    for w in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL, "Defer to the governing persona."):
+        out.update(x.strip() for x in w.splitlines() if x.strip())
+    return out
+
+
+# Every line the installer's older stub writers (the PENDING stubs, the owner-requested role stub, the
+# add-role stub) put in a how-to.md, apart from the title, the role, department, stamp and owner-request lines.
+_STATIC_LINES = set()
+_STATIC_LINES.update({
+    "**Status:** PENDING — no pre-written library doc matched this role.",
+    "**Status:** PENDING - no role-library template matched this role.",
+    "**Status:** PENDING - owner-requested custom role.",
+    "**Status:** PENDING — fill this file with the role's SOPs before assigning work.",
+    "## 3-19. Pending fill — read the one-shot instruction.",
+    "## 3-19. Pending fill — read the one-shot instruction at the top of this file.",
+    "## What This Role Does", "## Quick-start", "## Responsibilities",
+    "1. Read IDENTITY.md to understand who this role is.",
+    "2. Read SOUL.md to understand the mission and values.",
+    "(Fill from role-library template or write from interview)",
+})
+_STUB_TITLE_LINE = re.compile(r"^# (.+?) (?:\u2014|-) how-to\.md(?: \(stub\))?  \[PENDING (?:\u2014|-) "
+                              r"(?:OWNER-REQUESTED CUSTOM ROLE (?:\u2014|-) )?FILL FROM LIBRARY\]$")
+
+
+def _only_installer_lines(text):
+    """True when every non-blank line of a PENDING stub is a line the installer's stub writers wrote, so that a
+    HAND OFF cannot lose any client text: the title, '<role> in <department>.', the Department, Generated and
+    Owner request fields (the owner description is carried into the SOP-NEEDED record) and the allowed lines, compared whole and exactly. A line added or changed anywhere makes this False."""
+    lines = text.splitlines()
+    first = next((l for l in lines if l.strip()), "")
+    m = _STUB_TITLE_LINE.match(first)
+    if not m:
         return False
-    # Only the installer's own legacy PENDING stub, byte for byte, with the role, department and stamp free.
-    # Any added, changed or removed line (a persona section, a note, a Status line) is client text: not ours.
-    return any(_legacy_pending_stub(m.group(1), dept, generated, d).encode("utf-8") == raw
-               for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL))
+    role, dept = m.group(1), _field(text, "Department")
+    owner = _field(text, "Owner request")
+    allowed = set(_STATIC_LINES) | _persona_lines()
+    for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL):
+        allowed.update(x.strip() for x in _legacy_pending_stub(role, dept or "", "", d).splitlines() if x.strip())
+    in_what = False
+    for line in lines[lines.index(first) + 1:]:
+        s = line.strip()
+        if s.startswith("#"):
+            in_what = s == "## What This Role Does"
+        if not s or s in allowed:
+            continue
+        if s.startswith("**Department:**") or (s.startswith("**Generated:**") and _installer_timestamp(s[14:].strip())):
+            continue
+        if dept and s == f"{role} in {dept}." or (s.startswith("**Owner request:**") and owner):
+            continue
+        if in_what and owner and s == owner.strip():
+            continue
+        return False
+    return True
 
 
 def classify(text):
