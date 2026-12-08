@@ -11,16 +11,14 @@ name: Pin follow trigger (999-setup)
 # write on that repo). When it is missing this job prints a plain warning and
 # succeeds, so it can never turn main red.
 #
+# The guard test for this file runs from pin-follow-trigger-999-guard.yml.
+#
 # Security note: no event field (title, body, branch name, commit message)
 # reaches a shell. The only value used is the secret, passed through env.
 
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - .github/workflows/pin-follow-trigger-999.yml
-      - tests/unit/pin-follow-trigger-999.test.py
   workflow_dispatch:
 
 permissions:
@@ -31,16 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  guard:
-    if: ${{ !startsWith(github.head_ref, 'batch/') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Trigger wiring guard
-        run: python3 -I tests/unit/pin-follow-trigger-999.test.py
-
   dispatch-999-pins-follow:
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
