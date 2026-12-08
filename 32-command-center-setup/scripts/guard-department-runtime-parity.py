@@ -216,9 +216,10 @@ _GROUPS_JSON = Path(__file__).resolve().parent.parent.parent / "23-ai-workforce-
 
 # The build state candidate list mirrors materialize-dept-agents.sh /
 # department-floor.py: the fs-vs-config workspace resolution both use.
+_BUILD_STATE_NAME = ".workforce-build-state.json"
 _BUILD_STATE_CANDIDATES = (
-    "/data/.openclaw/workspace/.workforce-build-state.json",
-    "~/.openclaw/workspace/.workforce-build-state.json",
+    "/data/.openclaw/workspace/" + _BUILD_STATE_NAME,
+    "~/.openclaw/workspace/" + _BUILD_STATE_NAME,
 )
 
 def read_build_state(explicit=None, config_path=None):
@@ -226,14 +227,15 @@ def read_build_state(explicit=None, config_path=None):
 
     ``explicit`` comes from --state. With no file the caller sees no marker and
     every existing code path behaves exactly as before. Search order: the
-    explicit path, then <dirname(config)>/workspace (so a non-standard OC_ROOT
-    whose config the caller already handed us is covered), then the two
-    platform defaults.
+    explicit path, then <dirname(config)>/workspace/.workforce-build-state.json
+    (so a non-standard OC_ROOT whose config the caller already handed us is
+    covered), then the two platform defaults.
     """
     if explicit:
         candidates = (explicit,)
     else:
-        from_config = (os.path.join(os.path.dirname(os.path.abspath(config_path)), "workspace")
+        from_config = (os.path.join(os.path.dirname(os.path.abspath(config_path)),
+                                    "workspace", _BUILD_STATE_NAME)
                        if config_path else None)
         candidates = tuple(c for c in (from_config,) + _BUILD_STATE_CANDIDATES if c)
     for cand in candidates:

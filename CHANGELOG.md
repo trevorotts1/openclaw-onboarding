@@ -1,3 +1,8 @@
+## [Unreleased]  -  2026-12-08  -  CORE-06 / WS3: the parity guard finds the build state from --config
+
+- `32-command-center-setup/scripts/guard-department-runtime-parity.py` `read_build_state` built its `<dirname(config)>` candidate as the `workspace` directory and never appended the file name, so `os.path.isfile` was always false and the core-v1 pass silently fell back to the platform defaults. On the operator Mac (real state file, no marker) the department-head pass was dead even when the caller's own `--config` sat beside a marked state file -- the exact call shape `run-full-install.sh` Phase 6e2 and `update-skills.sh` use (neither passes `--state`).
+- Candidate is now `<dirname(config)>/workspace/.workforce-build-state.json`. Hand-verified: from `--config` 48/48 PASS with 1 by own agent and 47 by department head; explicit `--state` same; no marker still requires the row's own agent (exit 1); the operator Mac's real unmarked state leaves the pass off (exit 1).
+- `test_guard_department_runtime_parity_core.py` g1 asserts `read_build_state(None, --config)` returns the marker (fails on v13.1.92's guard, which returned `{}` there).
 ## [Unreleased]  -  2026-12-08  -  CORE-06 / WS3: materialize never re-creates a retired agent
 
 - `32-command-center-setup/scripts/materialize-dept-agents.sh` registered a department folder as a runtime agent without looking at what the converter had already retired. The old specialty folders stay on disk by design, and the core-v1 branch only knows the heads of the CURRENT marker, so inside `--phase convert` (before the marker reaches `retired`) and on a box that lost its marker the retired specialty was registered again by the step that runs after the conversion.

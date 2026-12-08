@@ -156,6 +156,17 @@ def test_g1_converted_48_specialty_rows_11_heads_passes():
         assert payload["department_head_matches"], payload
 
         guard = _guard_module()
+        # The state file is found from the CONFIG directory even when neither
+        # platform default exists (that is how Phase 6e2 and the update pass
+        # a --config without a --state). A resolver that returns a DIRECTORY
+        # here would silently fall back to the platform default and turn the
+        # marker off on a real box: name the file, not the folder.
+        found = guard.read_build_state(None, str(config))
+        assert found.get("rosterModel") == "core-v1", (
+            f"read_build_state did not find {tmp / 'workspace' / '.workforce-build-state.json'} "
+            f"from --config; got {sorted(found)[:6]}")
+        assert guard.read_build_state(str(tmp / "workspace" / ".workforce-build-state.json"),
+                                      None).get("rosterModel") == "core-v1"
         head_map = guard.load_core_head_map()
         assert guard.head_agent_for_group("general", head_map) == GENERAL_HEAD, head_map
         assert guard.head_agent_for_group("General", head_map) == GENERAL_HEAD, head_map
