@@ -1611,7 +1611,146 @@ cc_leave_non_default_branch() {
 # The operator note belongs to ONE run. Every update path (already-current,
 # zero-downtime, sync) clears it first; only a switch made by THIS run writes it.
 cc_clear_branch_note() {
-  rm -f "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt" 2>/dev/null || true
+  local _gd; _gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  rm -f "${_gd:?}/onboarding-cc-branch-note.txt" "${_gd:?}/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# ONB-CCLEFTOVERS — two leftovers a client Command Center checkout can carry.
+#
+#  1. An interrupted earlier update (a stash pop or merge that stopped on a
+#     conflict) leaves an unmerged index, MERGE_HEAD, a rebase or a cherry-pick
+#     in progress. cc_recover_interrupted_state copies every affected file into
+#     <checkout>/.client-preserved/leftover-<UTC stamp>/, commits the client's
+#     edits to a tagged rescue branch (cc-rescue/<UTC stamp>), and returns the
+#     checkout to a clean tree at its previous HEAD so the normal update goes on.
+#     Stashes are never dropped or popped.
+#  2. A file the client edited that Command Center main deleted (modify/delete
+#     conflict, e.g. cron-prompt.txt removed in v8.0.1). cc_merge_keep_client_edits
+#     keeps the client's copy at <checkout>/.client-preserved/<file>.<UTC stamp>,
+#     takes the upstream deletion and completes the merge.
+# Both write one plain operator line to <git-dir>/onboarding-cc-leftover-note.txt
+# (update-skills.sh prints it). Never reset --hard / checkout -f / clean / stash drop.
+# ---------------------------------------------------------------------------
+cc_leftover_note_add() {
+  local dir="$1" line="$2" gd
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  printf '%s\n' "$line" >>"$gd/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+  log "WARN" "phase=6: $line"
+}
+
+# Keep the preserved-copy folder out of `git status` without touching tracked files.
+cc_preserve_dir_ignore() {
+  local dir="$1" gd ex
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  ex="$gd/info/exclude"
+  mkdir -p "$gd/info" 2>/dev/null || true
+  grep -qxF '/.client-preserved/' "$ex" 2>/dev/null || printf '/.client-preserved/\n' >>"$ex" 2>/dev/null || true
+}
+
+# cc_recover_interrupted_state <repo_dir> — returns 0 when there was nothing to do
+# or the checkout was cleaned with every edit preserved; 1 when it could not be
+# made clean (nothing is lost in that case either; the update then stops).
+cc_recover_interrupted_state() {
+  local dir="$1" gd stamp state="" f unmerged_n=0 orig_ref orig_sha rescue sfx=0 keep
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  [[ -e "$gd/MERGE_HEAD" ]] && state="$state merge"
+  if [[ -d "$gd/rebase-merge" || -d "$gd/rebase-apply" ]]; then state="$state rebase"; fi
+  [[ -e "$gd/CHERRY_PICK_HEAD" ]] && state="$state cherry-pick"
+  [[ -e "$gd/REVERT_HEAD" ]] && state="$state revert"
+  unmerged_n="$(git -C "$dir" ls-files -u 2>/dev/null | wc -l | tr -d '[:space:]')"
+  [[ "${unmerged_n:-0}" -gt 0 ]] && state="$state unmerged-index"
+  state="${state# }"
+  [[ -n "$state" ]] || return 0
+
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  keep="$dir/.client-preserved/leftover-$stamp"
+  mkdir -p "$keep" || return 1
+  cc_preserve_dir_ignore "$dir"
+
+  # 1. Copy every file the interrupted run touched (conflicted, staged or edited)
+  #    BEFORE changing any git state. A plain copy cannot lose anything.
+  while IFS= read -r f; do
+    [[ -n "$f" && -f "$dir/$f" ]] || continue
+    mkdir -p "$keep/$(dirname "$f")" && cp -p "$dir/$f" "$keep/$f" 2>/dev/null || true
+  done < <({ git -C "$dir" ls-files -u 2>/dev/null | cut -f2-; git -C "$dir" diff --name-only HEAD 2>/dev/null; } | sort -u)
+
+  orig_ref="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  orig_sha="$(git -C "$dir" rev-parse --verify --quiet HEAD 2>/dev/null || true)"
+  [[ -n "$orig_sha" ]] || return 1
+
+  # 2. Leave the interrupted operation WITHOUT discarding the working tree.
+  git -C "$dir" merge --quit >>"$LOG_FILE" 2>&1 || true
+  git -C "$dir" cherry-pick --quit >>"$LOG_FILE" 2>&1 || true
+  git -C "$dir" revert --quit >>"$LOG_FILE" 2>&1 || true
+  if [[ -d "$gd/rebase-merge" || -d "$gd/rebase-apply" ]]; then
+    git -C "$dir" branch -f "cc-rescue-head/$stamp" HEAD >>"$LOG_FILE" 2>&1 || true
+    git -C "$dir" rebase --quit >>"$LOG_FILE" 2>&1 || true
+    orig_ref=""; orig_sha="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"
+  fi
+
+  # 3. Commit the client's edits (conflict markers included, as found) on a rescue branch.
+  rescue="cc-rescue/$stamp"
+  while git -C "$dir" show-ref --verify --quiet "refs/heads/$rescue"; do
+    sfx=$((sfx+1)); rescue="cc-rescue/$stamp-$sfx"
+  done
+  git -C "$dir" add -A -- . ':(exclude).client-preserved' >>"$LOG_FILE" 2>&1 || true
+  git -C "$dir" checkout -q -b "$rescue" >>"$LOG_FILE" 2>&1 || return 1
+  if git -C "$dir" diff --cached --quiet 2>/dev/null; then
+    # nothing but git bookkeeping was left over; no edits to keep
+    git -C "$dir" checkout -q "${orig_ref:-$orig_sha}" >>"$LOG_FILE" 2>&1 || return 1
+    git -C "$dir" branch -d "$rescue" >>"$LOG_FILE" 2>&1 || true
+    cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier git operation ($state). It held no client edits; it was cleared and the update continued. Copies of the touched files: $keep"
+    return 0
+  fi
+  git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
+    commit -q --no-verify -m "onboarding-updater rescue $stamp: client edits left by an interrupted update ($state)" >>"$LOG_FILE" 2>&1 || return 1
+  git -C "$dir" checkout -q "${orig_ref:-$orig_sha}" >>"$LOG_FILE" 2>&1 || return 1
+  if [[ -n "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ]] \
+     || [[ -n "$(git -C "$dir" ls-files -u 2>/dev/null)" ]]; then
+    return 1
+  fi
+  cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state). The client's edits were kept on git branch '$rescue' (git show $rescue) and as copies in $keep; the checkout was cleaned and the update continued. Nothing was dropped."
+  return 0
+}
+
+# cc_merge_keep_client_edits <repo_dir> <ref> — merge <ref>; when the ONLY conflicts
+# are files the client edited and upstream deleted, keep the client's copy under
+# .client-preserved/, take the deletion and finish the merge. Any other conflict:
+# merge --abort and return 1 (as before).
+cc_merge_keep_client_edits() {
+  local dir="$1" ref="$2" stamp f keep paths
+  if git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
+       merge --no-edit "$ref" >>"$LOG_FILE" 2>&1; then
+    return 0
+  fi
+  # index stages 1 (base) + 2 (client) and no 3 (upstream) = upstream deleted a file the client changed
+  paths="$(git -C "$dir" ls-files -u 2>/dev/null | awk -F'\t' '{split($1,a," "); s[$2]=s[$2] a[3]} END{for(p in s) print s[p] "\t" p}')"
+  if [[ -z "$paths" ]] || printf '%s\n' "$paths" | awk -F'\t' '$1!="12"{bad=1} END{exit !bad}'; then
+    git -C "$dir" merge --abort >/dev/null 2>&1 || true
+    return 1
+  fi
+  paths="$(printf '%s\n' "$paths" | cut -f2-)"
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  cc_preserve_dir_ignore "$dir"
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    keep="$dir/.client-preserved/$f.$stamp"
+    mkdir -p "$(dirname "$keep")" || { git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+    # the client's edited copy is index stage 2 (works whether or not the file is still on disk)
+    git -C "$dir" show ":2:$f" >"$keep" 2>>"$LOG_FILE" || { git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+  done <<<"$paths"
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    git -C "$dir" rm -q -f -- "$f" >>"$LOG_FILE" 2>&1 || { git -C "$dir" merge --abort >/dev/null 2>&1 || true; return 1; }
+    cc_leftover_note_add "$dir" "Command Center removed '$f' upstream, but this box had edited it. The client's edited copy was kept at $dir/.client-preserved/$f.$stamp and the upstream deletion was taken."
+  done <<<"$paths"
+  if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
+       commit -q --no-edit >>"$LOG_FILE" 2>&1; then
+    git -C "$dir" merge --abort >/dev/null 2>&1 || true
+    return 1
+  fi
+  return 0
 }
 
 cc_git_sync_to_default_branch() {
@@ -1629,22 +1768,14 @@ cc_git_sync_to_default_branch() {
     current="$branch"
   fi
   local tgt="${CC_UPDATE_TARGET:-origin/$branch}"
-  if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
-      merge --no-edit "$tgt" >>"$LOG_FILE" 2>&1; then
-    git -C "$dir" merge --abort >/dev/null 2>&1 || true
-    return 1
-  fi
+  cc_merge_keep_client_edits "$dir" "$tgt" || return 1
 
   if [[ "$current" != "$branch" ]]; then
     # Preserve any commits reachable only from an existing local main before
     # repointing it at the fully-merged current tip.
     if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch" \
        && ! git -C "$dir" merge-base --is-ancestor "refs/heads/$branch" HEAD; then
-      if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
-          merge --no-edit "refs/heads/$branch" >>"$LOG_FILE" 2>&1; then
-        git -C "$dir" merge --abort >/dev/null 2>&1 || true
-        return 1
-      fi
+      cc_merge_keep_client_edits "$dir" "refs/heads/$branch" || return 1
     fi
     git -C "$dir" branch -f "$branch" HEAD >>"$LOG_FILE" 2>&1 || return 1
     git -C "$dir" checkout "$branch" >>"$LOG_FILE" 2>&1 || return 1
@@ -2578,6 +2709,10 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
   # A note from an earlier run must not be re-reported as this run's result, on
   # ANY path below (already-current and zero-downtime never reach the sync helper).
   cc_clear_branch_note "$DASHBOARD_DIR"
+  # ONB-CCLEFTOVERS: an unmerged index, in-progress merge or leftover stash-pop conflict
+  # from an earlier run is preserved on a rescue branch and cleared BEFORE the update.
+  cc_recover_interrupted_state "$DASHBOARD_DIR" \
+    || fail_install "phase=6 (update-only): the checkout still carries an unfinished earlier git operation that could not be cleared safely. Nothing was lost or deployed; the client's files are untouched. See $LOG_FILE."
   cc_resolve_pinned_target \
     || fail_install "phase=6 (update-only): the pinned Command Center release (cc-compat.json pinnedTag) could not be resolved in $DASHBOARD_DIR. Nothing was deployed; an update never falls back to origin/main."
   CC_ZERO_DOWNTIME=0

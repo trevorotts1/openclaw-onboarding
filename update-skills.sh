@@ -13267,6 +13267,12 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
           echo "  ⚠ NOTE FOR OPERATOR (Command Center branch): $(cat "$_CC_BRANCH_NOTE_FILE")"
         fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+          done < "$_CC_LEFTOVER_NOTE_FILE"
+        fi
         # Refresh outcome and parity outcome are separate facts. The installer
         # no longer fails an --update-only roll on a parity finding, so surface
         # it here as its own line instead of letting a green refresh imply a

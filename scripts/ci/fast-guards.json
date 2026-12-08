@@ -6198,5 +6198,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "cc-update-leftovers-guard",
+  "was": "cc-update-leftovers-guard (new, ONB-CCLEFTOVERS)",
+  "script": "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "update-skills.sh",
+     "scripts/test-cc-update-leftovers.sh",
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "update-skills.sh",
+     "scripts/test-cc-update-leftovers.sh",
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"
+    ]
+   }
+  }
  }
 ]

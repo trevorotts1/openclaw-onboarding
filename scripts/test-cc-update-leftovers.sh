@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# ============================================================================
+# test-cc-update-leftovers.sh   (FLEETFIX ONB-CCLEFTOVERS)
+#
+# Two leftovers a client Command Center checkout carried into the 2026-12-08
+# four-box roll, both reproduced here in sandbox git repos (no network, no box):
+#
+#   A. modify/delete: cron-prompt.txt was deleted on Command Center main (v8.0.1)
+#      but a client had edited it, so `git merge origin/main` stopped. The update
+#      must keep the client's copy under <checkout>/.client-preserved/, take the
+#      upstream deletion, finish the merge and print one plain operator line.
+#   B. interrupted update: a stash pop (or merge) that stopped on a conflict left
+#      an unmerged index. The update must preserve the client's edits on a rescue
+#      branch, clear the checkout, never drop a stash, and carry on.
+#
+# The REAL functions are extracted verbatim from run-full-install.sh (override the
+# file with INSTALLER=<path> to prove the tests fail on the old main).
+# ============================================================================
+set -u
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALLER="${INSTALLER:-$REPO_ROOT/32-command-center-setup/scripts/run-full-install.sh}"
+[ -f "$INSTALLER" ] || { echo "FATAL: installer not found at $INSTALLER"; exit 2; }
+
+PASS=0; FAIL=0
+ok()  { printf '  PASS - %s\n' "$1"; PASS=$((PASS+1)); }
+bad() { printf '  FAIL - %s\n' "$1"; FAIL=$((FAIL+1)); }
+hdr() { printf '\n%s\n' "$1"; }
+
+SANDBOX="$(mktemp -d)"
+trap 'rm -rf "${SANDBOX:?}"' EXIT
+export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig"
+git config --global user.email test@example.test
+git config --global user.name Test
+git config --global init.defaultBranch main
+
+extract_func() {
+  awk -v pat="^${1}\\\\(\\\\) \\\\{" '$0 ~ pat { p=1 } p { print } p && /^}/ { exit }' "$2"
+}
+
+FRAG="$SANDBOX/frag.sh"
+: > "$FRAG"
+for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
+          cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
+  body="$(extract_func "$fn" "$INSTALLER")"
+  if [ -z "$body" ]; then
+    # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
+    case "$fn" in
+      cc_leftover_note_add|cc_preserve_dir_ignore|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+        printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
+      cc_leave_non_default_branch|cc_clear_branch_note)
+        printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
+    esac
+    echo "FATAL: could not extract '$fn' from $INSTALLER"; exit 2
+  fi
+  printf '%s\n\n' "$body" >> "$FRAG"
+done
+
+# origin with cron-prompt.txt (the file Command Center deleted) and logo-config.json
+build_origin() { # prints: root origin seed
+  local root origin seed
+  root="$(mktemp -d "$SANDBOX/case.XXXXXX")"; origin="$root/origin.git"; seed="$root/seed"
+  git init --quiet --bare "$origin"; git init --quiet "$seed"
+  printf 'v1\n' > "$seed/main.txt"
+  printf 'cron prompt v1\nline two\n' > "$seed/cron-prompt.txt"
+  printf 'logo=default\nother=keep\n' > "$seed/logo-config.json"
+  git -C "$seed" checkout --quiet -b main; git -C "$seed" add -A; git -C "$seed" commit --quiet -m c1
+  git -C "$seed" remote add origin "$origin"; git -C "$seed" push --quiet origin main
+  git -C "$origin" symbolic-ref HEAD refs/heads/main
+  printf '%s\t%s\t%s\n' "$root" "$origin" "$seed"
+}
+new_case() { IFS=$'\t' read -r ROOT ORIGIN SEED <<EOF
+$(build_origin)
+EOF
+}
+origin_deletes_cron_prompt() {
+  git -C "$SEED" rm -q cron-prompt.txt; printf 'v2\n' > "$SEED/main.txt"
+  git -C "$SEED" commit --quiet -am "remove cron-prompt.txt (v8.0.1)"; git -C "$SEED" push --quiet origin main
+}
+run_sync()    { ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_git_sync_to_default_branch "$1" ); }
+run_recover() { ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_recover_interrupted_state "$1" ); }
+porcelain()   { git -C "$1" status --porcelain --untracked-files=no; }
+
+# ── A. modify/delete ────────────────────────────────────────────────────────
+hdr "A1 - teeth: a plain merge of origin/main stops on the client-edited, upstream-deleted file"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" commit --quiet -am "client edit"
+origin_deletes_cron_prompt; git -C "$CO" fetch --quiet origin
+if ! git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 && git -C "$CO" ls-files -u | grep -q cron-prompt.txt; then
+  ok "A1: plain merge conflicts (modify/delete) - the scenario is real"
+else bad "A1: could not reproduce the modify/delete conflict"; fi
+
+hdr "A2 - committed client edit: kept, upstream deletion taken, update completes"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" commit --quiet -am "client edit"
+origin_deletes_cron_prompt
+LATEST="$(git -C "$SEED" rev-parse main)"
+if run_sync "$CO" >/dev/null 2>&1; then
+  KEPT="$(ls "$CO"/.client-preserved/cron-prompt.txt.* 2>/dev/null | head -1)"
+  [ -n "$KEPT" ] && grep -q 'CLIENT EDIT' "$KEPT" && ok "A2a: client's edited copy kept at .client-preserved/cron-prompt.txt.<stamp>" \
+    || bad "A2a: edited copy not preserved"
+  [ ! -e "$CO/cron-prompt.txt" ] && ok "A2b: upstream deletion taken" || bad "A2b: cron-prompt.txt still present"
+  git -C "$CO" merge-base --is-ancestor "$LATEST" HEAD && [ -z "$(porcelain "$CO")" ] && [ ! -e "$CO/.git/MERGE_HEAD" ] \
+    && ok "A2c: checkout contains latest origin/main, clean, no merge in progress" || bad "A2c: not clean at latest"
+  grep -q "cron-prompt.txt" "$CO/.git/onboarding-cc-leftover-note.txt" 2>/dev/null \
+    && grep -q ".client-preserved/cron-prompt.txt" "$CO/.git/onboarding-cc-leftover-note.txt" \
+    && ok "A2d: one operator line names the file and where it was kept" || bad "A2d: operator line missing"
+  [ -z "$(git -C "$CO" status --porcelain | grep client-preserved)" ] \
+    && ok "A2e: .client-preserved is not reported as an untracked change" || bad "A2e: .client-preserved shows in git status"
+else bad "A2: sync failed on a modify/delete conflict (old behavior)"; fi
+
+hdr "A3 - modify/delete plus a real content conflict: refused, nothing lost, no half merge"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'cron prompt CLIENT EDIT\nline two\n' > "$CO/cron-prompt.txt"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client edits"
+git -C "$SEED" rm -q cron-prompt.txt; printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"
+git -C "$SEED" commit --quiet -am "upstream"; git -C "$SEED" push --quiet origin main
+BEFORE="$(git -C "$CO" rev-parse HEAD)"
+if ! run_sync "$CO" >/dev/null 2>&1 && [ "$(git -C "$CO" rev-parse HEAD)" = "$BEFORE" ] \
+   && [ ! -e "$CO/.git/MERGE_HEAD" ] && grep -q 'CLIENT EDIT' "$CO/cron-prompt.txt" && [ -z "$(porcelain "$CO")" ]; then
+  ok "A3: refused with the checkout exactly as it was"
+else bad "A3: wrong handling of a mixed conflict"; fi
+
+# ── B. interrupted earlier update ───────────────────────────────────────────
+make_stash_pop_conflict() { # leaves CO with an unmerged index and the stash still listed
+  new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+  printf 'logo=CLIENT-EDIT\nother=keep\n' > "$CO/logo-config.json"
+  git -C "$CO" stash push -q -m "auto-stash before update-1796370743"
+  printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"
+  git -C "$SEED" commit --quiet -am "upstream logo"; git -C "$SEED" push --quiet origin main
+  git -C "$CO" pull --quiet --ff-only origin main
+  git -C "$CO" stash pop -q >/dev/null 2>&1 || true
+}
+
+hdr "B1 - teeth: the leftover stash-pop conflict blocks the old update"
+make_stash_pop_conflict
+if [ -n "$(git -C "$CO" ls-files -u)" ] && [ "$(git -C "$CO" stash list | wc -l | tr -d ' ')" = 1 ] \
+   && ! git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1; then
+  ok "B1: unmerged index + retained stash reproduced, and a merge refuses"
+else bad "B1: could not reproduce the stash-pop leftover"; fi
+
+hdr "B2 - stash-pop leftover: edits preserved on a rescue branch, checkout clean, stash kept"
+make_stash_pop_conflict
+STASHES="$(git -C "$CO" stash list | wc -l | tr -d ' ')"; HEAD0="$(git -C "$CO" rev-parse HEAD)"
+if run_recover "$CO" >/dev/null 2>&1; then
+  [ -z "$(git -C "$CO" ls-files -u)" ] && [ -z "$(porcelain "$CO")" ] && [ "$(git -C "$CO" rev-parse HEAD)" = "$HEAD0" ] \
+    && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] \
+    && ok "B2a: no unmerged paths, tree clean, same branch and commit" || bad "B2a: checkout not clean ($(git -C "$CO" status -sb | tr '\n' ';'))"
+  RB="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -1)"
+  [ -n "$RB" ] && git -C "$CO" show "$RB:logo-config.json" | grep -q 'CLIENT-EDIT' \
+    && ok "B2b: the client's edit is on rescue branch $RB" || bad "B2b: no rescue branch with the client's edit"
+  [ "$(git -C "$CO" stash list | wc -l | tr -d ' ')" = "$STASHES" ] && ok "B2c: no stash dropped" || bad "B2c: stash count changed"
+  grep -q 'CLIENT-EDIT' "$CO"/.client-preserved/leftover-*/logo-config.json 2>/dev/null \
+    && ok "B2d: plain copy of the file in .client-preserved/leftover-<stamp>/" || bad "B2d: no plain copy"
+  grep -q "$RB" "$CO/.git/onboarding-cc-leftover-note.txt" 2>/dev/null \
+    && ok "B2e: operator line names the rescue branch" || bad "B2e: operator line missing"
+  run_sync "$CO" >/dev/null 2>&1 && git -C "$CO" merge-base --is-ancestor "$(git -C "$SEED" rev-parse main)" HEAD \
+    && ok "B2f: the normal update then continues to the latest origin/main" || bad "B2f: update did not continue"
+else bad "B2: recovery failed"; fi
+
+hdr "B3 - merge left in progress by an interrupted run: edits preserved, merge state cleared"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+printf 'logo=HAND-RESOLVED-BY-CLIENT\nother=keep\n' > "$CO/logo-config.json"   # half-finished manual resolution
+HEAD0="$(git -C "$CO" rev-parse HEAD)"
+if [ -e "$CO/.git/MERGE_HEAD" ] && run_recover "$CO" >/dev/null 2>&1; then
+  [ ! -e "$CO/.git/MERGE_HEAD" ] && [ -z "$(git -C "$CO" ls-files -u)" ] && [ -z "$(porcelain "$CO")" ] && [ "$(git -C "$CO" rev-parse HEAD)" = "$HEAD0" ] \
+    && ok "B3a: merge state cleared, tree clean, HEAD unchanged" || bad "B3a: not clean"
+  RB="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -1)"
+  [ -n "$RB" ] && git -C "$CO" show "$RB:logo-config.json" | grep -q 'HAND-RESOLVED-BY-CLIENT' \
+    && ok "B3b: the hand-resolved file is on $RB" || bad "B3b: hand resolution not preserved"
+else bad "B3: could not set up or recover the in-progress merge"; fi
+
+hdr "B4 - a clean checkout is left alone (no rescue branch, no note, no folder)"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+if run_recover "$CO" >/dev/null 2>&1 && [ -z "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*')" ] \
+   && [ ! -e "$CO/.client-preserved" ] && [ ! -e "$CO/.git/onboarding-cc-leftover-note.txt" ]; then
+  ok "B4: nothing created on a clean checkout"; else bad "B4: clean checkout was disturbed"; fi
+
+hdr "C - static: no destructive git command in the new functions; update-only runs the recovery first"
+BODY="$(for f in cc_leftover_note_add cc_preserve_dir_ignore cc_recover_interrupted_state cc_merge_keep_client_edits; do extract_func "$f" "$INSTALLER"; done | sed 's/#.*$//')"
+if [ -n "$BODY" ] && ! printf '%s\n' "$BODY" | grep -Eq 'reset[[:space:]]+--hard|checkout[[:space:]]+(-f|--force)|clean[[:space:]]+-|stash[[:space:]]+(drop|pop|clear)|branch[[:space:]]+-D|rm[[:space:]]+-rf'; then
+  ok "C1: no reset --hard / checkout -f / clean / stash drop|pop|clear / branch -D / rm -rf"
+else bad "C1: new functions missing or contain a destructive command"; fi
+POS_REC="$(grep -n 'cc_recover_interrupted_state "\$DASHBOARD_DIR"' "$INSTALLER" | head -1 | cut -d: -f1)"
+POS_PIN="$(grep -n '^  cc_resolve_pinned_target' "$INSTALLER" | head -1 | cut -d: -f1)"
+if [ -n "$POS_REC" ] && [ -n "$POS_PIN" ] && [ "$POS_REC" -lt "$POS_PIN" ]; then
+  ok "C2: the --update-only phase calls the recovery before the pin is resolved"; else bad "C2: recovery not wired into the update path"; fi
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]
