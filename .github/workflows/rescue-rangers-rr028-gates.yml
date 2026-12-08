@@ -34,6 +34,7 @@ on:
       - "65-rescue-receiver/skill-version.txt"
       - "update-skills.sh"
       - "tests/rescue/RR-028/**"
+      - "tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh"
       - "tests/unit/rr027-*.test.sh"
       - ".github/workflows/rescue-rangers-rr028-gates.yml"
   pull_request:
@@ -47,6 +48,7 @@ on:
       - "65-rescue-receiver/skill-version.txt"
       - "update-skills.sh"
       - "tests/rescue/RR-028/**"
+      - "tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh"
       - "tests/unit/rr027-*.test.sh"
       - ".github/workflows/rescue-rangers-rr028-gates.yml"
 
@@ -93,6 +95,11 @@ jobs:
       - name: Installer-vs-ready, duplicate/field reconciliation, version independence
         run: |
           bash tests/rescue/RR-028/test_wire_install_vs_ready.sh
+
+      - name: Unreadable cron list adds nothing (RRX-018 case 2, real wire.sh, live recorder)
+        run: |
+          bash -n tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh
+          bash tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh
 
       - name: Escalation INTAKE auth self-check (4 classifications + credential route + runs under dash)
         run: |

@@ -533,6 +533,7 @@
      "tests/unit/test_owner_sends_hold.py",
      "shared-utils/nudge-incomplete-interviews.py",
      "scripts/ensure-pipeline-crons.sh",
+     "scripts/interview_receipt.py",
      "install.sh",
      ".github/workflows/closeout-watchdog-guard.yml"
     ]
@@ -559,6 +560,7 @@
      "tests/unit/test_owner_sends_hold.py",
      "shared-utils/nudge-incomplete-interviews.py",
      "scripts/ensure-pipeline-crons.sh",
+     "scripts/interview_receipt.py",
      "install.sh",
      ".github/workflows/closeout-watchdog-guard.yml"
     ]
