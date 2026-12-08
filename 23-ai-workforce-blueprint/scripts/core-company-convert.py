@@ -1151,6 +1151,19 @@ def do_add(box):
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
     _config_write(box, _ensure_ceo)
+    before_copy = box.receipt.with_suffix(".config.before.json")
+    if before_copy.is_file():
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
+        ok_settings, why = _prove_settings(load_config_strict(before_copy),
+                                           load_config_strict(box.config), allowed)
+        if not ok_settings:
+            Path(box.config).write_bytes(before_copy.read_bytes())
+            _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
+            receipt["completed"] = False
+            receipt["refused"] = why
+            flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, why))
+            return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
     mem_after = memory_hashes(depts_root, box.agents)
     ok_validate, detail = _validate()
