@@ -1,3 +1,8 @@
+## [Unreleased]  -  2026-12-08  -  CORE-06: the department-runtime parity guard accepts a consolidated roster
+
+- `32-command-center-setup/scripts/guard-department-runtime-parity.py` demanded its own registered agent for every Command Center `workspaces` row. A consolidated box keeps all 48 specialty rows on the board and registers only the 11 department heads, so the guard failed exactly the box it exists to prove, and Phase 6e2 is install-blocking.
+- With `rosterModel == "core-v1"` in the build state, a row also passes when `workspaces.department_group` resolves to a registered head (`dept-<department_group>`; `general` -> `dept-general-task`); a custom row (empty/unknown group) still needs its own agent. Counts are reported separately ("N by own agent, M by department head"). No marker: unchanged output, exit codes and mismatch rows.
+- Build state is read from the caller's config directory first, so the Phase 6e2 and update-skills call sites need no edit; `run-full-install.sh` is not changed. New test `test_guard_department_runtime_parity_core.py` (fails 47 of 48 rows on main, passes on the branch), wired into the department-runtime-parity fast guard.
 ## [Unreleased]  -  2026-12-08  -  ONB-TENANTIDS: the update fills the empty tenant identity settings from the one public registry entry
 
 - Seen on the operator Mac Mini: the Command Center's `.env.local` had a complete `kind: "self"` entry for its public host in `MC_TENANT_REGISTRY_JSON`, but `MC_TENANT_ID`, `MC_COMPANY_ID`, `MC_INSTALLATION_ID` and `MC_TENANT_PUBLIC_URL` were empty, so the update's tenantReadiness phase reported "tenantId, companyId, installationId missing".

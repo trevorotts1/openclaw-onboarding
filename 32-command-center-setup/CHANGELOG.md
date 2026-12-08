@@ -1,5 +1,12 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.91 - 2026-12-08 - fix(32): the parity guard learns the core-v1 roster (CORE-06 / spec WS3)
+
+- `guard-department-runtime-parity.py` demanded one registered agent per Command Center `workspaces` row. After consolidation that is false by design: 48 specialty rows stay on the board, only the 11 department heads are registered, so a CORRECTLY consolidated box could never pass the gate that proves it is wired (and Phase 6e2 is install-blocking).
+- When the build state carries `rosterModel == "core-v1"`, a row now also passes when `workspaces.department_group` resolves to a registered head (`dept-<department_group>`; `general` resolves to `dept-general-task`). A row with no group, or a group outside the shipped eleven, is custom and still needs its own agent. The two passes are reported separately ("N by own agent, M by department head"), plus `by_own_agent` / `by_department_head` / `department_head_matches` under `--json`.
+- No marker: nothing changes. Same exit codes, same printed lines, same mismatch rows (the extra `department_group` field is added to a mismatch ONLY in core-v1 mode); the `--state` and `--groups-json` flags are the only new surface.
+- The build state is found through the caller's `--config` directory first (`<dirname(config)>/workspace/.workforce-build-state.json`), so `run-full-install.sh` Phase 6e2 and the `update-skills.sh` belt-and-suspenders call both pick the marker up with no call-site edit. `run-full-install.sh` and `update-skills.sh` are NOT changed.
+- Test: `test_guard_department_runtime_parity_core.py` (g1 a converted 48-row/11-head fixture PASSES and reports both counts -- fails 47 of 48 rows on main; g2 one missing head FAILS and names the department; g3 an unconverted box behaves exactly as today and no core-v1 key appears). Wired into the `department-runtime-parity-guard` fast guard and its path filters.
 ## v13.1.90 - 2026-12-08 - fix(32): Command Center update leftovers (ONB-CCLEFTOVERS)
 
 - A client-edited file that upstream deleted is kept under `.client-preserved/`, and an interrupted earlier update (unmerged index, merge/rebase/cherry-pick/revert in progress) is saved on a `cc-rescue/<stamp>` branch plus plain copies, then cleared. A failed recovery makes the update-skills.sh gate skip the refresh; a client rename hit by an upstream deletion is refused; ignored or untracked client files are never overwritten; paths are read NUL-separated; the operator note lists only the client's own paths.
