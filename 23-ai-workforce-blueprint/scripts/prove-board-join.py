@@ -351,6 +351,23 @@ def read_chosen_for_company(company_dir, build_state=None):
 
 
 # ── LAYER 2: PROVISIONED ──────────────────────────────────────────────────────
+def _container_director_names():
+    """Names of the ten department containers' OWN Director role folders
+    (``00-director-of-<department-id>``). The ten-department migration keeps that
+    role folder inside its container AND links it back at the top of the
+    departments dir as a compatibility link, so it is listed twice. It is a ROLE of
+    the container, never a department the client chose: counting it produced 10
+    phantom PROVISIONED_NOT_CHOSEN / PROVISIONED_NOT_DISPLAYED entries (ZHE-DRIFT:
+    Donna Izzard, 30 chosen vs 77 provisioned = 30 + 37 stray + 10 director folders).
+    Only these exact ten names are excluded; a client's own folder is still counted."""
+    if _department_layout is None:
+        return frozenset()
+    try:
+        return frozenset(f"00-director-of-{i}" for i in _department_layout.department_ids())
+    except Exception:
+        return frozenset()
+
+
 def read_provisioned(departments_dir, df):
     """Live department dirs on disk (raw names). '.bak' trees and hidden/underscore
     dirs are excluded — they are not departments (that is C5's contract, and
@@ -360,6 +377,7 @@ def read_provisioned(departments_dir, df):
     # WF-11: flat tree and migrated tree report the SAME specialty list. A
     # department container is a container, never a department, and the old-path
     # links are that specialty (one row either way). Fallback = the raw scan.
+    directors = _container_director_names()
     if _department_layout is not None and root.is_dir():
         is_backup = getattr(df, "_is_backup_dirname", None)
         try:
@@ -369,11 +387,13 @@ def read_provisioned(departments_dir, df):
                     continue
                 if is_backup is not None and is_backup(spec):
                     continue
+                if spec in directors:
+                    continue
                 specs.append(spec)
             return specs
         except Exception:
             pass
-    return live
+    return [n for n in live if n not in directors]
 
 
 # ── LAYER 3: DISPLAYED ────────────────────────────────────────────────────────
