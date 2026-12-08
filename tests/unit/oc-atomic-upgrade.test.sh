@@ -546,6 +546,24 @@ cfg = json.load(open(sys.argv[1], encoding="utf-8"))
 e = ((cfg.get("plugins") or {}).get("entries") or {}).get(sys.argv[2])
 sys.exit(0 if isinstance(e, dict) and e.get("enabled") is not False else 1)
 PYEOF
+  # WS10 (v1.8.0) THE FAKE CLOCK. OC_ATOMIC_CLOCK_CMD is the script's own documented test seam: a
+  # command that prints epoch seconds. It reads $STATE/clock, so a test moves simulated time by any
+  # amount without spending it. When the file is absent the real time is printed, so every pre-v1.8.0
+  # case in this file (which sets no clock) measures its own real down time and none of them change.
+  cat > "$dir/clock" <<EOF
+#!/bin/bash
+# OC_ATOMIC_CLOCK_CMD. With no \$STATE/clock file this is the real clock, so every case that sets no clock
+# measures its own real time. With one, each read adds \$STATE/clock_rate (default 1) so simulated time
+# moves and the test never waits for it.
+if [ -f "$state/clock" ]; then
+  N=\$(cat "$state/clock")
+  R=\$(cat "$state/clock_rate" 2>/dev/null); [ -n "\$R" ] || R=1
+  printf '%s' "\$(( N + R ))" > "$state/clock"
+  printf '%s\n' "\$N"
+else
+  date +%s
+fi
+EOF
   # flock: a Linux host has it and macOS does not, so the script's lease takes a different branch on each (`exec 9<>lease`
   # plus `flock -n 9`). Every box here gets a flock that grants (refuses `-n` while $state/flock_busy exists), so the suite
   # runs the LINUX lease path on a Mac too. Calls go to $state/flock_calls, not events (several cases count and order events).
@@ -597,7 +615,7 @@ echo "\$P" >> "\$STATE/spawned.pids"; echo "\$P" > "\$STATE/app_pid"; touch "\$S
 echo "\$P 1 \$(id -u) \$(cat "\$STATE/app_bundle")/Contents/MacOS/OpenClaw" >> "\$STATE/ps_ax"
 exit 0
 EOF
-  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock" "$dir/osascript" "$dir/open"
+  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock" "$dir/osascript" "$dir/open" "$dir/clock"
 }
 
 # write_supervisor <home> <node> <prefix> <version>
@@ -645,6 +663,8 @@ run_atomic() {
     OC_ATOMIC_BOOTOUT_TIMEOUT="${T_BOOTOUT_TIMEOUT:-6}" OC_ATOMIC_HEALTH_TIMEOUT="${T_HEALTH_TIMEOUT:-4}" \
     OC_ATOMIC_SETTLE_SECONDS="${T_SETTLE:-1}" OC_ATOMIC_DOCTOR_TIMEOUT="${T_DOCTOR_TIMEOUT:-60}" \
     OC_ATOMIC_DOCTOR_LOOP_LINES="${T_LOOP_LINES:-}" OC_ATOMIC_FTS_TIMEOUT="${T_FTS_TIMEOUT:-}" \
+    OC_ATOMIC_DOWN_BUDGET_SECONDS="${T_DOWN_BUDGET:-}" OC_ATOMIC_CLOCK_CMD="${T_CLOCK_CMD:-}" \
+    OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL="${T_ALLOW_STOP_BEFORE_INSTALL:-}" \
     bash "$script" "${T_MODE:---upgrade}" 2>&1
 }
 
@@ -792,14 +812,17 @@ else
   fail "2c: the binary was never upgraded, so this case proves nothing"
 fi
 
-# ORDERING. The whole design rests on this: the config is only ever rewritten
-# while nothing is running, and only after the binary that reads it is on disk.
-O_A="$(event_order "$ST2" "bootout" "npm install")"
+# ORDERING. Two properties, and v1.8.0 changed which order satisfies them.
+#  (1) INSTALL FIRST, STOP SECOND (SKILL.md section 7 rule 1, Trevor's order): the binary may only be
+#      installed while the gateway is still RUNNING; the stop comes after the install is proven on disk.
+#  (2) The CONFIG is still only ever rewritten while nothing is running (fact 3: a live writer reverts
+#      it), which is why 2d2 below asserts the bootout still precedes every config write.
+O_A="$(event_order "$ST2" "npm install" "bootout")"
 O_B="$(event_order "$ST2" "npm install" "bootstrap")"
-[ "$O_A" = "OK" ] && pass "2d: ORDER — the gateway was stopped BEFORE the binary changed ($O_A)" \
-                  || fail "2d: ORDER VIOLATION — bootout did not precede npm install ($O_A)"
-[ "$O_B" = "OK" ] && pass "2e: ORDER — the binary changed BEFORE the gateway was started again ($O_B)" \
-                  || fail "2e: ORDER VIOLATION — npm install did not precede bootstrap ($O_B)"
+[ "$O_A" = "OK" ] && pass "2d1: ORDER — the binary was installed BEFORE the gateway was stopped ($O_A) [install first, stop second]" \
+                  || fail "2d1: ORDER VIOLATION — bootout preceded npm install ($O_A); install-first is the rule"
+[ "$O_B" = "OK" ] && pass "2d2: ORDER — the binary changed BEFORE the gateway was started again ($O_B)" \
+                  || fail "2d2: ORDER VIOLATION — npm install did not precede bootstrap ($O_B)"
 
 # WORKSPACE TRAP. main's workspace lived ONLY in the legacy array, and
 # agents.defaults.workspace points somewhere else. If the resolved workspace
@@ -996,10 +1019,13 @@ CFG8="$H8/.openclaw/openclaw.json"; SHA8_BEFORE="$(sha_of "$CFG8")"
 OUT8="$(run_atomic "$H8" "$S8" "$ST8")"; RC8=$?
 [ "$RC8" -eq 78 ] && pass "8a: a job still loaded after bootout ABORTED the procedure (rc=78)" \
                   || fail "8a: expected rc=78 when the gateway will not stop, got $RC8"
-if [ ! -f "$ST8/npm_installs" ]; then
-  pass "8b: the binary was NEVER touched — the abort happened before anything changed"
+# v1.8.0: the forward install runs BEFORE the stop (install first, stop second), so npm DID run here. What
+# the abort must still guarantee is that the CONFIG was never rewritten under a loaded gateway and that the
+# box ends on the build it started with (the rollback put $OLD_V back).
+if [ "$(cat "$ST8/version" 2>/dev/null)" = "$OLD_V" ]; then
+  pass "8b: the abort left the box on its ORIGINAL build $OLD_V (the forward install was rolled back)"
 else
-  fail "8b: the binary was installed even though the gateway never stopped"
+  fail "8b: the box is left on $(cat "$ST8/version" 2>/dev/null) after the abort"
 fi
 [ "$(sha_of "$CFG8")" = "$SHA8_BEFORE" ] \
   && pass "8c: the config is byte-identical — a live gateway's config was never rewritten" \
@@ -1440,11 +1466,13 @@ spawn_gateway_like() {
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""
-echo "--- (B21) error #21: npm runs ONLY with the gateway job booted out; never a start onto an incomplete package ---"
+echo "--- (B21) error #21: the ROLLBACK reinstall runs ONLY with the gateway job booted out; never a start onto an incomplete package ---"
+# v1.8.0 changed which installs are held. The FORWARD install now runs with the gateway LEFT RUNNING on
+# purpose (install first, stop second: SKILL.md section 7 rule 1, Trevor's order), so "npm never ran while
+# the job was loaded" is no longer the invariant — it was, and must stay, for the ROLLBACK reinstall,
+# which is the one that can land on a job KeepAlive respawned against a half-written tree.
 # A job that is LOADED when the rollback runs (here: doctor --fix restarts the LaunchAgent itself, as the real one does,
-# and then fails; a crash-looping start could do the same before v1.4.0) must be booted out BEFORE the rollback reinstalls the old build.
-# KeepAlive then respawns the gateway against the half-written tree. The stub npm records every
-# install that ran while the job was loaded (npm_while_loaded): the invariant is that it stays absent.
+# and then fails) must be booted out BEFORE the rollback reinstalls the old build.
 npm_window_check() {   # <events-file> -> OK, or the reason the rollback's reinstall was not inside a stopped window
   python3 - "$1" <<'PY'
 import sys
@@ -1461,6 +1489,31 @@ after = [l for l in L[last + 1:] if gw(l, "bootstrap")]
 print("OK" if after else "NO-BOOTSTRAP-AFTER-THE-PACKAGE-WAS-COMPLETE")
 PY
 }
+# rollback_held_check <state>: every npm install AFTER the last bootout-before-an-install must be preceded,
+# in its own window, by that bootout. The forward install is the FIRST one and is exempt (that is the rule).
+rollback_held_check() {
+  python3 - "$1" <<'PY'
+import sys, os
+st = sys.argv[1]
+ev = os.path.join(st, "events")
+try: L = open(ev, encoding="utf-8").read().splitlines()
+except Exception: print("NO-EVENTS"); raise SystemExit
+ni = [i for i, l in enumerate(L) if l.startswith("npm install")]
+if not ni: print("NO-INSTALLS"); raise SystemExit
+fwd, rest = ni[0], ni[1:]
+if not rest: print("NO-ROLLBACK-INSTALL"); raise SystemExit
+gw = lambda l, verb: ("launchctl " + verb) in l and "ai.openclaw.gateway" in l
+# every install after the first must be preceded by a bootout with no bootstrap in between
+prev = fwd
+for k in rest:
+    bo = [i for i in range(prev + 1, k) if gw(L[i], "bootout")]
+    if not bo: print("NO-BOOTOUT-BEFORE-INSTALL-%d" % k); raise SystemExit
+    if any(gw(l, "bootstrap") for l in L[bo[-1] + 1:k]):
+        print("BOOTSTRAP-INSIDE-WINDOW-%d" % k); raise SystemExit
+    prev = k
+print("OK")
+PY
+}
 H21="$(make_box b21 clean)"; S21="$SANDBOX/stubs21"; ST21="$SANDBOX/state21"
 make_stubs "$S21" "$ST21" versioned; touch "$ST21/pid_flip"; echo fail_loaded > "$ST21/doctor_mode"
 OUT21="$(run_atomic "$H21" "$S21" "$ST21")"; RC21=$?
@@ -1469,10 +1522,12 @@ if [ "$RC21" -eq 78 ] && [ "$(cat "$ST21/version")" = "$OLD_V" ] && [ "$(grep -c
 else
   fail "B21a: rc=$RC21 version=$(cat "$ST21/version") installs=$(grep -c npm-install-witness "$ST21/npm_installs" 2>/dev/null). Output: $OUT21"
 fi
-if [ ! -f "$ST21/npm_while_loaded" ]; then
-  pass "B21b: npm NEVER ran while the gateway job was loaded (forward install and rollback reinstall)"
+# B21b (v1.8.0): the FORWARD install legitimately runs with the job loaded; the ROLLBACK one must not.
+W21B="$(rollback_held_check "$ST21")"
+if [ "$W21B" = "OK" ]; then
+  pass "B21b: every install AFTER the forward one (the rollback reinstall) ran inside a stopped window ($W21B)"
 else
-  fail "B21b: npm ran with the gateway job LOADED: $(cat "$ST21/npm_while_loaded")"
+  fail "B21b: a rollback reinstall was not inside a stopped window ($W21B): $(cat "$ST21/npm_while_loaded" 2>/dev/null)"
 fi
 W21="$(npm_window_check "$ST21/events")"
 [ "$W21" = "OK" ] && pass "B21c: ORDER — bootout, then the rollback's npm install, and only then the bootstrap ($W21)" \
@@ -1487,10 +1542,13 @@ MUT21="$(mutate_copy bfr21-mut '_gateway_stop_for_npm() {
 H21M="$(make_box b21m clean)"; S21M="$SANDBOX/stubs21m"; ST21M="$SANDBOX/state21m"
 make_stubs "$S21M" "$ST21M" versioned; touch "$ST21M/pid_flip"; echo fail_loaded > "$ST21M/doctor_mode"
 OUT21M="$(run_atomic "$H21M" "$S21M" "$ST21M" "$MUT21")"; RC21M=$?
-if [ -n "$MUT21" ] && [ -f "$ST21M/npm_while_loaded" ]; then
-  pass "B21d: MUTATION PROOF — with only the stop-before-npm step neutered, the rollback DID run npm with the job loaded ($(cat "$ST21M/npm_while_loaded"))"
+# v1.8.0: the forward install contributes exactly ONE loaded-install line (by design). A mutant that
+# also drops the stop before the ROLLBACK reinstall must show MORE than one; one alone is the rule working.
+L21M="$(grep -c 'while-gateway-loaded' "$ST21M/npm_while_loaded" 2>/dev/null || echo 0)"
+if [ -n "$MUT21" ] && [ "${L21M:-0}" -gt 1 ]; then
+  pass "B21d: MUTATION PROOF — with only the stop-before-npm step neutered, the ROLLBACK also ran npm with the job loaded ($L21M loaded installs)"
 else
-  fail "B21d: the mutant did not reproduce the defect (mutant=${MUT21:-none}, rc=$RC21M), so B21b measures nothing. Output: $OUT21M"
+  fail "B21d: the mutant did not reproduce the defect (mutant=${MUT21:-none}, rc=$RC21M, loaded-installs=${L21M:-0}), so B21b measures nothing. Output: $OUT21M"
 fi
 
 # The job can no longer be booted out (launchd stops honouring bootout after the new install): the
@@ -1498,11 +1556,12 @@ fi
 H21E="$(make_box b21e clean)"; S21E="$SANDBOX/stubs21e"; ST21E="$SANDBOX/state21e"
 make_stubs "$S21E" "$ST21E" versioned; touch "$ST21E/pid_flip" "$ST21E/arm_bootout_noop_after_install"; echo fail_loaded > "$ST21E/doctor_mode"
 OUT21E="$(T_BOOTOUT_TIMEOUT=2 run_atomic "$H21E" "$S21E" "$ST21E")"; RC21E=$?
-if [ "$RC21E" -eq 70 ] && [ "$(grep -c npm-install-witness "$ST21E/npm_installs")" -eq 1 ] && [ ! -f "$ST21E/npm_while_loaded" ] \
+L21E="$(grep -c 'while-gateway-loaded' "$ST21E/npm_while_loaded" 2>/dev/null || echo 0)"
+if [ "$RC21E" -eq 70 ] && [ "$(grep -c npm-install-witness "$ST21E/npm_installs")" -eq 1 ] && [ "${L21E:-0}" -eq 1 ] \
    && grep -q 'BINARY RESTORE NOT ATTEMPTED' <<<"$OUT21E"; then
-  pass "B21e: a job that cannot be held stopped -> NO reinstall into a live tree, exit 70 (a human is needed), nothing claimed"
+  pass "B21e: a job that cannot be held stopped -> NO rollback reinstall into a live tree (only the one forward install, rc=70), nothing claimed"
 else
-  fail "B21e: rc=$RC21E installs=$(grep -c npm-install-witness "$ST21E/npm_installs") while_loaded=$([ -f "$ST21E/npm_while_loaded" ] && echo yes || echo no). Output: $OUT21E"
+  fail "B21e: rc=$RC21E installs=$(grep -c npm-install-witness "$ST21E/npm_installs") loaded-installs=${L21E:-0}. Output: $OUT21E"
 fi
 
 # The old build's reinstall leaves a half-written tree (the entry file is missing): the gateway must NOT be
@@ -1524,7 +1583,7 @@ H21G="$(make_box b21g clean)"; S21G="$SANDBOX/stubs21g"; ST21G="$SANDBOX/state21
 make_stubs "$S21G" "$ST21G" versioned; touch "$ST21G/npm_half_new"
 OUT21G="$(run_atomic "$H21G" "$S21G" "$ST21G")"; RC21G=$?
 if [ "$RC21G" -eq 78 ] && [ "$(cat "$ST21G/version")" = "$OLD_V" ] && [ -f "$H21G/sup/lib/node_modules/openclaw/dist/index.js" ] \
-   && [ "$(grep -c npm-install-witness "$ST21G/npm_installs")" -eq 2 ] && [ ! -f "$ST21G/npm_while_loaded" ] && [ -f "$ST21G/loaded_ai.openclaw.gateway" ]; then
+   && [ "$(grep -c npm-install-witness "$ST21G/npm_installs")" -eq 2 ] && [ "$(grep -c 'while-gateway-loaded' "$ST21G/npm_while_loaded" 2>/dev/null || echo 0)" -eq 1 ] && [ -f "$ST21G/loaded_ai.openclaw.gateway" ]; then
   pass "B21g: npm died half-way on the forward install -> the half-written tree was REPAIRED (old build reinstalled, entry file back), gateway back up"
 else
   fail "B21g: rc=$RC21G version=$(cat "$ST21G/version") entry=$([ -f "$H21G/sup/lib/node_modules/openclaw/dist/index.js" ] && echo yes || echo MISSING). Output: $OUT21G"
@@ -1650,8 +1709,9 @@ s = open(sys.argv[1], encoding="utf-8").read().rstrip()
 assert s.endswith('main "$@"'), "the script no longer ends with main"
 open(sys.argv[2], "w").write(s[:-len('main "$@"')] + "\n")
 PY
-direct() {   # <home> <stubs> <snippet> -> output of the snippet, run with the script's functions loaded
-  HOME="$1" PATH="$2:/usr/bin:/bin:/usr/sbin:/sbin" bash -c 'source "$0" && _resolve_root && SUPERVISOR=launchd && '"$3" "$SRC_DIR/oc-atomic-upgrade.sh" 2>&1
+direct() {   # <home> <stubs> <snippet> [script] -> output of the snippet, run with the script's functions loaded
+  local script="${4:-$SRC_DIR/oc-atomic-upgrade.sh}"
+  HOME="$1" PATH="$2:/usr/bin:/bin:/usr/sbin:/sbin" bash -c 'source "$0" && _resolve_root && SUPERVISOR=launchd && '"$3" "$script" 2>&1
 }
 H33D="$(make_box b33d clean)"; S33D="$SANDBOX/stubs33d"; ST33D="$SANDBOX/state33d"
 make_stubs "$S33D" "$ST33D" versioned; touch "$ST33D/loaded_ai.openclaw.gateway"
@@ -3201,6 +3261,178 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "--- (B-WS10) v1.8.0 DOWNTIME: measured and recorded (d4); the down budget bounds the window (d1); no lock survives a kill (d2); a stop is refused before the target is installed (d3) ---"
+# Everything here runs the REAL scripts/oc-atomic-upgrade.sh against the same fixture box as the cases
+# above. OC_ATOMIC_CLOCK_CMD (the script's own documented test seam) points at the stub `clock`, which
+# prints $KST/clock when that file exists and the real time otherwise, so a simulated outage costs no
+# wall-clock seconds and every earlier case in this file (which sets no clock) is unaffected.
+
+# The fake clock ($KS/clock, read by OC_ATOMIC_CLOCK_CMD) lets a simulated outage be measured without
+# spending it: when $KST/clock exists it is the epoch, and $KST/clock_rate (default 1) is added on every
+# read, so a 900-second outage costs 900/clock_rate reads of nothing. With no clock file the stub prints
+# the real time, so every earlier case in this file (which sets no clock) is unaffected.
+#
+# ws10_box <tag>: make_box + make_stubs, and NOTHING else. (kb_setup would add a state database this
+# unit does not need; the down-time paths below never touch the audit checkpoint.)
+ws10_box() {
+  KH="$(make_box "$1" clean)"; KS="$SANDBOX/stubs$1"; KST="$SANDBOX/state$1"
+  make_stubs "$KS" "$KST" versioned
+}
+ws10_result() { printf '%s' "$KH/.openclaw/logs/oc-atomic-upgrade.result.json"; }   # the file the updater reads
+# ws10_signal_run <script> <out>: start an upgrade whose doctor will sleep, wait (bounded) until the run
+# really holds the lock and doctor is running, then SIGTERM it. Echoes the run's rc.
+ws10_signal_run() {
+  local script="$1" out="$2" i=0 p
+  echo hang > "$KST/doctor_mode"
+  ( HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" OC_ATOMIC_QUIESCE_PROOF_SECONDS=1 OC_ATOMIC_STABILITY_SECONDS=1 \
+    OC_ATOMIC_BOOTOUT_TIMEOUT=6 OC_ATOMIC_HEALTH_TIMEOUT=4 OC_ATOMIC_SETTLE_SECONDS=1 OC_ATOMIC_DOCTOR_TIMEOUT=60 \
+    bash "$script" --upgrade > "$out" 2>&1 ) &
+  p=$!
+  while [ "$i" -lt 60 ]; do
+    [ -f "$KH/.openclaw/openclaw-maintenance-lock" ] && grep -q '^openclaw doctor' "$KST/events" 2>/dev/null && break
+    i=$((i+1)); sleep 0.25
+  done
+  kill -TERM "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
+  printf '%s' "$?"
+}
+
+# ── d4 (spec item 1): the down-time number is in the result file AND on stdout ──
+ws10_box ws10d4
+OUTD4="$(T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST")"; RCD4=$?
+D4F="$(ws10_result)"
+if [ "$RCD4" -eq 0 ] && [ -s "$D4F" ] \
+   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d.get("downSeconds"),int) and d["downSeconds"]>=0 and d.get("mode")=="upgrade" else 1)' "$D4F" \
+   && grep -q '^DOWN_SECONDS [0-9][0-9]*$' <<<"$OUTD4"; then
+  pass "WS10-d4: the result file $D4F holds downSeconds=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["downSeconds"])' "$D4F") and stdout carries the same DOWN_SECONDS line"
+else
+  fail "WS10-d4: rc=$RCD4 result-file=$([ -s "$D4F" ] && echo present || echo MISSING) DOWN_SECONDS-line=$(grep -c '^DOWN_SECONDS ' <<<"$OUTD4"). Output: $OUTD4"
+fi
+
+# ── d1 (spec item 4): a doctor still running when the down budget is spent is killed AT the budget, ──
+# ── the config copy is restored, the PREVIOUS build is started, /healthz 200 is proven, exit 78. ──
+ws10_box ws10d1
+set_models "$KH"                                                  # a model selection, so a config restore is measurable
+printf '%s' "$(date +%s)" > "$KST/clock"; printf '30' > "$KST/clock_rate"   # 30 simulated s per clock read
+SHAD1="$(sha_of "$KH/.openclaw/openclaw.json")"
+OUTD1="$(T_DOWN_BUDGET=1 T_DOCTOR_TIMEOUT=60 T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST")"; RCD1=$?
+if [ "$RCD1" -eq 78 ] && grep -q 'the 1s rule' <<<"$OUTD1" && grep -q 'ROLLING BACK' <<<"$OUTD1"; then
+  pass "WS10-d1a: a doctor still running when the 1s down budget was spent was killed AT the budget and the run ROLLED BACK (rc=78)"
+else
+  fail "WS10-d1a: rc=$RCD1 (expected 78 via the down budget). Output: $OUTD1"
+fi
+if [ "$(cat "$KST/version" 2>/dev/null)" = "$OLD_V" ] && [ "$(sha_of "$KH/.openclaw/openclaw.json")" = "$SHAD1" ] \
+   && [ -f "$KST/loaded_ai.openclaw.gateway" ]; then
+  pass "WS10-d1b: the config copy was restored BYTE-IDENTICAL, the PREVIOUS build $OLD_V is the one installed, and the gateway is loaded again"
+else
+  fail "WS10-d1b: version=$(cat "$KST/version" 2>/dev/null) config=$([ "$(sha_of "$KH/.openclaw/openclaw.json")" = "$SHAD1" ] && echo same || echo CHANGED) gateway=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo loaded || echo DARK). Output: $OUTD1"
+fi
+D1S="$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1]))["downSeconds"])
+except Exception: print("NONE")' "$(ws10_result)" 2>/dev/null)"
+if [ "$D1S" != "NONE" ] && [ "$D1S" -le 330 ] 2>/dev/null; then
+  pass "WS10-d1c: the recorded down time is ${D1S}s — at most 330 simulated seconds (spec test d1: 'at most 330 seconds of simulated clock')"
+else
+  fail "WS10-d1c: the recorded down time is '$D1S', expected a number at most 330"
+fi
+
+# MUTATION: neuter ONLY the budget check. The same box must then NOT report the budget closing the window.
+MUTD1="$(mutate_copy ws10-no-budget '_down_over_budget() {
+  local elapsed' '_down_over_budget() {
+  return 1   # MUTATED: the 5-minute rule is gone
+  local elapsed')"
+if [ -n "$MUTD1" ]; then
+  ws10_box ws10d1m
+  printf '%s' "$(date +%s)" > "$KST/clock"; printf '30' > "$KST/clock_rate"
+  OUTD1M="$(T_DOWN_BUDGET=1 T_DOCTOR_TIMEOUT=3 T_BOOTOUT_TIMEOUT=6 T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST" "$MUTD1")"; RCD1M=$?
+  if ! grep -q 'the 1s rule' <<<"$OUTD1M"; then
+    pass "WS10-d1d: MUTATION PROOF — with only _down_over_budget neutered the 1s budget no longer closes the window (rc=$RCD1M), so d1a/d1c really measure the budget"
+  else
+    fail "WS10-d1d: the mutant still reported the budget closing the window, so d1 measures something else. Output: $OUTD1M"
+  fi
+else
+  fail "WS10-d1d: the mutation did not apply"
+fi
+
+# ── d2 (spec item 3): the maintenance lock is ABSENT after a kill, and the gateway is restarted ──
+ws10_box ws10d2
+RCD2="$(ws10_signal_run "$ATOMIC" "$SANDBOX/ws10d2.out")"
+if [ ! -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
+  pass "WS10-d2a: after SIGTERM mid-doctor the maintenance lock is GONE (rc=$RCD2) — the trap released it"
+else
+  fail "WS10-d2a: the maintenance lock SURVIVED the kill at $KH/.openclaw/openclaw-maintenance-lock. Output: $(tail -5 "$SANDBOX/ws10d2.out" 2>/dev/null)"
+fi
+if [ -f "$KST/loaded_ai.openclaw.gateway" ] && grep -q 'maintenance lock released and PROVEN gone' "$SANDBOX/ws10d2.out"; then
+  pass "WS10-d2b: the same trap restarted the gateway it had stopped and PROVED the lock gone"
+else
+  fail "WS10-d2b: gateway=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo loaded || echo DARK) proven=$(grep -c 'PROVEN gone' "$SANDBOX/ws10d2.out"). Output: $(tail -8 "$SANDBOX/ws10d2.out" 2>/dev/null)"
+fi
+MUTD2="$(mutate_copy ws10-no-lock-release '_lock_release() {
+  LOCK_HELD=0' '_lock_release() {
+  return 0   # MUTATED: the lock is never removed
+  LOCK_HELD=0')"
+if [ -n "$MUTD2" ]; then
+  ws10_box ws10d2m
+  RCD2M="$(ws10_signal_run "$MUTD2" "$SANDBOX/ws10d2m.out")"
+  if [ -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
+    pass "WS10-d2c: MUTATION PROOF — with only the lock release neutered the lock DOES survive the same kill (rc=$RCD2M), so d2a really measures the release"
+  else
+    fail "WS10-d2c: the mutant's lock did not survive, so d2a measures something else"
+  fi
+else
+  fail "WS10-d2c: the mutation did not apply"
+fi
+
+# ── d3 (spec item 2): a STOP IS REFUSED until the target build is installed under the prefix ──
+ws10_box ws10d3
+OUTD3="$(direct "$KH" "$KS" 'TARGET_VERSION="'"$NEW_V"'"; _require_target_installed_before_stop upgrade; echo "rc=$?"')"
+if grep -q 'REFUSING TO STOP THE GATEWAY' <<<"$OUTD3" && grep -q 'rc=1' <<<"$OUTD3"; then
+  pass "WS10-d3a: with the prefix at $OLD_V and the target $NEW_V the stop guard REFUSES (rc=1) and names the rule"
+else
+  fail "WS10-d3a: the stop guard did not refuse. Output: $OUTD3"
+fi
+set_installed "$KH" "$KST" "$NEW_V"                                # the SAME box, the target now on the prefix
+OUTD3B="$(direct "$KH" "$KS" 'TARGET_VERSION="'"$NEW_V"'"; _require_target_installed_before_stop upgrade; echo "rc=$?"')"
+if grep -q "already carries openclaw@$NEW_V" <<<"$OUTD3B" && grep -q 'rc=0' <<<"$OUTD3B"; then
+  pass "WS10-d3b: once the target is MEASURED on the running gateway's prefix the same guard PERMITS the stop (rc=0) — the instrument discriminates"
+else
+  fail "WS10-d3b: the guard refused an installed target. Output: $OUTD3B"
+fi
+OUTD3C="$(direct "$KH" "$KS" '_require_target_installed_before_stop rebind; echo "rc=$?"')"
+if grep -q 'installs nothing' <<<"$OUTD3C" && grep -q 'rc=0' <<<"$OUTD3C"; then
+  pass "WS10-d3c: --rebind-workspaces is exempt (it installs nothing) and the exemption is STATED, not silent"
+else
+  fail "WS10-d3c: the rebind exemption is missing or silent. Output: $OUTD3C"
+fi
+# END TO END: in a real upgrade run the forward install (npm) must precede the first stop (bootout).
+ws10_box ws10d3e
+OUTD3E="$(T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST")"; RCD3E=$?
+ORDERD3E="$(event_order "$KST" "npm install" "launchctl bootout")"
+if [ "$RCD3E" -eq 0 ] && [ "$ORDERD3E" = "OK" ]; then
+  pass "WS10-d3d: END TO END — the forward install ran BEFORE the first bootout and the upgrade completed (rc=0)"
+else
+  fail "WS10-d3d: rc=$RCD3E order=$ORDERD3E (install must precede stop). Output: $OUTD3E"
+fi
+MUTD3="$(mutate_copy ws10-no-stopguard '_require_target_installed_before_stop() {
+  local v mode="${1:-}"' '_require_target_installed_before_stop() {
+  return 0   # MUTATED: stop before install permitted
+  local v mode="${1:-}"')"
+if [ -n "$MUTD3" ]; then
+  ws10_box ws10d3m
+  printf '%s' "$(date +%s)" > "$KST/clock"
+  # allow-mode OFF: the forward install at 1b still happens (it is a separate step), so the observable
+  # difference is that the guard no longer refuses anything. Prove it by calling the mutant's guard.
+  OUTD3M="$(direct "$KH" "$KS" 'TARGET_VERSION="'"$NEW_V"'"; _require_target_installed_before_stop upgrade; echo "rc=$?"' "$MUTD3")"
+  if grep -q 'rc=0' <<<"$OUTD3M" && ! grep -q 'REFUSING TO STOP' <<<"$OUTD3M"; then
+    pass "WS10-d3e: MUTATION PROOF — with only the stop guard neutered the SAME un-installed prefix is permitted to stop (rc=0), so d3a measures the guard"
+  else
+    fail "WS10-d3e: the mutant still refused, so d3 measures something else. Output: $OUTD3M"
+  fi
+else
+  fail "WS10-d3e: the mutation did not apply"
+fi
+
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then
