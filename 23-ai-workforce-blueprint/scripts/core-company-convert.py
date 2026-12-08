@@ -834,11 +834,6 @@ def _gateway_agents():
     return out_map
 
 
-def _gateway_agent_ids():
-    agents = _gateway_agents()
-    return None if agents is None else list(agents)
-
-
 # ─── settings safety helpers (items 5, 6, 10) ──────────────────────────────
 def _table():
     try:
