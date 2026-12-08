@@ -523,34 +523,153 @@ def split_moves(moves):
     return plain, reconciles, blocked
 
 
+def check_report(departments_root, moves, reconciles, not_consolidated, repairs,
+                 preserved, refused_departments, recoveries):
+    """The human check-mode report for one tree (shared by migrate and --list)."""
+    for move in moves:
+        print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
+    for move in reconciles:
+        print("WOULD RECONCILE %s -> %s (byte-identical; old folder becomes a link)"
+              % (move["from"], move["to"]))
+    for blocked in not_consolidated:
+        print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
+              % (blocked["from"], blocked["to"]))
+        for item in blocked["differing"]:
+            print("  %s" % item)
+    for kept in preserved:
+        print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
+    for refused_entry in refused_departments:
+        print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
+    for repair in repairs:
+        print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
+    restores, duplicates, differing_asides = recoveries
+    for item in restores:
+        print("WOULD RESTORE %s (an interrupted run left the only copy aside)" % item["old"])
+    for item in duplicates:
+        print("WOULD REMOVE DUPLICATE %s (byte-identical to %s)" % (item["aside"], item["old"]))
+    for item in differing_asides:
+        print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
+              % (item["aside"], item["old"]))
+        for entry in item["differing"]:
+            print("  %s" % entry)
+    return len(moves) + len(reconciles) + len(not_consolidated) + len(repairs) \
+        + len(restores) + len(duplicates) + len(differing_asides)
+
+
+ASIDE_INFIX = ".reconcile-"
+
+
 def _reconcile_one(root, move):
     """Finish one half-moved folder: old real folder -> relative link.
 
     The old folder is first renamed aside (same parent, so it is one atomic
-    step and nothing is lost if the link cannot be made), then the link is made,
-    then the verified-identical aside copy is removed. On any failure the old
-    folder is put back.
+    step and nothing is lost if the link cannot be made), then the aside copy is
+    compared with the new folder AGAIN -- inside the rename window, so a client
+    write that landed between the plan and the rename is caught and the old
+    folder is put back. Only a copy verified byte-identical after the rename is
+    ever removed. Returns the differing paths ([] when the move was finished).
     """
     old = Path(move["from"])
-    aside = old.with_name(".%s.reconcile-%d" % (old.name, os.getpid()))
+    aside = old.with_name(".%s%s%d" % (old.name, ASIDE_INFIX, os.getpid()))
     os.rename(str(old), str(aside))
+    differing = compare_trees(aside, move["to"])
+    if differing:
+        os.rename(str(aside), str(old))
+        return differing
     try:
         os.symlink(move["relative_target"], str(old))
     except OSError:
         os.rename(str(aside), str(old))
         raise
     shutil.rmtree(str(aside))
+    return []
 
 
 def _apply_reconciles(departments_root, reconciles):
-    done = []
+    """(finished, blocked). Nothing a client wrote is ever deleted."""
+    done, blocked = [], []
     for move in reconciles:
         # Re-check immediately before touching anything: the client may have
         # edited a file since the plan.
-        if compare_trees(move["from"], move["to"]):
+        differing = compare_trees(move["from"], move["to"])
+        if not differing:
+            differing = _reconcile_one(departments_root, move)
+        if differing:
+            blocked.append(dict(move, differing=differing))
+        else:
+            done.append(move)
+    return done, blocked
+
+
+def _aside_paths(root):
+    """[(old name, aside path)] for every half-done reconcile a killed run left.
+
+    A kill between "rename old aside" and "make the link" (or between the link
+    and the removal of the identical aside copy) leaves ``.NAME.reconcile-PID``
+    beside a missing or already-linked old path. The aside name is never a
+    client folder: it is this tool's own temp name, so the recovery below is the
+    only reader of it.
+    """
+    root = Path(root)
+    out = []
+    if not root.is_dir():
+        return out
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        name = entry.name
+        if not name.startswith(".") or ASIDE_INFIX not in name:
             continue
-        _reconcile_one(departments_root, move)
-        done.append(move)
+        old_name = name[1:name.index(ASIDE_INFIX)]
+        suffix = name[name.index(ASIDE_INFIX) + len(ASIDE_INFIX):]
+        if not old_name or not suffix.isdigit():
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        out.append((old_name, entry))
+    return out
+
+
+def plan_recoveries(departments_root):
+    """Decide every leftover aside by what is at the old path; never guess.
+
+    * old path gone: the aside holds the only copy at that path -> RESTORE it.
+    * old path is the link a finished reconcile leaves (or a real folder) and
+      the aside is byte-identical to what that path opens -> duplicate, removed.
+    * anything else (the copies differ) -> both left untouched and reported.
+    """
+    root = Path(departments_root)
+    restores, duplicates, differing = [], [], []
+    for old_name, aside in _aside_paths(root):
+        old = root / old_name
+        if not (old.exists() or old.is_symlink()):
+            restores.append({"old": str(old), "aside": str(aside)})
+            continue
+        target = old.resolve() if old.is_symlink() else old
+        if not target.is_dir():
+            differing.append({"old": str(old), "aside": str(aside),
+                              "differing": ["%s does not open a folder" % old_name]})
+            continue
+        diff = compare_trees(aside, target)
+        if diff:
+            differing.append({"old": str(old), "aside": str(aside), "differing": diff})
+        else:
+            duplicates.append({"old": str(old), "aside": str(aside)})
+    return restores, duplicates, differing
+
+
+def apply_recoveries(restores, duplicates):
+    """Put a restored old path back; remove only a verified identical duplicate."""
+    done = []
+    for item in restores:
+        aside, old = Path(item["aside"]), Path(item["old"])
+        if old.exists() or old.is_symlink():
+            continue
+        os.rename(str(aside), str(old))
+        done.append({"old": str(old), "action": "restored"})
+    for item in duplicates:
+        aside = Path(item["aside"])
+        if aside.is_dir() and not aside.is_symlink():
+            shutil.rmtree(str(aside))
+            done.append({"old": item["old"], "action": "duplicate-removed"})
     return done
 
 
@@ -845,6 +964,9 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     all_moves = plan_moves(root, preserved, refused_departments)
     moves, reconciles, not_consolidated = split_moves(all_moves)
     repairs = plan_repairs(root)
+    recoveries = plan_recoveries(root)
+    loose = [str(p) for p in sorted(root.iterdir(), key=lambda p: p.name)
+             if p.is_file() or (p.is_symlink() and not p.is_dir())]
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
@@ -857,27 +979,16 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             print(json.dumps({"mode": "check", "moves": moves,
                               "reconciles": reconciles,
                               "notConsolidated": not_consolidated,
+                              "recoveries": {"restore": recoveries[0],
+                                             "duplicates": recoveries[1],
+                                             "notConsolidated": recoveries[2]},
                               "repairs": repairs,
                               "preservedInPlace": preserved,
-                              "refusedDepartments": refused_departments}, indent=2))
+                              "refusedDepartments": refused_departments,
+                              "looseFiles": loose}, indent=2))
         else:
-            for move in moves:
-                print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
-            for move in reconciles:
-                print("WOULD RECONCILE %s -> %s (byte-identical; old folder becomes a link)"
-                      % (move["from"], move["to"]))
-            for blocked in not_consolidated:
-                print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
-                      % (blocked["from"], blocked["to"]))
-                for item in blocked["differing"]:
-                    print("  %s" % item)
-            for kept in preserved:
-                print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
-            for refused_entry in refused_departments:
-                print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
-            for repair in repairs:
-                print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
-            pending = len(moves) + len(reconciles) + len(not_consolidated) + len(repairs)
+            pending = check_report(root, moves, reconciles, not_consolidated, repairs,
+                                   preserved, refused_departments, recoveries)
             print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
@@ -888,7 +999,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
-        pending_all = moves or reconciles or not_consolidated or repairs
+        pending_all = (moves or reconciles or not_consolidated or repairs
+                       or recoveries[0] or recoveries[1] or recoveries[2])
         if not pending_all and _receipt_says_rebind_pending(receipt_path):
             return 6
         if not pending_all and repointed_workspaces(root)[0]:
@@ -912,16 +1024,18 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "reconciles": reconciles,
         "notConsolidated": not_consolidated,
         "repairs": repairs,
+        "recovered": [],
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
+        "looseFiles": loose,
         "conflicts": [],
         "reindexed": [],
         "digests": {"before": {}, "after": {}},
         "embeddingHealth": None,
     }
 
-    if not_consolidated:
-        receipt["conflicts"] = [m["to"] for m in not_consolidated]
+    if not_consolidated or recoveries[2]:
+        receipt["conflicts"] = [m["to"] for m in not_consolidated] + [r["aside"] for r in recoveries[2]]
         receipt["error"] = ("not consolidated: old and new folder both exist and differ (or nest inside "
                             "each other); both left untouched, nothing moved; refusing to merge or overwrite")
         receipt["finishedAt"] = _now()
@@ -931,7 +1045,40 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
             for item in blocked["differing"]:
                 print("    %s" % item, file=sys.stderr)
+        for item in recoveries[2]:
+            print("  NOT CONSOLIDATED %s vs %s" % (item["aside"], item["old"]), file=sys.stderr)
+            for entry in item["differing"]:
+                print("    %s" % entry, file=sys.stderr)
         return 2
+
+    # A killed earlier run left the only copy of an old path aside, or left an
+    # identical duplicate: put the old path back / drop the duplicate FIRST, then
+    # plan again on the healed tree, so a finished build is never judged against
+    # a half-done tree and never reported healthy while a stray folder breaks
+    # its completion digest.
+    if recoveries[0] or recoveries[1]:
+        receipt["recovered"] = apply_recoveries(recoveries[0], recoveries[1])
+        preserved, refused_departments = [], []
+        moves, reconciles, not_consolidated = split_moves(plan_moves(root, preserved, refused_departments))
+        repairs = plan_repairs(root)
+        loose = [str(p) for p in sorted(root.iterdir(), key=lambda p: p.name)
+                 if p.is_file() or (p.is_symlink() and not p.is_dir())]
+        receipt["moves"], receipt["reconciles"] = moves, reconciles
+        receipt["notConsolidated"] = not_consolidated
+        receipt["repairs"], receipt["looseFiles"] = repairs, loose
+        receipt["preservedInPlace"], receipt["refusedDepartments"] = preserved, refused_departments
+        if not_consolidated:
+            receipt["conflicts"] = [m["to"] for m in not_consolidated]
+            receipt["error"] = ("not consolidated: old and new folder both exist and differ; "
+                                "both left untouched after the interrupted run was healed")
+            receipt["finishedAt"] = _now()
+            _write_receipt(receipt_path, receipt)
+            print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+            for blocked in not_consolidated:
+                print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+                for item in blocked["differing"]:
+                    print("    %s" % item, file=sys.stderr)
+            return 2
 
     before, after = _dry_copy_digests(root, moves, versions, reconciles)
     receipt["digests"]["before"] = before
@@ -944,7 +1091,22 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
 
     _apply_moves(root, moves)
-    receipt["reconciled"] = _apply_reconciles(root, reconciles)
+    receipt["reconciled"], late_blocked = _apply_reconciles(root, reconciles)
+    if late_blocked:
+        # A client write landed between the plan and the rename. Nothing was
+        # deleted (the old folder was put back); this tree is not consolidated.
+        receipt["notConsolidated"] = not_consolidated + late_blocked
+        receipt["conflicts"] = [m["to"] for m in late_blocked]
+        receipt["error"] = ("not consolidated: a file changed while the move was running; the changed "
+                            "folder was put back untouched")
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        for blocked in late_blocked:
+            print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+            for item in blocked["differing"]:
+                print("    %s" % item, file=sys.stderr)
+        return 2
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:

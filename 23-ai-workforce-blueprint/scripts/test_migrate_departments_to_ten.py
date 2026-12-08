@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -271,9 +272,125 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         plain, reconciles, blocked = migrate.split_moves(migrate.plan_moves(self.root))
         self.assertEqual([m["specialty"] for m in reconciles], ["marketing"])
         _write(self.root / "marketing" / "roles" / "cmo.md", "edited after the plan\n")
-        self.assertEqual(migrate._apply_reconciles(self.root, reconciles), [])
+        done, late = migrate._apply_reconciles(self.root, reconciles)
+        self.assertEqual(done, [])
+        self.assertEqual([m["specialty"] for m in late], ["marketing"])
+        self.assertEqual(late[0]["differing"], ["roles/cmo.md (differs)"])
         self.assertTrue((self.root / "marketing").is_dir())
         self.assertFalse((self.root / "marketing").is_symlink())
+
+    def test_a_file_edited_inside_the_rename_window_is_put_back(self):
+        """b1/b3: a client write landing between the check and the rename."""
+        plain, reconciles, blocked = migrate.split_moves(migrate.plan_moves(self.root))
+        self.assertEqual([m["specialty"] for m in reconciles], ["marketing"])
+        old = self.root / "marketing"
+        original_rename = migrate.os.rename
+        state = {"done": False}
+
+        def rename_then_client_writes(src, dst):
+            original_rename(src, dst)
+            if state["done"] or pathlib.Path(src) != old:
+                return
+            state["done"] = True
+            # the client writes into the folder in the window the reviewer
+            # proved was unguarded: after the rename, before the comparison
+            (pathlib.Path(dst) / "notes").mkdir(exist_ok=True)
+            (pathlib.Path(dst) / "notes" / "written.txt").write_text("client\n")
+
+        with mock.patch.object(migrate.os, "rename", side_effect=rename_then_client_writes):
+            rc = migrate.migrate(self.root, apply=True, reindex_cmd="true {path}",
+                                 health_cmd="true", receipt_path=self.receipt)
+        self.assertEqual(rc, 2, "a write in the rename window must refuse the tree")
+        receipt = json.loads(self.receipt.read_text())
+        differing = [item for m in receipt["notConsolidated"] for item in m["differing"]]
+        self.assertIn("notes (only in the old folder)", differing)
+        self.assertIn("notes/written.txt (only in the old folder)", differing)
+        self.assertTrue(old.is_dir() and not old.is_symlink(), "the old folder must be put back")
+        self.assertEqual((old / "notes" / "written.txt").read_text(), "client\n",
+                         "the client's write must still be there")
+        self.assertEqual([p.name for p in self.root.iterdir() if "reconcile" in p.name], [],
+                         "no aside copy is left behind")
+
+    def test_a_kill_between_rename_and_link_is_healed_on_the_next_run(self):
+        """b6: a kill after the rename, before the link, must not lose the folder."""
+        old = self.root / "marketing"
+        aside = self.root / (".marketing.reconcile-%d" % os.getpid())
+        original_rename = migrate.os.rename
+        state = {"killed": False}
+
+        def rename_then_die(src, dst):
+            original_rename(src, dst)
+            if pathlib.Path(src) == old and not state["killed"]:
+                state["killed"] = True
+                raise KeyboardInterrupt("simulated kill between rename and link")
+
+        with mock.patch.object(migrate.os, "rename", side_effect=rename_then_die):
+            with self.assertRaises(KeyboardInterrupt):
+                migrate.migrate(self.root, apply=True, reindex_cmd="true {path}",
+                                health_cmd="true", receipt_path=self.receipt)
+        self.assertFalse(old.exists(), "the simulated kill left the old path missing")
+        self.assertTrue(aside.is_dir(), "the aside copy holds the only copy at that path")
+
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue(old.is_symlink(), "the next run must restore and finish the folder")
+        self.assertEqual(str(old.readlink()), "marketing-growth/marketing")
+        self.assertEqual((old / "roles" / "cmo.md").read_text(), "cmo\n")
+        self.assertEqual([p.name for p in self.root.iterdir() if "reconcile" in p.name], [],
+                         "the aside folder must be gone")
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["recovered"], [{"old": str(old), "action": "restored"}])
+        self.assertTrue(receipt["ok"], receipt)
+        # and the completion digest the finished build is judged by is now the
+        # same as a never-interrupted tree's: no stray aside folder changes it
+        import workforce_completion as wc
+        clean = self.base / "clean"
+        for top in (clean / "marketing-growth" / "marketing",):
+            _write(top / "roles" / "cmo.md", "cmo\n")
+            _write(top / "sops" / "plan.json", '{"a":1}\n')
+            (top / "empty-dir").mkdir()
+        _write(clean / "creative-media" / "video" / "sops" / "editor.json", '{"v":1}\n')
+        for name, target in (("marketing", "marketing-growth/marketing"),
+                             ("video", "creative-media/video")):
+            (clean / name).symlink_to(target, target_is_directory=True)
+        self.assertEqual(wc.artifact_digest(self.root), wc.artifact_digest(clean))
+
+    def test_a_kill_after_the_link_leaves_a_duplicate_that_is_removed(self):
+        """b6 second half: the aside left after the link is a duplicate, not a break."""
+        old = self.root / "marketing"
+        original_symlink = migrate.os.symlink
+
+        def link_then_die(target, path, **kwargs):
+            original_symlink(target, path, **kwargs)
+            if pathlib.Path(path) == old:
+                raise KeyboardInterrupt("simulated kill after the link, before the rmtree")
+
+        with mock.patch.object(migrate.os, "symlink", side_effect=link_then_die):
+            with self.assertRaises(KeyboardInterrupt):
+                migrate.migrate(self.root, apply=True, reindex_cmd="true {path}",
+                                health_cmd="true", receipt_path=self.receipt)
+        asides = [p for p in self.root.iterdir() if "reconcile" in p.name]
+        self.assertEqual(len(asides), 1, "the simulated kill left the aside copy")
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual([p.name for p in self.root.iterdir() if "reconcile" in p.name], [])
+        self.assertTrue(old.is_symlink())
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["recovered"], [{"old": str(old), "action": "duplicate-removed"}])
+
+    def test_a_differing_leftover_aside_is_reported_and_untouched(self):
+        """Only a verified identical duplicate is ever removed."""
+        old = self.root / "marketing"
+        aside = self.root / ".marketing.reconcile-424242"
+        shutil.copytree(str(old), str(aside))
+        _write(aside / "roles" / "cmo.md", "the client's later edit\n")
+        before = self._snapshot()
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn(".marketing.reconcile-424242", out.stderr)
+        self.assertTrue(aside.is_dir())
+        self.assertEqual((aside / "roles" / "cmo.md").read_text(), "the client's later edit\n")
+        self.assertEqual(self._snapshot(), before, "nothing may be moved or deleted")
 
 
 if __name__ == "__main__":
