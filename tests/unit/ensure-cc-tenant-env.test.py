@@ -123,5 +123,29 @@ class Registry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(E.check_tenant_registry(box(td, env="MC_API_TOKEN='x'\n"))[0], 0)
 
+class PrivateHosts(unittest.TestCase):
+    ident = dict(kind="self", tenantId="t", companyId="c1", installationId="i")
+    full = dict(ident, issuer="https://x.cloudflareaccess.com", audience="a", subjects=["o@example.test"])
+    def env(self, registry):
+        return "MC_TENANT_REGISTRY_JSON='%s'\n" % json.dumps(registry, separators=(",", ":"))
+    def check(self, registry):
+        with tempfile.TemporaryDirectory() as td:
+            return E.check_tenant_registry(box(td, env=self.env(registry)))
+    def test_monique_exact_shape_passes(self):
+        reg = {"monique.example.test": self.full, "localhost": self.ident, "127.0.0.1": self.ident, "172.16.1.2": self.ident}
+        self.assertEqual(self.check(reg)[0], 0)
+    def test_public_host_missing_audience_still_fails(self):
+        bad = dict(self.full); del bad["audience"]
+        rc, msg = self.check({"monique.example.test": bad, "172.16.1.2": self.ident})
+        self.assertEqual(rc, 3); self.assertTrue(msg.startswith("CC_TENANT_REGISTRY_ACCESS_MISSING"))
+        self.assertIn("1 public host", msg)
+    def test_every_private_form_is_skipped(self):
+        for h in ("10.1.2.3", "192.168.1.5", "169.254.10.10", "fd00::1", "[fd00::1]", "[fe80::1]", "fe80::1", "box.local",
+                  "svc.internal", "nas.lan", "172.16.1.2:4000", "172.31.255.1", "10.0.0.1:4000", "[::1]:4000", "0.0.0.0"):
+            self.assertEqual(self.check({h: self.ident})[0], 0, h)
+    def test_public_ip_and_borderline_ranges_still_checked(self):
+        for h in ("203.0.113.5", "8.8.8.8", "172.32.0.1", "172.15.0.1", "203.0.113.5:4000", "[2001:4860::1]", "example.test"):
+            self.assertEqual(self.check({h: self.ident})[0], 3, h)
+
 if __name__ == "__main__":
     unittest.main()
