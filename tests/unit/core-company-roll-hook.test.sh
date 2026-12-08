@@ -15,8 +15,12 @@
 #   u3 a refused conversion leaves a core-company entry in the record warnings
 #   u4 a refused departments tree leaves a departments entry
 #   u5 a converted box with one extra shipped agent fails the count check
-#   u6 the limit step's line number is lower than the conversion call's
+#   u6 the limit step's line number is lower than the conversion call's, and
+#      the shared-file unify step runs AFTER the one conversion (spec WS2 item
+#      2: every new head has byte-identical AGENTS.md/TOOLS.md/USER.md)
 #   u7 OC_CORE_COMPANY=off and =check change nothing
+#   u8 two departments trees: the second tree's refusal reaches the record
+#      even when the first tree printed "already" (spec WS2 item 6)
 #
 # Temporary paths come from TMPDIR, which the build rules pin to the lane tmp.
 set -u
@@ -411,5 +415,85 @@ print("PASS u6 one conversion call (line %d) with the 200-limit step above it (l
       % (calls[0][0], limit))
 PY
 [ $? -eq 0 ] || fail=1
+
+# ===========================================================================
+# u6b: the shared-file unify step (link_shared_core_files) runs AFTER the one
+# conversion, so every head the conversion registers gets its AGENTS/TOOLS/USER
+# copies from the unify step in the SAME roll (spec WS2 item 2: "prove by test
+# that every new head has byte-identical AGENTS.md, TOOLS.md, USER.md after
+# it"). On main the conversion ran at :13855 (retire) and link_shared_core_files
+# at :14825 -- that ordering held; it is asserted here so a later reorder of
+# this file cannot silently break it.
+# ===========================================================================
+python3 -I - "$US" <<'PY'
+import io, sys
+lines = io.open(sys.argv[1], encoding="utf-8").read().splitlines()
+start = next((i for i, l in enumerate(lines) if l.startswith("main() {")), 0)
+conv, unify = None, None
+for offset in range(start, len(lines)):
+    stripped = lines[offset].strip()
+    if stripped.startswith("#") or "()" in stripped:
+        continue
+    code = stripped.split("#", 1)[0]
+    if conv is None and "oc_convert_core_company" in code:
+        conv = offset + 1
+    if unify is None and "link_shared_core_files" in code and code.strip().startswith("if link_shared_core_files"):
+        unify = offset + 1
+problems = []
+if conv is None:
+    problems.append("no conversion call in main()")
+if unify is None:
+    problems.append("no `if link_shared_core_files` step in main()")
+if conv and unify and unify < conv:
+    problems.append("link_shared_core_files (line %d) runs BEFORE the conversion (line %d): "
+                    "a new head would get no shared copies this roll"
+                    % (unify, conv))
+if problems:
+    for p in problems:
+        print("FAIL u6b " + p)
+    sys.exit(1)
+print("PASS u6b the shared-file unify step (line %d) runs after the conversion (line %d)"
+      % (unify, conv))
+PY
+[ $? -eq 0 ] || fail=1
+
+# ===========================================================================
+# u8: TWO departments trees. The first is already in the ten layout ("already",
+# the "good" word) and the second is refused. On main the refusal of the second
+# tree printed but never reached the run record; the record now carries the
+# `departments` warning from the second tree, so a refusal cannot hide behind a
+# first tree's "already" (spec WS2 item 6: every tree's word reaches the record).
+# ===========================================================================
+B="$T/box8"; make_box "$B" true
+D1="$B/workspace/departments"; make_ten_tree "$D1"
+D2="$B/workspace/second-company/departments"; mkdir -p "$D2"
+DEP2="$(python3 -I - "$SCRIPTS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import department_layout
+print(department_layout.department_of("graphics"))
+PY
+)"
+mkdir -p "$D2/graphics" "$D2/$DEP2/graphics"
+: > "$D2/$DEP2/.department-container"
+printf 'old\n' > "$D2/graphics/notes.md"
+# Prove the resolver sees BOTH trees first; otherwise this case proves nothing.
+RESOLVED="$(env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$REAL_PATH" \
+    OC_CONFIG="$B" ZERO_HUMAN_COMPANY_DIR="$B/workspace/second-company" \
+    python3 -I "$SCRIPTS/migrate-departments-to-ten.py" --resolve 2>/dev/null)"
+TREE_COUNT="$(printf '%s\n' "$RESOLVED" | grep -c . || true)"
+rm -f "$T/skills/.onboarding-last-run.json"
+OUT="$(run_step "$B" 'oc_migrate_departments_to_ten; oc_run_record_write running ""; oc_run_record_write finished 0' \
+        ZERO_HUMAN_COMPANY_DIR="$B/workspace/second-company")"
+if [ "${TREE_COUNT:-0}" -lt 2 ]; then
+  bad "u8 the resolver saw ${TREE_COUNT:-0} tree(s), so item 6 (every tree's word reaches the record) cannot be proven here"
+else
+  case "$(warn_word departments)" in
+    refused|failed|reindex-pending|workspace-rebind-pending)
+      ok "u8 with $TREE_COUNT trees, the refusal reaches the record (word=$(warn_word departments))" ;;
+    *)
+      bad "u8 with $TREE_COUNT trees the record has no departments warning (word='$(warn_word departments)')" ;;
+  esac
+fi
 
 exit $fail
