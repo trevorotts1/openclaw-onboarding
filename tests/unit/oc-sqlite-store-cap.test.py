@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """FLEETFIX ONB-SQLITECAP: tests for scripts/oc-sqlite-store-cap.py.
 
-Fixtures are byte-for-byte gzip copies of the 15 real OpenClaw 2026.12.5 broker files
+Fixtures are byte-for-byte copies (gzip, base64 text) of the 15 real OpenClaw 2026.12.5 broker files
 (tests/fixtures/onb-sqlitecap/2026.12.5, sha256 manifest checked below). Every test builds a
 throw-away fake npm prefix under a temp folder; nothing outside it is touched.
 
 Run:  python3 -I tests/unit/oc-sqlite-store-cap.test.py
 """
+import base64
 import gzip
 import hashlib
 import http.server
@@ -35,6 +36,12 @@ MANIFEST = json.load(open(os.path.join(FIX, "manifest.json")))
 RELS = sorted(MANIFEST["files"])
 
 
+def read_fixture(rel):
+    """Fixtures are text (base64 of gzip of the real file) so every repo guard can read them."""
+    with open(os.path.join(FIX, rel + ".gz.b64")) as fh:
+        return gzip.decompress(base64.b64decode(fh.read()))
+
+
 def build_prefix(tmp, version="2026.12.5", agents=70):
     """A fake npm prefix + state root holding the real 2026.12.5 broker files."""
     prefix = os.path.join(tmp, "prefix")
@@ -43,8 +50,7 @@ def build_prefix(tmp, version="2026.12.5", agents=70):
     for rel in RELS:
         dst = os.path.join(dist, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        with gzip.open(os.path.join(FIX, rel + ".gz")) as fh:
-            raw = fh.read()
+        raw = read_fixture(rel)
         with open(dst, "wb") as out:
             out.write(raw)
         os.chmod(dst, 0o644)
@@ -126,7 +132,7 @@ class FixtureTruth(Base):
     def test_fixtures_are_verbatim_copies_of_the_real_files(self):
         self.assertEqual(len(RELS), 15)
         for rel, meta in MANIFEST["files"].items():
-            raw = gzip.open(os.path.join(FIX, rel + ".gz")).read()
+            raw = read_fixture(rel)
             self.assertEqual(hashlib.sha256(raw).hexdigest(), meta["sha256"], rel)
             self.assertEqual(len(raw), meta["bytes"], rel)
 
