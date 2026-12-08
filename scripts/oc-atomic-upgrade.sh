@@ -306,6 +306,8 @@
 #                                    doctor exits 0, doctor is killed and the previous build is restored and
 #                                    started (rollback, exit 78). Default 300 (the 5-minute rule). A value of
 #                                    0 disables the bound and records that it was disabled.
+#                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
+#                                    longer window: an explicit value above 300 raises this bound to it.
 #   Non-numeric values of the numbers above fall back to their defaults.
 #
 # ═══════════════════════════════════════════════════════════════════════════
@@ -404,7 +406,23 @@ DOWN_SECONDS=""         # measured stop -> first /healthz 200, in seconds; writt
 MODE_WORD="detect"      # detect | upgrade | rebind | rebind-container, for the result file
 CLOCK_CMD="${OC_ATOMIC_CLOCK_CMD:-date +%s}"   # a test seam; unset (or empty) = wall clock
 ALLOW_STOP_BEFORE_INSTALL="${OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL:-0}"
-DOWN_BUDGET="$(_uint "${OC_ATOMIC_DOWN_BUDGET_SECONDS:-}" 300)"   # the 5-minute rule, in seconds
+# The 5-minute rule in seconds. OC_ATOMIC_DOWN_BUDGET_SECONDS sets it outright (0 = off).
+# OC_ATOMIC_DOCTOR_TIMEOUT still overrides FOR AN OPERATOR WHO CHOOSES A LONGER WINDOW: an explicit
+# value above 300 raises the window to it (that is the documented escape hatch, unchanged in meaning);
+# a value at or below 300 leaves the rule in force. A shorter doctor bound never shrinks the window.
+DOWN_BUDGET=300
+DOWN_BUDGET_SOURCE="rule"
+if [ -n "${OC_ATOMIC_DOWN_BUDGET_SECONDS:-}" ]; then
+  DOWN_BUDGET="$(_uint "$OC_ATOMIC_DOWN_BUDGET_SECONDS" 300)"
+  DOWN_BUDGET_SOURCE="OC_ATOMIC_DOWN_BUDGET_SECONDS"
+elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
+  _down_dt="$(_uint "$OC_ATOMIC_DOCTOR_TIMEOUT" 3000)"
+  if [ "$_down_dt" -gt "$DOWN_BUDGET" ]; then
+    DOWN_BUDGET="$_down_dt"
+    DOWN_BUDGET_SOURCE="OC_ATOMIC_DOCTOR_TIMEOUT"
+  fi
+  unset _down_dt
+fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
 
 _say()  { printf '[oc-atomic-upgrade] %s\n' "$*"; }
@@ -1122,8 +1140,9 @@ _down_record() {
   # The updater's `gateway-down` step: `step=gateway-down word=<seconds> detail=<one line>`. Written
   # first and best-effort — a box whose logs folder is read-only still prints the number on stdout.
   sf="$(_step_file)"
-  printf 'step=gateway-down word=%s detail=mode=%s version=%s downMeasured=%s rule=at-most-300s\n' \
+  printf 'step=gateway-down word=%s detail=mode=%s version=%s downMeasured=%s rule=at-most-300s ruleSeconds=%s ruleSource=%s\n' \
     "$DOWN_SECONDS" "$MODE_WORD" "$VERSION" "$([ -n "$DOWN_STARTED" ] && echo yes || echo no)" \
+    "$DOWN_BUDGET" "$DOWN_BUDGET_SOURCE" \
     > "$sf" 2>/dev/null || true
   tmp="$f.tmp.$$"
   # Plain printf, no heredoc nested in $( ) (bash 3.2 parse hazard on 3.2.57).
@@ -1314,10 +1333,10 @@ _npm_install_held() {
 _forward_install_running() {
   local before_pid rc v
   before_pid="$(_gateway_pid)"
-  if [ "$SUPERVISOR" = "launchd" ] && ! _healthz_ok; then
-    _err "the gateway does not answer /healthz BEFORE the install — installing under an already-unhealthy gateway would leave no way to tell a bad build from a bad start"
-    return 1
-  fi
+  # No /healthz precondition: a gateway that is ALREADY down is precisely the case this procedure exists
+  # to repair, and refusing to install for it would leave the box one build stale forever. The proofs that
+  # matter are on disk AFTER the install (measured version + complete package), and the start that follows
+  # the window is what proves the build boots.
   _say "install   : openclaw@$TARGET_VERSION into the gateway's own prefix, with the gateway LEFT RUNNING (install first, stop second)"
   STATE_BINARY_CHANGED=1
   _npm_run_capture "$TARGET_VERSION"; rc=$?
@@ -1331,8 +1350,11 @@ _forward_install_running() {
     return 1
   fi
   if ! _package_complete; then
-    _err "the prefix measures $v but the package is INCOMPLETE (${SUP_ENTRY:-package.json} missing) — nothing was stopped"
-    return 1
+    # The half-written tree IS on disk now. Returning 1 would refuse without repairing it (npm_half_new:
+    # package.json at the target, the entry file gone). The rollback knows how to repair exactly this
+    # (#21) because STATE_BINARY_CHANGED is already 1, so the caller routes it there with rc 3.
+    _err "the prefix measures $v but the package is INCOMPLETE (${SUP_ENTRY:-package.json} missing) — the half-written tree must be repaired, not left on disk"
+    return 3
   fi
   _ok "install-first proof met: the running gateway's prefix measures openclaw@$v and the package is complete"
   # A gateway that died while the files were rewritten: the down time starts NOW, and the
@@ -2136,14 +2158,34 @@ JS_FTS5
 # doctor's to judge); rc 1 = the reason is in DOCTOR_WHY and the caller rolls back. A summary line is
 # required: `node -e ""` exits 0 and prints nothing, and a hit bound is UNDETERMINED, never clean.
 _repair_fts5() {
-  local out rc
+  local out rc _fts_bound="$FTS_TIMEOUT" _fts_left
   out="$(mktemp "${TMPDIR:-/tmp}/oc-fts5.XXXXXX")" || {
     DOCTOR_WHY="could not create a temp file for the FTS5 repair output"; return 1; }
-  _say "FTS5 repair before doctor, under $(command -v node 2>/dev/null || echo 'no node on PATH') $(node -v 2>/dev/null): integrity_check on every agent and state database; only the FTS5 indexes it names are rebuilt, only when every finding is an FTS5 finding; nothing is copied or deleted (bound ${FTS_TIMEOUT}s) ..."
-  _run_bounded "$FTS_TIMEOUT" "$out" node -e "$JS_FTS_REPAIR" "$OC_ROOT_DIR"; rc=$?
+  # v1.8.0: the repair runs with the gateway ALREADY DOWN, so it is inside the down-time window and is
+  # bounded by whatever is left of it — a repair that would run past the 5-minute rule is killed at the
+  # rule, not 1500s later. The down budget never lengthens FTS_TIMEOUT.
+  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
+    if _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="the gateway had been down $(( $(_now) - DOWN_STARTED ))s (the ${DOWN_BUDGET}s rule) and doctor --fix had not exited 0 — the window was closed before the FTS5 repair began"
+      rm -f "$out"
+      _err "$DOCTOR_WHY"
+      return 1
+    fi
+    _fts_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
+    [ "$_fts_left" -lt "$_fts_bound" ] && _fts_bound="$_fts_left"
+    [ "$_fts_bound" -lt 1 ] && _fts_bound=1
+  fi
+  _say "FTS5 repair before doctor, under $(command -v node 2>/dev/null || echo 'no node on PATH') $(node -v 2>/dev/null): integrity_check on every agent and state database; only the FTS5 indexes it names are rebuilt, only when every finding is an FTS5 finding; nothing is copied or deleted (bound ${_fts_bound}s) ..."
+  _run_bounded "$_fts_bound" "$out" node -e "$JS_FTS_REPAIR" "$OC_ROOT_DIR"; rc=$?
   cut -c1-240 "$out" | _mask_secrets | sed 's/^/    | /'
   if [ "$rc" -eq 124 ]; then
-    DOCTOR_WHY="the FTS5 repair did not finish within ${FTS_TIMEOUT}s and was killed - UNDETERMINED, never reported clean"
+    if [ "$_fts_bound" != "$FTS_TIMEOUT" ] && _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="the FTS5 repair was killed at the ${_fts_bound}s left in the ${DOWN_BUDGET}s down-time rule before doctor exited 0 — the window was closed to bring the box back"
+    else
+      DOCTOR_WHY="the FTS5 repair did not finish within ${_fts_bound}s and was killed - UNDETERMINED, never reported clean"
+    fi
   elif [ "$rc" -ne 0 ] || ! grep -Eq '^FTS_REPAIR_SUMMARY .* fail=0$' "$out"; then
     DOCTOR_WHY="the FTS5 repair FAILED (exit $rc, output above) - doctor was not run on a database whose index could not be proven rebuilt"
   fi
@@ -2644,8 +2686,22 @@ _rollback() {
       # The install's exit code is a claim; the MEASURED version and a complete package are the result.
       _npm_install_held "$OLD_VERSION"; rc=$?
       if [ "$rc" -eq 2 ]; then
-        _err "BINARY RESTORE NOT ATTEMPTED — the gateway could not be held stopped, and npm into a package a respawning gateway is importing is how a box goes dark"
-        failed=1
+        # v1.8.0: the job could not be held out. install-first already proved that npm may rewrite the
+        # package under a RUNNING gateway (the running process keeps its loaded code; a restart only ever
+        # happens onto a COMPLETE package, which the proof below checks). Writing the old build back under
+        # the live job is therefore the same, already-validated operation in the opposite direction, and it
+        # is strictly better than leaving a half-written tree the next restart would load. If even that
+        # fails, the loud exit 70 below stands.
+        _warn "the gateway could not be held stopped for the restore - reinstalling openclaw@$OLD_VERSION into the live prefix (install-first already proved this is safe), and the start proof stays gated on a COMPLETE package"
+        _npm_run_capture "$OLD_VERSION"; rc=$?
+        if [ "$rc" -ne 0 ] || ! { [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; }; then
+          _err "BINARY RESTORE NOT ATTEMPTED — the gateway could not be held stopped AND the live-prefix restore did not prove a complete $OLD_VERSION; npm into a package a respawning gateway is importing is how a box goes dark"
+          failed=1
+        else
+          _ok "binary restored to openclaw@$OLD_VERSION with the gateway left running (measured, package complete)"
+          proved="$proved binary=$OLD_VERSION"
+          STATE_BINARY_CHANGED=0
+        fi
       elif [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; then
         _ok "binary restored to openclaw@$OLD_VERSION (measured, package complete)"
         proved="$proved binary=$OLD_VERSION"
@@ -3286,7 +3342,7 @@ print("%s|%s|%s" % (d.get("verdict","UNDETERMINED"), d.get("agent_count",0), d.g
 # UPGRADE — the atomic procedure
 # ─────────────────────────────────────────────────────────────────────────────
 do_upgrade() {
-  local rc detect_rc shape schema_file schema_keys wants_entries wants_list
+  local rc fwd_rc detect_rc shape schema_file schema_keys wants_entries wants_list
   local staged new_version ts
 
   _resolve_root
@@ -3536,7 +3592,7 @@ do_upgrade() {
     echo "    2b. (launchd) stop any ORPHAN gateway (not the job's pid) that holds the state database, by identity, and log it"
     echo "    3. prove quiescence: no pid, and config sha stable for ${QUIESCE_PROOF_SECONDS}s"
     echo "    4. back up the config"
-    echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   — normally ALREADY DONE at 1b with the gateway up; a reinstall taken here (only under OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1) runs with the job booted out and the package must measure complete before anything is started"
+    echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   — normally ALREADY DONE at 1b with the gateway up; a reinstall taken here (only under OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1) runs with the job booted out for the whole window, and the package must measure complete before anything is started"
     echo "    6. ask the NEW binary: openclaw config schema  -> which keys does \`agents\` accept?"
     echo "    7. if it accepts \`entries\` and not \`list\`: migrate + verify losslessness; else leave the config alone"
     echo "    7a. (launchd) reap STALE bare openclaw CLI processes holding $OC_ROOT_DIR/state/openclaw.sqlite (never the launchd job's gateway, a node service, the app, or anything started in this run; an orphan gateway is stopped at 2b; the OpenClaw app's own read-only openclaw-node-worker is tolerated, never stopped, if the app could not be quit at 2a), rebuild ONLY the FTS5 indexes the new Node's SQLite flags (7a0), then run the NEW binary: doctor --fix --non-interactive (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s) so the agent/session database migration finishes BEFORE the gateway starts; a legacy-audit-raw checkpoint refusal drops only that scope's rows and re-runs doctor once; model/provider names must be identical afterwards, else roll back"
@@ -3564,7 +3620,14 @@ do_upgrade() {
   # (`--target-version` at a prefix that needs the config migration still installs now
   # and then takes the documented window; a package already at the target skips this.)
   if [ "$MODE" != "rebind" ] && [ "$OLD_VERSION" != "$TARGET_VERSION" ] && [ "$ALLOW_STOP_BEFORE_INSTALL" != "1" ]; then
-    if ! _forward_install_running; then
+    _forward_install_running; fwd_rc=$?
+    if [ "$fwd_rc" -eq 3 ]; then
+      # The target is on disk but the package is incomplete: repair it through the normal rollback
+      # (it reinstalls OLD with the job held out — #21). No config or database was touched yet.
+      _rollback "the forward install left the package INCOMPLETE (${SUP_ENTRY:-package.json} missing) — repairing it with the previous build, the gateway was never stopped"
+      return $?
+    fi
+    if [ "$fwd_rc" -ne 0 ]; then
       _lock_release
       _refuse_banner "The target build could not be installed with the gateway still running (npm or the on-disk proof failed, details above). The gateway was NEVER stopped, so this box lost no uptime." \
         "Nothing was changed to the running service. Re-run when npm is reachable."
