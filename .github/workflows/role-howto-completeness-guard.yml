@@ -16,6 +16,7 @@ on:
     paths:
       - 23-ai-workforce-blueprint/**
       - scripts/health/library-gate-check.sh
+      - scripts/health/departments_tree.py
       - tests/unit/role-library-howto-completeness.test.py
       - tests/unit/test_repair_placeholder_sops.py
       - .github/workflows/role-howto-completeness-guard.yml

@@ -30,8 +30,13 @@ boilerplate:
      the library gate all agree), so it never gets a role-style repair. Only when it holds a
      how-to.md that is thin (under the floor) or still placeholder text, and the role library
      ships a devils-advocate template for that department (28 do), the how-to.md is replaced by
-     the real template content; the old text is kept in full under a "kept from the original"
-     heading unless it was only installer boilerplate. No template for the department: untouched.
+     the real template content. The decision is classify(), the very function role how-to.md
+     files use: a pure stub (stub header, under the floor, at most 3 non-boilerplate lines) or a
+     ROUTED notice is replaced and its boilerplate dropped; any other file that carries a
+     placeholder signature (at or above the floor, or with more than 3 body lines) is "needs
+     manual review" and left byte-identical; a thin file with no signature is replaced and its
+     old text kept in full under a "kept from the original" heading. No template for the
+     department: untouched.
 
 WHICH TREE: with no --departments-dir the repair works on the SAME tree the health gate checks,
 decided by the one shared rule in scripts/health/departments_tree.py (the updater front door
@@ -429,9 +434,10 @@ def fill_devils_advocate(ddir, depts, apply, counts):
                 log(f"SKIP {rel}: template {entry['dept']}/{entry['slug']} fills below {fpm.MIN_BYTES}B")
                 continue
             old = read(how_to)
-            if GATE_SIG.search(old) and residual_lines(old) > 3:
-                counts["needs_manual_review"] += 1  # real client text under a stub header: same rule as role how-to.md
-                log(f"REVIEW {rel}: signature present but real content under it -- left untouched")
+            found = classify(old)  # the ONE rule role how-to.md files use: pure stub/routed -> fill; anything else with a signature -> review
+            if found not in ("stub", "routed") and GATE_SIG.search(old):
+                counts["needs_manual_review"] += 1
+                log(f"REVIEW {rel}: signature present but not pure boilerplate -- left untouched")
                 continue
             header = (f"<!-- workforce-provenance: source=role-library role-slug={entry.get('slug', '?')} "
                       f"dept={entry.get('dept', '?')} content_sha={entry.get('content_sha', 'sha256:UNKNOWN')} "
@@ -439,7 +445,7 @@ def fill_devils_advocate(ddir, depts, apply, counts):
                       f"instantiated={datetime.now(timezone.utc).strftime('%Y-%m-%d')} "
                       f"generator=repair-placeholder-sops.py match=devils-advocate -->\n")
             new = header + filled
-            if old.strip() and not GATE_SIG.search(old) and not filled.startswith(old.rstrip()):
+            if old.strip() and found is None and not filled.startswith(old.rstrip()):
                 new = new.rstrip() + "\n\n## Kept from the original how-to.md\n\n" + old.strip() + "\n"
             counts["devils_advocate_filled"] += 1
             log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why}) from library {entry['dept']}/{entry['slug']}")
