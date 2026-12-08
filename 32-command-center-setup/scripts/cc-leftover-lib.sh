@@ -196,7 +196,7 @@ cc_leftover_history_text() {
     p="${CC_LO_REV_PATH[$i]}"; b="${CC_LO_REV_BR[$i]}"; fold=""
     skip=0; for x in ${CC_LO_HIST_EXCL[@]+"${CC_LO_HIST_EXCL[@]}"}; do [[ "$x" == "$p" ]] && skip=1; done
     if [[ $skip -eq 1 ]]; then i=$((i+1)); continue; fi
-    if [[ -e "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" ]]; then fold=".client-preserved/leftover-$(cc_leftover_branch_stamp "$b")"; fi
+    if [[ -e "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" || -L "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" ]]; then fold=".client-preserved/leftover-$(cc_leftover_branch_stamp "$b")"; fi
     where="$(cc_leftover_where "$dir" "$p" "$fold" "$b")"
     if cc_leftover_live_deleted "$dir" "$p"; then DELITEMS[${#DELITEMS[@]}]="$p${where:+ ($where)}"
     elif cc_leftover_live_edited "$dir" "$p"; then LIVEITEMS[${#LIVEITEMS[@]}]="$p${where:+ ($where)}"
@@ -213,7 +213,7 @@ cc_leftover_history_text() {
     out="$out Files an earlier attempt returned to the committed version, and the client then edited again, so the client's newer edit is LIVE in the checkout (the older version is saved as named): $(cc_leftover_fmt "${LIVEITEMS[@]}")."
   fi
   if [[ ${#DELITEMS[@]} -gt 0 ]]; then
-    out="$out Files an earlier attempt returned to the committed version, and the client then deleted again: the client deleted it again; the deletion is live in the checkout (the older version is saved as named): $(cc_leftover_fmt "${DELITEMS[@]}")."
+    out="$out Files an earlier attempt returned to the committed version, which the client then deleted again, so the deletion is live in the checkout (where an older version exists it is saved as named): $(cc_leftover_fmt "${DELITEMS[@]}")."
   fi
   if [[ "$CC_LO_INDEX" == replaced ]]; then
     out="$out An earlier attempt also rewrote git's index from the committed version."
@@ -231,6 +231,13 @@ cc_leftover_copy_one() {
   local dir="$1" p="$2" keep="$3" src dst
   src="$dir/$p"; dst="$keep/$p"
   mkdir -p "$(dirname "$dst")" 2>>"$LOG_FILE" || return 1
+  if [[ -L "$src" ]]; then
+    # a symlink is copied AS A LINK (same target text); its target's bytes are never copied in its place
+    if [[ -L "$dst" && "$(readlink "$dst")" == "$(readlink "$src")" ]]; then return 0; fi
+    rm -f -- "$dst" 2>/dev/null || true
+    if cp -P "$src" "$dst" 2>>"$LOG_FILE" && [[ -L "$dst" && "$(readlink "$dst")" == "$(readlink "$src")" ]]; then return 0; fi
+    return 1
+  fi
   if [[ -f "$dst" ]] && cmp -s "$src" "$dst" 2>/dev/null; then return 0; fi
   if cat "$src" >"$dst" 2>>"$LOG_FILE" && cmp -s "$src" "$dst" 2>/dev/null; then return 0; fi
   if [[ -f "$dst" ]]; then
@@ -245,7 +252,11 @@ cc_leftover_copy_one() {
 cc_leftover_find_copy() {
   local dir="$1" p="$2" d
   for d in "$dir"/.client-preserved/leftover-*; do
-    [[ -f "$d/$p" ]] || continue
+    if [[ -L "$dir/$p" ]]; then
+      [[ -L "$d/$p" && "$(readlink "$d/$p")" == "$(readlink "$dir/$p")" ]] && { printf '%s' "${d#"$dir"/}"; return 0; }
+      continue
+    fi
+    [[ -f "$d/$p" && ! -L "$d/$p" ]] || continue
     if cmp -s "$dir/$p" "$d/$p" 2>/dev/null; then printf '%s' "${d#"$dir"/}"; return 0; fi
   done
   return 1
@@ -335,7 +346,7 @@ cc_leftover_write_marker() {
 # Every path is read NUL-separated (-z), so non-ASCII names are never quoted or lost.
 cc_recover_interrupted_state() {
   local dir="$1" gd marker stamp state="" f ent p unmerged_n=0 orig_sha rescue="" sfx=0 keep cm
-  local n_live not_note mh="" wt_blob mh_blob mh_mode wt_mode rebase_name="" why="" rb_note="" gone_note="" tmpidx="" tree_new="" tree_head=""
+  local -a OLDG=(); local isgone ch live_part n_live not_note mh="" wt_blob mh_blob mh_mode wt_mode rebase_name="" why="" rb_note="" gone_note="" tmpidx="" tree_new="" tree_head=""
   local hist="" resc_note="" still_note="" keep_made=0 pres_made=0 rescue_made=0 rescue_reused=0 head_branch_made="" recorded=0 left_now="" ch
   local i b ostamp now_note="" changed_note="" marker_rb="" rt_rc=0 base_stamp="" k=0 fb="" up_note="" cp_note="" where="" fold="" n_br=0 dupl=0 hist_nf="" live_note="" kc=0
   local -a UNM=() TOUCH=() KEPT=() KEPT_AT=() NOCOPY=() GONE=() CLIENT_CH=() LP=() LB1=() LB2=()
@@ -404,7 +415,8 @@ cc_recover_interrupted_state() {
       if [[ -n "$mh" ]]; then
         mh_blob="$(git -C "$dir" rev-parse -q --verify "$mh:$p" 2>/dev/null || true)"
         wt_blob=""
-        if [[ -e "$dir/$p" || -L "$dir/$p" ]]; then wt_blob="$(git -C "$dir" hash-object -- "$p" 2>/dev/null || true)"; fi
+        if [[ -L "$dir/$p" ]]; then wt_blob="$(printf '%s' "$(readlink "$dir/$p")" | git -C "$dir" hash-object --stdin 2>/dev/null || true)"
+        elif [[ -e "$dir/$p" ]]; then wt_blob="$(git -C "$dir" hash-object -- "$p" 2>/dev/null || true)"; fi
         if [[ "$wt_blob" == "$mh_blob" ]]; then
           # same bytes as MERGE_HEAD: upstream's only when the file MODE (executable bit) is upstream's too;
           # a chmod the client made on a file upstream did not touch is the client's own change
@@ -539,9 +551,9 @@ cc_recover_interrupted_state() {
         if [[ ${#CC_LO_REV_PATH[@]} -eq 0 && -z "$CC_LO_UPSTREAM" ]]; then
           not_note="no tracked file was returned to the committed version (an earlier attempt only rewrote git's own bookkeeping), so the working tree is as the client last left it"
         elif [[ ${#CC_LO_REV_PATH[@]} -gt 0 && "$n_live" -ge ${#CC_LO_REV_PATH[@]} && -z "$CC_LO_UPSTREAM" ]]; then
-          not_note="the files an earlier attempt returned to the committed version were changed again by the client (edited or deleted again) and that newer change is live in the checkout, so the working tree is as the client last left it (an earlier attempt only rewrote git's own bookkeeping)"
+          not_note="the files an earlier attempt returned to the committed version were changed again by the client (edited or deleted again) and that newer change is live in the checkout, so the working tree is as the client last left it"
         else
-          not_note="the working tree is NOT as the client last left it, because an earlier attempt already cleaned part of it"
+          not_note="the working tree can differ from what the client last left, because an earlier attempt already returned part of it to the committed version"
         fi
         cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state) and could not be cleared safely: $why. This attempt changed nothing (${left_now:-no unfinished git operation} is still in place) and nothing was reset or dropped, but $not_note.$hist The update was skipped, and it stays skipped until a later recovery succeeds.$rb_note"
       elif [[ -n "$hist" ]]; then
@@ -604,7 +616,7 @@ cc_recover_interrupted_state() {
     i=$((i+1))
   done
   # where each one is saved, by what exists right now (the newest client version first)
-  LIVE=()
+  LIVE=(); OLDG=()
   i=0
   while [[ $i -lt ${#LP[@]} ]]; do
     p="${LP[$i]}"; fold=""
@@ -614,10 +626,16 @@ cc_recover_interrupted_state() {
     # an older attempt's copy folder holds the OLDER client version: named only when this attempt has no newer one
     if [[ -z "$fold" && -z "${LB1[$i]}" && -n "${LB2[$i]}" ]]; then
       b=".client-preserved/leftover-$(cc_leftover_branch_stamp "${LB2[$i]}")"
-      [[ -e "$dir/$b/$p" ]] && fold="$b"
+      [[ -e "$dir/$b/$p" || -L "$dir/$b/$p" ]] && fold="$b"
     fi
     where="$(cc_leftover_where "$dir" "$p" "$fold" "${LB1[$i]}" "${LB2[$i]}")"
-    LIVE[${#LIVE[@]}]="$p${where:+ ($where)}"
+    isgone=0; for ch in ${GONE[@]+"${GONE[@]}"}; do [[ "$ch" == "$p" ]] && { isgone=1; break; }; done
+    if [[ $isgone -eq 1 ]]; then
+      # the client's newest change is the deletion (on the rescue branch); what an earlier attempt saved is the OLDER version
+      OLDG[${#OLDG[@]}]="$p${where:+ (the older version: $where)}"
+    else
+      LIVE[${#LIVE[@]}]="$p${where:+ ($where)}"
+    fi
     i=$((i+1))
   done
   up_note=""
@@ -636,15 +654,22 @@ cc_recover_interrupted_state() {
     return 0
   fi
   if [[ ${#GONE[@]} -gt 0 ]]; then
-    gone_note=" Paths the client had deleted or that had no file on disk (no plain copy exists; the record is only on '$rescue'; where the checkout tracks the file it is live again): $(cc_leftover_fmt "${GONE[@]}")."
+    gone_note=" Paths the client had deleted or that had no file on disk (the newest record, the deletion, is only on '$rescue' and has no copy; where the checkout tracks the file it is live again): $(cc_leftover_fmt "${GONE[@]}")."
+    if [[ ${#OLDG[@]} -eq 0 ]]; then
+      gone_note=" Paths the client had deleted or that had no file on disk (no plain copy exists; the record is only on '$rescue'; where the checkout tracks the file it is live again): $(cc_leftover_fmt "${GONE[@]}")."
+    else
+      gone_note="$gone_note For some of these an earlier attempt had saved an older version before the client deleted the file: $(cc_leftover_fmt "${OLDG[@]}")."
+    fi
   fi
   if [[ ${#NOCOPY[@]} -gt 0 ]]; then
     gone_note="$gone_note A plain copy could not be made of: $(cc_leftover_fmt "${NOCOPY[@]}") (they are on '$rescue')."
   fi
+  live_part=""
+  if [[ ${#LIVE[@]} -gt 0 ]]; then live_part=" Files that are no longer live in the checkout (where the client-edited version of each is saved is named): $(cc_leftover_fmt "${LIVE[@]}")."; fi
   resc_note=""; [[ $rescue_reused -eq 0 ]] || resc_note=" (the tree an earlier attempt had already saved; that branch was reused)"
   kc=0; for p in ${KEPT[@]+"${KEPT[@]}"}; do cc_leftover_mode_only "$dir" "$rescue" "$p" || kc=1; done
   cp_note=""; [[ $kc -eq 0 ]] || cp_note=" and as copies in $keep"
-  cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state). The client's edits were kept on git branch '$rescue'$resc_note (git show $rescue)$cp_note; the checkout was cleaned and the update continued. Files that are no longer live in the checkout (where the client-edited version of each is saved is named): $(cc_leftover_fmt ${LIVE[@]+"${LIVE[@]}"}).$gone_note$up_note Untracked files were not touched. Nothing was dropped.$rb_note$hist_nf"
+  cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state). The client's edits were kept on git branch '$rescue'$resc_note (git show $rescue)$cp_note; the checkout was cleaned and the update continued. $live_part$gone_note$up_note Untracked files were not touched. Nothing was dropped.$rb_note$hist_nf"
   return 0
 }
 

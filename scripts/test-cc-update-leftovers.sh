@@ -859,7 +859,7 @@ roll_skips "S5e roll 1" "$CO" "$HEAD0"
 R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
 rm -f "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
 roll_skips "S5e roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
-if [ ! -e "$CO/src/app/route.ts" ] && printf '%s' "$OUT2" | grep -q 'the client deleted it again; the deletion is live' \
+if [ ! -e "$CO/src/app/route.ts" ] && printf '%s' "$OUT2" | grep -q 'the client then deleted again, so the deletion is live' \
    && printf '%s' "$OUT2" | grep -q "src/app/route.ts (kept on git branch '$R1'" && ! printf '%s' "$OUT2" | grep -q 'NOT as the client last left it' \
    && ! printf '%s' "$OUT2" | grep -q 'so they are no longer live in the checkout (the client-edited version of each is saved as named): src/app/route.ts' \
    && printf '%s' "$OUT2" | grep -q 'as the client last left it'; then
@@ -878,7 +878,7 @@ rm -f "$CO/main.txt"
 roll_skips "X8Lb roll 1" "$CO" "$HEAD0"
 rm -f "$CO/main.txt"; printf 'export const a = 1; // CLIENT LIVE TWEAK 2\n' > "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
 roll_skips "X8Lb roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
-if [ ! -e "$CO/main.txt" ] && printf '%s' "$OUT2" | grep -q 'the client deleted it again; the deletion is live in the checkout (the older version is saved as named): main.txt' \
+if [ ! -e "$CO/main.txt" ] && printf '%s' "$OUT2" | grep -q 'the client then deleted again, so the deletion is live in the checkout (where an older version exists it is saved as named): main.txt' \
    && ! printf '%s' "$OUT2" | grep -q 'no longer live in the checkout (the client-edited version of each is saved as named): [^.]*main.txt' \
    && ! printf '%s' "$OUT2" | grep -q 'NOT as the client last left it'; then
   ok "X8Lb roll 2: main.txt is not listed as no longer live and the tree is not said to differ from the client's"
@@ -900,6 +900,38 @@ SY="$ROOT/sym"; git init -q "$SY"; ln -s target-a "$SY/lnk"; printf 'x\n' > "$SY
 if ( source "$REPO_ROOT/32-command-center-setup/scripts/cc-leftover-lib.sh"; ! cc_leftover_live_edited "$SY" lnk && { rm "$SY/lnk"; ln -s target-b "$SY/lnk"; cc_leftover_live_edited "$SY" lnk; } && { rm "$SY/lnk"; cc_leftover_live_edited "$SY" lnk; } && cc_leftover_live_deleted "$SY" lnk ); then
   ok "SYM: same target = not edited; other target = edited; deleted = live deleted"; else bad "SYM: link comparison wrong"; fi
 fi
+
+hdr "SYMk - upstream adds a symlink (agents/a2/AGENTS.md -> ../_shared/AGENTS.md) in an interrupted merge: it is upstream's, never the client's; a client-repointed link is copied as a link"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+mkdir -p "$SEED/agents/_shared" "$SEED/agents/a1"; printf 'shared\n' > "$SEED/agents/_shared/AGENTS.md"; ln -s ../_shared/AGENTS.md "$SEED/agents/a1/AGENTS.md"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "agents"; git -C "$SEED" push --quiet origin main; git -C "$CO" pull --quiet origin main
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; mkdir -p "$SEED/agents/a2"; ln -s ../_shared/AGENTS.md "$SEED/agents/a2/AGENTS.md"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "upstream a2 + logo"; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+rm -f "$CO/agents/a1/AGENTS.md"; ln -s ../_shared/OTHER.md "$CO/agents/a1/AGENTS.md"
+run_recover "$CO" >/dev/null 2>&1
+NOTE="$(note_of "$CO")"; LIVE="${NOTE#*no longer live}"
+CPL="$(ls "$CO"/.client-preserved/leftover-*/agents/a1/AGENTS.md 2>/dev/null | head -n 1)"
+if [ -n "$NOTE" ] && printf '%s' "$LIVE" | grep -q 'logo-config.json' && ! printf '%s' "$LIVE" | grep -q 'agents/a2/AGENTS.md' \
+   && { [ -z "$CPL" ] || { [ -L "$CPL" ] && [ "$(readlink "$CPL")" = "../_shared/OTHER.md" ]; }; }; then
+  ok "SYMk: upstream's new symlink is not named as the client's; the client's repointed link is copied as a link"
+else bad "SYMk: $NOTE / copy=$CPL"; fi
+
+hdr "S5g - S5e with both obstacles removed before roll 3: the success note names the newest branch (the deletion) for route.ts, the older version separately, and never contradicts itself"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S5g roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+rm -f "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
+roll_skips "S5g roll 2" "$CO" "$HEAD0"
+rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && ! printf '%s' "$OUT3" | grep -q 'no plain copy exists' \
+   && ! printf '%s' "$OUT3" | grep -q 'no longer live in the checkout (where the client-edited version of each is saved is named): [^.]*src/app/route.ts' \
+   && printf '%s' "$OUT3" | grep -q 'the older version: kept on git branch' && printf '%s' "$OUT3" | grep -q "src/app/route.ts (the older version: kept on git branch '$R1'" \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "S5g roll 3: route.ts is a deleted path on the newest branch, its older version is named as older on $R1"
+else bad "S5g roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1600)"; fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"
 new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
