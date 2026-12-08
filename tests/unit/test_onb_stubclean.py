@@ -896,7 +896,8 @@ class TestRound7OneDecisionPerRealFile(Box):
     """Round 6 QC: Donna's box has ~60 top-level compat links, so the main loop reaches one real how-to.md twice, once as
     a role (departments/<dept>/<role>) and once as an aggregate (departments/<role>, a link to it). The first visit decides
     (REVIEW, AWAITING, HAND OFF, FILL, DELETE) and every later visit to the same real path does nothing. Each test
-    here reaches that guard and fails without it (proved by deleting the guard)."""
+    here reaches the one-decision guard or the matcher it names and fails without it (proved by deleting it); the
+    case-sensitivity test fails only under a case-insensitive match."""
 
     ROLE, SUB, DEPT = "Qqq Xylophone Zz", "qqq-xylophone-zz", "Leadership Planning"
 
@@ -953,7 +954,6 @@ class TestRound7OneDecisionPerRealFile(Box):
         body = pending_stub(self.ROLE, self.DEPT, OLD_PERSONA, STAMP)
         body = body.replace(f"{self.ROLE} in {self.DEPT}.", f"{self.ROLE} in {self.DEPT}, for the spring catalogue.")
         f = self.tree(body)
-        before = f.read_bytes()
         self.one_decision(f, "HAND OFF")
 
     def test_ceo_stub_with_a_top_level_master_orchestrator_link_is_decided_once(self):
@@ -1001,6 +1001,139 @@ class TestRound7OneDecisionPerRealFile(Box):
         rc_real, real = self.run_repair()
         self.assertEqual(shape(dry), shape(real))
         self.assertNotEqual(before, self.snapshot())
+
+
+class TestRound8RecordsMatchByResolvedRealPath(Box):
+    """Round 7 QC: a record stored under a top-level link path (what main's repair writes, e.g.
+    departments/00-director-of-creative-media/SOP) was never withdrawn when the run reached the file by its real path,
+    and the other way round (link sorts before its department). Both sides are compared as resolved real paths, and a
+    final check fails the run (exit 3) if any open record points at a file that is gone."""
+
+    DEPT = "Creative Media"
+
+    def records(self, *rows):
+        self.manifest.write_text(json.dumps({"records": list(rows)}))
+
+    def rec(self, rid, role, folder, how_to, dept="creative-media"):
+        return {"id": rid, "role": role, "department": dept, "status": "routed", "routed_to": "general-task",
+                "role_description": "", "role_folder": str(folder), "how_to_path": str(how_to)}
+
+    def open_pointing_nowhere(self):
+        if not self.manifest.exists():
+            return []
+        return [r["id"] for r in json.loads(self.manifest.read_text()).get("records", [])
+                if r.get("status") != "authored" and not Path(r.get("how_to_path", "")).exists()]
+
+    def test_donnaseq_records_stored_under_the_link_path_are_withdrawn_when_reached_by_the_real_path(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        link_sop = self.depts / "00-director-of-creative-media" / "SOP"
+        self.assertTrue(link_sop.is_dir())
+        self.records(self.rec("sop-needed-0001", "Sop", link_sop, link_sop / "how-to.md"))
+        rc, out = self.run_repair("--json")
+        self.assertFalse((sop / "how-to.md").exists(), out)
+        self.assertEqual(self.open_pointing_nowhere(), [], out)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["sop_records_withdrawn"], 1, out)
+        self.assertEqual(json.loads(self.manifest.read_text())["records"], [])
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["orphan_records"], 0)
+
+    def test_records_stored_under_the_real_path_are_withdrawn_too(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        self.records(self.rec("sop-needed-0001", "Sop", sop, sop / "how-to.md"))
+        rc, out = self.run_repair()
+        self.assertFalse((sop / "how-to.md").exists(), out)
+        self.assertEqual(json.loads(self.manifest.read_text())["records"], [])
+
+    def test_a_record_with_a_path_relative_to_the_departments_tree_is_withdrawn(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        self.records({**self.rec("sop-needed-0001", "Sop", sop, sop / "how-to.md"),
+                      "role_folder": "00-director-of-creative-media/SOP",
+                      "how_to_path": "00-director-of-creative-media/SOP/how-to.md"})
+        rc, out = self.run_repair()
+        self.assertFalse((sop / "how-to.md").exists(), out)
+        self.assertEqual(json.loads(self.manifest.read_text())["records"], [])
+
+    def test_dry_run_names_the_records_as_would_withdraw_and_writes_nothing(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        link_sop = self.depts / "00-director-of-creative-media" / "SOP"
+        self.records(self.rec("sop-needed-0001", "Sop", link_sop, link_sop / "how-to.md"))
+        before = self.snapshot()
+        rc, out = self.run_repair("--dry-run", "--json")
+        self.assertIn("WOULD WITHDRAW SOP-NEEDED record sop-needed-0001", out)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["sop_records_withdrawn"], 1)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["orphan_records"], 0, "a record the real run withdraws is not an orphan in the dry run")
+        self.assertEqual(before, self.snapshot())
+
+    def aggregate_tree(self, sub, record_path):
+        """A top-level link `sub` that sorts BEFORE its department, to an aggregate ROUTED notice with an open record."""
+        role = title_of(sub)
+        w(self.depts / "creative-media" / "00-director-of-creative-media" / "how-to.md", REAL)
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        f = w(self.depts / "creative-media" / sub / "how-to.md", routed_notice(role, self.DEPT))
+        w(self.depts / "creative-media" / sub / "00-director-of-x" / "how-to.md", REAL)
+        (self.depts / sub).symlink_to(Path("creative-media") / sub)
+        stored = (self.depts / sub) if record_path == "link" else f.parent
+        self.records(self.rec("sop-needed-0001", role, stored, stored / "how-to.md"))
+        return f
+
+    def test_qc6_case_3_and_donnaanth_rec_link_sorting_before_its_department(self):
+        for sub in ("aaa-xylophone-zz", "anthology"):
+            for where in ("link", "real"):
+                with self.subTest(sub=sub, stored=where):
+                    shutil.rmtree(self.depts)
+                    self.depts.mkdir()
+                    f = self.aggregate_tree(sub, where)
+                    rc, out = self.run_repair()
+                    self.assertEqual(self.open_pointing_nowhere(), [], out)
+                    decisions = [l for l in out.splitlines() if sub in l and any(k in l for k in ("DELETE", "AWAITING", "REVIEW"))]
+                    self.assertTrue(decisions, out)
+                    if not f.exists():
+                        self.assertEqual(json.loads(self.manifest.read_text())["records"], [], out)
+
+    def test_a_record_for_a_file_that_is_gone_fails_the_run_loudly(self):
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        self.records(self.rec("sop-needed-0007", "Ghost", self.depts / "sales" / "ghost", self.depts / "sales" / "ghost" / "how-to.md", "sales"),
+                     {**self.rec("sop-needed-0008", "Done", "/x", "/x/how-to.md"), "status": "authored"})
+        rc, out = self.run_repair("--json")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("ERROR orphan SOP-NEEDED record sop-needed-0007", out)
+        self.assertNotIn("sop-needed-0008 (Done)", out, "an authored record is closed, not an orphan")
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["orphan_records"], 1)
+
+    def test_monique_media_cases_record_under_the_link_path_or_the_real_path(self):
+        for link in ("media", "aaa-media"):
+            for where in ("link", "real"):
+                with self.subTest(link=link, stored=where):
+                    shutil.rmtree(self.depts)
+                    self.depts.mkdir()
+                    dept = self.depts / "master-orchestrator"
+                    w(dept / "00-master-orchestrator" / "how-to.md", REAL)
+                    w(dept / "00-master-orchestrator" / "IDENTITY.md", "# MO\n")
+                    w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+                    media = dept / "media"
+                    (media / "inbound" / "openclaw-staged-1").mkdir(parents=True)
+                    scaffold(media, "Media", "Master Orchestrator")
+                    stub = w(media / "how-to.md", routed_notice("Media", "Master Orchestrator", "sop-needed-0010"))
+                    (self.depts / link).symlink_to(Path("master-orchestrator") / "media")
+                    stored = (self.depts / link) if where == "link" else media
+                    self.records(self.rec("sop-needed-0010", "Media", stored, stored / "how-to.md", "master-orchestrator"))
+                    rc, out = self.run_repair()
+                    self.assertEqual(self.open_pointing_nowhere(), [], out)
+                    if link == "media":
+                        self.assertFalse(stub.exists(), out)
+                    if not stub.exists():
+                        self.assertEqual(json.loads(self.manifest.read_text())["records"], [], out)
+
+    def test_a_fill_decides_once_so_a_dry_run_does_not_fill_the_same_file_twice(self):
+        stub = ("# Senior Copywriter - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
+                "**Status:** PENDING - no role-library template matched this role.\n")
+        # the link name (no number prefix) sorts after its department: FILL decides on the role visit, the link visit comes second
+        w(self.depts / "marketing" / "00-director-of-marketing" / "how-to.md", REAL)
+        w(self.depts / "marketing" / "senior-copywriter" / "how-to.md", stub)
+        (self.depts / "senior-copywriter").symlink_to(Path("marketing") / "senior-copywriter")
+        rc, dry = self.run_repair("--dry-run")
+        lines = [l for l in dry.splitlines() if "senior-copywriter" in l and any(k in l for k in ("FILL", "REVIEW", "HAND OFF"))]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("WOULD FILL", lines[0])
 
 
 if __name__ == "__main__":

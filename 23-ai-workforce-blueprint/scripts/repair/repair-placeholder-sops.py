@@ -27,8 +27,12 @@ boilerplate:
      legacy wordings), together with the role scaffold beside it that is byte-for-byte installer output
      (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md, the SOP/00-INDEX.md of the installer-made nested SOP/).
      Anything that differs by one byte (a stub header over real text, a scaffold file someone added to)
-     is left byte-identical and reported as "needs manual review". An open SOP-NEEDED.json record that
-     asked for an SOP for such a folder is withdrawn. A 0-byte SOP/00-INDEX.md is rebuilt (never removed) from the SOP
+     is left byte-identical and reported as "needs manual review". Every open SOP-NEEDED.json record that
+     resolves to a deleted how-to.md or to its folder is withdrawn (a dry run: WOULD WITHDRAW), matched by RESOLVED
+     REAL PATH on both sides, whatever path string the record was stored under (a top-level link path or the real
+     path), in the leftover pass and for a deleted aggregate stub in the main loop. After every run a final check
+     fails loudly (exit 3, "ERROR orphan SOP-NEEDED record", counted as orphan_records) if any open record's
+     how_to_path (resolved) no longer exists. A 0-byte SOP/00-INDEX.md is rebuilt (never removed) from the SOP
      files beside it with regenerate-sop-index.py's table; with none it says the folder has no SOPs yet.
   4. CONTAINERS OF ROLE DOCUMENTS: a folder named roles--from-<old-department> (what an old
      department merge left behind) is treated exactly like roles/: a folder of flat role
@@ -75,7 +79,7 @@ Default applies the repair; --dry-run reports what would change and writes nothi
 (--apply is accepted as the explicit form of the default).
 
 EXIT CODES: 0 = no placeholder left; 3 = roles still need authoring (run
-author-missing-sops.py --apply), need manual review, or a write failed; 2 = departments dir not found.
+author-missing-sops.py --apply), need manual review, a write failed, or an open SOP-NEEDED record points at a file that no longer exists; 2 = departments dir not found.
 """
 import argparse
 import importlib.util
@@ -234,6 +238,7 @@ class Manifest:
         except (OSError, ValueError):
             self.data = {"records": []}
         self.records = self.data["records"]
+        self.would_withdraw = set()   # ids a dry run names as WOULD WITHDRAW (nothing is removed)
 
     def find(self, role_dir, title, dept):
         for r in self.records:
@@ -271,6 +276,20 @@ class Manifest:
             rec.update(status=crw.SOP_NEEDED_AUTHORED, authored_via="repair-placeholder-sops",
                        authored_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
             self.dirty = True
+
+    def orphans(self, ddir):
+        """Open records whose how_to_path (resolved, any path string it was stored under) no longer exists.
+        A record a dry run would withdraw is not counted: the dry run reports what the real run leaves."""
+        out = []
+        for r in self.records:
+            if r.get("status") == crw.SOP_NEEDED_AUTHORED or r.get("id") in self.would_withdraw:
+                continue
+            value = r.get("how_to_path")
+            if not isinstance(value, str) or not value:
+                continue
+            if not any(c.exists() for c in _record_real_paths(ddir, value)):
+                out.append(r)
+        return out
 
     def save(self):
         if not self.dirty:
@@ -825,15 +844,43 @@ def _iter_non_role_folders(ddir, depts):
                     yield real_top, here
 
 
-def _withdraw_records(manifest, folder, role, how_to, apply=True):
-    """Drop the open SOP-NEEDED.json records that asked for an SOP for a folder that is not a role (a dry run
-    names and counts them and removes nothing)."""
+def _record_real_paths(ddir, value):
+    """Every real path a record's path string can mean on this box, links followed: the string itself when it is
+    absolute, or relative to the departments tree; and, for an absolute path stored under another root, the part after
+    its last 'departments' folder rebased onto this departments tree. Works for a path whose file is already gone
+    (the folder part still resolves)."""
+    out = set()
+    if not isinstance(value, str) or not value:
+        return out
+    p = Path(value)
+    cands = [p if p.is_absolute() else Path(ddir) / p]
+    if p.is_absolute() and "departments" in p.parts:
+        i = len(p.parts) - 1 - p.parts[::-1].index("departments")
+        cands.append(Path(ddir).joinpath(*p.parts[i + 1:]))
+    for c in cands:
+        try:
+            out.add(c.resolve())
+        except (OSError, RuntimeError):
+            pass
+    return out
+
+
+def _withdraw_records(manifest, ddir, folder, how_to, apply=True):
+    """Drop every open SOP-NEEDED.json record that resolves to the deleted how-to.md or to its folder, whatever path
+    string the record was stored under (a link path such as departments/00-director-of-x/SOP, or the real path): both
+    sides are compared as resolved real paths. A dry run names and counts them and removes nothing."""
+    folder_real = folder.resolve()
+    how_real = folder_real / how_to.name
     gone = [r for r in manifest.records if r.get("status") != crw.SOP_NEEDED_AUTHORED
-            and (r.get("role_folder") == str(folder) or r.get("how_to_path") == str(how_to))]
+            and r.get("id") not in manifest.would_withdraw
+            and (folder_real in _record_real_paths(ddir, r.get("role_folder"))
+                 or how_real in _record_real_paths(ddir, r.get("how_to_path")))]
     for r in gone:
         if apply:
             manifest.records.remove(r)
             manifest.dirty = True
+        else:
+            manifest.would_withdraw.add(r.get("id"))
         log(f"{'WITHDREW' if apply else 'WOULD WITHDRAW'} SOP-NEEDED record {r.get('id')} ({r.get('role')}): {folder.name}/ is not a role")
     return len(gone)
 
@@ -880,7 +927,7 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, decided):
                     index_dir.rmdir()   # the installer-made SOP/ goes only when its verified index is gone and nothing else is in it
                 except OSError:
                     pass
-        counts["sop_records_withdrawn"] += _withdraw_records(manifest, folder, role, how_to, apply)
+        counts["sop_records_withdrawn"] += _withdraw_records(manifest, ddir, folder, how_to, apply)
 
 
 def sweep_unverified_stubs(ddir, depts, decided, mark_review):
@@ -989,7 +1036,7 @@ def repair(ddir, manifest, depts, apply):
                 c["aggregate_stubs_deleted"] += 1
                 decided.add(how_to.resolve())
                 log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
-                c["sop_records_withdrawn"] += _withdraw_records(manifest, how_to.parent, tokens[1], how_to, apply)
+                c["sop_records_withdrawn"] += _withdraw_records(manifest, ddir, how_to.parent, how_to, apply)
                 if apply and installer_stub_tokens(_raw(how_to) or b"", how_to.parent, ddir) is not None:  # re-verify right before the write
                     how_to.unlink()
                 continue
@@ -1062,7 +1109,13 @@ def main(argv=None):
     counts = repair(ddir, manifest, set(a.dept or []), apply)
     if apply:
         manifest.save()
-    left = counts["handed_to_authoring"] + counts["already_awaiting_authoring"] + counts["needs_manual_review"] + counts["errors"]
+    # FINAL CONSISTENCY CHECK: no open SOP-NEEDED record may point (resolved) at a how-to.md that no longer exists.
+    orphans = manifest.orphans(ddir)
+    counts["orphan_records"] = len(orphans)
+    for r in orphans:
+        log(f"ERROR orphan SOP-NEEDED record {r.get('id')} ({r.get('role')}): open, but its how_to_path {r.get('how_to_path')} no longer exists")
+    left = (counts["handed_to_authoring"] + counts["already_awaiting_authoring"] + counts["needs_manual_review"]
+            + counts["errors"] + counts["orphan_records"])
     log(" ".join(f"{k}={v}" for k, v in counts.items()) + ("" if apply else " -- DRY RUN, nothing written"))
     if counts["handed_to_authoring"] + counts["already_awaiting_authoring"]:
         log("next: author-missing-sops.py --apply  (authors the rest with the box's own default model)")
