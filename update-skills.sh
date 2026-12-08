@@ -2200,6 +2200,50 @@ clear_update_pending_flag() {
 }
 
 # ----------------------------------------------------------
+# ----------------------------------------------------------
+# _update_pending_flag_unchanged <AGENTS_FILE> <NEW_FLAG_FILE>
+#
+# ONB-UNIFYORDER. Exit 0 when running write_update_pending_flag() would leave
+# AGENTS.md saying exactly what it says now, so the caller can skip the strip,
+# the backup and the append altogether. Without this, every roll stripped the
+# notice and appended a fresh copy, which rewrote the canonical file (new date
+# in the text) and sent every department copy back out of step with it.
+#
+# The comparison is the real thing, not a guess: strip every PENDING section the
+# way _strip_update_pending_sections() does (same pattern, same blank-line
+# collapse), append the notice that would be written, and compare with the file
+# on disk. The only thing ignored is the calendar date inside the notice's two
+# "applied ... on YYYY-MM-DD" sentences: a notice about the same version, the
+# same skills and the same summary is the same notice a day later, and keeping
+# the date it was first written is true ("applied on" = when it was applied).
+# Exit 1 = it would change (or anything could not be read): the caller writes.
+# ----------------------------------------------------------
+_update_pending_flag_unchanged() {
+  AGENTS_FILE="$1" NEW_FLAG_FILE="$2" python3 -I - <<'PYEOF'
+import os, re, sys
+p = os.environ["AGENTS_FILE"]
+try:
+    original = open(p, encoding="utf-8", errors="surrogateescape").read()
+    flag = open(os.environ["NEW_FLAG_FILE"], encoding="utf-8", errors="surrogateescape").read()
+except Exception:
+    sys.exit(1)
+# KEEP IN STEP with the pattern in _strip_update_pending_sections().
+pattern = re.compile(
+    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'
+    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',
+)
+if not pattern.search(original):
+    sys.exit(1)
+candidate = re.sub(r'\n{3,}', '\n\n', pattern.sub("", original)) + flag
+date = re.compile(r'((?:update-skills\.sh|update applied) on )\d{4}-\d{2}-\d{2}')
+# Blank-line runs are not content: the strip/append pair leaves one blank line
+# before the notice the first time and two afterwards, and that alone must not
+# count as a change.
+norm = lambda t: re.sub(r'\n{3,}', '\n\n', date.sub(r'\1DATE', t))
+sys.exit(0 if norm(candidate) == norm(original) else 1)
+PYEOF
+}
+
 # Write UPDATE PENDING flag to AGENTS.md
 # ----------------------------------------------------------
 write_update_pending_flag() {
@@ -2276,44 +2320,11 @@ write_update_pending_flag() {
   # multi-line body behind and STACKING a fresh full flag on every run.
   # The strip itself now lives in _strip_update_pending_sections() so the REMOVER
   # (clear_update_pending_flag) runs byte-identical logic behind the same guards.
-  local FLAG_STRIP_RC=0
-  _strip_update_pending_sections "$AGENTS_FILE" || FLAG_STRIP_RC=$?
-
-  if [ "$FLAG_STRIP_RC" -ne 0 ]; then
-    # The rewrite was REFUSED. The file is untouched. Do not append the flag
-    # either: the previous flag could not be stripped, so appending would
-    # stack a duplicate on top of it. Say so as loudly as possible, in the
-    # Terminal and in the log, and leave the file alone.
-    {
-      echo ""
-      echo "  =============================================================="
-      echo "  AGENTS.md WAS NOT MODIFIED -- the rewrite was refused above."
-      echo "  The file was NOT truncated and NOT emptied. No flag appended."
-      echo "  The rest of this update already completed; only the agent's"
-      echo "  UPDATE PENDING notice is missing. Fix the error printed above"
-      echo "  and re-run the updater to write it."
-      echo "  =============================================================="
-      echo ""
-    } 2>&1 | tee -a "${LOG_FILE:-/dev/null}" >&2
-    return 0
-  fi
-
-  # Size AFTER the dedupe rewrite but BEFORE the append below. The rewrite is
-  # ALLOWED to shrink the file -- removing stale flag sections is exactly what
-  # it is for, and it has already size-checked itself against what it read.
-  # The APPEND is the step that can only ever grow the file, so that is what
-  # the assertion further down compares against. Comparing the final size to
-  # the size before the dedupe instead cried wolf on every box carrying more
-  # than one stale flag: a correct run printed "this file lost content,
-  # restore it from backup". A wipe alarm that fires on good runs is an alarm
-  # the operator learns to ignore.
-  local AGENTS_SIZE_STRIPPED
-  AGENTS_SIZE_STRIPPED="$(oc_file_size_bytes "$AGENTS_FILE")"
-
   local DATE_STAMP
   DATE_STAMP=$(date +%Y-%m-%d)
-
-  cat >> "$AGENTS_FILE" <<FLAGCONTENT
+  local _FLAG_NEW
+  _FLAG_NEW="$(mktemp "${TMPDIR:-/tmp}/update-pending-flag.XXXXXX")"
+  cat > "$_FLAG_NEW" <<FLAGCONTENT
 
 ## UPDATE PENDING -- Skill Update to ${version}
 
@@ -2359,6 +2370,52 @@ For each such skill folder under \`~/.openclaw/skills/\`:
 
 FLAGCONTENT
 
+  local _FLAG_UNCHANGED=0
+  if _update_pending_flag_unchanged "$AGENTS_FILE" "$_FLAG_NEW"; then
+    _FLAG_UNCHANGED=1
+    rm -f "$_FLAG_NEW"
+    echo "  ✓ UPDATE PENDING flag already says exactly this in $AGENTS_FILE -- no rewrite, no backup"
+  fi
+
+  if [ "$_FLAG_UNCHANGED" = "0" ]; then
+  local FLAG_STRIP_RC=0
+  _strip_update_pending_sections "$AGENTS_FILE" || FLAG_STRIP_RC=$?
+
+  if [ "$FLAG_STRIP_RC" -ne 0 ]; then
+    # The rewrite was REFUSED. The file is untouched. Do not append the flag
+    # either: the previous flag could not be stripped, so appending would
+    # stack a duplicate on top of it. Say so as loudly as possible, in the
+    # Terminal and in the log, and leave the file alone.
+    {
+      echo ""
+      echo "  =============================================================="
+      echo "  AGENTS.md WAS NOT MODIFIED -- the rewrite was refused above."
+      echo "  The file was NOT truncated and NOT emptied. No flag appended."
+      echo "  The rest of this update already completed; only the agent's"
+      echo "  UPDATE PENDING notice is missing. Fix the error printed above"
+      echo "  and re-run the updater to write it."
+      echo "  =============================================================="
+      echo ""
+    } 2>&1 | tee -a "${LOG_FILE:-/dev/null}" >&2
+    rm -f "$_FLAG_NEW"
+    return 0
+  fi
+
+  # Size AFTER the dedupe rewrite but BEFORE the append below. The rewrite is
+  # ALLOWED to shrink the file -- removing stale flag sections is exactly what
+  # it is for, and it has already size-checked itself against what it read.
+  # The APPEND is the step that can only ever grow the file, so that is what
+  # the assertion further down compares against. Comparing the final size to
+  # the size before the dedupe instead cried wolf on every box carrying more
+  # than one stale flag: a correct run printed "this file lost content,
+  # restore it from backup". A wipe alarm that fires on good runs is an alarm
+  # the operator learns to ignore.
+  local AGENTS_SIZE_STRIPPED
+  AGENTS_SIZE_STRIPPED="$(oc_file_size_bytes "$AGENTS_FILE")"
+
+  cat "$_FLAG_NEW" >> "$AGENTS_FILE"
+  rm -f "$_FLAG_NEW"
+
   # ------------------------------------------------------------------
   # POST-WRITE ASSERTIONS. Appending a flag can only make the file BIGGER,
   # and a shared file must still be shared afterwards. Both are checked
@@ -2381,6 +2438,7 @@ FLAGCONTENT
   if [ "$AGENTS_WAS_LINK" = "1" ]; then
     echo "    (written through a symlink onto the shared file; the link is intact)"
   fi
+  fi  # _FLAG_UNCHANGED
 
   # Seed Core.md terminology into MEMORY.md (idempotent)
   local MEMORY_FILE="$WORKSPACE_DIR/MEMORY.md"
@@ -3001,6 +3059,24 @@ link_shared_core_files() {
   # missing/unreadable. PATH travels via an env var (never interpolated into
   # the python source) so paths with spaces/quotes are safe.
   _lsc_sha256() {
+    # ONB-UNIFYORDER (per-file cost): starting python3 for every hash was most of the
+    # ~1.2 s a department copy cost on a 16-core box (three starts per file: the
+    # current copy, the canonical, the result). sha256sum / shasum give the
+    # identical digest in a few milliseconds; python stays as the fallback and as
+    # the answer whenever the fast tools print anything that is not a digest.
+    local _fp="$1" _fh=""
+    if [ -f "$_fp" ] && [ -r "$_fp" ]; then
+      if command -v sha256sum >/dev/null 2>&1; then
+        _fh="$(sha256sum -- "$_fp" 2>/dev/null)" || _fh=""
+      elif command -v shasum >/dev/null 2>&1; then
+        _fh="$(shasum -a 256 -- "$_fp" 2>/dev/null)" || _fh=""
+      fi
+      _fh="${_fh%% *}"
+      if [[ "$_fh" =~ ^[0-9a-f]{64}$ ]]; then
+        printf '%s' "$_fh"
+        return 0
+      fi
+    fi
     LSC_HASH_PATH="$1" python3 -c '
 import hashlib, os, sys
 p = os.environ.get("LSC_HASH_PATH", "")
@@ -10776,14 +10852,13 @@ else:
   # agents exempt. Idempotent. Reads THIS box's openclaw.json only
   # (co-mingling guard) -- never a foreign/hardcoded target.
   # ----------------------------------------------------------
-  echo ""
-  echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
-  if link_shared_core_files; then
-    :
-  else
-    echo "  ⚠ link_shared_core_files reported warnings (update continues)"
-    _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
-  fi
+  # ONB-UNIFYORDER: the unify call itself no longer runs HERE. Later in this roll
+  # the fleet-standards step stamps blocks into the canonical AGENTS.md and the
+  # UPDATE PENDING step rewrites its notice, so the canonical file was still
+  # changing after this point and every department copy made here was stale the
+  # moment the roll ended (1,972 files rewritten, ~39 minutes, on every roll).
+  # It runs once, after the canonical file is final: see "ONB-UNIFYORDER: UNIFY
+  # RUNS ONCE" below the UPDATE-PENDING-FLAG-LIFECYCLE block.
 
   # END-OF-ROLL GLOBAL RECLAIM. The per-target prune above only reaches paths
   # the unify scan enumerated; this bounds the orphaned + out-of-tree
@@ -11019,7 +11094,9 @@ if isinstance(n, int) and n > 0:
   #     CC data, or an unprovisioned box) is CC-side runtime config, not skills
   #     content -- it no longer lands here; see _U6D_CC_RUNTIME_FATAL and
   #     _WORKFORCE_INCOMPLETE_NOTES at the U6d call site instead.)
-  #   - _SHAREDCORE_STATUS: link_shared_core_files wiring step errored.
+  #   - _SHAREDCORE_STATUS: link_shared_core_files wiring step errored. (ONB-UNIFYORDER: that step now
+  #     runs after the canonical files are final, past the stamp, so it is checked there: a failure
+  #     withdraws the stamp and the run returns 1. It is still "ok" when this gate is evaluated.)
   #   - _SHAREDUTILS_STATUS: shared-utils/ refresh landed incomplete (a source
   #     top-level entry — e.g. sop-embed-once/ — is missing from the box). This tree
   #     is NOT covered by the A3 numbered-skill content-gate, so it is gated here.
@@ -14195,6 +14272,37 @@ PY
   # <<< UPDATE-PENDING-FLAG-LIFECYCLE-END
 
   # ----------------------------------------------------------
+  # ONB-UNIFYORDER: UNIFY RUNS ONCE, AFTER THE CANONICAL AGENTS.md IS FINAL.
+  # Everything that writes the canonical AGENTS.md / TOOLS.md / USER.md in this
+  # roll (skill installers, fleet standards, the UPDATE PENDING notice) has
+  # finished by here, so the department copies made now are the copies the next
+  # roll will find unchanged: a second update in a row copies and backs up
+  # nothing, and writes no PRESERVED block into any IDENTITY.md. What the files
+  # say is unchanged; only WHEN they are written moved.
+  # A failure keeps the old contract (it used to gate the version stamp): the
+  # stamp is withdrawn so the next roll retries, and this run returns 1.
+  # ----------------------------------------------------------
+  echo ""
+  echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
+  if link_shared_core_files; then
+    :
+  else
+    echo "  ⚠ link_shared_core_files reported warnings"
+    _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
+    {
+      echo ""
+      echo "  ============================================================"
+      echo "  SHARED CORE FILE UNIFICATION INCOMPLETE (link_shared_core_files)."
+      echo "  The version stamp is WITHDRAWN so the next update retries it."
+      echo "  ============================================================"
+    } >&2
+    rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
+    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+      rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
+    fi
+  fi
+
+  # ----------------------------------------------------------
   # v17.0.21: make roll-time activation SELF-HEALING. When this roll left work
   # for the agent (new numbered skills copied, OR the verification gate did NOT
   # pass), install the SAME SILENT, bounded, self-removing onboarding-resume cron
@@ -14417,6 +14525,10 @@ BACKUP_BLOCK
     } >&2
   fi
 
+  # ONB-UNIFYORDER: unification failed after the stamp was written -> stamp withdrawn above; not a success.
+  if [ "${_SHAREDCORE_STATUS:-ok}" != "ok" ]; then
+    return 1
+  fi
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ] || [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     return 2
   fi
