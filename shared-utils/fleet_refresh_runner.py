@@ -1108,8 +1108,10 @@ UPDATE_HELD_MARK = "Update held -- account not current"
 UPDATE_HELD = "update held -- account not current on payments (fleet standing gate); nothing changed"
 # The weekly pre-flight (shared-utils/fleet_preflight.py) paused the update: documented status
 # "paused-preflight", outcome SKIPPED, nothing changed. update-skills.sh prints
-# "FLEET-PREFLIGHT-PAUSED: <reasons>" and exits 0 (same shape as the standing hold).
+# "FLEET-PREFLIGHT-PAUSED: <reasons>" and exits 75 (EX_TEMPFAIL; an older bundle exits 0
+# with the same marker line, which is still read as paused).
 PREFLIGHT_PAUSED_MARK = "FLEET-PREFLIGHT-PAUSED"
+EX_TEMPFAIL = 75
 PREFLIGHT_PAUSED = "paused-preflight"
 _SKILL_BACKUP_RE = re.compile(r"\.(bak|pre|rollback|orig)([-_.]|$)", re.I)
 
@@ -1234,7 +1236,7 @@ def step_pull_onboarding(paths: dict, repo_root: Path, pinned_tag: str, res: Box
             pinned_tag = load_cc_compat(repo_root).get("onboardingVersion", pinned_tag)
         except Exception:
             pass
-        if result.returncode == 0 and PREFLIGHT_PAUSED_MARK in result.stdout:
+        if result.returncode in (0, EX_TEMPFAIL) and PREFLIGHT_PAUSED_MARK in result.stdout:
             # The pre-flight paused this box (provider standing, storage or memory
             # pressure): nothing was changed, by design. Not a failure to fix.
             res.step_skip("pull-onboarding", f"{PREFLIGHT_PAUSED}: {_preflight_reasons(result.stdout)}")
