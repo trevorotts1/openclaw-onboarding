@@ -221,7 +221,11 @@ def run(workspace=None, state=None, dry_run=False, operator_reason=None, module=
                                  if module.exists(workspace=target, state_path=state_path)
                                  else "failed")
         elif report["evidence"]:
-            report["receipt"] = "would-write"
+            # A receipt already on disk is the record: a dry run says so instead of
+            # promising a write that create-only would never make.
+            report["receipt"] = ("exists"
+                                 if module.exists(workspace=target, state_path=state_path)
+                                 else "would-write")
     if not dry_run:
         receipt = module.read(workspace=target, state_path=state_path)
         if receipt is not None and report["receipt"] == "none":

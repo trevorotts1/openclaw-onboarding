@@ -187,6 +187,28 @@ class ReceiptModule(Sandbox):
         target.write_text('[]', encoding='utf-8')
         self.assertFalse(module.exists())
 
+    def test_one_existing_copy_is_healed_by_copy_not_by_a_second_receipt(self):
+        """A box has ONE receipt: the missing copy gets those exact bytes.
+
+        On main the second path is composed fresh from this call's arguments, so
+        the box ends with two receipts that disagree. Here it must be identical.
+        """
+        module = self.receipt()
+        first = module.write('web', evidence={'questionCount': 29},
+                             quality_verdict='pass', company_name='Ridgeway Supply',
+                             when='2026-12-06T16:01:00Z')
+        self.assertTrue(self.root_receipt().is_file())
+        self.root_receipt().unlink()          # one receipt present, the other missing
+        self.assertFalse(self.root_receipt().exists())
+
+        module.write('operator', evidence={'questionCount': 3},
+                     quality_verdict='fail', company_name='Other Name')
+        self.assertTrue(self.root_receipt().is_file(), 'the missing copy was not restored')
+        self.assertEqual(self.root_receipt().read_bytes(), self.workspace_receipt().read_bytes(),
+                         'the two receipts are not byte-identical')
+        self.assertEqual(json.loads(self.root_receipt().read_text(encoding='utf-8'))['how'], 'web')
+        self.assertEqual(module.read()['when'], first['when'])
+
 
 class OneReader(Sandbox):
     def test_receipt_with_explicit_false_reads_complete(self):

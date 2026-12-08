@@ -162,6 +162,25 @@ class Backfill(unittest.TestCase):
         self.assertIsNone(self.box.receipt())
         self.assertEqual(self.box.state.read_text(encoding="utf-8"), before)
 
+    def test_dry_run_on_a_box_that_already_has_a_receipt_says_exists(self):
+        """A receipt already on disk is the record: the dry run reports it, no promise."""
+        self.box.write_state(interviewComplete=False, closeoutStatus="done")
+        self.box.backfill()                       # a real run writes the receipt
+        receipt = self.box.receipt()
+        self.assertIsNotNone(receipt)
+        bytes_before = (self.box.workspace / "company-discovery"
+                        / "interview-completion-receipt.json").read_bytes()
+        state_before = self.box.state.read_text(encoding="utf-8")
+
+        kinds, report = self._kinds(self.box.backfill("--dry-run"))
+        self.assertEqual(kinds, ["closeoutStatus"])
+        self.assertEqual(report["receipt"], "exists")
+        self.assertEqual((self.box.workspace / "company-discovery"
+                          / "interview-completion-receipt.json").read_bytes(), bytes_before,
+                         "the dry run changed the receipt")
+        self.assertEqual(self.box.state.read_text(encoding="utf-8"), state_before,
+                         "the dry run changed the state")
+
     def test_operator_refuses_without_a_reason(self):
         before = self.box.write_state()
         result = self.box.mark()
