@@ -797,6 +797,61 @@ new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"; add_untracked "$CO"
 OUT="$(run_gate "$CO")"
 if gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'untracked file(s) — not dirt, refresh proceeds'; then
   ok "T7b: a gate that proceeds still says the untracked files are not dirt"; else bad "T7b: $(printf '%s' "$OUT" | tr '\n' '|' | cut -c1-600)"; fi
+
+hdr "MM - B1: a merge leftover plus chmod +x on a file upstream did NOT touch: the +x is the client's own change, never 'upstream'"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; printf 'u1\n' > "$SEED/up1.txt"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "upstream"; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+chmod 755 "$CO/main.txt"; add_untracked "$CO"
+run_recover "$CO" >/dev/null 2>&1
+NOTE="$(note_of "$CO")"; RB="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+if [ -n "$RB" ] && git -C "$CO" ls-tree "$RB" -- main.txt | grep -q '^100755' && git -C "$CO" ls-tree origin/main -- main.txt | grep -q '^100644' && [ ! -x "$CO/main.txt" ] \
+   && printf '%s' "$NOTE" | grep -q "main.txt (only its mode change (executable bit) is kept, on git branch '$RB' only; no copy holds it)" \
+   && printf '%s' "$NOTE" | grep -q 'Upstream changes from the interrupted merge (1 file(s))' && ! printf '%s' "$NOTE" | grep -q 'up1.txt' && untracked_intact "$CO"; then
+  ok "MM: main.txt is listed as the client's mode-only change kept on $RB; only up1.txt is counted as upstream's (1 file); the live main.txt is 644"
+else bad "MM: $NOTE"; fi
+
+hdr "MM-multi - B1 over rolls: the same shape with MERGE_HEAD held by a failing --quit; roll 1 and 2 keep main.txt in the marker, roll 3 names it"
+make_t_case merge; chmod 755 "$CO/main.txt"; HEAD0="$(git -C "$CO" rev-parse HEAD)"
+shim_on
+roll_skips "MM-multi roll 1" "$CO" "$HEAD0"
+M1_OK=0; marker_all "$CO" reverted | grep -qx 'main.txt' && marker_all "$CO" reverted_on | grep -q "main.txt" && [ ! -x "$CO/main.txt" ] && t_op_present "$CO" && M1_OK=1
+[ $M1_OK = 1 ] && ok "MM-multi roll 1: main.txt went back to 644, MERGE_HEAD is still held, the marker records reverted=main.txt" || bad "MM-multi roll 1: marker=$(tr '\n' ' ' < "$CO/$MARKER")"
+roll_skips "MM-multi roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+shim_off
+OUT3="$(run_gate "$CO")"; RB="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+if gate_proceeds "$OUT3" && [ ! -e "$CO/$MARKER" ] && printf '%s' "$OUT2" | grep -q "main.txt (only its mode change" \
+   && printf '%s' "$OUT3" | grep -q "main.txt (only its mode change (executable bit) is kept, on git branch 'cc-rescue/[^']*' only; no copy holds it)" \
+   && git -C "$CO" ls-tree "$RB" -- main.txt | grep -q '^100755' && [ ! -x "$CO/main.txt" ] && [ -z "$(named_branches_exist "$OUT2$OUT3" "$CO")" ]; then
+  ok "MM-multi roll 3: main.txt is listed (mode-only, on the branch only) in roll 2's skip text and in the success note; the +x is on $RB"
+else bad "MM-multi roll 3: OUT2=$(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-700) OUT3=$(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-900)"; fi
+
+hdr "S5b - B2: the client edits route.ts AGAIN after roll 1 returned it; roll 2 fails early (stale index.lock): the newer edit is LIVE and the text says so"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S5b roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+printf 'export const a = 1; // SECOND TWEAK\n' > "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
+roll_skips "S5b roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if grep -q 'SECOND TWEAK' "$CO/src/app/route.ts" && printf '%s' "$OUT2" | grep -q "edited again" && printf '%s' "$OUT2" | grep -q 'LIVE in the checkout' \
+   && printf '%s' "$OUT2" | grep -q "src/app/route.ts (kept on git branch '$R1'" && ! printf '%s' "$OUT2" | grep -q 'NOT as the client last left it' \
+   && ! printf '%s' "$OUT2" | grep -q 'so they are no longer live in the checkout (the client-edited version of each is saved as named): src/app/route.ts'; then
+  ok "S5b roll 2: route.ts is described as edited again and LIVE (older version on $R1); no 'NOT as the client last left it'"
+else bad "S5b roll 2: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1400)"; fi
+rm -f "$CO/.git/index.lock"
+roll_skips "S5b roll 3" "$CO" "$HEAD0"; OUT3="$LAST_GATE"
+R2="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | grep -vx "$R1" | head -n 1)"
+if [ -n "$R2" ] && [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ] && git -C "$CO" show "$R2:src/app/route.ts" | grep -q 'SECOND TWEAK' \
+   && printf '%s' "$OUT3" | grep -q "src/app/route.ts (kept on git branch '$R2'" && ! printf '%s' "$OUT3" | grep -q "src/app/route.ts (kept on git branch '$R1'" \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "S5b roll 3: the attempt that returned route.ts again ties it to the newest branch $R2 everywhere (failure note too), not the older $R1"
+else bad "S5b roll 3: R1=$R1 R2=$R2 $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1400)"; fi
+chmod 755 "$CO/cfg"
+OUT4="$(run_gate "$CO")"
+if gate_proceeds "$OUT4" && [ ! -e "$CO/$MARKER" ] && [ "$(branch_for "$OUT4" src/app/route.ts)" = "$R2" ] && [ -z "$(named_branches_exist "$OUT4" "$CO")" ]; then
+  ok "S5b roll 4: recovery succeeds and the success note names $R2 for route.ts"
+else bad "S5b roll 4: $(printf '%s' "$OUT4" | tr '\n' '|' | cut -c1-1000)"; fi
 fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"

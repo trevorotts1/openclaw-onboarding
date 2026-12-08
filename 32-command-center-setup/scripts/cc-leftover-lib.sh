@@ -122,6 +122,30 @@ cc_leftover_mode_only() {
   [[ "$(printf '%s' "${a%%$'\t'*}" | awk '{print $3}')" == "$(printf '%s' "${c%%$'\t'*}" | awk '{print $3}')" ]]
 }
 
+# cc_leftover_live_edited <dir> <path> - 0 when the file on disk right now is NOT the committed (HEAD) version
+# (different bytes or a different executable bit): the client edited it again after an earlier attempt returned it.
+cc_leftover_live_edited() {
+  local d="$1" p="$2" hl hb hm wb wm
+  [[ -f "$d/$p" || -L "$d/$p" ]] || return 1
+  hl="$(git -C "$d" ls-tree HEAD -- "$p" 2>/dev/null | head -n 1)"
+  [[ -n "$hl" ]] || return 0
+  hm="$(printf '%s' "$hl" | awk '{print $1}')"; hb="$(printf '%s' "$hl" | awk '{print $3}')"
+  if [[ -L "$d/$p" ]]; then wm=120000; elif [[ -x "$d/$p" ]]; then wm=100755; else wm=100644; fi
+  wb="$(git -C "$d" hash-object --no-filters -- "$p" 2>/dev/null)"
+  [[ "$wb" == "$hb" && "$wm" == "$hm" ]] && return 1
+  return 0
+}
+
+# cc_leftover_live_count <dir> - how many reverted= files of the loaded marker were edited again and are live
+cc_leftover_live_count() {
+  local d="$1" i=0 n=0
+  while [[ $i -lt ${#CC_LO_REV_PATH[@]} ]]; do
+    if cc_leftover_live_edited "$d" "${CC_LO_REV_PATH[$i]}"; then n=$((n+1)); fi
+    i=$((i+1))
+  done
+  printf '%s' "$n"
+}
+
 # cc_leftover_where <dir> <path> <copy-folder-or-empty> <branch>... - where the client's version of <path> is
 # saved, by what exists right now, newest branch first. A mode-only change is said to be on the branch only.
 cc_leftover_where() {
@@ -148,16 +172,20 @@ cc_leftover_where() {
 # a branch that no longer exists, or a copy that is gone, is not claimed.
 cc_leftover_history_text() {
   local dir="$1" mode="${2:-files}" b i p where fold out=""
-  local -a EXB=() ITEMS=()
+  local -a EXB=() ITEMS=() LIVEITEMS=()
+  local x skip
   for b in ${CC_LO_BRANCHES[@]+"${CC_LO_BRANCHES[@]}"}; do
     if cc_leftover_branch_exists "$dir" "$b"; then EXB[${#EXB[@]}]="'$b'"; fi
   done
   i=0
   while [[ "$mode" == files && $i -lt ${#CC_LO_REV_PATH[@]} ]]; do
     p="${CC_LO_REV_PATH[$i]}"; b="${CC_LO_REV_BR[$i]}"; fold=""
+    skip=0; for x in ${CC_LO_HIST_EXCL[@]+"${CC_LO_HIST_EXCL[@]}"}; do [[ "$x" == "$p" ]] && skip=1; done
+    if [[ $skip -eq 1 ]]; then i=$((i+1)); continue; fi
     if [[ -e "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" ]]; then fold=".client-preserved/leftover-$(cc_leftover_branch_stamp "$b")"; fi
     where="$(cc_leftover_where "$dir" "$p" "$fold" "$b")"
-    ITEMS[${#ITEMS[@]}]="$p${where:+ ($where)}"
+    if cc_leftover_live_edited "$dir" "$p"; then LIVEITEMS[${#LIVEITEMS[@]}]="$p${where:+ ($where)}"
+    else ITEMS[${#ITEMS[@]}]="$p${where:+ ($where)}"; fi
     i=$((i+1))
   done
   if [[ ${#EXB[@]} -gt 0 ]]; then
@@ -165,6 +193,9 @@ cc_leftover_history_text() {
   fi
   if [[ ${#ITEMS[@]} -gt 0 ]]; then
     out="$out Files an earlier attempt returned to the committed version, so they are no longer live in the checkout (the client-edited version of each is saved as named): $(cc_leftover_fmt "${ITEMS[@]}")."
+  fi
+  if [[ ${#LIVEITEMS[@]} -gt 0 ]]; then
+    out="$out Files an earlier attempt returned to the committed version, and the client then edited again, so the client's newer edit is LIVE in the checkout (the older version is saved as named): $(cc_leftover_fmt "${LIVEITEMS[@]}")."
   fi
   if [[ "$CC_LO_INDEX" == replaced ]]; then
     out="$out An earlier attempt also rewrote git's index from the committed version."
@@ -282,7 +313,7 @@ cc_leftover_write_marker() {
 # Every path is read NUL-separated (-z), so non-ASCII names are never quoted or lost.
 cc_recover_interrupted_state() {
   local dir="$1" gd marker stamp state="" f ent p unmerged_n=0 orig_sha rescue="" sfx=0 keep cm
-  local mh="" wt_blob mh_blob rebase_name="" why="" rb_note="" gone_note="" tmpidx="" tree_new="" tree_head=""
+  local n_live not_note mh="" wt_blob mh_blob mh_mode wt_mode rebase_name="" why="" rb_note="" gone_note="" tmpidx="" tree_new="" tree_head=""
   local hist="" resc_note="" still_note="" keep_made=0 pres_made=0 rescue_made=0 rescue_reused=0 head_branch_made="" recorded=0 left_now="" ch
   local i b ostamp now_note="" changed_note="" marker_rb="" rt_rc=0 base_stamp="" k=0 fb="" up_note="" cp_note="" where="" fold="" n_br=0 dupl=0 hist_nf="" live_note="" kc=0
   local -a UNM=() TOUCH=() KEPT=() KEPT_AT=() NOCOPY=() GONE=() CLIENT_CH=() LP=() LB1=() LB2=()
@@ -352,7 +383,15 @@ cc_recover_interrupted_state() {
         mh_blob="$(git -C "$dir" rev-parse -q --verify "$mh:$p" 2>/dev/null || true)"
         wt_blob=""
         if [[ -e "$dir/$p" || -L "$dir/$p" ]]; then wt_blob="$(git -C "$dir" hash-object -- "$p" 2>/dev/null || true)"; fi
-        [[ "$wt_blob" == "$mh_blob" ]] && continue
+        if [[ "$wt_blob" == "$mh_blob" ]]; then
+          # same bytes as MERGE_HEAD: upstream's only when the file MODE (executable bit) is upstream's too;
+          # a chmod the client made on a file upstream did not touch is the client's own change
+          mh_mode="$(git -C "$dir" ls-tree "$mh" -- "$p" 2>/dev/null | head -n 1 | awk '{print $1}')"
+          wt_mode=""
+          if [[ -L "$dir/$p" ]]; then wt_mode="120000"
+          elif [[ -f "$dir/$p" ]]; then if [[ -x "$dir/$p" ]]; then wt_mode="100755"; else wt_mode="100644"; fi; fi
+          [[ -z "$mh_mode" || "$wt_mode" == "$mh_mode" ]] && continue
+        fi
       fi
       TOUCH[${#TOUCH[@]}]="$p"
     done < <(git -C "$dir" diff -z --name-only --no-renames HEAD 2>/dev/null)
@@ -474,7 +513,13 @@ cc_recover_interrupted_state() {
       cc_leftover_write_marker "$marker" "$state" "$why" "$stamp" ""
       if [[ "$CC_LO_CHECKOUT" == changed ]]; then
         # An EARLIER attempt did change the checkout: never say "as found" / "all still in place" / "no rescue branch".
-        cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state) and could not be cleared safely: $why. This attempt changed nothing (${left_now:-no unfinished git operation} is still in place) and nothing was reset or dropped, but the working tree is NOT as the client last left it, because an earlier attempt already cleaned part of it.$hist The update was skipped, and it stays skipped until a later recovery succeeds.$rb_note"
+        n_live="$(cc_leftover_live_count "$dir")"
+        if [[ "$n_live" -ge ${#CC_LO_REV_PATH[@]} && -z "$CC_LO_UPSTREAM" ]]; then
+          not_note="the files an earlier attempt returned to the committed version were edited again by the client and are live in the checkout, so the working tree is as the client last left it (an earlier attempt only rewrote git's own bookkeeping)"
+        else
+          not_note="the working tree is NOT as the client last left it, because an earlier attempt already cleaned part of it"
+        fi
+        cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state) and could not be cleared safely: $why. This attempt changed nothing (${left_now:-no unfinished git operation} is still in place) and nothing was reset or dropped, but $not_note.$hist The update was skipped, and it stays skipped until a later recovery succeeds.$rb_note"
       elif [[ -n "$hist" ]]; then
         cc_leftover_note_add "$dir" "Command Center checkout carried an unfinished earlier update ($state) and could not be cleared safely: $why. This attempt changed nothing and no earlier attempt changed a tracked file or the index (${left_now:-no unfinished git operation} still in place); nothing was reset or dropped, and the client files are all still in place.$hist The update was skipped, and it stays skipped until a later recovery succeeds.$rb_note"
       else
@@ -486,6 +531,9 @@ cc_recover_interrupted_state() {
       # a reused branch is already in the marker; the paths this attempt really changed belong to it
       [[ $rescue_reused -eq 1 ]] && marker_rb="$rescue"
       cc_leftover_write_marker "$marker" "$state" "$why" "$stamp" "$marker_rb"
+      # the history clause must not tie a file this attempt returned again to the OLDER branch: those files
+      # are named below with this attempt's (newest) branch
+      CC_LO_HIST_EXCL=(${CC_LEFTOVER_CHANGED[@]+"${CC_LEFTOVER_CHANGED[@]}"}); hist="$(cc_leftover_history_text "$dir")"; CC_LO_HIST_EXCL=()
       kc=0; for p in ${KEPT[@]+"${KEPT[@]}"}; do { [[ -n "$rescue" ]] && cc_leftover_mode_only "$dir" "$rescue" "$p"; } || kc=1; done
       cp_note=""; [[ $kc -eq 0 ]] || cp_note=" and as copies in $keep"
       resc_note=" This attempt saved no new tracked edits (the tracked files already match the committed version)${cp_note:+; copies of the touched files are in $keep}."
