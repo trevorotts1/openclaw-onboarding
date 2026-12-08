@@ -22,8 +22,9 @@ boilerplate:
   3b. INSTALLER LEFTOVERS: old installers also augmented folders that are not roles (a director's own
      SOP/ folder, a sops/ or roles/ container at any depth, intake/, the runtime's media/ staging folder).
      A stub how-to.md there is deleted only when its RAW BYTES (read_bytes, no decode, no newline translation) equal what the installer itself wrote (the
-     installer's writer is run again with the values read from the file; every persona wording it ever
-     shipped is tried), together with the role scaffold beside it that is byte-for-byte installer output
+     installer's writer is run again with the values read from the file; in a folder named exactly
+     master-orchestrator only the CEO persona wording is tried, in every other folder only the standard and
+     legacy wordings), together with the role scaffold beside it that is byte-for-byte installer output
      (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md, the SOP/00-INDEX.md of the installer-made nested SOP/).
      Anything that differs by one byte (a stub header over real text, a scaffold file someone added to)
      is left byte-identical and reported as "needs manual review". An open SOP-NEEDED.json record that
@@ -506,7 +507,8 @@ def fill_devils_advocate(ddir, depts, apply, counts):
 # stamp only in datetime.now(timezone.utc).isoformat() form, the role and department names the folders give,
 # the SOP-needed record id in its own form, Company and Industry the company config's values (or empty).
 # The installer's own writer is run again with the values read from the file and the result must equal the
-# file byte for byte (PENDING stubs: every persona-governance wording the installer ever shipped;
+# file byte for byte (PENDING stubs: in a folder named exactly master-orchestrator (case-sensitive) only the
+# CEO persona wording, in every other folder only the standard and legacy wordings;
 # ROUTED notices: crw.routing_how_to; scaffold files: crw.stub_*). Anything else, a stub header over
 # real text, a scaffold file someone added to, a copy that differs from the original, is left
 # byte-identical and reported for review. TOOLS.md / USER.md / AGENTS.md copies are never touched (the
@@ -823,18 +825,20 @@ def _iter_non_role_folders(ddir, depts):
                     yield real_top, here
 
 
-def _withdraw_records(manifest, folder, role, how_to):
-    """Drop the open SOP-NEEDED.json records that asked for an SOP for a folder that is not a role."""
+def _withdraw_records(manifest, folder, role, how_to, apply=True):
+    """Drop the open SOP-NEEDED.json records that asked for an SOP for a folder that is not a role (a dry run
+    names and counts them and removes nothing)."""
     gone = [r for r in manifest.records if r.get("status") != crw.SOP_NEEDED_AUTHORED
             and (r.get("role_folder") == str(folder) or r.get("how_to_path") == str(how_to))]
     for r in gone:
-        manifest.records.remove(r)
-        manifest.dirty = True
-        log(f"WITHDREW SOP-NEEDED record {r.get('id')} ({r.get('role')}): {folder.name}/ is not a role")
+        if apply:
+            manifest.records.remove(r)
+            manifest.dirty = True
+        log(f"{'WITHDREW' if apply else 'WOULD WITHDRAW'} SOP-NEEDED record {r.get('id')} ({r.get('role')}): {folder.name}/ is not a role")
     return len(gone)
 
 
-def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
+def clean_installer_leftovers(ddir, manifest, depts, apply, counts, decided):
     """Remove the installer's own stub how-to.md and role scaffold from folders that are not roles."""
     for real_top, folder in _iter_non_role_folders(ddir, depts):
         how_to = folder / "how-to.md"
@@ -848,7 +852,7 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
         if tokens is None:
             continue   # not byte-for-byte the installer's stub: the main pass or the final sweep reports it
         kind, role, dept = tokens
-        handled.add(how_to.resolve())
+        decided.add(how_to.resolve())
         log(f"{'DELETE' if apply else 'WOULD DELETE'} installer {kind} stub {rel}/how-to.md")
         counts["aggregate_stubs_deleted"] += 1
         removals = []
@@ -876,15 +880,15 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, handled):
                     index_dir.rmdir()   # the installer-made SOP/ goes only when its verified index is gone and nothing else is in it
                 except OSError:
                     pass
-        counts["sop_records_withdrawn"] += _withdraw_records(manifest, folder, role, how_to) if apply else 0
+        counts["sop_records_withdrawn"] += _withdraw_records(manifest, folder, role, how_to, apply)
 
 
-def sweep_unverified_stubs(ddir, depts, handled, mark_review):
+def sweep_unverified_stubs(ddir, depts, decided, mark_review):
     """After every other step: a placeholder how-to.md still sitting in a folder that is not a role, and
     not handled above, is not the installer's own stub byte for byte. Report it, once, for review."""
     for real_top, folder in _iter_non_role_folders(ddir, depts):
         how_to = folder / "how-to.md"
-        if how_to.is_symlink() or not how_to.is_file() or how_to.resolve() in handled:
+        if how_to.is_symlink() or not how_to.is_file() or how_to.resolve() in decided:
             continue
         data = _raw(how_to)
         if data is not None and GATE_SIG.search(_detect_view(data)[:600]) and mark_review(how_to):
@@ -935,26 +939,31 @@ def repair(ddir, manifest, depts, apply):
              skipped_symlink=0, role_documents_checked=0, role_documents_filled=0,
              devils_advocate_filled=0, errors=0)
     c.update(scaffold_files_removed=0, scaffold_files_kept=0, empty_indexes_fixed=0, sop_records_withdrawn=0)
-    reviewed = set()
+    # ONE DECISION PER REAL FILE PER RUN. Every real path the run decides in any way (REVIEW, AWAITING, HAND OFF,
+    # FILL, DELETE) goes in this set, and every later visit to the same real path (in the main loop, its aggregate
+    # branch, the sweep; the leftover pass runs first and fills it too) is skipped, however the path is reached.
+    # A file is often reached twice (as a role, and again through a top-level compat link): the first visit
+    # decides and the others do nothing. So a file the run wrote (a ROUTED hand-off notice) is never deleted in the
+    # same run, and a dry run, which sees the same unchanged tree on every visit, makes exactly the real run's decisions.
+    decided = set()
     _TOP_CACHE.clear()
 
     def mark_review(path):
         """Count a file once for manual review, however many passes reach it; True the first time."""
         key = path.resolve()
-        if key in reviewed:
+        if key in decided:
             return False
-        reviewed.add(key)
+        decided.add(key)
         c["needs_manual_review"] += 1
         return True
 
-    handled = set()   # how-to.md files already dealt with (deleted, or would be in a dry run)
-    clean_installer_leftovers(ddir, manifest, depts, apply, c, handled)
+    clean_installer_leftovers(ddir, manifest, depts, apply, c, decided)
     fix_empty_indexes(ddir, depts, apply, c)
     for dept, kind, how_to in iter_candidates(ddir, depts):
         if not (how_to.is_file() or how_to.is_symlink()):
             continue
-        if how_to.resolve() in handled:
-            continue   # already deleted (or, in a dry run, already counted as WOULD DELETE) by the installer-leftover pass
+        if how_to.resolve() in decided:
+            continue   # this real file was already decided in this run (by any pass, through any path to it)
         c["scanned"] += 1
         rel = f"{dept.name}/{how_to.parent.name if how_to.parent != dept else ''}".rstrip("/")
         try:
@@ -976,12 +985,11 @@ def repair(ddir, manifest, depts, apply):
                         if mark_review(how_to):
                             log(f"REVIEW {rel}: placeholder but not proven byte-for-byte the installer's stub (a ROUTED notice also needs a readable company-config.json with both an industry and a company-name key to prove its Company and Industry lines) -- left untouched")
                     continue
-                if how_to.resolve() in reviewed:
-                    continue   # already reported for review under another path to this same file: one decision per real path
                 c["placeholders"] += 1
                 c["aggregate_stubs_deleted"] += 1
-                handled.add(how_to.resolve())
+                decided.add(how_to.resolve())
                 log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
+                c["sop_records_withdrawn"] += _withdraw_records(manifest, how_to.parent, tokens[1], how_to, apply)
                 if apply and installer_stub_tokens(_raw(how_to) or b"", how_to.parent, ddir) is not None:  # re-verify right before the write
                     how_to.unlink()
                 continue
@@ -999,6 +1007,7 @@ def repair(ddir, manifest, depts, apply):
             desc = owner_description(text) if found == "stub" else ""
             new, why = library_fill(dept, title, desc, role_dir)
             if new is not None:
+                decided.add(how_to.resolve())
                 c["filled_from_library"] += 1
                 log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why})")
                 if apply and classify(read(how_to)) in ("stub", "routed"):
@@ -1006,9 +1015,11 @@ def repair(ddir, manifest, depts, apply):
                     manifest.mark_authored(role_dir, title, dept.name)
                 continue
             if found == "routed" and manifest.find(role_dir, title, dept.name):
+                decided.add(how_to.resolve())
                 c["already_awaiting_authoring"] += 1
                 log(f"AWAITING authoring {rel} ({why})")
                 continue
+            decided.add(how_to.resolve())
             c["handed_to_authoring"] += 1
             log(f"{'HAND OFF' if apply else 'WOULD HAND OFF'} {rel} to authoring ({why})")
             if apply and classify(read(how_to)) in ("stub", "routed"):
@@ -1020,7 +1031,7 @@ def repair(ddir, manifest, depts, apply):
         except (OSError, ValueError, KeyError) as e:
             c["errors"] += 1
             log(f"ERROR {rel}: {e}")
-    sweep_unverified_stubs(ddir, depts, handled, mark_review)
+    sweep_unverified_stubs(ddir, depts, decided, mark_review)
     fill_role_documents(ddir, depts, apply, c)
     fill_devils_advocate(ddir, depts, apply, c)
     return c

@@ -888,8 +888,119 @@ class TestRound6PersonaSlotsAndOneDecisionPerFile(Box):
         w(f, pending_stub("Master Orchestrator", "Leadership Planning", crw.STANDARD_DEFERRAL, STAMP))
         (self.depts / "master-orchestrator").symlink_to(Path("leadership-planning") / "master-orchestrator")
         rc, out = self.run_repair()
-        reviewed = "REVIEW leadership-planning/master-orchestrator" in out or "REVIEW" in out
-        self.assertTrue(not reviewed or f.is_file(), "reported for review and then deleted: " + out)
+        self.assertTrue(f.is_file(), "reported for review and then deleted: " + out)
+        self.assertEqual(out.count("REVIEW leadership-planning/master-orchestrator"), 1, out)
+
+
+class TestRound7OneDecisionPerRealFile(Box):
+    """Round 6 QC: Donna's box has ~60 top-level compat links, so the main loop reaches one real how-to.md twice, once as
+    a role (departments/<dept>/<role>) and once as an aggregate (departments/<role>, a link to it). The first visit decides
+    (REVIEW, AWAITING, HAND OFF, FILL, DELETE) and every later visit to the same real path does nothing. Each test
+    here reaches that guard and fails without it (proved by deleting the guard)."""
+
+    ROLE, SUB, DEPT = "Qqq Xylophone Zz", "qqq-xylophone-zz", "Leadership Planning"
+
+    def tree(self, body, record=False, sub=None):
+        sub = sub or self.SUB
+        w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        f = w(self.depts / "leadership-planning" / sub / "how-to.md", body)
+        w(self.depts / "leadership-planning" / sub / "00-director-of-x" / "how-to.md", REAL)
+        (self.depts / sub).symlink_to(Path("leadership-planning") / sub)
+        if record:
+            self.manifest.write_text(json.dumps({"records": [{
+                "id": "sop-needed-0001", "role": self.ROLE, "department": "leadership-planning", "status": "routed",
+                "routed_to": "general-task", "role_description": "",
+                "role_folder": str(f.parent), "how_to_path": str(f)}]}))
+        return f
+
+    def decisions(self, out, f):
+        keys = ("REVIEW", "DELETE", "HAND OFF", "AWAITING", "FILLED")
+        return [l.split("] ", 1)[-1] for l in out.splitlines() if any(k in l for k in keys) and self.SUB in l]
+
+    def open_records_pointing_nowhere(self):
+        if not self.manifest.exists():
+            return []
+        return [r["id"] for r in json.loads(self.manifest.read_text()).get("records", [])
+                if r.get("status") != "authored" and not Path(r.get("how_to_path", "")).exists()]
+
+    def one_decision(self, f, expect):
+        rc, out = self.run_repair()
+        self.assertTrue(f.is_file(), "a file the run decided about was deleted: " + out)
+        d = self.decisions(out, f)
+        self.assertEqual(len(d), 1, d)
+        self.assertIn(expect, d[0])
+        self.assertNotIn("DELETE", out.replace("WOULD DELETE", ""))
+        self.assertEqual(self.open_records_pointing_nowhere(), [])
+        return out
+
+    def test_awaiting_then_delete_is_one_decision(self):
+        f = self.tree(routed_notice(self.ROLE, self.DEPT), record=True)
+        before = f.read_bytes()
+        self.one_decision(f, "AWAITING")
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_hand_off_of_a_routed_notice_with_no_record_is_never_deleted(self):
+        f = self.tree(routed_notice(self.ROLE, self.DEPT))
+        self.one_decision(f, "HAND OFF")
+        self.assertIn("sop-needed-0001", self.manifest.read_text())   # and the record points at the file that is still there
+
+    def test_hand_off_of_a_legacy_stub_is_never_deleted(self):
+        f = self.tree(pending_stub(self.ROLE, self.DEPT, OLD_PERSONA, STAMP))
+        self.one_decision(f, "HAND OFF")
+
+    def test_hand_off_of_an_edited_legacy_stub_is_never_deleted(self):
+        body = pending_stub(self.ROLE, self.DEPT, OLD_PERSONA, STAMP)
+        body = body.replace(f"{self.ROLE} in {self.DEPT}.", f"{self.ROLE} in {self.DEPT}, for the spring catalogue.")
+        f = self.tree(body)
+        before = f.read_bytes()
+        self.one_decision(f, "HAND OFF")
+
+    def test_ceo_stub_with_a_top_level_master_orchestrator_link_is_decided_once(self):
+        w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
+        f = w(self.depts / "leadership-planning" / "master-orchestrator" / "how-to.md",
+              pending_stub("Master Orchestrator", "Leadership Planning", crw.CEO_DEFERRAL, STAMP))
+        (self.depts / "master-orchestrator").symlink_to(Path("leadership-planning") / "master-orchestrator")
+        rc, out = self.run_repair()
+        self.assertTrue(f.is_file(), out)
+        self.assertNotIn("DELETE aggregate stub", out)
+        d = [l for l in out.splitlines() if "master-orchestrator" in l and any(k in l for k in ("REVIEW", "DELETE", "HAND OFF", "AWAITING", "FILLED"))]
+        self.assertEqual(len(d), 1, d)
+
+    def test_exact_name_matcher_is_case_sensitive_for_a_top_level_folder(self):
+        # a REAL top-level folder (not a role position), so the aggregate branch's exact-name matcher decides alone
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        f = w(self.depts / "Master-Orchestrator" / "how-to.md",
+              pending_stub("Master Orchestrator", "Master Orchestrator", crw.CEO_DEFERRAL, STAMP))
+        before = f.read_bytes()
+        rc, out = self.run_repair()
+        self.assertEqual(f.read_bytes(), before, out)
+        self.assertNotIn("DELETE", out.replace("WOULD DELETE", ""))
+        self.assertEqual(rc, 3, out)
+
+    def test_dry_run_makes_the_same_decisions_as_the_real_run(self):
+        body = pending_stub(self.ROLE, self.DEPT, OLD_PERSONA, STAMP).replace(
+            f"{self.ROLE} in {self.DEPT}.", f"{self.ROLE} in {self.DEPT}, for the spring catalogue.")
+        self.tree(body)
+        other = "aaa-routed-zz"
+        w(self.depts / "leadership-planning" / other / "how-to.md", routed_notice("Aaa Routed Zz", self.DEPT))
+        (self.depts / other).symlink_to(Path("leadership-planning") / other)
+        w(self.depts / "leadership-planning" / "master-orchestrator" / "how-to.md",
+          pending_stub("Master Orchestrator", "Leadership Planning", crw.CEO_DEFERRAL, STAMP))
+        (self.depts / "master-orchestrator").symlink_to(Path("leadership-planning") / "master-orchestrator")
+        import re
+
+        def shape(out):
+            lines = [re.sub(r"^\[[^\]]*\] ", "", l).replace("WOULD ", "") for l in out.splitlines()]
+            lines = [l for l in lines if any(k in l for k in ("REVIEW", "DELETE", "HAND OFF", "AWAITING", "FILL", "WITHDR", "KEEP"))]
+            counts = next((l for l in out.splitlines() if "scanned=" in l), "")
+            counts = re.sub(r"\s*--\s*DRY RUN.*", "", re.sub(r"^\[[^\]]*\] ", "", counts))
+            return lines, counts
+        rc_dry, dry = self.run_repair("--dry-run")
+        before = self.snapshot()
+        rc_real, real = self.run_repair()
+        self.assertEqual(shape(dry), shape(real))
+        self.assertNotEqual(before, self.snapshot())
 
 
 if __name__ == "__main__":
