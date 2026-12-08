@@ -3413,6 +3413,16 @@ do_upgrade() {
     _ok "the installed binary accepts the config (openclaw config validate)"
   fi
 
+  # ── 7c. RE-APPLY THE SQLITE STORE CAP (FLEETFIX ONB-SQLITECAP) ──────────────
+  # A new OpenClaw install replaces the patched files with stock ones (64 stores). The gateway is
+  # down here, so patch with --no-restart: the start below is the one restart, and its stability
+  # and /healthz proofs cover the patched build; a failed start rolls back to the old install.
+  # Advisory: a refusal (unknown pattern counts) or an error never fails the upgrade.
+  if [ -f "$SCRIPT_DIR/oc-sqlite-store-cap.py" ]; then
+    python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --no-restart --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} 2>&1 \
+      | sed 's/^/[oc-atomic-upgrade] /' || true
+  fi
+
   # ── 8. START, AND PROVE IT STAYED UP ───────────────────────────────────────
   # #33: an orphan gateway that owns the state directory makes the LaunchAgent exit 78, which reads
   # as a bad binary. Stop it by identity first; a stale CLI that grabbed the database since doctor

@@ -6684,6 +6684,24 @@ main() {
     echo "burn-guard: ADVISORY ensure-burn-guard.sh not in bundle — skipped"
   fi
 
+  # SQLITE STORE CAP (FLEETFIX ONB-SQLITECAP): OpenClaw hard-codes 64 open SQLite stores in its
+  # worker broker; every agent holds one, so a box with more than ~30 agents fails opens with
+  # "SQLite worker store capacity reached" whenever the runtime reloads. This raises the cap in
+  # the installed OpenClaw (the npm prefix the RUNNING gateway uses) by exact pattern match, or
+  # sets database.sqlite.maxStores when the installed OpenClaw supports it. Refuses and changes
+  # nothing when the installed files are not exactly what this version is known to carry. A
+  # changed cap gets ONE gateway restart (healthz 200 within 5 minutes, else the files go back).
+  # Runs on EVERY roll (before the content-recheck exit) and is ADVISORY: it never fails the
+  # update. scripts/oc-atomic-upgrade.sh re-applies it after every OpenClaw upgrade it performs.
+  # Report only: python3 oc-sqlite-store-cap.py --check
+  _SQLITE_CAP="$_OC_SCRIPTS_DEST/oc-sqlite-store-cap.py"
+  [ -f "$_SQLITE_CAP" ] || _SQLITE_CAP="$ONBOARDING_DIR/scripts/oc-sqlite-store-cap.py"
+  if [ -f "$_SQLITE_CAP" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || true
+  else
+    echo "sqlitecap: ADVISORY oc-sqlite-store-cap.py not in bundle (or no python3) — skipped"
+  fi
+
   # DELIVER THE CANONICAL LIBRARY BESIDE THE SCRIPTS TREE.
   #
   # deliver_canonical_scripts_tree above copies repo scripts/ to

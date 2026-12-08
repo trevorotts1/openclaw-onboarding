@@ -6406,5 +6406,39 @@
     ]
    }
   }
+ },
+ {
+  "name": "oc-sqlite-store-cap",
+  "was": "(new, oc-sqlite-store-cap)",
+  "script": "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/oc-sqlite-store-cap.py",
+     "tests/unit/oc-sqlite-store-cap.test.py",
+     "tests/fixtures/onb-sqlitecap/**",
+     "update-skills.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/oc-sqlite-store-cap.py",
+     "tests/unit/oc-sqlite-store-cap.test.py",
+     "tests/fixtures/onb-sqlitecap/**",
+     "update-skills.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh"
+    ]
+   }
+  }
  }
 ]
