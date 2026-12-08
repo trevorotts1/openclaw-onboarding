@@ -86,7 +86,9 @@ def is_department_container(path):
 
 
 def department_ids():
-    """The ten department ids, sorted; raises when no naming map can be read."""
+    """The department ids in the naming map, sorted (ELEVEN: ``general`` is a table
+    department but has no folder of its own); raises when no naming map can be read.
+    Use ``physical_container_ids()`` for the ten folders that exist on disk."""
     global _IDS
     if _IDS is None:
         try:
@@ -99,6 +101,25 @@ def department_ids():
         if not _IDS:
             raise RuntimeError("department naming map is empty: %s" % department_groups.OUTPUT)
     return _IDS
+
+
+def physical_container_ids():
+    """The ten department ids that exist as folders on a box, sorted.
+
+    ``general`` is in the table, but every one of its specialties is homed
+    elsewhere by ``department_groups.PHYSICAL_HOME`` (general-task lives under
+    operations-delivery), so it never has a container folder. A department id is
+    dropped only when it lists specialties and every one of them lives elsewhere.
+    """
+    data = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))
+    out = []
+    for dep in department_ids():
+        entry = (data.get("departments") or {}).get(dep) or {}
+        names = [str(n) for key in department_groups.LISTS for n in (entry.get(key) or [])]
+        if names and all(department_groups.PHYSICAL_HOME.get(n, dep) != dep for n in names):
+            continue
+        out.append(dep)
+    return tuple(out)
 
 
 def _depth(root, real):
