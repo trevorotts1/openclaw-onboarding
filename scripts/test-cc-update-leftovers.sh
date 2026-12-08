@@ -43,13 +43,13 @@ extract_func() {
 FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
-          cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list cc_leftover_mode_only cc_leftover_where \
+          cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list cc_leftover_mode_only cc_leftover_live_deleted cc_leftover_live_edited cc_leftover_live_count cc_leftover_where \
           cc_leftover_history_text cc_leftover_copy_one cc_leftover_find_copy cc_leftover_skip_text cc_leftover_write_marker cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_mode_only|cc_leftover_where|cc_leftover_history_text|cc_leftover_copy_one|cc_leftover_find_copy|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_mode_only|cc_leftover_live_deleted|cc_leftover_live_edited|cc_leftover_live_count|cc_leftover_where|cc_leftover_history_text|cc_leftover_copy_one|cc_leftover_find_copy|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -852,6 +852,53 @@ OUT4="$(run_gate "$CO")"
 if gate_proceeds "$OUT4" && [ ! -e "$CO/$MARKER" ] && [ "$(branch_for "$OUT4" src/app/route.ts)" = "$R2" ] && [ -z "$(named_branches_exist "$OUT4" "$CO")" ]; then
   ok "S5b roll 4: recovery succeeds and the success note names $R2 for route.ts"
 else bad "S5b roll 4: $(printf '%s' "$OUT4" | tr '\n' '|' | cut -c1-1000)"; fi
+
+hdr "S5e - the client DELETES route.ts after roll 1 returned it; roll 2 fails early (stale index.lock): the deletion is LIVE, never 'no longer live' or 'NOT as the client last left it'"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S5e roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+rm -f "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
+roll_skips "S5e roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if [ ! -e "$CO/src/app/route.ts" ] && printf '%s' "$OUT2" | grep -q 'the client deleted it again; the deletion is live' \
+   && printf '%s' "$OUT2" | grep -q "src/app/route.ts (kept on git branch '$R1'" && ! printf '%s' "$OUT2" | grep -q 'NOT as the client last left it' \
+   && ! printf '%s' "$OUT2" | grep -q 'so they are no longer live in the checkout (the client-edited version of each is saved as named): src/app/route.ts' \
+   && printf '%s' "$OUT2" | grep -q 'as the client last left it'; then
+  ok "S5e roll 2: the re-deleted route.ts is described as a live deletion (older version on $R1); the working tree is said to be as the client left it"
+else bad "S5e roll 2: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1400)"; fi
+rm -f "$CO/.git/index.lock"
+roll_skips "S5e roll 3" "$CO" "$HEAD0"; OUT3="$LAST_GATE"
+if ! printf '%s' "$OUT3" | grep -q 'NOT as the client last left it.*src/app/route.ts (kept' && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "S5e roll 3: every branch named in the skip text exists"
+else bad "S5e roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1400)"; fi
+chmod 755 "$CO/cfg"
+
+hdr "X8Lb - the client deletes main.txt, roll 1 restores it, the client deletes it again; roll 2 (stale index.lock) says the deletion is live"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+rm -f "$CO/main.txt"
+roll_skips "X8Lb roll 1" "$CO" "$HEAD0"
+rm -f "$CO/main.txt"; printf 'export const a = 1; // CLIENT LIVE TWEAK 2\n' > "$CO/src/app/route.ts"; : > "$CO/.git/index.lock"
+roll_skips "X8Lb roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if [ ! -e "$CO/main.txt" ] && printf '%s' "$OUT2" | grep -q 'the client deleted it again; the deletion is live in the checkout (the older version is saved as named): main.txt' \
+   && ! printf '%s' "$OUT2" | grep -q 'no longer live in the checkout (the client-edited version of each is saved as named): [^.]*main.txt' \
+   && ! printf '%s' "$OUT2" | grep -q 'NOT as the client last left it'; then
+  ok "X8Lb roll 2: main.txt is not listed as no longer live and the tree is not said to differ from the client's"
+else bad "X8Lb roll 2: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1400)"; fi
+rm -f "$CO/.git/index.lock"
+roll_skips "X8Lb roll 3" "$CO" "$HEAD0"; OUT3="$LAST_GATE"
+if [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then ok "X8Lb roll 3: every branch named exists"; else bad "X8Lb roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1000)"; fi
+chmod 755 "$CO/cfg"
+
+hdr "CPI - a marker with checkout=changed but no reverted= path (only the index was rewritten): the skip text never says tracked files were returned"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'checkout=changed\nindex=replaced\n' > "$CO/$MARKER"
+OUTC="$( ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_leftover_skip_text "$CO" ) 2>&1 )"
+if printf '%s' "$OUTC" | grep -q "changed only git's own bookkeeping" && ! printf '%s' "$OUTC" | grep -q 'tracked files were returned' && ! printf '%s' "$OUTC" | grep -q 'were edited again'; then
+  ok "CPI: no reverted= path, so the skip text says only bookkeeping changed"; else bad "CPI: $OUTC"; fi
+
+hdr "SYM - a reverted symlink identical to HEAD is not edited again (compared by link target)"
+SY="$ROOT/sym"; git init -q "$SY"; ln -s target-a "$SY/lnk"; printf 'x\n' > "$SY/f"; git -C "$SY" add -A; git -C "$SY" -c user.name=t -c user.email=t@t commit -qm i
+if ( source "$REPO_ROOT/32-command-center-setup/scripts/cc-leftover-lib.sh"; ! cc_leftover_live_edited "$SY" lnk && { rm "$SY/lnk"; ln -s target-b "$SY/lnk"; cc_leftover_live_edited "$SY" lnk; } && { rm "$SY/lnk"; cc_leftover_live_edited "$SY" lnk; } && cc_leftover_live_deleted "$SY" lnk ); then
+  ok "SYM: same target = not edited; other target = edited; deleted = live deleted"; else bad "SYM: link comparison wrong"; fi
 fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"

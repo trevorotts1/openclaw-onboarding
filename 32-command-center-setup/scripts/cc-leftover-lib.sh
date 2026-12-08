@@ -122,16 +122,30 @@ cc_leftover_mode_only() {
   [[ "$(printf '%s' "${a%%$'\t'*}" | awk '{print $3}')" == "$(printf '%s' "${c%%$'\t'*}" | awk '{print $3}')" ]]
 }
 
-# cc_leftover_live_edited <dir> <path> - 0 when the file on disk right now is NOT the committed (HEAD) version
-# (different bytes or a different executable bit): the client edited it again after an earlier attempt returned it.
+# cc_leftover_live_deleted <dir> <path> - 0 when <path> is ABSENT on disk right now while HEAD tracks it: the
+# client deleted it again after an earlier attempt returned it, so the deletion is the client's newest change.
+cc_leftover_live_deleted() {
+  local d="$1" p="$2"
+  [[ ! -e "$d/$p" && ! -L "$d/$p" ]] || return 1
+  [[ -n "$(git -C "$d" ls-tree HEAD -- "$p" 2>/dev/null | head -n 1)" ]]
+}
+
+# cc_leftover_live_edited <dir> <path> - 0 when what is on disk right now is NOT the committed (HEAD) version
+# (different bytes, a different link target, a different executable bit, or the file deleted while HEAD tracks it):
+# the client changed it again after an earlier attempt returned it. A symlink is compared by its link target.
 cc_leftover_live_edited() {
   local d="$1" p="$2" hl hb hm wb wm
-  [[ -f "$d/$p" || -L "$d/$p" ]] || return 1
+  if [[ ! -e "$d/$p" && ! -L "$d/$p" ]]; then cc_leftover_live_deleted "$d" "$p"; return $?; fi
   hl="$(git -C "$d" ls-tree HEAD -- "$p" 2>/dev/null | head -n 1)"
   [[ -n "$hl" ]] || return 0
   hm="$(printf '%s' "$hl" | awk '{print $1}')"; hb="$(printf '%s' "$hl" | awk '{print $3}')"
-  if [[ -L "$d/$p" ]]; then wm=120000; elif [[ -x "$d/$p" ]]; then wm=100755; else wm=100644; fi
-  wb="$(git -C "$d" hash-object --no-filters -- "$p" 2>/dev/null)"
+  if [[ -L "$d/$p" ]]; then
+    wm=120000
+    wb="$(printf '%s' "$(readlink "$d/$p")" | git -C "$d" hash-object --stdin 2>/dev/null)"
+  else
+    if [[ -x "$d/$p" ]]; then wm=100755; else wm=100644; fi
+    wb="$(git -C "$d" hash-object --no-filters -- "$p" 2>/dev/null)"
+  fi
   [[ "$wb" == "$hb" && "$wm" == "$hm" ]] && return 1
   return 0
 }
@@ -172,7 +186,7 @@ cc_leftover_where() {
 # a branch that no longer exists, or a copy that is gone, is not claimed.
 cc_leftover_history_text() {
   local dir="$1" mode="${2:-files}" b i p where fold out=""
-  local -a EXB=() ITEMS=() LIVEITEMS=()
+  local -a EXB=() ITEMS=() LIVEITEMS=() DELITEMS=()
   local x skip
   for b in ${CC_LO_BRANCHES[@]+"${CC_LO_BRANCHES[@]}"}; do
     if cc_leftover_branch_exists "$dir" "$b"; then EXB[${#EXB[@]}]="'$b'"; fi
@@ -184,7 +198,8 @@ cc_leftover_history_text() {
     if [[ $skip -eq 1 ]]; then i=$((i+1)); continue; fi
     if [[ -e "$dir/.client-preserved/leftover-$(cc_leftover_branch_stamp "$b")/$p" ]]; then fold=".client-preserved/leftover-$(cc_leftover_branch_stamp "$b")"; fi
     where="$(cc_leftover_where "$dir" "$p" "$fold" "$b")"
-    if cc_leftover_live_edited "$dir" "$p"; then LIVEITEMS[${#LIVEITEMS[@]}]="$p${where:+ ($where)}"
+    if cc_leftover_live_deleted "$dir" "$p"; then DELITEMS[${#DELITEMS[@]}]="$p${where:+ ($where)}"
+    elif cc_leftover_live_edited "$dir" "$p"; then LIVEITEMS[${#LIVEITEMS[@]}]="$p${where:+ ($where)}"
     else ITEMS[${#ITEMS[@]}]="$p${where:+ ($where)}"; fi
     i=$((i+1))
   done
@@ -196,6 +211,9 @@ cc_leftover_history_text() {
   fi
   if [[ ${#LIVEITEMS[@]} -gt 0 ]]; then
     out="$out Files an earlier attempt returned to the committed version, and the client then edited again, so the client's newer edit is LIVE in the checkout (the older version is saved as named): $(cc_leftover_fmt "${LIVEITEMS[@]}")."
+  fi
+  if [[ ${#DELITEMS[@]} -gt 0 ]]; then
+    out="$out Files an earlier attempt returned to the committed version, and the client then deleted again: the client deleted it again; the deletion is live in the checkout (the older version is saved as named): $(cc_leftover_fmt "${DELITEMS[@]}")."
   fi
   if [[ "$CC_LO_INDEX" == replaced ]]; then
     out="$out An earlier attempt also rewrote git's index from the committed version."
@@ -240,7 +258,11 @@ cc_leftover_skip_text() {
   cc_leftover_load_marker "$dir"
   hist="$(cc_leftover_history_text "$dir")"; hist="${hist# }"
   if [[ "$CC_LO_CHECKOUT" == changed ]]; then
-    printf '%s\n' "Nothing was pulled and no client edit was discarded; an earlier attempt PARTLY cleaned the checkout (tracked files were returned to the committed version only after their edits were saved)."
+    if [[ ${#CC_LO_REV_PATH[@]} -gt 0 || -n "$CC_LO_UPSTREAM" ]]; then
+      printf '%s\n' "Nothing was pulled and no client edit was discarded; an earlier attempt PARTLY cleaned the checkout (tracked files were returned to the committed version only after their edits were saved)."
+    else
+      printf '%s\n' "Nothing was pulled and no client edit was discarded; an earlier attempt changed only git's own bookkeeping (no tracked file was returned to the committed version)."
+    fi
     [[ -z "$hist" ]] || printf '%s\n' "$hist"
   else
     printf '%s\n' "Nothing was pulled, reset, or discarded; the checkout was left exactly as found (no attempt changed a tracked file or the index)."
@@ -514,8 +536,10 @@ cc_recover_interrupted_state() {
       if [[ "$CC_LO_CHECKOUT" == changed ]]; then
         # An EARLIER attempt did change the checkout: never say "as found" / "all still in place" / "no rescue branch".
         n_live="$(cc_leftover_live_count "$dir")"
-        if [[ "$n_live" -ge ${#CC_LO_REV_PATH[@]} && -z "$CC_LO_UPSTREAM" ]]; then
-          not_note="the files an earlier attempt returned to the committed version were edited again by the client and are live in the checkout, so the working tree is as the client last left it (an earlier attempt only rewrote git's own bookkeeping)"
+        if [[ ${#CC_LO_REV_PATH[@]} -eq 0 && -z "$CC_LO_UPSTREAM" ]]; then
+          not_note="no tracked file was returned to the committed version (an earlier attempt only rewrote git's own bookkeeping), so the working tree is as the client last left it"
+        elif [[ ${#CC_LO_REV_PATH[@]} -gt 0 && "$n_live" -ge ${#CC_LO_REV_PATH[@]} && -z "$CC_LO_UPSTREAM" ]]; then
+          not_note="the files an earlier attempt returned to the committed version were changed again by the client (edited or deleted again) and that newer change is live in the checkout, so the working tree is as the client last left it (an earlier attempt only rewrote git's own bookkeeping)"
         else
           not_note="the working tree is NOT as the client last left it, because an earlier attempt already cleaned part of it"
         fi
