@@ -43,13 +43,13 @@ extract_func() {
 FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
-          cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list \
+          cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list cc_leftover_mode_only cc_leftover_where \
           cc_leftover_history_text cc_leftover_copy_one cc_leftover_find_copy cc_leftover_skip_text cc_leftover_write_marker cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_history_text|cc_leftover_copy_one|cc_leftover_find_copy|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_mode_only|cc_leftover_where|cc_leftover_history_text|cc_leftover_copy_one|cc_leftover_find_copy|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -389,7 +389,7 @@ tracked_snap() { # HEAD, the full index (stages and blobs) and every tracked fil
 roll_skips() { # $1=label $2=checkout $3=head-before
   local label="$1" co="$2" h0="$3" g f p
   g="$(run_gate "$co")"; f="$(run_fast "$co")"; p="$(run_probe "$co")"
-  if ! gate_proceeds "$g" && printf '%s' "$g" | grep -q 'refresh SKIPPED' && [ "$(git -C "$co" rev-parse HEAD)" = "$h0" ] && not_deployed "$co" \
+  if ! gate_proceeds "$g" && printf '%s' "$g" | grep -q 'refresh SKIPPED' && [ "$(git -C "$co" rev-parse HEAD)" = "$h0" ] && { [ "${RS_ALLOW_DEPLOYED:-0}" = 1 ] || not_deployed "$co"; } \
      && printf '%s' "$f" | grep -q 'NOT fast-forwarded' && printf '%s' "$p" | grep -q 'PROBE-RC=1' && [ -e "$co/$MARKER" ]; then
     ok "$label: gate SKIPS, fast path declines to fast-forward, probe reports a leftover, HEAD unchanged, marker present"
   else bad "$label: a consumer let it through: gate=$(printf '%s' "$g" | tail -2 | tr '\n' '|') fast=$(printf '%s' "$f" | tail -1) probe=$(printf '%s' "$p" | tail -1)"; fi
@@ -703,6 +703,100 @@ if [ -z "$(git -C "$CO" ls-files -u)" ] && [ -e "$CO/$MARKER" ]; then
     ok "S5: after a hand-finished leftover the probe and the gate name the stale marker, not an unfinished operation"
   else bad "S5: probe=$(printf '%s' "$P" | tr '\n' '|' | cut -c1-500) gate=$(printf '%s' "$G" | tr '\n' '|' | cut -c1-700)"; fi
 else bad "S5: could not set up the hand-finished leftover"; fi
+
+# ── T. QC round 7: the LAST roll finds nothing new to save (an earlier attempt already returned the files to HEAD and only the
+#    `--quit` step failed). The success note must still list every file that is no longer live. A git shim makes only `--quit` fail. ──
+PATH0="$PATH"
+make_shim() { mkdir -p "$ROOT/shim"; printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "--quit" ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v git)" > "$ROOT/shim/git"; chmod 755 "$ROOT/shim/git"; }
+shim_on()  { PATH="$ROOT/shim:$PATH0"; export PATH; }
+shim_off() { PATH="$PATH0"; export PATH; }
+make_t_case() { # $1 = merge | cherry | rebase ; leaves CO inside that unfinished operation + a live client tweak to src/app/route.ts
+  new_case; CO="$ROOT/co"
+  mkdir -p "$SEED/cfg" "$SEED/src/app"; printf 'logo=default\nother=keep\n' > "$SEED/cfg/logo.json"; printf 'export const a = 1;\n' > "$SEED/src/app/route.ts"
+  git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "cfg and route"; git -C "$SEED" push --quiet origin main
+  git clone --quiet "$ORIGIN" "$CO"; cc_url
+  case "$1" in
+    cherry)
+      git -C "$CO" checkout -q -b side; printf 'logo=SIDE\nother=keep\n' > "$CO/cfg/logo.json"; git -C "$CO" commit --quiet -am side
+      git -C "$CO" checkout -q main; printf 'logo=CLIENT\nother=keep\n' > "$CO/cfg/logo.json"; git -C "$CO" commit --quiet -am "client logo"
+      git -C "$CO" cherry-pick side >/dev/null 2>&1 || true; upstream_moves ;;
+    *)
+      printf 'logo=CLIENT\nother=keep\n' > "$CO/cfg/logo.json"; git -C "$CO" commit --quiet -am "client logo"
+      printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/cfg/logo.json"; git -C "$SEED" commit --quiet -am "upstream logo"; git -C "$SEED" push --quiet origin main
+      git -C "$CO" fetch --quiet origin
+      if [ "$1" = merge ]; then git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+      else git -C "$CO" rebase origin/main >/dev/null 2>&1 || true; fi ;;
+  esac
+  printf 'export const a = 1; // CLIENT LIVE TWEAK\n' > "$CO/src/app/route.ts"; add_untracked "$CO"
+  make_shim
+}
+t_op_present() { [ -e "$1/.git/MERGE_HEAD" ] || [ -e "$1/.git/CHERRY_PICK_HEAD" ] || [ -d "$1/.git/rebase-merge" ] || [ -d "$1/.git/rebase-apply" ]; }
+for SHAPE in merge cherry rebase; do for VIA in gate installer; do
+  [ "$VIA" = installer ] && [ "$SHAPE" != merge ] && continue
+  hdr "T-$SHAPE ($VIA) - earlier attempt returned the files to HEAD, only --quit failed; roll 3 finds nothing new: the note must still name every file no longer live"
+  make_t_case "$SHAPE"; HEAD0="$(git -C "$CO" rev-parse HEAD)"
+  if ! t_op_present "$CO"; then bad "T-$SHAPE: the unfinished $SHAPE operation could not be set up"; continue; fi
+  shim_on
+  # a rebase leaves HEAD detached on origin/main (HEAD is unchanged by the recovery; nothing is deployed from it)
+  if [ "$SHAPE" = rebase ]; then RS_ALLOW_DEPLOYED=1; else RS_ALLOW_DEPLOYED=0; fi
+  roll_skips "T-$SHAPE roll 1" "$CO" "$HEAD0"
+  AFTER1_OK=0
+  [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ] && ! grep -q '<<<<<<<' "$CO/cfg/logo.json" && t_op_present "$CO" \
+    && [ "$(mk_marker_field "$CO" checkout)" = changed ] && marker_all "$CO" reverted | grep -qx 'src/app/route.ts' && marker_all "$CO" reverted | grep -qx 'cfg/logo.json' && AFTER1_OK=1
+  [ $AFTER1_OK = 1 ] && ok "T-$SHAPE roll 1: both files really went back to HEAD, only the --quit step failed (operation still open, marker lists both)" \
+                      || bad "T-$SHAPE roll 1: not the intended shape: $(tr '\n' ' ' < "$CO/$MARKER")"
+  roll_skips "T-$SHAPE roll 2" "$CO" "$HEAD0"
+  shim_off; RS_ALLOW_DEPLOYED=0
+  if [ "$VIA" = gate ]; then OUT3="$(run_gate "$CO")"; else run_recover "$CO" >/dev/null 2>&1; OUT3="$(note_of "$CO")"; fi
+  RB="$(branch_for "$OUT3" src/app/route.ts)"
+  if { [ "$VIA" = installer ] || gate_proceeds "$OUT3"; } && [ ! -e "$CO/$MARKER" ] && ! t_op_present "$CO" \
+     && printf '%s' "$OUT3" | grep -q 'no longer live' \
+     && printf '%s' "$OUT3" | grep -q "src/app/route.ts (kept on git branch '[^']*' and as a plain copy in \.client-preserved/leftover-" \
+     && printf '%s' "$OUT3" | grep -q "cfg/logo.json (kept on git branch '[^']*' and as a plain copy in \.client-preserved/leftover-" \
+     && [ -n "$RB" ] && git -C "$CO" show "$RB:src/app/route.ts" | grep -q 'CLIENT LIVE TWEAK' && [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ] \
+     && [ -z "$(named_branches_exist "$OUT3" "$CO")" ] && grep -rq 'CLIENT LIVE TWEAK' "$CO"/.client-preserved/leftover-*/src/app/route.ts && untracked_intact "$CO"; then
+    ok "T-$SHAPE: roll 3 names src/app/route.ts and cfg/logo.json as no longer live, each with an existing branch and a real copy; live files are HEAD's, the tweak is on $RB"
+  else bad "T-$SHAPE: roll 3 note: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1400)"; fi
+done; done
+
+hdr "T5 - the client edits route.ts AGAIN between rolls: the per-file line names the branch and copy of the NEWEST version"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "T5 roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+printf 'export const a = 1; // NEWER CLIENT TWEAK\n' > "$CO/src/app/route.ts"
+roll_skips "T5 roll 2" "$CO" "$HEAD0"
+R2="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | grep -vx "$R1" | head -n 1)"
+chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+RB="$(branch_for "$OUT3" src/app/route.ts)"
+CPYF="$(printf '%s' "$OUT3" | grep -o "src/app/route.ts (kept on git branch '[^']*' and as a plain copy in [^ ]*" | head -n 1 | sed 's/.* in //; s#/).*$##; s#/$##')"
+if gate_proceeds "$OUT3" && [ -n "$R2" ] && [ "$RB" = "$R2" ] && git -C "$CO" show "$RB:src/app/route.ts" | grep -q 'NEWER CLIENT TWEAK' \
+   && [ -n "$CPYF" ] && grep -q 'NEWER CLIENT TWEAK' "$CO/$CPYF/src/app/route.ts" && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "T5: route.ts is tied to $R2 and the copy folder $CPYF, which hold the newer edit (not the older one on $R1)"
+else bad "T5: R1=$R1 R2=$R2 line=$(printf '%s' "$OUT3" | grep -o "src/app/route.ts ([^)]*)" | head -n 1) note=$(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-900)"; fi
+
+hdr "T6 - a mode-only change (chmod +x): the line says the mode change is kept on the branch only and claims no copy holds it"
+make_q_case; git -C "$CO" checkout -q -- src/app/route.ts; chmod 755 "$CO/main.txt"; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "T6 roll 1" "$CO" "$HEAD0"
+chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && printf '%s' "$OUT3" | grep -q "main.txt (only its mode change (executable bit) is kept, on git branch 'cc-rescue/[^']*' only; no copy holds it)" \
+   && ! printf '%s' "$OUT3" | grep -q "main.txt (kept on git branch\|main.txt ([^)]*plain copy" && printf '%s' "$OUT3" | grep -q "cfg/logo.json (kept on git branch '[^']*' and as a plain copy in" \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "T6: main.txt is described as a mode change on the branch only; the real content file keeps its plain copy"
+else bad "T6: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1200)"; fi
+
+hdr "T7 - an ordinary dirty-overlap SKIP never prints 'untracked file(s) - not dirt, refresh proceeds' before 'refresh SKIPPED'; a proceeding gate still does"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"; add_untracked "$CO"
+printf 'logo=CLIENT-UNCOMMITTED\nother=keep\n' > "$CO/logo-config.json"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+OUT="$(run_gate "$CO")"
+if ! gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'refresh SKIPPED' && ! printf '%s' "$OUT" | grep -q 'not dirt, refresh proceeds'; then
+  ok "T7a: the ordinary SKIP prints no 'not dirt, refresh proceeds' line"; else bad "T7a: $(printf '%s' "$OUT" | tr '\n' '|' | cut -c1-600)"; fi
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"; add_untracked "$CO"
+OUT="$(run_gate "$CO")"
+if gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'untracked file(s) — not dirt, refresh proceeds'; then
+  ok "T7b: a gate that proceeds still says the untracked files are not dirt"; else bad "T7b: $(printf '%s' "$OUT" | tr '\n' '|' | cut -c1-600)"; fi
 fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"

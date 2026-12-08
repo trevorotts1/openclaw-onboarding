@@ -13465,8 +13465,6 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     _CC_DIRTY_STATUS="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -v '^??' || true)"
     _CC_UNTRACKED_N="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -c '^??' || true)"
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
-    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ "$_CC_LEFTOVER_FAILED" = "1" ] || \
-      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
       # The recovery could not finish. The leftover is now plain tracked dirt, so the ordinary overlap
       # check below could let a fast-forward and a deploy through (with conflict markers still in the
@@ -13485,6 +13483,9 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         _CC_DIRTY_STATUS=""
       fi
     fi
+    # Said only when the refresh really proceeds: never directly before a "refresh SKIPPED".
+    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ -n "$_CC_DIRTY_STATUS" ] || \
+      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ -n "$_CC_DIRTY_STATUS" ]; then
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
         echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
