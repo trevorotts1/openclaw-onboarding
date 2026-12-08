@@ -48,8 +48,17 @@ skill47_render_libs_not_installable_here() {
   if [ "$(id -u 2>/dev/null || echo 1)" != "0" ]; then
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then _sudo="sudo -n"; else return 0; fi
   fi
-  # The package lists must be refreshable; if they are not, nothing can be installed.
-  $_sudo apt-get update -y >/dev/null 2>&1 || return 0
+  # The package lists must be refreshable. A DETERMINISTIC refusal (no rights / cannot lock) means
+  # nothing can ever be installed here. Any other failure (mirror down, DNS, timeout) is TRANSIENT:
+  # retry, and if it still fails report a normal failure (return 1) -- never a permanent limitation.
+  local _try _out
+  for _try in 1 2 3; do
+    if _out="$($_sudo apt-get update -y 2>&1)"; then return 1; fi
+    case "$_out" in
+      *"Permission denied"*|*"are you root"*|*"Could not open lock file"*|*"Operation not permitted"*) return 0 ;;
+    esac
+    [ "$_try" -lt 3 ] && sleep "${SKILL47_APT_RETRY_SLEEP:-5}"
+  done
   return 1
 }
 # <<< SKILL47-PLATFORM-LIMIT-END
@@ -145,6 +154,7 @@ echo ""
 # and never aborts the install. The free ffmpeg + Kie paths need no browser.
 #   Skip entirely on a free-path-only box:         SKILL47_SKIP_RENDER_PROVISION=1
 #   Opt in to the optional offline Piper fallback:  SKILL47_INSTALL_PIPER=1
+RENDER_LIMITATION=0
 echo "--- Step 3.5: Provision render runtime (Chromium libs, Remotion, HyperFrames) ---"
 if [ "${SKILL47_SKIP_RENDER_PROVISION:-0}" = "1" ]; then
   yellow "SKILL47_SKIP_RENDER_PROVISION=1 — skipping render-runtime provisioning (free-path-only box)."
@@ -153,23 +163,24 @@ else
     if skill47_render_libs_not_installable_here; then
       # PLATFORM LIMITATION, not a broken install (ONB-FASTUPDATE). On a container with no
       # apt rights the Chromium system libraries (libasound2 ...) can NEVER be installed by
-      # this script, so exiting 1 here made the updater withhold the .wired sentinel and
-      # repeat a full 104-minute content sync on every roll. Say it plainly and use the
-      # updater's existing "client input / not possible here" exit (78): the skill is
-      # recorded as waiting, not retried as a failure. NOTHING is pretended to be installed.
+      # this script. Record the limitation, CONTINUE through Steps 4-8 (Kie adapters, runtime
+      # manifest, client .env, Rule-Zero budget cap, provider routing, install QC) so everything
+      # that does not need a browser is really installed, and exit 78 at the very END only if all
+      # of that succeeded. Any other failure still exits non-zero.
+      RENDER_LIMITATION=1
       yellow "Skill 47 is NOT fully installed: the headless-Chromium system libraries cannot be installed on this box"
       yellow "(Linux without apt rights, e.g. a container: apt-get update/install is not possible here)."
       yellow "The Remotion / HyperFrames render paths will NOT work on this box. This is a platform limitation,"
-      yellow "not a failed install. The free ffmpeg + Kie paths do not need a browser."
+      yellow "not a failed install. Steps 4-8 (Kie adapters, manifest, .env, budget cap, routing, QC) still run."
       yellow "To enable renders: build the image with the libraries (see Dockerfile) or run install.sh on a box with apt rights."
-      exit 78
+    else
+      red "Render-runtime provisioning FAILED (Remotion/HyperFrames/Chromium libs). Fix the errors"
+      red "above, or set SKILL47_SKIP_RENDER_PROVISION=1 for a free-path-only install, then re-run"
+      red "install.sh. (Piper is optional/opt-in and never causes this failure.)"
+      exit 1
     fi
-    red "Render-runtime provisioning FAILED (Remotion/HyperFrames/Chromium libs). Fix the errors"
-    red "above, or set SKILL47_SKIP_RENDER_PROVISION=1 for a free-path-only install, then re-run"
-    red "install.sh. (Piper is optional/opt-in and never causes this failure.)"
-    exit 1
   }
-  green "Render-runtime provisioning complete."
+  [ "$RENDER_LIMITATION" = "1" ] || green "Render-runtime provisioning complete."
 fi
 echo ""
 
@@ -374,6 +385,12 @@ bash "$SKILL_DIR/qc-movie-producer.sh" || {
 }
 echo ""
 
+if [ "$RENDER_LIMITATION" = "1" ]; then
+  echo "=== Skill 47 / Movie Producer — installed EXCEPT the browser render runtime ==="
+  yellow "Steps 4-8 all succeeded. The Remotion / HyperFrames render paths are NOT available on this box"
+  yellow "(Chromium system libraries cannot be installed here). Exiting 78: the only missing piece is a platform limitation."
+  exit 78
+fi
 echo "=== Skill 47 / Movie Producer (Automated Video Production) — INSTALL COMPLETE ==="
 echo ""
 echo "Next steps:"

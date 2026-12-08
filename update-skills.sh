@@ -7818,6 +7818,18 @@ print(state + " " + str(len(headers)))
   _RC_UNCHANGED_SKILLS=" "
   _RC_COPIED_COUNT=0
   _RC_SENTINEL_ONLY=0
+  # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
+  # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
+  _rc_shipped_excluded_same() {
+    local _s="$1" _d="$2" _f _n_src=0 _n_dst=0
+    while IFS= read -r _f; do
+      [ -n "$_f" ] || continue
+      _n_src=$((_n_src + 1))
+      cmp -s "$_f" "$_d/${_f#"$_s"/}" || return 1
+    done < <(find "$_s" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null)
+    _n_dst="$(find "$_d" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null | wc -l | tr -d ' ')"
+    [ "$_n_src" -eq "$_n_dst" ]
+  }
   if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ]; then
     _RECHECK_DRIFT=""
     if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
@@ -7830,11 +7842,37 @@ print(state + " " + str(len(headers)))
         if [ "$_rc_dest_digest" != "$_rc_src_digest" ]; then
           _RECHECK_DRIFT="${_RECHECK_DRIFT} ${_rc_name}"
         elif [ -d "$SKILLS_DIR/$_rc_name" ]; then
-          # ONB-FASTUPDATE: digest-equal skill. The copy loop leaves it alone, so its
-          # .wired-<version> sentinel survives and it is not re-wired.
-          _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_rc_name} "
+          # ONB-FASTUPDATE: the v1 digest is NOT proof of identity -- it ignores symbolic
+          # links and the hash-excluded shipped files (skill-version.txt, _index.json,
+          # how-to-use-this-department.md, _qc-summary.md). A skill is "unchanged" (left
+          # alone, .wired sentinel kept) ONLY when the hash-version-2 digest (links count)
+          # is equal on both sides AND every excluded shipped file is byte-identical.
+          # Anything else is drift and gets the full copy, exactly as before this PR.
+          if [ -z "${_RC_V2_READY:-}" ]; then
+            _RC_SRC_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$EXTRACTED_DIR" --hash-version 2 2>/dev/null || true)"
+            _RC_DEST_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" --hash-version 2 2>/dev/null || true)"
+            _RC_V2_READY=1
+          fi
+          _rc_src_v2="$(printf '%s\n' "$_RC_SRC_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
+          _rc_dest_v2="$(printf '%s\n' "$_RC_DEST_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
+          if [ -n "$_rc_src_v2" ] && [ "$_rc_src_v2" = "$_rc_dest_v2" ] \
+             && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name"; then
+            _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_rc_name} "
+          else
+            _RECHECK_DRIFT="${_RECHECK_DRIFT} ${_rc_name}"
+          fi
         fi
       done < <(printf '%s\n' "$SRC_MANIFEST")
+      # ONB-FASTUPDATE: skill 39's wire.sh step 05 writes a file INTO skill 38. Re-copying 38
+      # deletes it while 39 would keep its .wired sentinel and never re-run. So whenever 38 is
+      # re-copied, 39 is re-copied too (its sentinel goes, its wiring re-runs).
+      case "$_RC_UNCHANGED_SKILLS" in
+        *" 39-real-estate-playbook "*)
+          case "$_RC_UNCHANGED_SKILLS" in
+            *" 38-conversational-ai-system "*) ;;
+            *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
+          esac ;;
+      esac
     else
       # No manifest = no proof of health. Fail toward syncing, never toward exit 0.
       _RECHECK_DRIFT="${_RECHECK_DRIFT} (content-manifest-unavailable)"

@@ -244,10 +244,10 @@ else
   [ "$(probe "$(fake_env mac Darwin no fail 0)")" = "1" ] && ok "(control 4) macOS is never waved through" || bad "(control 4) macOS treated as a limitation"
   [ "$(probe "$(fake_env hasalsa Linux yes fail 0)")" = "1" ] && ok "(control 4) libasound already present => the failure is something else" || bad "(control 4) present lib treated as limitation"
 fi
-# Wiring: Step 3.5 asks the function, says it plainly, and exits 78 (the updater's client-input path)
+# Wiring: Step 3.5 asks the function, records the limitation, does NOT exit there (Steps 4-8 must run)
 awk '/^echo "--- Step 3\.5/{on=1} /^echo "--- Step 4/{on=0} on{print}' "$INSTALL47" > "$T/step35.txt"
-grep -q 'skill47_render_libs_not_installable_here' "$T/step35.txt" && grep -q 'exit 78' "$T/step35.txt" && grep -q 'platform limitation' "$T/step35.txt" \
-  && ok "(4) install.sh Step 3.5 reports the limitation plainly and exits 78" || bad "(4) Step 3.5 is not wired to the 78 path"
+grep -q 'skill47_render_libs_not_installable_here' "$T/step35.txt" && grep -q 'RENDER_LIMITATION=1' "$T/step35.txt" && ! grep -q '^ *exit 78' "$T/step35.txt" \
+  && ok "(4) Step 3.5 records the limitation and continues (no early exit 78)" || bad "(4) Step 3.5 still exits early or is not wired"
 grep -q 'NOT fully installed' "$T/step35.txt" && ok "(4) it says the skill is NOT fully installed (never pretends)" || bad "(4) message may pretend the skill is installed"
 # The updater already maps rc 78 to 'wired + .needs-client-input, not retried'
 grep -q 'elif \[ "\$_installer_rc" = "78" \]' "$TARGET" && ok "(4) update-skills.sh maps installer rc 78 to wired-not-retried" || bad "(4) updater has no rc 78 branch"
@@ -260,6 +260,109 @@ grep -q '_RC_COPIED_COUNT:-0}" -eq 0 \] && \[ -n "${_RC_DEST_MANIFEST:-}" \]' "$
   && ok "(5) A2.5 reuses the already-measured destination manifest when no skill was copied" || bad "(5) A2.5 reuse missing"
 grep -q 'DEST_MANIFEST=\$(bash "\$_CONTENT_HASH_SCRIPT" "\$SKILLS_DIR"' "$TARGET" \
   && ok "(5) A3 still re-measures after wiring (kept on purpose)" || bad "(5) A3 re-measure was removed"
+
+# ---------------------------------------------------------------------------
+# (6) B1: a skill is skipped ONLY when provably identical (links + excluded shipped files)
+# ---------------------------------------------------------------------------
+mkbox() {   # mkbox <name>: fresh release + box (identical) + sentinels, in $T/<name>
+  local d="$T/$1"; rm -rf "$d"; REL="$d/release"; BOX="$d/box/skills"; mkdir -p "$REL" "$BOX"
+  for s in 23-lib 38-conversational-ai-system 39-real-estate-playbook 42-links; do
+    mkdir -p "$REL/$s"; echo "# $s" > "$REL/$s/SKILL.md"; echo v1 > "$REL/$s/skill-version.txt"
+  done
+  ln -s ../23-lib/SKILL.md "$REL/42-links/lnk1"
+  echo '{"a":1}' > "$REL/23-lib/_index.json"
+  cp -RP "$REL"/. "$BOX"/
+  for s in 23-lib 38-conversational-ai-system 39-real-estate-playbook 42-links; do : > "$BOX/$s/.wired-$VER"; done
+  SRC_MANIFEST="$(bash "$HASH_NEW" "$REL")"
+}
+unch_of() { echo "$1" | sed -n 's/^STATE unchanged=\[\(.*\)\]$/ \1 /p'; }
+mkbox b1base
+out="$(run_recheck "$BOX")"
+echo "$out" | grep -q 'STATE content-current-exit' && ok "(6 control) an identical box still exits content-current" || bad "(6 control) identical box not current: $(echo "$out" | tail -3)"
+
+# links-only change in the release: v1 digest is identical, the link is new
+mkbox b1links
+ln -s ../23-lib/SKILL.md "$REL/42-links/lnk2"
+SRC_MANIFEST="$(bash "$HASH_NEW" "$REL")"
+out="$(run_recheck "$BOX")"
+echo "$out" | grep -q 'STATE drift=\[.*42-links' && ok "(6) a links-only change is DRIFT (not skipped)" || bad "(6) links-only change not seen: $(echo "$out" | grep 'STATE drift')"
+case "$(unch_of "$out")" in *" 42-links "*) bad "(6) links-only skill listed unchanged" ;; *) ok "(6) the links-only skill is not on the unchanged list (it is copied)" ;; esac
+echo "$out" | grep -q 'STATE content-current-exit' && bad "(6) links-only change exited content-current" || ok "(6) links-only change does not exit content-current"
+
+# excluded-file-only change (skill-version.txt, _index.json, how-to-use, _qc-summary)
+for f in skill-version.txt _index.json how-to-use-this-department.md _qc-summary.md; do
+  mkbox b1ex; echo "new $f" > "$REL/23-lib/$f"; SRC_MANIFEST="$(bash "$HASH_NEW" "$REL")"
+  out="$(run_recheck "$BOX")"
+  case "$(unch_of "$out")" in *" 23-lib "*) bad "(6) $f-only change listed unchanged" ;; *) echo "$out" | grep -q 'STATE drift=\[.*23-lib' && ok "(6) a $f-only change is drift and the skill is copied" || bad "(6) $f change not drift" ;; esac
+done
+
+# 38 drifts, 39 identical: 39 must be re-copied too (its sentinel dropped, wiring re-runs)
+mkbox b1re; echo "changed" >> "$REL/38-conversational-ai-system/SKILL.md"; SRC_MANIFEST="$(bash "$HASH_NEW" "$REL")"
+out="$(run_recheck "$BOX")"
+u="$(unch_of "$out")"
+case "$u" in *" 39-real-estate-playbook "*) bad "(6) 39 kept as unchanged although 38 is re-copied" ;; *) ok "(6) when 38 is re-copied, 39 is re-copied too (sentinel dropped, wiring re-runs)" ;; esac
+case "$u" in *" 23-lib "*) case "$u" in *" 42-links "*) ok "(6) unrelated identical skills are still skipped" ;; *) bad "(6) 42 not skipped: [$u]" ;; esac ;; *) bad "(6) 23 not skipped: [$u]" ;; esac
+
+# ---------------------------------------------------------------------------
+# (7) B2: skill 47 in a no-apt container runs Steps 4-8, exit 78 at the END only
+# ---------------------------------------------------------------------------
+build47() {   # build47 <name> <qc-exit> <breakstep6 0|1>: hermetic fixture of the real install.sh
+  local d="$T/b2-$1"; mkdir -p "$d/skill/kie-adapters/tools/graphics" "$d/skill/kie-adapters/tools/video" "$d/home" "$d/bin" "$d/om/tools/graphics" "$d/om/tools/video"
+  cp "$INSTALL47" "$d/skill/install.sh"
+  printf '#!/bin/sh\nexit 0\n' > "$d/skill/preflight.sh"
+  printf '#!/bin/sh\nexit 1\n' > "$d/skill/provision-render-deps.sh"
+  printf '#!/bin/sh\necho QC-RAN >> "%s/steps.log"\nexit %s\n' "$d" "$2" > "$d/skill/qc-movie-producer.sh"
+  : > "$d/skill/kie-adapters/tools/graphics/kie_image.py"; : > "$d/skill/kie-adapters/tools/video/kie_video.py"
+  for f in "$d"/skill/kie-adapters/tools/*/*.py; do :; done
+  echo '{}' > "$d/manifest.json"
+  ( cd "$d/om" && git init -q && git config user.email t@t && git config user.name t && git remote add origin https://github.com/calesthio/OpenMontage.git \
+    && : > .keep && git add .keep && git commit -qm init ) >/dev/null 2>&1
+  printf '#!/bin/sh\nif [ "$1" = setup ]; then exit 0; fi\nexit 0\n' > "$d/bin/make"
+  printf '#!/bin/sh\necho Linux\n' > "$d/bin/uname"; printf '#!/bin/sh\necho 0\n' > "$d/bin/id"
+  printf '#!/bin/sh\necho "libc.so.6 => /lib/libc.so.6"\n' > "$d/bin/ldconfig"
+  RG="$(command -v git)"
+  printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = pull ] && exit 0; done\nexec "%s" "$@"\n' "$RG" > "$d/bin/git"
+  chmod +x "$d"/bin/* "$d"/skill/*.sh
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "$d/bin/python3"; chmod +x "$d/bin/python3"
+  for tool in bash sh cp mkdir dirname cat grep sed awk sleep env head tr date rm mv ln chmod wc find printf cmp touch tee basename sort tail cut; do
+    p="$(command -v $tool 2>/dev/null)" && [ -n "$p" ] && [ ! -e "$d/bin/$tool" ] && ln -sf "$p" "$d/bin/$tool"
+  done
+  echo "$d"
+}
+run47() {  # run47 <dir> [extra env...] -> prints rc
+  local d="$1"; shift
+  local ypath; ypath="$(python3 -c 'import yaml,os;print(os.path.dirname(os.path.dirname(yaml.__file__)))' 2>/dev/null)"
+  ( cd "$d/skill" && env -i HOME="$d/home" PATH="$d/bin" PYTHONPATH="$ypath" OPENCLAW_OPENMONTAGE_DIR="$d/om" OPENCLAW_OPENMONTAGE_SHA="$(git -C "$d/om" rev-parse HEAD)" \
+      OPENCLAW_VIDEO_PIPELINE_MANIFEST="$d/manifest.json" SKILL47_APT_RETRY_SLEEP=0 "$@" bash "$d/skill/install.sh" > "$d/out.log" 2>&1; echo $? )
+}
+if command -v git >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  d="$(build47 ok 0 0)"; rc="$(run47 "$d")"
+  [ "$rc" = "78" ] && ok "(7) no-apt container: install exits 78 at the end" || bad "(7) expected 78, got $rc: $(tail -5 "$d/out.log")"
+  grep -q -- '--- Step 8: Install QC' "$d/out.log" && [ -f "$d/om/tools/graphics/kie_image.py" ] && [ -f "$d/om/.env" ] && [ -f "$d/om/config.yaml" ] && [ -f "$d/manifest.json" ] \
+    && ok "(7) Steps 4-8 ran: adapters, .env, budget config.yaml, QC" || bad "(7) a later step did not run: $(tail -8 "$d/out.log")"
+  [ -f "$d/VIDEO-PIPELINE-MANIFEST.json" ] && ok "(7) VIDEO-PIPELINE-MANIFEST.json placed" || bad "(7) manifest not placed"
+  grep -q 'NOT fully installed' "$d/out.log" && grep -q 'render' "$d/out.log" && ok "(7) the render limitation is recorded plainly" || bad "(7) limitation not stated"
+  # Step 6 failure (config.yaml cannot be written) exits non-zero and NOT 78
+  d="$(build47 s6 0 1)"; mkdir -p "$d/om/config.yaml"
+  rc="$(run47 "$d")"
+  [ "$rc" != "0" ] && [ "$rc" != "78" ] && ok "(7) a Step 6 failure exits non-zero (rc $rc), not 78" || bad "(7) Step 6 failure gave rc $rc"
+  # QC failure also non-zero, never 78
+  d="$(build47 qc 1 0)"; rc="$(run47 "$d")"
+  [ "$rc" = "1" ] && ok "(7) a Step 8 (QC) failure exits 1, not 78" || bad "(7) QC failure gave rc $rc"
+  # Control: provisioning succeeds -> exit 0 (no limitation)
+  d="$(build47 good 0 0)"; printf '#!/bin/sh\nexit 0\n' > "$d/skill/provision-render-deps.sh"; rc="$(run47 "$d")"
+  [ "$rc" = "0" ] && ok "(7 control) provisioning ok => exit 0" || bad "(7 control) rc $rc: $(tail -5 "$d/out.log")"
+else
+  bad "(7) git/python yaml unavailable: cannot run the install.sh fixture"
+fi
+# transient apt failure is retried and then reported as a normal failure
+d="$T/env-transient"; mkdir -p "$d"
+for tool in bash grep sed awk cat env sleep; do p="$(command -v $tool)"; ln -sf "$p" "$d/$tool"; done
+printf '#!/bin/sh\necho Linux\n' > "$d/uname"; printf '#!/bin/sh\necho 0\n' > "$d/id"
+printf '#!/bin/sh\necho "libc.so.6 => /lib/libc.so.6"\n' > "$d/ldconfig"
+printf '#!/bin/sh\necho "Err:1 http://mirror Temporary failure resolving" >&2\nexit 100\n' > "$d/apt-get"; chmod +x "$d"/*
+[ "$(PATH="$d" SKILL47_APT_RETRY_SLEEP=0 bash -c 'source "$1"; skill47_render_libs_not_installable_here' _ "$FN" >/dev/null 2>&1; echo $?)" = "1" ] \
+  && ok "(7) a transient apt-get update failure is NOT a permanent limitation" || bad "(7) transient apt failure treated as permanent"
 
 if [ "$fail" = 0 ]; then echo "RESULT: PASS"; exit 0; fi
 echo "RESULT: FAIL"; exit 1
