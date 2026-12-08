@@ -556,8 +556,8 @@
         "slide-submitter",
         "typography-architect"
       ],
-      "content_sha": "sha256:f8da4c2a685d7c272db66b2f8bff0b69e3b61b3d47a86bc9935a7f662b2e2dcc",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
+      "content_sha": "sha256:d09d84b43e1c798c70be4f80a75181dff091454424bc435d6bbb89963ae0db7b",
+      "content_hashed_at": "2026-12-08T02:53:37.536363+00:00"
     },
     "product-production": {
       "count": 4,
@@ -9634,16 +9634,16 @@
       "dept": "presentations",
       "title": "infographic-checklist — Independent Infographic QC Unit (Presentations)",
       "role_type": "specialist",
-      "word_count": 380,
-      "sop_count": 0,
+      "word_count": 1167,
+      "sop_count": 6,
       "sop_min": 1,
       "path": "templates/role-library/presentations/infographic-checklist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
-      "render_sha": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
-      "content_version": "1.0.1",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
+      "content_sha": "sha256:8844331f520a43aaeef7e5ac78e0825ede4fe05c097e67989cf537ae8a827a76",
+      "render_sha": "sha256:8844331f520a43aaeef7e5ac78e0825ede4fe05c097e67989cf537ae8a827a76",
+      "content_version": "1.0.2",
+      "content_hashed_at": "2026-12-08T02:53:37.536363+00:00"
     }
   ],
   "sops": [
@@ -12755,7 +12755,7 @@
       "path": "templates/role-library/presentations/roles/infographic-checklist.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
+      "hash": "sha256:8844331f520a43aaeef7e5ac78e0825ede4fe05c097e67989cf537ae8a827a76",
       "status": "supporting-document"
     },
     {

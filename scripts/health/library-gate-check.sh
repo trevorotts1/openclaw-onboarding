@@ -60,6 +60,11 @@ SIG = re.compile(
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)   # backup snapshot dirs are not departments
 NONROLE = {"sops", "_sops", "scripts", "memory", "roles"}        # not role folders ("roles" holds flat role files)
 SOPDIRS = {"sops", "_sops", "sop"}
+# An old department merge left folders named roles--from-<old-department>. Like roles/, each is a
+# CONTAINER of flat role documents (<role>.md) beside the old department's scaffold files, never one
+# role: it has no how-to.md of its own and must not be scored as a role folder. Every role document
+# inside is still checked (placeholder text AND the size floor), and its SOP/ subfolder is still walked.
+ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
 CORE = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md", "DREAMS.md", "ROSTER.md"}
 DIRECTOR = re.compile(r"director|head-of|chief-.+-officer|ai-ceo", re.IGNORECASE)
 SHOW = 15
@@ -156,8 +161,12 @@ def _visible(p):
     return not p.name.startswith((".", "_")) and not BAK.search(p.name)
 
 
+def _is_roles_container(r):
+    return r.is_dir() and _visible(r) and bool(ROLES_FROM.match(r.name))
+
+
 def _is_role_dir(r):
-    return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE \
+    return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE and not ROLES_FROM.match(r.name) \
         and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())
 
 
@@ -242,6 +251,14 @@ for label, dept, specialty_kids in depts:
             names.append(r.name)
             h = r / "how-to.md"
             files[h] = bad_reason(h, True) if h.is_file() else "missing how-to.md"
+    for r in sorted(dept.iterdir()):
+        if r.name in specialty_kids or not _is_roles_container(r):
+            continue
+        for f in sorted(r.glob("*.md")):
+            # role documents only: the old department's scaffold files (IDENTITY.md ...) are not roles
+            if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
+                names.append(f.stem)
+                files.setdefault(f, bad_reason(f, True))
     roles_sub = dept / "roles"
     if roles_sub.is_dir():
         for f in sorted(roles_sub.glob("*.md")):

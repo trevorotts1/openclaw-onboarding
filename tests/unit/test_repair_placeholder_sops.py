@@ -161,68 +161,68 @@ class TestRepairPlaceholderSops(_Box):
                            capture_output=True, text=True, env=self.env, timeout=60)
         self.assertEqual(r.returncode, 2)
 
-class TestMergeLeftoverRetirement(_Box):
-    """roles--from-<old-department> folders with no how-to.md are archived, never deleted."""
+class TestRolesFromContainers(_Box):
+    """roles--from-<old-department> folders are containers of role documents: nothing moves."""
 
-    def leftover(self, parent, name="roles--from-old-dept", how_to=False):
+    def container(self, parent, name="roles--from-old-dept", thin_doc=None):
         d = self.depts / parent / name
         (d / "SOP").mkdir(parents=True)
         (d / "IDENTITY.md").write_text("# Identity\n")
-        (d / "01-old-head.md").write_text("Real role document.\n" * 50)
+        (d / "01-old-head.md").write_text("Real role document.\n" * 200)
+        if thin_doc:
+            (d / thin_doc[0]).write_text(thin_doc[1])
         (d / "SOP" / "00-INDEX.md").write_text("# Index\n")
-        if how_to:
-            (d / "how-to.md").write_text(REAL.format(t="Kept"))
         return d
 
-    def retired(self, parent):
-        r = self.depts / parent / ".retired"
-        return sorted(p for p in r.iterdir()) if r.is_dir() else []
+    def tree(self):
+        return sorted(str(p.relative_to(self.depts)) for p in self.depts.rglob("*"))
 
-    def test_flat_and_container_leftovers_are_archived_with_every_file(self):
-        flat = self.leftover("publishing-studio")
-        nested = self.leftover("marketing-growth/communications")
+    def test_nothing_is_moved_hidden_or_retired(self):
+        self.container("publishing-studio")
+        self.container("marketing-growth/communications")
         self.put("publishing-studio", "01-editor", REAL.format(t="Editor"))
+        before = self.tree()
         r = self.run_repair("--json")
-        counts = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(counts["merge_leftovers_retired"], 2, counts)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertFalse(flat.exists())
-        self.assertFalse(nested.exists())
-        (flat_arch,) = self.retired("publishing-studio")
-        (nested_arch,) = self.retired("marketing-growth/communications")
-        for arch in (flat_arch, nested_arch):
-            self.assertTrue(arch.name.startswith("roles--from-old-dept-"), arch.name)
-            self.assertTrue((arch / "01-old-head.md").is_file(), "nothing may be lost")
-            self.assertTrue((arch / "SOP" / "00-INDEX.md").is_file())
-        self.assertTrue((self.depts / "publishing-studio" / "01-editor" / "how-to.md").is_file())
+        self.assertEqual(before, self.tree(), "no file or folder may move, appear or vanish")
+        self.assertFalse(any(".retired" in x for x in self.tree()))
+        self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["role_documents_checked"], 2)
 
-    def test_folder_with_a_how_to_is_a_real_role_and_stays(self):
-        d = self.leftover("publishing-studio", how_to=True)
+    def test_thin_role_document_gets_real_library_content_and_old_text_is_kept(self):
+        old = "Bugs department SOP index, a short original.\n"
+        d = self.container("healer", "roles--from-bugs", ("bugs-department-sops.md", old))
         r = self.run_repair("--json")
-        counts = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(counts["merge_leftovers_retired"], 0, counts)
-        self.assertTrue(d.is_dir())
-        self.assertEqual(self.retired("publishing-studio"), [])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (d / "bugs-department-sops.md").read_text()
+        self.assertGreaterEqual(len(text.encode()), 3072)
+        self.assertIn("Kept from the original role document", text)
+        self.assertIn(old.strip(), text)
+        self.assertTrue((d / "01-old-head.md").is_file() and (d / "SOP" / "00-INDEX.md").is_file())
+
+    def test_thin_document_with_no_library_template_is_reported_not_changed(self):
+        d = self.container("healer", "roles--from-bugs", ("no-such-role-anywhere.md", "short\n"))
+        r = self.run_repair()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("REVIEW", r.stdout)
+        self.assertEqual((d / "no-such-role-anywhere.md").read_text(), "short\n")
 
     def test_dry_run_and_second_run(self):
-        self.leftover("publishing-studio")
+        self.container("healer", "roles--from-bugs", ("bugs-department-sops.md", "short\n"))
         before = self.snapshot()
         r = self.run_repair("--dry-run")
-        self.assertIn("WOULD RETIRE", r.stdout)
+        self.assertIn("WOULD FILL role document", r.stdout)
         self.assertEqual(before, self.snapshot())
         self.run_repair()
         after_first = self.snapshot()
-        r2 = self.run_repair("--json")
-        self.assertEqual(json.loads(r2.stdout.strip().splitlines()[-1])["merge_leftovers_retired"], 0)
+        self.run_repair()
         self.assertEqual(after_first, self.snapshot(), "second run must change nothing")
 
-    def test_a_symlinked_alias_is_never_moved(self):
-        real = self.leftover("marketing-growth/publishing-studio")
-        alias = self.depts / "publishing-studio"
-        alias.symlink_to(real.parent, target_is_directory=True)
+    def test_a_stub_how_to_inside_a_container_is_an_aggregate_stub(self):
+        d = self.container("healer", "roles--from-bugs")
+        (d / "how-to.md").write_text(STUB_HYPHEN.format(t="Bugs"))
         self.run_repair()
-        self.assertTrue(alias.is_symlink())
-        self.assertEqual(len(self.retired("marketing-growth/publishing-studio")), 1)
+        self.assertFalse((d / "how-to.md").exists())
+        self.assertTrue((d / "01-old-head.md").is_file())
 
 
 if __name__ == "__main__":

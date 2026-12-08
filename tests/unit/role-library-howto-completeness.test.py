@@ -13,7 +13,11 @@ pull request instead of on every client box:
   1. every role listed in role-library/_index.json exists, is at least 3072 bytes and
      carries no placeholder signature in its first 600 bytes;
   2. every committed how-to.md (not a symbolic link) meets the same two tests;
-  3. every committed role folder (holds IDENTITY.md and an SOP/ folder) holds a how-to.md.
+  3. every committed role folder (holds IDENTITY.md and an SOP/ folder) holds a how-to.md,
+     except a roles--from-<old-department> folder: that is a CONTAINER of flat role
+     documents (like roles/), so each role document inside it (every .md that is not one
+     of the old department's scaffold files) must meet the same two tests instead.
+     The gate treats the folder that way, and the repair never moves it.
 
 The signature list and the two thresholds are copied from library-gate-check.sh and are
 cross-checked against it below, so this guard can never drift looser than the gate.
@@ -38,6 +42,11 @@ SIG = re.compile(
     r"|\[\s*step\s+\d+\s*[-–—]\s*to be personalized"
     r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
     re.IGNORECASE)
+
+
+ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
+SCAFFOLD = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md",
+            "DREAMS.md", "ROSTER.md", "how-to.md"}
 
 
 def why_bad(path):
@@ -93,8 +102,23 @@ def problems_for_repo():
     for rel in files:
         if rel.endswith("/IDENTITY.md"):
             folder = rel[: -len("/IDENTITY.md")]
+            if ROLES_FROM.match(folder.rsplit("/", 1)[-1]):
+                continue  # a container of role documents: judged in check 4
             if folder in sop_dirs and not (ROOT / folder / "how-to.md").exists():
                 found.append("%s: role folder has no how-to.md" % folder)
+    # 4. every role document inside a committed roles--from-* container
+    for rel in files:
+        parts = rel.split("/")
+        if len(parts) < 2 or not ROLES_FROM.match(parts[-2]) or not rel.endswith(".md"):
+            continue
+        if parts[-1] in SCAFFOLD or "/SOP/" in rel:
+            continue
+        path = ROOT / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        reason = why_bad(path)
+        if reason:
+            found.append("%s: role document in a roles--from-* container: %s" % (rel, reason))
     return sorted(set(found))
 
 
@@ -106,7 +130,7 @@ def main():
     if "MIN_BYTES = %d" % MIN_BYTES not in gate or "HEAD = %d" % HEAD not in gate:
         failures.append("library-gate-check.sh thresholds changed; update MIN_BYTES/HEAD here")
     for needle in ("PENDING\\W{0,4}FILL FROM LIBRARY", "how-to\\.md \\(stub\\)",
-                   "to be personalized based on research", "ROUTED\\W{1,6}WORK HANDLED BY GENERAL-TASK"):
+                   "to be personalized based on research", "\\[\\s*step\\s+\\d+", "ROUTED\\W{1,6}WORK HANDLED BY GENERAL-TASK"):
         if needle not in gate:
             failures.append("library-gate-check.sh no longer carries signature %r" % needle)
 
@@ -122,6 +146,29 @@ def main():
         if why_bad(bad_stub) != "placeholder text" or not (why_bad(bad_thin) or "").startswith("thin") \
                 or why_bad(good) is not None:
             failures.append("the judge does not tell a placeholder, a thin file and a real playbook apart")
+
+    # Control 3: the real gate, run on a fixture, treats a roles--from-* folder as a container of
+    # role documents: a real document passes, a thin one is named, and no how-to.md is demanded.
+    with tempfile.TemporaryDirectory() as t:
+        dd = Path(t) / "departments"
+        (dd / "alpha" / "00-director-of-alpha").mkdir(parents=True)
+        (dd / "alpha" / "00-director-of-alpha" / "how-to.md").write_text("# Director\n" + "a real line of procedure.\n" * 200)
+        box = dd / "alpha" / "roles--from-old"
+        (box / "SOP").mkdir(parents=True)
+        (box / "IDENTITY.md").write_text("# Identity\n")
+        (box / "01-old-head.md").write_text("# Old head\n" + "a real line of procedure.\n" * 200)
+
+        def run_gate():
+            r = subprocess.run(["bash", str(GATE), "--departments-dir", str(dd), "--workspace", t],
+                               capture_output=True, text=True, timeout=120)
+            return next((l for l in r.stdout.splitlines() if "placeholder-files" in l), r.stdout + r.stderr)
+
+        if "placeholder-files: PASS" not in run_gate():
+            failures.append("the gate rejects a roles--from-* container of real role documents")
+        (box / "02-thin.md").write_text("too short\n")
+        verdict = run_gate()
+        if "placeholder-files: FAIL" not in verdict:
+            failures.append("the gate does not check the role documents inside a roles--from-* container")
 
     # The real check.
     failures.extend(problems_for_repo())

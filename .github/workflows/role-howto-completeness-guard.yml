@@ -5,8 +5,8 @@ name: role-howto-completeness-guard
 # the front-door health check on a box update. This makes shipping one un-mergeable.
 # Static file checks only: no model, no network, finishes in seconds.
 #
-# Also runs the repair's own unit test, which proves the merge-leftover retirement
-# (roles--from-* folders are archived to .retired/, never deleted) keeps working.
+# Also runs the repair's own unit test, which proves a roles--from-* folder is treated as a
+# container of role documents and nothing in it is ever moved, hidden or retired.
 
 on:
   push:

@@ -17,19 +17,22 @@ boilerplate:
   3. DELETE aggregate department-level stubs: a stub how-to.md sitting directly in a
      department folder or in a non-role container folder (sops/, scripts/, ...). Those
      belong to no role and nothing reads them.
-  4. RETIRE merge leftovers: a folder named roles--from-<old-department> that has no
-     how-to.md. Those are what an old department merge left behind: the old department's
-     scaffold files plus loose role documents, never a role folder. The library gate scores
-     any folder holding an IDENTITY.md as a role and fails it for the missing how-to.md.
-     The folder is MOVED (never deleted) to <parent>/.retired/<name>-<UTC timestamp>/,
-     the same archive-never-delete rule retire-confirmed-decline.sh follows. Hidden
-     folders are invisible to the gate, and every file is still on disk.
+  4. CONTAINERS OF ROLE DOCUMENTS: a folder named roles--from-<old-department> (what an old
+     department merge left behind) is treated exactly like roles/: a folder of flat role
+     documents (<role>.md) beside the old department's scaffold files, never a role folder of
+     its own. Nothing is moved, hidden, archived or retired. Each role document inside is
+     checked for placeholder text and the 3072-byte floor; one that fails is given the real
+     content of the same-named library template. The old text is never lost: when it is not
+     already the start of the template it is kept in full under a "kept from the original"
+     heading. A stub how-to.md directly inside such a folder is deleted like any aggregate stub.
 
 Safety: a how-to.md is touched only when it is content-verified as boilerplate (stub
 signature in its title line, under the 3072-byte substance floor, no real body text).
 A file that merely mentions a signature, or has real content under a stub header, is
 reported as "needs manual review" and left alone. Symlinked how-to.md files are never
-touched. Nothing but how-to.md files and <company>/SOP-NEEDED.json is ever written;
+touched. Nothing but how-to.md files, thin or placeholder role documents inside roles--from-* folders
+and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
+an aggregate stub how-to.md;
 openclaw.json is never read or written. Idempotent: a second run changes nothing.
 
 Usage:
@@ -39,7 +42,7 @@ Default applies the repair; --dry-run reports what would change and writes nothi
 (--apply is accepted as the explicit form of the default).
 
 EXIT CODES: 0 = no placeholder left; 3 = roles still need authoring (run
-author-missing-sops.py --apply) or need manual review; 2 = departments dir not found.
+author-missing-sops.py --apply), need manual review, or a write failed; 2 = departments dir not found.
 """
 import argparse
 import importlib.util
@@ -62,6 +65,10 @@ TAG = "[repair-placeholder-sops]"
 CUTOFF, LIBRARY_CUTOFF = 0.6, 0.85  # same matcher floors fill-pending-howtos.py ships
 # Both signatures every stub writer ever emitted (dash-free tail shared by all PENDING
 # headers) -- the same two verify-wiring.sh STUB_MARKERS test.
+GATE_SIG = re.compile(  # the library gate's own signatures (scripts/health/library-gate-check.sh SIG)
+    r"PENDING\W{0,4}FILL FROM LIBRARY|how-to\.md \(stub\)|to be personalized based on research"
+    r"|\[\s*step\s+\d+\s*[-\u2013\u2014]\s*to be personalized|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
+    re.IGNORECASE)
 STUB_SIG = re.compile(r"FILL FROM LIBRARY|how-to\.md \(stub\)")
 # Folders that hold no role: a stub how-to.md directly inside one is an aggregate stub.
 CONTAINERS = {"_archive", "_index", "_compliance_audit", "_pending_rewrite", "_stage1_drafts",
@@ -215,6 +222,14 @@ def library_fill(dept_dir, title, desc):
     return header + filled + keep, f"{how}: {entry['dept']}/{entry['slug']}"
 
 
+ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
+
+
+def is_container(name):
+    """A folder that holds no role of its own: a named container or a roles--from-* merge folder."""
+    return name.lower() in CONTAINERS or bool(ROLES_FROM.match(name))
+
+
 def iter_candidates(ddir, depts):
     """(dept_dir, kind, how_to_path); kind is 'role' or 'aggregate'."""
     for dept in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".")
@@ -224,55 +239,95 @@ def iter_candidates(ddir, depts):
         yield dept, "aggregate", dept / "how-to.md"
         for sub in sorted(p for p in dept.iterdir() if p.is_dir() and not p.name.startswith(".")
                           and ".bak" not in p.name and p.name.lower() not in NOT_ROLES):
-            yield dept, ("aggregate" if sub.name.lower() in CONTAINERS else "role"), sub / "how-to.md"
+            yield dept, ("aggregate" if is_container(sub.name) else "role"), sub / "how-to.md"
 
 
-MERGE_LEFTOVER = re.compile(r"^roles--from-.+")
+SCAFFOLD = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md",
+            "DREAMS.md", "ROSTER.md", "how-to.md"}
 
 
-def iter_merge_leftovers(ddir, depts):
-    """Real (non-symlink) roles--from-* folders without a how-to.md, one level inside a
-    department folder (flat layout) or two levels inside (department container/specialty)."""
+def iter_role_documents(ddir, depts):
+    """(department, roles--from-* folder, role document) for every flat role document, in the flat
+    layout (one level inside a department) and the container layout (two levels inside)."""
     def visible_dirs(parent):
         return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink()
                       and not p.name.startswith(".") and ".bak" not in p.name)
+    folders = []
     for dept in visible_dirs(ddir):
         if depts and dept.name not in depts:
             continue
         for sub in visible_dirs(dept):
-            if MERGE_LEFTOVER.match(sub.name):
-                yield dept, sub
+            if ROLES_FROM.match(sub.name):
+                folders.append((dept, sub))
             else:
-                for leaf in visible_dirs(sub):
-                    if MERGE_LEFTOVER.match(leaf.name):
-                        yield sub, leaf
+                folders += [(sub, leaf) for leaf in visible_dirs(sub) if ROLES_FROM.match(leaf.name)]
+    for dept, folder in folders:
+        for f in sorted(folder.glob("*.md")):
+            if f.is_file() and not f.is_symlink() and f.name not in SCAFFOLD:
+                yield dept, folder, f
 
 
-def retire_merge_leftovers(ddir, depts, apply, counts):
-    """Archive roles--from-* merge leftovers to <parent>/.retired/<name>-<ts>/ (never delete)."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    for parent, folder in iter_merge_leftovers(ddir, depts):
-        rel = f"{parent.name}/{folder.name}"
-        if (folder / "how-to.md").exists() or (folder / "how-to.md").is_symlink():
-            continue  # it has a playbook: not a leftover, the gate scores it as a real role
-        counts["merge_leftovers_retired"] += 1
-        dest = parent / ".retired" / f"{folder.name}-{stamp}"
-        log(f"{'RETIRE' if apply else 'WOULD RETIRE'} merge leftover {rel} -> .retired/{dest.name}")
+def role_doc_problem(path):
+    """Why a role document is not real content (same tests as library-gate-check.sh), or None."""
+    size = path.stat().st_size
+    head = path.read_bytes()[:600].decode("utf-8", "ignore")
+    if size == 0 or not head.strip():
+        return "empty"
+    if GATE_SIG.search(head):
+        return "placeholder text"
+    if size < fpm.MIN_BYTES:
+        return f"thin ({size} bytes)"
+    return None
+
+
+def library_doc_for(stem, dept_name):
+    """The role-library template whose slug is this document's name, or None."""
+    skill_dir = crw._resolve_skill_dir()
+    hits = [e for by_key in crw._build_library_index(skill_dir).values() for e in by_key.values()
+            if e.get("slug") == stem]
+    hits.sort(key=lambda e: crw.normalize_dept(e.get("dept", "")) != crw.normalize_dept(dept_name))
+    for e in hits:
+        doc = skill_dir / e.get("path", "")
+        if not doc.is_file():
+            doc = skill_dir / "templates" / "role-library" / e["dept"] / f"{e['slug']}.md"
+        if doc.is_file() and doc.stat().st_size >= fpm.MIN_BYTES:
+            return doc
+    return None
+
+
+def fill_role_documents(ddir, depts, apply, counts):
+    """Give every thin or placeholder role document inside a roles--from-* folder real content.
+    Nothing moves; the old text is kept (see the module docstring, step 4)."""
+    for dept, folder, doc in iter_role_documents(ddir, depts):
+        counts["role_documents_checked"] += 1
+        why = role_doc_problem(doc)
+        if why is None:
+            continue
+        rel = f"{dept.name}/{folder.name}/{doc.name}"
+        tpl = library_doc_for(doc.stem, dept.name)
+        if tpl is None:
+            counts["needs_manual_review"] += 1
+            log(f"REVIEW {rel}: {why} and no library template named {doc.stem} -- left untouched")
+            continue
+        counts["role_documents_filled"] += 1
+        log(f"{'FILLED' if apply else 'WOULD FILL'} role document {rel} ({why}) from library {tpl.name}")
         if not apply:
             continue
         try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(folder, dest)
+            old, new = read(doc), read(tpl)
+            if old.strip() and not new.startswith(old.rstrip()):
+                new = new.rstrip() + "\n\n## Kept from the original role document\n\n" + old.strip() + "\n"
+            write_atomic(doc, new)
         except OSError as e:
-            counts["merge_leftovers_retired"] -= 1
+            counts["role_documents_filled"] -= 1
             counts["errors"] += 1
-            log(f"ERROR {rel}: could not archive ({e})")
+            log(f"ERROR {rel}: {e}")
 
 
 def repair(ddir, manifest, depts, apply):
     c = dict(scanned=0, placeholders=0, filled_from_library=0, handed_to_authoring=0,
              already_awaiting_authoring=0, aggregate_stubs_deleted=0, needs_manual_review=0,
-             skipped_symlink=0, merge_leftovers_retired=0, errors=0)
+             skipped_symlink=0, role_documents_checked=0, role_documents_filled=0, errors=0)
     for dept, kind, how_to in iter_candidates(ddir, depts):
         if not (how_to.is_file() or how_to.is_symlink()):
             continue
@@ -325,7 +380,7 @@ def repair(ddir, manifest, depts, apply):
         except (OSError, ValueError, KeyError) as e:
             c["errors"] += 1
             log(f"ERROR {rel}: {e}")
-    retire_merge_leftovers(ddir, depts, apply, c)
+    fill_role_documents(ddir, depts, apply, c)
     return c
 
 
@@ -349,7 +404,7 @@ def main(argv=None):
     counts = repair(ddir, manifest, set(a.dept or []), apply)
     if apply:
         manifest.save()
-    left = counts["handed_to_authoring"] + counts["already_awaiting_authoring"] + counts["needs_manual_review"]
+    left = counts["handed_to_authoring"] + counts["already_awaiting_authoring"] + counts["needs_manual_review"] + counts["errors"]
     log(" ".join(f"{k}={v}" for k, v in counts.items()) + ("" if apply else " -- DRY RUN, nothing written"))
     if counts["handed_to_authoring"] + counts["already_awaiting_authoring"]:
         log("next: author-missing-sops.py --apply  (authors the rest with the box's own default model)")
