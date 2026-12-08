@@ -663,9 +663,9 @@ class ShellBlock(Base):
              "HOME": str(self.box.tmp), "FLEET_PREFLIGHT_NO_SEND": "1", **env}
         return subprocess.run(["bash", str(f)], capture_output=True, text=True, env=e)
 
-    def test_paused_box_prints_the_marker_exits_0_and_runs_nothing_after(self):
+    def test_paused_box_prints_the_marker_exits_75_and_runs_nothing_after(self):
         r = self.run_block(FLEET_PREFLIGHT_FREE_BYTES="1")
-        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.returncode, 75)   # EX_TEMPFAIL: paused is never "exit 0, update done"
         self.assertIn("FLEET-PREFLIGHT-PAUSED: storage", r.stdout)
         self.assertNotIn("__AFTER__", r.stdout)
 
