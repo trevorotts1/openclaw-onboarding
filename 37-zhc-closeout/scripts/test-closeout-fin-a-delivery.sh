@@ -229,6 +229,10 @@ seed_state() {
                              status: "verified", checkedAt: "2026-06-01T00:00:00Z",
                              unmetRequirements: [], inputDigest: "fixture", artifactDigest: "fixture"},
     commandCenterStatus: "done", commandCenterUrl: "https://cc.example.test/",
+    commandCenterBuildFresh: true, commandCenterWorkspacesSeeded: true,
+    commandCenterDepartmentsSynced: true, commandCenterMdContentSynced: true,
+    commandCenterDashboardContentSeeded: true, commandCenterDeptRuntimeParity: true,
+    commandCenterTenantReady: true,
     closeoutStatus: "pending", departments: [], qualityHeld: [], qualityRatings: {}
   }' > "$STATE"
 }
@@ -361,7 +365,7 @@ FIN_SKIP_SMOKE=0 FIN_KIE=fixture-kie FIN_NOTION=fixture-notion run_box "$BOX2" "
 c2_status="$(jq -r '.closeoutStatus // "absent"' "$ST2")"
 case "$c2_status" in
   done) pass "C2b a provider-probe warning does not fail or block the closeout: it reaches done (status=$c2_status)" ;;
-  *) fail "C2b closeoutStatus=$c2_status (with every key present and only a warning, the closeout must reach done)" ;;
+  *) fail "C2b closeoutStatus=$c2_status (with every key present and only a warning, the closeout must reach done; partialReason=$(jq -c '.closeoutPartialReason // .closeoutPartialArtifacts // null' "$ST2"))" ;;
 esac
 jq -e '(.closeoutPartialArtifacts // []) | any(. == "provider-probe" or . == "routing")' "$ST2" >/dev/null 2>&1 \
   && fail "C2b a warning leg was counted as a soft failure (listed as a partial artifact)" || pass "C2b the provider-probe warning is not counted as a soft failure"
