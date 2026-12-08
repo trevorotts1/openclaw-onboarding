@@ -7159,6 +7159,29 @@ u009_presentations_sync_check() {
     _untracked="$(printf '%s' "${_untracked:-0}" | tr -d '[:space:]')"
 
     _preserved=""
+    # ONB-CCLEFTOVERS: an interrupted earlier git operation (merge/rebase/cherry-pick/revert in
+    # progress, unmerged index) is WORK TO DO, not a state to wave through: the refresh gate
+    # clears it (client edits kept on a cc-rescue branch) and the refresh then proceeds. Return 1
+    # so a re-roll on a box already stamped current does not exit before that gate runs.
+    _lo_gd="$(git -C "$_d" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_lo_gd" ] && { [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      _lo_op_live=0
+      if [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; then _lo_op_live=1; fi
+      if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] && [ "$_lo_op_live" = 0 ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — no unfinished git operation is left in the checkout any more, but a marker from an earlier FAILED recovery is still there (marker onboarding-cc-leftover-unresolved); the refresh clears that stale marker in this roll and then continues."
+      elif [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout and an earlier recovery of it FAILED (marker onboarding-cc-leftover-unresolved); the refresh retries the recovery in this roll and does NOT refresh Command Center until it succeeds."
+      else
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh tries to clear it in this roll (the client's edits are saved on a rescue branch first). If that recovery cannot finish, Command Center is NOT refreshed and the next roll retries it."
+      fi
+      _cc_write_marker "$_marker" "dirty" "$_d" "$_head" ""
+      return 1
+    fi
     if [ -n "$_dirty" ]; then
       # Local edits only block when upstream touched the same files.
       _ov=""; _ov_rc=2
@@ -7890,6 +7913,7 @@ print(state + " " + str(len(headers)))
         # is load-bearing (the probe's own comment: "uncommitted work on a
         # client box is load-bearing") — do NOT reset it; report and let the
         # full pass (which also refuses to touch it) surface the same state.
+        # >>> CC-FASTPATH-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
         for _fast_p in "${CC_APP_DIR:-}" "${BLACKCEO_COMMAND_CENTER_ROOT:-}" \
                       "$HOME/projects/command-center" "/data/projects/command-center" \
                       "$HOME/projects/blackceo-command-center" \
@@ -7900,6 +7924,16 @@ print(state + " " + str(len(headers)))
           [ -d "$_fast_p/.git" ] || continue
           _fast_remote="$(git -C "$_fast_p" remote get-url origin 2>/dev/null || true)"
           case "$_fast_remote" in *command-center*) : ;; *) continue ;; esac
+          # ONB-CCLEFTOVERS: an unfinished earlier git operation, or a marker left by a recovery that
+          # failed, means the checkout is NOT fast-forwarded here (the full pass retries the recovery).
+          _fast_gd="$(git -C "$_fast_p" rev-parse --absolute-git-dir 2>/dev/null || true)"
+          if [ -n "$_fast_gd" ] && { [ -e "$_fast_gd/onboarding-cc-leftover-unresolved" ] \
+               || [ -e "$_fast_gd/MERGE_HEAD" ] || [ -d "$_fast_gd/rebase-merge" ] || [ -d "$_fast_gd/rebase-apply" ] \
+               || [ -e "$_fast_gd/CHERRY_PICK_HEAD" ] || [ -e "$_fast_gd/REVERT_HEAD" ] \
+               || [ -n "$(git -C "$_fast_p" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+            echo "    [fast-path] CC checkout $_fast_p has an unfinished earlier git operation (or a failed-recovery marker) — NOT fast-forwarded; the full pass retries the recovery."
+            break
+          fi
           # TRACKED changes only — the canonical spelling, inline because this
           # block is extracted verbatim and sourced standalone by
           # tests/unit/content-recheck-convergence-probes.test.sh.
@@ -7933,6 +7967,7 @@ print(state + " " + str(len(headers)))
           fi
           break
         done
+        # <<< CC-FASTPATH-END
         # --- the Command Center DB both SOP repairs below read ---------------
         # The shared resolver (shared-utils/resolve_db.py) is the DB the running
         # CC uses: env/.env.local first, 0-byte decoys skipped, layout candidates
@@ -13386,12 +13421,56 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # is extracted verbatim and sourced standalone by
     # scripts/test-updater-traps-1-and-3.sh. A tree whose only difference is
     # untracked files pulls fine, so it is refreshed, not skipped.
+    # >>> CC-GATE-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
+    # ONB-CCLEFTOVERS: an interrupted earlier update (unmerged index, merge/rebase/cherry-pick in
+    # progress, stash-pop conflict) is tracked dirt to the gate below, so the refresh used to be
+    # SKIPPED and the installer's own recovery never ran. Run the SAME recovery first (the client's
+    # edits go to a cc-rescue/<stamp> branch plus copies; untracked files are never touched). The gate
+    # below is unchanged: ordinary uncommitted client edits are still judged exactly as before.
+    _CC_LEFTOVER_LIB="$(dirname "$_CC_RUN_INSTALL")/cc-leftover-lib.sh"
+    _CC_LEFTOVER_FAILED=0
+    _CC_GD="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_CC_GD" ] && [ ! -f "$_CC_LEFTOVER_LIB" ] && [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ]; then
+      # a failed recovery left its marker and the recovery code is not here: fail CLOSED
+      _CC_LEFTOVER_FAILED=1
+    fi
+    if [ -f "$_CC_LEFTOVER_LIB" ] && [ -n "$_CC_GD" ] \
+       && { [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ] || [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+            || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+            || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      _CC_LEFTOVER_FAILED=1
+      _CC_LO_OP_LIVE=0
+      if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+         || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OP_LIVE=1; fi
+      if ( log() { printf '%s [%-5s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LOG_FILE"; }
+           source "$_CC_LEFTOVER_LIB" && cc_recover_interrupted_state "$_CC_DIR" ) >>"$LOG_FILE" 2>&1; then
+        _CC_LEFTOVER_FAILED=0
+        if [ "$_CC_LO_OP_LIVE" = 1 ]; then
+          echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
+        else
+          echo "  Command Center checkout had only a stale marker from an earlier failed recovery (no unfinished git operation was left) — the marker was cleared before the refresh."
+        fi
+      else
+        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — no client edit was lost; the refresh is SKIPPED." >&2
+      fi
+      if [ -s "$_CC_GD/onboarding-cc-leftover-note.txt" ]; then
+        while IFS= read -r _cc_lo_line; do
+          [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+        done < "$_CC_GD/onboarding-cc-leftover-note.txt"
+        rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      fi
+    fi
     _CC_DIRTY_STATUS="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -v '^??' || true)"
     _CC_UNTRACKED_N="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -c '^??' || true)"
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
-    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || \
-      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
-    if [ -n "$_CC_DIRTY_STATUS" ]; then
+    if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+      # The recovery could not finish. The leftover is now plain tracked dirt, so the ordinary overlap
+      # check below could let a fast-forward and a deploy through (with conflict markers still in the
+      # live tree). A failed recovery always takes the SKIP branch; it never reaches that check.
+      [ -n "$_CC_DIRTY_STATUS" ] || _CC_DIRTY_STATUS="(an unfinished earlier git operation that could not be cleared safely)"
+    elif [ -n "$_CC_DIRTY_STATUS" ]; then
       # Local edits only block when upstream touched the same files; otherwise
       # the installer's ff merge keeps them (it never resets or stashes).
       _CC_OV=""; _CC_OV_RC=2
@@ -13404,9 +13483,35 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         _CC_DIRTY_STATUS=""
       fi
     fi
+    # Said only when the refresh really proceeds: never directly before a "refresh SKIPPED".
+    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ -n "$_CC_DIRTY_STATUS" ] || \
+      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ -n "$_CC_DIRTY_STATUS" ]; then
-      echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
-      echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
+        # Only claim what is true right now: the lines are built from the CUMULATIVE marker (every rescue
+        # branch any failed attempt made, every file an attempt really returned to the committed version)
+        # and the live git refs, never from the newest attempt alone.
+        _CC_LO_MARK="$_CC_GD/onboarding-cc-leftover-unresolved"
+        _CC_LO_TXT=""; _CC_LO_BRS=""
+        if [ -f "$_CC_LEFTOVER_LIB" ]; then
+          _CC_LO_TXT="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_skip_text "$_CC_DIR" ) 2>/dev/null || true )"
+          _CC_LO_BRS="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_branch_list "$_CC_DIR" ) 2>/dev/null || true )"
+        fi
+        _CC_LO_OPEN=0
+        if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+           || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+           || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OPEN=1; fi
+        if [ -n "$_CC_LO_TXT" ]; then
+          printf '%s\n' "$_CC_LO_TXT" | sed 's/^/    /' >&2
+        else
+          echo "    The earlier failed recovery's marker $_CC_LO_MARK lists what it saved and changed; the recovery code is not available here to read it, so read it before touching the checkout." >&2
+        fi
+        echo "    The updater retries the recovery on every roll and does not refresh Command Center until it succeeds." >&2
+      else
+        echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
+        echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      fi
       printf '%s\n' "$_CC_DIRTY_STATUS" | head -n 10 | sed 's/^/      /' >&2
       if [ -n "${_CC_OV:-}" ]; then
         echo "    BLOCKED BY (modified locally AND changed upstream):" >&2
@@ -13414,10 +13519,22 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       fi
       echo "    REMEDIATION: on this box, run:" >&2
       echo "      cd \"$_CC_DIR\" && git status --short" >&2
-      echo "      git stash                    # to park the changes, OR" >&2
-      echo "      git add -A && git commit      # to keep them" >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        if [ -n "$_CC_LO_BRS" ]; then
+          while IFS= read -r _cc_lo_b; do
+            [ -z "$_cc_lo_b" ] || echo "      git show $_cc_lo_b   # the client's edits are saved on this branch and in .client-preserved/" >&2
+          done <<EOF_CC_LO_BRS
+$_CC_LO_BRS
+EOF_CC_LO_BRS
+        fi
+        [ "$_CC_LO_OPEN" != "1" ] || echo "      then finish or abandon the unfinished git operation by hand (or leave it: the next roll retries the recovery)" >&2
+      else
+        echo "      git stash                    # to park the changes, OR" >&2
+        echo "      git add -A && git commit      # to keep them" >&2
+      fi
       echo "    then re-run the updater to pick up the Command Center refresh." >&2
       echo "    Skills content is current; the rest of this update continues normally." >&2
+    # <<< CC-GATE-END
     else
       # CONTRACT CHECK (WARN-only on an update roll). The CC ships
       # scripts/openclaw-contract-check.mjs, which proves the config/runtime
@@ -13472,6 +13589,12 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
           echo "  ⚠ NOTE FOR OPERATOR (Command Center branch): $(cat "$_CC_BRANCH_NOTE_FILE")"
         fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+          done < "$_CC_LEFTOVER_NOTE_FILE"
+        fi
         # Refresh outcome and parity outcome are separate facts. The installer
         # no longer fails an --update-only roll on a parity finding, so surface
         # it here as its own line instead of letting a green refresh imply a
@@ -13503,6 +13626,12 @@ except Exception:
           echo "PENDING: skills content is current; interview launch prerequisites remain unresolved (this is not proof of a failed app deployment)." >&2
           echo "         Read the client-scoped interviewLaunch receipt and $OC_WORKSPACE_DEFAULT/.command-center-install.log; resume through this updater." >&2
           exit 8
+        fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line" >&2
+          done < "$_CC_LEFTOVER_NOTE_FILE"
         fi
         echo "FATAL: Command Center refresh failed or rolled back; skills content is current but CC web-app is NOT fully refreshed." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run the updater." >&2
