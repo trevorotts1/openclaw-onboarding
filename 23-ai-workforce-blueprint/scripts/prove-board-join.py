@@ -352,18 +352,22 @@ def read_chosen_for_company(company_dir, build_state=None):
 
 # ── LAYER 2: PROVISIONED ──────────────────────────────────────────────────────
 def _container_director_names():
-    """Names of the ten department containers' OWN Director role folders
-    (``00-director-of-<department-id>``). The ten-department migration keeps that
-    role folder inside its container AND links it back at the top of the
-    departments dir as a compatibility link, so it is listed twice. It is a ROLE of
-    the container, never a department the client chose: counting it produced 10
-    phantom PROVISIONED_NOT_CHOSEN / PROVISIONED_NOT_DISPLAYED entries (ZHE-DRIFT:
-    Donna Izzard, 30 chosen vs 77 provisioned = 30 + 37 stray + 10 director folders).
-    Only these exact ten names are excluded; a client's own folder is still counted."""
+    """Names of the ten PHYSICAL department containers' OWN Director role folders
+    (``00-director-of-<container>``). The ten-department migration keeps that role
+    folder inside its container, and ``iter_specialties`` therefore returns it as a
+    specialty from inside the container (department_layout.py, container branch);
+    the compatibility link at the top of the departments dir points at the same
+    folder. It is a ROLE of the container, never a department the client chose:
+    counting it produced 10 phantom PROVISIONED_NOT_CHOSEN / PROVISIONED_NOT_DISPLAYED
+    entries (ZHE-DRIFT: Donna Izzard, 30 chosen vs 77 provisioned = 30 + 37 stray
+    + 10 director folders). Only the ten containers that exist on disk are used
+    (``physical_container_ids``: not ``general``, which has no folder); a client's own
+    folder is still counted."""
     if _department_layout is None:
         return frozenset()
     try:
-        return frozenset(f"00-director-of-{i}" for i in _department_layout.department_ids())
+        return frozenset(f"00-director-of-{i}"
+                         for i in _department_layout.physical_container_ids())
     except Exception:
         return frozenset()
 

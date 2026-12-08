@@ -50,10 +50,20 @@ _lspec = importlib.util.spec_from_file_location("department_layout_t", SCRIPTS /
 sys.path.insert(0, str(SCRIPTS))
 layout = importlib.util.module_from_spec(_lspec)
 _lspec.loader.exec_module(layout)
-CONTAINERS = list(layout.department_ids())
+CONTAINERS = list(layout.physical_container_ids())
+assert len(CONTAINERS) == 10 and "general" not in CONTAINERS
+
+
+def main_logic_provisioned(departments_dir):
+    """What main's read_provisioned returned BEFORE the fix: every specialty
+    iter_specialties yields, no Director-folder exclusion."""
+    return sorted({spec for _d, spec, _r in layout.iter_specialties(departments_dir)
+                   if not spec.startswith((".", "_")) and not df._is_backup_dirname(spec)})
 
 
 class ContainerDirectorFolders(unittest.TestCase):
+    MIGRATED = False  # True: floor trees live inside their containers, linked at the top
+
     def setUp(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -67,7 +77,13 @@ class ContainerDirectorFolders(unittest.TestCase):
         (self.company / "departments.json").write_text(json.dumps(chosen))
         self.dd = self.company / "departments"
         for d in FLOOR + STRAY_37:
-            (self.dd / d).mkdir(parents=True)
+            if self.MIGRATED and layout.department_of(d) != "custom":
+                home = layout.department_of(d)
+                (self.dd / home / d).mkdir(parents=True)
+                if home != d:
+                    os.symlink(f"{home}/{d}", self.dd / d, target_is_directory=True)
+            else:
+                (self.dd / d).mkdir(parents=True)
         self.lanes = ["ceo"] + [d for d in FLOOR if d != "master-orchestrator"]
         self._add_container_directors()
 
@@ -103,17 +119,48 @@ class ContainerDirectorFolders(unittest.TestCase):
         return p.returncode, verdict, p.stdout + p.stderr
 
     def test_thirty_chosen_seventy_seven_provisioned_passes(self):
+        # Pre-fix (main's logic): 30 chosen + 37 stray + the ten Director folders.
+        before = main_logic_provisioned(self.dd)
+        self.assertEqual(len(CONTAINERS), 10)
+        self.assertEqual(len(before), 77)
+        self.assertEqual(len([k for k in before if k.startswith("00-director-of-")]), 10)
         rc, v, out = self._join(self.lanes)
         self.assertEqual(v["counts"]["chosen"], 30, out)
         self.assertEqual(rc, 0, out)
         self.assertEqual(v["status"], "JOIN-OK")
-        # 30 chosen + 37 stray template trees = 67 keys; the ten director role
-        # folders are roles, not departments, and are not counted.
+        # With the fix: 30 chosen + 37 stray template trees (a warning) = 67; the
+        # ten Director role folders are roles, not departments, and are not counted.
         self.assertEqual(v["counts"]["provisioned"], 67, out)
         self.assertEqual(len(v["stray_template_departments"]), 37)
+        self.assertEqual(v["counts"]["displayed"], 30, out)
+        self.assertFalse(v["drift_classes"], out)
         self.assertFalse([k for k in v["provisioned"] if k.startswith("00-director-of-")])
         for c in CONTAINERS:  # nothing is deleted
             self.assertTrue((self.dd / f"00-director-of-{c}").is_symlink())
+            self.assertTrue((self.dd / c / f"00-director-of-{c}").is_dir())
+
+    def test_no_strays_is_exactly_thirty_thirty_thirty(self):
+        import shutil
+        for d in STRAY_37:
+            for p in [self.dd / d, *self.dd.glob(f"*/{d}")]:
+                if p.is_symlink():
+                    p.unlink()
+                elif p.exists():
+                    shutil.rmtree(p)
+        self.assertEqual(len(main_logic_provisioned(self.dd)), 40)  # main: 30 + 10
+        rc, v, out = self._join(self.lanes)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((v["counts"]["chosen"], v["counts"]["provisioned"],
+                          v["counts"]["displayed"]), (30, 30, 30), out)
+        self.assertFalse(v["drift_classes"], out)
+
+    def test_eleventh_id_general_has_no_container_and_is_not_excluded(self):
+        # department-groups.json lists 11 ids (general too); only ten exist on disk.
+        self.assertNotIn("general", CONTAINERS)
+        (self.dd / "00-director-of-general").mkdir()
+        rc, v, out = self._join(self.lanes)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("PROVISIONED_NOT_CHOSEN", v["drift_classes"])
 
     def test_chosen_department_without_a_board_column_still_fails(self):
         rc, v, out = self._join([s for s in self.lanes if s != "podcast"])
@@ -122,7 +169,11 @@ class ContainerDirectorFolders(unittest.TestCase):
 
     def test_chosen_department_never_built_still_fails(self):
         import shutil
-        shutil.rmtree(self.dd / "legal")
+        top = self.dd / "legal"
+        if top.is_symlink():
+            top.unlink()
+        else:
+            shutil.rmtree(top)
         for p in list(self.dd.glob("*/legal")):
             shutil.rmtree(p)
         rc, v, out = self._join(self.lanes)
@@ -142,6 +193,16 @@ class ContainerDirectorFolders(unittest.TestCase):
         rc, v, out = self._join([s for s in self.lanes if s != "podcast"])
         self.assertEqual(rc, 2, out)
         self.assertIn("PROVISIONED_NOT_CHOSEN", v["drift_classes"])
+
+
+class ContainerDirectorFoldersMigratedLayout(ContainerDirectorFolders):
+    """The same 30 chosen / 77 on-disk shape in the migrated layout: ten container
+    folders holding the trees, with top-level links into them (Donna's box)."""
+    MIGRATED = True
+
+    def test_layout_is_really_migrated(self):
+        self.assertTrue((self.dd / "podcast").is_symlink())
+        self.assertTrue((self.dd / layout.department_of("podcast") / "podcast").is_dir())
 
 
 if __name__ == "__main__":
