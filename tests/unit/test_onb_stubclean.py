@@ -954,7 +954,9 @@ class TestRound7OneDecisionPerRealFile(Box):
         body = pending_stub(self.ROLE, self.DEPT, OLD_PERSONA, STAMP)
         body = body.replace(f"{self.ROLE} in {self.DEPT}.", f"{self.ROLE} in {self.DEPT}, for the spring catalogue.")
         f = self.tree(body)
-        self.one_decision(f, "HAND OFF")
+        before = f.read_bytes()
+        self.one_decision(f, "REVIEW")   # round 9: client text in it, so it is reported and never handed off (rewritten)
+        self.assertEqual(f.read_bytes(), before)
 
     def test_ceo_stub_with_a_top_level_master_orchestrator_link_is_decided_once(self):
         w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
@@ -1138,3 +1140,127 @@ class TestRound8RecordsMatchByResolvedRealPath(Box):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestRound9ScopeOfDeletesRecordsAndHandOff(Box):
+    """Round 8 QC: (1) a record is withdrawn only when it resolves to the very file or folder the run deleted, never to
+    another departments tree's existing file; (2) a scaffold file kept for review counts in needs_manual_review and the
+    run exits 3; (3) a HAND OFF never rewrites a how-to.md that holds client text. Each test fails on 877f59e0df."""
+
+    def counts(self, out):
+        return json.loads(out.strip().splitlines()[-1])
+
+    def rec(self, rid, role, folder, how_to):
+        return {"id": rid, "role": role, "department": "creative-media", "status": "routed", "routed_to": "general-task",
+                "role_description": "", "role_folder": str(folder), "how_to_path": str(how_to)}
+
+    def test_record_for_another_departments_trees_existing_file_is_kept(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        other = self.top / "other-box" / "company" / "departments" / "00-director-of-creative-media" / "SOP"
+        notice = routed_notice("Sop", "00 Director Of Creative Media".title())
+        w(other / "how-to.md", notice)
+        self.manifest.write_text(json.dumps({"records": [self.rec("sop-needed-0001", "Sop", other, other / "how-to.md")]}))
+        rc, out = self.run_repair("--json")
+        self.assertFalse((sop / "how-to.md").exists(), "this tree's own stub is still deleted: " + out)
+        self.assertEqual((other / "how-to.md").read_text(encoding="utf-8"), notice)
+        ids = [r["id"] for r in json.loads(self.manifest.read_text())["records"]]
+        self.assertEqual(ids, ["sop-needed-0001"], "the other tree's record must stay: " + out)
+        self.assertEqual(self.counts(out)["sop_records_withdrawn"], 0)
+        self.assertEqual(self.counts(out)["orphan_records"], 0)
+
+    def test_record_stored_under_a_departments_folder_that_exists_elsewhere_is_kept_even_if_its_file_is_gone(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        other = self.top / "other-box" / "company" / "departments" / "00-director-of-creative-media" / "SOP"
+        other.mkdir(parents=True)
+        self.manifest.write_text(json.dumps({"records": [self.rec("sop-needed-0001", "Sop", other, other / "how-to.md")]}))
+        self.run_repair("--json")
+        self.assertEqual([r["id"] for r in json.loads(self.manifest.read_text())["records"]], ["sop-needed-0001"])
+
+    def test_record_from_a_box_that_is_gone_is_still_rebased_and_withdrawn(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        gone = Path("/nonexistent-old-box-9z/company/departments/00-director-of-creative-media/SOP")
+        self.manifest.write_text(json.dumps({"records": [self.rec("sop-needed-0001", "Sop", gone, gone / "how-to.md")]}))
+        rc, out = self.run_repair("--json")
+        self.assertFalse((sop / "how-to.md").exists(), out)
+        self.assertEqual(json.loads(self.manifest.read_text())["records"], [], out)
+
+    def test_a_scaffold_file_kept_for_review_counts_and_the_run_exits_3(self):
+        d, sop = self.director_with_old_sop_scaffold()
+        ident = sop / "IDENTITY.md"
+        ident.write_bytes(ident.read_bytes() + b"\nClient line: call Dana before 9.\n")
+        kept = ident.read_bytes()
+        for args in (("--dry-run", "--json"), ("--json",)):
+            rc, out = self.run_repair(*args)
+            c = self.counts(out)
+            self.assertEqual(c["scaffold_files_kept"], 1, out)
+            self.assertEqual(c["needs_manual_review"], 1, out)
+            self.assertEqual(rc, 3, out)
+            self.assertEqual(ident.read_bytes(), kept)
+        self.assertFalse((sop / "how-to.md").exists())
+
+    def hand_off_tree(self, body):
+        w(self.depts / "leadership-planning" / "00-director-of-leadership-planning" / "how-to.md", REAL)
+        w(self.depts / "sales" / "00-director-of-sales" / "how-to.md", REAL)
+        return w(self.depts / "leadership-planning" / "qqq-xylophone-zz" / "how-to.md", body)
+
+    def test_hand_off_leaves_a_stub_with_client_text_byte_identical_and_reports_it(self):
+        body = pending_stub("Qqq Xylophone Zz", "Leadership Planning", OLD_PERSONA, STAMP).replace(
+            "Qqq Xylophone Zz in Leadership Planning.", "Qqq Xylophone Zz in Leadership Planning, for the spring catalogue.")
+        f = self.hand_off_tree(body)
+        before = f.read_bytes()
+        for args in (("--dry-run", "--json"), ("--json",)):
+            rc, out = self.run_repair(*args)
+            c = self.counts(out)
+            self.assertEqual(f.read_bytes(), before, out)
+            self.assertEqual(c["handed_to_authoring"], 0, out)
+            self.assertEqual(c["needs_manual_review"], 1, out)
+            self.assertEqual(rc, 3, out)
+        self.assertFalse(self.manifest.exists() and json.loads(self.manifest.read_text()).get("records"))
+
+    def test_hand_off_leaves_every_legacy_stub_with_client_text_byte_identical(self):
+        role, dept = "Qqq Xylophone Zz", "Leadership Planning"
+        base = pending_stub(role, dept, OLD_PERSONA, STAMP)
+        shapes = {
+            "line in persona section": base.replace(
+                "Make the calls they would make.\n",
+                "Make the calls they would make.\nClient rule: never discount below 20 percent.\n"),
+            "persona section replaced": base.replace(
+                OLD_PERSONA, "\n## Persona Governance Override\n\nClient rule: brand voice guide v3 only.\n"),
+            "blockquote added": base.replace(
+                "## 1. Role Identity\n", "> Client note: approve every quote.\n\n## 1. Role Identity\n"),
+            "status changed": base.replace(
+                "**Status:** PENDING — no pre-written library doc matched this role.",
+                "**Status:** PENDING — client is writing this by hand."),
+            "paren line replaced": base.replace(
+                "(Pending fill — see the one-shot instruction above.)", "(This role never handles payroll.)"),
+            "numbered read line added": base.replace(
+                "## 3-19.", "1. Read the customer's last three invoices before any call.\n\n## 3-19."),
+            "line under 3-19": base + "Client: always cc the owner.\n",
+        }
+        for name, body in shapes.items():
+            self.assertNotEqual(body, base, name)
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                f = self.hand_off_tree(body)
+                before = f.read_bytes()
+                for args in (("--dry-run", "--json"), ("--json",)):
+                    rc, out = self.run_repair(*args)
+                    c = self.counts(out)
+                    self.assertEqual(f.read_bytes(), before, out)
+                    self.assertEqual(c["handed_to_authoring"], 0, out)
+                    self.assertEqual(c["needs_manual_review"], 1, out)
+
+    def test_hand_off_leaves_a_routed_notice_with_client_text_byte_identical(self):
+        body = routed_notice("Qqq Xylophone Zz", "Leadership Planning") + "\nClient note: never email before noon.\n"
+        f = self.hand_off_tree(body)
+        rc, out = self.run_repair("--json")
+        self.assertEqual(f.read_bytes(), body.encode("utf-8"), out)
+        self.assertEqual(self.counts(out)["handed_to_authoring"], 0, out)
+        self.assertEqual(self.counts(out)["needs_manual_review"], 1, out)
+
+    def test_hand_off_still_rewrites_an_untouched_installer_stub(self):
+        f = self.hand_off_tree(pending_stub("Qqq Xylophone Zz", "Leadership Planning", OLD_PERSONA, STAMP))
+        rc, out = self.run_repair("--json")
+        self.assertEqual(self.counts(out)["handed_to_authoring"], 1, out)
+        self.assertIn("ROUTED", f.read_text(encoding="utf-8"))
