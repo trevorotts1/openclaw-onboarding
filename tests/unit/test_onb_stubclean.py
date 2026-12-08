@@ -1138,9 +1138,6 @@ class TestRound8RecordsMatchByResolvedRealPath(Box):
         self.assertIn("WOULD FILL", lines[0])
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 
 class TestRound9ScopeOfDeletesRecordsAndHandOff(Box):
     """Round 8 QC: (1) a record is withdrawn only when it resolves to the very file or folder the run deleted, never to
@@ -1264,3 +1261,47 @@ class TestRound9ScopeOfDeletesRecordsAndHandOff(Box):
         rc, out = self.run_repair("--json")
         self.assertEqual(self.counts(out)["handed_to_authoring"], 1, out)
         self.assertIn("ROUTED", f.read_text(encoding="utf-8"))
+
+    def test_hand_off_keeps_client_words_in_the_free_fields_and_still_hands_off_an_untouched_stub(self):
+        role, dept = "Qqq Xylophone Zz", "Leadership Planning"
+        says = "Dana says refunds within 30 days, always."
+        legacy = pending_stub(role, dept, OLD_PERSONA, STAMP)
+        addrole = (f"# {role} \u2014 how-to.md (stub)  [PENDING \u2014 FILL FROM LIBRARY]\n\n**Department:** {dept}\n"
+                   "**Status:** PENDING \u2014 fill this file with the role's SOPs before assigning work.\n\n"
+                   "## Quick-start\n1. Read IDENTITY.md to understand who this role is.\n"
+                   "2. Read SOUL.md to understand the mission and values.\n\n## Responsibilities\n"
+                   "(Fill from role-library template or write from interview)\n")
+        shapes = {
+            "Generated line with client words": legacy.replace(f"**Generated:** {STAMP}", f"**Generated:** {STAMP} -- {says}"),
+            "Generated replaced by a sentence": legacy.replace(f"**Generated:** {STAMP}", f"**Generated:** by Dana by hand; {says}"),
+            "legacy: added Department line": legacy.replace("## 3-19.", f"**Department:** {says}\n\n## 3-19."),
+            "add-role: edited Department value": addrole.replace(f"**Department:** {dept}", f"**Department:** {dept} -- {says}"),
+            "add-role: added Department line": addrole + f"**Department:** {says}\n",
+            "add-role: second identical Department line": addrole + f"**Department:** {dept}\n",
+        }
+        for name, body in shapes.items():
+            self.assertNotEqual(body, legacy, name)
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                f = self.hand_off_tree(body)
+                before = f.read_bytes()
+                for args in (("--dry-run", "--json"), ("--json",)):
+                    rc, out = self.run_repair(*args)
+                    c = self.counts(out)
+                    self.assertEqual(f.read_bytes(), before, out)
+                    self.assertEqual(c["handed_to_authoring"], 0, out)
+                    self.assertEqual(c["needs_manual_review"], 1, out)
+        for name, body in {"legacy": legacy, "add-role": addrole}.items():   # control: untouched stubs are still handed off
+            with self.subTest("control " + name):
+                self.tearDown()
+                self.setUp()
+                f = self.hand_off_tree(body)
+                rc, out = self.run_repair("--json")
+                c = self.counts(out)
+                self.assertEqual(c["handed_to_authoring"], 1, out)
+                self.assertEqual(c["needs_manual_review"], 0, out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
