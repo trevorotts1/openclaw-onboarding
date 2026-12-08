@@ -5904,8 +5904,20 @@ oc_migrate_departments_to_ten() {
 # core-company-convert.py (CORE-09) through its documented surface; a box
 # without that file (or with no marker) behaves exactly as today.
 # OC_CORE_COMPANY = full (default) | add | check | off. Never stops the roll.
+#
+# ONB-COREFLAG (2026-12-08): the tool's read-only check is its DEFAULT mode
+# (no --apply) and it has NO --check option; the first CORE-10 call passed
+# --check, argparse exited 2, and the add and retire phases never ran on any
+# box. The tool's check also exits 0 whether or not work is pending (the
+# pending work is in its output), so the exit code is only "ran / did not run":
+#   rc 0   -> the check ran; read the plan from its --json output
+#   rc !=0 -> the tool itself failed (argparse 2, a traceback 1, ...); never
+#             read as "work pending"; the roll continues and says so
+# pending: add step = heads to add, or the roster marker not yet written;
+#          retire step = agents on the retire allow-list.
+# test: 23-ai-workforce-blueprint/scripts/test_wfc_core10_updater_contract.py
 oc_convert_core_company() {
-  local step="${1:-add}" mode py cand out rc=0
+  local step="${1:-add}" mode py cand out rc=0 plan plan_rc=0 line
   mode="${OC_CORE_COMPANY:-full}"
   [ "$mode" = "off" ] && return 0
   [ "$step" = "retire" ] && [ "$mode" != "full" ] && return 0
@@ -5917,27 +5929,50 @@ oc_convert_core_company() {
     [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
   done
   [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
-  out="$(python3 "$py" --check 2>&1)" || rc=$?
   if [ "$mode" = "check" ]; then
+    out="$(python3 "$py" 2>&1)" || rc=$?
     echo "  [core-company] plan (check mode, nothing changed):"
     printf '%s\n' "$out" | sed 's/^/    /'
     return 0
   fi
-  if [ "$rc" -eq 0 ]; then
-    echo "  [core-company] ${step}: already"
-    return 0
-  elif [ "$rc" -ne 1 ]; then
+  out="$(python3 "$py" --json 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
     echo "  ⚠ [core-company] check returned rc=$rc -- roll continues" >&2
     printf '%s\n' "$out" | sed 's/^/    /' >&2
+    return 0
+  fi
+  plan="$(printf '%s' "$out" | python3 -c '
+import json, sys
+step = sys.argv[1]
+try:
+    doc = json.load(sys.stdin)
+    add, retire, marker = doc["would_add"], doc["would_retire"], doc.get("marker")
+except Exception:
+    print("unreadable"); sys.exit(0)
+if step == "retire":
+    print("pending" if retire else "already")
+else:
+    print("pending" if (add or marker != "core-v1") else "already")
+' "$step")" || plan_rc=$?
+  if [ "$plan_rc" -ne 0 ] || [ -z "$plan" ] || [ "$plan" = "unreadable" ]; then
+    echo "  ⚠ [core-company] check output was not readable -- roll continues" >&2
+    printf '%s\n' "$out" | sed 's/^/    /' >&2
+    return 0
+  fi
+  if [ "$plan" = "already" ]; then
+    echo "  [core-company] ${step}: already"
     return 0
   fi
   rc=0
   out="$(python3 "$py" --apply --phase "$step" 2>&1)" || rc=$?
   printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  line="$(printf '%s\n' "$out" | grep '^core-convert:' | tail -n 1)" || line=""
   if printf '%s' "$out" | grep -q 'retire-pending'; then
     echo "  [core-company] ${step}: retire-pending (a proof did not pass; next roll retries)"
+  elif printf '%s' "$out" | grep -q 'core-convert: refused'; then
+    echo "  ⚠ [core-company] ${step}: ${line} -- nothing changed; roll continues" >&2
   elif [ "$rc" -eq 0 ]; then
-    echo "  [core-company] ${step}: done"
+    echo "  [core-company] ${step}: done ${line:+(${line#core-convert: })}"
   else
     echo "  ⚠ [core-company] ${step} returned rc=$rc -- roll continues" >&2
   fi

@@ -1,0 +1,35 @@
+name: Core company updater contract (ONB-COREFLAG)
+
+# The defect class: the updater called core-company-convert.py with --check, an
+# option that tool does not have. argparse exited 2, the roll logged "roll
+# continues", and the agent consolidation (add and retire) never ran on any box,
+# while every unit test on each side passed. This job runs the updater's OWN
+# function against the REAL tool in a sandbox root, and compares every flag on
+# every python3 line of update-skills.sh with the tool it calls.
+# Hermetic: no network, no fleet box, no credentials, throwaway root only.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  updater-tool-contract:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: updater command lines are accepted by the real tools; add and retire really run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Contract test (updater function against the real converter, sandbox root)
+        run: python3 -I 23-ai-workforce-blueprint/scripts/test_wfc_core10_updater_contract.py -v
