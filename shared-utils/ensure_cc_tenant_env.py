@@ -18,6 +18,13 @@
    Boxes hold no Cloudflare credentials, so the roll cannot fill them; it reports the gap on a
    CC_TENANT_REGISTRY_ACCESS_MISSING line instead. Counts and field names only, never a host or value.
 
+3. Verification identity (MC_TENANT_ID, MC_COMPANY_ID, MC_INSTALLATION_ID, MC_TENANT_PUBLIC_URL). The tenantReadiness
+   phase reads these from the service env. When any is empty and MC_TENANT_REGISTRY_JSON holds exactly ONE public
+   (not loopback / private / link-local / .local) kind=self entry with tenantId, companyId and installationId, the empty ones
+   are filled from that entry (the URL as https://<host>) in <app>/.env.local. A value that is already set is never changed.
+   With zero or several public self entries, or a set value that disagrees with the entry, it warns and writes nothing.
+   Nothing is ever invented, and MC_TENANT_SESSION_SECRET is never generated.
+
 Never prints env values. The file is rewritten atomically (0600) and re-read to verify.
 The registry check reads the same merged env (the registry may live in .env).
 
@@ -33,6 +40,7 @@ from resolve_db import is_db_found  # noqa: E402
 from service_env import read_env, encode_assignment  # noqa: E402
 
 LOOPBACK = ("localhost", "127.0.0.1", "[::1]", "::1")
+from private_host import is_private_host
 
 
 def _has_env(app):
@@ -124,6 +132,80 @@ def check_tenant_registry(app):
     return 0, "public host registrations carry issuer and audience (or none registered)"
 
 
+IDENTITY_FIELDS = (("MC_TENANT_ID", "tenantId"), ("MC_COMPANY_ID", "companyId"), ("MC_INSTALLATION_ID", "installationId"))
+
+
+def public_self_entries(registry):
+    """[(host, entry)] for the public kind=self registry entries (private, loopback and .local hosts are skipped)."""
+    return [(h, r) for h, r in registry.items()
+            if isinstance(r, dict) and r.get("kind") == "self" and h.lower() not in LOOPBACK and not is_private_host(h)]
+
+
+def _set_env_values(envf, values):
+    """Rewrite <envf> atomically (0600): existing lines of these keys are replaced in place, the rest appended."""
+    lines = envf.read_text().split("\n") if envf.is_file() else []
+    if lines and lines[-1] == "":
+        lines.pop()
+    done = set()
+    out = []
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if "=" in line and not line.lstrip().startswith("#") and key in values:
+            if key not in done:
+                out.append(encode_assignment(key, values[key]))
+                done.add(key)
+            continue
+        out.append(line)
+    out += [encode_assignment(k, v) for k, v in values.items() if k not in done]
+    fd, tmp = tempfile.mkstemp(dir=str(envf.parent), prefix=".tenant-ids-")
+    with os.fdopen(fd, "w", encoding="utf-8") as h:
+        h.write("\n".join(out) + "\n")
+        h.flush(); os.fsync(h.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, envf)
+
+
+def ensure_tenant_identity(app, check_only=False):
+    if not _has_env(app):
+        return 4, "no .env or .env.local at %s (no Command Center service env)" % app
+    env = app_env(app)
+    keys = [k for k, _ in IDENTITY_FIELDS] + ["MC_TENANT_PUBLIC_URL"]
+    empty = [k for k in keys if not (env.get(k) or "").strip()]
+    if not empty:
+        return 0, "tenant identity settings already set (kept)"
+    try:
+        registry = json.loads((env.get("MC_TENANT_REGISTRY_JSON") or "").strip() or "null")
+    except ValueError:
+        registry = None
+    if not isinstance(registry, dict):
+        return 3, ("CC_TENANT_IDS_UNDETERMINED: %s empty and MC_TENANT_REGISTRY_JSON is missing or not a JSON object keyed by hostname; "
+                   "nothing written." % ", ".join(empty))
+    found = public_self_entries(registry)
+    if len(found) != 1:
+        return 3, ("CC_TENANT_IDS_UNDETERMINED: %s empty but the registry has %d public kind=self entries (need exactly 1); "
+                   "nothing written, an operator must set them." % (", ".join(empty), len(found)))
+    host, reg = found[0]
+    want = {env_key: str(reg.get(field) or "").strip() for env_key, field in IDENTITY_FIELDS}
+    from private_host import host_of
+    bare = host_of(host)
+    want["MC_TENANT_PUBLIC_URL"] = "https://" + bare if bare else ""
+    blank = [k for k, v in want.items() if not v]
+    if blank:
+        return 3, "CC_TENANT_IDS_UNDETERMINED: the public self registry entry has no value for %s; nothing written." % ", ".join(blank)
+    norm = lambda k, v: v.strip().rstrip("/").lower() if k == "MC_TENANT_PUBLIC_URL" else v.strip()
+    clash = [k for k in keys if k not in empty and norm(k, env[k]) != norm(k, want[k])]
+    if clash:
+        return 3, ("CC_TENANT_IDS_CONFLICT: %s already set and disagrees with the public self registry entry; nothing written."
+                   % ", ".join(clash))
+    if check_only:
+        return 3, "MISSING: %s empty; would fill them from the single public self registry entry" % ", ".join(empty)
+    _set_env_values(app / ".env.local", {k: want[k] for k in empty})
+    after = app_env(app)
+    if any(after.get(k) != want[k] for k in empty):
+        return 3, "CC_TENANT_IDS_UNDETERMINED: wrote but verification FAILED"
+    return 0, "filled %s from the single public self registry entry; verified (load them with scripts/atomic-deploy.sh, not a bare pm2 restart)" % ", ".join(empty)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--app")
@@ -132,6 +214,7 @@ def main(argv=None):
     app = Path(a.app or os.environ.get("CC_APP_DIR") or Path.home() / "projects/command-center")
     rcs = []
     for name, fn in (("cc-company-slug", lambda: ensure_company_slug(app, a.check)),
+                     ("cc-tenant-identity", lambda: ensure_tenant_identity(app, a.check)),
                      ("cc-tenant-registry", lambda: check_tenant_registry(app))):
         try:
             rc, msg = fn()
