@@ -5497,9 +5497,55 @@ release_update_lock() {
 oc_update_exit_trap() {
   local _rc=$?
   oc_skill_box_state_on_exit || true
+  oc_run_record_write finished "$_rc" || true
   release_update_lock || true
   exit "$_rc"
 }
+
+# A signal-stopped run must exit with the conventional 128+N code so the EXIT
+# trap above records the true status ($? after a signal is the last command's).
+oc_install_signal_traps() {
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+}
+
+# ONB-RUNRECORD: a true end-of-run record, additive and independent of the
+# .onboarding-version stamp (which can be written mid-run). State "running" is
+# written once the skills directory is known; the EXIT trap replaces it with
+# state "finished" and the real exit code (0, 2, 75 or other). A run killed
+# without an EXIT trap (SIGKILL, power loss) leaves state "running" behind, so
+# a reader can tell "did not finish" from "finished". Never fails the run.
+#=== BEGIN ONB-RUNRECORD ===
+_OC_RUN_RECORD_STARTED_AT=""
+_OC_RUN_RECORD_ARMED=""
+oc_run_record_path() {
+  [ -n "${SKILLS_DIR:-}" ] || return 1
+  printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
+}
+oc_run_record_write() {
+  # $1 = running | finished ; $2 = exit code (finished only)
+  local _state="$1" _rc="${2:-}" _path _tmp
+  _path="$(oc_run_record_path)" || return 0
+  [ -d "$SKILLS_DIR" ] || return 0
+  if [ "$_state" = "finished" ] && [ -z "$_OC_RUN_RECORD_ARMED" ]; then return 0; fi
+  command -v python3 >/dev/null 2>&1 || return 0
+  _tmp="${_path}.tmp.$$"
+  OC_RR_STATE="$_state" OC_RR_RC="$_rc" OC_RR_STARTED="$_OC_RUN_RECORD_STARTED_AT" \
+  OC_RR_PIN="${RELEASE_REF:-}" OC_RR_VERSION="${ONBOARDING_VERSION:-}" OC_RR_PID="$$" \
+  python3 -I -c 'import json,os,sys,datetime
+e=os.environ
+now=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+rc=e.get("OC_RR_RC","")
+d={"state":e["OC_RR_STATE"],"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("OC_RR_VERSION",""),
+ "pid":int(e["OC_RR_PID"]),"started_at":e.get("OC_RR_STARTED",""),
+ "finished_at":now if e["OC_RR_STATE"]=="finished" else None,
+ "exit_code":int(rc) if rc!="" else None}
+json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
+    && mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null || true
+  return 0
+}
+#=== END ONB-RUNRECORD ===
 
 # Detect a legacy Unix crontab entry `0 3 * * 0` (system-local timezone)
 # that collides with the OpenClaw cron weekly-onboarding-update
@@ -5828,6 +5874,7 @@ main() {
   # ----------------------------------------------------------
   acquire_update_lock
   trap oc_update_exit_trap EXIT
+  oc_install_signal_traps
   retire_legacy_sunday_crontab
 
   # ----------------------------------------------------------
@@ -6157,6 +6204,9 @@ main() {
   SKILLS_DIR=$(discover_skills_dir)
   export SKILLS_DIR
   echo "  📂 Skills directory: $SKILLS_DIR"
+  _OC_RUN_RECORD_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  _OC_RUN_RECORD_ARMED=1
+  oc_run_record_write running "" || true
 
   # MERGE NOTE (PR #670 + PR #671): both of these landed at this exact spot,
   # independently, and for the SAME structural reason — every exit path below
