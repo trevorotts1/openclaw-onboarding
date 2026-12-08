@@ -59,19 +59,33 @@ fi
 # ----------------------------------------------------------
 # Detect SHA-256 tool once; fail loud if neither is present.
 # ----------------------------------------------------------
+# PERFORMANCE (ONB-FASTUPDATE): prefer sha256sum (one small C process) over
+# `shasum -a 256` (a Perl script; on Docker boxes the Linuxbrew Perl one comes
+# first on PATH and costs 40 ms per file, ~9 minutes for a 13k-file tree). Both
+# print the same digest. The whole tree is hashed in ONE python3 pass below when
+# python3 is present; the per-file shell loop is only the fallback.
 _SHA_CMD=""
-if command -v shasum >/dev/null 2>&1; then
-  _SHA_CMD="shasum -a 256"
-elif command -v sha256sum >/dev/null 2>&1; then
+if command -v sha256sum >/dev/null 2>&1; then
   _SHA_CMD="sha256sum"
-else
+elif command -v shasum >/dev/null 2>&1; then
+  _SHA_CMD="shasum -a 256"
+fi
+_PY=""
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import hashlib' >/dev/null 2>&1; then
+  _PY="python3"
+fi
+if [[ -z "$_SHA_CMD" && -z "$_PY" ]]; then
   echo "ERROR: neither 'shasum' nor 'sha256sum' found — cannot compute content hashes" >&2
   exit 9
 fi
 
 # Helper: hash bytes from stdin
 _hash_stdin() {
-  $_SHA_CMD | awk '{print $1}'
+  if [[ -n "$_SHA_CMD" ]]; then
+    $_SHA_CMD | awk '{print $1}'
+  else
+    python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+  fi
 }
 
 # ----------------------------------------------------------
@@ -145,7 +159,7 @@ PY
 _should_exclude() {
   local f="$1"
   local base
-  base="$(basename "$f")"
+  base="${f##*/}"
   case "$base" in
     # Runtime/local markers written by the installer, not part of shipped content.
     .wired-*|.needs-client-input|skill-version.txt|.onboarding-version|.onboarding-content-manifest.json)
@@ -341,11 +355,125 @@ _should_exclude() {
 
 # ----------------------------------------------------------
 # Iterate each non-archived numbered skill folder.
+#
+# ONB-FASTUPDATE: the shell pass below only ENUMERATES and FILTERS (in-process,
+# no fork per file). The hashing of every kept file and the digests are done in
+# ONE python3 process (_bulk_hash_py), which produces exactly the bytes the old
+# per-file loop produced:
+#   file digest line : <rel_path>:<sha256 of the file bytes, or empty if unreadable>\n
+#   link digest line : <rel_path> -> <readlink target>\n            (--hash-version 2)
+#   skill digest     : sha256 of the sorted lines, or `empty` when none
+#   __TREE_SHA__     : sha256 of "<skill>:<digest>\n" lines, or `empty`
+# A path whose name holds a backslash, newline or carriage return makes
+# sha256sum/shasum print an escaped name with a leading backslash, which the old
+# `awk '{print $1}'` kept in the digest. That corner is not reproduced in python;
+# the bulk pass refuses it (exit 3) and the proven per-file loop runs instead.
 # ----------------------------------------------------------
+_hash_file() {
+  if [[ -n "$_SHA_CMD" ]]; then
+    LC_ALL=C $_SHA_CMD "$1" 2>/dev/null | awk '{print $1}'
+  else
+    python3 -c 'import hashlib,sys
+try:
+    print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())
+except OSError:
+    print("")' "$1"
+  fi
+}
+
+if [[ "$HASH_VERSION" = "2" ]]; then
+  _FIND_EXPR=( \( -type f -o -type l \) )
+else
+  _FIND_EXPR=( -type f )
+fi
+
+# Python half of the bulk pass. Reads NUL-separated records from argv[1]:
+#   S <name> <dir>   starts a skill        F <path>   one kept file or link
+_BULK_PY='
+import hashlib, os, sys
+version = sys.argv[2]
+emit_version = sys.argv[3] == "1"
+data = open(sys.argv[1], "rb").read().split(b"\0")
+if data and data[-1] == b"":
+    data.pop()
+skills = []            # [name, dir, [paths]]
+i = 0
+while i < len(data):
+    tag = data[i]
+    if tag == b"S":
+        skills.append([data[i + 1], data[i + 2], []]); i += 3
+    elif tag == b"F":
+        p = data[i + 1]
+        if b"\\" in p or b"\n" in p or b"\r" in p:
+            sys.exit(3)
+        skills[-1][2].append(p); i += 2
+    else:
+        sys.exit(4)
+def file_hash(p):
+    try:
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest().encode()
+    except OSError:
+        return b""
+out = []
+all_digests = b""
+for name, d, paths in skills:
+    prefix = d + b"/"
+    buf = b""
+    for p in paths:
+        rel = p[len(prefix):] if p.startswith(prefix) else p
+        if os.path.islink(p):
+            try:
+                tgt = os.fsencode(os.readlink(p)).rstrip(b"\n")
+            except OSError:
+                tgt = b""
+            buf += rel + b" -> " + tgt + b"\n"
+        else:
+            buf += rel + b":" + file_hash(p) + b"\n"
+    digest = hashlib.sha256(buf).hexdigest().encode() if buf else b"empty"
+    out.append(name + b"|" + digest + b"\n")
+    all_digests += name + b":" + digest + b"\n"
+tree = hashlib.sha256(all_digests).hexdigest().encode() if all_digests else b"empty"
+if emit_version:
+    out.append(b"__HASH_VERSION__|" + version.encode() + b"\n")
+out.append(b"__TREE_SHA__|" + tree + b"\n")
+sys.stdout.buffer.write(b"".join(out))
+'
+
+_BULK_DONE=0
+if [[ -n "$_PY" ]]; then
+  _ENTRIES="$(mktemp "${TMPDIR:-/tmp}/oc-content-hash.XXXXXX" 2>/dev/null || true)"
+  if [[ -n "$_ENTRIES" ]]; then
+    while IFS= read -r -d '' SKILL_DIR; do
+      skill_name="${SKILL_DIR##*/}"
+      case "$skill_name" in *ARCHIVED*) continue ;; esac
+      printf 'S\0%s\0%s\0' "$skill_name" "$SKILL_DIR" >>"$_ENTRIES"
+      while IFS= read -r -d '' fpath; do
+        _should_exclude "$fpath" && continue
+        printf 'F\0%s\0' "$fpath" >>"$_ENTRIES"
+      done < <(find "$SKILL_DIR" "${_FIND_EXPR[@]}" -print0 2>/dev/null | LC_ALL=C sort -z)
+    done < <(find "$SKILLS_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*' -print0 2>/dev/null \
+             | LC_ALL=C sort -z)
+    _BULK_OUT="$(python3 -I -c "$_BULK_PY" "$_ENTRIES" "$HASH_VERSION" "${OC_CONTENT_HASH_EMIT_VERSION:-0}" 2>/dev/null; echo "rc=$?")"
+    rm -f "$_ENTRIES"
+    if [[ "${_BULK_OUT##*rc=}" = "0" ]]; then
+      printf '%s' "${_BULK_OUT%rc=*}"
+      _BULK_DONE=1
+    fi
+  fi
+fi
+if [[ "$_BULK_DONE" = "1" ]]; then
+  exit 0
+fi
+
+# ---- Fallback: per-file loop (no python3, or a path the bulk pass refuses) ----
 ALL_SKILL_DIGESTS=""
 
 while IFS= read -r -d '' SKILL_DIR; do
-  skill_name="$(basename "$SKILL_DIR")"
+  skill_name="${SKILL_DIR##*/}"
   case "$skill_name" in *ARCHIVED*) continue ;; esac
 
   # Collect all non-excluded regular files (v1) or files AND symlinks (v2),
@@ -356,11 +484,6 @@ while IFS= read -r -d '' SKILL_DIR; do
   # contributes a `rel -> target` line (target verbatim, so a relative and an
   # absolute link to the same file stay distinct).
   FILE_HASH_INPUT=""
-  if [[ "$HASH_VERSION" = "2" ]]; then
-    _FIND_EXPR=( \( -type f -o -type l \) )
-  else
-    _FIND_EXPR=( -type f )
-  fi
   while IFS= read -r -d '' fpath; do
     _should_exclude "$fpath" && continue
     rel_path="${fpath#"$SKILL_DIR/"}"
@@ -368,14 +491,14 @@ while IFS= read -r -d '' SKILL_DIR; do
       FILE_HASH_INPUT="${FILE_HASH_INPUT}${rel_path} -> $(readlink "$fpath")"$'\n'
       continue
     fi
-    file_content_hash=$(LC_ALL=C $_SHA_CMD "$fpath" 2>/dev/null | awk '{print $1}')
+    file_content_hash="$(_hash_file "$fpath")"
     FILE_HASH_INPUT="${FILE_HASH_INPUT}${rel_path}:${file_content_hash}"$'\n'
   done < <(find "$SKILL_DIR" "${_FIND_EXPR[@]}" -print0 2>/dev/null | LC_ALL=C sort -z)
 
   if [[ -z "$FILE_HASH_INPUT" ]]; then
     skill_digest="empty"
   else
-    skill_digest=$(printf '%s' "$FILE_HASH_INPUT" | $_SHA_CMD | awk '{print $1}')
+    skill_digest=$(printf '%s' "$FILE_HASH_INPUT" | _hash_stdin)
   fi
 
   echo "${skill_name}|${skill_digest}"
@@ -388,7 +511,7 @@ done < <(find "$SKILLS_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*' -pri
 if [[ -z "$ALL_SKILL_DIGESTS" ]]; then
   TREE_SHA="empty"
 else
-  TREE_SHA=$(printf '%s' "$ALL_SKILL_DIGESTS" | $_SHA_CMD | awk '{print $1}')
+  TREE_SHA=$(printf '%s' "$ALL_SKILL_DIGESTS" | _hash_stdin)
 fi
 
 # F-16: the version line is OPT-IN (OC_CONTENT_HASH_EMIT_VERSION=1) because
