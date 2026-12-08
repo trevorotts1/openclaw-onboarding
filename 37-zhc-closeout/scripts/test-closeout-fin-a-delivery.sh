@@ -142,13 +142,32 @@ case ",${ZHC_QUALITY_HELD:-}," in *,closeout_docs,*) : ;; *) [[ -n "$(st '.notio
 exit 0
 STUB
 
-  # Delivery verification and the operator summary: both local.
+  # Delivery verification (the same real receipt shape test-closeout-without-notion.sh
+  # uses): the artifactDigest is the exact one the completion check computes from
+  # the state, and every slot the sender confirmed is listed, so a closeout that
+  # truly delivered can reach done. A fake digest or a lone slot 1 cannot.
   cat > "$SK/37-zhc-closeout/scripts/verify-telegram-delivery.sh" <<'STUB'
 #!/usr/bin/env bash
 set -u
+_h="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="${ZHC_STATE_FILE:?}"
-python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../23-ai-workforce-blueprint/scripts/workforce_state.py" jq "$STATE" \
-  '.telegramDeliveryVerification = {"status":"pass","authority":"gateway-json-registry","buildId":.buildId,"artifactDigest":("fixture-" + (.buildId // "")) ,"results":[{"n":1,"required":true,"verdict":"pass-present","messageId":"fixture-1"}]}' || exit 1
+_verify="$(python3 - "$STATE" "$_h/../../23-ai-workforce-blueprint/scripts" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import workforce_completion as wc
+state = json.load(open(sys.argv[1]))
+slots = sorted({int(m["n"]) for m in state.get("messagesDelivered", []) if m.get("messageId")} | {1, 6, 7})
+print(json.dumps({
+    "status": "pass",
+    "authority": "gateway-json-registry",
+    "buildId": state.get("buildId"),
+    "artifactDigest": wc.closeout_artifact_digest(state),
+    "results": [{"n": n, "required": True, "verdict": "pass-present", "messageId": "fixture-%d" % n} for n in slots],
+}))
+PY
+)"
+python3 "$_h/../../23-ai-workforce-blueprint/scripts/workforce_state.py" jq "$STATE" \
+  ".telegramDeliveryVerification = $_verify" || exit 1
 exit 0
 STUB
   cat > "$SK/37-zhc-closeout/scripts/send-operator-summary.sh" <<STUB
@@ -341,8 +360,8 @@ rc=0
 FIN_SKIP_SMOKE=0 FIN_KIE=fixture-kie FIN_NOTION=fixture-notion run_box "$BOX2" "$ST2" "$LOG2" > "$WORK/c2.out" 2>&1 || rc=$?
 c2_status="$(jq -r '.closeoutStatus // "absent"' "$ST2")"
 case "$c2_status" in
-  done|partial) pass "C2b a provider-probe warning does not fail or block the closeout (status=$c2_status)" ;;
-  *) fail "C2b closeoutStatus=$c2_status (a warning must not fail or block)" ;;
+  done) pass "C2b a provider-probe warning does not fail or block the closeout: it reaches done (status=$c2_status)" ;;
+  *) fail "C2b closeoutStatus=$c2_status (with every key present and only a warning, the closeout must reach done)" ;;
 esac
 jq -e '(.closeoutPartialArtifacts // []) | any(. == "provider-probe" or . == "routing")' "$ST2" >/dev/null 2>&1 \
   && fail "C2b a warning leg was counted as a soft failure (listed as a partial artifact)" || pass "C2b the provider-probe warning is not counted as a soft failure"
@@ -465,6 +484,35 @@ jq 'del(.buildCompletedAt)' "$ST7C" > "$ST7C.t" && mv "$ST7C.t" "$ST7C"
 LOG7C="$WORK/c7c.log"; : > "$LOG7C"
 FIN_SKIP_SMOKE=1 run_box "$BOX7C" "$ST7C" "$LOG7C" --redeliver > "$WORK/c7c.out" 2>&1 || true
 grep -q '^send ' "$LOG7C" && fail "C7 --redeliver sent before the build was done" || pass "C7 --redeliver sends nothing before the build is done"
+
+# ============================================================== C8 =========
+echo
+echo "--- C8: the REAL operator summary goes out once per closeout state (partial, then finished), never twice for one state ---"
+BOX8="$WORK/box8"; build_box "$BOX8" || exit 2
+cp "$SRC37/send-operator-summary.sh" "$BOX8/.openclaw/skills/37-zhc-closeout/scripts/send-operator-summary.sh" || exit 2
+chmod +x "$BOX8/.openclaw/skills/37-zhc-closeout/scripts/send-operator-summary.sh"
+ST8="$BOX8/.openclaw/workspace/.workforce-build-state.json"; seed_state "$ST8"
+jq '.closeoutStatus = "partial"
+    | .closeoutFinalizedHolds = [{"key":"flow_diagram","bestScore":6,"finalizedAt":"2026-06-04T00:00:00Z"}]' "$ST8" > "$ST8.t" && mv "$ST8.t" "$ST8"
+OC8="$WORK/oc8.log"; : > "$OC8"
+run_summary() {
+  env -i "PATH=$BOX8/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" "HOME=$BOX8" "TMPDIR=$WORK" \
+    "OC_LOG=$OC8" "ZHC_STATE_FILE=$ST8" "ZHC_OPERATOR_CHAT_ID=8888888888" \
+    bash "$BOX8/.openclaw/skills/37-zhc-closeout/scripts/send-operator-summary.sh" > /dev/null 2>&1 || true
+}
+count_sends() { grep -c 'message send' "$OC8" 2>/dev/null || true; }
+run_summary
+[[ "$(count_sends)" == "1" ]] && pass "C8 the partial summary was sent once" || fail "C8 partial summary sends=$(count_sends) (expected 1)"
+grep -q 'PARTIAL' "$OC8" && pass "C8 the first summary says PARTIAL" || fail "C8 the first summary does not say PARTIAL"
+run_summary
+[[ "$(count_sends)" == "1" ]] && pass "C8 a second partial run did not send the partial summary again" || fail "C8 partial summary was sent twice (sends=$(count_sends))"
+jq '.closeoutStatus = "generating"' "$ST8" > "$ST8.t" && mv "$ST8.t" "$ST8"
+run_summary
+[[ "$(count_sends)" == "2" ]] && pass "C8 the finished summary still went out after the partial one" || fail "C8 the finished summary was swallowed by the partial one (sends=$(count_sends))"
+grep -q 'ZHC Closeout finished' "$OC8" && pass "C8 the second summary says finished" || fail "C8 the second summary does not say finished"
+grep -q 'flow_diagram (best 6)' "$OC8" && pass "C8 the finished summary lists the finalized hold with its best score" || fail "C8 the finalized hold and its best score are missing from the summary"
+run_summary
+[[ "$(count_sends)" == "2" ]] && pass "C8 a second finished run did not send again" || fail "C8 finished summary was sent twice (sends=$(count_sends))"
 
 echo
 printf 'Total: %d passed, %d failed\n' "$PASS" "$FAIL"
