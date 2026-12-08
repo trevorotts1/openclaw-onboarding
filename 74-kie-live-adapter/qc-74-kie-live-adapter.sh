@@ -40,10 +40,12 @@ chk "no file named model-map.json" "[ -z \"\$(find '$D' -name model-map.json)\" 
 chk "no Authorization or key literal in fixtures" "! cat '$D'/tests/fixtures/* | tr 'A-Z' 'a-z' | awk '/bearer |authorization/{f=1} END{exit !f}'"
 
 UT="$(mktemp)"
-if (cd "$D/tests" && python3 -m unittest discover -s . 2>&1 | tail -4 | tee "$UT" | awk '/^OK/{f=1} END{exit !f}'); then
+# Keep the WHOLE unittest output: the old `| tail -4` kept only the totals, so a
+# failing run said "1 failed" and never which test or why.
+if (cd "$D/tests" && python3 -m unittest discover -s . >"$UT" 2>&1; tail -n 4 "$UT" | awk '/^OK/{f=1} END{exit !f}'); then
   ok "unit tests: $(awk '/^Ran/{print}' "$UT")"
 else
-  bad "unit tests"; cat "$UT"
+  bad "unit tests"; grep -E '^(FAIL|ERROR):|Error|assert' "$UT" | head -n 20; tail -n 4 "$UT"
 fi
 rm -f "$UT"
 AFTER="$(snap)"
