@@ -875,7 +875,13 @@
      "scripts/onboarding-state.sh",
      "tests/unit/fleet-preflight.test.py",
      "tests/unit/client-skills-untouched.test.sh",
-     ".github/workflows/fleet-standing-fail-open-guard.yml"
+     ".github/workflows/fleet-standing-fail-open-guard.yml",
+     "tests/unit/updater-paused-exit-75.test.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/fleet-refresh.sh",
+     "scripts/weekly-full-update.sh",
+     "force-update.sh",
+     "cron-prompt.txt"
     ]
    },
    "pull_request": {
@@ -890,7 +896,13 @@
      "scripts/onboarding-state.sh",
      "tests/unit/fleet-preflight.test.py",
      "tests/unit/client-skills-untouched.test.sh",
-     ".github/workflows/fleet-standing-fail-open-guard.yml"
+     ".github/workflows/fleet-standing-fail-open-guard.yml",
+     "tests/unit/updater-paused-exit-75.test.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/fleet-refresh.sh",
+     "scripts/weekly-full-update.sh",
+     "force-update.sh",
+     "cron-prompt.txt"
     ]
    }
   }

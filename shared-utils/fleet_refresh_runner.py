@@ -1117,7 +1117,7 @@ _SKILL_BACKUP_RE = re.compile(r"\.(bak|pre|rollback|orig)([-_.]|$)", re.I)
 
 
 def _preflight_reasons(text: str) -> str:
-    m = re.search(rf"^{PREFLIGHT_PAUSED_MARK}:\s*(.+)$", text or "", re.M)
+    m = re.search(rf"^[ \t]*{PREFLIGHT_PAUSED_MARK}:\s*(.+)$", text or "", re.M)
     return m.group(1).strip()[:200] if m else ""
 
 
