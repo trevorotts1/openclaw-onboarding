@@ -61,7 +61,10 @@ REPAIR_PY = (
      []),
     ("author-missing-sops",
      "23-ai-workforce-blueprint/scripts/author-missing-sops.py",
-     []),
+     # author-missing-sops.py is a DRY RUN that exits 0 without --apply, which this
+     # stage used to report as "ok" while nothing was authored (Nicole/Monique/Donna
+     # roll, Dec 2026). The front door runs the real authoring step.
+     ["--apply"]),
 )
 HEALTH_GATE_SH = "scripts/health/library-gate-check.sh"
 

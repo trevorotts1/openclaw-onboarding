@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -83,6 +84,28 @@ def is_department_container(path):
         # contract is to skip it rather than invent a specialty for it.
         return True
     return any(department_of(child.name) == path.name for child in children)
+
+
+_ROLE_PREFIX = re.compile(r"^\d{2}-")
+
+
+def is_role_folder(path, name=None):
+    """True when ``path`` is a ROLE folder (``00-director-of-x``, ``35-infographic-checklist``).
+
+    A role folder is never a specialty: its children (``SOP/``, ``media/``) are
+    its own content, not roles, and the role itself is not a specialty. ``name``
+    overrides the folder name for a link whose own name is the role slug.
+    A director folder always counts; any other ``NN-`` folder counts once it
+    holds the role's own IDENTITY.md or how-to.md, so a client's custom
+    specialty that merely starts with digits is not swallowed.
+    """
+    path = Path(path)
+    name = name or path.name
+    if not _ROLE_PREFIX.match(name):
+        return False
+    if "director-of" in name:
+        return True
+    return (path / "IDENTITY.md").is_file() or (path / "how-to.md").is_file()
 
 
 def department_ids():
@@ -140,6 +163,8 @@ def iter_specialties(departments_dir):
         if entry.name in ids and entry.is_dir() and is_department_container(entry):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
                 if child.is_dir():  # follows a link to a real folder
+                    if is_role_folder(child, child.name):
+                        continue  # a role folder is never a specialty
                     offer(entry.name, child.name, child)
             continue
         if entry.name in ids and entry.is_dir():
@@ -149,6 +174,8 @@ def iter_specialties(departments_dir):
             continue
         if entry.is_symlink():
             if entry.is_dir():
+                if is_role_folder(entry.resolve(), entry.name):
+                    continue  # compat link to a role folder, not a specialty
                 offer(department_of(entry.name), entry.name, entry)
             continue
         if not entry.is_dir():
