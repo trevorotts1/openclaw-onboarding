@@ -43,6 +43,20 @@ import create_role_workspaces as crw  # noqa: E402
 
 crw._load_company_config = lambda: {}   # never read a real company config while building fixtures
 
+# The company config the Box fixtures write. routing_how_to takes Company and Industry from it, so a ROUTED notice
+# is provably an installer stub only against a config that is readable and carries both keys.
+CFG = {"companyName": "Acme Co", "industry": "pet care"}
+
+
+def routed_notice(role, dept, rec="sop-needed-0001", desc="", cfg=None):
+    """What the installer writes (routing_how_to with empty company/industry arguments) under company config ``cfg``."""
+    saved = crw._load_company_config
+    crw._load_company_config = lambda: dict(CFG if cfg is None else cfg)
+    try:
+        return crw.routing_how_to(role, dept, "", "", "", rec, desc)
+    finally:
+        crw._load_company_config = saved
+
 REAL = "# Real playbook\n" + "Real authored guidance, written by a person, step by step.\n" * 90
 
 # The persona wording the FIRST installer release that wrote PENDING stubs carried (commit 987150bf1,
@@ -144,7 +158,8 @@ class Box(unittest.TestCase):
         (gate_dir / "general-task-check.sh").write_text("#!/usr/bin/env bash\necho stub\nexit 0\n")
         self.gate = gate_dir / "library-gate-check.sh"
         (self.top / "ws").mkdir()
-        (self.top / "company" / "company-config.json").write_text('{"yearlyRevenueGoal": 1}')
+        (self.top / "company" / "company-config.json").write_text(json.dumps(dict(CFG, yearlyRevenueGoal=1)))
+        self.env["OPENCLAW_COMPANY_CONFIG"] = str(self.top / "company" / "company-config.json")
 
     def tearDown(self):
         self._t.cleanup()
@@ -182,7 +197,7 @@ class Box(unittest.TestCase):
         dept_title = director.replace("-", " ").title()
         sop = d / "SOP"
         scaffold(sop, "Sop", dept_title)
-        w(sop / "how-to.md", crw.routing_how_to("Sop", dept_title, "", "Platinum Pearls", "", "sop-needed-0001"))
+        w(sop / "how-to.md", routed_notice("Sop", dept_title))
         w(sop / "TOOLS.md", "shared tools copy\n")     # the installer places these copies on purpose
         w(sop / "USER.md", "shared user copy\n")
         (self.depts / director).symlink_to(Path(dept) / director)
@@ -337,7 +352,7 @@ class TestRuntimeMedia(Box):
         (media / "inbound" / "openclaw-staged-1").mkdir(parents=True)
         scaffold(media, "Media", "Master Orchestrator")
         (media / "IDENTITY.md").write_text((media / "IDENTITY.md").read_text() + "\n## appended later\n")
-        stub = w(media / "how-to.md", crw.routing_how_to("Media", "Master Orchestrator", "", "", "global advisory", "sop-needed-0010"))
+        stub = w(media / "how-to.md", routed_notice("Media", "Master Orchestrator", "sop-needed-0010"))
         self.manifest.write_text(json.dumps({"records": [
             {"id": "sop-needed-0010", "role": "Media", "department": "master-orchestrator",
              "role_folder": str(media), "how_to_path": str(stub), "status": "routed"},
@@ -410,7 +425,7 @@ class TestNoHeuristicDeletes(Box):
         mo = self.depts / "master-orchestrator"
         self.director(mo)
         (mo / "media" / "inbound").mkdir(parents=True)
-        txt = crw.routing_how_to("Media", "Master Orchestrator", "", "", "x", "sop-needed-0010").replace("Hard rules", "Hard rule")
+        txt = routed_notice("Media", "Master Orchestrator", "sop-needed-0010").replace("Hard rules", "Hard rule")
         w(mo / "media" / "how-to.md", txt)
         before = sha(mo / "media" / "how-to.md")
         rc, out = self.run_repair()
@@ -423,7 +438,7 @@ class TestNoHeuristicDeletes(Box):
         pod = self.depts / "podcast"
         self.director(pod)
         stub = w(pod / "spec" / "sops" / "how-to.md",
-                 crw.routing_how_to("Sops", "Podcast", "", "Co", "ind", "sop-needed-0001", "Owner wrote this description."))
+                 routed_notice("Sops", "Podcast", "sop-needed-0001", "Owner wrote this description."))
         before = sha(stub)
         rc, out = self.run_repair()
         self.assertEqual(sha(stub), before)
@@ -544,7 +559,7 @@ class TestRawByteMatrix(Box):
 
     @staticmethod
     def routed(role, dept):
-        return crw.routing_how_to(role, dept, "", "", "", "sop-needed-0001").encode("utf-8")
+        return routed_notice(role, dept).encode("utf-8")
 
     def test_control_the_exact_installer_stub_is_deleted_in_every_placement(self):
         for label, make in (("pending", lambda r, d: self.pending(r, d)), ("routed", self.routed)):
@@ -654,23 +669,29 @@ class TestScaffoldAndSlotsDirect(Box):
                     "2026-06-17T21:07:31.6208+00:00", "2026-02-30T21:07:31+00:00", "\u0662026-06-17T21:07:31+00:00", None, ""):
             self.assertFalse(ok(bad), bad)
 
-    def test_routed_company_and_industry_lines_must_match_the_company_config_when_there_is_one(self):
-        pod = self.depts / "podcast"
-        folder = pod / "sops"
+    def test_routed_company_and_industry_lines_must_match_a_readable_config_byte_for_byte(self):
+        folder = self.depts / "podcast" / "sops"
         saved = crw._load_company_config
+        ok = lambda raw: repair_mod.installer_stub_tokens(raw, folder, self.depts) is not None
         try:
-            exact = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care", "sop-needed-0001").encode()
-            crw._load_company_config = lambda: {"companyName": "Acme Co", "industry": "pet care"}
-            self.assertIsNotNone(repair_mod.installer_stub_tokens(exact, folder, self.depts))
-            extra_company = crw.routing_how_to("Sops", "Podcast", "", "Acme Co reviewed", "pet care", "sop-needed-0001").encode()
-            self.assertIsNone(repair_mod.installer_stub_tokens(extra_company, folder, self.depts))
-            extra_industry = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care and more", "sop-needed-0001").encode()
-            self.assertIsNone(repair_mod.installer_stub_tokens(extra_industry, folder, self.depts))
-            empty_company = crw.routing_how_to("Sops", "Podcast", "", "", "pet care", "sop-needed-0001").encode()
-            crw._load_company_config = lambda: {"companyName": "Acme Co", "industry": "pet care"}
-            self.assertIsNotNone(repair_mod.installer_stub_tokens(empty_company, folder, self.depts))
-            bad_id = crw.routing_how_to("Sops", "Podcast", "", "Acme Co", "pet care", "sop-needed-0001 x").encode()
-            self.assertIsNone(repair_mod.installer_stub_tokens(bad_id, folder, self.depts))
+            crw._load_company_config = lambda: dict(CFG)
+            self.assertTrue(ok(routed_notice("Sops", "Podcast").encode()))
+            for bad in (routed_notice("Sops", "Podcast", cfg={"companyName": "Acme Co reviewed", "industry": "pet care"}),
+                        routed_notice("Sops", "Podcast", cfg={"companyName": "Acme Co", "industry": "pet care and more"}),
+                        routed_notice("Sops", "Podcast", cfg={"companyName": "", "industry": "pet care"}),
+                        routed_notice("Sops", "Podcast", "sop-needed-0001 x")):
+                self.assertFalse(ok(bad.encode()), bad)
+            # a config that cannot be read, or lacks one of the keys, proves nothing: the notice is kept
+            exact = routed_notice("Sops", "Podcast").encode()
+            for cfg in ({}, {"industry": "pet care"}, {"companyName": "Acme Co"}, {"company_name": "Acme Co"}):
+                crw._load_company_config = lambda cfg=cfg: dict(cfg)
+                self.assertFalse(ok(exact), cfg)
+            # the installer's empty form is accepted only where a readable config carries the keys and they are empty
+            empty = routed_notice("Sops", "Podcast", cfg={"companyName": "", "industry": ""}).encode()
+            crw._load_company_config = lambda: {"companyName": "", "industry": ""}
+            self.assertTrue(ok(empty))
+            crw._load_company_config = lambda: {}
+            self.assertFalse(ok(empty))
         finally:
             crw._load_company_config = saved
 
@@ -685,6 +706,92 @@ class TestScaffoldAndSlotsDirect(Box):
         self.assertIn("empty_indexes_fixed=1", out)
         rc, out = self.run_repair()
         self.assertIn("empty_indexes_fixed=1", out)
+
+
+class TestRoutedCompanyIndustryMatrix(Box):
+    """A ROUTED notice is deletable only when its Company and Industry lines equal what the installer would write
+    from a readable company-config.json that carries both keys. Everything else survives byte-identical, in every
+    placement, and is reported for review."""
+    build = TestRawByteMatrix.build
+    survive = TestRawByteMatrix.survive
+
+    def set_config(self, cfg):
+        path = self.top / "company" / "company-config.json"
+        if cfg is None:
+            path.unlink()
+        else:
+            path.write_text(json.dumps(cfg))
+
+    def notice_lines(self, company, industry):
+        def make(role, dept):
+            raw = routed_notice(role, dept)
+            raw = raw.replace("**Company:** Acme Co\n", f"**Company:** {company}\n", 1)
+            raw = raw.replace("**Industry:** pet care\n", f"**Industry:** {industry}\n", 1)
+            return raw.encode("utf-8")
+        return make
+
+    def test_no_config_at_all(self):
+        self.set_config(None)
+        self.survive(self.notice_lines("Acme Co", "pet care"), "no config, exact lines")
+        shutil.rmtree(self.depts); self.depts.mkdir()
+        self.survive(self.notice_lines("Acme keep-this", "pet care"), "no config, company changed")
+        shutil.rmtree(self.depts); self.depts.mkdir()
+        self.survive(self.notice_lines("Acme Co", "pet care and more"), "no config, industry changed")
+        shutil.rmtree(self.depts); self.depts.mkdir()
+        self.survive(self.notice_lines("", ""), "no config, empty lines")
+
+    def test_config_with_only_one_key(self):
+        for cfg, label in (({"industry": "pet care"}, "industry only"), ({"companyName": "Acme Co"}, "company only")):
+            with self.subTest(label):
+                self.set_config(cfg)
+                self.survive(self.notice_lines("Acme Co", "pet care"), f"{label}, exact lines")
+                shutil.rmtree(self.depts); self.depts.mkdir()
+                self.survive(self.notice_lines("Other Co", "pet care words added"), f"{label}, both changed")
+                shutil.rmtree(self.depts); self.depts.mkdir()
+                self.survive(self.notice_lines("", ""), f"{label}, empty lines")
+                shutil.rmtree(self.depts); self.depts.mkdir()
+
+    def test_config_with_both_keys_wrong_value_and_extra_words(self):
+        self.set_config(CFG)
+        for company, industry, label in (("Other Co", "pet care", "wrong company"), ("Acme Co", "dogs", "wrong industry"),
+                                         ("Acme Co extra", "pet care", "extra company words"),
+                                         ("Acme Co", "pet care extra", "extra industry words"), ("", "pet care", "company emptied"),
+                                         ("Acme Co", "", "industry emptied"), ("Acme Co ", "pet care", "trailing space"),
+                                         ("acme co", "pet care", "lower case")):
+            with self.subTest(label):
+                self.survive(self.notice_lines(company, industry), label)
+                shutil.rmtree(self.depts); self.depts.mkdir()
+
+    def test_control_exact_stub_is_deleted_where_the_readable_config_proves_both_values(self):
+        for cfg in (CFG, {"companyName": "", "industry": ""}):
+            with self.subTest(cfg):
+                self.set_config(cfg)
+                placed = self.build(lambda r, d: routed_notice(r, d, cfg=cfg).encode("utf-8"))
+                rc, out = self.run_repair()
+                for k, p in placed.items():
+                    self.assertFalse(p.exists(), f"{k} should be deleted\n{out}")
+                self.assertEqual(rc, 0, out)
+                shutil.rmtree(self.depts); self.depts.mkdir()
+
+
+class TestDirectorLinkIsARoleNotADepartment(Box):
+    """Round 3 QC: a top-level 00-director-of-<dept> link leads to a director's role folder; its how-to.md is the
+    director's working document and must not be treated as a department aggregate stub."""
+
+    def test_an_exact_routed_or_pending_notice_in_a_director_folder_behind_a_link_is_not_deleted(self):
+        for kind in ("routed", "pending"):
+            with self.subTest(kind):
+                dept = f"unit-{kind}"
+                director = f"00-director-of-{dept}"
+                d = self.depts / dept / director
+                role, dname = title_of(director), title_of(dept)
+                raw = (routed_notice(role, dname) if kind == "routed" else pending_stub(role, dname, None, STAMP)).encode()
+                w(d / "how-to.md", raw.decode())
+                w(d / "IDENTITY.md", "# Director\n")
+                (self.depts / director).symlink_to(Path(dept) / director)
+                before = (d / "how-to.md").read_bytes()
+                self.run_repair()
+                self.assertEqual((d / "how-to.md").read_bytes(), before, "the director's own how-to.md is untouched")
 
 
 if __name__ == "__main__":

@@ -319,6 +319,8 @@ def iter_candidates(ddir, depts):
                        and ".bak" not in p.name):
         if depts and dept.name not in depts:
             continue
+        if dept.is_symlink() and ROLE_PREFIX.match(dept.resolve().name) and dept.resolve().parent != ddir.resolve():
+            continue   # a top-level link to a director's / role's own folder (00-director-of-<dept>): a role, not a department; its how-to.md is the role's working document
         yield dept, "aggregate", dept / "how-to.md"
         for sub in sorted(p for p in dept.iterdir() if p.is_dir() and not p.name.startswith(".")
                           and ".bak" not in p.name and p.name.lower() not in NOT_ROLES):
@@ -503,7 +505,7 @@ def fill_devils_advocate(ddir, depts, apply, counts):
 # read from the file and fed back into a writer must be one the installer could have produced: the Generated
 # stamp only in datetime.now(timezone.utc).isoformat() form, the role and department names the folders give,
 # the SOP-needed record id in its own form, Company and Industry the company config's values (or empty).
-# The# installer's own writer is run again with the values read from the file and the result must equal the
+# The installer's own writer is run again with the values read from the file and the result must equal the
 # file byte for byte (PENDING stubs: every persona-governance wording the installer ever shipped;
 # ROUTED notices: crw.routing_how_to; scaffold files: crw.stub_*). Anything else, a stub header over
 # real text, a scaffold file someone added to, a copy that differs from the original, is left
@@ -648,15 +650,15 @@ def _installer_names(folder, ddir):
         real = folder.resolve()
     except OSError:
         real = folder
-    names = [q.name for q in list(folder.parents) + list(real.parents) if q.name]
+    def _inside(q):   # the departments tree itself or a folder inside it; nothing above it (the company folder, the workspace, the filesystem root) is a department name
+        try:
+            return q.is_relative_to(ddir) or q.is_relative_to(ddir.resolve())
+        except (OSError, ValueError):
+            return False
+    names = [q.name for q in list(folder.parents) + list(real.parents) if q.name and _inside(q)]
     names += [n for n, target in _top_level_aliases(ddir) if real == target or target in real.parents]
     depts = {n.replace("-dept", "").replace("-", " ").title() for n in names}
     return roles, depts
-
-
-def _plain_slot(value):
-    """A value the installer writes on one line: not empty, printable (no CR, no control character)."""
-    return isinstance(value, str) and value != "" and value.isprintable()
 
 
 def installer_stub_tokens(data, folder, ddir):
@@ -697,21 +699,19 @@ def installer_stub_tokens(data, folder, ddir):
             return None
         if d.group(1) != _NO_DESC:
             return None   # an owner-supplied description is the owner's text (and lives in the SOP-NEEDED record): never auto-removed
-        cfg = crw._load_company_config() or {}
-        known_company = {str(cfg[k]) for k in ("companyName", "company_name", "name") if cfg.get(k)}
-        known_industry = {str(cfg["industry"])} if cfg.get("industry") else set()
         if not company.isprintable() or not industry.isprintable():
             return None
-        if known_company and company not in known_company | {""}:
-            return None   # the company line is an input from company-config.json: it must be what the config says (or empty)
-        if known_industry and industry not in known_industry | {""}:
+        # Company and Industry are not free text: routing_how_to takes them from company-config.json (an empty
+        # argument falls back to the config), so a ROUTED notice is verified ONLY against a config that can be read
+        # and that carries the key. Unreadable config, a missing key, or any byte that differs: not provably an
+        # installer stub, so the file is kept and reported. The writer is run with the REAL config and its output
+        # must equal the file; the stub's own lines are never fed back in as inputs.
+        cfg = crw._load_company_config()
+        if not isinstance(cfg, dict) or not cfg:
             return None
-        saved = crw._load_company_config
-        crw._load_company_config = lambda: {}   # the stub's own Company/Industry lines are the inputs
-        try:
-            again = crw.routing_how_to(role, dept, "", company, industry, rec.group(1), "")
-        finally:
-            crw._load_company_config = saved
+        if not any(k in cfg for k in ("companyName", "company_name", "name")) or "industry" not in cfg:
+            return None
+        again = crw.routing_how_to(role, dept, "", "", "", rec.group(1), "")
         return ("routed", role, dept) if again.encode("utf-8") == data else None
     return None
 
