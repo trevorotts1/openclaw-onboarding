@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Guard: onboarding main pushes must dispatch 999-setup pins-follow.yml.
 
-Design: this test does NOT pattern-match individual keys. It holds a fixed
-golden copy of every top-level block of
-.github/workflows/pin-follow-trigger-999.yml and compares the file's actual
-blocks to it EXACTLY (only trailing whitespace is normalised; whole-line comments are ignored). Any change at
-all, including quoting a key, a space before a colon, an added step, shell,
-container, working-directory, runs-on, strategy, needs or env line, fails.
-If you change the workflow on purpose, update the golden text below in the
-same pull request.
+Design: this test reads .github/workflows/pin-follow-trigger-999.yml and
+.github/workflows/pin-follow-trigger-999-guard.yml as raw BYTES and requires
+each to be byte-for-byte identical to the golden copy held below. There is no
+splitting, stripping, comment skipping or any other normalisation. Any
+difference at all (a comment, a space, a form feed, a no-break space, a tab)
+fails. If you change a workflow on purpose, update the golden copy and its
+sha256 below in the same pull request.
+
+The dispatch workflow no longer runs on pull_request, so this test also checks
+it is printable ASCII plus newline only and parses as YAML before merge.
 
 Behavioural checks then run the real run: script against a stub gh on PATH.
 """
+import hashlib
 import os
 import re
 import stat
@@ -23,21 +26,47 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "pin-follow-trigger-999.yml"
+GUARD = ROOT / ".github" / "workflows" / "pin-follow-trigger-999-guard.yml"
 EXPECTED_ARGS = "workflow run pins-follow.yml -R trevorotts1/999-setup --ref main"
-TOP_KEYS = ["name", "on", "permissions", "concurrency", "jobs"]
-JOB_KEYS = ["dispatch-999-pins-follow"]
+UPDATE_MSG = (
+    "the golden copy (and its sha256) in tests/unit/pin-follow-trigger-999.test.py "
+    "must be updated in the same PR, on purpose, if this change is intended"
+)
 
-GOLDEN = {
-    "on": r'''on:
+DISPATCH_SHA256 = "413afdc6f60bb9d43dd52f9377320d19f8a54695e3cfd9421eab28ff4dd883dc"
+GUARD_SHA256 = "01ef2ee1c0da4a95d8e4f4b15af6719752d1d634fcad2b52bf26b8baef9ed459"
+
+DISPATCH_GOLDEN = r'''name: Pin follow trigger (999-setup)
+
+# Event-driven pin following. The 999-setup helper pins follow onboarding main.
+# On 2026-12-06 GitHub silently skipped the hourly schedules for 9-11 hours and
+# the pins went stale. The moment onboarding main moves, this workflow tells
+# 999-setup to run its pins-follow.yml right away. The hourly schedules in both
+# repos stay as a backup only.
+#
+# Needs a secret named PIN_FOLLOW_DISPATCH_TOKEN: a token allowed to run
+# workflows in trevorotts1/999-setup (fine-grained token, Actions: read and
+# write on that repo). When it is missing this job prints a plain warning and
+# succeeds, so it can never turn main red.
+#
+# The guard test for this file runs from pin-follow-trigger-999-guard.yml.
+#
+# Security note: no event field (title, body, branch name, commit message)
+# reaches a shell. The only value used is the secret, passed through env.
+
+on:
   push:
     branches: [main]
-  workflow_dispatch:''',
-    "permissions": r'''permissions:
-  contents: read''',
-    "concurrency": r'''concurrency:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
   group: pin-follow-trigger-999-${{ github.ref }}
-  cancel-in-progress: false''',
-    "jobs": r'''jobs:
+  cancel-in-progress: false
+
+jobs:
   dispatch-999-pins-follow:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -56,37 +85,102 @@ GOLDEN = {
           else
             echo "::warning::Dispatch to trevorotts1/999-setup pins-follow.yml failed. The hourly schedule is the backup."
           fi
-          exit 0''',
-}
-GOLDEN_NAME = "name: Pin follow trigger (999-setup)"
-UPDATE_MSG = (
-    "the golden copy in tests/unit/pin-follow-trigger-999.test.py must be "
-    "updated in the same PR, on purpose, if this change is intended"
-)
+          exit 0
+'''.encode("ascii")
+
+GUARD_GOLDEN = r'''name: Pin follow trigger guard (999-setup)
+
+# Runs the guard test for pin-follow-trigger-999.yml. The test compares that
+# workflow to a golden copy written inside the test, so any edit to the
+# workflow must update the test in the same pull request, on purpose.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pin-follow-trigger-999.yml
+      - .github/workflows/pin-follow-trigger-999-guard.yml
+      - tests/unit/pin-follow-trigger-999.test.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pin-follow-trigger-999.yml
+      - .github/workflows/pin-follow-trigger-999-guard.yml
+      - tests/unit/pin-follow-trigger-999.test.py
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger wiring guard
+        run: python3 -I tests/unit/pin-follow-trigger-999.test.py
+'''.encode("ascii")
 
 
-def norm(text: str) -> str:
-    return "\n".join(l.rstrip() for l in text.rstrip().splitlines())
+def first_difference(actual: bytes, golden: bytes) -> str:
+    n = min(len(actual), len(golden))
+    off = next((i for i in range(n) if actual[i] != golden[i]), n)
+    line = actual[:off].count(b"\n") + 1
+    a = actual[off:off + 1]
+    g = golden[off:off + 1]
+    return (f"first differing byte offset {off} (line {line}): "
+            f"file has {a!r}, golden has {g!r}; file length {len(actual)}, "
+            f"golden length {len(golden)}")
 
 
-def top_level_chunks(text: str):
-    """Split into (key_line, chunk_text) per top-level (column 0, non-comment) line."""
-    lines = text.splitlines()
-    starts = [n for n, l in enumerate(lines) if l and not l[0].isspace() and not l.startswith("#")]
-    out = []
-    for k, n in enumerate(starts):
-        end = starts[k + 1] if k + 1 < len(starts) else len(lines)
-        body = [l for l in lines[n:end] if not l.lstrip().startswith("#")]
-        out.append((lines[n].rstrip(), norm("\n".join(body))))
-    return out
+def check_exact(path: Path, golden: bytes, sha: str, errors: list) -> bytes:
+    if not path.is_file():
+        errors.append(f"{path} is missing")
+        return b""
+    actual = path.read_bytes()
+    if hashlib.sha256(golden).hexdigest() != sha:
+        errors.append(f"internal: golden bytes for {path.name} do not match their sha256")
+    if actual != golden:
+        errors.append(f"{path.name} is not byte-for-byte identical to the golden copy: "
+                      f"{first_difference(actual, golden)}; {UPDATE_MSG}")
+    return actual
 
 
-def job_keys(jobs_chunk: str):
-    return [m.group(1) for m in re.finditer(r"^  (\S.*?):\s*$", jobs_chunk, re.M)]
+def check_ascii(name: str, data: bytes, errors: list) -> None:
+    for i, b in enumerate(data):
+        if b == 0x0A or 0x20 <= b <= 0x7E:
+            continue
+        line = data[:i].count(b"\n") + 1
+        errors.append(f"{name} has a forbidden byte 0x{b:02x} at offset {i} (line {line}); "
+                      "only printable ASCII and newline are allowed")
+        return
 
 
-def extract_run_script(jobs_chunk: str) -> str:
-    m = re.search(r"^        run: \|\s*\n((?:(?:          .*)?\n)+)", jobs_chunk + "\n", re.M)
+def check_yaml(name: str, data: bytes, errors: list) -> None:
+    text = data.decode("ascii", "replace")
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        yaml = None
+    if yaml is not None:
+        try:
+            doc = yaml.safe_load(text)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{name} is not valid YAML: {exc}")
+            return
+        if not isinstance(doc, dict) or "jobs" not in doc:
+            errors.append(f"{name} parsed as YAML but has no jobs mapping")
+        return
+    # Minimal structural check when PyYAML is not importable.
+    if "\t" in text:
+        errors.append(f"{name} contains a tab")
+    top = [l.split(":")[0] for l in text.split("\n") if l and l[0] not in " #"]
+    if not top or top[0] != "name" or "jobs" not in top or "on" not in top:
+        errors.append(f"{name} fails the minimal structural check (top-level keys {top!r})")
+
+
+def extract_run_script(text: str) -> str:
+    m = re.search(r"^        run: \|\s*\n((?:(?:          .*)?\n)+)", text + "\n", re.M)
     return textwrap.dedent(m.group(1)) if m else ""
 
 
@@ -112,29 +206,13 @@ def run_dispatch(script: str, token) -> tuple:
 
 
 def main() -> int:
-    if not WF.is_file():
-        print(f"FAIL: {WF} is missing")
-        return 1
-    text = WF.read_text()
     errors = []
-    chunks = top_level_chunks(text)
-    keys = [c[0].split(":")[0] for c in chunks]
-    if keys != TOP_KEYS:
-        errors.append(f"top-level keys are {keys!r}, expected exactly {TOP_KEYS!r}; {UPDATE_MSG}")
-    by_key = {}
-    for line, body in chunks:
-        by_key[line.split(":")[0]] = body
-    if by_key.get("name") != GOLDEN_NAME:
-        errors.append(f"name line differs from golden {GOLDEN_NAME!r}; {UPDATE_MSG}")
-    for key, golden in GOLDEN.items():
-        actual = by_key.get(key)
-        if actual != golden:
-            errors.append(f"the '{key}:' block differs from the golden copy; {UPDATE_MSG}")
-    jobs_chunk = by_key.get("jobs", "")
-    if job_keys(jobs_chunk) != JOB_KEYS:
-        errors.append(f"jobs are {job_keys(jobs_chunk)!r}, expected exactly {JOB_KEYS!r}; {UPDATE_MSG}")
-
-    script = extract_run_script(jobs_chunk)
+    actual = check_exact(WF, DISPATCH_GOLDEN, DISPATCH_SHA256, errors)
+    check_exact(GUARD, GUARD_GOLDEN, GUARD_SHA256, errors)
+    if actual:
+        check_ascii(WF.name, actual, errors)
+        check_yaml(WF.name, actual, errors)
+    script = extract_run_script(actual.decode("ascii", "replace")) if actual else ""
     if not script:
         errors.append("could not extract the dispatch run script")
     else:
@@ -157,7 +235,7 @@ def main() -> int:
         for e in errors:
             print("FAIL:", e)
         return 1
-    print("PASS: pin-follow-trigger-999 golden copy and dispatch behaviour are intact")
+    print("PASS: pin-follow-trigger-999 byte-exact golden copies and dispatch behaviour are intact")
     return 0
 
 
