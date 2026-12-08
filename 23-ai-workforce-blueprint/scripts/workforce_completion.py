@@ -347,7 +347,62 @@ def finalize_closeout(path):
     try:return update(path,mutate)
     except UnownedBuildState:return False
 
+def completion_check(path,departments=None):
+    """Read-only completion verdict (DEC8 addendum 21-f, row B8 / A-13).
+
+    Returns ``(word, missing, rows, reason)``. ``word`` is ``complete``,
+    ``not-complete`` or ``unread``; ``unread`` is never a pass. The verdict is
+    ``evaluate()``'s own answer, so this check can never say complete where
+    ``finalize()`` would not. Nothing is written: no lock, no state file, no
+    progress record.
+    """
+    try:
+        state=read(path)
+    except (OSError,ValueError) as error:
+        return 'unread',[],[],'build state is not readable (%s)' % type(error).__name__
+    if not state:
+        return 'unread',[],[],'no build state at %s' % path
+    try:
+        missing=evaluate(state)
+    except Exception as error:  # noqa: BLE001 - a check that cannot evaluate never passes
+        return 'unread',[],[],'the completion checks could not be evaluated (%s)' % type(error).__name__
+    word='complete' if not missing else 'not-complete'
+    rows=[]
+    if departments is not None:
+        tree=Path(departments)
+        if not tree.is_dir():
+            return 'unread',missing,[],'departments tree is not readable: %s' % departments
+        rows=[{'id':child.name,'status':'present'} for child in sorted(tree.iterdir()) if child.is_dir()]
+    else:
+        listed=state.get('departments')
+        if isinstance(listed,list):
+            for entry in listed:
+                if isinstance(entry,dict):
+                    rows.append({'id':entry.get('slug') or entry.get('id'),'status':entry.get('status')})
+    return word,missing,rows,None
+
 if __name__=='__main__':
+    if '--check' in sys.argv[1:]:
+        rest=[a for a in sys.argv[1:] if a not in ('--check','--json')]
+        tree=None
+        if '--departments' in rest:
+            at=rest.index('--departments')
+            tree=rest[at+1] if at+1<len(rest) else None
+            rest=rest[:at]+rest[at+2:]
+        path=next((a for a in rest if not a.startswith('-')),None)
+        if path is None:
+            word,missing,rows,reason='unread',[],[],'no build state path given'
+        else:
+            word,missing,rows,reason=completion_check(path,tree)
+        payload={'verdict':word,'missing':missing,'departments':rows}
+        if reason:payload['reason']=reason
+        if '--json' in sys.argv[1:]:
+            print(json.dumps(payload))
+        else:
+            print('COMPLETION-CHECK: %s%s' % (word.upper(),' (%s)' % reason if reason else ''))
+            for row in rows:
+                print('DEPT %s: %s' % (row.get('id'),row.get('status')))
+        raise SystemExit(0 if word=='complete' else 1 if word=='not-complete' else 2)
     path=sys.argv[1]
     if '--has-identity' in sys.argv:
         present=has_build_identity(read(path))
