@@ -1548,6 +1548,66 @@ _cc_resolve_bash4() {
 #     local main before main is checked out.
 #   • a divergent local main is merged too; any conflict refuses the update.
 # Deliberately NEVER `git reset --hard` / `checkout -f` / `git clean`.
+# cc_leave_non_default_branch <repo_dir> <default_branch> <current_branch> —
+# a checkout sitting on a feature branch (e.g. an unmerged old pull request) is
+# moved back to the default branch BEFORE any merge, so the update never merges
+# origin/<default> into that branch and stalls on its conflicts.
+#   • every commit on the branch already in origin/<default> (git cherry shows
+#     no "+" line) -> switch to the default branch; the branch stays as a ref.
+#   • the branch has unique commits -> they are NEVER discarded: the branch is
+#     kept, tracked uncommitted edits are stashed under a tagged, recoverable
+#     stash (unless CC_BRANCH_STASH=0), the default branch is checked out, and a
+#     plain operator note naming the branch and its commits is written to
+#     <git-dir>/onboarding-cc-branch-note.txt and exported as CC_BRANCH_NOTE.
+# Never reset --hard / checkout -f / clean. Returns 1 (nothing moved) if the
+# switch cannot be done safely.
+cc_leave_non_default_branch() {
+  local dir="$1" branch="$2" current="$3" tgt unique n gd note stashed=0 tag
+  tgt="origin/$branch"
+  git -C "$dir" rev-parse --verify --quiet "$tgt" >/dev/null 2>&1 || return 1
+  unique="$(git -C "$dir" cherry "$tgt" HEAD 2>/dev/null | sed -n 's/^+ //p')"
+  n=0
+  [[ -z "$unique" ]] || n="$(printf '%s\n' "$unique" | wc -l | tr -d '[:space:]')"
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  note="$gd/onboarding-cc-branch-note.txt"
+  tag="onboarding-updater: leaving $current for $branch $(date -u +%Y%m%dT%H%M%SZ)"
+
+  if [[ "$n" -gt 0 ]] && [[ "${CC_BRANCH_STASH:-1}" != "0" ]] \
+     && [[ -n "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+    git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
+      stash push -m "$tag" >>"$LOG_FILE" 2>&1 || return 1
+    stashed=1
+  fi
+
+  if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+    git -C "$dir" checkout "$branch" >>"$LOG_FILE" 2>&1 || {
+      [[ "$stashed" -eq 0 ]] || git -C "$dir" stash pop --quiet >>"$LOG_FILE" 2>&1 || true
+      return 1
+    }
+  else
+    git -C "$dir" checkout -b "$branch" --track "$tgt" >>"$LOG_FILE" 2>&1 || {
+      [[ "$stashed" -eq 0 ]] || git -C "$dir" stash pop --quiet >>"$LOG_FILE" 2>&1 || true
+      return 1
+    }
+  fi
+
+  if [[ "$n" -eq 0 ]]; then
+    CC_BRANCH_NOTE="Command Center checkout was on branch '$current' (not $branch); every commit on it is already in $tgt, so it was switched to $branch. The branch '$current' was kept."
+  else
+    CC_BRANCH_NOTE="Command Center checkout was on branch '$current' (not $branch) with $n commit(s) not in $tgt. Nothing was discarded: the branch '$current' was kept and the checkout was switched to $branch."
+    [[ "$stashed" -eq 0 ]] || CC_BRANCH_NOTE="$CC_BRANCH_NOTE Uncommitted edits were saved in a git stash named '$tag' (git stash list; git stash pop)."
+    CC_BRANCH_NOTE="$CC_BRANCH_NOTE Commits only on '$current':"
+    while IFS= read -r _c; do
+      CC_BRANCH_NOTE="$CC_BRANCH_NOTE
+  $(git -C "$dir" log -1 --format='%h %s' "$_c" 2>/dev/null)"
+    done <<<"$unique"
+  fi
+  printf '%s\n' "$CC_BRANCH_NOTE" >"$note" 2>/dev/null || true
+  export CC_BRANCH_NOTE
+  log "WARN" "phase=6: $CC_BRANCH_NOTE"
+  return 0
+}
+
 cc_git_sync_to_default_branch() {
   local dir="$1" branch current
   branch="$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
@@ -1556,6 +1616,12 @@ cc_git_sync_to_default_branch() {
   git -C "$dir" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" >>"$LOG_FILE" 2>&1 || return 1
 
   current="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  # A note from an earlier run must not be re-reported as this run's result.
+  rm -f "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt" 2>/dev/null || true
+  if [[ -n "$current" && "$current" != "$branch" ]]; then
+    cc_leave_non_default_branch "$dir" "$branch" "$current" || return 1
+    current="$branch"
+  fi
   local tgt="${CC_UPDATE_TARGET:-origin/$branch}"
   if ! git -C "$dir" -c user.name="Command Center Updater" -c user.email="updater@localhost" \
       merge --no-edit "$tgt" >>"$LOG_FILE" 2>&1; then
@@ -1593,6 +1659,8 @@ cc_git_sync_to_default_branch() {
 cc_zero_downtime_ready() {
   local dir="$1" tgt="${CC_UPDATE_TARGET:-origin/main}"
   git -C "$dir" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main >>"$LOG_FILE" 2>&1 || return 1
+  local _zd_cur; _zd_cur="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  [[ -z "$_zd_cur" || "$_zd_cur" == "main" ]] || return 1
   git -C "$dir" merge-base --is-ancestor HEAD "$tgt" 2>/dev/null || return 1
   [[ -z "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ]] || return 1
   if git -C "$dir" show-ref --verify --quiet refs/heads/main; then
@@ -2515,7 +2583,11 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
     _cc_default="$(git -C "$DASHBOARD_DIR" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
     [[ -n "$_cc_default" ]] || _cc_default="main"
     git -C "$DASHBOARD_DIR" fetch --quiet origin "+refs/heads/$_cc_default:refs/remotes/origin/$_cc_default" >>"$LOG_FILE" 2>&1 || true
-    if git -C "$DASHBOARD_DIR" merge-base --is-ancestor "origin/$_cc_default" HEAD 2>/dev/null; then
+    _cc_cur_branch="$(git -C "$DASHBOARD_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+    # A checkout attached to a non-default branch is never "current": it must be
+    # moved back to the default branch (cc_leave_non_default_branch) first.
+    if git -C "$DASHBOARD_DIR" merge-base --is-ancestor "origin/$_cc_default" HEAD 2>/dev/null \
+       && { [[ -z "$_cc_cur_branch" ]] || [[ "$_cc_cur_branch" == "$_cc_default" ]]; }; then
       CC_AT_PIN=1
       log "INFO" "phase=6: the checkout is current on origin/$_cc_default and contains the pinned release; the Command Center code is not changed"
     elif CC_UPDATE_TARGET="" cc_git_sync_to_default_branch "$DASHBOARD_DIR"; then
