@@ -13,6 +13,7 @@ Run: python3 tests/unit/test_repair_placeholder_sops.py
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -268,6 +269,48 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
         self.assertIn(f"departments tree: {gate_tree} (gate rule", r.stdout + r.stderr)
         self.assertNotIn("FILL FROM LIBRARY", stub.read_text(), "the gate's tree was repaired")
         self.assertIn("FILL FROM LIBRARY", other_stub.read_text(), "the other tree was not touched")
+
+    def test_devils_advocate_stub_header_over_client_text_is_manual_review_and_byte_identical(self):
+        old = ("# Devil's Advocate - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
+               + "".join(f"Client rule {i}: we always confirm the vendor in writing before paying.\n" for i in range(60)))
+        d = self.depts / "crm" / "devils-advocate"
+        d.mkdir(parents=True)
+        (d / "how-to.md").write_text(old)
+        # control: a role how-to.md of exactly the same shape is already left alone
+        role = self.put("crm", "01-closer", old.replace("Devil's Advocate", "Closer"))
+        before = (d / "how-to.md").read_bytes(), role.read_bytes()
+        r = self.run_repair("--json")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("REVIEW crm/devils-advocate/how-to.md", r.stdout)
+        self.assertEqual(((d / "how-to.md").read_bytes(), role.read_bytes()), before, "byte-identical")
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(counts["devils_advocate_filled"], 0)
+        self.assertGreaterEqual(counts["needs_manual_review"], 2)
+
+    def test_installed_layout_finds_the_shared_resolver_in_root_scripts(self):
+        """The updater puts scripts/ at <root>/scripts and the skill at <root>/skills/23-...; the
+        repair (run with no arguments, as the front door does) must use the gate's tree, not the fallback."""
+        root = self.home / "inst"
+        skill = root / "skills" / "23-ai-workforce-blueprint"
+        ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+        shutil.copytree(ROOT / "23-ai-workforce-blueprint" / "scripts", skill / "scripts", ignore=ignore)
+        (root / "skills" / "shared-utils").mkdir(parents=True)
+        shutil.copy(ROOT / "shared-utils" / "ceo_execution_policy.py", root / "skills" / "shared-utils")
+        shutil.copytree(ROOT / "scripts" / "health", root / "scripts" / "health", ignore=ignore)
+        gate_tree = root / "workspace" / "departments"
+        stub = gate_tree / "marketing" / "07-senior-copywriter" / "how-to.md"
+        stub.parent.mkdir(parents=True)
+        stub.write_text(STUB_HYPHEN.format(t="Senior Copywriter"))
+        other_stub = self.depts / "marketing" / "07-senior-copywriter" / "how-to.md"
+        other_stub.parent.mkdir(parents=True)
+        other_stub.write_text(STUB_HYPHEN.format(t="Senior Copywriter"))
+        env = dict(self.env, OPENCLAW_ROOT=str(root))
+        r = subprocess.run([sys.executable, str(skill / "scripts" / "repair" / "repair-placeholder-sops.py")],
+                           capture_output=True, text=True, env=env, timeout=180)
+        self.assertNotIn("falling back", r.stdout + r.stderr)
+        self.assertIn(f"departments tree: {gate_tree} (gate rule", r.stdout + r.stderr)
+        self.assertNotIn("FILL FROM LIBRARY", stub.read_text())
+        self.assertIn("FILL FROM LIBRARY", other_stub.read_text())
 
 
 if __name__ == "__main__":

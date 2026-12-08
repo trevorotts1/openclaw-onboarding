@@ -102,9 +102,16 @@ def log(msg):
 
 def _shared_tree_rule():
     """The module holding the ONE departments-tree rule (scripts/health/departments_tree.py), or None.
-    Repo layout: <repo>/scripts/health; installed layout: <root>/scripts/health, with this skill at
-    <root>/skills/23-ai-workforce-blueprint (or <root>/23-ai-workforce-blueprint)."""
-    for base in (S23.parent, S23.parent.parent):
+    Repo layout: <repo>/scripts/health; installed layout: <root>/scripts/health (the updater's _OC_SCRIPTS_DEST),
+    with this skill at <root>/skills/23-ai-workforce-blueprint, so S23 is <root>/skills/23-.../scripts and
+    <root> is S23.parent.parent.parent; $OPENCLAW_ROOT and /data/.openclaw are also tried."""
+    env_root = (os.environ.get("OPENCLAW_ROOT") or "").strip()
+    bases = [S23.parent, S23.parent.parent, S23.parent.parent.parent]  # <skill>, <root>/skills, <root>
+    if env_root:
+        bases.append(Path(env_root))
+    if Path("/data/.openclaw").is_dir():
+        bases.append(Path("/data/.openclaw"))
+    for base in bases:
         cand = base / "scripts" / "health" / "departments_tree.py"
         if cand.is_file():
             try:
@@ -422,6 +429,10 @@ def fill_devils_advocate(ddir, depts, apply, counts):
                 log(f"SKIP {rel}: template {entry['dept']}/{entry['slug']} fills below {fpm.MIN_BYTES}B")
                 continue
             old = read(how_to)
+            if GATE_SIG.search(old) and residual_lines(old) > 3:
+                counts["needs_manual_review"] += 1  # real client text under a stub header: same rule as role how-to.md
+                log(f"REVIEW {rel}: signature present but real content under it -- left untouched")
+                continue
             header = (f"<!-- workforce-provenance: source=role-library role-slug={entry.get('slug', '?')} "
                       f"dept={entry.get('dept', '?')} content_sha={entry.get('content_sha', 'sha256:UNKNOWN')} "
                       f"content_version={entry.get('content_version', '?')} "
