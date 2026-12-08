@@ -459,6 +459,13 @@ def cmd_gateway(rest):
     tail = rest[1:]
     if not tail:
         die(EXIT_MALFORMED, "gateway call needs a method")
+    if tail[0] in ("--help", "-h"):
+        # The converter (WS1 item 9) reads THIS listing to decide whether
+        # agents.delete exists on the build -- never by calling it with a
+        # made-up id. This is a stand-in's list, not the installed build's.
+        out("gateway call <method> [--params <json>]\n"
+            "methods: health, agents.delete\n")
+        return EXIT_OK
     method = tail[0]
     params = None
     if "--params" in tail:
@@ -671,6 +678,12 @@ def selftest():
         methods = json.loads(stdout).get("methods", []) if code == 0 else []
         check("gateway methods lists agents.delete and health",
               code == 0 and "agents.delete" in methods and "health" in methods)
+
+        code, stdout, _ = run("gateway", "call", "--help")
+        support = stdout.lower() if code == 0 else ""
+        check("gateway call --help lists agents.delete and health",
+              code == 0 and "agents.delete" in support and "health" in support,
+              "rc=%s out=%r" % (code, stdout))
 
         code, stdout, stderr = run("gateway", "call", "agents.delete", "--params",
                                    json.dumps({"id": "dept-video", "deleteFiles": False}))
