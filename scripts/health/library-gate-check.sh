@@ -59,6 +59,13 @@ SIG = re.compile(
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)   # backup snapshot dirs are not departments
 NONROLE = {"sops", "_sops", "scripts", "memory", "roles"}        # not role folders ("roles" holds flat role files)
+# devils-advocate/ and intake/ are NOT roles for the installer (create_role_workspaces.py SKIP_NAMES),
+# the repair (repair-placeholder-sops.py NOT_ROLES / CONTAINERS) or verify-wiring.sh
+# (NON_ROLE_DIR_NAMES), so the gate does not demand a how-to.md in them either. They are still
+# checked: any how-to.md they hold must not be placeholder text, and devils-advocate/'s real content
+# files (SOP.md and the DMAIC SOP files) get the same placeholder test AND the size floor.
+SIDE = {"devils-advocate", "intake"}
+FLOORED_SIDE = {"devils-advocate"}   # whose flat content files also get the 3072-byte floor
 SOPDIRS = {"sops", "_sops", "sop"}
 # An old department merge left folders named roles--from-<old-department>. Like roles/, each is a
 # CONTAINER of flat role documents (<role>.md) beside the old department's scaffold files, never one
@@ -97,22 +104,22 @@ def bad_reason(p, floor, whole=False):
     return None
 
 
-# ---- locate the departments tree: same rule as _qc_paths.live_departments_dir ----
+# ---- locate the departments tree: ONE shared resolver (scripts/health/departments_tree.py) ----
+# The updater front door runs the placeholder repair with no arguments; the repair imports the SAME
+# file, so it always works on the tree this gate checks.
 oc = Path("/data/.openclaw")
-ws = Path(args.workspace) if args.workspace else (
-    oc / "workspace" if oc.is_dir() else Path.home() / ".openclaw" / "workspace")
-state_file = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip() or str(ws / ".workforce-build-state.json")
-company_root = None
 try:
-    company_root = json.loads(Path(state_file).read_text(encoding="utf-8")).get("companyRoot")
-except (OSError, ValueError, AttributeError):
-    pass
-if args.departments_dir:
-    dd = Path(args.departments_dir)
-elif isinstance(company_root, str) and os.path.isabs(company_root) and (Path(company_root) / "departments").is_dir():
-    dd = Path(company_root) / "departments"
-else:
-    dd = ws / "departments"
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("departments_tree", os.path.join(os.environ.get("LGC_HERE", ""), "departments_tree.py"))
+    _dt = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_dt)
+    _where = _dt.resolve(workspace=args.workspace, departments_dir=args.departments_dir)
+except Exception as e:   # a gate that cannot find its tree rule must say so, never guess a second one
+    print("[library-gate-check] UNDETERMINED: departments_tree.py not usable (%s) -- cannot check (exit 5)" % type(e).__name__, file=sys.stderr)
+    sys.exit(5)
+ws = _where["workspace"]
+company_root = _where["company_root"]
+dd = _where["departments_dir"]
 
 # ---- the departments, in EVERY layout (FR5, Monique Tucker roll 2026-12-06) ----
 # After the ten-department consolidation a box holds departments/<department>/<specialty>/
@@ -165,8 +172,13 @@ def _is_roles_container(r):
     return r.is_dir() and _visible(r) and bool(ROLES_FROM.match(r.name))
 
 
+def _is_side_dir(r):
+    return r.is_dir() and _visible(r) and r.name.lower() in SIDE
+
+
 def _is_role_dir(r):
-    return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE and not ROLES_FROM.match(r.name) \
+    return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE and r.name.lower() not in SIDE \
+        and not ROLES_FROM.match(r.name) \
         and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())
 
 
@@ -244,9 +256,20 @@ no_director = []
 empty_depts = []   # no role folders at all: repair-directors-doctrine.py skips these (skipped_empty), so the gate only warns
 for label, dept, specialty_kids in depts:
     names = []
+    has_side = False   # a department holding only devils-advocate/intake/roles--from-* is not an "empty" one
     for r in sorted(dept.iterdir()):
         if r.name in specialty_kids:
             continue   # a specialty inside a container is its own department (examined on its own row)
+        if _is_side_dir(r):
+            has_side = True
+            h = r / "how-to.md"
+            if h.is_file():
+                files.setdefault(h, bad_reason(h, False))   # present, so it must not be placeholder text
+            if r.name.lower() in FLOORED_SIDE:
+                for f in sorted(r.glob("*.md")):
+                    if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
+                        files.setdefault(f, bad_reason(f, True))
+            continue
         if _is_role_dir(r):
             names.append(r.name)
             h = r / "how-to.md"
@@ -254,10 +277,18 @@ for label, dept, specialty_kids in depts:
     for r in sorted(dept.iterdir()):
         if r.name in specialty_kids or not _is_roles_container(r):
             continue
+        has_side = True
         for f in sorted(r.glob("*.md")):
-            # role documents only: the old department's scaffold files (IDENTITY.md ...) are not roles
-            if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
-                names.append(f.stem)
+            if not f.is_file() or f.is_symlink() or f.name in CORE:
+                continue
+            if f.name == "how-to.md":
+                # a container's own how-to.md is checked exactly like roles/*.md and the department's
+                # own how-to.md: placeholder text fails it, there is no size floor
+                files.setdefault(f, bad_reason(f, False))
+            else:
+                # role documents only (the old department's scaffold files, IDENTITY.md ..., are not
+                # roles). Their stems are NOT added to the director check: an old department's
+                # director document inside a container must never satisfy THIS department's director.
                 files.setdefault(f, bad_reason(f, True))
     roles_sub = dept / "roles"
     if roles_sub.is_dir():
@@ -279,7 +310,7 @@ for label, dept, specialty_kids in depts:
                 # inherited core files (USER.md, TOOLS.md ...) are shared copies/links, not SOPs
                 if n.endswith(".md") and n not in CORE and p.is_file() and not p.is_symlink():
                     files.setdefault(p, bad_reason(p, False, True))
-    if not names and not specialty_kids:
+    if not names and not specialty_kids and not has_side:
         empty_depts.append(label)
     elif not any(DIRECTOR.search(n) for n in names):   # a container still needs its own director
         no_director.append(label)

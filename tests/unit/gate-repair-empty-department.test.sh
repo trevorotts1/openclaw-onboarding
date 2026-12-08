@@ -15,7 +15,7 @@ export OPENCLAW_PLATFORM=mac   # hermetic: the repair refuses to run on a runner
 fail=0; ok() { echo "  ok   $1"; }; bad() { echo "  FAIL $1"; fail=1; }
 
 # gate runs as a copy beside a stub general-task check (the real sibling is a different change)
-mkdir -p "$T/gate"; cp "$REPO_ROOT/scripts/health/library-gate-check.sh" "$T/gate/"
+mkdir -p "$T/gate"; cp "$REPO_ROOT/scripts/health/library-gate-check.sh" "$REPO_ROOT/scripts/health/departments_tree.py" "$T/gate/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$T/gate/general-task-check.sh"
 
 D="$T/ws/departments"

@@ -26,12 +26,24 @@ boilerplate:
      already the start of the template it is kept in full under a "kept from the original"
      heading. A stub how-to.md directly inside such a folder is deleted like any aggregate stub.
 
+  5. DEVILS-ADVOCATE: a devils-advocate/ folder is not a role (the installer, verify-wiring.sh and
+     the library gate all agree), so it never gets a role-style repair. Only when it holds a
+     how-to.md that is thin (under the floor) or still placeholder text, and the role library
+     ships a devils-advocate template for that department (28 do), the how-to.md is replaced by
+     the real template content; the old text is kept in full under a "kept from the original"
+     heading unless it was only installer boilerplate. No template for the department: untouched.
+
+WHICH TREE: with no --departments-dir the repair works on the SAME tree the health gate checks,
+decided by the one shared rule in scripts/health/departments_tree.py (the updater front door
+runs this script with no arguments). Only if that file cannot be found does it fall back to the
+older detect_platform company_dir/departments, and it says so on a line of its own.
+
 Safety: a how-to.md is touched only when it is content-verified as boilerplate (stub
 signature in its title line, under the 3072-byte substance floor, no real body text).
 A file that merely mentions a signature, or has real content under a stub header, is
 reported as "needs manual review" and left alone. Symlinked how-to.md files are never
-touched. Nothing but how-to.md files, thin or placeholder role documents inside roles--from-* folders
-and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
+touched. Nothing but how-to.md files (a thin devils-advocate one included), thin or placeholder role
+documents inside roles--from-* folders and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
 an aggregate stub how-to.md;
 openclaw.json is never read or written. Idempotent: a second run changes nothing.
 
@@ -86,6 +98,42 @@ DEFAULT_DESC = re.compile(r"^\(.*\)$|^Owner-requested specialist in the .*Materi
 
 def log(msg):
     print(f"{TAG} {msg}")
+
+
+def _shared_tree_rule():
+    """The module holding the ONE departments-tree rule (scripts/health/departments_tree.py), or None.
+    Repo layout: <repo>/scripts/health; installed layout: <root>/scripts/health, with this skill at
+    <root>/skills/23-ai-workforce-blueprint (or <root>/23-ai-workforce-blueprint)."""
+    for base in (S23.parent, S23.parent.parent):
+        cand = base / "scripts" / "health" / "departments_tree.py"
+        if cand.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("departments_tree", cand)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            except Exception:  # a broken copy must not stop the repair; the fallback is announced
+                return None
+    return None
+
+
+def default_tree():
+    """(departments dir or None, manifest dir or None, source) when no --departments-dir is given.
+    The same tree the library gate checks; the old detect_platform default only as an announced fallback."""
+    rule = _shared_tree_rule()
+    if rule is not None:
+        found = rule.resolve()
+        company = None
+        try:
+            from detect_platform import get_openclaw_paths  # noqa: E402
+            company = get_openclaw_paths().get("company_dir")
+        except (Exception, SystemExit):
+            pass
+        # SOP-NEEDED.json stays where author-missing-sops.py reads it (the company folder)
+        return found["departments_dir"], (Path(company) if company else None), f"gate rule ({found['source']})"
+    log("WARNING: scripts/health/departments_tree.py not found; falling back to detect_platform's "
+        "company_dir/departments, which may NOT be the tree the health gate checks")
+    return fpm.default_departments_dir(), None, "detect_platform fallback"
 
 
 def read(path):
@@ -223,6 +271,7 @@ def library_fill(dept_dir, title, desc):
 
 
 ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
+DEVILS_ADVOCATE = "devils-advocate"
 
 
 def is_container(name):
@@ -324,10 +373,77 @@ def fill_role_documents(ddir, depts, apply, counts):
             log(f"ERROR {rel}: {e}")
 
 
+def devils_advocate_template(dept_name):
+    """(template path, role entry) of the library devils-advocate role for this department, or (None, None)."""
+    skill_dir = crw._resolve_skill_dir()
+    want = crw.normalize_dept(dept_name)
+    hits = [e for by_key in crw._build_library_index(skill_dir).values() for e in by_key.values()
+            if str(e.get("slug", "")).startswith(DEVILS_ADVOCATE) and crw.normalize_dept(e.get("dept", "")) == want]
+    for e in sorted(hits, key=lambda e: e.get("slug", "")):
+        doc = skill_dir / e.get("path", "")
+        if not doc.is_file():
+            doc = skill_dir / "templates" / "role-library" / e["dept"] / f"{e['slug']}.md"
+        if doc.is_file() and doc.stat().st_size >= fpm.MIN_BYTES:
+            return doc, e
+    return None, None
+
+
+def iter_devils_advocate(ddir, depts):
+    """(department folder, devils-advocate/how-to.md) for the flat layout (<dept>/devils-advocate) and the
+    container layout (<container>/<specialty>/devils-advocate). Symlinked folders are reached once, through
+    their real parent."""
+    def visible_dirs(parent):
+        return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink()
+                      and not p.name.startswith(".") and ".bak" not in p.name)
+    for dept in visible_dirs(ddir):
+        if depts and dept.name not in depts:
+            continue
+        for home in [dept] + visible_dirs(dept):
+            how_to = home / DEVILS_ADVOCATE / "how-to.md"
+            if how_to.is_file() and not how_to.is_symlink():
+                yield home, how_to
+
+
+def fill_devils_advocate(ddir, depts, apply, counts):
+    """Replace a thin or placeholder devils-advocate/how-to.md with the library's real template, keeping the old text."""
+    for home, how_to in iter_devils_advocate(ddir, depts):
+        why = role_doc_problem(how_to)
+        if why is None:
+            continue
+        rel = f"{how_to.parent.parent.name}/{DEVILS_ADVOCATE}/how-to.md"
+        tpl, entry = devils_advocate_template(home.name)
+        if tpl is None:
+            log(f"SKIP {rel}: {why}; no library devils-advocate template for {home.name}")
+            continue
+        try:
+            filled = crw.fill_tokens(read(tpl), "Devil's Advocate", home.name.replace("-", " ").title(), False,
+                                     role_entry=entry)
+            if len(filled.encode("utf-8")) < fpm.MIN_BYTES:
+                log(f"SKIP {rel}: template {entry['dept']}/{entry['slug']} fills below {fpm.MIN_BYTES}B")
+                continue
+            old = read(how_to)
+            header = (f"<!-- workforce-provenance: source=role-library role-slug={entry.get('slug', '?')} "
+                      f"dept={entry.get('dept', '?')} content_sha={entry.get('content_sha', 'sha256:UNKNOWN')} "
+                      f"content_version={entry.get('content_version', '?')} "
+                      f"instantiated={datetime.now(timezone.utc).strftime('%Y-%m-%d')} "
+                      f"generator=repair-placeholder-sops.py match=devils-advocate -->\n")
+            new = header + filled
+            if old.strip() and not GATE_SIG.search(old) and not filled.startswith(old.rstrip()):
+                new = new.rstrip() + "\n\n## Kept from the original how-to.md\n\n" + old.strip() + "\n"
+            counts["devils_advocate_filled"] += 1
+            log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why}) from library {entry['dept']}/{entry['slug']}")
+            if apply:
+                write_atomic(how_to, new)
+        except (OSError, ValueError, KeyError) as e:
+            counts["errors"] += 1
+            log(f"ERROR {rel}: {e}")
+
+
 def repair(ddir, manifest, depts, apply):
     c = dict(scanned=0, placeholders=0, filled_from_library=0, handed_to_authoring=0,
              already_awaiting_authoring=0, aggregate_stubs_deleted=0, needs_manual_review=0,
-             skipped_symlink=0, role_documents_checked=0, role_documents_filled=0, errors=0)
+             skipped_symlink=0, role_documents_checked=0, role_documents_filled=0,
+             devils_advocate_filled=0, errors=0)
     for dept, kind, how_to in iter_candidates(ddir, depts):
         if not (how_to.is_file() or how_to.is_symlink()):
             continue
@@ -381,6 +497,7 @@ def repair(ddir, manifest, depts, apply):
             c["errors"] += 1
             log(f"ERROR {rel}: {e}")
     fill_role_documents(ddir, depts, apply, c)
+    fill_devils_advocate(ddir, depts, apply, c)
     return c
 
 
@@ -395,12 +512,17 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.dry_run and a.apply:
         ap.error("--dry-run and --apply contradict each other")
-    ddir = Path(a.departments_dir) if a.departments_dir else fpm.default_departments_dir()
+    manifest_dir = None
+    if a.departments_dir:
+        ddir = Path(a.departments_dir)
+    else:
+        ddir, manifest_dir, how = default_tree()
+        log(f"departments tree: {ddir} ({how})")
     if not ddir or not ddir.is_dir():
         print(f"{TAG} ERROR: departments dir not found (pass --departments-dir)", file=sys.stderr)
         return 2
     apply = not a.dry_run
-    manifest = Manifest(a.sop_needed or ddir.parent / "SOP-NEEDED.json")
+    manifest = Manifest(a.sop_needed or (manifest_dir or ddir.parent) / "SOP-NEEDED.json")
     counts = repair(ddir, manifest, set(a.dept or []), apply)
     if apply:
         manifest.save()

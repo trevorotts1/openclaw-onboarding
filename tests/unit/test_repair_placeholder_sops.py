@@ -225,5 +225,50 @@ class TestRolesFromContainers(_Box):
         self.assertTrue((d / "01-old-head.md").is_file())
 
 
+class TestDevilsAdvocateAndTreeChoice(_Box):
+    def test_thin_devils_advocate_how_to_is_filled_from_the_library_and_the_old_text_kept(self):
+        old = "Filled from role-library on 2026-06-01. This reconciled how-to preserves the role.\n"
+        d = self.depts / "audio" / "devils-advocate"
+        d.mkdir(parents=True)
+        (d / "how-to.md").write_text(old)
+        (d / "SOP.md").write_text("real SOP\n" * 400)
+        r = self.run_repair("--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (d / "how-to.md").read_text()
+        self.assertGreaterEqual(len(text.encode()), 3072)
+        self.assertIn("Kept from the original how-to.md", text)
+        self.assertIn(old.strip(), text)
+        self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["devils_advocate_filled"], 1)
+        self.assertEqual((d / "SOP.md").read_text(), "real SOP\n" * 400)
+
+    def test_devils_advocate_without_a_how_to_or_a_template_is_left_alone(self):
+        d = self.depts / "zzq-no-such-dept" / "devils-advocate"
+        d.mkdir(parents=True)
+        (d / "how-to.md").write_text("short\n")
+        r = self.run_repair()
+        self.assertEqual((d / "how-to.md").read_text(), "short\n", r.stdout)
+        e = self.depts / "audio" / "devils-advocate"
+        e.mkdir(parents=True)
+        (e / "SOP.md").write_text("x\n" * 50)
+        self.run_repair()
+        self.assertFalse((e / "how-to.md").exists(), "the repair never invents a how-to.md here")
+
+    def test_no_argument_repair_works_on_the_tree_the_gate_checks(self):
+        root = self.home / "ocroot"
+        gate_tree = root / "workspace" / "departments"
+        other = self.company / "departments"
+        stub = gate_tree / "marketing" / "07-senior-copywriter" / "how-to.md"
+        stub.parent.mkdir(parents=True)
+        stub.write_text(STUB_HYPHEN.format(t="Senior Copywriter"))
+        other_stub = other / "marketing" / "07-senior-copywriter" / "how-to.md"
+        other_stub.parent.mkdir(parents=True)
+        other_stub.write_text(STUB_HYPHEN.format(t="Senior Copywriter"))
+        env = dict(self.env, OPENCLAW_ROOT=str(root))
+        r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, env=env, timeout=180)
+        self.assertIn(f"departments tree: {gate_tree} (gate rule", r.stdout + r.stderr)
+        self.assertNotIn("FILL FROM LIBRARY", stub.read_text(), "the gate's tree was repaired")
+        self.assertIn("FILL FROM LIBRARY", other_stub.read_text(), "the other tree was not touched")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

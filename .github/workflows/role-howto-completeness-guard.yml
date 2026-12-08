@@ -43,5 +43,5 @@ jobs:
       - name: No placeholder, thin or missing role playbook ships
         run: python3 tests/unit/role-library-howto-completeness.test.py
 
-      - name: The repair retires merge leftovers and fills placeholders
+      - name: The repair fills placeholders and thin role documents (nothing is retired)
         run: python3 tests/unit/test_repair_placeholder_sops.py

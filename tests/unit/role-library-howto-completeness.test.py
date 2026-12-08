@@ -25,6 +25,7 @@ cross-checked against it below, so this guard can never drift looser than the ga
 Run: python3 tests/unit/role-library-howto-completeness.test.py
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -169,6 +170,75 @@ def main():
         verdict = run_gate()
         if "placeholder-files: FAIL" not in verdict:
             failures.append("the gate does not check the role documents inside a roles--from-* container")
+
+    # Control 4 (QC round 2): a how-to.md inside a roles--from-* container is checked for placeholder
+    # text like roles/*.md; devils-advocate/ and intake/ need no how-to.md but their content is still
+    # scored; an old department's director document in a container never satisfies the director check.
+    with tempfile.TemporaryDirectory() as t:
+        dd = Path(t) / "departments"
+        real = "# Real playbook\n" + "a real line of procedure.\n" * 200
+        alpha = dd / "alpha"
+        (alpha / "00-director-of-alpha").mkdir(parents=True)
+        (alpha / "00-director-of-alpha" / "how-to.md").write_text(real)
+        box = alpha / "roles--from-old"
+        (box / "SOP").mkdir(parents=True)
+        (box / "IDENTITY.md").write_text("# Identity\n")
+        (box / "01-old-head.md").write_text(real)
+        da = alpha / "devils-advocate"
+        da.mkdir()
+        (da / "IDENTITY.md").write_text("# Identity\n")
+        (da / "SOP.md").write_text(real)
+        intake = alpha / "intake"
+        intake.mkdir()
+        (intake / "IDENTITY.md").write_text("# Identity\n")
+
+        def gate_lines():
+            r = subprocess.run(["bash", str(GATE), "--departments-dir", str(dd), "--workspace", t],
+                               capture_output=True, text=True, timeout=120)
+            return "\n".join(l for l in r.stdout.splitlines() if "placeholder-files" in l or "directors" in l or l.startswith("    -"))
+
+        out = gate_lines()
+        if "placeholder-files: PASS" not in out or "directors: PASS" not in out:
+            failures.append("the gate demands a how-to.md in devils-advocate/, intake/ or a container: " + out)
+        (box / "how-to.md").write_text("# Old how-to\n[Step 1 - to be personalized based on research]\n" + "x\n" * 10)
+        out = gate_lines()
+        if "placeholder-files: FAIL" not in out or "roles--from-old/how-to.md (placeholder text)" not in out:
+            failures.append("the gate does not check a how-to.md inside a roles--from-* container: " + out)
+        (box / "how-to.md").unlink()
+        (da / "SOP.md").write_text("too short\n")
+        out = gate_lines()
+        if "devils-advocate/SOP.md (thin" not in out:
+            failures.append("the gate does not score devils-advocate/SOP.md for the size floor: " + out)
+        (da / "SOP.md").write_text(real)
+        (intake / "how-to.md").write_text("# Intake how-to.md  [PENDING - FILL FROM LIBRARY]\n" + "x\n" * 10)
+        out = gate_lines()
+        if "intake/how-to.md (placeholder text)" not in out:
+            failures.append("the gate does not flag a placeholder how-to.md inside intake/: " + out)
+        (intake / "how-to.md").unlink()
+        # director check: a department whose only "director" is a document inside an old container
+        beta = dd / "beta"
+        (beta / "01-analyst").mkdir(parents=True)
+        (beta / "01-analyst" / "how-to.md").write_text(real)
+        (beta / "roles--from-old" ).mkdir()
+        (beta / "roles--from-old" / "01-director-of-old-things.md").write_text(real)
+        out = gate_lines()
+        if "directors: FAIL" not in out or "beta" not in out:
+            failures.append("an old department's director document inside a container satisfied the director check: " + out)
+
+    # Control 5 (QC round 2): the gate and the no-argument repair resolve the SAME departments tree.
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t) / "oc"
+        company = Path(t) / "co"
+        (root / "workspace" / "departments" / "alpha" / "01-role").mkdir(parents=True)
+        (company / "departments" / "alpha" / "01-role").mkdir(parents=True)
+        (root / "workspace" / "departments" / "alpha" / "01-role" / "how-to.md").write_text(
+            "# Role how-to.md  [PENDING - FILL FROM LIBRARY]\n")
+        env = dict(os.environ, OPENCLAW_ROOT=str(root), HOME=t, PYTHONDONTWRITEBYTECODE="1")
+        script = ROOT / "23-ai-workforce-blueprint" / "scripts" / "repair" / "repair-placeholder-sops.py"
+        r = subprocess.run([sys.executable, str(script), "--dry-run"], capture_output=True, text=True, env=env, timeout=120)
+        want = str(root / "workspace" / "departments")
+        if "departments tree: %s (gate rule" % want not in r.stdout:
+            failures.append("the no-argument repair does not work on the tree the gate checks: " + (r.stdout + r.stderr)[-400:])
 
     # The real check.
     failures.extend(problems_for_repo())
