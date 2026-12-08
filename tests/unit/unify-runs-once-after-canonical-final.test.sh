@@ -69,7 +69,7 @@ extract_function() {
 }
 LIB="$SANDBOX/lib.sh"
 {
-  for fn in oc_resolve_workspace_announced oc_file_size_bytes _strip_update_pending_sections \
+  for fn in oc_resolve_workspace_announced oc_file_size_bytes _update_pending_strip_pattern _strip_update_pending_sections \
             _update_pending_flag_unchanged write_update_pending_flag clear_update_pending_flag link_shared_core_files; do
     extract_function "$fn"; echo
   done
@@ -206,6 +206,53 @@ cmp -s "$WS/AGENTS.md" "$DA/AGENTS.md" && cmp -s "$WS/AGENTS.md" "$DB/AGENTS.md"
 roll 2026-12-14 CLEAR; roll 2026-12-15 CLEAR; snapshot "$SANDBOX/d1.txt"; roll 2026-12-16 CLEAR; snapshot "$SANDBOX/d2.txt"
 diff -q "$SANDBOX/d1.txt" "$SANDBOX/d2.txt" >/dev/null 2>&1 \
   && ok "F3 add, remove, clean, clean: quiet" || bad "F3 a clean update after add+remove wrote files"
+
+# ------- G. a version bump / a removal must add NOTHING to any IDENTITY.md ----
+echo "== G. the pending notice is never preserved into a department IDENTITY.md =="
+idsum() { cat "$DA/IDENTITY.md" "$DB/IDENTITY.md" | shasum -a 256; }
+roll 2026-12-17 v28.0.4
+B0="$(idsum)"
+roll 2026-12-18 v28.0.5
+B1="$(idsum)"
+roll 2026-12-19 CLEAR
+B2="$(idsum)"
+[ "$B0" = "$B1" ] && ok "G1 a version bump (notice replaced) adds no block to any IDENTITY.md" || bad "G1 a version bump changed an IDENTITY.md"
+[ "$B1" = "$B2" ] && ok "G2 a notice removal adds no block to any IDENTITY.md" || bad "G2 a removal changed an IDENTITY.md"
+if grep -qE 'UPDATE PENDING|ONBOARDING PENDING|run the verification gate' "$DA/IDENTITY.md" "$DB/IDENTITY.md"; then
+  bad "G3 a pending notice is in a department IDENTITY.md"
+else
+  ok "G3 no department IDENTITY.md carries a pending notice, even after the whole sequence"
+fi
+
+# ---- H. stale pending sections already appended by earlier runs are cleaned ----
+echo "== H. an old polluted IDENTITY.md is cleaned (pending sections only) =="
+cat >> "$DA/IDENTITY.md" <<'POLL'
+
+
+<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261201-000000) blocks=aaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbb -->
+SALES-ONLY legit preserved paragraph.
+
+## UPDATE PENDING -- Skill Update to v27.9.9
+- Activate each new skill and run the verification gate.
+
+<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261202-000000) blocks=cccccccccccccccc -->
+## ONBOARDING PENDING -- stale
+body of the stale legacy notice
+POLL
+cp "$DA/IDENTITY.md" "$SANDBOX/ident-before.txt"
+roll 2026-12-20 v28.0.6
+if grep -qE 'UPDATE PENDING|ONBOARDING PENDING|stale legacy notice|run the verification gate' "$DA/IDENTITY.md"; then
+  bad "H1 stale pending sections remain in IDENTITY.md"
+else
+  ok "H1 stale pending sections were removed from IDENTITY.md"
+fi
+# every other line is untouched: the cleaned file equals the polluted file minus the pending lines
+grep -vE 'UPDATE PENDING -- Skill Update to v27.9.9|Activate each new skill and run the verification gate|ONBOARDING PENDING -- stale|body of the stale legacy notice' \
+  "$SANDBOX/ident-before.txt" > "$SANDBOX/ident-expect.txt"
+# (the blank lines that belong to a removed section go with it, so compare the non-blank lines)
+cmp -s <(grep -v '^$' "$SANDBOX/ident-expect.txt") <(grep -v '^$' "$DA/IDENTITY.md") \
+  && ok "H2 every non-notice line of IDENTITY.md is unchanged (markers, legit text)" \
+  || { bad "H2 IDENTITY.md changed beyond the pending sections:"; diff <(grep -v '^$' "$SANDBOX/ident-expect.txt") <(grep -v '^$' "$DA/IDENTITY.md") | sed 's/^/        /' | head -12; }
 
 echo ""
 echo "=== unify-runs-once-after-canonical-final: $PASS passed, $FAIL failed ==="

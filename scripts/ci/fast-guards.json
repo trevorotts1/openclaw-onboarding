@@ -6242,6 +6242,8 @@
      "38-conversational-ai-system/scripts/05-update-agents-md.sh",
      "tests/unit/unify-runs-once-after-canonical-final.test.sh",
      "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
      "07-kie-setup/wire.sh",
      "63-agnes-image/wire.sh",
      "64-agnes-video/wire.sh",
@@ -6260,6 +6262,8 @@
      "38-conversational-ai-system/scripts/05-update-agents-md.sh",
      "tests/unit/unify-runs-once-after-canonical-final.test.sh",
      "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
      "07-kie-setup/wire.sh",
      "63-agnes-image/wire.sh",
      "64-agnes-video/wire.sh",
@@ -6269,6 +6273,62 @@
      "70-lean-core-file-system/wire.sh",
      "74-kie-live-adapter/wire.sh",
      "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "installer-failure-causes-guard",
+  "was": "installer-failure-causes-guard.yml",
+  "script": "scripts/ci/fast-guards.d/installer-failure-causes-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "scripts/run-with-deadline.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/ensure-burn-guard.sh",
+     "06-ghl-install-pages/scripts/**",
+     "06-ghl-install-pages/schedule/**",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "77-council-of-wise-elders/**",
+     "52-avatar-alchemist/scripts/**",
+     "52-avatar-alchemist/AA-GATE-HASHES.json",
+     "70-lean-core-file-system/scripts/**",
+     "74-kie-live-adapter/qc-74-kie-live-adapter.sh",
+     "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+     "docs/lattice-citations.json",
+     "tests/unit/installer-failure-causes.test.sh",
+     "tests/unit/skill6-maintenance-installers-all-run.test.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "scripts/run-with-deadline.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/ensure-burn-guard.sh",
+     "06-ghl-install-pages/scripts/**",
+     "06-ghl-install-pages/schedule/**",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "77-council-of-wise-elders/**",
+     "52-avatar-alchemist/scripts/**",
+     "52-avatar-alchemist/AA-GATE-HASHES.json",
+     "70-lean-core-file-system/scripts/**",
+     "74-kie-live-adapter/qc-74-kie-live-adapter.sh",
+     "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+     "docs/lattice-citations.json",
+     "tests/unit/installer-failure-causes.test.sh",
+     "tests/unit/skill6-maintenance-installers-all-run.test.sh"
     ]
    }
   }

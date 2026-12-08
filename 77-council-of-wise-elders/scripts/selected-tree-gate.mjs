@@ -498,6 +498,33 @@ function verifyEntryFile(entry, { load }) {
 }
 
 /**
+ * Read a .skill (zip) archive WITHOUT trusting whatever `unzip` is first on PATH.
+ * Docker client boxes put an npm-global `unzip` shim ahead of the real one; it
+ * ignores -Z1 and -p, so the old listing never held the entry and the gate
+ * (and so the skill 77 installer) failed on every roll. python3's stdlib
+ * zipfile behaves the same on every box; real unzip is only the fallback for
+ * a host with no python3.
+ */
+const PY_ZIP_LIST = "import sys,zipfile\nprint('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))";
+const PY_ZIP_READ = "import sys,zipfile\nsys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))";
+function listArchiveMembers(archive) {
+  try {
+    return execFileSync("python3", ["-I", "-c", PY_ZIP_LIST, archive], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    if (!(e && e.code === "ENOENT")) throw e;
+  }
+  return execFileSync("unzip", ["-Z1", archive], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+}
+function readArchiveMember(archive, member) {
+  try {
+    return execFileSync("python3", ["-I", "-c", PY_ZIP_READ, archive, member], { maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    if (!(e && e.code === "ENOENT")) throw e;
+  }
+  return execFileSync("unzip", ["-p", archive, member], { maxBuffer: 64 * 1024 * 1024 });
+}
+
+/**
  * A .skill archive must actually be a zip that carries the entry. Existence,
  * size or a filename is not proof.
  */
@@ -521,9 +548,9 @@ function verifyArchive(copy, { load }) {
   }
   let listing;
   try {
-    listing = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    listing = listArchiveMembers(archive);
   } catch (e) {
-    if (e && e.code === "ENOENT") return [`archive ${archive}: cannot verify contents (unzip unavailable)`];
+    if (e && e.code === "ENOENT") return [`archive ${archive}: cannot verify contents (neither python3 nor a real unzip is available)`];
     return [`archive ${archive} cannot be listed: ${String(e.message).split("\n")[0]}`];
   }
   const entry = copy.runtimeEntry?.path ?? ENTRY_PATH;
@@ -539,7 +566,7 @@ function verifyArchive(copy, { load }) {
   try {
     tmpDir = mkdtempSync(join(tmpdir(), "council-archive-"));
     const out = join(tmpDir, "entry.mjs");
-    const bytes = execFileSync("unzip", ["-p", archive, member], { maxBuffer: 64 * 1024 * 1024 });
+    const bytes = readArchiveMember(archive, member);
     writeFileSync(out, bytes);
     const problems = verifyEntryFile(out, { load });
     const recorded = copy.runtimeEntry;

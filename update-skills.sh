@@ -863,7 +863,12 @@ oc_bounded_run() {
     return $?
   fi
   diag="${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}/.onboarding-qc-diagnostics/bounded/$kind"
-  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script -- "$@"
+  # --stdout: the helper keeps the child's output in private diagnostics AND
+  # replays it to our stdout/stderr. Every caller already redirects that into
+  # the roll log and prints its "cause (last 12 lines)" from it; without the
+  # replay those cause lines were always EMPTY ("Installer cause:" then
+  # nothing), which hid the real reason an installer or verify.sh failed.
+  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script --stdout -- "$@"
 }
 #=== END BOUNDED-CHILD-V1 ===
 
@@ -1950,6 +1955,21 @@ EOF
 # <<< WRITE-PREFLIGHT-END
 
 # ----------------------------------------------------------
+# _update_pending_strip_pattern -- THE ONE definition of the "## ... UPDATE
+# PENDING ..." / "## ... ONBOARDING PENDING ..." section pattern (two python
+# raw-string lines, concatenated by the caller). Used by
+# _strip_update_pending_sections, _update_pending_flag_unchanged and the
+# PRESERVE step in link_shared_core_files. install.sh keeps a line-identical
+# copy; tests/unit/update-pending-strip-keeps-markers.test.sh checks that.
+# ----------------------------------------------------------
+_update_pending_strip_pattern() {
+  cat <<'PATEOF'
+    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'
+    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',
+PATEOF
+}
+
+# ----------------------------------------------------------
 # _strip_update_pending_sections <AGENTS_FILE>
 #
 # Removes EVERY "## … UPDATE PENDING …" / "## … ONBOARDING PENDING …" section
@@ -1969,7 +1989,7 @@ _strip_update_pending_sections() {
   local rc=0
   # NOTE the command form: no `2>/dev/null`, no `|| true`. The real error has to
   # reach the operator, and a refusal has to be detectable by the caller.
-  AGENTS_FILE="$AGENTS_FILE" python3 - <<'PYEOF' || rc=$?
+  AGENTS_FILE="$AGENTS_FILE" PEND_PAT="$(_update_pending_strip_pattern)" python3 - <<'PYEOF' || rc=$?
 import errno, os, re, sys, time
 
 p = os.environ["AGENTS_FILE"]
@@ -2062,10 +2082,7 @@ else:
 # section: from its "## " header up to (but not including) the next top-level
 # "## " heading, or EOF. Non-greedy, multiline. This sweeps EVERY such section,
 # including stale ones left by earlier waves, not just the newest.
-pattern = re.compile(
-    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'   # the header
-    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',                                         # body until next "## "
-)
+pattern = re.compile(eval("(" + os.environ["PEND_PAT"].strip().rstrip(",") + ")"))   # the one shared pattern
 # Measured in BYTES, because it is compared against byte sizes below. Counting
 # CHARACTERS here under-counted every non-ASCII character in a removed section
 # (the flag text contains a few), so on a file carrying several stacked old
@@ -2229,7 +2246,7 @@ clear_update_pending_flag() {
 # Exit 1 = it would change (or anything could not be read): the caller writes.
 # ----------------------------------------------------------
 _update_pending_flag_unchanged() {
-  AGENTS_FILE="$1" NEW_FLAG_FILE="$2" python3 -I - <<'PYEOF'
+  AGENTS_FILE="$1" NEW_FLAG_FILE="$2" PEND_PAT="$(_update_pending_strip_pattern)" python3 -I - <<'PYEOF'
 import os, re, sys
 p = os.environ["AGENTS_FILE"]
 try:
@@ -2237,11 +2254,7 @@ try:
     flag = open(os.environ["NEW_FLAG_FILE"], encoding="utf-8", errors="surrogateescape").read()
 except Exception:
     sys.exit(1)
-# KEEP IN STEP with the pattern in _strip_update_pending_sections().
-pattern = re.compile(
-    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'
-    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',
-)
+pattern = re.compile(eval("(" + os.environ["PEND_PAT"].strip().rstrip(",") + ")"))   # the one shared pattern
 if not pattern.search(original):
     sys.exit(1)
 candidate = re.sub(r'\n{3,}', '\n\n', pattern.sub("", original)) + flag
@@ -3495,6 +3508,7 @@ PYEOF
         local IDFILE="$W_REAL/IDENTITY.md"
         local PMARK="PRESERVED FROM ${AGENT_NAME} ${f} (unification ${TS}) blocks="
         AGENT_F="$LINKPATH" CANON_F="$TARGET" ID_F="$IDFILE" AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
+          PEND_PAT="$(_update_pending_strip_pattern 2>/dev/null || true)" \
           python3 -I - <<'PYEOF' 2>/dev/null || true
 import hashlib, os, re
 src   = os.environ["AGENT_F"]
@@ -3515,6 +3529,36 @@ try:
     id_text = open(idf, encoding="utf-8", errors="replace").read()
 except Exception:
     id_text = ""
+# ONB-UNIFYORDER round 4: the UPDATE PENDING / ONBOARDING PENDING notice is
+# transient (the updater strips it from AGENTS.md when it is replaced or
+# cleared). It is NOT agent content, so it must never be preserved into
+# IDENTITY.md. Strip it from the department copy (same shared pattern as the
+# AGENTS.md strip) before computing the blocks to preserve.
+# Fail open: if the shared pattern is not available, strip nothing and keep
+# preserving everything (the old behaviour) rather than lose agent text.
+_pend_src = os.environ.get("PEND_PAT", "").strip().rstrip(",")
+if _pend_src:
+    pend = re.compile(eval("(" + _pend_src + ")"))
+    src_text = pend.sub("", src_text)
+# Also remove pending sections earlier runs already appended into IDENTITY.md
+# inside PRESERVED blocks. Only pending sections go; the section also stops at
+# the next PRESERVED marker so a marker line is never swallowed, and only
+# sections AFTER the first PRESERVED marker are touched (agent-authored text
+# above it is never edited).
+if _pend_src and fname == "AGENTS.md":
+    _pend_id = re.compile(eval("(" + _pend_src.replace("(?!^##", "(?!^<!-- PRESERVED FROM )(?!^##", 1) + ")"))
+    _first = re.search(r"^<!-- PRESERVED FROM ", id_text, re.M)
+    if _first:
+        _head, _tail = id_text[:_first.start()], id_text[_first.start():]
+        _new_tail = _pend_id.sub("", _tail)
+        if _new_tail != _tail:
+            try:
+                with open(idf, "w", encoding="utf-8") as fh:
+                    fh.write(_head + _new_tail)
+                id_text = _head + _new_tail
+                print("CLEANED")
+            except Exception:
+                pass
 # Split the agent's file into blank-line-delimited blocks; keep only blocks
 # whose stripped text is non-empty AND not already present in the canonical file.
 blocks, cur = [], []
@@ -6846,7 +6890,7 @@ _ocs_tree_compare() {
   fi
   _out="$(diff -rq \
             -x '.git' -x '__pycache__' -x '*.pyc' -x '*.pyo' -x '.DS_Store' \
-            -x '*.bak' -x '*.bak-*' -x '.wired-*' \
+            -x '*.bak' -x '*.bak-*' -x '.wired-*' -x '.needs-client-input' \
             "$_src" "$_dst" 2>/dev/null || true)"
   [ -n "$_out" ] || return 0
   while IFS= read -r _line; do
@@ -10446,6 +10490,19 @@ PYEOF
       fi
       if [ "$_installer_rc" = "0" ]; then
         echo "    Installer OK: $SKILL_NAME"
+        # the client has since supplied the input: drop the stale marker
+        rm -f "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
+      elif [ "$_installer_rc" = "78" ]; then
+        # EX_CONFIG: the installer ran to the end and reports that the ONLY thing
+        # missing is something the CLIENT must supply (a key, an account, a
+        # sign-in). That is not a broken install, so it must not withhold the
+        # sentinel: a withheld sentinel makes every roll's content recheck report
+        # wired-sentinels-incomplete and fall through to a full content sync (rm -rf
+        # plus cp -r of every skill) for a problem no re-install can ever fix.
+        # Say so plainly, keep the cause on disk, and wire the skill.
+        echo "    Installer needs CLIENT INPUT for $SKILL_NAME (rc=78) -- nothing is broken; the client must supply what the lines above name. Recorded as waiting on the client, .wired sentinel written, NOT retried as a failure"
+        # .needs-client-input is excluded from the content digest (scripts/skill-content-hash.sh), so it cannot fail the A3 gate
+        { date -u +%Y-%m-%dT%H:%M:%SZ; echo "$SKILL_NAME installer rc=78: waiting on client-supplied input (see the roll log)"; } > "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
       elif [ "$_installer_rc" = "124" ]; then
         _INSTALLER_FAILED=1
         echo "    Installer TIMED OUT for $SKILL_NAME after ${_inst_secs:-?}s (rc=124) -- child and descendants killed, files kept, recorded UNVERIFIED, .wired sentinel withheld, will retry next roll"

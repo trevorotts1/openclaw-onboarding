@@ -148,15 +148,15 @@ else
   _S36_ALL_INERT=0
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    grep -q 'GHL_MCP_RETIRED' "$c" 2>/dev/null || _S36_ALL_INERT=1
+    grep -qE 'GHL_MCP_RETIRED|START_REFUSED_RETIRED' "$c" 2>/dev/null || _S36_ALL_INERT=1
   done <<EOF
 $_S36_LIFECYCLE
 EOF
-  assert "every shipped community MCP lifecycle script is inert (carries GHL_MCP_RETIRED)" "[ \"$_S36_ALL_INERT\" -eq 0 ]"
+  assert "every shipped community MCP lifecycle script is inert (carries GHL_MCP_RETIRED or START_REFUSED_RETIRED)" "[ \"$_S36_ALL_INERT\" -eq 0 ]"
   if [ "$_S36_ALL_INERT" -ne 0 ]; then
     while IFS= read -r c; do
       [ -n "$c" ] || continue
-      grep -q 'GHL_MCP_RETIRED' "$c" 2>/dev/null || echo "    live lifecycle surface: $c"
+      grep -qE 'GHL_MCP_RETIRED|START_REFUSED_RETIRED' "$c" 2>/dev/null || echo "    live lifecycle surface: $c"
     done <<EOF
 $_S36_LIFECYCLE
 EOF

@@ -148,7 +148,7 @@ _should_exclude() {
   base="$(basename "$f")"
   case "$base" in
     # Runtime/local markers written by the installer, not part of shipped content.
-    .wired-*|skill-version.txt|.onboarding-version|.onboarding-content-manifest.json)
+    .wired-*|.needs-client-input|skill-version.txt|.onboarding-version|.onboarding-content-manifest.json)
       return 0 ;;
     # Backup files created during rollback / pre-update copy.
     *.bak|*.bak-pre-*)

@@ -13,7 +13,10 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TD="$(mktemp -d)"; trap 'rm -rf "$TD"' EXIT
 fail=0
 src="$TD/fn.sh"
-awk '/^_strip_update_pending_sections\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$ROOT/update-skills.sh" > "$src"
+# The strip function reads the ONE shared pattern from _update_pending_strip_pattern().
+{ for fn in _update_pending_strip_pattern _strip_update_pending_sections; do
+    awk -v fn="$fn() {" '$0==fn{f=1} f{print} f&&$0=="}"{exit}' "$ROOT/update-skills.sh"; echo
+  done; } > "$src"
 grep -q '^_strip_update_pending_sections() {' "$src" || { echo "FAIL: could not extract _strip_update_pending_sections"; exit 2; }
 # shellcheck disable=SC1090
 source "$src"
@@ -46,5 +49,5 @@ run_case skill-namespace   '<!-- BEGIN skill:38-conversational-ai-system:agents 
 
 a="$(grep -F "(?!^##\\s)" "$ROOT/update-skills.sh" | sed 's/#.*//;s/[[:space:]]*$//;s/^[[:space:]]*//')"
 b="$(grep -F "(?!^##\\s)" "$ROOT/install.sh" | sed 's/#.*//;s/[[:space:]]*$//;s/^[[:space:]]*//')"
-if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "PASS[lockstep]: install.sh pattern matches update-skills.sh"; else echo "FAIL[lockstep]: patterns differ"; fail=1; fi
+if [ "$(printf '%s\n' "$a" | grep -c .)" = 1 ] && [ "$a" = "$b" ]; then echo "PASS[lockstep]: install.sh pattern matches update-skills.sh"; else echo "FAIL[lockstep]: patterns differ"; fail=1; fi
 exit $fail

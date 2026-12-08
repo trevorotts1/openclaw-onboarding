@@ -218,6 +218,9 @@ fi
 CAND="$TMP/candidates"; : > "$CAND"
 for f in AGENTS.md TOOLS.md MEMORY.md; do
   p="$WS/$f"; [ -f "$p" ] || continue
+  # NOTE: no {n,m} interval expressions in these awk programs: mawk (the default awk on Debian/Ubuntu
+  # containers) treats them as literal text, which silently dropped every heading and made
+  # the whole file one block.
   awk -v FN="$f" '
     function flush() {
       if (nchars > 0 && (sent >= 6 || nchars > 1000)) {
@@ -231,7 +234,7 @@ for f in AGENTS.md TOOLS.md MEMORY.md; do
     BEGIN { start = 1; title = "(top of file)"; managed = 0; mstart = 0 }
     /^<!-- BEGIN skill:/ { flush(); managed = 1; start = NR; title = $0; gsub(/\|/, "/", title); next }
     /^<!-- END skill:/   { flush(); managed = 0; start = NR + 1; title = "(after managed block)"; next }
-    /^#{1,6} / { flush(); start = NR; title = $0; gsub(/\|/, "/", title); if (length(title) > 70) title = substr(title, 1, 67) "..."; next }
+    /^(#|##|###|####|#####|######) / { flush(); start = NR; title = $0; gsub(/\|/, "/", title); if (length(title) > 70) title = substr(title, 1, 67) "..."; next }
     {
       line = $0
       nchars += length(line) + 1

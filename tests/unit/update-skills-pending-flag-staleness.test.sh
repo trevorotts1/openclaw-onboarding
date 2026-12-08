@@ -111,7 +111,7 @@ if [ ! -s "$WORK/lifecycle.inc" ]; then
   exit 2
 fi
 
-for fn in oc_resolve_workspace_announced oc_file_size_bytes \
+for fn in oc_resolve_workspace_announced oc_file_size_bytes _update_pending_strip_pattern \
           _strip_update_pending_sections _update_pending_flag_unchanged clear_update_pending_flag \
           write_update_pending_flag; do
   extract_function "$fn" > "$WORK/${fn}.inc"
@@ -131,6 +131,8 @@ done
   cat "$WORK/oc_resolve_workspace_announced.inc"
   echo
   cat "$WORK/oc_file_size_bytes.inc"
+  echo
+  cat "$WORK/_update_pending_strip_pattern.inc"
   echo
   cat "$WORK/_strip_update_pending_sections.inc"
   echo

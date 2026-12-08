@@ -4,6 +4,10 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [2.0.10] - 2026-12-08 - QC accepts the retirement tool as inert
+
+- `qc-ghl-mcp-setup.sh` failed "every shipped community MCP lifecycle script is inert" on every box that carries `ghl-mcp-autostart.sh`: that script is now the retirement tool and refuses to start the service (it prints `START_REFUSED_RETIRED`), but the QC looked only for the older `GHL_MCP_RETIRED` token, so skill 36 stayed NOT verified. The QC now accepts either token (the same pair the delivery tests already accept). A script with neither token still fails. No installer behaviour changed.
+
 ## [2.0.7] - 2026-10-13 - model doctrine cleanup
 
 - GHL lookup routing no longer prescribes a named model: lookups resolve through select_model.py against the client's own configured models. The low-cost lookup guidance survives as a recommendation with its reason (lookups are data retrieval, not reasoning). Metered `:cloud` cautions kept.
