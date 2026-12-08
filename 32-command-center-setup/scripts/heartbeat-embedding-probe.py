@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -51,7 +52,54 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-_SCRIPT_VERSION = "1.1.0"
+_SCRIPT_VERSION = "1.2.0"
+
+# ── staleness guard (DEC 8 WS14 item 1) ─────────────────────────────────────────
+# A database whose highest applied migration id is below the checkout's is a
+# STALE database, not a healthy one: its SOP rows describe an older schema and
+# calling it healthy is a false green. Reported as `error` (exit 3) with the
+# exact path and the two migration levels.
+def _checkout_max_migration(cc_dir: Path | None) -> int | None:
+    if not cc_dir:
+        return None
+    try:
+        text = (cc_dir / "src" / "lib" / "db" / "migrations.ts").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    ids = [int(m) for m in re.findall(r"^\s*id:\s*['\"](\d+)['\"]", text, re.M)]
+    return max(ids) if ids else None
+
+
+def _db_max_migration(db_path: str) -> str | None:
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    try:
+        tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        for table in ("_migrations", "schema_migrations"):
+            if table not in tables:
+                continue
+            ids = [str(r[0]) for r in con.execute(f"SELECT id FROM {table}").fetchall()
+                   if r[0] is not None]
+            numeric = [i for i in ids if i.isdigit()]
+            return max(numeric, key=int) if numeric else (max(ids) if ids else None)
+    finally:
+        con.close()
+    return None
+
+
+def _stale_database(db_path: str) -> tuple[int, str] | None:
+    """(checkout id, db id) when the database is behind the checkout, else None."""
+    db_id = _db_max_migration(db_path)
+    if db_id is None or not str(db_id).isdigit():
+        return None
+    state_dir = _state_dir_candidate()
+    checkout = _checkout_max_migration(state_dir if state_dir else
+                                       Path(db_path).resolve().parent.parent.parent)
+    if checkout is None or int(db_id) >= checkout:
+        return None
+    return checkout, int(db_id)
+
 
 # ── probe phrase ────────────────────────────────────────────────────────────────
 # A mid-frequency keyword present across many SOPs — representative but not
@@ -70,10 +118,46 @@ RESCUE_CHAT_ENV = "RESCUE_RANGERS_HELP_CHAT_ID"
 
 
 # ── DB resolver (mirrors resolve_db.py shared util) ───────────────────────────
+def _state_dir_candidate() -> Path | None:
+    """The Command Center checkout the box itself names in
+    <openclaw root>/skills/.command-center-state (`dir=` line), or None.
+    DEC 8 WS14 item 1: this file is the ONE authoritative statement of which
+    checkout (and so which database) the box's Command Center is; the fixed
+    folder names below missed the live pair on the operator Mac."""
+    root = os.environ.get("OPENCLAW_ROOT") or (
+        "/data/.openclaw" if Path("/data/.openclaw").is_dir() else str(Path.home() / ".openclaw"))
+    state = Path(root) / "skills" / ".command-center-state"
+    try:
+        text = state.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "dir" and value.strip():
+            return Path(value.strip())
+    return None
+
+
 def _find_db(explicit: str | None = None) -> str | None:
     if explicit:
         return explicit if Path(explicit).is_file() else None
-    # PRD 1.3: try shared resolver from shared-utils/
+    # DEC 8 WS14 item 1: the box's own state file FIRST — it is the one
+    # authoritative statement of which checkout (and so which database) the
+    # Command Center is. The shared resolver and the fixed folder names below
+    # can point at a stale sibling and did on the operator Mac.
+    state_dir = _state_dir_candidate()
+    if state_dir:
+        for cand in (state_dir / "mission-control.db",
+                     state_dir / "data" / "mission-control.db",
+                     state_dir.parent / "data" / "mission-control.db"):
+            if cand.is_file():
+                return str(cand)
+    # DATA-08: honor the app's DB env vars next, even on this bootstrap path.
+    for _ev in ("DASHBOARD_DB_PATH", "DATABASE_PATH"):
+        _v = os.environ.get(_ev)
+        if _v and Path(_v).is_file():
+            return str(_v)
+    # PRD 1.3: the shared resolver from shared-utils/
     _SHARED = Path(__file__).resolve().parent.parent.parent / "shared-utils"
     sys.path.insert(0, str(_SHARED))
     try:
@@ -83,11 +167,6 @@ def _find_db(explicit: str | None = None) -> str | None:
             return str(p)
     except ImportError:
         pass
-    # DATA-08: honor the app's DB env vars first, even on this bootstrap path.
-    for _ev in ("DASHBOARD_DB_PATH", "DATABASE_PATH"):
-        _v = os.environ.get(_ev)
-        if _v and Path(_v).is_file():
-            return str(_v)
     candidates = [
         Path("/data/projects/command-center/mission-control.db"),
         Path.home() / "projects/command-center/mission-control.db",
@@ -334,6 +413,16 @@ def _send_rescue_alert(
 def probe(db_path: str, dry_run: bool = False) -> int:
     box_id = os.environ.get("BOX_ID", "") or os.uname().nodename
     print(f"[heartbeat-embedding-probe] v{_SCRIPT_VERSION}  box={box_id}  db={db_path}")
+
+    # DEC 8 WS14 item 1: a database behind the checkout's migration level is
+    # STALE. Nothing read from it can be called healthy. Report and stop.
+    stale = _stale_database(db_path)
+    if stale is not None:
+        print(f"  status:               error")
+        print(f"  error_reason:         stale database {db_path}: highest migration "
+              f"{stale[1]} < checkout {stale[0]} — this is not the database the "
+              f"Command Center runs; nothing read from it can be called healthy")
+        return 3
 
     db = sqlite3.connect(db_path)
     db.row_factory = sqlite3.Row
