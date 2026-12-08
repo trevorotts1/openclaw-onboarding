@@ -6234,6 +6234,54 @@
   }
  },
  {
+  "name": "unify-once-guard",
+  "was": "(new, ONB-UNIFYORDER 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/unify-once-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
+     "07-kie-setup/wire.sh",
+     "63-agnes-image/wire.sh",
+     "64-agnes-video/wire.sh",
+     "66-kie-image/wire.sh",
+     "67-kie-video/wire.sh",
+     "68-kie-audio/wire.sh",
+     "70-lean-core-file-system/wire.sh",
+     "74-kie-live-adapter/wire.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
+     "07-kie-setup/wire.sh",
+     "63-agnes-image/wire.sh",
+     "64-agnes-video/wire.sh",
+     "66-kie-image/wire.sh",
+     "67-kie-video/wire.sh",
+     "68-kie-audio/wire.sh",
+     "70-lean-core-file-system/wire.sh",
+     "74-kie-live-adapter/wire.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "installer-failure-causes-guard",
   "was": "installer-failure-causes-guard.yml",
   "script": "scripts/ci/fast-guards.d/installer-failure-causes-guard.sh",
