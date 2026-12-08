@@ -7032,7 +7032,13 @@ u009_presentations_sync_check() {
          || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
          || [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] \
          || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
-      if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
+      _lo_op_live=0
+      if [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; then _lo_op_live=1; fi
+      if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] && [ "$_lo_op_live" = 0 ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — no unfinished git operation is left in the checkout any more, but a marker from an earlier FAILED recovery is still there (marker onboarding-cc-leftover-unresolved); the refresh clears that stale marker in this roll and then continues."
+      elif [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
         echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout and an earlier recovery of it FAILED (marker onboarding-cc-leftover-unresolved); the refresh retries the recovery in this roll and does NOT refresh Command Center until it succeeds."
       else
         echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh tries to clear it in this roll (the client's edits are saved on a rescue branch first). If that recovery cannot finish, Command Center is NOT refreshed and the next roll retries it."
@@ -13297,10 +13303,18 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
             || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
       rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
       _CC_LEFTOVER_FAILED=1
+      _CC_LO_OP_LIVE=0
+      if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+         || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OP_LIVE=1; fi
       if ( log() { printf '%s [%-5s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LOG_FILE"; }
            source "$_CC_LEFTOVER_LIB" && cc_recover_interrupted_state "$_CC_DIR" ) >>"$LOG_FILE" 2>&1; then
         _CC_LEFTOVER_FAILED=0
-        echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
+        if [ "$_CC_LO_OP_LIVE" = 1 ]; then
+          echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
+        else
+          echo "  Command Center checkout had only a stale marker from an earlier failed recovery (no unfinished git operation was left) — the marker was cleared before the refresh."
+        fi
       else
         echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — no client edit was lost; the refresh is SKIPPED." >&2
       fi
@@ -13314,7 +13328,7 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     _CC_DIRTY_STATUS="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -v '^??' || true)"
     _CC_UNTRACKED_N="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -c '^??' || true)"
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
-    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || \
+    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ "$_CC_LEFTOVER_FAILED" = "1" ] || \
       echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
       # The recovery could not finish. The leftover is now plain tracked dirt, so the ordinary overlap

@@ -29,7 +29,8 @@ bad() { printf '  FAIL - %s\n' "$1"; FAIL=$((FAIL+1)); }
 hdr() { printf '\n%s\n' "$1"; }
 
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/cc-leftovers.XXXXXX")"
-trap 'rm -rf "${SANDBOX:?}"' EXIT
+# a test may leave a Finder-locked (uchg) or read-only file behind: unlock before removing the sandbox
+trap 'chflags -R nouchg "${SANDBOX:?}" 2>/dev/null; chmod -R u+w "${SANDBOX:?}" 2>/dev/null; rm -rf "${SANDBOX:?}"' EXIT
 export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig"
 git config --global user.email test@example.test
 git config --global user.name Test
@@ -43,12 +44,12 @@ FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
           cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list \
-          cc_leftover_history_text cc_leftover_skip_text cc_leftover_write_marker cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
+          cc_leftover_history_text cc_leftover_copy_one cc_leftover_find_copy cc_leftover_skip_text cc_leftover_write_marker cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_history_text|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_history_text|cc_leftover_copy_one|cc_leftover_find_copy|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -616,6 +617,92 @@ if [ "$RC1" -ne 0 ] && [ "$RC2" -ne 0 ] && [ "$RC3" -eq 0 ] && [ "$(branch_for "
    && [ ! -e "$CO/$MARKER" ] && printf '%s' "$N3" | grep -q 'no longer live'; then
   ok "Q7: the notes of failed roll 2 and of the successful roll 3 both name $R1 (the branch with route.ts's edit); no untrue line"
 else bad "Q7: rc=$RC1/$RC2/$RC3 N2=$N2 N3=$N3"; fi
+fi
+
+# ── S. QC round 6: a locked conflicted file in a REUSED copy folder, and a merge leftover whose upstream half is not the
+#    client's. Every printed line must be true: three rolls through the real gate, fast path and probe. ──
+lock_file()   { chmod 444 "$1" 2>/dev/null; command -v chflags >/dev/null 2>&1 && chflags uchg "$1" 2>/dev/null; true; }
+unlock_file() { command -v chflags >/dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null; chmod 644 "$1" 2>/dev/null; true; }
+if [ "$IS_ROOT" = 1 ]; then ok "S: skipped (root ignores directory permissions)"; else
+
+hdr "S1 - B1: the conflicted file is read-only/locked; roll 1 makes a plain copy, an earlier-style LOCKED copy sits in the reused folder; the success note must still list it"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+lock_file "$CO/cfg/logo.json"
+roll_skips "S1 roll 1" "$CO" "$HEAD0"; OUT1="$LAST_GATE"
+CPY="$(ls "$CO"/.client-preserved/leftover-*/cfg/logo.json 2>/dev/null | head -n 1)"
+if [ -n "$CPY" ] && [ -w "$CPY" ] && grep -q 'CLIENT-EDIT' "$CPY"; then
+  ok "S1a: the copy of the read-only/locked file is plain: its mode and flag were not carried over (it is writable)"
+else bad "S1a: copy missing or carried the lock: ${CPY:-none}"; fi
+lock_file "$CPY"
+roll_skips "S1 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+unlock_file "$CO/cfg/logo.json"; chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+if gate_proceeds "$OUT3" && [ ! -e "$CO/$MARKER" ] && ! grep -q 'CLIENT-EDIT' "$CO/cfg/logo.json" \
+   && [ -n "$(branch_for "$OUT3" cfg/logo.json)" ] && [ "$(branch_for "$OUT3" src/app/route.ts)" = "$R1" ] \
+   && printf '%s' "$OUT3" | grep -q 'cfg/logo.json (kept on git branch .*as a plain copy in' \
+   && ! printf '%s' "$OUT3" | grep -q 'plain copy could not be made\|: none\.' && [ -z "$(named_branches_exist "$OUT2$OUT3" "$CO")" ] \
+   && grep -q 'CLIENT-EDIT' "$CPY"; then
+  ok "S1b: roll 3 lists cfg/logo.json AND route.ts as no longer live (route.ts on $R1, each with its branch and copy), never 'none' or 'a plain copy could not be made'; the locked identical copy counts as kept"
+else bad "S1b: roll 3 note: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1200)"; fi
+printf '%s' "$OUT2" | grep -q 'plain copy could not be made' && bad "S1c: roll 2 claims no copy exists" || ok "S1c: roll 2 never claims a missing copy"
+
+hdr "S2 - B2: X7 merge shape (upstream changed many files the client never touched) + a locked conflicted file: upstream's files are never called client-edited, in any roll"
+new_case; CO="$ROOT/co"
+mkdir -p "$SEED/cfg" "$SEED/src/app"; printf 'logo=default\n' > "$SEED/cfg/logo.json"; printf 'export const a = 1;\n' > "$SEED/src/app/route.ts"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "cfg and route"; git -C "$SEED" push --quiet origin main
+git clone --quiet "$ORIGIN" "$CO"; cc_url
+printf 'logo=CLIENT\n' > "$CO/cfg/logo.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\n' > "$SEED/cfg/logo.json"; for i in 1 2 3; do printf 'u%s\n' "$i" > "$SEED/up$i.txt"; done; printf 'export const a = 9;\n' > "$SEED/src/app/route.ts"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "upstream many files"; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+add_untracked "$CO"; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"; lock_file "$CO/cfg/logo.json"
+roll_skips "S2 roll 1" "$CO" "$HEAD0"; OUT1="$LAST_GATE"
+roll_skips "S2 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+BAD_RV="$(marker_all "$CO" reverted | grep -E 'up[123]\.txt|route\.ts' || true)"; BAD_ON="$(marker_all "$CO" reverted_on | grep -E 'up[123]\.txt|route\.ts' || true)"
+NOSTAT() { printf '%s' "$1" | grep -v '^      [A-Z?][A-Z?] '; }
+if [ -z "$BAD_RV" ] && [ -z "$BAD_ON" ] && ! { NOSTAT "$OUT1"; NOSTAT "$OUT2"; } | grep -Eq 'up[123]\.txt|route\.ts \(kept' \
+   && printf '%s%s' "$OUT1" "$OUT2" | grep -q 'set aside' && ! printf '%s%s' "$OUT1" "$OUT2" | grep -q 'client-edited version of each is saved as named): up'; then
+  ok "S2a: after two failed rolls the marker records only the client's own paths, and no line calls upstream's files client-edited (they are described as set aside)"
+else bad "S2a: rv=[$BAD_RV] on=[$BAD_ON] roll2=$(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1200)"; fi
+unlock_file "$CO/cfg/logo.json"; chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+LIVE3="${OUT3#*no longer live}"
+if gate_proceeds "$OUT3" && [ ! -e "$CO/$MARKER" ] && printf '%s' "$LIVE3" | grep -q 'cfg/logo.json' && ! NOSTAT "$OUT3" | grep -Eq 'up[123]\.txt' \
+   && ! printf '%s' "$LIVE3" | grep -q 'route.ts (' && [ ! -e "$CO"/.client-preserved/leftover-*/up1.txt ] && untracked_intact "$CO" \
+   && [ -z "$(named_branches_exist "$OUT1$OUT2$OUT3" "$CO")" ]; then
+  ok "S2b: roll 3 lists only the client's cfg/logo.json as no longer live; upstream's files are not named as client files; every named branch exists"
+else bad "S2b: roll 3 note: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1200)"; fi
+
+hdr "S3 - non-blocking: a mode-only client change (chmod +x) that the clean-up puts back is a real change: never 'left exactly as found'"
+make_q_case; git -C "$CO" checkout -q -- src/app/route.ts; chmod 755 "$CO/main.txt"; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S3 roll 1" "$CO" "$HEAD0"; OUT1="$LAST_GATE"
+if [ ! -x "$CO/main.txt" ] && [ "$(mk_marker_field "$CO" checkout)" = changed ] && [ "$(marker_all "$CO" reverted)" = 'main.txt' ] \
+   && ! printf '%s' "$OUT1" | grep -q 'left exactly as found\|did not change any tracked file'; then
+  ok "S3: the mode that was put back counts as a change: the marker says changed, lists main.txt, and the text does not claim 'as found'"
+else bad "S3: mode=$([ -x "$CO/main.txt" ] && echo x || echo plain) marker=$(tr '\n' ' ' < "$CO/$MARKER") text=$(printf '%s' "$OUT1" | tr '\n' '|' | cut -c1-700)"; fi
+chmod 755 "$CO/cfg"
+
+hdr "S4 - non-blocking: two attempts within one second never share (and overwrite) one copy folder"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S4 roll 1" "$CO" "$HEAD0"
+printf 'export const a = 1; // SECOND TWEAK\n' > "$CO/src/app/route.ts"
+roll_skips "S4 roll 2" "$CO" "$HEAD0"
+if [ -n "$(grep -l 'CLIENT LIVE TWEAK' "$CO"/.client-preserved/leftover-*/src/app/route.ts 2>/dev/null)" ] && [ -n "$(grep -l 'SECOND TWEAK' "$CO"/.client-preserved/leftover-*/src/app/route.ts 2>/dev/null)" ]; then
+  ok "S4: both edits of route.ts still exist as copies (no overwrite)"; else bad "S4: a copy was overwritten: $(cd "$CO" && ls -d .client-preserved/leftover-* | tr '\n' ' ')"; fi
+chmod 755 "$CO/cfg"
+
+hdr "S5 - non-blocking: the operator finishes the leftover by hand after a failed roll: the probe and the gate say only a stale marker was left"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "S5 roll 1" "$CO" "$HEAD0"
+chmod 755 "$CO/cfg"; printf 'logo=RESOLVED-BY-HAND\nother=keep\n' > "$CO/cfg/logo.json"; git -C "$CO" add cfg/logo.json; git -C "$CO" checkout -q -- src/app/route.ts 2>/dev/null; git -C "$CO" commit -q -m "resolved by hand" 2>/dev/null || true
+if [ -z "$(git -C "$CO" ls-files -u)" ] && [ -e "$CO/$MARKER" ]; then
+  P="$(run_probe "$CO")"; G="$(run_gate "$CO")"
+  if ! printf '%s' "$P" | grep -q 'is left in the checkout and an earlier recovery' && printf '%s' "$P" | grep -q 'marker from an earlier FAILED recovery' \
+     && printf '%s' "$G" | grep -q 'only a stale marker' && ! printf '%s' "$G" | grep -q 'carried an unfinished earlier git operation — cleared' && gate_proceeds "$G" && [ ! -e "$CO/$MARKER" ]; then
+    ok "S5: after a hand-finished leftover the probe and the gate name the stale marker, not an unfinished operation"
+  else bad "S5: probe=$(printf '%s' "$P" | tr '\n' '|' | cut -c1-500) gate=$(printf '%s' "$G" | tr '\n' '|' | cut -c1-700)"; fi
+else bad "S5: could not set up the hand-finished leftover"; fi
 fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"
