@@ -1958,9 +1958,8 @@ EOF
 # _update_pending_strip_pattern -- THE ONE definition of the "## ... UPDATE
 # PENDING ..." / "## ... ONBOARDING PENDING ..." section pattern (two python
 # raw-string lines, concatenated by the caller). Used by
-# _strip_update_pending_sections, _update_pending_flag_unchanged and the
-# PRESERVE step in link_shared_core_files. install.sh keeps a line-identical
-# copy; tests/unit/update-pending-strip-keeps-markers.test.sh checks that.
+# _strip_update_pending_sections and _update_pending_flag_unchanged. install.sh
+# keeps a line-identical copy; tests/unit/update-pending-strip-keeps-markers.test.sh checks that.
 # ----------------------------------------------------------
 _update_pending_strip_pattern() {
   cat <<'PATEOF'
@@ -3508,7 +3507,6 @@ PYEOF
         local IDFILE="$W_REAL/IDENTITY.md"
         local PMARK="PRESERVED FROM ${AGENT_NAME} ${f} (unification ${TS}) blocks="
         AGENT_F="$LINKPATH" CANON_F="$TARGET" ID_F="$IDFILE" AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
-          PEND_PAT="$(_update_pending_strip_pattern 2>/dev/null || true)" \
           python3 -I - <<'PYEOF' 2>/dev/null || true
 import hashlib, os, re
 src   = os.environ["AGENT_F"]
@@ -3529,36 +3527,24 @@ try:
     id_text = open(idf, encoding="utf-8", errors="replace").read()
 except Exception:
     id_text = ""
-# ONB-UNIFYORDER round 4: the UPDATE PENDING / ONBOARDING PENDING notice is
-# transient (the updater strips it from AGENTS.md when it is replaced or
-# cleared). It is NOT agent content, so it must never be preserved into
-# IDENTITY.md. Strip it from the department copy (same shared pattern as the
-# AGENTS.md strip) before computing the blocks to preserve.
-# Fail open: if the shared pattern is not available, strip nothing and keep
-# preserving everything (the old behaviour) rather than lose agent text.
-_pend_src = os.environ.get("PEND_PAT", "").strip().rstrip(",")
-if _pend_src:
-    pend = re.compile(eval("(" + _pend_src + ")"))
-    src_text = pend.sub("", src_text)
-# Also remove pending sections earlier runs already appended into IDENTITY.md
-# inside PRESERVED blocks. Only pending sections go; the section also stops at
-# the next PRESERVED marker so a marker line is never swallowed, and only
-# sections AFTER the first PRESERVED marker are touched (agent-authored text
-# above it is never edited).
-if _pend_src and fname == "AGENTS.md":
-    _pend_id = re.compile(eval("(" + _pend_src.replace("(?!^##", "(?!^<!-- PRESERVED FROM )(?!^##", 1) + ")"))
-    _first = re.search(r"^<!-- PRESERVED FROM ", id_text, re.M)
-    if _first:
-        _head, _tail = id_text[:_first.start()], id_text[_first.start():]
-        _new_tail = _pend_id.sub("", _tail)
-        if _new_tail != _tail:
-            try:
-                with open(idf, "w", encoding="utf-8") as fh:
-                    fh.write(_head + _new_tail)
-                id_text = _head + _new_tail
-                print("CLEANED")
-            except Exception:
-                pass
+# ONB-UNIFYORDER round 5: the notice that write_update_pending_flag() itself
+# writes is transient (the updater strips it from AGENTS.md when it is replaced
+# or cleared), so its exact bytes are not preserved into IDENTITY.md. The match
+# is the notice's OWN template: heading line "## UPDATE PENDING -- Skill Update
+# to <v>" through its own closing line (the quoted "... update applied on <d>.
+# Verification gate PASSED. Skills activated: <s>." line). It never runs on to
+# the next heading or to the end of the file, so whatever a department agent
+# wrote after the notice (a note, a "### " section) is preserved exactly as main
+# preserves it. Nothing already in IDENTITY.md is read-modified: the append below
+# is the only write, in binary append mode.
+_NOTICE = re.compile(
+    r'(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n'
+    r'(?:(?!^## UPDATE PENDING)[\s\S])*?'
+    r'^### When the GATE passes\n'
+    r'- This section is removed AUTOMATICALLY by the next update-skills\.sh run\. Leave it alone\.\n'
+    r'- Optional: add one line to MEMORY\.md under "## System Updates":\n'
+    r'  "[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*"(?:\n|\Z)')
+src_text = _NOTICE.sub("", src_text)
 # Split the agent's file into blank-line-delimited blocks; keep only blocks
 # whose stripped text is non-empty AND not already present in the canonical file.
 blocks, cur = [], []
@@ -3589,11 +3575,11 @@ for b in unique:
         continue
     fresh.append((h, b))
 if fresh:
-    with open(idf, "a", encoding="utf-8") as fh:
-        fh.write("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
-                 % (agent, fname, ts, ",".join(h for h, _ in fresh)))
-        fh.write("\n\n".join(b for _, b in fresh))
-        fh.write("\n")
+    _out = ("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
+            % (agent, fname, ts, ",".join(h for h, _ in fresh))
+            + "\n\n".join(b for _, b in fresh) + "\n")
+    with open(idf, "ab") as fh:
+        fh.write(_out.encode("utf-8"))
     print("PRESERVED")
 PYEOF
         if grep -qF "$PMARK" "$IDFILE" 2>/dev/null; then

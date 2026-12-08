@@ -224,35 +224,34 @@ else
   ok "G3 no department IDENTITY.md carries a pending notice, even after the whole sequence"
 fi
 
-# ---- H. stale pending sections already appended by earlier runs are cleaned ----
-echo "== H. an old polluted IDENTITY.md is cleaned (pending sections only) =="
-cat >> "$DA/IDENTITY.md" <<'POLL'
-
-
-<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261201-000000) blocks=aaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbb -->
-SALES-ONLY legit preserved paragraph.
-
-## UPDATE PENDING -- Skill Update to v27.9.9
-- Activate each new skill and run the verification gate.
-
-<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261202-000000) blocks=cccccccccccccccc -->
-## ONBOARDING PENDING -- stale
-body of the stale legacy notice
-POLL
-cp "$DA/IDENTITY.md" "$SANDBOX/ident-before.txt"
+# ---- H. PRESERVE omits ONLY the notice's own bytes; nothing already in IDENTITY.md changes ----
+echo "== H. text a department wrote after the notice is preserved; IDENTITY.md is only ever appended to =="
+# An IDENTITY.md with an old polluted block (as main's code left them), a latin-1 byte and CRLF lines:
+# none of it may be deleted, rewritten or re-encoded.
+printf '\n\n<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261201-000000) blocks=aaaaaaaaaaaaaaaa -->\nSALES-ONLY legit paragraph caf\xe9\r\n\n## UPDATE PENDING -- Skill Update to v27.9.9\n- Activate each new skill and run the verification gate.\n\nMy own sales identity notes: I own the Q1 pipeline.\n' >> "$DA/IDENTITY.md"
+cp "$DA/IDENTITY.md" "$SANDBOX/ident-before.bin"; cp "$DB/IDENTITY.md" "$SANDBOX/identb-before.bin"
 roll 2026-12-20 v28.0.6
-if grep -qE 'UPDATE PENDING|ONBOARDING PENDING|stale legacy notice|run the verification gate' "$DA/IDENTITY.md"; then
-  bad "H1 stale pending sections remain in IDENTITY.md"
+# reviewer cases: a department agent appends after the notice (plain note; a ### section)
+printf 'SALES agent note: always cc finance on every quote.\n' >> "$DA/AGENTS.md"
+printf '\n### Ops personal rules\n- OPS rule one: confirm shipping dates.\n' >> "$DB/AGENTS.md"
+roll 2026-12-21 v28.0.7
+cmp -s "$SANDBOX/ident-before.bin" <(head -c "$(wc -c < "$SANDBOX/ident-before.bin")" "$DA/IDENTITY.md") \
+  && cmp -s "$SANDBOX/identb-before.bin" <(head -c "$(wc -c < "$SANDBOX/identb-before.bin")" "$DB/IDENTITY.md") \
+  && ok "H1 every existing byte of IDENTITY.md (old pollution, latin-1, CRLF) is untouched; the roll only appended" \
+  || bad "H1 an existing byte of IDENTITY.md was deleted, rewritten or re-encoded"
+[ "$(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")" = 1 ] \
+  && ok "H2 an agent note appended right after the notice is preserved once (as on main)" \
+  || bad "H2 the note after the notice count = $(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")"
+[ "$(grep -c 'OPS rule one: confirm shipping dates' "$DB/IDENTITY.md")" = 1 ] && grep -q '^### Ops personal rules' "$DB/IDENTITY.md" \
+  && ok "H3 a ### section after the notice is preserved once (as on main)" \
+  || bad "H3 the ### section after the notice was lost"
+if tail -c +"$(( $(wc -c < "$SANDBOX/ident-before.bin") + 1 ))" "$DA/IDENTITY.md" | grep -qE 'UPDATE PENDING|run the verification gate|When the GATE passes|removed AUTOMATICALLY'; then
+  bad "H4 the appended block carries the notice's own text"
 else
-  ok "H1 stale pending sections were removed from IDENTITY.md"
+  ok "H4 the notice's own bytes are not in what was appended"
 fi
-# every other line is untouched: the cleaned file equals the polluted file minus the pending lines
-grep -vE 'UPDATE PENDING -- Skill Update to v27.9.9|Activate each new skill and run the verification gate|ONBOARDING PENDING -- stale|body of the stale legacy notice' \
-  "$SANDBOX/ident-before.txt" > "$SANDBOX/ident-expect.txt"
-# (the blank lines that belong to a removed section go with it, so compare the non-blank lines)
-cmp -s <(grep -v '^$' "$SANDBOX/ident-expect.txt") <(grep -v '^$' "$DA/IDENTITY.md") \
-  && ok "H2 every non-notice line of IDENTITY.md is unchanged (markers, legit text)" \
-  || { bad "H2 IDENTITY.md changed beyond the pending sections:"; diff <(grep -v '^$' "$SANDBOX/ident-expect.txt") <(grep -v '^$' "$DA/IDENTITY.md") | sed 's/^/        /' | head -12; }
+# the notice template this omission matches is the one write_update_pending_flag writes
+awk '/^## UPDATE PENDING/{p=1} p' "$DB/AGENTS.md" | grep -q 'update applied on' && ok "H5 the department copy really carried a notice (the omission was exercised)" || bad "H5 no notice in the department copy"
 
 echo ""
 echo "=== unify-runs-once-after-canonical-final: $PASS passed, $FAIL failed ==="
