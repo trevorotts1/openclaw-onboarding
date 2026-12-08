@@ -254,16 +254,14 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         text = info.read_text(encoding="utf-8")
         self.assertIn("role-slug=infographic-checklist", text)
         self.assertGreaterEqual(len(text.encode("utf-8")), 3072)
-        rec = (json.loads(self.manifest.read_text(encoding="utf-8"))["records"]
-               if self.manifest.is_file() else [])  # nothing was handed to authoring: no manifest needed
-        open_ = [r for r in rec if r.get("status") != "authored"]
-        self.assertEqual(open_, [])
-        # author step, front-door mode: nothing left open
-        if self.manifest.is_file():
-            rc, out = _py("author-missing-sops.py", "--sop-needed", str(self.manifest),
-                          "--deterministic-only", tmp=self.base)
-            self.assertEqual(rc, 0, out)
-            self.assertNotIn("sub-agent spawn", out)
+        # every role was filled from the library, so nothing was handed to authoring: the repair writes NO manifest
+        self.assertFalse(self.manifest.exists(), "nothing was handed to authoring, so no SOP-NEEDED.json is written")
+        # author step, front-door mode, on an explicit empty manifest: it must run, find nothing open, and exit 0
+        self.manifest.write_text(json.dumps({"records": []}), encoding="utf-8")
+        rc, out = _py("author-missing-sops.py", "--sop-needed", str(self.manifest),
+                      "--deterministic-only", tmp=self.base)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("sub-agent spawn", out)
 
     def test_whole_departments_folder_repair_in_one_run(self):
         """The real front-door call: ONE repair run over the whole departments folder, no

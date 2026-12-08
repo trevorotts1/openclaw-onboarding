@@ -28,21 +28,26 @@ boilerplate:
 
   5. DEVILS-ADVOCATE: a devils-advocate/ folder is not a role (the installer, verify-wiring.sh and
      the library gate all agree), so it never gets a role-style repair. The rule is: NO BYTE OF THE
-     ORIGINAL FILE IS EVER LOST. A devils-advocate/how-to.md at or above the 3072-byte floor, or one
-     carrying placeholder text over more than 3 lines of other text, is left byte-identical and
-     counted as "needs manual review", whatever its title says (a ROUTED title included). Any other
-     file under the floor (pure stub, ROUTED notice, or thin text) is filled from the library
-     devils-advocate template when the library ships one for the department (28 do), and the ENTIRE
-     original file, header included, is appended verbatim under "## Kept from the original file
-     (verbatim)". No template for the department: untouched. Role how-to.md behaviour is unchanged.
+     ORIGINAL FILE IS EVER LOST. The original is handled as raw bytes (CRLF, lone CR and invalid
+     UTF-8 are preserved exactly); the 3072-byte floor is measured on the on-disk byte length.
+     EXACT RULE: a file at or above 3072 bytes on disk is left byte-identical and counted as "needs
+     manual review", whatever its title says (a ROUTED title included). Below 3072 bytes a file is
+     filled UNLESS it is "a placeholder signature AND more than 3 residual lines (lines that are not
+     known installer boilerplate)"; that combination is likewise left byte-identical and reviewed.
+     Every other sub-floor file (pure stub, ROUTED notice, thin text with or without a signature) is
+     filled from the library devils-advocate template when the library ships one for the department
+     (28 do), and its whole original, header included, is appended byte-for-byte under
+     "## Kept from the original file (verbatim)". No template for the department: untouched.
+     Role how-to.md behaviour is unchanged.
 
 WHICH TREE: with no --departments-dir the repair works on the SAME tree the health gate checks,
 decided by the one shared rule in scripts/health/departments_tree.py (the updater front door
 runs this script with no arguments). Only if that file cannot be found does it fall back to the
 older detect_platform company_dir/departments, and it says so on a line of its own.
 
-Safety: a how-to.md is touched only when it is content-verified as boilerplate (stub
-signature in its title line, under the 3072-byte substance floor, no real body text).
+Safety: a ROLE how-to.md is touched only when it is content-verified as boilerplate (stub
+signature in its title line, under the 3072-byte substance floor, no real body text);
+devils-advocate files follow step 5 instead.
 A role file that merely mentions a signature, or has real content under a stub header, is
 reported as "needs manual review" and left alone; a devils-advocate file is never shortened (step 5). Symlinked how-to.md files are never
 touched. Nothing but how-to.md files (a thin devils-advocate one included), thin or placeholder role
@@ -153,6 +158,12 @@ def read(path):
 def write_atomic(path, text):
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
     tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_atomic_bytes(path, data):
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    tmp.write_bytes(data)
     os.replace(tmp, path)
 
 
@@ -432,11 +443,15 @@ def fill_devils_advocate(ddir, depts, apply, counts):
             if len(filled.encode("utf-8")) < fpm.MIN_BYTES:
                 log(f"SKIP {rel}: template {entry['dept']}/{entry['slug']} fills below {fpm.MIN_BYTES}B")
                 continue
-            old = read(how_to)
-            # INVARIANT: no byte of the original file is ever lost.
-            # (a) at or above the floor, or placeholder text over client lines: left byte-identical.
-            size = len(old.encode("utf-8"))
-            if size >= fpm.MIN_BYTES or (GATE_SIG.search(old) and residual_lines(old) > 3):
+            # INVARIANT: no byte of the original file is ever lost. The original is handled as RAW BYTES:
+            # the floor is measured on the on-disk byte length, the decoded view is used only to decide,
+            # and the original bytes are appended unchanged (CRLF, lone CR and invalid UTF-8 included).
+            old_bytes = how_to.read_bytes()
+            old_view = old_bytes.decode("utf-8", errors="replace")
+            size = len(old_bytes)
+            # (a) at or above the floor ON DISK, or a placeholder signature over more than 3 other lines:
+            #     left byte-identical and reported for review.
+            if size >= fpm.MIN_BYTES or (GATE_SIG.search(old_view) and residual_lines(old_view) > 3):
                 counts["needs_manual_review"] += 1
                 log(f"REVIEW {rel}: {size} bytes with client text or at/above the {fpm.MIN_BYTES}B floor "
                     f"-- left untouched (needs manual review)")
@@ -446,16 +461,16 @@ def fill_devils_advocate(ddir, depts, apply, counts):
                       f"content_version={entry.get('content_version', '?')} "
                       f"instantiated={datetime.now(timezone.utc).strftime('%Y-%m-%d')} "
                       f"generator=repair-placeholder-sops.py match=devils-advocate -->\n")
-            # (b) below the floor: the template, then the ENTIRE original appended verbatim, header included
-            new = header + filled
-            if old:
-                new = new.rstrip("\n") + "\n\n## Kept from the original file (verbatim)\n\n" + old
-                if not old.endswith("\n"):
-                    new += "\n"
+            # (b) below the floor: the template, then the ENTIRE original appended as the original bytes
+            new = (header + filled).encode("utf-8")
+            if old_bytes:
+                new = new.rstrip(b"\n") + b"\n\n## Kept from the original file (verbatim)\n\n" + old_bytes
+                if not old_bytes.endswith(b"\n"):
+                    new += b"\n"
             counts["devils_advocate_filled"] += 1
             log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why}) from library {entry['dept']}/{entry['slug']}")
             if apply:
-                write_atomic(how_to, new)
+                write_atomic_bytes(how_to, new)
         except (OSError, ValueError, KeyError) as e:
             counts["errors"] += 1
             log(f"ERROR {rel}: {e}")

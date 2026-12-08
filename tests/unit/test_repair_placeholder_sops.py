@@ -290,18 +290,32 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
         return da, role, before_role, r, counts
 
     def _assert_nothing_lost(self, da, old, r, counts):
-        """Invariant: byte-identical (review) or every original line still in the result."""
-        new = da.read_text()
+        """Invariant, on BYTES: byte-identical (review) or the original byte string is contained exactly."""
+        if isinstance(old, str):
+            old = old.encode("utf-8")
+        new = da.read_bytes()
         if new == old:
             self.assertIn("REVIEW audio/devils-advocate/how-to.md", r.stdout)
             self.assertEqual(counts["devils_advocate_filled"], 0)
             return "identical"
         self.assertEqual(counts["devils_advocate_filled"], 1, r.stdout)
-        self.assertIn(old, new, "the ENTIRE original file is appended verbatim")
-        for line in old.splitlines():
-            self.assertIn(line, new.splitlines(), f"original line lost: {line!r}")
-        self.assertGreaterEqual(len(new.encode()), 3072)
+        self.assertIn(old, new, "the ENTIRE original file is appended byte-for-byte")
+        for line in old.splitlines(keepends=True):
+            self.assertIn(line, new, f"original line lost: {line!r}")
+        self.assertGreaterEqual(len(new), 3072)
         return "filled"
+
+    def _put_bytes(self, dept, folder, data):
+        d = self.depts / dept / folder
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "how-to.md").write_bytes(data)
+        return d / "how-to.md"
+
+    def _run_bytes(self, data):
+        shutil.rmtree(self.depts / "audio", ignore_errors=True)
+        da = self._put_bytes("audio", "devils-advocate", data)
+        r = self.run_repair("--json")
+        return da, r, json.loads(r.stdout.strip().splitlines()[-1])
 
     def test_devils_advocate_never_loses_a_byte_in_any_shape(self):
         rules = [f"we always confirm vendor {i} in writing before paying" for i in range(60)]
@@ -347,9 +361,9 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
 
     def test_devils_advocate_routed_title_over_client_text_above_the_floor_is_untouched(self):
         old = ("# Devil's Advocate - how-to.md  [ROUTED - WORK HANDLED BY GENERAL-TASK]\n\n"
-               + "".join(f"Client rule {i}: we always confirm vendor {i} in writing before paying, no exceptions at all.\n"
-                         for i in range(40)))
-        self.assertGreaterEqual(len(old.encode()), 3072)
+               + "".join(f"Client rule {i}: we always confirm vendor {i} in writing before paying.\n"
+                         for i in range(60)) + "\n\n")
+        self.assertEqual(len(old.encode()), 4255)
         da, role, before_role, r, counts = self._run_shape(old, old.replace("Devil's Advocate", "Closer"))
         self.assertEqual(da.read_text(), old)
         self.assertIn("REVIEW audio/devils-advocate/how-to.md", r.stdout)
@@ -371,6 +385,70 @@ class TestDevilsAdvocateAndTreeChoice(_Box):
         again = da.read_bytes()
         self.run_repair("--json")
         self.assertEqual(da.read_bytes(), again)
+
+    def test_crlf_file_above_the_floor_on_disk_but_below_it_with_cr_stripped_stays_identical(self):
+        lines = ["# Devil's Advocate - how-to.md  [PENDING - FILL FROM LIBRARY]", ""]
+        lines += [f"{i}. Check item {i} before paying anyone in full" for i in range(1, 44)] + ["(client note)"]
+        raw = ("\r\n".join(lines) + "\r\n").encode()
+        short = 3060 - len(raw.replace(b"\r", b""))  # stripped length 3060, on-disk length 3060 + 46 CR bytes
+        lines[-1] += " " * short
+        raw = ("\r\n".join(lines) + "\r\n").encode()
+        self.assertGreaterEqual(len(raw), 3072)
+        self.assertLess(len(raw.replace(b"\r", b"")), 3072)
+        da, r, counts = self._run_bytes(raw)
+        self.assertEqual(da.read_bytes(), raw)
+        self.assertEqual(self._assert_nothing_lost(da, raw, r, counts), "identical")
+        self.assertEqual(counts["needs_manual_review"], 1)
+
+    def test_crlf_lone_cr_and_invalid_utf8_files_are_filled_and_kept_byte_for_byte(self):
+        shapes = {
+            "crlf pure stub": STUB_HYPHEN.format(t="Devil's Advocate").replace("\n", "\r\n").encode(),
+            "crlf thin, no signature": b"We confirm vendors.\r\nIn writing.\r\n",
+            "lone CR": b"Check vendor.\rConfirm in writing.\r",
+            "invalid utf-8 (cp1252)": b"We say \x93always confirm\x94 at the caf\xe9 first.\n",
+            "crlf, no trailing newline": b"We confirm vendors.\r\nIn writing.",
+        }
+        for name, raw in shapes.items():
+            with self.subTest(shape=name):
+                da, r, counts = self._run_bytes(raw)
+                self.assertEqual(self._assert_nothing_lost(da, raw, r, counts), "filled")
+                self.assertIn(raw, da.read_bytes())
+                again = da.read_bytes()
+                self.run_repair("--json")
+                self.assertEqual(da.read_bytes(), again, "second run changes nothing")
+
+    def test_residual_threshold_is_exactly_more_than_three_lines_with_a_signature(self):
+        """Pins the rule: below the floor, review only when a placeholder signature AND more than 3 residual lines."""
+        hdr = self.HDR.format(t="Devil's Advocate")
+        plain = lambda n: "".join(f"Client rule {i}: we always confirm vendor {i} in writing.\n" for i in range(n))
+        cases = {
+            "signature + 3 residual lines": (hdr + plain(3), "filled"),
+            "signature + 4 residual lines": (hdr + plain(4), "identical"),
+            "signature + 2 residual lines": (hdr + plain(2), "filled"),
+            "no signature + 10 residual lines": (plain(10), "filled"),
+            "no signature + 30 residual lines": (plain(30), "filled"),
+        }
+        for name, (old, want) in cases.items():
+            with self.subTest(case=name):
+                self.assertLess(len(old.encode()), 3072)
+                da, r, counts = self._run_bytes(old.encode())
+                self.assertEqual(self._assert_nothing_lost(da, old, r, counts), want)
+
+    def test_role_doc_problem_at_exactly_the_floor(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rps_under_test", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path.pop(0)
+        for size, want_none in ((3071, False), (3072, True), (3073, True)):
+            p = self.depts / f"floor-{size}.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"Real client line.\n" + b"x" * (size - 18))
+            self.assertEqual(p.stat().st_size, size)
+            self.assertEqual(mod.role_doc_problem(p) is None, want_none, size)
 
     def test_installed_layout_finds_the_shared_resolver_in_root_scripts(self):
         """The updater puts scripts/ at <root>/scripts and the skill at <root>/skills/23-...; the
