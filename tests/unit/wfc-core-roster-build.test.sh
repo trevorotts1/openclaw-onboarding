@@ -68,6 +68,8 @@ def roster(state, live=None, config=None, table=None):
 
 def load_build(fixture_dir=None, drop_module=False):
     """build-workforce.py with the repo's own path setup, fixture dir first when given."""
+    _missing = object()
+    _saved = {k: sys.modules.get(k, _missing) for k in ("core_roster", "core_agent_files")}
     if drop_module:
         # A None entry makes `import` raise ImportError: the modules are ABSENT
         # even though CORE-04/CORE-05 now ship them beside build-workforce.py
@@ -84,6 +86,13 @@ def load_build(fixture_dir=None, drop_module=False):
     finally:
         if fixture_dir:
             sys.path.remove(str(fixture_dir))
+        if drop_module:
+            # Put back exactly what was there before the call (entry or no entry).
+            for _k, _v in _saved.items():
+                if _v is _missing:
+                    sys.modules.pop(_k, None)
+                else:
+                    sys.modules[_k] = _v
 
 def registry(cfg_path):
     cfg = json.loads(Path(cfg_path).read_text())
