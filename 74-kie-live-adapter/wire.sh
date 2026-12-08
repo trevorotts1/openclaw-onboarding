@@ -106,7 +106,14 @@ if first is None:
 else:
     kept[first:first] = block
 
-text = "\n".join(kept).rstrip("\n") + "\n"
+# A re-render must not touch the file's trailing newlines: the updater's UPDATE
+# PENDING notice ends the file with a blank line, and trimming it made this step
+# rewrite (and back up) AGENTS.md on every roll although its own block was
+# already current. Only when a block is replaced in place; an append keeps the
+# single final newline it always wrote.
+_orig = "\n".join(lines)
+_tail = (_orig[len(_orig.rstrip("\n")):] or "\n") if first is not None else "\n"
+text = "\n".join(kept).rstrip("\n") + _tail
 with open(out, "w", encoding="utf-8", errors="surrogateescape") as fh:
     fh.write(text)
 PY

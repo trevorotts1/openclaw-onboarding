@@ -664,6 +664,7 @@ while i < len(lines):
 # happens to sit above a stray END line is never taken. Otherwise only the END
 # line itself is removed.
 MARKER_LINE_RE = re.compile(r"^[ \t]*<!--.*-->[ \t]*$")
+PENDING_RE = re.compile(r"^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)")
 HEADING_OF = {n: b.split("\n", 1)[0].strip() for (n, b) in stanzas}
 paired_ends = {e for (_, e, _) in blocks}
 orphans = 0
@@ -695,14 +696,32 @@ def render(drop_indices):
         for k in range(s, e + 1):
             drop.add(k)
     kept = [ln for idx, ln in enumerate(lines) if idx not in drop]
-    while kept and kept[-1] == "":
-        kept.pop()
+    # The updater parks its "## ... UPDATE PENDING ..." notice at the END of the
+    # file. When one is there, the stanzas go in FRONT of it, exactly where the
+    # previous pass left them. Appending after it (the old behaviour) moved every
+    # stanza below the notice on each roll, so the file differed from the one the
+    # last roll ended with and was rewritten (and backed up) every single time,
+    # even though nothing it says had changed.
+    pending_idx = None
+    for idx, ln in enumerate(kept):
+        if PENDING_RE.match(ln):
+            pending_idx = idx
+            break
+    if pending_idx is None:
+        head, tail = kept, None
+    else:
+        head, tail = kept[:pending_idx], kept[pending_idx:]
+    while head and head[-1] == "":
+        head.pop()
     for name, body in stanzas:
-        kept.append("")
-        kept.append("<!-- BEGIN SKILL38: %s -->" % name)
-        kept.extend(body.split("\n"))
-        kept.append("<!-- END SKILL38: %s -->" % name)
-    return "\n".join(kept) + "\n"
+        head.append("")
+        head.append("<!-- BEGIN SKILL38: %s -->" % name)
+        head.extend(body.split("\n"))
+        head.append("<!-- END SKILL38: %s -->" % name)
+    if tail is None:
+        return "\n".join(head) + "\n"
+    # head + one blank separator + the notice and everything after it, untouched.
+    return "\n".join(head + [""] + tail)
 
 
 all_idx = list(range(len(blocks)))
