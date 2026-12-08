@@ -168,18 +168,26 @@ class Backfill(unittest.TestCase):
         self.box.backfill()                       # a real run writes the receipt
         receipt = self.box.receipt()
         self.assertIsNotNone(receipt)
-        bytes_before = (self.box.workspace / "company-discovery"
-                        / "interview-completion-receipt.json").read_bytes()
+        receipt_path = self.box.workspace / "company-discovery" / "interview-completion-receipt.json"
+        bytes_before = receipt_path.read_bytes()
         state_before = self.box.state.read_text(encoding="utf-8")
 
         kinds, report = self._kinds(self.box.backfill("--dry-run"))
         self.assertEqual(kinds, ["closeoutStatus"])
         self.assertEqual(report["receipt"], "exists")
-        self.assertEqual((self.box.workspace / "company-discovery"
-                          / "interview-completion-receipt.json").read_bytes(), bytes_before,
+        self.assertEqual(receipt_path.read_bytes(), bytes_before,
                          "the dry run changed the receipt")
         self.assertEqual(self.box.state.read_text(encoding="utf-8"), state_before,
                          "the dry run changed the state")
+
+    def test_dry_run_says_exists_even_when_no_evidence_kind_fires_today(self):
+        """The receipt is the evidence: no other kind needs to fire for exists."""
+        self.box.write_state(interviewComplete=False, closeoutStatus="done")
+        self.box.backfill()
+        self.box.write_state(interviewComplete=False)   # evidence kinds now all false
+        kinds, report = self._kinds(self.box.backfill("--dry-run"))
+        self.assertEqual(kinds, [])
+        self.assertEqual(report["receipt"], "exists")
 
     def test_operator_refuses_without_a_reason(self):
         before = self.box.write_state()

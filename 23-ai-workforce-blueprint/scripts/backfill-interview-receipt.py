@@ -231,6 +231,10 @@ def run(workspace=None, state=None, dry_run=False, operator_reason=None, module=
         if receipt is not None and report["receipt"] == "none":
             report["receipt"] = "exists"
         report["heal"] = heal(state_path, receipt)
+    elif report["receipt"] == "none" and module.exists(workspace=target, state_path=state_path):
+        # A receipt already on disk is the record: the dry run says so even when
+        # none of the evidence kinds fired today.
+        report["receipt"] = "exists"
     return report
 
 
