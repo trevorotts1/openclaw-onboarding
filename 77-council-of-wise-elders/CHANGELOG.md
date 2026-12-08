@@ -1,4 +1,8 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.89 - 2026-12-07 - the installer no longer fails on Docker boxes or Macs with a removed Node
+
+- Docker client boxes put an npm-global `unzip` shim first on PATH. It ignores `-Z1` and `-p`, so the selected-tree gate saw an archive with no runtime entry and the installer exited 1 on every roll. The gate now reads the archive with python3 zipfile (real `unzip` only if python3 is absent).
+- When `active.json` recorded a Node that has since been removed (an uninstalled nvm version), `wire.sh` failed its entry check with "does not load". It now uses the Node it resolved and says so.
 ## v1.0.88 - 2026-12-07 - G3 lockstep roll for PR 4099 (no behaviour change)
 
 - Version bumped above main so the version-sync of the interview-path bypass release (1.0.87) passes G3. No functional change.
