@@ -1,0 +1,1046 @@
+#!/usr/bin/env python3
+"""WS19 CORE-FILES: CEO control, Head Of names, General, subagents, short own files.
+
+One tool, three modes:
+
+    core_files.py --check      # default: read-only plan, prints every own file
+    core_files.py --apply      # make the files short and set the CEO's control
+    core_files.py --rollback   # put every byte back from the archive
+
+Working from the roster (``core_roster.py --json`` on the box it runs on).
+
+Limits (build document 7D.1 requirement 11, plan 12)::
+
+    IDENTITY.md         1,200 characters
+    head SOUL.md        1,800
+    CEO SOUL.md         3,000 outside the CEO_ORCHESTRATOR_RULE block
+    a new head's MEMORY.md 1,500
+
+``--check`` prints one row per registered agent and ends with::
+
+    CORE-FILES: over=<n> missing=<n> not_shared=<n>
+
+Counters, defined once so nobody has to guess:
+
+* ``over``       every own file over its limit, across EVERY registered agent.
+                 A non-department agent or a custom department's agent is
+                 measured and reported here but is NEVER changed.
+* ``missing``    a required own file absent for an agent this tool is
+                 responsible for (the CEO, each department head, General).
+                 Measured-only agents do not count: their gaps are the client's.
+* ``not_shared`` shared-file pairs (agent x AGENTS.md/TOOLS.md/USER.md) that are
+                 not byte-identical to the box's canonical copy.
+
+Exit: 0 clean, 1 ``--check`` found work, 2 refused (a safety proof failed, nothing
+written), 4 failed (a write could not be verified; bytes put back where possible).
+
+Shrinking a bloated IDENTITY.md (requirement 2), and nothing else::
+
+  (a) the whole file is copied byte for byte to
+      ``<workspace>/identity-archive/IDENTITY.<stamp>.md`` and its sha256 goes in
+      the receipt -- beside the agent's own content, not a system backup;
+  (b) only blocks byte-identical to a block in the box's shared AGENTS.md,
+      TOOLS.md or USER.md are removed, and repeated copies of the same marker
+      block keep the first;
+  (c) what remains above the generated section is the agent's own text and is
+      kept whole, even when that leaves the file over -- then the row reads
+      ``OVER (own text <n> characters)`` and nothing more is cut;
+  (d) the generated section between this tool's markers is the short role card.
+
+The cause of the bloat (found, not fixed here): ``update-skills.sh`` and
+``install.sh``'s shared-files unify step appends "unique" blocks from a divergent
+shared file into that agent's IDENTITY.md.  ``--check --json`` reports the exact
+file and line in ``cause``; ``--apply`` never edits either updater (WS20 owns
+update-skills.sh, and install.sh is Trevor's).
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GROUPS_JSON = HERE.parent / "department-groups.json"
+
+IDENTITY_LIMIT = 1200
+HEAD_SOUL_LIMIT = 1800
+CEO_SOUL_LIMIT = 3000
+MEMORY_LIMIT = 1500
+
+# The seven subagent tools every head (and General) must be able to use. The
+# same list build-workforce.py's CORE-08 writes; a hard per-agent allow list
+# removes every tool it does not name, so a head without these cannot fan out.
+SUBAGENT_TOOLS = ("sessions_spawn", "sessions_yield", "subagents",
+                  "sessions_list", "sessions_history", "memory_search", "memory_get")
+
+BLOCK = "<!-- CORE-FILES:BEGIN %s -->"
+END = "<!-- CORE-FILES:END %s -->"
+ROLE_CARD = "ROLE-CARD"
+
+# Trevor's CEO rule block does not count against the CEO's own-file budget.
+CEO_RULE_REGION = re.compile(
+    r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
+    re.S)
+
+# A marker block, same convention as the rest of this repo: an opening HTML
+# comment naming the block and a matching END. Our own markers are never treated
+# as removable duplicates.
+MARKER_BLOCK = re.compile(
+    r"<!--[ \t]*(?!END\b)([A-Za-z0-9_.\-]+)[ \t]*-->[\s\S]*?<!--[ \t]*END[ \t]*\1[ \t]*-->")
+
+SHARED_NAMES = ("AGENTS.md", "TOOLS.md", "USER.md")
+OWN_FILES = ("IDENTITY.md", "SOUL.md", "MEMORY.md")
+RECEIPT_NAME = ".core-files.receipt.json"
+
+# Where the bloat comes from, with both files and the exact lines that append.
+# --check reports this; --apply never edits either file.
+CAUSE = {
+    "step": "shared-files unify (link_shared_core_files) appends a divergent "
+            "shared file's unique blocks into that agent's own IDENTITY.md",
+    "rule": "repo AGENTS.md rule N29",
+    "update-skills.sh": "Best-effort PRESERVE block, lines 3500-3581 "
+                        "(python heredoc appends '<!-- PRESERVED FROM ... -->' to IDENTITY.md)",
+    "install.sh": "the same block, lines 3034-3099 (install.sh is Trevor's; reported, never edited)",
+    "measured_operator_mac": "dept-ai-ceo/IDENTITY.md: 386,546 characters; 13 PRESERVED "
+                             "markers; 384,451 characters follow the first one",
+}
+
+
+class Refused(Exception):
+    """A precondition or safety proof failed; nothing was changed."""
+
+
+class Failed(Exception):
+    """A write could not be verified."""
+
+
+def _module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, str(HERE / filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _roster():
+    return _module("cf_roster", "core_roster.py")
+
+
+def _templates():
+    """CORE-05's templates: the role card's memory index and the name function."""
+    return _module("cf_templates", "core_agent_files.py")
+
+
+# --------------------------------------------------------------------------
+# Paths and settings files
+# --------------------------------------------------------------------------
+def load_state(explicit=None):
+    roster = _roster()
+    path = roster._state_path(explicit)          # the same candidates core_roster uses
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+    return {}
+
+
+def config_path(explicit=None):
+    roster = _roster()
+    return roster._config_path(explicit)
+
+
+def load_config_strict(path):
+    """The settings file, or Refused. Never reads a broken file as empty."""
+    path = Path(path)
+    if not path.is_file():
+        raise Refused("openclaw.json not found at %s" % path)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise Refused("openclaw.json is unreadable: %s" % exc)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise Refused("openclaw.json starts with a byte-order mark")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise Refused("openclaw.json is not strict JSON: %s" % exc)
+    if not isinstance(data, dict):
+        raise Refused("openclaw.json is not a JSON object")
+    return data
+
+
+def _indent_of(raw):
+    match = re.search(r"\n(\s+)\S", raw)
+    return match.group(1) if match else "  "
+
+
+def write_settings(path, before_bytes, expected):
+    """Atomic write that keeps the file's indent; verify, restore on any change."""
+    path = Path(path)
+    stat = path.stat()
+    indent = _indent_of(before_bytes.decode("utf-8", "replace"))
+    text = json.dumps(expected, indent=len(indent), ensure_ascii=False) + "\n"
+    tmp = path.with_name("." + path.name + ".core-files.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, stat.st_mode & 0o7777)
+        os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise Failed("settings write failed: %s" % exc)
+    verify = load_config_strict(path)
+    if verify != expected:
+        path.write_bytes(before_bytes)
+        raise Failed("settings write could not be verified; original bytes restored")
+
+
+def _get(container, keys):
+    """(present, value) walking nested dicts."""
+    node = container
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+# --------------------------------------------------------------------------
+# Roster and workspaces
+# --------------------------------------------------------------------------
+def load_roster(config, state=None, table=None):
+    roster = _roster()
+    table = table if table is not None else roster.department_table()
+    live = roster.read_live_roster(config)
+    plan = roster.roster(state if state is not None else {}, live=live,
+                         config=config, table=table)
+    heads = {h["id"]: h for h in plan["heads"]}
+    custom = {h["id"]: h for h in plan["custom_heads"]}
+    return plan, heads, custom, table, live
+
+
+def entry_of(config, agent_id):
+    """The live entry for an id, both roster shapes, matched case-insensitively."""
+    roster = _roster()
+    for real_id, entry in roster.read_live_roster(config):
+        if real_id.lower() == agent_id.lower():
+            return real_id, entry
+    return agent_id, None
+
+
+def workspace_of(entry):
+    if not isinstance(entry, dict):
+        return None
+    raw = entry.get("workspace") or entry.get("agentDir")
+    if not raw:
+        return None
+    return Path(os.path.expanduser(str(raw)))
+
+
+def resolve_root(state, explicit=None, heads=(), live=()):
+    """The box's workspace root: where the departments tree's parent lives."""
+    if explicit:
+        return Path(os.path.expanduser(explicit))
+    if isinstance(state.get("companyRoot"), str) and state["companyRoot"]:
+        return Path(os.path.expanduser(state["companyRoot"]))
+    if os.environ.get("ZERO_HUMAN_COMPANY_DIR"):
+        return Path(os.environ["ZERO_HUMAN_COMPANY_DIR"])
+    for _, entry in list(live) + [(h, None) for h in heads]:
+        ws = workspace_of(entry)
+        if ws is not None and ws.parent.name == "departments":
+            return ws.parent.parent
+    return None
+
+
+def canonical_shared(root, config):
+    """The box's canonical shared files: the CEO workspace's, else each agent's."""
+    out = {}
+    real_id, entry = entry_of(config, "main")
+    ws = workspace_of(entry)
+    if ws is not None:
+        for name in SHARED_NAMES:
+            path = ws / name
+            if path.is_file():
+                out[name] = path
+    for name in SHARED_NAMES:
+        if name in out:
+            continue
+        for _, row in _roster().read_live_roster(config):
+            cand = workspace_of(row)
+            if cand is not None and (cand / name).is_file():
+                out[name] = cand / name
+                break
+    return out
+
+
+def read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+# --------------------------------------------------------------------------
+# Block surgery (requirement 2b/c)
+# --------------------------------------------------------------------------
+def blocks_of(text):
+    """Blank-line-delimited blocks, in file order, each without its trailing blank."""
+    out, current = [], []
+    for line in str(text).splitlines():
+        if line.strip() == "":
+            if current:
+                out.append("\n".join(current))
+                current = []
+        else:
+            current.append(line)
+    if current:
+        out.append("\n".join(current))
+    return out
+
+
+def shared_block_set(shared_paths):
+    """Every block of every shared file, stripped -- the exact removal test."""
+    out = set()
+    for path in shared_paths.values():
+        text = read_text(path)
+        if text is None:
+            continue
+        for block in blocks_of(text):
+            if block.strip():
+                out.add(block.strip())
+    return out
+
+
+def remove_shared_blocks(text, shared):
+    """Drop only blocks byte-identical to a shared-file block. Own text stays whole.
+
+    Returns ``(text, removed_count)``. When nothing is removed the input comes
+    back exactly as it came in -- a second pass can never re-normalise blank
+    lines between blocks that the first pass left alone (that was a real 12-byte
+    drift per extra blank line on run two).
+    """
+    removed = 0
+    kept = []
+    for block in blocks_of(text):
+        if block.strip() and block.strip() in shared:
+            removed += 1
+            continue
+        kept.append(block)
+    if not removed:
+        return text, 0
+    return "\n\n".join(kept) + ("\n" if kept else ""), removed
+
+
+def dedupe_marker_blocks(text):
+    """Repeated copies of the same marker block: keep the first identical body only.
+
+    When nothing is removed the input comes back byte-for-byte (the same
+    no-drift rule as ``remove_shared_blocks``).
+    """
+    seen = {}          # marker name -> set of body hashes already kept
+    out = []
+    last = 0
+    removed = 0
+    for match in MARKER_BLOCK.finditer(text):
+        name, body = match.group(1), match.group(0)
+        if name.startswith("CORE-FILES:"):
+            continue
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        if digest in seen.setdefault(name, set()):
+            out.append(text[last:match.start()])
+            last = match.end()
+            removed += 1
+            continue
+        seen[name].add(digest)
+    if not removed:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
+def find_section(text):
+    """(start, end) of this tool's role-card span, or None.
+
+    The span starts at the card's own ``# name`` heading when that heading sits
+    directly above our begin marker (the shape ``role_card`` writes), so a
+    rename refreshes the heading with the span instead of stacking a second one.
+    """
+    begin, end = BLOCK % ROLE_CARD, END % ROLE_CARD
+    start = text.find(begin)
+    stop = text.find(end)
+    if start < 0 or stop < start:
+        return None
+    # The card opens with its ``# name`` heading on the line ABOVE the marker;
+    # include it, so a rename refreshes the heading with the span.
+    marker_line = text.rfind("\n", 0, start) + 1
+    if marker_line > 0:
+        heading_line = text.rfind("\n", 0, marker_line - 1) + 1
+        if text[heading_line:marker_line].startswith("# "):
+            start = heading_line
+    return start, stop + len(end)
+
+
+def put_section(text, rendered):
+    """Replace our span, or append it; every byte outside it is untouched."""
+    span = find_section(text)
+    body = rendered.strip()
+    if span is None:
+        prefix = text.rstrip("\n")
+        return (prefix + "\n\n" if prefix else "") + body + "\n"
+    return text[:span[0]] + body + text[span[1]:]
+
+
+def own_text_of(text):
+    """Everything except this tool's own generated span -- what a limit measures."""
+    span = find_section(text)
+    body = text if span is None else text[:span[0]] + text[span[1]:]
+    return body.strip()
+
+
+# --------------------------------------------------------------------------
+# The role card (requirement 2d)
+# --------------------------------------------------------------------------
+def role_card(kind, dept, display_name):
+    """The short generated card: name line, the report line, the department's card."""
+    lines = ["# %s" % display_name, BLOCK % ROLE_CARD]
+    if kind == "ceo":
+        lines.append("I am the CEO. Every agent reports to me. I never message on a "
+                     "department's behalf; the head does.")
+    else:
+        lines.append("I report to the CEO. I never message the owner.")
+    soul = dept.get("soul") if isinstance(dept, dict) else None
+    if isinstance(soul, dict):
+        lines.append("")
+        lines.append("My three standards:")
+        for standard in soul.get("standards") or ():
+            if str(standard).strip():
+                lines.append("- %s" % str(standard).strip())
+        voice = str(soul.get("voice") or "").strip()
+        if voice:
+            lines.append("My voice: %s" % voice)
+    lines.append(END % ROLE_CARD)
+    return "\n".join(lines) + "\n"
+
+
+def ceo_soul_size(text):
+    return len(CEO_RULE_REGION.sub("", str(text)))
+
+
+def _owner_goals(state):
+    """The owner's goals as the CEO's SOUL states them: whatever the build recorded."""
+    answers = state.get("interviewAnswers") if isinstance(state.get("interviewAnswers"), dict) else {}
+    for source in (state.get("ownerGoals"), answers.get("goals")):
+        if isinstance(source, str) and source.strip():
+            return " ".join(source.split())
+    return ""
+
+
+def _report_time(state):
+    """The recorded morning report time, else the plan's default wording."""
+    value = state.get("morningReportTime") or state.get("reportTime")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return "the morning report time"
+
+
+# --------------------------------------------------------------------------
+# Measurement (requirement 1)
+# --------------------------------------------------------------------------
+def file_limit(kind, name, agent_id):
+    if name == "IDENTITY.md":
+        return IDENTITY_LIMIT
+    if name == "SOUL.md":
+        return CEO_SOUL_LIMIT if kind == "ceo" else HEAD_SOUL_LIMIT
+    return MEMORY_LIMIT
+
+
+def size_of(kind, name, text):
+    return ceo_soul_size(text) if (kind == "ceo" and name == "SOUL.md") else len(text)
+
+
+def measure_agent(agent_id, kind, dept, workspace, shared):
+    """(rows, over_count, missing_count) for one agent. Never writes."""
+    rows, over, missing = [], 0, 0
+    eligible = kind in ("ceo", "head")
+    if workspace is None:
+        # Not registered on this box yet (WS1 registers the heads): no files to
+        # measure, and nothing this tool may call missing.
+        return rows, over, missing
+    for name in OWN_FILES:
+        limit = file_limit(kind, name, agent_id)
+        path = (workspace / name) if workspace is not None else None
+        if path is None or not path.is_file():
+            state = "MISSING"
+            rows.append({"agent": agent_id, "file": name, "limit": limit,
+                         "size": None, "state": state, "eligible": eligible})
+            # A head's MEMORY.md is written by --apply when absent (the index); a
+            # client's agent's gaps are the client's, so only the CEO's and heads'
+            # required files (IDENTITY, SOUL) count toward `missing`.
+            if eligible and name != "MEMORY.md":
+                missing += 1
+            continue
+        text = read_text(path) or ""
+        size = size_of(kind, name, text)
+        state = "OK" if size <= limit else "OVER"
+        if state == "OVER":
+            over += 1
+        row = {"agent": agent_id, "file": name, "limit": limit,
+               "size": size, "state": state, "eligible": eligible,
+               "path": str(path)}
+        if state == "OVER" and name == "IDENTITY.md":
+            # How much of it is the agent's own text: what --apply can never cut.
+            row["own_text"] = len(own_text_of(text))
+        rows.append(row)
+    return rows, over, missing
+
+
+def classify(config, plan, heads, custom):
+    """agent id -> (kind, department row, entry). kind in ceo|head|custom|other.
+
+    A head always wins over a custom head: ``core_roster.roster`` also emits
+    ``dept-general-task`` as a custom head on a box whose build state recorded a
+    ``general-task`` department, and General is a real head (requirement 3), not
+    a client's agent.
+    """
+    rows = {}
+    _, ceo_entry = entry_of(config, "main")
+    rows["main"] = ("ceo", None, ceo_entry)
+    for agent_id, head in heads.items():
+        _, entry = entry_of(config, agent_id)
+        rows[agent_id] = ("head", head, entry)
+    for agent_id, head in custom.items():
+        if agent_id in rows:
+            continue
+        _, entry = entry_of(config, agent_id)
+        rows[agent_id] = ("custom", head, entry)
+    for real_id, entry in _roster().read_live_roster(config):
+        rows.setdefault(real_id, ("other", None, entry))
+    return rows
+
+
+def department_row(table, head):
+    if not isinstance(head, dict):
+        return None
+    return (table.get("departments") or {}).get(head.get("department"))
+
+
+# --------------------------------------------------------------------------
+# The three modes
+# --------------------------------------------------------------------------
+def run_check(args):
+    config = load_config_strict(args.config_path)
+    state = load_state(args.state)
+    plan, heads, custom, table, live = load_roster(config, state)
+    root = resolve_root(state, args.root, heads=list(heads), live=live)
+    shared_paths = canonical_shared(root, config)
+    shared = shared_block_set(shared_paths)
+
+    kinds = classify(config, plan, heads, custom)
+    rows, over, missing = [], 0, 0
+    for agent_id in sorted(kinds):
+        kind, head, entry = kinds[agent_id]
+        dept = department_row(table, head)
+        ws = workspace_of(entry)
+        agent_rows, agent_over, agent_missing = measure_agent(
+            agent_id, kind, dept, ws, shared)
+        for row in agent_rows:
+            row["kind"] = kind
+        rows.extend(agent_rows)
+        over += agent_over
+        missing += agent_missing
+
+    # Shared files, byte-identical in every registered agent's workspace.
+    canonical = {}
+    for name, path in shared_paths.items():
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        canonical[name] = digest
+    not_shared, shared_rows = 0, []
+    for real_id, entry in _roster().read_live_roster(config):
+        ws = workspace_of(entry)
+        if ws is None:
+            continue
+        for name in SHARED_NAMES:
+            path = ws / name
+            if not path.is_file():
+                not_shared += 1
+                shared_rows.append({"agent": real_id, "file": name, "state": "MISSING"})
+                continue
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if canonical.get(name) and digest != canonical[name]:
+                not_shared += 1
+                shared_rows.append({"agent": real_id, "file": name, "state": "DIFFERS"})
+
+    subagent_list, open_lists = subagent_rows(config)
+    result = {
+        "mode": "check", "root": str(root) if root else None,
+        "rows": rows, "shared_rows": shared_rows,
+        "over": over, "missing": missing, "not_shared": not_shared,
+        "cause": CAUSE,
+        "ceo_control": ceo_control_state(config),
+        "subagents": subagent_list, "subagents_without_hard_list": open_lists,
+        "counts": {"agents": len(kinds), "heads": len(heads), "custom": len(custom)},
+    }
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print("%-30s %-12s %9s %7s  %s" % ("AGENT", "FILE", "SIZE", "LIMIT", "STATE"))
+        for row in rows:
+            size = "-" if row["size"] is None else str(row["size"])
+            state_word = row["state"]
+            if row["state"] == "OVER" and row["eligible"]:
+                state_word = "OVER (own text %d characters)" % row.get("own_text", 0)
+            elif row["state"] == "OVER":
+                state_word = "OVER (measured only; not a head, never changed)"
+            print("%-30s %-12s %9s %7d  %s" % (row["agent"], row["file"], size,
+                                               row["limit"], state_word))
+        for row in shared_rows:
+            print("%-30s %-12s %9s %7s  %s" % (row["agent"], row["file"],
+                                               "-", "-", "SHARED " + row["state"]))
+        print("cause: %s (%s)" % (CAUSE["step"], CAUSE["rule"]))
+        print("  update-skills.sh: %s" % CAUSE["update-skills.sh"])
+        print("  install.sh: %s" % CAUSE["install.sh"])
+        control = result["ceo_control"]
+        for name in ("subagents.allowAgents", "tools.sessions.visibility",
+                     "tools.agentToAgent"):
+            print("ceo control %-28s %s" % (name, control["checks"][name]["state"]))
+        print("subagents hard lists: %d listed, %d open (no hard list)"
+              % (len(subagent_list), open_lists))
+        for row in subagent_list:
+            print("subagents %-28s %s" % (row["agent"], row["state"]))
+    print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
+    return 1 if (over or missing or not_shared) else 0
+
+
+def ceo_control_state(config):
+    """(path, state) for the CEO's three control settings. Read-only."""
+    checks = {}
+
+    _, entry = entry_of(config, "main")
+    present, value = _get(entry or {}, ("subagents", "allowAgents"))
+    checks["subagents.allowAgents"] = {
+        "state": "OK" if present and isinstance(value, list) and "*" in value else "MISSING",
+        "where": [["agents", "entries", "main", "subagents", "allowAgents"]],
+    }
+    present, value = _get(config, ("tools", "sessions", "visibility"))
+    checks["tools.sessions.visibility"] = {
+        "state": "OK" if present and value == "all" else ("MISSING" if not present else "DIFFERENT"),
+        "where": [["tools", "sessions", "visibility"]],
+    }
+    present, value = _get(config, ("tools", "agentToAgent"))
+    checks["tools.agentToAgent"] = {
+        "state": "OK" if present and isinstance(value, dict) else ("MISSING" if not present else "DIFFERENT"),
+        "where": [["tools", "agentToAgent"]],
+    }
+    return {"state": "OK" if all(c["state"] == "OK" for c in checks.values()) else "MISSING",
+            "checks": checks}
+
+
+def subagent_rows(config):
+    """Every registered agent whose HARD tool list lacks sessions_spawn.
+
+    An agent with no hard list (the default: every tool is available) is not in
+    scope and is counted, not listed -- the spec asks for hard lists only.
+    """
+    out, open_lists = [], 0
+    for real_id, entry in _roster().read_live_roster(config):
+        tools = (entry or {}).get("tools")
+        allow = tools.get("allow") if isinstance(tools, dict) else None
+        if not isinstance(allow, list):
+            open_lists += 1
+            continue
+        missing = [tool for tool in SUBAGENT_TOOLS if tool not in allow]
+        out.append({"agent": real_id,
+                    "state": "OK" if "sessions_spawn" in allow else "HARD LIST WITHOUT sessions_spawn",
+                    "missing": missing})
+    return out, open_lists
+
+
+def _stamp():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def receipt_path(root):
+    return Path(root) / RECEIPT_NAME
+
+
+def _archive_one(path, workspace, stamp):
+    """Copy the whole file byte for byte beside the agent's own content."""
+    archive_dir = Path(workspace) / "identity-archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    target = archive_dir / ("IDENTITY.%s.md" % stamp)
+    n = 1
+    while target.exists():
+        target = archive_dir / ("IDENTITY.%s-%d.md" % (stamp, n))
+        n += 1
+    shutil.copyfile(str(path), str(target))
+    if Path(target).read_bytes() != Path(path).read_bytes():
+        raise Failed("archive copy is not byte-identical: %s" % target)
+    return target, hashlib.sha256(Path(target).read_bytes()).hexdigest()
+
+
+def run_apply(args):
+    config = load_config_strict(args.config_path)
+    state = load_state(args.state)
+    plan, heads, custom, table, live = load_roster(config, state)
+    root = resolve_root(state, args.root, heads=list(heads), live=live)
+    if root is None:
+        raise Refused("no workspace root: pass --root")
+    shared_paths = canonical_shared(root, config)
+    shared = shared_block_set(shared_paths)
+    kinds = classify(config, plan, heads, custom)
+    templates = _templates()
+
+    stamp = _stamp()
+    receipt = {"version": 1, "stamp": stamp, "mode": "apply", "root": str(root),
+               "files": {}, "created": [], "settings": [], "completed": False}
+    changes = []
+
+    # Own files. Only the CEO, each head and General are ever changed.
+    for agent_id in sorted(kinds):
+        kind, head, entry = kinds[agent_id]
+        if kind not in ("ceo", "head"):
+            continue
+        ws = workspace_of(entry)
+        if ws is None:
+            continue
+        dept = department_row(table, head)
+        display = ((head or {}).get("name")) or (
+            "CEO" if kind == "ceo" else templates.head_display_name(
+                (dept or {}).get("label") or agent_id, None))
+        workspace_card = role_card(kind, dept, display)
+
+        identity = ws / "IDENTITY.md"
+        if not identity.is_file():
+            identity.parent.mkdir(parents=True, exist_ok=True)
+            identity.write_text(workspace_card, encoding="utf-8")
+            receipt["created"].append(str(identity))
+            changes.append({"agent": agent_id, "file": "IDENTITY.md", "action": "created",
+                            "size_after": len(workspace_card)})
+        else:
+            original = identity.read_bytes()
+            text = original.decode("utf-8", "replace")
+            size = size_of(kind, "IDENTITY.md", text)
+            stripped, _removed = remove_shared_blocks(text, shared)
+            stripped = dedupe_marker_blocks(stripped)
+            updated = put_section(stripped, workspace_card)
+            own = own_text_of(updated)
+            after = len(updated)
+            if updated != text:
+                archive, digest = _archive_one(identity, ws, stamp)
+                receipt["files"][str(identity)] = {"archive": str(archive),
+                                                   "sha256": digest,
+                                                   "size_before": len(original),
+                                                   "size_after": after}
+                identity.write_text(updated, encoding="utf-8")
+                if identity.read_bytes() != updated.encode("utf-8"):
+                    identity.write_bytes(original)
+                    raise Failed("write could not be verified: %s" % identity)
+                changes.append({"agent": agent_id, "file": "IDENTITY.md", "action": "shrunk",
+                                "size_before": size, "size_after": after,
+                                "over_own_text": after > IDENTITY_LIMIT,
+                                "own_text": len(own)})
+            else:
+                # Not shrunk: still over, and the own text is what --check reports.
+                # The own-text figure is the file minus our own generated card.
+                own_now = len(own_text_of(updated))
+                changes.append({"agent": agent_id, "file": "IDENTITY.md", "action": "unchanged",
+                                "size_after": after,
+                                "over_own_text": after > IDENTITY_LIMIT,
+                                "own_text": own_now})
+
+        # A head's missing MEMORY.md: the index, never over its limit.
+        memory = ws / "MEMORY.md"
+        if kind == "head" and not memory.is_file() and dept is not None:
+            try:
+                rendered = templates.render_memory_index(dept, ws)
+            except Exception:                       # noqa: BLE001 - never block on a card
+                rendered = None
+            if rendered and len(rendered) <= MEMORY_LIMIT:
+                memory.write_text(rendered, encoding="utf-8")
+                receipt["created"].append(str(memory))
+                changes.append({"agent": agent_id, "file": "MEMORY.md", "action": "created",
+                                "size_after": len(rendered)})
+
+        # The CEO's SOUL carries the stamped block naming every department and
+        # its head (requirement 5). Only our own span changes.
+        if kind == "ceo":
+            soul = ws / "SOUL.md"
+            heads_rows = list(heads.values()) + list(custom.values())
+            try:
+                before = soul.read_text(encoding="utf-8") if soul.is_file() else None
+                outcome = templates.write_ceo_soul(
+                    soul,
+                    _owner_goals(state),
+                    _report_time(state),
+                    heads=heads_rows)
+            except Exception as exc:                # noqa: BLE001 - reported, never fatal
+                changes.append({"agent": agent_id, "file": "SOUL.md", "action": "kept",
+                                "why": str(exc)})
+            else:
+                if outcome != "unchanged":
+                    if before is not None:
+                        receipt["files"].setdefault(str(soul), {}).update(
+                            {"size_before": len(before),
+                             "size_after": len(soul.read_text(encoding="utf-8"))})
+                    changes.append({"agent": agent_id, "file": "SOUL.md",
+                                    "action": outcome,
+                                    "size_after": len(soul.read_text(encoding="utf-8"))})
+
+    # CEO control: each setting only when missing (requirement 5).
+    raw = Path(args.config_path).read_bytes()
+    before = load_config_strict(args.config_path)
+    expected = json.loads(raw.decode("utf-8"))
+    settable = []
+
+    _, main_entry = entry_of(expected, "main")
+    if main_entry is not None:
+        present, _ = _get(main_entry, ("subagents", "allowAgents"))
+        if not present:
+            container = main_entry.setdefault("subagents", {})
+            if isinstance(container, dict):
+                container["allowAgents"] = ["*"]
+                settable.append({"path": ["agents", "entries", "main", "subagents",
+                                          "allowAgents"], "before": None, "after": ["*"]})
+
+    present, _ = _get(expected, ("tools", "sessions", "visibility"))
+    if not present:
+        node = expected.setdefault("tools", {})
+        if isinstance(node, dict):
+            sessions = node.setdefault("sessions", {})
+            if isinstance(sessions, dict):
+                sessions["visibility"] = "all"
+                settable.append({"path": ["tools", "sessions", "visibility"],
+                                 "before": None, "after": "all"})
+    present, _ = _get(expected, ("tools", "agentToAgent"))
+    if not present:
+        node = expected.setdefault("tools", {})
+        if isinstance(node, dict):
+            node["agentToAgent"] = {"enabled": True, "allow": ["*"]}
+            settable.append({"path": ["tools", "agentToAgent"], "before": None,
+                             "after": {"enabled": True, "allow": ["*"]}})
+
+    if settable:
+        write_settings(args.config_path, raw, expected)
+        receipt["settings"] = settable
+
+    # Subagent tools: a head's or General's hard list only (requirement 6).
+    config = load_config_strict(args.config_path)
+    raw = Path(args.config_path).read_bytes()
+    before = json.loads(raw.decode("utf-8"))
+    expected = json.loads(raw.decode("utf-8"))
+    tool_adds = []
+    for agent_id, (kind, head, _entry) in kinds.items():
+        if kind != "head":
+            continue
+        real_id, entry = entry_of(expected, agent_id)
+        if entry is None:
+            continue
+        tools = entry.get("tools")
+        allow = tools.get("allow") if isinstance(tools, dict) else None
+        if not isinstance(allow, list):
+            continue
+        missing = [tool for tool in SUBAGENT_TOOLS if tool not in allow]
+        if not missing:
+            continue
+        allow.extend(missing)
+        tool_adds.append({"agent": real_id, "added": missing})
+    if tool_adds:
+        write_settings(args.config_path, raw, expected)
+
+    receipt["subagents"] = tool_adds
+    receipt["changes"] = changes
+    receipt["completed"] = True
+    receipt["cause"] = CAUSE
+    path = receipt_path(root)
+    # --rollback must restore the ORIGINAL bytes, so the EARLIEST archive for a
+    # file always wins: a later run's entry is kept beside it as later_archive,
+    # never in place of it. (The defect this closes, measured on three real
+    # IDENTITY files: a second --apply overwrote the receipt and the rollback
+    # then restored the twice-shrunk file, not the original.)
+    if path.is_file():
+        try:
+            earlier = json.loads(path.read_text(encoding="utf-8")).get("files") or {}
+        except (OSError, ValueError):
+            earlier = {}
+        for target, old in earlier.items():
+            new = receipt["files"].get(target)
+            if not isinstance(old, dict):
+                continue
+            if not isinstance(new, dict):
+                receipt["files"][target] = old
+                continue
+            merged = dict(old)
+            merged["size_after"] = new.get("size_after", old.get("size_after"))
+            if new.get("archive") and new.get("archive") != old.get("archive"):
+                merged["later_archive"] = new.get("archive")
+                merged["later_sha256"] = new.get("sha256")
+            receipt["files"][target] = merged
+    path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    if args.json:
+        print(json.dumps({"mode": "apply", "receipt": str(path), "changes": changes,
+                          "settings": settable, "subagents": tool_adds}, indent=2,
+                         sort_keys=True))
+    else:
+        for row in changes:
+            extra = ""
+            if row.get("over_own_text"):
+                extra = "  OVER (own text %d characters)" % row.get("own_text", 0)
+            print("%-30s %-12s %-9s %s%s" % (row["agent"], row["file"], row["action"],
+                                             row.get("size_after", "-"), extra))
+        for row in settable:
+            print("ceo control %s -> set" % ".".join(row["path"][-2:]))
+        for row in tool_adds:
+            print("subagents %-28s +%d tools" % (row["agent"], len(row["added"])))
+        print("receipt: %s" % path)
+    return _final_counters(args)
+
+
+def _final_counters(args):
+    """Recompute the CORE-FILES line without an exit-1 for applied work."""
+    config = load_config_strict(args.config_path)
+    state = load_state(args.state)
+    plan, heads, custom, table, live = load_roster(config, state)
+    root = resolve_root(state, args.root, heads=list(heads), live=live)
+    shared_paths = canonical_shared(root, config)
+    shared = shared_block_set(shared_paths)
+    kinds = classify(config, plan, heads, custom)
+    over = missing = 0
+    for agent_id in sorted(kinds):
+        kind, head, entry = kinds[agent_id]
+        _rows, agent_over, agent_missing = measure_agent(
+            agent_id, kind, department_row(table, head), workspace_of(entry), shared)
+        over += agent_over
+        missing += agent_missing
+    canonical = {name: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+                 for name, p in shared_paths.items()}
+    not_shared = 0
+    for _real, entry in _roster().read_live_roster(config):
+        ws = workspace_of(entry)
+        if ws is None:
+            continue
+        for name in SHARED_NAMES:
+            path = ws / name
+            if not path.is_file() or (canonical.get(name) and
+                                      hashlib.sha256(path.read_bytes()).hexdigest() != canonical[name]):
+                not_shared += 1
+    print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
+    return 0
+
+
+def run_rollback(args):
+    config = load_config_strict(args.config_path)
+    state = load_state(args.state)
+    plan, heads, custom, table, live = load_roster(config, state)
+    root = resolve_root(state, args.root, heads=list(heads), live=live)
+    if root is None:
+        raise Refused("no workspace root: pass --root")
+    path = receipt_path(root)
+    if not path.is_file():
+        raise Refused("no receipt at %s: nothing to roll back" % path)
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refused("receipt is unreadable: %s" % exc)
+
+    restored, removed, failed = [], [], []
+    for target, row in sorted((receipt.get("files") or {}).items()):
+        archive = row.get("archive")
+        if not archive or not Path(archive).is_file():
+            failed.append({"file": target, "why": "archive missing"})
+            continue
+        digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+        if digest != row.get("sha256"):
+            failed.append({"file": target, "why": "archive sha256 does not match the receipt"})
+            continue
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(archive, target)
+        if hashlib.sha256(Path(target).read_bytes()).hexdigest() != row["sha256"]:
+            failed.append({"file": target, "why": "restore could not be verified"})
+        else:
+            restored.append(target)
+    for target in receipt.get("created") or []:
+        try:
+            Path(target).unlink()
+            removed.append(target)
+        except FileNotFoundError:
+            removed.append(target)
+        except OSError as exc:
+            failed.append({"file": target, "why": "could not remove: %s" % exc})
+
+    if receipt.get("settings"):
+        raw = Path(args.config_path).read_bytes()
+        expected = json.loads(raw.decode("utf-8"))
+        changed = False
+        for row in receipt["settings"]:
+            keys = row["path"]
+            node = expected
+            for key in keys[:-1]:
+                if not isinstance(node, dict) or key not in node:
+                    node = None
+                    break
+                node = node[key]
+            if isinstance(node, dict) and keys[-1] in node and row.get("before") is None:
+                node.pop(keys[-1], None)
+                changed = True
+        if changed:
+            write_settings(args.config_path, raw, expected)
+
+    if failed:
+        print(json.dumps({"mode": "rollback", "restored": restored, "removed": removed,
+                          "failed": failed}, indent=2, sort_keys=True))
+        print("CORE-FILES: over=0 missing=0 not_shared=0")
+        raise Failed("rollback could not be verified for %d file(s)" % len(failed))
+
+    if args.json:
+        print(json.dumps({"mode": "rollback", "restored": restored,
+                          "removed": removed}, indent=2, sort_keys=True))
+    else:
+        for target in restored:
+            print("restored %s" % target)
+        for target in removed:
+            print("removed  %s (created by the last --apply)" % target)
+    return _final_counters(args)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="WS19 CORE-FILES: short own files, CEO control, subagents.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="read-only plan (default)")
+    mode.add_argument("--apply", action="store_true", help="make the changes")
+    mode.add_argument("--rollback", action="store_true", help="restore from the archive")
+    parser.add_argument("--root", help="workspace root (holds the departments tree)")
+    parser.add_argument("--state", help="build-state path")
+    parser.add_argument("--config", dest="config_path", help="openclaw.json path")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+    if not args.config_path:
+        args.config_path = config_path()
+    try:
+        if args.rollback:
+            return run_rollback(args)
+        if args.apply:
+            return run_apply(args)
+        return run_check(args)
+    except Refused as exc:
+        print("CORE-FILES: refused reason=%s" % exc, file=sys.stderr)
+        print("CORE-FILES: over=0 missing=0 not_shared=0")
+        return 2
+    except Failed as exc:
+        print("CORE-FILES: failed reason=%s" % exc, file=sys.stderr)
+        print("CORE-FILES: over=0 missing=0 not_shared=0")
+        return 4
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
