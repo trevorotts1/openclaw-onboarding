@@ -102,11 +102,16 @@ if [ -z "$CHAT_ID" ]; then
   # POSITIVE proof; a missing marker is never an operator box (the fleet's own
   # rule, emergency_owner.py). Client boxes are unchanged: no marker, or a
   # client-kind registration, or a non-operator owner record -> refuse as today.
+  # No Command Center checkout => no registration to read => today's refusal,
+  # with today's exit code and today's message order (the CC-missing exit
+  # below stays exactly where it was).
   _OPERATOR_PROVEN=0
-  if [ -f "$OPENCLAW_ROOT/.operator-is-owner" ]; then _OPERATOR_PROVEN=1; fi
-  for v in "${IS_OPERATOR_BOX:-}" "${OPERATOR_BOX:-}" "${CC_OPERATOR_IS_OWNER:-}"; do
-    case "$v" in 1|true|TRUE|True|yes|YES|on|ON) _OPERATOR_PROVEN=1 ;; esac
-  done
+  if [ -n "$CC_DIR" ]; then
+    if [ -f "$OPENCLAW_ROOT/.operator-is-owner" ]; then _OPERATOR_PROVEN=1; fi
+    for v in "${IS_OPERATOR_BOX:-}" "${OPERATOR_BOX:-}" "${CC_OPERATOR_IS_OWNER:-}"; do
+      case "$v" in 1|true|TRUE|True|yes|YES|on|ON) _OPERATOR_PROVEN=1 ;; esac
+    done
+  fi
   if [ "$_OPERATOR_PROVEN" = "1" ]; then
     OWNER_RECORD="$(python3 - "$OPENCLAW_ROOT" "$CC_DIR" <<'PY' 2>/dev/null
 import json, os, sys
