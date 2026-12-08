@@ -123,6 +123,8 @@ def index_text(sop_dir: Path, label: str) -> str:
              "| SOP File | Title | Keywords | Owning Role |", "|---|---|---|---|"]
     for row in rows:
         lines.append(f"| `{row['file']}` | {row['title']} | {row['keywords']} | {row['role']} |")
+    if not rows:
+        lines.extend(["", "No SOPs have been written for this folder yet."])
     lines.append("")
     return "\n".join(lines)
 

@@ -287,6 +287,11 @@ for label, dept, specialty_kids in depts:
                     if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
                         files.setdefault(f, bad_reason(f, True))
             continue
+        if _is_runtime_media_dir(r):   # not a role (no how-to.md demanded), but a how-to.md that is present must not be placeholder text
+            h = r / "how-to.md"
+            if h.is_file():
+                files.setdefault(h, bad_reason(h, False))
+            continue
         if _is_role_dir(r):
             names.append(r.name)
             h = r / "how-to.md"

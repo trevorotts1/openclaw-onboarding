@@ -21,6 +21,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_onb_stubclean import pending_stub  # noqa: E402  the exact bytes the installer's old writer produced
 SCRIPT = ROOT / "23-ai-workforce-blueprint" / "scripts" / "repair" / "repair-placeholder-sops.py"
 
 STUB_HYPHEN = ("# {t} - how-to.md  [PENDING - FILL FROM LIBRARY]\n\n"
@@ -90,19 +92,21 @@ class TestRepairPlaceholderSops(_Box):
             "mention": self.put("marketing", "02-notes",
                                 "# Notes how-to\n\nOld stubs said FILL FROM LIBRARY in their title.\n" + "Real line.\n" * 300),
             "thin_real": self.put("marketing", "03-thin", STUB_HYPHEN.format(t="Thin") + "Owner wrote this.\n" * 40),
-            "dept_stub": self.put("showings", None, STUB_ORIGINAL.format(t="Showings")),
-            "sops_stub": self.put("showings", "sops", STUB_HYPHEN.format(t="Showings Sops")),
+            "dept_stub": self.put("showings", None, pending_stub("Showings", "Showings")),
+            "sops_stub": self.put("showings", "sops", pending_stub("Showings Sops", "Showings")),
+            # a heuristic-looking stub (not the installer's bytes) is NEVER deleted: left byte-identical, reported
+            "sops_heuristic": self.put("marketing", "sops", STUB_HYPHEN.format(t="Marketing Sops")),
         }
         return f
 
     def test_apply_repairs_and_protects(self):
         f = self.fixture()
-        real_before = {k: f[k].read_bytes() for k in ("real", "mention", "thin_real")}
+        real_before = {k: f[k].read_bytes() for k in ("real", "mention", "thin_real", "sops_heuristic")}
         r = self.run_repair("--json")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)  # roles still need authoring + one manual review
         counts = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(counts["aggregate_stubs_deleted"], 2, counts)
-        self.assertEqual(counts["needs_manual_review"], 1, counts)
+        self.assertEqual(counts["needs_manual_review"], 2, counts)
         self.assertEqual(counts["errors"], 0, counts)
         # library fill: real content, floor met, signature gone, provenance stamped
         text = f["fill_hyphen"].read_text()
@@ -220,10 +224,17 @@ class TestRolesFromContainers(_Box):
 
     def test_a_stub_how_to_inside_a_container_is_an_aggregate_stub(self):
         d = self.container("healer", "roles--from-bugs")
-        (d / "how-to.md").write_text(STUB_HYPHEN.format(t="Bugs"))
+        (d / "how-to.md").write_text(pending_stub("Bugs", "Healer"))
         self.run_repair()
         self.assertFalse((d / "how-to.md").exists())
         self.assertTrue((d / "01-old-head.md").is_file())
+
+    def test_a_non_installer_stub_inside_a_container_is_left_alone(self):
+        d = self.container("healer", "roles--from-bugs")
+        (d / "how-to.md").write_text(STUB_HYPHEN.format(t="Bugs"))
+        before = (d / "how-to.md").read_bytes()
+        self.run_repair()
+        self.assertEqual((d / "how-to.md").read_bytes(), before)
 
 
 class TestDevilsAdvocateAndTreeChoice(_Box):

@@ -13,7 +13,7 @@ Proves, on sandbox trees only (every tree is a temp folder; nothing outside it i
   * a director's SOP/ folder with the installer's scaffold is cleaned and the gate then passes (placeholder-files
     AND directors); a SOP/ folder that is a real role (publishing-studio/SOP, the SOP-Writer) is untouched
   * nested stubs (<specialty>/roles/sops/how-to.md) go, both persona wordings the installer ever shipped
-  * 0-byte 00-INDEX.md is rebuilt from the SOP files beside it, or removed when there is nothing to index
+  * 0-byte 00-INDEX.md is rebuilt from the SOP files beside it (an index saying there are no SOPs yet when none), never deleted
   * the runtime media/ folder (with inbound/) is not a role to the gate or to the repair, its stub goes, and an
     open SOP-NEEDED record that asked for an SOP for it is withdrawn
   * client text is never touched; dry run writes nothing; a second run changes nothing
@@ -308,7 +308,7 @@ class TestNestedContainers(Box):
             self.assertFalse((self.depts / f"d{i}" / "spec" / "roles" / "sops" / "how-to.md").exists())
             self.assertFalse((self.depts / f"d{i}" / "spec" / "roles" / "how-to.md").exists())
 
-    def test_empty_index_is_removed_or_rebuilt_never_overwritten(self):
+    def test_empty_index_is_rebuilt_never_deleted_never_overwritten(self):
         dept = self.depts / "podcast"
         w(dept / "00-director-of-podcast" / "how-to.md", REAL)
         w(dept / "00-director-of-podcast" / "IDENTITY.md", "# D\n")
@@ -318,7 +318,9 @@ class TestNestedContainers(Box):
         kept = w(dept / "kept" / "sops" / "SOP" / "00-INDEX.md", "# my own index\n")
         kept_sha = sha(kept)
         rc, out = self.run_repair()
-        self.assertFalse(empty.exists(), "0 bytes and nothing to index: removed")
+        self.assertTrue(empty.is_file(), "a 0-byte index is never deleted: it is regenerated")
+        self.assertIn("No SOPs have been written for this folder yet", empty.read_text())
+        self.assertIn("| SOP File | Title |", empty.read_text())
         self.assertIn("SOP-01-guest-intake.md", rebuilt.read_text())
         self.assertGreater(rebuilt.stat().st_size, 0)
         self.assertEqual(sha(kept), kept_sha, "a non-empty index is never rewritten")
@@ -341,9 +343,11 @@ class TestRuntimeMedia(Box):
              "role_folder": str(media), "how_to_path": str(stub), "status": "routed"},
             {"id": "sop-needed-0002", "role": "Other", "department": "x", "role_folder": "/x", "status": "routed"}]}))
         rc, out = self.run_gate()
-        self.assertNotIn("media/how-to.md", out, "gate must not demand or score a role file in the media staging folder")
+        self.assertIn("master-orchestrator/media/how-to.md (placeholder text)", out, "a placeholder file in media/ is still scored, as on main")
         rc, out = self.run_repair()
         self.assertFalse(stub.exists())
+        rc, out = self.run_gate()
+        self.assertNotIn("media/how-to.md", out, "gate does not demand a how-to.md in the media staging folder")
         self.assertTrue((media / "IDENTITY.md").is_file(), "an edited scaffold file stays")
         ids = [r["id"] for r in json.loads(self.manifest.read_text())["records"]]
         self.assertEqual(ids, ["sop-needed-0002"], "the record for the staging folder is withdrawn, others stay")
@@ -356,6 +360,84 @@ class TestRuntimeMedia(Box):
         w(dept / "media" / "IDENTITY.md", "# Media role\n")
         rc, out = self.run_gate()
         self.assertIn("creative-media/media/how-to.md (missing how-to.md)", out)
+
+
+class TestNoHeuristicDeletes(Box):
+    """Round-1 QC probe: a June-style PENDING stub with ONE word changed, at depth one, must never be deleted."""
+
+    def june_edited(self, role, dept):
+        return pending_stub(role, dept, OLD_PERSONA).replace("no pre-written library doc", "no pre-written library docs")
+
+    def director(self, dept):
+        w(dept / "00-director-of-x" / "how-to.md", REAL)
+        w(dept / "00-director-of-x" / "IDENTITY.md", "# D\n")
+
+    def test_one_word_changed_june_stub_survives_at_depth_one_in_all_three_places(self):
+        mo = self.depts / "master-orchestrator"
+        self.director(mo)
+        (mo / "media" / "inbound").mkdir(parents=True)
+        media = w(mo / "media" / "how-to.md", self.june_edited("Media", "Master Orchestrator"))
+        cm = self.depts / "creative-media"
+        self.director(cm)
+        d = cm / "00-director-of-creative-media"
+        w(d / "how-to.md", REAL); w(d / "IDENTITY.md", "# D\n")
+        own = w(d / "SOP" / "how-to.md", self.june_edited("Sop", "Creative Media"))
+        (self.depts / "00-director-of-creative-media").symlink_to(Path("creative-media") / "00-director-of-creative-media")
+        pod = self.depts / "podcast"
+        self.director(pod)
+        sops = w(pod / "sops" / "how-to.md", self.june_edited("Sops", "Podcast"))
+        for p in (media, own, sops):
+            self.assertLess(p.stat().st_size, 3072 + 2000)
+        before = {p: sha(p) for p in (media, own, sops)}
+        rc, out = self.run_repair()
+        for p in (media, own, sops):
+            self.assertTrue(p.is_file(), p)
+            self.assertEqual(sha(p), before[p], p)
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(out.count("REVIEW"), 3, out)
+        self.assertNotIn("DELETE", out)
+
+    def test_dry_run_and_real_run_agree_and_count_each_file_once(self):
+        pod = self.depts / "podcast"
+        self.director(pod)
+        w(pod / "sops" / "how-to.md", pending_stub("Sops", "Podcast"))
+        rc1, out1 = self.run_repair("--dry-run")
+        rc2, out2 = self.run_repair()
+        self.assertEqual((rc1, rc2), (0, 0), out1 + out2)
+        self.assertNotIn("REVIEW", out1)
+
+    def test_edited_routed_stub_in_media_still_fails_the_gate(self):
+        mo = self.depts / "master-orchestrator"
+        self.director(mo)
+        (mo / "media" / "inbound").mkdir(parents=True)
+        txt = crw.routing_how_to("Media", "Master Orchestrator", "", "", "x", "sop-needed-0010").replace("Hard rules", "Hard rule")
+        w(mo / "media" / "how-to.md", txt)
+        before = sha(mo / "media" / "how-to.md")
+        rc, out = self.run_repair()
+        self.assertEqual(sha(mo / "media" / "how-to.md"), before)
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("master-orchestrator/media/how-to.md (placeholder text)", out)
+
+    def test_owner_supplied_description_is_never_removed(self):
+        pod = self.depts / "podcast"
+        self.director(pod)
+        stub = w(pod / "spec" / "sops" / "how-to.md",
+                 crw.routing_how_to("Sops", "Podcast", "", "Co", "ind", "sop-needed-0001", "Owner wrote this description."))
+        before = sha(stub)
+        rc, out = self.run_repair()
+        self.assertEqual(sha(stub), before)
+        self.assertEqual(rc, 3, out)
+
+    def test_clients_own_empty_sop_folder_beside_a_verified_stub_stays(self):
+        pod = self.depts / "podcast"
+        self.director(pod)
+        w(pod / "spec" / "sops" / "how-to.md", pending_stub("Sops", "Podcast"))
+        own = pod / "spec" / "sops" / "SOP"
+        own.mkdir()
+        self.run_repair()
+        self.assertFalse((pod / "spec" / "sops" / "how-to.md").exists())
+        self.assertTrue(own.is_dir())
 
 
 class TestSafety(Box):
