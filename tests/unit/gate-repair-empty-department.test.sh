@@ -15,7 +15,7 @@ export OPENCLAW_PLATFORM=mac   # hermetic: the repair refuses to run on a runner
 fail=0; ok() { echo "  ok   $1"; }; bad() { echo "  FAIL $1"; fail=1; }
 
 # gate runs as a copy beside a stub general-task check (the real sibling is a different change)
-mkdir -p "$T/gate"; cp "$REPO_ROOT/scripts/health/library-gate-check.sh" "$T/gate/"
+mkdir -p "$T/gate"; cp "$REPO_ROOT/scripts/health/library-gate-check.sh" "$REPO_ROOT/scripts/health/departments_tree.py" "$T/gate/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$T/gate/general-task-check.sh"
 
 D="$T/ws/departments"
@@ -27,6 +27,13 @@ echo '{"company":"Fixture Co","yearlyRevenueGoal":1000000}' > "$T/ws/company-con
 # gate BEFORE repair: a role-less department is warned about, not hidden (CAN004)
 pre="$(bash "$T/gate/library-gate-check.sh" --workspace "$T/ws" --departments-dir "$D" --company-config "$T/ws/company-config.json" 2>&1)"
 case "$pre" in *'empty-departments: WARN'*) ok "empty department is warned, not hidden";; *) bad "no empty-departments warning";; esac
+
+# a department holding ONLY intake/ and devils-advocate/ keeps main's behaviour: empty-departments WARN, never a directors FAIL
+mkdir -p "$T/ws3/departments/side-only-dept/intake" "$T/ws3/departments/side-only-dept/devils-advocate" "$T/ws3/departments/ops/00-director-of-ops"
+cp "$D/sales/01-specialist/how-to.md" "$T/ws3/departments/ops/00-director-of-ops/"; cp "$T/ws/company-config.json" "$T/ws3/"
+side="$(bash "$T/gate/library-gate-check.sh" --workspace "$T/ws3" --departments-dir "$T/ws3/departments" --company-config "$T/ws3/company-config.json" 2>&1)"
+case "$side" in *'directors: FAIL'*) bad "intake/devils-advocate-only department hard-fails directors";; *) ok "intake/devils-advocate-only department is not a hard directors fail";; esac
+case "$side" in *'empty-departments: WARN'*) ok "side-only department gets the empty-departments warning";; *) bad "no empty-departments warning for side-only department";; esac
 
 rep="$(python3 "$REPAIR" --departments-dir "$D" --workspace-dir "$T/ws" --json 2>/dev/null)"
 # CAN007: repair now scaffolds a director for the role-less stub, so gate and repair still agree
