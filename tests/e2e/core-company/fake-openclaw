@@ -632,12 +632,17 @@ def selftest():
 
         print("fake-openclaw selftest (stand-in; the canary is the only proof of the real one)")
 
-        code, stdout, stderr = run("cron", "list", "--json")
+        cfg_before = (box / "openclaw.json").read_text(encoding="utf-8")
+        calls = box.parent / "calls.log"
+        code, stdout, stderr = run("cron", "list", "--json",
+                                   extra_env={"FAKE_OPENCLAW_CALLS_FILE": str(calls)})
         listed = json.loads(stdout).get("jobs") if code == 0 else []
         check("cron list --json exits 0 and lists 4 jobs",
               code == 0 and len(listed) == 4, "rc=%s out=%r err=%r" % (code, stdout, stderr))
         check("cron list --json carries full names",
               {job.get("name") for job in listed} >= {"client-digest", "weekly-onboarding-update"})
+        check("the call log records the invocation",
+              calls.is_file() and "cron list --json" in calls.read_text(encoding="utf-8"))
 
         code, stdout, _ = run("cron", "edit", "j1", "--agent", "dept-marketing-growth")
         check("cron edit re-points a job to the head", code == 0)
@@ -686,6 +691,26 @@ def selftest():
               and after.get("plugins") == {"marker": "plugins-marker"}
               and after.get("models") == {"marker": "models-marker"}
               and after.get("cron") == {"marker": "cron-marker"})
+
+        # The bytes a section occupies are unchanged too -- an untouched top
+        # level key keeps its exact JSON text, not just its parsed value.
+        def section_text(text, key):
+            start = text.index('"%s"' % key)
+            depth, index = 0, text.index("{", start)
+            body_start = index
+            while index < len(text):
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return text[body_start:index + 1]
+                index += 1
+            return ""
+
+        check("an untouched section keeps its exact bytes",
+              section_text(cfg_before, "channels") == section_text(
+                  (box / "openclaw.json").read_text(encoding="utf-8"), "channels"))
 
         code, _, stderr = run("gateway", "call", "agents.delete", "--params",
                               json.dumps({"id": "dept-nope"}))
