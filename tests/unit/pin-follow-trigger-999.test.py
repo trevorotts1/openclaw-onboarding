@@ -1,11 +1,71 @@
 #!/usr/bin/env python3
-"""Guard: onboarding main pushes must dispatch 999-setup pins-follow.yml."""
+"""Guard: onboarding main pushes must dispatch 999-setup pins-follow.yml.
+
+Static checks prove the wiring; behavioural checks run the real dispatch script
+from the workflow with a stub "gh" first on PATH (the real gh is never called).
+"""
+import os
 import re
+import stat
+import subprocess
 import sys
+import tempfile
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "pin-follow-trigger-999.yml"
+JOB = "dispatch-999-pins-follow"
+STEP_NAME = "Dispatch 999-setup pins-follow.yml"
+EXPECTED_ARGS = "workflow run pins-follow.yml -R trevorotts1/999-setup --ref main"
+
+
+def job_block(text: str) -> str:
+    m = re.search(rf"^  {re.escape(JOB)}:\s*\n((?:(?:    .*)?\n)*)", text + "\n", re.M)
+    return m.group(1) if m else ""
+
+
+def split_steps(job: str) -> list:
+    m = re.search(r"^    steps:\s*\n(.*)", job, re.M | re.S)
+    if not m:
+        return []
+    parts = re.split(r"^      - ", m.group(1), flags=re.M)
+    return [p for p in parts[1:]]
+
+
+def eval_if(expr: str, event: str, head_ref: str = "") -> bool:
+    """Evaluate the small GitHub expression subset used in 'if:' lines."""
+    e = expr.strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", e, re.S)
+    if m:
+        e = m.group(1).strip()
+    e = re.sub(r"startsWith\(\s*github\.head_ref\s*,\s*('[^']*')\s*\)",
+               r"HEAD_REF.startswith(\1)", e)
+    e = e.replace("github.event_name", "EVENT").replace("&&", " and ").replace("||", " or ")
+    e = re.sub(r"!(?!=)", " not ", e)
+    if not re.fullmatch(r"[A-Za-z_\s\.\(\)'=!/\-]*", e):
+        raise ValueError(f"unsupported if expression: {expr}")
+    return bool(eval(e, {"__builtins__": {}}, {"EVENT": event, "HEAD_REF": head_ref}))
+
+
+def extract_run_script(step: str) -> str:
+    m = re.search(r"^        run: \|\s*\n((?:(?:          .*)?\n)+)", step + "\n", re.M)
+    return textwrap.dedent(m.group(1)) if m else ""
+
+
+def run_dispatch(script: str, token) -> tuple:
+    with tempfile.TemporaryDirectory() as td:
+        log = Path(td) / "gh-calls.log"
+        stub = Path(td) / "gh"
+        stub.write_text('#!/bin/sh\necho "$@" >> "$GH_STUB_LOG"\nexit 0\n')
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+        env = {"PATH": f"{td}:/usr/bin:/bin", "GH_STUB_LOG": str(log)}
+        if token is not None:
+            env["GH_TOKEN"] = token
+        r = subprocess.run(["bash", "-e", "-c", script], env=env, cwd=td,
+                           capture_output=True, text=True, timeout=30)
+        calls = log.read_text().splitlines() if log.exists() else []
+        return r.returncode, r.stdout + r.stderr, calls
 
 
 def main() -> int:
@@ -18,19 +78,61 @@ def main() -> int:
     on_text = on_block.group(1) if on_block else ""
     if not re.search(r"^\s{2}push:\s*\n\s{4}branches:\s*\[\s*main\s*\]", on_text, re.M):
         errors.append("workflow does not run on push to main")
-    if "-R trevorotts1/999-setup" not in text or "pins-follow.yml" not in text:
-        errors.append("workflow does not target trevorotts1/999-setup pins-follow.yml")
-    if not re.search(r"gh workflow run pins-follow\.yml\s+-R trevorotts1/999-setup", text):
-        errors.append("no 'gh workflow run pins-follow.yml -R trevorotts1/999-setup' step")
     if "secrets.PIN_FOLLOW_DISPATCH_TOKEN" not in text:
         errors.append("dispatch token secret PIN_FOLLOW_DISPATCH_TOKEN not read")
-    if not re.search(r'-z "\$\{GH_TOKEN\}"[\s\S]*?::warning::[\s\S]*?exit 0', text):
-        errors.append("missing-secret path must warn and exit 0")
+
+    job = job_block(text)
+    if not job:
+        errors.append(f"job {JOB} is missing")
+    else:
+        m = re.search(r"^    if:\s*(.+)$", job, re.M)
+        if m:
+            try:
+                if not eval_if(m.group(1), "push"):
+                    errors.append("dispatch job 'if:' skips the job on a push to main")
+                if eval_if(m.group(1), "pull_request", "feature"):
+                    errors.append("dispatch job 'if:' would run on pull_request events")
+            except Exception as exc:  # unparseable condition cannot be proven safe
+                errors.append(f"dispatch job 'if:' cannot be evaluated: {exc}")
+        if re.search(r"^    needs:", job, re.M):
+            errors.append("dispatch job has 'needs:' and could be skipped by another job")
+        steps = split_steps(job)
+        idx = [i for i, s in enumerate(steps) if "name: " + STEP_NAME in s]
+        if len(idx) != 1:
+            errors.append(f"expected exactly one step named '{STEP_NAME}'")
+        else:
+            i = idx[0]
+            step = steps[i]
+            if not any(re.match(r"uses:\s*actions/checkout@", s) for s in steps[:i]):
+                errors.append("dispatch step does not run after an actions/checkout step")
+            if re.search(r"^        if:", step, re.M):
+                errors.append("dispatch step has its own 'if:' that could skip it on push")
+            if not re.search(r"^        continue-on-error:\s*true\s*$", step, re.M):
+                errors.append("dispatch step lacks 'continue-on-error: true'")
+            if not re.search(r"^        env:\s*\n\s+GH_TOKEN:\s*\$\{\{\s*secrets\.PIN_FOLLOW_DISPATCH_TOKEN\s*\}\}",
+                             step, re.M):
+                errors.append("dispatch step does not pass GH_TOKEN from the secret")
+            script = extract_run_script(step)
+            if not script:
+                errors.append("could not extract the dispatch run script")
+            else:
+                rc, out, calls = run_dispatch(script, None)
+                if rc != 0:
+                    errors.append(f"missing-secret run exited {rc}, must exit 0")
+                if "::warning::" not in out:
+                    errors.append("missing-secret run printed no ::warning::")
+                if calls:
+                    errors.append(f"missing-secret run called gh: {calls}")
+                rc, out, calls = run_dispatch(script, "dummy-token")
+                if rc != 0:
+                    errors.append(f"token-set run exited {rc}, must exit 0")
+                if calls != [EXPECTED_ARGS]:
+                    errors.append(f"token-set run gh calls {calls!r}, expected [{EXPECTED_ARGS!r}]")
     if errors:
         for e in errors:
             print("FAIL:", e)
         return 1
-    print("PASS: pin-follow-trigger-999 wiring is intact")
+    print("PASS: pin-follow-trigger-999 wiring and dispatch behaviour are intact")
     return 0
 
 

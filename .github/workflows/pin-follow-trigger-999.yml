@@ -44,7 +44,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Dispatch 999-setup pins-follow.yml
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.PIN_FOLLOW_DISPATCH_TOKEN }}
         run: |
