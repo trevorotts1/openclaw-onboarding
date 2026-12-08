@@ -819,6 +819,48 @@ def _env_local_db_path(app_dir: Path) -> Optional[Path]:
     return p if p.is_absolute() else (app_dir / p)
 
 
+def _run_quiet(args: list[str], timeout: int = 15) -> Optional[str]:
+    try:
+        import subprocess
+        proc = subprocess.run(args, capture_output=True, timeout=timeout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", errors="replace")
+
+
+def _running_cc_open_db(cc_dir: Optional[Path], port: int = 4000) -> Optional[str]:
+    """The database file the running Command Center (the server whose working
+    directory IS this checkout, listening on `port`) has open, or None.
+
+    None means "could not be determined" (no lsof, no server for this port, no
+    server whose cwd is this checkout, or no mission-control.db open by it) —
+    never "it is open somewhere else". The caller only uses a non-None answer,
+    so an undetermined box keeps whatever the migration comparison said."""
+    if not cc_dir:
+        return None
+    listening = _run_quiet(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"])
+    if not listening:
+        return None
+    want = os.path.realpath(cc_dir)
+    for pid in [p.strip() for p in listening.split() if p.strip().isdigit()]:
+        cwd_out = _run_quiet(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"])
+        if not cwd_out:
+            continue
+        cwd = next((ln[1:] for ln in cwd_out.splitlines() if ln.startswith("n")), "")
+        if not cwd or os.path.realpath(cwd) != want:
+            continue
+        files_out = _run_quiet(["lsof", "-p", pid, "-Fn"])
+        if not files_out:
+            continue
+        for ln in files_out.splitlines():
+            if ln.startswith("n") and ln.endswith("mission-control.db"):
+                return ln[1:]
+        return ""  # this checkout's server is up but holds no mission-control.db
+    return None
+
+
 def resolve_cc_paths(
     openclaw_root: Optional[Path],
     cc_dir_hint: Optional[Path] = None,
@@ -887,6 +929,7 @@ def resolve_cc_paths(
             break
 
     checkout_max = _checkout_max_migration(cc_dir)
+    running_open = _running_cc_open_db(cc_dir) if db_path is not None else None
     if db_path is None:
         db_state = "absent"
         db_max = None
@@ -895,6 +938,11 @@ def resolve_cc_paths(
         if db_max is None or not str(db_max).isdigit():
             db_state = "unread"
         elif checkout_max is not None and int(db_max) < int(checkout_max):
+            db_state = "stale"
+        elif running_open == "" or (
+                running_open and os.path.realpath(running_open) != os.path.realpath(db_path)):
+            # The running Command Center for this checkout holds a DIFFERENT
+            # database (or none). What we would read is not what it serves.
             db_state = "stale"
         else:
             db_state = "live"

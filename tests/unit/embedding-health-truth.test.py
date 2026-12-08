@@ -208,6 +208,24 @@ class TestE1LiveDatabaseIsRead(unittest.TestCase):
         self.assertIn("UNREAD", cc["leg_b_detail"])
         self.assertNotEqual(res["overall"], "pass")
 
+    def test_a_database_the_running_server_does_not_hold_is_stale(self):
+        """The frozen contract's other half: a database the running Command
+        Center does not have open is UNREAD, even at the right migration level."""
+        _write_state(self.root, interview_complete=True)
+        with patch.object(mod, "_running_cc_open_db", return_value=""):
+            resolved = mod.resolve_cc_paths(self.root, self.cc, None, GOOGLE_JSON)
+        self.assertEqual(resolved["cc_db_state"], "stale", resolved)
+        other = _make_cc(Path(self._t) / "elsewhere" / "mission-control.db",
+                         sops=1, embedded=1, migration="187")
+        with patch.object(mod, "_running_cc_open_db", return_value=str(other)):
+            resolved = mod.resolve_cc_paths(self.root, self.cc, None, GOOGLE_JSON)
+        self.assertEqual(resolved["cc_db_state"], "stale", resolved)
+        # ...and the server holding exactly this file is live.
+        with patch.object(mod, "_running_cc_open_db",
+                          return_value=str(resolved["cc_db_path"])):
+            resolved = mod.resolve_cc_paths(self.root, self.cc, None, GOOGLE_JSON)
+        self.assertEqual(resolved["cc_db_state"], "live", resolved)
+
     def test_probe_resolves_the_state_file_first(self):
         env = {k: v for k, v in os.environ.items()
                if k not in ("DASHBOARD_DB_PATH", "DATABASE_PATH")}
