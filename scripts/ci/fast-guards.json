@@ -6304,7 +6304,10 @@
      "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "update-skills.sh",
      "scripts/test-cc-update-leftovers.sh",
-     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+     "tests/unit/cc-dirty-ff-when-safe.test.sh",
+     "tests/unit/content-recheck-convergence-probes.test.sh",
+     "scripts/test-cc-at-pin-stale-currency.sh"
     ]
    },
    "pull_request": {
@@ -6314,7 +6317,10 @@
      "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "update-skills.sh",
      "scripts/test-cc-update-leftovers.sh",
-     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh"
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+     "tests/unit/cc-dirty-ff-when-safe.test.sh",
+     "tests/unit/content-recheck-convergence-probes.test.sh",
+     "scripts/test-cc-at-pin-stale-currency.sh"
     ]
    }
   }

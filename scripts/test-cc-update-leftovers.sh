@@ -42,12 +42,12 @@ extract_func() {
 FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
-          cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
+          cc_leftover_fmt cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_leftover_fmt|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -358,6 +358,122 @@ if [ -z "$PROBE_FN" ]; then bad "J0: _cc_currency_probe not found in update-skil
   [ ! -e "$CO/.git/MERGE_HEAD" ] && gate_proceeds "$GOUT" && ok "J3: the refresh gate then clears it and proceeds in the same roll" || bad "J3: gate did not recover"
   OUT="$(run_probe "$CO")"; printf '%s' "$OUT" | grep -q 'unfinished earlier git operation' && bad "J4: still reported as a leftover" || ok "J4: probe no longer reports a leftover once recovered"
 fi
+
+# ── K. QC round 3 non-blocking findings (A2, X1, X2, X3, X7, X8, RA, RD, A5) - each was a regression against main ──
+note_of() { cat "$1/.git/onboarding-cc-leftover-note.txt" 2>/dev/null; }
+conflict_markers_live() { grep -q 'CLIENT-EDIT' "$1/logo-config.json" 2>/dev/null; }
+
+hdr "K1 - A2/X1: recovery returned 1 (return checkout refused) -> the gate SKIPS; no fast-forward, no deploy path, markers stay"
+make_stash_pop_conflict
+printf 'v1 CLIENT\n' > "$CO/main.txt"; git -C "$CO" rm -q --cached main.txt; add_untracked "$CO"
+printf 'other upstream file\n' > "$SEED/other.txt"; git -C "$SEED" add other.txt; git -C "$SEED" commit --quiet -m "upstream other file"; git -C "$SEED" push --quiet origin main
+HEAD0="$(git -C "$CO" rev-parse HEAD)"
+OUT="$(run_gate "$CO")"
+if ! gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'refresh SKIPPED' && [ "$(git -C "$CO" rev-parse HEAD)" = "$HEAD0" ] \
+   && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && conflict_markers_live "$CO" && untracked_intact "$CO"; then
+  ok "K1: gate took the SKIP branch; HEAD unchanged; the client's edit is still live; untracked intact"
+else bad "K1: gate did not skip after a failed recovery: $(printf '%s' "$OUT" | tail -3 | tr '\n' '|')"; fi
+printf '%s' "$OUT" | grep -q 'NOTE FOR OPERATOR' && ok "K1b: the operator line is printed" || bad "K1b: no operator line"
+
+hdr "K2 - X3: the rescue commit fails (prepare-commit-msg hook; --no-verify does not skip it): the gate SKIPS, nothing deployed"
+make_stash_pop_conflict
+printf '#!/bin/sh\nexit 1\n' > "$CO/.git/hooks/prepare-commit-msg"; chmod +x "$CO/.git/hooks/prepare-commit-msg"; add_untracked "$CO"
+printf 'other upstream file\n' > "$SEED/other.txt"; git -C "$SEED" add other.txt; git -C "$SEED" commit --quiet -m "upstream other file"; git -C "$SEED" push --quiet origin main
+HEAD0="$(git -C "$CO" rev-parse HEAD)"
+OUT="$(run_gate "$CO")"
+if ! gate_proceeds "$OUT" && printf '%s' "$OUT" | grep -q 'refresh SKIPPED' && [ "$(git -C "$CO" rev-parse HEAD)" = "$HEAD0" ] \
+   && conflict_markers_live "$CO" && untracked_intact "$CO"; then
+  ok "K2: failed rescue commit -> gate SKIPS, markers stay, nothing moved"
+else bad "K2: gate went on after a failed rescue commit: $(printf '%s' "$OUT" | tail -3 | tr '\n' '|')"; fi
+
+hdr "K3 - the failure note says what really happened when the return to the original ref ALSO failed"
+make_stash_pop_conflict
+printf '#!/bin/sh\ntouch "$(git rev-parse --absolute-git-dir)/HEAD.lock"\nexit 1\n' > "$CO/.git/hooks/prepare-commit-msg"; chmod +x "$CO/.git/hooks/prepare-commit-msg"
+run_recover "$CO" >/dev/null 2>&1; RC=$?
+NOTE="$(note_of "$CO")"
+if [ "$RC" -ne 0 ] && printf '%s' "$NOTE" | grep -q 'could NOT be moved back' && ! printf '%s' "$NOTE" | grep -q 'put back on' \
+   && git -C "$CO" symbolic-ref --short HEAD | grep -q '^cc-rescue/'; then
+  ok "K3: note says the checkout could NOT be moved back (and does not claim 'put back on'); the box really is still on the rescue branch"
+else bad "K3: note is untrue about the return: rc=$RC branch=$(git -C "$CO" symbolic-ref --short HEAD 2>/dev/null) note=$NOTE"; fi
+rm -f "$CO/.git/HEAD.lock"
+
+hdr "K4 - X2: the client untracked a file that is now ignored; the return must never overwrite it, and the note must not claim untracked files were untouched"
+make_stash_pop_conflict
+printf 'SECRET-CLIENT-VALUE\n' > "$CO/main.txt"; cp -p "$CO/main.txt" "$ROOT/main.client"
+git -C "$CO" rm -q --cached main.txt; printf 'main.txt\n' >> "$CO/.git/info/exclude"; add_untracked "$CO"
+OUT="$(run_gate "$CO")"
+NOTE="$(note_of "$CO")"; [ -n "$NOTE" ] || NOTE="$(printf '%s' "$OUT" | grep 'NOTE FOR OPERATOR')"
+if cmp -s "$ROOT/main.client" "$CO/main.txt" && ! printf '%s' "$NOTE" | grep -q 'Untracked files were not touched' \
+   && [ "$(git -C "$CO" symbolic-ref --short HEAD)" = main ] && untracked_intact "$CO" && ! gate_proceeds "$OUT" \
+   && cmp -s "$ROOT/main.client" "$CO"/.client-preserved/leftover-*/main.txt; then
+  ok "K4: the ignored file is byte-identical on disk and in the copy; no false 'untouched' claim; the gate stopped safely"
+else bad "K4: ignored file overwritten or false claim ($(head -c 60 "$CO/main.txt" | tr '\n' '|'))"; fi
+
+hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; printf 'u1\n' > "$SEED/up1.txt"; printf 'u2\n' > "$SEED/up2.txt"; printf 'v2\n' > "$SEED/main.txt"
+git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "upstream many files"; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
+run_recover "$CO" >/dev/null 2>&1
+NOTE="$(note_of "$CO")"; LIVE="${NOTE#*no longer live}"
+if [ -n "$NOTE" ] && printf '%s' "$LIVE" | grep -q 'logo-config.json' && ! printf '%s' "$LIVE" | grep -Eq 'up1.txt|up2.txt|main.txt' \
+   && [ ! -e "$CO"/.client-preserved/leftover-*/up1.txt ]; then
+  ok "K5: only logo-config.json is named as the client's"; else bad "K5: upstream's files are named as the client's: $NOTE"; fi
+
+hdr "K6 - X8: an unstaged client deletion has no copy and is live again: the note must not claim a copy"
+make_stash_pop_conflict
+rm "$CO/main.txt"; add_untracked "$CO"
+run_recover "$CO" >/dev/null 2>&1
+NOTE="$(note_of "$CO")"; LIVE="${NOTE#*no longer live}"; LIVE="${LIVE%%Paths the client had deleted*}"; DEL="${NOTE#*Paths the client had deleted}"
+if ! ls "$CO"/.client-preserved/leftover-*/main.txt >/dev/null 2>&1 && [ -f "$CO/main.txt" ] && ! printf '%s' "$LIVE" | grep -q 'main.txt' \
+   && printf '%s' "$DEL" | grep -q 'main.txt' && printf '%s' "$DEL" | grep -q 'no plain copy exists'; then
+  ok "K6: main.txt is not listed as kept in the copies; it is listed as deleted (no copy) and is live again"
+else bad "K6: wrong claim about main.txt: $NOTE"; fi
+
+hdr "K7 - RA: the client RENAMED the file upstream deleted: refused with merge --abort, like main; no false note"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+git -C "$CO" mv logo-config.json brand-config.json; printf 'line3-client\n' >> "$CO/brand-config.json"; git -C "$CO" commit --quiet -am "client rename"
+git -C "$SEED" rm -q logo-config.json; git -C "$SEED" commit --quiet -m "upstream deletes logo-config.json"; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin
+if git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1; then bad "K7-teeth: no conflict, the scenario is not real"
+else git -C "$CO" ls-files -u | grep -q 'brand-config.json' && ok "K7-teeth: git stops with the conflict recorded at the client's NEW path" || bad "K7-teeth: unexpected conflict shape"; git -C "$CO" merge --abort; fi
+HEAD0="$(git -C "$CO" rev-parse HEAD)"
+if ! ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_merge_keep_client_edits "$CO" origin/main 2 ) >/dev/null 2>&1 \
+   && [ "$(git -C "$CO" rev-parse HEAD)" = "$HEAD0" ] && [ ! -e "$CO/.git/MERGE_HEAD" ] && grep -q 'line3-client' "$CO/brand-config.json" && no_note "$CO"; then
+  ok "K7: refused; brand-config.json untouched; no operator note; nothing in .client-preserved"
+else bad "K7: rename/delete was accepted or left a note/copy"; fi
+
+hdr "K8 - RD: non-ASCII path, client modified / upstream deleted: copy made under the real name, no quoted junk file"
+new_case; CO="$ROOT/co"; printf 'x\n' > "$SEED/café.json"; git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m cafe; git -C "$SEED" push --quiet origin main
+git clone --quiet "$ORIGIN" "$CO"; printf 'CLIENT\n' > "$CO/café.json"; git -C "$CO" commit --quiet -am "client cafe"
+git -C "$SEED" rm -q café.json; git -C "$SEED" commit --quiet -m "rm cafe"; git -C "$SEED" push --quiet origin main; git -C "$CO" fetch --quiet origin
+if ( LOG_FILE="$ROOT/run.log"; source "$FRAG"; cc_merge_keep_client_edits "$CO" origin/main 2 ) >/dev/null 2>&1 \
+   && grep -q CLIENT "$CO"/.client-preserved/café.json.* 2>/dev/null && [ -z "$(find "$CO/.client-preserved" -name '"*' 2>/dev/null)" ] \
+   && [ ! -e "$CO/café.json" ] && note_of "$CO" | grep -q 'café.json'; then
+  ok "K8: copy kept as .client-preserved/café.json.<stamp>, no junk file, upstream deletion taken, note names the file"
+else bad "K8: non-ASCII modify/delete mishandled: $(cd "$CO" && find .client-preserved -type f 2>/dev/null | tr '\n' ' ')"; fi
+
+hdr "K9 - RD: a leftover touching a non-ASCII path gets a plain copy under its real name"
+make_stash_pop_conflict
+printf 'x\n' > "$CO/café-notes.txt"; git -C "$CO" add café-notes.txt
+run_recover "$CO" >/dev/null 2>&1
+if [ -f "$(ls -d "$CO"/.client-preserved/leftover-* | head -1)/café-notes.txt" ] && note_of "$CO" | grep -q 'café-notes.txt' \
+   && [ -z "$(find "$CO/.client-preserved" -name '"*' 2>/dev/null)" ]; then
+  ok "K9: café-notes.txt copied under its real name and named in the note"; else bad "K9: non-ASCII leftover path lost: $(note_of "$CO" | cut -c1-300)"; fi
+
+hdr "K10 - A5: a rebase leftover says plainly the box is left on origin/main and the client's commits stay on their branch, not live"
+new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
+printf 'logo=CLIENT\nother=keep\n' > "$CO/logo-config.json"; git -C "$CO" commit --quiet -am "client logo"
+printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/logo-config.json"; git -C "$SEED" commit --quiet -am up; git -C "$SEED" push --quiet origin main
+git -C "$CO" fetch --quiet origin; git -C "$CO" rebase origin/main >/dev/null 2>&1 || true
+if [ -d "$CO/.git/rebase-merge" ] || [ -d "$CO/.git/rebase-apply" ]; then
+  run_recover "$CO" >/dev/null 2>&1
+  NOTE="$(note_of "$CO")"
+  if printf '%s' "$NOTE" | grep -q 'origin/main' && printf '%s' "$NOTE" | grep -q "branch 'main'" && printf '%s' "$NOTE" | grep -q 'NOT live'; then
+    ok "K10: the note names origin/main, the client's branch 'main', and says the commits are NOT live"
+  else bad "K10: rebase note is not plain: $NOTE"; fi
+else bad "K10: could not stop a rebase"; fi
 
 hdr "C - static: no destructive git command in the new functions; update-only runs the recovery first"
 BODY="$(for f in cc_leftover_note_add cc_preserve_dir_ignore cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits; do extract_func "$f" "$INSTALLER"; done | sed 's/#.*$//')"

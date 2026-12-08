@@ -13268,17 +13268,20 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # edits go to a cc-rescue/<stamp> branch plus copies; untracked files are never touched). The gate
     # below is unchanged: ordinary uncommitted client edits are still judged exactly as before.
     _CC_LEFTOVER_LIB="$(dirname "$_CC_RUN_INSTALL")/cc-leftover-lib.sh"
+    _CC_LEFTOVER_FAILED=0
     _CC_GD="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
     if [ -f "$_CC_LEFTOVER_LIB" ] && [ -n "$_CC_GD" ] \
        && { [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
             || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
             || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
       rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      _CC_LEFTOVER_FAILED=1
       if ( log() { printf '%s [%-5s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LOG_FILE"; }
            source "$_CC_LEFTOVER_LIB" && cc_recover_interrupted_state "$_CC_DIR" ) >>"$LOG_FILE" 2>&1; then
+        _CC_LEFTOVER_FAILED=0
         echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
       else
-        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — nothing was lost or discarded." >&2
+        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — nothing was lost or discarded; the refresh is SKIPPED." >&2
       fi
       if [ -s "$_CC_GD/onboarding-cc-leftover-note.txt" ]; then
         while IFS= read -r _cc_lo_line; do
@@ -13292,7 +13295,12 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
     [ "${_CC_UNTRACKED_N:-0}" = "0" ] || \
       echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
-    if [ -n "$_CC_DIRTY_STATUS" ]; then
+    if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+      # The recovery could not finish. The leftover is now plain tracked dirt, so the ordinary overlap
+      # check below could let a fast-forward and a deploy through (with conflict markers still in the
+      # live tree). A failed recovery always takes the SKIP branch; it never reaches that check.
+      [ -n "$_CC_DIRTY_STATUS" ] || _CC_DIRTY_STATUS="(an unfinished earlier git operation that could not be cleared safely)"
+    elif [ -n "$_CC_DIRTY_STATUS" ]; then
       # Local edits only block when upstream touched the same files; otherwise
       # the installer's ff merge keeps them (it never resets or stashes).
       _CC_OV=""; _CC_OV_RC=2
@@ -13306,8 +13314,13 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       fi
     fi
     if [ -n "$_CC_DIRTY_STATUS" ]; then
-      echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
-      echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
+        echo "    Nothing was pulled, reset, or discarded; the client's edits are kept (see the NOTE FOR OPERATOR above: rescue branch and copies)." >&2
+      else
+        echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
+        echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      fi
       printf '%s\n' "$_CC_DIRTY_STATUS" | head -n 10 | sed 's/^/      /' >&2
       if [ -n "${_CC_OV:-}" ]; then
         echo "    BLOCKED BY (modified locally AND changed upstream):" >&2
@@ -13315,8 +13328,13 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       fi
       echo "    REMEDIATION: on this box, run:" >&2
       echo "      cd \"$_CC_DIR\" && git status --short" >&2
-      echo "      git stash                    # to park the changes, OR" >&2
-      echo "      git add -A && git commit      # to keep them" >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        echo "      git branch --list 'cc-rescue*'   # the client's edits are already saved there and in .client-preserved/" >&2
+        echo "      then finish or abandon the unfinished git operation by hand" >&2
+      else
+        echo "      git stash                    # to park the changes, OR" >&2
+        echo "      git add -A && git commit      # to keep them" >&2
+      fi
       echo "    then re-run the updater to pick up the Command Center refresh." >&2
       echo "    Skills content is current; the rest of this update continues normally." >&2
     # <<< CC-GATE-END
