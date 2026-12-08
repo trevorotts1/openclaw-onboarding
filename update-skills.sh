@@ -7035,7 +7035,7 @@ u009_presentations_sync_check() {
       if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
         echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout and an earlier recovery of it FAILED (marker onboarding-cc-leftover-unresolved); the refresh retries the recovery in this roll and does NOT refresh Command Center until it succeeds."
       else
-        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh clears it (client edits kept) and runs in this roll."
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh tries to clear it in this roll (the client's edits are saved on a rescue branch first). If that recovery cannot finish, Command Center is NOT refreshed and the next roll retries it."
       fi
       _cc_write_marker "$_marker" "dirty" "$_d" "$_head" ""
       return 1
@@ -13337,27 +13337,23 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     if [ -n "$_CC_DIRTY_STATUS" ]; then
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
         echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
-        # Only claim what is true right now: read the failed recovery's marker and the live git state.
+        # Only claim what is true right now: the lines are built from the CUMULATIVE marker (every rescue
+        # branch any failed attempt made, every file an attempt really returned to the committed version)
+        # and the live git refs, never from the newest attempt alone.
         _CC_LO_MARK="$_CC_GD/onboarding-cc-leftover-unresolved"
-        _CC_LO_RESCUE=""; _CC_LO_CHANGED="unchanged"
-        if [ -f "$_CC_LO_MARK" ]; then
-          _CC_LO_RESCUE="$(sed -n 's/^rescue=//p' "$_CC_LO_MARK" 2>/dev/null | head -n 1)"
-          _CC_LO_CHANGED="$(sed -n 's/^checkout=//p' "$_CC_LO_MARK" 2>/dev/null | head -n 1)"
+        _CC_LO_TXT=""; _CC_LO_BRS=""
+        if [ -f "$_CC_LEFTOVER_LIB" ]; then
+          _CC_LO_TXT="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_skip_text "$_CC_DIR" ) 2>/dev/null || true )"
+          _CC_LO_BRS="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_branch_list "$_CC_DIR" ) 2>/dev/null || true )"
         fi
-        if [ -n "$_CC_LO_RESCUE" ] && ! git -C "$_CC_DIR" rev-parse -q --verify "refs/heads/$_CC_LO_RESCUE" >/dev/null 2>&1; then _CC_LO_RESCUE=""; fi
         _CC_LO_OPEN=0
         if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
            || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
            || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OPEN=1; fi
-        if [ "$_CC_LO_CHANGED" = "changed" ]; then
-          echo "    Nothing was pulled and no client edit was discarded; the checkout was PARTLY cleaned (tracked files were returned to the committed version only after their edits were saved)." >&2
+        if [ -n "$_CC_LO_TXT" ]; then
+          printf '%s\n' "$_CC_LO_TXT" | sed 's/^/    /' >&2
         else
-          echo "    Nothing was pulled, reset, or discarded; the checkout was left exactly as found." >&2
-        fi
-        if [ -n "$_CC_LO_RESCUE" ]; then
-          echo "    The client's edits are saved on git branch '$_CC_LO_RESCUE' and as copies in .client-preserved/ (see the NOTE FOR OPERATOR above)." >&2
-        else
-          echo "    No rescue branch exists; the client's files are still in place in the working tree or in the copies named in the NOTE FOR OPERATOR above." >&2
+          echo "    The earlier failed recovery's marker $_CC_LO_MARK lists what it saved and changed; the recovery code is not available here to read it, so read it before touching the checkout." >&2
         fi
         echo "    The updater retries the recovery on every roll and does not refresh Command Center until it succeeds." >&2
       else
@@ -13372,7 +13368,13 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       echo "    REMEDIATION: on this box, run:" >&2
       echo "      cd \"$_CC_DIR\" && git status --short" >&2
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
-        [ -z "$_CC_LO_RESCUE" ] || echo "      git show $_CC_LO_RESCUE   # the client's edits are saved on this branch and in .client-preserved/" >&2
+        if [ -n "$_CC_LO_BRS" ]; then
+          while IFS= read -r _cc_lo_b; do
+            [ -z "$_cc_lo_b" ] || echo "      git show $_cc_lo_b   # the client's edits are saved on this branch and in .client-preserved/" >&2
+          done <<EOF_CC_LO_BRS
+$_CC_LO_BRS
+EOF_CC_LO_BRS
+        fi
         [ "$_CC_LO_OPEN" != "1" ] || echo "      then finish or abandon the unfinished git operation by hand (or leave it: the next roll retries the recovery)" >&2
       else
         echo "      git stash                    # to park the changes, OR" >&2

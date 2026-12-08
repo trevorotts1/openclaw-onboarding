@@ -28,7 +28,7 @@ ok()  { printf '  PASS - %s\n' "$1"; PASS=$((PASS+1)); }
 bad() { printf '  FAIL - %s\n' "$1"; FAIL=$((FAIL+1)); }
 hdr() { printf '\n%s\n' "$1"; }
 
-SANDBOX="$(mktemp -d)"
+SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/cc-leftovers.XXXXXX")"
 trap 'rm -rf "${SANDBOX:?}"' EXIT
 export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig"
 git config --global user.email test@example.test
@@ -42,12 +42,13 @@ extract_func() {
 FRAG="$SANDBOX/frag.sh"
 : > "$FRAG"
 for fn in log cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore \
-          cc_leftover_fmt cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
+          cc_leftover_fmt cc_leftover_branch_stamp cc_leftover_branch_exists cc_leftover_sig cc_leftover_load_marker cc_leftover_branch_list \
+          cc_leftover_history_text cc_leftover_skip_text cc_leftover_write_marker cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
     # On the old main the new functions do not exist: stub them so the tests run and FAIL for the right reason.
     case "$fn" in
-      cc_leftover_note_add|cc_leftover_fmt|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
+      cc_leftover_note_add|cc_leftover_fmt|cc_leftover_branch_stamp|cc_leftover_branch_exists|cc_leftover_sig|cc_leftover_load_marker|cc_leftover_branch_list|cc_leftover_history_text|cc_leftover_skip_text|cc_leftover_write_marker|cc_preserve_dir_ignore|cc_leftover_return_to|cc_recover_interrupted_state|cc_merge_keep_client_edits)
         printf '%s() { return 0; }\n' "$fn" >> "$FRAG"; MISSING_FN="${MISSING_FN:-} $fn"; continue ;;
       cc_leave_non_default_branch|cc_clear_branch_note)
         printf '%s() { return 1; }\n' "$fn" >> "$FRAG"; continue ;;
@@ -354,7 +355,8 @@ if [ -z "$PROBE_FN" ]; then bad "J0: _cc_currency_probe not found in update-skil
   git -C "$CO" fetch --quiet origin; git -C "$CO" merge --no-edit origin/main >/dev/null 2>&1 || true
   OUT="$(run_probe "$CO")"
   if printf '%s' "$OUT" | grep -q 'PROBE-RC=1' && printf '%s' "$OUT" | grep -q 'unfinished earlier git operation'; then
-    ok "J2: a leftover merge makes the probe return 1 (a convergence trigger, so the recheck cannot exit before the gate)"
+    ! printf '%s' "$OUT" | grep -q 'and runs in this roll' && ok "J2: a leftover merge makes the probe return 1 (a convergence trigger, so the recheck cannot exit before the gate); the forecast does not claim the recovery will succeed" \
+      || bad "J2: the probe states the recovery 'runs in this roll' as a fact: $OUT"
   else bad "J2: leftover not counted as work: $OUT"; fi
   GOUT="$(run_gate "$CO")"
   [ ! -e "$CO/.git/MERGE_HEAD" ] && gate_proceeds "$GOUT" && ok "J3: the refresh gate then clears it and proceeds in the same roll" || bad "J3: gate did not recover"
@@ -379,6 +381,8 @@ mk_marker_field() { sed -n "s/^$2=//p" "$1/$MARKER" 2>/dev/null | head -n 1; }
 upstream_moves() { printf 'other upstream file\n' > "$SEED/other.txt"; git -C "$SEED" add other.txt; git -C "$SEED" commit --quiet -m "upstream other file"; git -C "$SEED" push --quiet origin main; git -C "$CO" fetch --quiet origin; }
 not_deployed() { ! git -C "$1" merge-base --is-ancestor "$(git -C "$SEED" rev-parse main)" HEAD; }
 IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
+tracked_snap() { # HEAD, the full index (stages and blobs) and every tracked file's bytes
+  { git -C "$1" rev-parse HEAD; git -C "$1" ls-files -s; for f in $(git -C "$1" ls-files | sort -u); do [ -f "$1/$f" ] && printf 'F %s %s\n' "$f" "$(cksum < "$1/$f")"; done; } 2>/dev/null | cksum; }
 
 # one roll through every consumer of the marker: the refresh gate, the currency probe and the content-recheck fast path
 roll_skips() { # $1=label $2=checkout $3=head-before
@@ -445,17 +449,21 @@ mkdir -p "$CO/src/custom"; printf 'export const mine = 1\n' > "$CO/src/custom/mi
 add_untracked "$CO"; upstream_moves
 chmod 555 "$CO/src/custom"
 HEAD0="$(git -C "$CO" rev-parse HEAD)"; STASHES="$(git -C "$CO" stash list | wc -l | tr -d ' ')"
+SNAP_T0="$(tracked_snap "$CO")"
 roll_skips "R3 roll 1" "$CO" "$HEAD0"
 OUT="$LAST_GATE"; RB="$(mk_marker_field "$CO" rescue)"
 if [ -n "$RB" ] && git -C "$CO" rev-parse -q --verify "refs/heads/$RB" >/dev/null && git -C "$CO" show "$RB:src/custom/mine.ts" | grep -q 'mine = 1' \
-   && git -C "$CO" show "$RB:logo-config.json" | grep -q 'CLIENT-EDIT' && [ "$(mk_marker_field "$CO" checkout)" = changed ] \
-   && printf '%s' "$OUT" | grep -q "$RB" && printf '%s' "$OUT" | grep -q 'PARTLY' && ! printf '%s' "$OUT" | grep -q 'left exactly as found' \
-   && ! printf '%s' "$OUT" | grep -q 'Nothing was pulled, reset, or discarded' && printf '%s' "$OUT" | grep -q 'finish or abandon'; then
-  ok "R3a: the rescue branch exists and is named; the text says the checkout was partly cleaned (never 'exactly as found' / 'nothing reset'); the open operation is named"
+   && git -C "$CO" show "$RB:logo-config.json" | grep -q 'CLIENT-EDIT' && [ "$(mk_marker_field "$CO" checkout)" = unchanged ] \
+   && [ "$(tracked_snap "$CO")" = "$SNAP_T0" ] \
+   && printf '%s' "$OUT" | grep -q "$RB" && ! printf '%s' "$OUT" | grep -q 'PARTLY' && printf '%s' "$OUT" | grep -q 'left exactly as found' \
+   && ! printf '%s' "$OUT" | grep -q 'No rescue branch exists' && printf '%s' "$OUT" | grep -q 'finish or abandon'; then
+  ok "R3a: nothing tracked was cleaned (HEAD, index and every tracked file byte-identical), so the marker says unchanged and the text never says PARTLY; the rescue branch exists and is named; the open operation is named"
 else bad "R3a: untrue or missing SKIP text: $(printf '%s' "$OUT" | tr '\n' '|' | cut -c1-800)"; fi
 [ -n "$(git -C "$CO" ls-files -u)" ] && [ -f "$CO/src/custom/mine.ts" ] && untracked_intact "$CO" && [ "$(git -C "$CO" stash list | wc -l | tr -d ' ')" = "$STASHES" ] \
   && ok "R3b: the unmerged index is still there (so the next roll sees it), the staged file is still on disk, untracked intact, stash kept" || bad "R3b: state lost after a post-rescue failure"
 roll_skips "R3 roll 2" "$CO" "$HEAD0"
+[ "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*' | wc -l | tr -d ' ')" = 1 ] && [ "$(ls -d "$CO"/.client-preserved/leftover-* | wc -l | tr -d ' ')" = 1 ] \
+  && ok "R3e: the retry saw the identical tree and reused the rescue branch and the copy folder (no pile-up)" || bad "R3e: a retry piled up another rescue branch or copy folder"
 chmod 755 "$CO/src/custom"
 OUT="$(run_gate "$CO")"
 if gate_proceeds "$OUT" && [ ! -e "$CO/$MARKER" ] && [ -z "$(git -C "$CO" ls-files -u)" ] && [ ! -e "$CO/src/custom/mine.ts" ] && untracked_intact "$CO" \
@@ -509,6 +517,106 @@ if cmp -s "$ROOT/main.client" "$CO/main.txt" && [ "$(git -C "$CO" symbolic-ref -
    && cmp -s "$ROOT/main.client" "$CO"/.client-preserved/leftover-*/main.txt && ! git -C "$CO" ls-files --error-unmatch main.txt >/dev/null 2>&1; then
   ok "R6: the ignored file is byte-identical on disk and in the copy, still untracked; the recovery succeeded"
 else bad "R6: ignored file overwritten or recovery failed ($(head -c 60 "$CO/main.txt" | tr '\n' '|'))"; fi
+
+# ── Q. QC round 5: several failed rolls in a row. The marker is CUMULATIVE, so every operator line names the
+#    rescue branch that really holds the client's edit and every file an earlier roll really returned to HEAD. ──
+marker_all() { sed -n "s/^$2=//p" "$1/$MARKER" 2>/dev/null; }
+# branch_for <output> <path>: the branch the operator line names as holding <path>
+branch_for() { printf '%s' "$1" | grep -o "$2 (kept on git branch '[^']*'" | head -n 1 | sed "s/.*branch '//; s/'\$//"; }
+named_branches_exist() { local b; for b in $(printf '%s' "$1" | grep -o 'cc-rescue/[0-9TZ]*\(-[0-9]*\)\{0,1\}' | sort -u); do git -C "$2" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || { echo "MISSING:$b"; return 1; }; done; }
+make_q_case() { # stash-pop leftover on cfg/logo.json (its directory is made read-only later) + a live client edit to src/app/route.ts
+  new_case; CO="$ROOT/co"
+  mkdir -p "$SEED/cfg" "$SEED/src/app"; printf 'logo=default\nother=keep\n' > "$SEED/cfg/logo.json"; printf 'export const a = 1;\n' > "$SEED/src/app/route.ts"
+  git -C "$SEED" add -A; git -C "$SEED" commit --quiet -m "cfg and route"; git -C "$SEED" push --quiet origin main
+  git clone --quiet "$ORIGIN" "$CO"; cc_url
+  printf 'logo=CLIENT-EDIT\nother=keep\n' > "$CO/cfg/logo.json"; git -C "$CO" stash push -q -m auto
+  printf 'logo=UPSTREAM\nother=keep\n' > "$SEED/cfg/logo.json"; git -C "$SEED" commit --quiet -am "upstream logo"; git -C "$SEED" push --quiet origin main
+  git -C "$CO" pull --quiet --ff-only origin main; git -C "$CO" stash pop -q >/dev/null 2>&1 || true
+  printf 'export const a = 1; // CLIENT LIVE TWEAK\n' > "$CO/src/app/route.ts"
+  add_untracked "$CO"; upstream_moves
+}
+if [ "$IS_ROOT" = 1 ]; then ok "Q: skipped (root ignores directory permissions)"; else
+
+hdr "Q6 - the SAME obstacle every roll; roll 1 really returns route.ts to HEAD, rolls 2 and 3 must still name the branch that holds the edit"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "Q6 roll 1" "$CO" "$HEAD0"; OUT1="$LAST_GATE"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+if [ "$(mk_marker_field "$CO" checkout)" = changed ] && [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ] \
+   && [ "$(marker_all "$CO" reverted)" = 'src/app/route.ts' ] && [ "$(mk_marker_field "$CO" rescue_branches)" = "$R1" ] \
+   && git -C "$CO" show "$R1:src/app/route.ts" | grep -q 'CLIENT LIVE TWEAK' && [ "$(branch_for "$OUT1" src/app/route.ts)" = "$R1" ] \
+   && printf '%s' "$OUT1" | grep -q 'PARTLY' && ! printf '%s' "$OUT1" | grep -q 'left exactly as found\|No rescue branch exists'; then
+  ok "Q6a: roll 1: route.ts really went back to HEAD, the marker says changed and lists it, $R1 holds the tweak and is the branch named"
+else bad "Q6a: roll 1 claims: $(printf '%s' "$OUT1" | tr '\n' '|' | cut -c1-900) marker=$(tr '\n' ' ' < "$CO/$MARKER")"; fi
+roll_skips "Q6 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+NB="$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*' | wc -l | tr -d ' ')"
+if [ "$(mk_marker_field "$CO" checkout)" = changed ] && [ "$(marker_all "$CO" reverted)" = 'src/app/route.ts' ] && [ "$(branch_for "$OUT2" src/app/route.ts)" = "$R1" ] \
+   && printf '%s' "$(mk_marker_field "$CO" rescue_branches)" | grep -q "$R1" && [ -z "$(named_branches_exist "$OUT2" "$CO")" ] \
+   && ! printf '%s' "$OUT2" | grep -q 'left exactly as found\|No rescue branch exists\|all still in place' && printf '%s' "$OUT2" | grep -q 'no longer live'; then
+  ok "Q6b: roll 2: the file roll 1 returned to HEAD is still listed as no longer live, kept on $R1 (the branch with the edit), not on roll 2's own branch; every named branch exists"
+else bad "Q6b: roll 2 claims: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1100) marker=$(tr '\n' ' ' < "$CO/$MARKER")"; fi
+chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && [ ! -e "$CO/$MARKER" ] && [ "$(branch_for "$OUT3" src/app/route.ts)" = "$R1" ] && printf '%s' "$OUT3" | grep -q 'cfg/logo.json' \
+   && [ -z "$(named_branches_exist "$OUT3" "$CO")" ] && ! printf '%s' "$OUT3" | grep -q 'No rescue branch exists' \
+   && git -C "$CO" show "$R1:src/app/route.ts" | grep -q 'CLIENT LIVE TWEAK' && [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ] \
+   && [ "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*' | wc -l | tr -d ' ')" = "$NB" ] && untracked_intact "$CO"; then
+  ok "Q6c: roll 3 recovers; the success note still names $R1 for route.ts and lists cfg/logo.json; the identical retry reused its branch (still $NB branches)"
+else bad "Q6c: roll 3: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-1100)"; fi
+
+hdr "Q5 - roll 1 fails AFTER really returning route.ts to HEAD; roll 2 then fails EARLIER (stale index.lock): roll 2 must not say 'exactly as found' or 'no rescue branch'"
+make_q_case; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "Q5 roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+: > "$CO/.git/index.lock"; S0="$(snap "$CO")"
+roll_skips "Q5 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if [ "$(mk_marker_field "$CO" checkout)" = changed ] && [ "$(mk_marker_field "$CO" rescue)" = "$R1" ] && [ "$(marker_all "$CO" reverted)" = 'src/app/route.ts' ] \
+   && [ "$(branch_for "$OUT2" src/app/route.ts)" = "$R1" ] && ! printf '%s' "$OUT2" | grep -q 'left exactly as found\|No rescue branch exists\|all still in place' \
+   && printf '%s' "$OUT2" | grep -q 'index is locked' && printf '%s' "$OUT2" | grep -q 'This attempt changed nothing' && [ "$(snap "$CO")" = "$S0" ] \
+   && [ "$(cat "$CO/src/app/route.ts")" = 'export const a = 1;' ]; then
+  ok "Q5a: the lock failure keeps checkout=changed, rescue=$R1 and the reverted list; the text names $R1 for route.ts and says this attempt changed nothing"
+else bad "Q5a: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-1100) marker=$(tr '\n' ' ' < "$CO/$MARKER")"; fi
+rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
+OUT3="$(run_gate "$CO")"
+if gate_proceeds "$OUT3" && [ ! -e "$CO/$MARKER" ] && [ "$(branch_for "$OUT3" src/app/route.ts)" = "$R1" ] && [ -z "$(named_branches_exist "$OUT3" "$CO")" ]; then
+  ok "Q5b: once the lock is gone the recovery succeeds and the success note still names $R1 for route.ts"
+else bad "Q5b: $(printf '%s' "$OUT3" | tr '\n' '|' | cut -c1-900)"; fi
+
+hdr "Q1 - a post-rescue failure that cleaned NOTHING (the conflicted file cannot be rewritten): marker unchanged, no PARTLY, git state identical, two rolls reuse one branch"
+make_q_case; git -C "$CO" checkout -q -- src/app/route.ts; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+T0="$(tracked_snap "$CO")"
+roll_skips "Q1 roll 1" "$CO" "$HEAD0"; OUT1="$LAST_GATE"
+roll_skips "Q1 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if [ "$(mk_marker_field "$CO" checkout)" = unchanged ] && [ "$(tracked_snap "$CO")" = "$T0" ] && [ -z "$(marker_all "$CO" reverted)" ] \
+   && ! printf '%s%s' "$OUT1" "$OUT2" | grep -q 'PARTLY' && printf '%s' "$OUT2" | grep -q 'left exactly as found' && ! printf '%s' "$OUT2" | grep -q 'No rescue branch exists' \
+   && [ -z "$(named_branches_exist "$OUT2" "$CO")" ] && [ "$(git -C "$CO" for-each-ref 'refs/heads/cc-rescue/*' | wc -l | tr -d ' ')" = 1 ]; then
+  ok "Q1a: HEAD, the full index and every tracked file are byte-identical after two rolls; 'unchanged' and no PARTLY; one rescue branch, named and real"
+else bad "Q1a: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-900)"; fi
+chmod 755 "$CO/cfg"
+
+hdr "Q4 - roll 1 fails after the rescue but cleaned nothing; roll 2 fails earlier (stale index.lock): still no false 'no rescue branch'"
+make_q_case; git -C "$CO" checkout -q -- src/app/route.ts; HEAD0="$(git -C "$CO" rev-parse HEAD)"; chmod 555 "$CO/cfg"
+roll_skips "Q4 roll 1" "$CO" "$HEAD0"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+: > "$CO/.git/index.lock"; T0="$(tracked_snap "$CO")"
+roll_skips "Q4 roll 2" "$CO" "$HEAD0"; OUT2="$LAST_GATE"
+if [ "$(mk_marker_field "$CO" checkout)" = unchanged ] && [ "$(mk_marker_field "$CO" rescue)" = "$R1" ] && [ "$(tracked_snap "$CO")" = "$T0" ] \
+   && printf '%s' "$OUT2" | grep -q "$R1" && ! printf '%s' "$OUT2" | grep -q 'No rescue branch exists\|PARTLY' && printf '%s' "$OUT2" | grep -q 'index is locked'; then
+  ok "Q4: the early failure keeps the rescue branch $R1 in the marker and the text names it instead of claiming none exists"
+else bad "Q4: $(printf '%s' "$OUT2" | tr '\n' '|' | cut -c1-900) marker=$(tr '\n' ' ' < "$CO/$MARKER")"; fi
+rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
+
+hdr "Q7 - the installer's own recovery call (no gate): roll 1 reverts route.ts then fails, roll 2 fails on a stale lock, roll 3 recovers; every note line is true"
+make_q_case; chmod 555 "$CO/cfg"
+run_recover "$CO" >/dev/null 2>&1; RC1=$?; N1="$(note_of "$CO")"; rm -f "$CO/.git/onboarding-cc-leftover-note.txt"
+R1="$(git -C "$CO" for-each-ref --format='%(refname:short)' 'refs/heads/cc-rescue/*' | head -n 1)"
+: > "$CO/.git/index.lock"; run_recover "$CO" >/dev/null 2>&1; RC2=$?; N2="$(note_of "$CO")"; rm -f "$CO/.git/onboarding-cc-leftover-note.txt" "$CO/.git/index.lock"
+chmod 755 "$CO/cfg"; run_recover "$CO" >/dev/null 2>&1; RC3=$?; N3="$(note_of "$CO")"
+if [ "$RC1" -ne 0 ] && [ "$RC2" -ne 0 ] && [ "$RC3" -eq 0 ] && [ "$(branch_for "$N2" src/app/route.ts)" = "$R1" ] && [ "$(branch_for "$N3" src/app/route.ts)" = "$R1" ] \
+   && ! printf '%s' "$N2" | grep -q 'exactly as found\|No rescue branch exists\|all still in place' && [ -z "$(named_branches_exist "$N1$N2$N3" "$CO")" ] \
+   && [ ! -e "$CO/$MARKER" ] && printf '%s' "$N3" | grep -q 'no longer live'; then
+  ok "Q7: the notes of failed roll 2 and of the successful roll 3 both name $R1 (the branch with route.ts's edit); no untrue line"
+else bad "Q7: rc=$RC1/$RC2/$RC3 N2=$N2 N3=$N3"; fi
+fi
 
 hdr "K5 - X7: a merge leftover lists ONLY the client's own paths, not upstream's merged files"
 new_case; CO="$ROOT/co"; git clone --quiet "$ORIGIN" "$CO"
