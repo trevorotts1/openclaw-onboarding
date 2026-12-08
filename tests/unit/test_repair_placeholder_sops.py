@@ -161,6 +161,69 @@ class TestRepairPlaceholderSops(_Box):
                            capture_output=True, text=True, env=self.env, timeout=60)
         self.assertEqual(r.returncode, 2)
 
+class TestMergeLeftoverRetirement(_Box):
+    """roles--from-<old-department> folders with no how-to.md are archived, never deleted."""
+
+    def leftover(self, parent, name="roles--from-old-dept", how_to=False):
+        d = self.depts / parent / name
+        (d / "SOP").mkdir(parents=True)
+        (d / "IDENTITY.md").write_text("# Identity\n")
+        (d / "01-old-head.md").write_text("Real role document.\n" * 50)
+        (d / "SOP" / "00-INDEX.md").write_text("# Index\n")
+        if how_to:
+            (d / "how-to.md").write_text(REAL.format(t="Kept"))
+        return d
+
+    def retired(self, parent):
+        r = self.depts / parent / ".retired"
+        return sorted(p for p in r.iterdir()) if r.is_dir() else []
+
+    def test_flat_and_container_leftovers_are_archived_with_every_file(self):
+        flat = self.leftover("publishing-studio")
+        nested = self.leftover("marketing-growth/communications")
+        self.put("publishing-studio", "01-editor", REAL.format(t="Editor"))
+        r = self.run_repair("--json")
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(counts["merge_leftovers_retired"], 2, counts)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(flat.exists())
+        self.assertFalse(nested.exists())
+        (flat_arch,) = self.retired("publishing-studio")
+        (nested_arch,) = self.retired("marketing-growth/communications")
+        for arch in (flat_arch, nested_arch):
+            self.assertTrue(arch.name.startswith("roles--from-old-dept-"), arch.name)
+            self.assertTrue((arch / "01-old-head.md").is_file(), "nothing may be lost")
+            self.assertTrue((arch / "SOP" / "00-INDEX.md").is_file())
+        self.assertTrue((self.depts / "publishing-studio" / "01-editor" / "how-to.md").is_file())
+
+    def test_folder_with_a_how_to_is_a_real_role_and_stays(self):
+        d = self.leftover("publishing-studio", how_to=True)
+        r = self.run_repair("--json")
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(counts["merge_leftovers_retired"], 0, counts)
+        self.assertTrue(d.is_dir())
+        self.assertEqual(self.retired("publishing-studio"), [])
+
+    def test_dry_run_and_second_run(self):
+        self.leftover("publishing-studio")
+        before = self.snapshot()
+        r = self.run_repair("--dry-run")
+        self.assertIn("WOULD RETIRE", r.stdout)
+        self.assertEqual(before, self.snapshot())
+        self.run_repair()
+        after_first = self.snapshot()
+        r2 = self.run_repair("--json")
+        self.assertEqual(json.loads(r2.stdout.strip().splitlines()[-1])["merge_leftovers_retired"], 0)
+        self.assertEqual(after_first, self.snapshot(), "second run must change nothing")
+
+    def test_a_symlinked_alias_is_never_moved(self):
+        real = self.leftover("marketing-growth/publishing-studio")
+        alias = self.depts / "publishing-studio"
+        alias.symlink_to(real.parent, target_is_directory=True)
+        self.run_repair()
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(len(self.retired("marketing-growth/publishing-studio")), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

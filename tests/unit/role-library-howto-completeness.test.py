@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Role playbooks and how-to.md files shipped in this repo may never be placeholders.
+
+Why this exists: the library gate (scripts/health/library-gate-check.sh) fails a whole
+box update when any role playbook or role how-to.md is empty, thin (under 3072 bytes) or
+still carries installer placeholder text, or when a role folder has no how-to.md at all.
+On the operator box a library template that was 230 bytes under the floor could never be
+filled into a role, and 12 playbooks failed the gate on every box that rolled.
+
+This guard judges the SAME rule on what the repo ships, so the problem is caught at the
+pull request instead of on every client box:
+
+  1. every role listed in role-library/_index.json exists, is at least 3072 bytes and
+     carries no placeholder signature in its first 600 bytes;
+  2. every committed how-to.md (not a symbolic link) meets the same two tests;
+  3. every committed role folder (holds IDENTITY.md and an SOP/ folder) holds a how-to.md.
+
+The signature list and the two thresholds are copied from library-gate-check.sh and are
+cross-checked against it below, so this guard can never drift looser than the gate.
+
+Run: python3 tests/unit/role-library-howto-completeness.test.py
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GATE = ROOT / "scripts" / "health" / "library-gate-check.sh"
+INDEX = ROOT / "23-ai-workforce-blueprint" / "templates" / "role-library" / "_index.json"
+MIN_BYTES = 3072
+HEAD = 600
+SIG = re.compile(
+    r"PENDING\W{0,4}FILL FROM LIBRARY"
+    r"|how-to\.md \(stub\)"
+    r"|to be personalized based on research"
+    r"|\[\s*step\s+\d+\s*[-–—]\s*to be personalized"
+    r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
+    re.IGNORECASE)
+
+
+def why_bad(path):
+    """Reason the file is not a real playbook, or None."""
+    try:
+        size = path.stat().st_size
+        head = path.read_bytes()[:HEAD].decode("utf-8", "ignore")
+    except OSError:
+        return "unreadable"
+    if size == 0 or not head.strip():
+        return "empty"
+    if SIG.search(head):
+        return "placeholder text"
+    if size < MIN_BYTES:
+        return "thin (%d bytes, floor %d)" % (size, MIN_BYTES)
+    return None
+
+
+def tracked():
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def problems_for_repo():
+    found = []
+    # 1. the role library index
+    index = json.loads(INDEX.read_text(encoding="utf-8"))
+    roles = index.get("roles") or []
+    if not roles:
+        return ["role-library/_index.json lists no roles: the guard has nothing to check"]
+    for role in roles:
+        rel = role.get("path", "")
+        path = INDEX.parent.parent.parent / rel
+        if not path.is_file():
+            found.append("%s: listed in _index.json but missing" % rel)
+            continue
+        reason = why_bad(path)
+        if reason:
+            found.append("%s: %s" % (rel, reason))
+    files = tracked()
+    # 2. every committed how-to.md
+    for rel in files:
+        if rel.rsplit("/", 1)[-1] != "how-to.md":
+            continue
+        path = ROOT / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        reason = why_bad(path)
+        if reason:
+            found.append("%s: %s" % (rel, reason))
+    # 3. every committed role folder has a how-to.md
+    sop_dirs = {rel.rsplit("/SOP/", 1)[0] for rel in files if "/SOP/" in rel}
+    for rel in files:
+        if rel.endswith("/IDENTITY.md"):
+            folder = rel[: -len("/IDENTITY.md")]
+            if folder in sop_dirs and not (ROOT / folder / "how-to.md").exists():
+                found.append("%s: role folder has no how-to.md" % folder)
+    return sorted(set(found))
+
+
+def main():
+    failures = []
+
+    # Control 1: this guard's thresholds equal the gate's, or it could drift looser.
+    gate = GATE.read_text(encoding="utf-8")
+    if "MIN_BYTES = %d" % MIN_BYTES not in gate or "HEAD = %d" % HEAD not in gate:
+        failures.append("library-gate-check.sh thresholds changed; update MIN_BYTES/HEAD here")
+    for needle in ("PENDING\\W{0,4}FILL FROM LIBRARY", "how-to\\.md \\(stub\\)",
+                   "to be personalized based on research", "ROUTED\\W{1,6}WORK HANDLED BY GENERAL-TASK"):
+        if needle not in gate:
+            failures.append("library-gate-check.sh no longer carries signature %r" % needle)
+
+    # Control 2: the judge discriminates (a known-bad and a known-good sample).
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        bad_stub = Path(t) / "a.md"
+        bad_stub.write_text("# X how-to.md  [PENDING - FILL FROM LIBRARY]\n" + "x\n" * 3000)
+        bad_thin = Path(t) / "b.md"
+        bad_thin.write_text("# Real heading\n" + "a real line of procedure.\n" * 20)
+        good = Path(t) / "c.md"
+        good.write_text("# Real playbook\n" + "a real line of procedure.\n" * 200)
+        if why_bad(bad_stub) != "placeholder text" or not (why_bad(bad_thin) or "").startswith("thin") \
+                or why_bad(good) is not None:
+            failures.append("the judge does not tell a placeholder, a thin file and a real playbook apart")
+
+    # The real check.
+    failures.extend(problems_for_repo())
+
+    if failures:
+        print("FAIL: %d problem(s)" % len(failures), file=sys.stderr)
+        for f in failures[:80]:
+            print("  - " + f, file=sys.stderr)
+        return 1
+    print("PASS: every role playbook and how-to.md in the repo is real, at least %d bytes, and every role folder has one" % MIN_BYTES)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

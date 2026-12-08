@@ -556,7 +556,7 @@
         "slide-submitter",
         "typography-architect"
       ],
-      "content_sha": "sha256:25522f3d8bb5144d8b9de9b1d9fc1cb4edb7b9d346f3b8f62200d0c052347143",
+      "content_sha": "sha256:f8da4c2a685d7c272db66b2f8bff0b69e3b61b3d47a86bc9935a7f662b2e2dcc",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     "product-production": {
@@ -9640,9 +9640,9 @@
       "path": "templates/role-library/presentations/infographic-checklist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
-      "render_sha": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
-      "content_version": "1.0.0",
+      "content_sha": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
+      "render_sha": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
+      "content_version": "1.0.1",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     }
   ],
@@ -12755,7 +12755,7 @@
       "path": "templates/role-library/presentations/roles/infographic-checklist.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
+      "hash": "sha256:4caf41babcbb95296741929b60ed86a8d233da800b0f9a3b17042ab4bc771f1a",
       "status": "supporting-document"
     },
     {

@@ -17,6 +17,13 @@ boilerplate:
   3. DELETE aggregate department-level stubs: a stub how-to.md sitting directly in a
      department folder or in a non-role container folder (sops/, scripts/, ...). Those
      belong to no role and nothing reads them.
+  4. RETIRE merge leftovers: a folder named roles--from-<old-department> that has no
+     how-to.md. Those are what an old department merge left behind: the old department's
+     scaffold files plus loose role documents, never a role folder. The library gate scores
+     any folder holding an IDENTITY.md as a role and fails it for the missing how-to.md.
+     The folder is MOVED (never deleted) to <parent>/.retired/<name>-<UTC timestamp>/,
+     the same archive-never-delete rule retire-confirmed-decline.sh follows. Hidden
+     folders are invisible to the gate, and every file is still on disk.
 
 Safety: a how-to.md is touched only when it is content-verified as boilerplate (stub
 signature in its title line, under the 3072-byte substance floor, no real body text).
@@ -220,10 +227,52 @@ def iter_candidates(ddir, depts):
             yield dept, ("aggregate" if sub.name.lower() in CONTAINERS else "role"), sub / "how-to.md"
 
 
+MERGE_LEFTOVER = re.compile(r"^roles--from-.+")
+
+
+def iter_merge_leftovers(ddir, depts):
+    """Real (non-symlink) roles--from-* folders without a how-to.md, one level inside a
+    department folder (flat layout) or two levels inside (department container/specialty)."""
+    def visible_dirs(parent):
+        return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink()
+                      and not p.name.startswith(".") and ".bak" not in p.name)
+    for dept in visible_dirs(ddir):
+        if depts and dept.name not in depts:
+            continue
+        for sub in visible_dirs(dept):
+            if MERGE_LEFTOVER.match(sub.name):
+                yield dept, sub
+            else:
+                for leaf in visible_dirs(sub):
+                    if MERGE_LEFTOVER.match(leaf.name):
+                        yield sub, leaf
+
+
+def retire_merge_leftovers(ddir, depts, apply, counts):
+    """Archive roles--from-* merge leftovers to <parent>/.retired/<name>-<ts>/ (never delete)."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for parent, folder in iter_merge_leftovers(ddir, depts):
+        rel = f"{parent.name}/{folder.name}"
+        if (folder / "how-to.md").exists() or (folder / "how-to.md").is_symlink():
+            continue  # it has a playbook: not a leftover, the gate scores it as a real role
+        counts["merge_leftovers_retired"] += 1
+        dest = parent / ".retired" / f"{folder.name}-{stamp}"
+        log(f"{'RETIRE' if apply else 'WOULD RETIRE'} merge leftover {rel} -> .retired/{dest.name}")
+        if not apply:
+            continue
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(folder, dest)
+        except OSError as e:
+            counts["merge_leftovers_retired"] -= 1
+            counts["errors"] += 1
+            log(f"ERROR {rel}: could not archive ({e})")
+
+
 def repair(ddir, manifest, depts, apply):
     c = dict(scanned=0, placeholders=0, filled_from_library=0, handed_to_authoring=0,
              already_awaiting_authoring=0, aggregate_stubs_deleted=0, needs_manual_review=0,
-             skipped_symlink=0, errors=0)
+             skipped_symlink=0, merge_leftovers_retired=0, errors=0)
     for dept, kind, how_to in iter_candidates(ddir, depts):
         if not (how_to.is_file() or how_to.is_symlink()):
             continue
@@ -276,6 +325,7 @@ def repair(ddir, manifest, depts, apply):
         except (OSError, ValueError, KeyError) as e:
             c["errors"] += 1
             log(f"ERROR {rel}: {e}")
+    retire_merge_leftovers(ddir, depts, apply, c)
     return c
 
 
