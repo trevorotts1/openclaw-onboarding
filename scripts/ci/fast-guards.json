@@ -6200,5 +6200,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "unify-once-guard",
+  "was": "(new, ONB-UNIFYORDER 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/unify-once-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   }
+  }
  }
 ]

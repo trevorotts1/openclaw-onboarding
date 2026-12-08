@@ -116,6 +116,11 @@ snapshot() {
   ( cd "$H" && find . -type f ! -name log.txt -print0 | sort -z | xargs -0 shasum -a 256 ) > "$1"
 }
 
+# INCIDENT SHAPE: the box already holds an UPDATE PENDING notice from an earlier
+# version, so the first roll below REPLACES a notice (strip + append) instead of
+# writing one into a clean file. This is where two blank lines used to pile up
+# and make every later roll rewrite the canonical file and all department copies.
+roll 2026-12-05 v28.0.0
 roll 2026-12-06 v28.0.1
 snapshot "$SANDBOX/after1.txt"
 roll 2026-12-07 v28.0.1
@@ -131,6 +136,11 @@ roll 2026-12-07 v28.0.1
 snapshot "$SANDBOX/after3.txt"
 diff -q "$SANDBOX/after2.txt" "$SANDBOX/after3.txt" >/dev/null 2>&1 \
   && ok "B2 a third roll is also a no-op" || bad "B2 the third roll wrote files"
+
+# The notice replaced above must sit behind exactly ONE blank line (the way the
+# skill 38 renderer leaves it), never two.
+BL="$(awk '/^## UPDATE PENDING/{print n; exit} {if ($0=="") n++; else n=0}' "$WS/AGENTS.md")"
+[ "$BL" = 1 ] && ok "B3 a replaced notice sits behind exactly one blank line" || bad "B3 blank lines before the notice: $BL"
 
 # ---------------------------------------------------- C. content unchanged ----
 echo "== C. what the files say =="

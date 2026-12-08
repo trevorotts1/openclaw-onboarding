@@ -2410,6 +2410,31 @@ FLAGCONTENT
   # than one stale flag: a correct run printed "this file lost content,
   # restore it from backup". A wipe alarm that fires on good runs is an alarm
   # the operator learns to ignore.
+  # BYTE-STABLE JOIN: the strip leaves the file ending in a blank line, and the
+  # notice begins with its own blank line, so a replaced notice used to sit
+  # behind TWO blank lines while a first-time notice sat behind one. Skill 38
+  # renders exactly one, so it rewrote the canonical file (and every department
+  # copy) on the next update just to remove a blank line. Trim the trailing
+  # newlines down to one so the notice is always behind exactly one blank line.
+  # In place through the link (r+), same as the strip; blank lines only.
+  AGENTS_FILE="$AGENTS_FILE" python3 - <<'TRIMEOF' || true
+import os
+p = os.environ["AGENTS_FILE"]
+try:
+    with open(p, "rb") as fh:
+        data = fh.read()
+    trimmed = data.rstrip(b"\n")
+    if trimmed:
+        trimmed += b"\n"
+    if trimmed != data and trimmed:
+        with open(p, "r+b") as fh:
+            fh.write(trimmed)
+            fh.truncate()
+except Exception as exc:
+    import sys
+    sys.stderr.write("  [agents-flag] trailing-blank trim skipped: " + repr(exc) + "\n")
+TRIMEOF
+
   local AGENTS_SIZE_STRIPPED
   AGENTS_SIZE_STRIPPED="$(oc_file_size_bytes "$AGENTS_FILE")"
 
