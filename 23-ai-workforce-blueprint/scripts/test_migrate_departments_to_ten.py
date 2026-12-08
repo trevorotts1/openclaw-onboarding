@@ -2,6 +2,7 @@
 """WF-05: migrate-departments-to-ten.py — check mode, apply, receipt, refusal."""
 import importlib.util
 import json
+import os
 import pathlib
 import shlex
 import subprocess
@@ -156,6 +157,123 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
         receipt = json.loads(self.receipt.read_text())
         self.assertFalse(receipt["ok"])
         self.assertTrue(receipt["refused"])
+
+
+class TestHalfMovedTreeReconcile(unittest.TestCase):
+    """A tree where the old folder and the new folder BOTH exist (a move that
+    stopped half way) is finished when identical and left alone when not."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.root = self.base / "departments"
+        for top in (self.root / "marketing", self.root / "marketing-growth" / "marketing"):
+            _write(top / "roles" / "cmo.md", "cmo\n")
+            _write(top / "sops" / "plan.json", '{"a":1}\n')
+            (top / "empty-dir").mkdir()
+        # a normal, not-yet-moved specialty alongside the half-moved one
+        _write(self.root / "video" / "sops" / "editor.json", '{"v":1}\n')
+        self.log = self.base / "reindexed.log"
+        self.reindex = self.base / "fake_reindex.sh"
+        self.reindex.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$2"\n', encoding="utf-8")
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.receipt = self.base / "receipt.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(self.root),
+               "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                       shlex.quote(str(self.log))),
+               "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health)),
+               "--receipt", str(self.receipt)] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def _snapshot(self):
+        return sorted((str(p.relative_to(self.root)), p.is_symlink(),
+                       p.read_bytes() if p.is_file() and not p.is_symlink() else None)
+                      for p in self.root.rglob("*"))
+
+    def test_identical_half_moved_folder_is_finished(self):
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        link = self.root / "marketing"
+        self.assertTrue(link.is_symlink(), "old name must become a link")
+        self.assertEqual(str(link.readlink()), "marketing-growth/marketing", "link must stay relative")
+        self.assertEqual((link / "roles" / "cmo.md").read_text(), "cmo\n")
+        self.assertTrue((self.root / "marketing-growth" / "marketing" / "empty-dir").is_dir())
+        # the plain move in the same tree still happened, and nothing is left aside
+        self.assertTrue((self.root / "video").is_symlink())
+        self.assertEqual([p.name for p in self.root.iterdir() if "reconcile" in p.name], [])
+        receipt = json.loads(self.receipt.read_text())
+        self.assertTrue(receipt["ok"], receipt)
+        self.assertEqual([m["specialty"] for m in receipt["reconciled"]], ["marketing"])
+        self.assertEqual(receipt["notConsolidated"], [])
+
+    def test_reconcile_is_idempotent(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        snapshot = self._snapshot()
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self._snapshot(), snapshot)
+
+    def test_check_mode_reports_reconcile_and_touches_nothing(self):
+        snapshot = self._snapshot()
+        out = self._run()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("WOULD RECONCILE", out.stdout)
+        self.assertEqual(self._snapshot(), snapshot)
+        self.assertFalse(self.receipt.exists())
+
+    def test_differing_file_keeps_both_and_names_the_path(self):
+        _write(self.root / "marketing" / "roles" / "cmo.md", "edited by the client\n")
+        snapshot = self._snapshot()
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("NOT CONSOLIDATED", out.stderr)
+        self.assertIn(str(pathlib.Path("roles") / "cmo.md"), out.stderr)
+        self.assertEqual(self._snapshot(), snapshot, "both folders must stay untouched, nothing moved")
+        receipt = json.loads(self.receipt.read_text())
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["notConsolidated"][0]["specialty"], "marketing")
+        self.assertIn("roles/cmo.md (differs)", receipt["notConsolidated"][0]["differing"])
+
+    def test_extra_file_on_either_side_is_a_difference(self):
+        _write(self.root / "marketing" / "notes" / "only-old.md", "old\n")
+        _write(self.root / "marketing-growth" / "marketing" / "only-new.md", "new\n")
+        snapshot = self._snapshot()
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        differing = json.loads(self.receipt.read_text())["notConsolidated"][0]["differing"]
+        self.assertIn("only-new.md (only in the new folder)", differing)
+        self.assertIn("notes (only in the old folder)", differing)
+        self.assertEqual(self._snapshot(), snapshot)
+
+    def test_check_mode_reports_not_consolidated_paths(self):
+        _write(self.root / "marketing" / "sops" / "plan.json", '{"a":2}\n')
+        snapshot = self._snapshot()
+        out = self._run()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("NOT CONSOLIDATED", out.stdout)
+        self.assertIn("sops/plan.json (differs)", out.stdout)
+        self.assertEqual(self._snapshot(), snapshot)
+
+    def test_link_targets_are_compared_not_followed(self):
+        os.symlink("roles/cmo.md", str(self.root / "marketing" / "alias"))
+        os.symlink("sops/plan.json", str(self.root / "marketing-growth" / "marketing" / "alias"))
+        self.assertEqual(migrate.compare_trees(self.root / "marketing",
+                                               self.root / "marketing-growth" / "marketing"),
+                         ["alias (differs)"])
+
+    def test_a_file_edited_after_the_plan_blocks_the_reconcile(self):
+        plain, reconciles, blocked = migrate.split_moves(migrate.plan_moves(self.root))
+        self.assertEqual([m["specialty"] for m in reconciles], ["marketing"])
+        _write(self.root / "marketing" / "roles" / "cmo.md", "edited after the plan\n")
+        self.assertEqual(migrate._apply_reconciles(self.root, reconciles), [])
+        self.assertTrue((self.root / "marketing").is_dir())
+        self.assertFalse((self.root / "marketing").is_symlink())
 
 
 if __name__ == "__main__":

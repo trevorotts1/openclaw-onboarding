@@ -1,3 +1,9 @@
+## [Unreleased]  -  2026-12-08  -  ONB-DEPTREE-RECONCILE: finish half-moved department trees safely
+
+- Seen on the operator Mac Mini (`~/clawd/zero-human-company/testco/departments`, 34 moves): the old folder and the new folder both existed, so `migrate-departments-to-ten.py --apply` refused every update ("destination already exists or nests inside its own source") and never repaired the tree.
+- `migrate-departments-to-ten.py` now compares each such pair byte for byte (file contents, link targets, empty folders; nothing followed). Identical: the move is finished and the old name becomes the same relative link a normal move leaves (`reconciled` in the receipt; the old copy is renamed aside first and put back if the link cannot be made). Anything differs: both folders stay untouched, the tree is reported `NOT CONSOLIDATED` with the exact differing paths (`notConsolidated` in the receipt and in check mode), nothing in the tree moves, exit 2 as before. Only a verified byte-identical duplicate is ever removed; client content is never deleted. The dry-copy digest proof drops the identical duplicates before it compares, so the completion digest is still proven unchanged.
+- Tests: `test_migrate_departments_to_ten.py` gains `TestHalfMovedTreeReconcile` (8 tests; 8 of them fail on main). Not merged, not deployed, not run on any box.
+
 ## [Unreleased]  -  2026-12-08  -  ONB-TENANTIDS: the update fills the empty tenant identity settings from the one public registry entry
 
 - Seen on the operator Mac Mini: the Command Center's `.env.local` had a complete `kind: "self"` entry for its public host in `MC_TENANT_REGISTRY_JSON`, but `MC_TENANT_ID`, `MC_COMPANY_ID`, `MC_INSTALLATION_ID` and `MC_TENANT_PUBLIC_URL` were empty, so the update's tenantReadiness phase reported "tenantId, companyId, installationId missing".

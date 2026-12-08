@@ -35,6 +35,19 @@ the same moves on the copy, and compares the completion digest of every version
 nothing, re-indexes nothing, and writes a receipt with ``refused: true``. That
 is the guarantee that no finished client is un-finished by the regroup.
 
+Half-moved trees: when the old folder ``departments/<specialty>`` AND the new
+folder ``departments/<department>/<specialty>`` both exist as real folders, the
+two are compared byte for byte (every file's contents, every link's target,
+empty folders included, nothing followed). Identical: the move is finished by
+leaving the old name as the same relative link a normal move leaves (the old
+copy is renamed aside, the link made, and only then the verified-identical
+aside copy removed; any failure puts the old folder back). Anything differs
+(a changed or extra file on either side): BOTH folders are left untouched, the
+tree is reported as ``NOT CONSOLIDATED`` with the exact differing paths
+(``notConsolidated`` in the receipt), nothing in the tree moves, and the run
+exits 2. Nothing a client wrote is ever deleted: only a byte-identical
+duplicate is removed.
+
 Idempotent: a second ``--apply`` finds no moves, changes nothing, and passes the
 same digest proof.
 
@@ -65,6 +78,7 @@ and ``/data/.openclaw``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -428,7 +442,116 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
 
 
 def find_conflicts(moves):
-    return [m for m in moves if Path(m["to"]).exists()]
+    return [m for m in moves if Path(m["to"]).exists() or Path(m["to"]).is_symlink()]
+
+
+def _tree_inventory(top):
+    """Every path under ``top`` -> ("dir",) / ("file", sha256) / ("link", target).
+
+    Nothing is followed: a symbolic link is compared by where it points, never
+    by what it points at. Anything that is not a folder, file or link is
+    ("other",), which never compares equal.
+    """
+    top = Path(top)
+    inventory = {}
+    for current, dirs, files in os.walk(str(top), followlinks=False):
+        here = Path(current)
+        for name in list(dirs) + list(files):
+            path = here / name
+            rel = str(path.relative_to(top))
+            if path.is_symlink():
+                inventory[rel] = ("link", os.readlink(str(path)))
+                if name in dirs:
+                    dirs.remove(name)
+            elif path.is_dir():
+                inventory[rel] = ("dir",)
+            elif path.is_file():
+                digest = hashlib.sha256()
+                with open(str(path), "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                inventory[rel] = ("file", digest.hexdigest())
+            else:
+                inventory[rel] = ("other", str(path))
+    return inventory
+
+
+def compare_trees(old, new):
+    """Paths (relative) where the two folders differ; empty when byte-identical.
+
+    Both folders must be real folders (not links). A top-level problem is
+    reported as ``"."``.
+    """
+    old, new = Path(old), Path(new)
+    if old.is_symlink() or new.is_symlink() or not old.is_dir() or not new.is_dir():
+        return ["."]
+    a, b = _tree_inventory(old), _tree_inventory(new)
+    differing = []
+    for rel in sorted(set(a) | set(b)):
+        if a.get(rel) is None:
+            differing.append("%s (only in the new folder)" % rel)
+        elif b.get(rel) is None:
+            differing.append("%s (only in the old folder)" % rel)
+        elif a[rel] != b[rel] or a[rel][0] == "other":
+            differing.append("%s (differs)" % rel)
+    return differing
+
+
+def split_moves(moves):
+    """(plain moves, reconciles, not_consolidated).
+
+    A move whose destination already exists is a half-moved folder. When old
+    and new hold byte-identical content it is a reconcile (finish the move);
+    anything else is not consolidated and is reported with the exact differing
+    paths. Self-nesting moves stay in ``find_self_nesting``'s hands and are
+    reported as not consolidated too.
+    """
+    nested = {m["specialty"] for m in find_self_nesting(moves)}
+    plain, reconciles, blocked = [], [], []
+    for move in moves:
+        dst = Path(move["to"])
+        if move["specialty"] in nested:
+            blocked.append(dict(move, differing=["destination nests inside its own source"]))
+        elif not (dst.exists() or dst.is_symlink()):
+            plain.append(move)
+        else:
+            differing = compare_trees(move["from"], dst)
+            if differing:
+                blocked.append(dict(move, differing=differing))
+            else:
+                reconciles.append(move)
+    return plain, reconciles, blocked
+
+
+def _reconcile_one(root, move):
+    """Finish one half-moved folder: old real folder -> relative link.
+
+    The old folder is first renamed aside (same parent, so it is one atomic
+    step and nothing is lost if the link cannot be made), then the link is made,
+    then the verified-identical aside copy is removed. On any failure the old
+    folder is put back.
+    """
+    old = Path(move["from"])
+    aside = old.with_name(".%s.reconcile-%d" % (old.name, os.getpid()))
+    os.rename(str(old), str(aside))
+    try:
+        os.symlink(move["relative_target"], str(old))
+    except OSError:
+        os.rename(str(aside), str(old))
+        raise
+    shutil.rmtree(str(aside))
+
+
+def _apply_reconciles(departments_root, reconciles):
+    done = []
+    for move in reconciles:
+        # Re-check immediately before touching anything: the client may have
+        # edited a file since the plan.
+        if compare_trees(move["from"], move["to"]):
+            continue
+        _reconcile_one(departments_root, move)
+        done.append(move)
+    return done
 
 
 def find_self_nesting(moves):
@@ -485,13 +608,25 @@ def digest_map(root, versions=DIGEST_VERSIONS):
     return {str(v): wc.artifact_digest(root, v) for v in versions}
 
 
-def _dry_copy_digests(departments_root, moves, versions):
+def _dry_copy_digests(departments_root, moves, versions, reconciles=()):
+    """(baseline, after) digests of a dry copy.
+
+    With reconciles, the baseline is taken after the verified byte-identical old
+    copies are dropped from the dry copy: they are duplicates of the new folder,
+    so dropping them is content-neutral, and the old and new spelling of one
+    file must not be counted twice.
+    """
     root = Path(departments_root)
     parent = root.parent
     with tempfile.TemporaryDirectory(prefix=".wf05-drycopy-", dir=str(parent)) as tmp:
         copy = Path(tmp) / root.name
         shutil.copytree(root, copy, symlinks=True, copy_function=_link_or_copy)
+        for move in reconciles:
+            shutil.rmtree(str(copy / move["specialty"]))
         before = digest_map(copy, versions)
+        for move in reconciles:
+            dst = copy / move["specialty"]
+            os.symlink(move["relative_target"], str(dst))
         _apply_moves_to_copy(copy, moves)
         after = digest_map(copy, versions)
     return before, after
@@ -707,7 +842,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     preserved = []
     refused_departments = []
-    moves = plan_moves(root, preserved, refused_departments)
+    all_moves = plan_moves(root, preserved, refused_departments)
+    moves, reconciles, not_consolidated = split_moves(all_moves)
     repairs = plan_repairs(root)
     receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
     if apply and _receipt_breaks_digest(root, receipt_path):
@@ -719,19 +855,29 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
+                              "reconciles": reconciles,
+                              "notConsolidated": not_consolidated,
                               "repairs": repairs,
                               "preservedInPlace": preserved,
                               "refusedDepartments": refused_departments}, indent=2))
         else:
             for move in moves:
                 print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
+            for move in reconciles:
+                print("WOULD RECONCILE %s -> %s (byte-identical; old folder becomes a link)"
+                      % (move["from"], move["to"]))
+            for blocked in not_consolidated:
+                print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
+                      % (blocked["from"], blocked["to"]))
+                for item in blocked["differing"]:
+                    print("  %s" % item)
             for kept in preserved:
                 print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
             for refused_entry in refused_departments:
                 print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
             for repair in repairs:
                 print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
-            pending = len(moves) + len(repairs)
+            pending = len(moves) + len(reconciles) + len(not_consolidated) + len(repairs)
             print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
@@ -742,17 +888,18 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
-        if not moves and not repairs and _receipt_says_rebind_pending(receipt_path):
+        pending_all = moves or reconciles or not_consolidated or repairs
+        if not pending_all and _receipt_says_rebind_pending(receipt_path):
             return 6
-        if not moves and not repairs and repointed_workspaces(root)[0]:
+        if not pending_all and repointed_workspaces(root)[0]:
             # A tree moved by an earlier run (before the rebind existed) whose
             # OpenClaw records are still repointed: --apply rebinds them.
             if not json_out:
                 print("workspace rebind pending")
             return 6
-        if not moves and not repairs and _receipt_says_reindex_pending(receipt_path):
+        if not pending_all and _receipt_says_reindex_pending(receipt_path):
             return 4
-        return 1 if (moves or repairs) else 0
+        return 1 if pending_all else 0
 
     receipt = {
         "version": 1,
@@ -762,6 +909,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "ok": False,
         "refused": False,
         "moves": moves,
+        "reconciles": reconciles,
+        "notConsolidated": not_consolidated,
         "repairs": repairs,
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
@@ -771,16 +920,20 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "embeddingHealth": None,
     }
 
-    conflicts = find_conflicts(moves) + find_self_nesting(moves)
-    if conflicts:
-        receipt["conflicts"] = [m["to"] for m in conflicts]
-        receipt["error"] = "destination already exists or nests inside its own source; refusing to merge or overwrite"
+    if not_consolidated:
+        receipt["conflicts"] = [m["to"] for m in not_consolidated]
+        receipt["error"] = ("not consolidated: old and new folder both exist and differ (or nest inside "
+                            "each other); both left untouched, nothing moved; refusing to merge or overwrite")
         receipt["finishedAt"] = _now()
         _write_receipt(receipt_path, receipt)
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        for blocked in not_consolidated:
+            print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+            for item in blocked["differing"]:
+                print("    %s" % item, file=sys.stderr)
         return 2
 
-    before, after = _dry_copy_digests(root, moves, versions)
+    before, after = _dry_copy_digests(root, moves, versions, reconciles)
     receipt["digests"]["before"] = before
     if before != after:
         receipt["refused"] = True
@@ -791,6 +944,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
 
     _apply_moves(root, moves)
+    receipt["reconciled"] = _apply_reconciles(root, reconciles)
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:
@@ -818,7 +972,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     # OpenClaw 2026.12.x: a moved folder that an agent workspace was set up in is
     # "repointed" until its saved records are rebound (see the module docstring).
     rebind = rebind_workspaces(root, rebind_cmd, rebind_timeout,
-                               moved=bool(moves) or bool(receipt.get("repaired")))
+                               moved=bool(moves) or bool(receipt.get("repaired")) or bool(receipt["reconciled"]))
     receipt["workspaceRebind"] = rebind
     receipt["workspaceRebindPending"] = rebind["pending"]
 
@@ -830,7 +984,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if receipt["workspaceRebindPending"]:
         print("moved %d department folder(s); OpenClaw workspace rebind PENDING (%s): the agents of these "
               "folders refuse messages until it is done; receipt %s"
-              % (len(moves), rebind["reason"], receipt_path), file=sys.stderr)
+              % (len(moves) + len(receipt["reconciled"]), rebind["reason"], receipt_path), file=sys.stderr)
         for alias in rebind["after"]:
             print("  workspace still repointed: %s" % alias, file=sys.stderr)
         for line in rebind["output"]:
@@ -841,13 +995,13 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         pass
     elif receipt["reindexPending"]:
         print("moved %d department folder(s); re-index PENDING (rc=%s%s); receipt %s"
-              % (len(moves), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
+              % (len(moves) + len(receipt["reconciled"]), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
                  receipt_path), file=sys.stderr)
     elif health_rc != 0:
         print("moved %d department folder(s); embedding health FAILED (rc=%s); receipt %s"
-              % (len(moves), health_rc, receipt_path), file=sys.stderr)
+              % (len(moves) + len(receipt["reconciled"]), health_rc, receipt_path), file=sys.stderr)
     else:
-        print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
+        print("moved %d department folder(s); receipt %s" % (len(moves) + len(receipt["reconciled"]), receipt_path))
 
     # F-03 exit codes: 0 moved and re-indexed, 4 moved but re-index pending,
     # 5 moved but embedding health failed, 6 moved but OpenClaw's workspace
