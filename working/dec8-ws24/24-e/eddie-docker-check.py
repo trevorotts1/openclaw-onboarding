@@ -133,7 +133,12 @@ def do_check(result_file, host, state_dir):
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         txt = (p.stdout or "") + (p.stderr or "")
         rec["rc"] = p.returncode
-        if "DOCKER_OK" not in txt:
+        if "DOCKER_OK" not in txt and "DOCKER_DOWN" not in txt:
+            # neither marker came back: the ssh itself failed (unreachable, auth, DNS). That is UNREAD,
+            # never "Docker is down on Eddie" - an offline box is not a broken Docker.
+            rec.update(status="UNREAD", detail="could not run the check on Eddie (rc=%s): %s"
+                       % (p.returncode, txt.strip()[-300:] or "no output"))
+        elif "DOCKER_OK" not in txt:
             rec.update(status="NOT_OK", detail="Docker not healthy on Eddie: %s" % (txt.strip()[-300:] or "no output"))
         elif "EDDIE_IMAGE_OK" not in txt:
             rec.update(status="NOT_OK", detail="image %s could not run on Eddie: %s" % (image, txt.strip()[-300:]))

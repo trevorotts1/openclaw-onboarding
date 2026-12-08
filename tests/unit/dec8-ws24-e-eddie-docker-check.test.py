@@ -112,6 +112,17 @@ def main():
     r = run("--check-one", bad, "--live", "--room-dir", room, "--state-dir", os.path.join(tmp, "s3"), env=env_live)
     check("a result with no repo reads UNREAD", "UNREAD" in r.stdout + r.stderr, r.stdout[-300:])
 
+    # 5. an unreachable box is UNREAD, never "Docker not healthy": an ssh that fails prints no marker
+    deadbin = os.path.join(tmp, "deadbin")
+    os.makedirs(deadbin, exist_ok=True)
+    dead = os.path.join(deadbin, "ssh")
+    with open(dead, "w") as fh:
+        fh.write("#!/bin/sh\necho 'ssh: connect to host: Operation timed out' >&2\nexit 255\n")
+    os.chmod(dead, 0o755)
+    env_dead = dict(env_live, PATH=deadbin + os.pathsep + env.get("PATH", ""))
+    r = run("--check-one", res, "--live", "--room-dir", room, "--state-dir", os.path.join(tmp, "s4"), env=env_dead)
+    check("an unreachable Eddie reads UNREAD (not NOT_OK, not OK)", "UNREAD" in r.stdout + r.stderr, r.stdout[-300:])
+
     print("\nRESULT " + ("PASS" if not failures else "FAIL (%d)" % len(failures)))
     return 0 if not failures else 1
 
