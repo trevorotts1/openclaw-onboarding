@@ -38,10 +38,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "guard-department-runtime-parity.py"
 
-import importlib.util as _ilu
-_spec = _ilu.spec_from_file_location("guard_dept_parity_core", SCRIPT)
-_guard = _ilu.module_from_spec(_spec)
-_spec.loader.exec_module(_guard)
+def _guard_module():
+    """The guard as a module -- imported lazily so this file RUNS on main.
+
+    On main the guard has no core-v1 helpers; a top-level import would abort
+    the whole file with AttributeError and hide the real result. Imported here,
+    g1 fails on its own assertions (main fails 47 of the 48 fixture rows) and
+    g3 still proves today's behaviour is intact.
+    """
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("guard_dept_parity_core", SCRIPT)
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 EX_OK = 0
 EX_MISMATCH = 1
@@ -134,7 +143,9 @@ def test_g1_converted_48_specialty_rows_11_heads_passes():
         res = _run(db, config, "--json")
         out = res.stdout + res.stderr
         payload = json.loads(res.stdout)
-        assert res.returncode == EX_OK, f"a converted box must PASS\n{out}"
+        assert res.returncode == EX_OK, (
+            f"a converted box must PASS; this guard failed "
+            f"{len(payload.get('mismatches') or [])} of {payload.get('checked')} rows\n{out}")
         assert payload["checked"] == 48, payload
         assert payload["mismatches"] == [], payload
         assert payload.get("roster_model") == "core-v1", payload
@@ -145,13 +156,14 @@ def test_g1_converted_48_specialty_rows_11_heads_passes():
         # 'general' resolves through the shipped table, not a guessed dept-general.
         assert payload["department_head_matches"], payload
 
-        head_map = _guard.load_core_head_map()
-        assert _guard.head_agent_for_group("general", head_map) == GENERAL_HEAD, head_map
-        assert _guard.head_agent_for_group("General", head_map) == GENERAL_HEAD, head_map
-        assert _guard.head_agent_for_group("Marketing & Growth", head_map) == \
+        guard = _guard_module()
+        head_map = guard.load_core_head_map()
+        assert guard.head_agent_for_group("general", head_map) == GENERAL_HEAD, head_map
+        assert guard.head_agent_for_group("General", head_map) == GENERAL_HEAD, head_map
+        assert guard.head_agent_for_group("Marketing & Growth", head_map) == \
             DEPARTMENTS["marketing-growth"]["agent"], head_map
-        assert _guard.head_agent_for_group("my-own-team", head_map) is None, head_map
-        assert _guard.head_agent_for_group("", head_map) is None, head_map
+        assert guard.head_agent_for_group("my-own-team", head_map) is None, head_map
+        assert guard.head_agent_for_group("", head_map) is None, head_map
 
         text = _run(db, config)
         assert text.returncode == EX_OK, text.stdout + text.stderr
