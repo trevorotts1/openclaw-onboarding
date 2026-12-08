@@ -284,14 +284,14 @@ GENERAL_SPECIALTIES = {"general-task": "operations-delivery/general-task"}
 
 
 def plan_general_move(departments_root):
-    """WS4 Part B item 1: the move of General Task into the General folder.
+    """WS4 Part B item 1: General Task at its ten-layout spelling into General.
 
     ``operations-delivery/general-task`` becomes ``general/general-task`` with the
-    old path left as the relative link every other move leaves. The General
-    folder carries the container marker the ten department folders earn from
-    their children: general-task's PHYSICAL home is operations-delivery, so
-    without the marker nothing would recognise ``general`` as a department and a
-    finished build's digest would change.
+    old spelling left as the relative link every other move leaves. (A folder at
+    a top-level spelling is planned by ``plan_moves`` itself, which sends it to
+    the same place.) The General folder carries the container marker so the
+    department segment is stripped from every canonical path exactly as before,
+    which is what keeps a finished build's completion digest unchanged.
     """
     root = Path(departments_root)
     move = None
@@ -300,31 +300,28 @@ def plan_general_move(departments_root):
         if old.is_symlink():
             continue
         new = root / GENERAL_DEPARTMENT / specialty
-        if not old.is_dir():
-            if new.is_dir() and not new.is_symlink():
-                # a run was killed after the rename and before the link: the
-                # files are at the new path and the old spelling opens nothing
-                move = {
-                    "specialty": specialty,
-                    "department": GENERAL_DEPARTMENT,
-                    "from": str(old),
-                    "from_relative": old_relative,
-                    "to": str(new),
-                    "relative_target": os.path.relpath(str(new), str(old.parent)),
-                    "general": True,
-                    "link_only": True,
-                }
+        if not old.is_dir() and new.is_dir() and not new.is_symlink():
+            # a killed run moved the folder and never left the link
+            move = _general_move(old, old_relative, new, link_only=True)
             continue
-        move = {
-            "specialty": specialty,
-            "department": GENERAL_DEPARTMENT,
-            "from": str(old),
-            "from_relative": old_relative,
-            "to": str(new),
-            "relative_target": os.path.relpath(str(new), str(old.parent)),
-            "general": True,
-        }
+        if not old.is_dir():
+            continue
+        move = _general_move(old, old_relative, new, link_only=False)
     return move
+
+
+def _general_move(old, old_relative, new, link_only):
+    """One planned General step: the folder into ``new``, the old path a link."""
+    return {
+        "specialty": new.name,
+        "department": GENERAL_DEPARTMENT,
+        "from": str(old),
+        "from_relative": old_relative,
+        "to": str(new),
+        "relative_target": os.path.relpath(str(new), str(old.parent)),
+        "general": True,
+        "link_only": link_only,
+    }
 
 
 def _general_container(root):
@@ -437,8 +434,21 @@ def folder_report(departments_root):
 
 
 def old_path_for(departments_root, specialty):
-    """Where this tool left a specialty's old-path link (root-relative)."""
-    return Path(departments_root) / GENERAL_SPECIALTIES.get(specialty, specialty)
+    """Where this tool left a specialty's old-path link (root-relative).
+
+    General Task is the one specialty whose old spelling depends on whether the
+    General move has happened: before it the folder lives at the top level, after
+    it the top-level path is the link and the folder it replaced is
+    ``operations-delivery/general-task``. A tree still in the old spelling must
+    never have an ``operations-delivery/general-task`` link invented for it.
+    """
+    root = Path(departments_root)
+    if specialty in GENERAL_SPECIALTIES:
+        if (root / GENERAL_DEPARTMENT / specialty).is_dir() \
+                and not (root / GENERAL_DEPARTMENT / specialty).is_symlink():
+            return root / GENERAL_SPECIALTIES[specialty]
+        return root / specialty
+    return root / specialty
 
 
 def is_preserved_name(name):
@@ -470,10 +480,11 @@ def plan_moves(departments_root, preserved=None, refused=None):
     one department — recorded in ``refused`` and left alone — while the rest of
     the tree still migrates.
 
-    WS4 Part B item 1: ``general-task`` becomes a move into the General folder
-    (``general/general-task``) whenever it still lives as a real folder at its
-    old spelling. The old spelling is left as the same relative link every other
-    move leaves, so every path that pointed at it still opens.
+    WS4 Part B item 1: ``general-task`` is planned into the General folder from
+    whichever spelling the tree has it at. The General folder always carries the
+    container marker, so the department segment is stripped from every canonical
+    path exactly as it was before the move and a finished build's completion
+    digest cannot change.
     """
     root = Path(departments_root)
     ids = set(department_layout.department_ids())
@@ -503,7 +514,9 @@ def plan_moves(departments_root, preserved=None, refused=None):
             "from": str(entry),
             "from_relative": entry.name,
             "to": str(root / department / entry.name),
-            "relative_target": "%s/%s" % (department, entry.name),
+            "relative_target": os.path.relpath(str(root / department / entry.name),
+                                               str(entry.parent)),
+            "general": entry.name in GENERAL_SPECIALTIES,
         })
     return moves
 
