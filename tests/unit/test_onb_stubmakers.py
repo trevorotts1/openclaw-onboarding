@@ -28,6 +28,7 @@ SCRIPTS = BLUEPRINT / "scripts"
 
 # The library the repo ships, never a box's installed copy.
 os.environ["ROLE_LIBRARY_PATH"] = str(BLUEPRINT)
+os.environ.setdefault("OPENCLAW_PLATFORM", "mac")  # a bare CI runner has no ~/.openclaw
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ROOT / "shared-utils"))
 

@@ -586,7 +586,7 @@ def main(argv=None):
             company = get_openclaw_paths().get("company_dir")
             if company:
                 departments_dir = str(Path(company) / "departments")
-        except Exception:
+        except (Exception, SystemExit):  # detect_platform exits when no platform is found
             pass
 
     if a.deterministic_only:
