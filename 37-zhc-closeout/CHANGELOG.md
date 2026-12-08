@@ -1,4 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
+
+- `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
+- `scripts/test-closeout-fin-a-delivery.sh`: C2b delivery-verification stub now writes the exact artifact digest and every delivered slot (as `test-closeout-without-notion.sh` does) so C2b asserts `done`; new C8 proves the per-state summary with the real sender.
+- `run-closeout.sh`: removed dead code, the `telegram-preflight` skip branch, the leftover pre-step `STEP_VISUAL_STATUS` block and the uncalled `fail_closeout`.
+
 ## v13.2.26 - 2026-12-07 - FIN-A independent-QC round 3
 
 - A FINALIZED hold is never delivered: `run-closeout.sh` re-derives the held list (live `.qualityHeld` plus every `.closeoutFinalizedHolds` key) on every send, and `send-telegram-celebration.sh` also reads the finalized ledger itself.
