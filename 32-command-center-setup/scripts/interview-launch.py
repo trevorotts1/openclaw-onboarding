@@ -10,6 +10,7 @@ from workforce_state import read, update, atomic_write, lock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared-utils"))
 from canonical_slug import canonical_dept_slug
 from service_env import read_env, encode_assignment
+from private_host import is_private_host
 
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -293,7 +294,7 @@ def register_access(path, app, fetch=None):
             raise ValueError('public host is not registered to this installation; run provision first')
         # Loopback aliases registered to the same installation carry the same identity.
         ident = {k: reg.get(k) for k in ('kind','tenantId','companyId','installationId')}
-        hosts = [host] + [h for h in ('localhost','127.0.0.1','[::1]') if h != host and isinstance(registry.get(h), dict)
+        hosts = [host] + [h for h in registry if h != host and is_private_host(h) and isinstance(registry.get(h), dict)
                           and all(registry[h].get(k) == v for k, v in ident.items())]
         if all(registry[h].get('issuer') and registry[h].get('audience') for h in hosts): return False
         status, location = (fetch or access_login)(origin)
