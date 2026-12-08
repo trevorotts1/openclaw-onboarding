@@ -863,7 +863,12 @@ oc_bounded_run() {
     return $?
   fi
   diag="${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}/.onboarding-qc-diagnostics/bounded/$kind"
-  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script -- "$@"
+  # --stdout: the helper keeps the child's output in private diagnostics AND
+  # replays it to our stdout/stderr. Every caller already redirects that into
+  # the roll log and prints its "cause (last 12 lines)" from it; without the
+  # replay those cause lines were always EMPTY ("Installer cause:" then
+  # nothing), which hid the real reason an installer or verify.sh failed.
+  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script --stdout -- "$@"
 }
 #=== END BOUNDED-CHILD-V1 ===
 
@@ -6735,7 +6740,7 @@ _ocs_tree_compare() {
   fi
   _out="$(diff -rq \
             -x '.git' -x '__pycache__' -x '*.pyc' -x '*.pyo' -x '.DS_Store' \
-            -x '*.bak' -x '*.bak-*' -x '.wired-*' \
+            -x '*.bak' -x '*.bak-*' -x '.wired-*' -x '.needs-client-input' \
             "$_src" "$_dst" 2>/dev/null || true)"
   [ -n "$_out" ] || return 0
   while IFS= read -r _line; do
@@ -10347,6 +10352,19 @@ PYEOF
       fi
       if [ "$_installer_rc" = "0" ]; then
         echo "    Installer OK: $SKILL_NAME"
+        # the client has since supplied the input: drop the stale marker
+        rm -f "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
+      elif [ "$_installer_rc" = "78" ]; then
+        # EX_CONFIG: the installer ran to the end and reports that the ONLY thing
+        # missing is something the CLIENT must supply (a key, an account, a
+        # sign-in). That is not a broken install, so it must not withhold the
+        # sentinel: a withheld sentinel makes every roll's content recheck report
+        # wired-sentinels-incomplete and fall through to a full content sync (rm -rf
+        # plus cp -r of every skill) for a problem no re-install can ever fix.
+        # Say so plainly, keep the cause on disk, and wire the skill.
+        echo "    Installer needs CLIENT INPUT for $SKILL_NAME (rc=78) -- nothing is broken; the client must supply what the lines above name. Recorded as waiting on the client, .wired sentinel written, NOT retried as a failure"
+        # .needs-client-input is excluded from the content digest (scripts/skill-content-hash.sh), so it cannot fail the A3 gate
+        { date -u +%Y-%m-%dT%H:%M:%SZ; echo "$SKILL_NAME installer rc=78: waiting on client-supplied input (see the roll log)"; } > "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
       elif [ "$_installer_rc" = "124" ]; then
         _INSTALLER_FAILED=1
         echo "    Installer TIMED OUT for $SKILL_NAME after ${_inst_secs:-?}s (rc=124) -- child and descendants killed, files kept, recorded UNVERIFIED, .wired sentinel withheld, will retry next roll"

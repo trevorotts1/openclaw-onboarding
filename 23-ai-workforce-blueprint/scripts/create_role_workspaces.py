@@ -1769,6 +1769,23 @@ When a new SOP is added, append a line to the table below.
 V21_REQUIRED = ["IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md", "how-to.md"]
 V21_SYMLINKS = ["TOOLS.md", "USER.md"]
 
+def _inside_role_folder(path):
+    """True when ``path`` sits directly inside a ROLE folder (a director's
+    ``SOP/``, the Master Orchestrator's ``media/``). Such a folder is the role's
+    own content and must never be augmented as a role of its own."""
+    parent = Path(path).parent
+    if parent.name.lower() == "master-orchestrator":
+        return True
+    try:
+        _here = str(Path(__file__).resolve().parent)
+        if _here not in sys.path:
+            sys.path.insert(0, _here)
+        import department_layout as _dl
+        return _dl.is_role_folder(parent)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def augment_role_folder(role_path, workspace_root, role_metadata=None):
     """
     Add v2.1 files to an existing role folder if missing. Idempotent.
@@ -1780,6 +1797,9 @@ def augment_role_folder(role_path, workspace_root, role_metadata=None):
 
     if not role_path.is_dir():
         return {"written": [], "symlinked": [], "error": f"not a directory: {role_path}"}
+    if _inside_role_folder(role_path):
+        return {"written": [], "symlinked": [],
+                "skipped": f"inside a role folder, not a role: {role_path}"}
 
     role_slug = role_path.name
     # Strip leading numeric prefix like "00-" or "12-"
@@ -1987,7 +2007,7 @@ def augment_all_existing_role_folders(dept_path, workspace_root, dry_run=False):
     # gate then failed it as an unmaterialized role (see _is_sops_library_dir).
     SKIP_NAMES = {"memory", "devils-advocate", "_archive", "_index",
                   "_compliance_audit", "_pending_rewrite", "_stage1_drafts",
-                  "sops", "scripts", "roles", "_drafts", "artifacts",
+                  "sops", "sop", "scripts", "roles", "_drafts", "artifacts",
                   "templates", "assets", "intake", "runs", "fish-audio",
                   "release-matrix", "contract"}
 
@@ -1997,6 +2017,8 @@ def augment_all_existing_role_folders(dept_path, workspace_root, dry_run=False):
             continue
         if entry.name.lower() in SKIP_NAMES or entry.name.startswith("."):
             continue
+        if _inside_role_folder(entry):
+            continue  # dept_path is itself a role folder: its children are not roles
         # Defense-in-depth: also skip a SOP-library container regardless of exact
         # name-set membership (covers any future named-set SOP dept).
         if _is_sops_library_dir(entry):

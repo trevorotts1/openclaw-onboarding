@@ -509,6 +509,15 @@ fi
 REL_ID="$(jget "$P/active.json" releaseId)"
 REL_PATH="$(jget "$P/active.json" releasePath)"
 NODE_EXE="$(jget "$P/active.json" nodeExecutable)"
+# active.json keeps the Node it was first built with. When that Node has since
+# been removed (an nvm version that was uninstalled, a brew upgrade), the
+# idempotent build keeps the dead path and every later run died here at the
+# --check below with "does not load" although a good Node (the one resolved
+# above, $NODE) is sitting right there. Use the resolved Node instead and say so.
+if [ -n "$NODE_EXE" ] && [ ! -x "$NODE_EXE" ]; then
+  say "NOTE active.json records Node $NODE_EXE which no longer exists; using the resolved Node $NODE for the entry check and the launchers"
+  NODE_EXE="$NODE"
+fi
 DATA_DIR="$(jget "$P/active.json" dataDir)"
 if [ -z "$REL_ID" ] || [ ! -f "$REL_PATH/scripts/service-launch.mjs" ] || [ ! -f "$REL_PATH/node_modules/tsx/dist/cli.mjs" ] || [ ! -f "$REL_PATH/dist/blackceo-council.mjs" ] || [ -z "$NODE_EXE" ]; then
   say "NOT_READY RUNTIME_BUILD_FAILED active.json does not describe a usable release (id=$REL_ID path=$REL_PATH; the release must carry dist/blackceo-council.mjs)"

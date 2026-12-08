@@ -1,3 +1,7 @@
+## [v27.1.116] - 2026-12-07 - the maintenance-cron installers read a full cron list on Docker boxes
+
+- On Docker client boxes `openclaw cron list --all --json` is over 200 KB. The four maintenance-cron installers, `lib-cron-presence.sh` and `check-agent-browser-reaper-schedule.sh` handed that JSON to Python in an environment variable, and Linux refuses one environment string over 128 KB ("Argument list too long"). Every job read as unknown, the aggregate installer exited 3, and the roll withheld the skill's sentinel on every roll. The list now travels on file descriptor 3. No schedule or behaviour change otherwise.
+
 ## [v27.1.114] - 2026-12-01 - embedded KIE prompt enforcer regenerated
 
 - `tools/_kie_prompt_enforcer_embedded.py` regenerated from `shared-utils/kie_prompt_enforcer.py` (adds the omnihuman-2-0 limit) so the embedded-copy lock test passes. No other change.
