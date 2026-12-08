@@ -1,5 +1,9 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.89 - 2026-12-07 - fix(32): the watchdog cron lookup reads a cron list larger than one environment string
+
+- `cc_watchdog_cron_lookup` passed `openclaw cron list --all --json` to Python in an environment variable; on Linux a string over 128 KB cannot be passed, so a big list read as unknown. It now travels on file descriptor 3. No other change.
+
 ## Unreleased - 2026-11-18 - fix(32): tenant readiness probe sends an explicit User-Agent, survives a Cloudflare edge 403, and the final installer call reads the client's own .env.local
 
 `verify-tenant-readiness.py` sent the stock `Python-urllib` User-Agent. A Cloudflare-fronted public host answers that agent with its own 403 page before Access runs, which was neither an Access redirect nor a receiver refusal, so the probe failed with "authenticated readiness probe failed: HTTPError" and every `run-full-install.sh` pass (including `--update-only`) stamped a healthy Command Center `done-degraded` (`tenantReadiness`), which also kept the ZHC closeout deferred.

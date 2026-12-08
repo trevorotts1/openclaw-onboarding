@@ -56,8 +56,8 @@ and dispatch are the proven live legs.
    presented as a confirmed fact.
 5. The supported front door resolves the calling agent's own configured
    route. Run it from the calling agent's own workspace. If the route
-   cannot be resolved — ROUTE_CHOICE_REQUIRED, ROUTE_NOT_CONFIGURED,
-   ROUTE_NOT_COMPOSABLE, ROUTE_MODEL_NOT_OFFERED, or OLLAMA_PLAN_REQUIRED —
+   cannot be resolved - ROUTE_CHOICE_REQUIRED, ROUTE_NOT_CONFIGURED,
+   ROUTE_NOT_COMPOSABLE, ROUTE_MODEL_NOT_OFFERED, or OLLAMA_PLAN_REQUIRED -
    **ask the client**, in one message, in this order, and never invent or
    force a provider:
    a. "Which Ollama plan do you pay for: the $20/month plan or the
@@ -93,7 +93,7 @@ and dispatch are the proven live legs.
    pass `--ollama-plan 20` or `--ollama-plan 100`, and
    `--fallback-model ID` to name the OpenRouter model used when Ollama
    fails. When the client has no Ollama plan, convene on their OpenRouter
-   route instead — `--route openrouter-configured` — because uncapped
+   route instead - `--route openrouter-configured` - because uncapped
    parallelism finishes the sitting sooner. OpenRouter carries a standing
    default so no model name is needed: DeepSeek Flash, preferring the pinned
    1017 variant, otherwise the newest DeepSeek Flash the provider offers. Pass
@@ -109,7 +109,7 @@ and dispatch are the proven live legs.
    yourself, and never describe a Council as running when no session
    exists. If the output has no `chamber_url`, say plainly that the Council
    did not open, give the typed code and its recovery in one line, and fix
-   that cause — do not invent, guess, or build a link (never mention
+   that cause - do not invent, guess, or build a link (never mention
    scripts, servers, fleet or Cloudflare to the client). Use `blackceo-council`, or
    `$OPENCLAW_ROOT/council-runtime/bin/blackceo-council` when it is not on
    PATH. If the box cannot convene, run `bash scripts/verify-council-box.sh`

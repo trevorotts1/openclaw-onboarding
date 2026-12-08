@@ -140,15 +140,15 @@ oc_cron_present() {
   fi
 
   if command -v python3 >/dev/null 2>&1; then
-    # NOTE: JSON is passed via env var, not a pipe — `python3 -` already reads
+    # NOTE: JSON is passed on fd 3 (never an env var: a Linux env string is capped at 128KB and a full `cron list --all` is larger), not a pipe — `python3 -` already reads
     # its OWN script text from stdin via the heredoc below, so a pipe feeding
     # the SAME stdin would be silently overridden (shellcheck SC2259) and
     # `sys.stdin.read()` inside the script would see EOF, not the JSON.
-    OC_CRON_RAW="$raw" python3 - "$name" 2>/dev/null <<'PYEOF'
+    python3 - "$name" 3<<<"$raw" 2>/dev/null <<'PYEOF'
 import json, os, sys
 name = sys.argv[1]
 try:
-    data = json.loads(os.environ.get("OC_CRON_RAW", ""))
+    data = json.loads(os.fdopen(3, encoding="utf-8").read())
     jobs = data if isinstance(data, list) else data["jobs"]
     if not isinstance(jobs, list):
         raise ValueError
