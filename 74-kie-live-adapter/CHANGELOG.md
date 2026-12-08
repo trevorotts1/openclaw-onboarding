@@ -1,4 +1,7 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.22] - 2026-12-08 - QC names the failing unit test
+
+- `qc-74-kie-live-adapter.sh` kept only the last 4 lines of the unit-test output, so a failing run printed "1 failed" and never which test or why (the 2026-12-07 8:50 PM roll on the operator Mac left skill 74 NOT verified with no cause on disk). It now keeps the whole output and prints the FAIL/ERROR lines. No adapter behaviour changed; the 216 tests pass here.
 ## [1.1.20] - 2026-11-23 - Skill 74 registry: omnihuman-2-0 entry (N-114, section 8.6)
 
 - references/kie-model-registry.json gains the omnihuman-2-0 row: image_urls (exactly one picture, under 30 MB, 300 to 6000 pixels a side, width over height 0.4 to 2.5), audio_url (wav or mp3, under 15 MB, 4 to 300 seconds), prompt up to 300 characters (never sent), enable_watermark false; 14 credits per rounded-up second, measured (KIE's page states no price). Counts recomputed with the builder helper.
