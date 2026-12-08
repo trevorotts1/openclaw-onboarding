@@ -226,27 +226,26 @@ def _persona_section(text):
 
 def handoff_may_rewrite(raw, role_dir, ddir):
     """True only when HAND OFF may rewrite this how-to.md without losing client text: its raw bytes are exactly an
-    installer stub (installer_stub_tokens), or it is a legacy PENDING stub whose every non-boilerplate line is the
-    writer's own "<role> in <department>." line and whose persona section is one of the installer's own wordings
-    (an owner description in a stub is carried into the SOP-NEEDED record). Anything else, a routed notice with
-    added text included, is left byte-identical and reported."""
+    installer stub (installer_stub_tokens), or it is byte for byte the legacy PENDING stub the installer wrote
+    (_legacy_pending_stub with one of the installer's own persona wordings; only the role, department and
+    stamp are free). A line added, changed or removed anywhere, a persona section that is not an installer
+    wording, and a routed notice with added text are all left byte-identical and reported."""
     if raw is None:
         return False
     if installer_stub_tokens(raw, role_dir, ddir) is not None:
         return True
-    text = raw.decode("utf-8", errors="replace")
-    m = re.match(r"#\s*(.+?)\s+(?:\u2014|-)\s+how-to\.md", text)
-    dept = _field(text, "Department")
-    title = next((l for l in text.splitlines() if l.startswith("#")), "")
-    if fpm.ROUTED_MARKER in title or not m:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
         return False
-    allowed = {f"{m.group(1)} in {dept}."} if dept else set()
-    if any(line not in allowed for line in residual_list(text)):
+    m = _PENDING_TITLE.match(text)
+    dept, generated = _field(text, "Department"), _field(text, "Generated")
+    if not m or dept is None or generated is None:
         return False
-    known = {" ".join(x.split()) for x in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL,
-                                           "Defer to the governing persona.")}
-    persona = _persona_section(text)
-    return persona == "" or persona in known
+    # Only the installer's own legacy PENDING stub, byte for byte, with the role, department and stamp free.
+    # Any added, changed or removed line (a persona section, a note, a Status line) is client text: not ours.
+    return any(_legacy_pending_stub(m.group(1), dept, generated, d).encode("utf-8") == raw
+               for d in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL))
 
 
 def classify(text):

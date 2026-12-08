@@ -1217,6 +1217,40 @@ class TestRound9ScopeOfDeletesRecordsAndHandOff(Box):
             self.assertEqual(rc, 3, out)
         self.assertFalse(self.manifest.exists() and json.loads(self.manifest.read_text()).get("records"))
 
+    def test_hand_off_leaves_every_legacy_stub_with_client_text_byte_identical(self):
+        role, dept = "Qqq Xylophone Zz", "Leadership Planning"
+        base = pending_stub(role, dept, OLD_PERSONA, STAMP)
+        shapes = {
+            "line in persona section": base.replace(
+                "Make the calls they would make.\n",
+                "Make the calls they would make.\nClient rule: never discount below 20 percent.\n"),
+            "persona section replaced": base.replace(
+                OLD_PERSONA, "\n## Persona Governance Override\n\nClient rule: brand voice guide v3 only.\n"),
+            "blockquote added": base.replace(
+                "## 1. Role Identity\n", "> Client note: approve every quote.\n\n## 1. Role Identity\n"),
+            "status changed": base.replace(
+                "**Status:** PENDING — no pre-written library doc matched this role.",
+                "**Status:** PENDING — client is writing this by hand."),
+            "paren line replaced": base.replace(
+                "(Pending fill — see the one-shot instruction above.)", "(This role never handles payroll.)"),
+            "numbered read line added": base.replace(
+                "## 3-19.", "1. Read the customer's last three invoices before any call.\n\n## 3-19."),
+            "line under 3-19": base + "Client: always cc the owner.\n",
+        }
+        for name, body in shapes.items():
+            self.assertNotEqual(body, base, name)
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                f = self.hand_off_tree(body)
+                before = f.read_bytes()
+                for args in (("--dry-run", "--json"), ("--json",)):
+                    rc, out = self.run_repair(*args)
+                    c = self.counts(out)
+                    self.assertEqual(f.read_bytes(), before, out)
+                    self.assertEqual(c["handed_to_authoring"], 0, out)
+                    self.assertEqual(c["needs_manual_review"], 1, out)
+
     def test_hand_off_leaves_a_routed_notice_with_client_text_byte_identical(self):
         body = routed_notice("Qqq Xylophone Zz", "Leadership Planning") + "\nClient note: never email before noon.\n"
         f = self.hand_off_tree(body)
