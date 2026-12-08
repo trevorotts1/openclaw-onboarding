@@ -6690,7 +6690,7 @@ _ocs_tree_compare() {
   fi
   _out="$(diff -rq \
             -x '.git' -x '__pycache__' -x '*.pyc' -x '*.pyo' -x '.DS_Store' \
-            -x '*.bak' -x '*.bak-*' -x '.wired-*' \
+            -x '*.bak' -x '*.bak-*' -x '.wired-*' -x '.needs-client-input' \
             "$_src" "$_dst" 2>/dev/null || true)"
   [ -n "$_out" ] || return 0
   while IFS= read -r _line; do
@@ -10290,6 +10290,8 @@ PYEOF
       fi
       if [ "$_installer_rc" = "0" ]; then
         echo "    Installer OK: $SKILL_NAME"
+        # the client has since supplied the input: drop the stale marker
+        rm -f "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
       elif [ "$_installer_rc" = "78" ]; then
         # EX_CONFIG: the installer ran to the end and reports that the ONLY thing
         # missing is something the CLIENT must supply (a key, an account, a
@@ -10299,6 +10301,7 @@ PYEOF
         # plus cp -r of every skill) for a problem no re-install can ever fix.
         # Say so plainly, keep the cause on disk, and wire the skill.
         echo "    Installer needs CLIENT INPUT for $SKILL_NAME (rc=78) -- nothing is broken; the client must supply what the lines above name. Recorded as waiting on the client, .wired sentinel written, NOT retried as a failure"
+        # .needs-client-input is excluded from the content digest (scripts/skill-content-hash.sh), so it cannot fail the A3 gate
         { date -u +%Y-%m-%dT%H:%M:%SZ; echo "$SKILL_NAME installer rc=78: waiting on client-supplied input (see the roll log)"; } > "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
       elif [ "$_installer_rc" = "124" ]; then
         _INSTALLER_FAILED=1

@@ -9,11 +9,13 @@
 // Exit 0 on agreement, 1 on any drift.\n// Generated runtime/dist and runtime/node_modules are excluded from source integrity.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkArchiveContract } from "./archive-contract.mjs";
-import { checkEntryPoint } from "./entry-point-gate.mjs";
+import { checkEntryPoint, ENTRY_PATH } from "./entry-point-gate.mjs";
 import { manifestEntries, treeAggregate } from "./manifest-tree.mjs";
 
 const args = process.argv.slice(2);
@@ -74,8 +76,47 @@ if (archiveErrors.length === 0) pass(distribution
 // A package is never 'ready' from SKILL.md or source presence: the entry
 // point must exist, match the recorded build byte for byte, and load.
 // A missing, stale or broken build fails visibly with an actionable error.
-const gate = checkEntryPoint(root, manifest);
-if (gate.ok) {
+//
+// An installed or git-checkout copy of the skill never carries runtime/dist
+// (generated, gitignored, kept out of the tree hash), so there the built
+// executable is read from the shipped council-of-wise-elders.skill archive,
+// whose SHA-256 was just verified above, and gated byte for byte against the
+// recorded build and loaded. A folder that has no dist AND no verified archive
+// still fails visibly.
+function entryFromArchive() {
+  if (distribution || existsSync(join(root, ENTRY_PATH)) || archiveErrors.length > 0) return null;
+  const archive = join(root, manifest.archive.file);
+  const prefix = `${manifest.skill}/runtime/dist/`;
+  // The CLI reads sibling files (migrations, chamber assets) when it loads, so
+  // the whole built dist/ tree is extracted, not just the entry file.
+  const py = "import sys,os,zipfile\n" +
+    "z=zipfile.ZipFile(sys.argv[1]);pre=sys.argv[2];out=sys.argv[3];n=0\n" +
+    "for m in z.namelist():\n" +
+    "  if not m.startswith(pre) or m.endswith('/'): continue\n" +
+    "  rel=m[len(pre):]\n" +
+    "  if rel.startswith('/') or '..' in rel.split('/'): sys.exit(3)\n" +
+    "  d=os.path.join(out,'runtime','dist',rel);os.makedirs(os.path.dirname(d),exist_ok=True)\n" +
+    "  open(d,'wb').write(z.read(m));n+=1\n" +
+    "sys.exit(0 if n else 4)";
+  const tmp = mkdtempSync(join(tmpdir(), "cwe-entry-"));
+  try {
+    try {
+      execFileSync("python3", ["-I", "-c", py, archive, prefix, tmp], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      if (!(e && e.code === "ENOENT")) return null;
+      try { execFileSync("unzip", ["-q", "-o", archive, `${prefix}*`, "-d", tmp], { stdio: ["ignore", "pipe", "pipe"] }); } catch { return null; }
+      try { renameSync(join(tmp, manifest.skill, "runtime"), join(tmp, "runtime")); } catch { return null; }
+    }
+    return checkEntryPoint(tmp, manifest);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+const archived = entryFromArchive();
+const gate = archived ?? checkEntryPoint(root, manifest);
+if (gate.ok && archived) {
+  pass(`entry point verified from the shipped archive: ${gate.entry.path} sha256 ${gate.entry.sha256} (hash + load)`);
+} else if (gate.ok) {
   pass(`entry point verified: ${gate.entry.path} sha256 ${gate.entry.sha256} (hash + load)`);
 } else {
   for (const problem of gate.problems) fail(problem);
