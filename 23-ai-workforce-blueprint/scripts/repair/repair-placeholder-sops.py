@@ -26,11 +26,14 @@ boilerplate:
      master-orchestrator only the CEO persona wording is tried, in every other folder only the standard and
      legacy wordings), together with the role scaffold beside it that is byte-for-byte installer output
      (IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md, the SOP/00-INDEX.md of the installer-made nested SOP/).
-     Anything that differs by one byte (a stub header over real text, a scaffold file someone added to)
-     is left byte-identical and reported as "needs manual review". Every open SOP-NEEDED.json record that
-     resolves to a deleted how-to.md or to its folder is withdrawn (a dry run: WOULD WITHDRAW), matched by RESOLVED
-     REAL PATH on both sides, whatever path string the record was stored under (a top-level link path or the real
-     path), in the leftover pass and for a deleted aggregate stub in the main loop. After every run a final check
+     A stub how-to.md that differs by one byte (a stub header over real text) is left byte-identical and reported
+     as "needs manual review". A scaffold file that differs by one byte (one someone added to) is left
+     byte-identical, logged "KEEP", counted in scaffold_files_kept AND in needs_manual_review (once per file), so the run
+     exits 3. Every open SOP-NEEDED.json record that resolves to a deleted how-to.md or to its folder, and no other, is
+     withdrawn (a dry run: WOULD WITHDRAW), matched by RESOLVED REAL PATH on both sides, whatever path string the
+     record was stored under (a top-level link path or the real path), in the leftover pass and for a deleted aggregate
+     stub in the main loop. A stored absolute path is never rebased onto this tree when it exists or lies in another
+     departments tree that exists (that tree's record stays); only a path from a box that is gone is rebased. After every run a final check
      fails loudly (exit 3, "ERROR orphan SOP-NEEDED record", counted as orphan_records) if any open record's
      how_to_path (resolved) no longer exists. A 0-byte SOP/00-INDEX.md is rebuilt (never removed) from the SOP
      files beside it with regenerate-sop-index.py's table; with none it says the folder has no SOPs yet.
@@ -62,15 +65,25 @@ decided by the one shared rule in scripts/health/departments_tree.py (the update
 runs this script with no arguments). Only if that file cannot be found does it fall back to the
 older detect_platform company_dir/departments, and it says so on a line of its own.
 
-Safety: a ROLE how-to.md is touched only when it is content-verified as boilerplate (stub
+Safety, exactly what is deleted, rewritten and reported:
+  DELETED: only files that are byte-for-byte what the installer wrote, in folders that are not roles: the stub
+    how-to.md (steps 3, 3b and 4), and beside a deleted stub in a step 3b folder its IDENTITY.md, SOUL.md,
+    MEMORY.md, HEARTBEAT.md and SOP/00-INDEX.md, then that SOP/ folder when it is left empty. Each file is
+    re-verified byte for byte right before it is deleted. Nothing else is ever deleted or moved.
+  REWRITTEN: a role how-to.md filled from the library (step 1) or handed off as a ROUTED notice (step 2; never when
+    it holds text that is not the installer's, see below); a thin role document or devils-advocate how-to.md
+    (steps 4 and 5); a 0-byte SOP/00-INDEX.md (rebuilt); <company>/SOP-NEEDED.json (records opened, marked authored
+    or withdrawn).
+  REPORTED and left byte-identical ("needs manual review", exit 3): any placeholder how-to.md that is not
+    provably the installer's, a HAND OFF candidate that holds client text (a line added or changed, a persona
+    section that is not an installer wording, a ROUTED notice with added text), and any scaffold file that is not
+    the installer's bytes.
+A ROLE how-to.md is touched only when it is content-verified as boilerplate (stub
 signature in its title line, under the 3072-byte substance floor, no real body text);
 devils-advocate files follow step 5 instead.
 A role file that merely mentions a signature, or has real content under a stub header, is
 reported as "needs manual review" and left alone; a devils-advocate file is never shortened (step 5). Symlinked how-to.md files are never
-touched. Nothing but how-to.md files (a thin devils-advocate one included), thin or placeholder role
-documents inside roles--from-* folders and <company>/SOP-NEEDED.json is ever written; no file or folder is ever moved or deleted except
-a byte-verified installer stub how-to.md (steps 3 and 3b: no heuristic delete at any depth);
-openclaw.json is never read or written. Idempotent: a second run changes nothing.
+touched. No heuristic delete at any depth; openclaw.json is never read or written. Idempotent: a second run changes nothing.
 
 Usage:
   repair-placeholder-sops.py [--departments-dir DIR] [--dept SLUG ...]
@@ -186,9 +199,9 @@ def write_atomic_bytes(path, data):
 
 # --- classification ----------------------------------------------------------
 
-def residual_lines(text):
-    """Count body lines that are NOT known installer boilerplate."""
-    skip, n = False, 0
+def residual_list(text):
+    """The body lines that are NOT known installer boilerplate."""
+    skip, out = False, []
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("#"):
@@ -196,8 +209,44 @@ def residual_lines(text):
             continue
         if skip or not s or BOILER_LINE.match(s):
             continue
-        n += 1
-    return n
+        out.append(s)
+    return out
+
+
+def residual_lines(text):
+    """Count body lines that are NOT known installer boilerplate."""
+    return len(residual_list(text))
+
+
+def _persona_section(text):
+    """The body of the '## ... Persona Governance Override' section, whitespace-normalised ('' when absent)."""
+    m = re.search(r"^#+[^\n]*persona governance override[^\n]*\n(.*?)(?=^#|\Z)", text, re.I | re.M | re.S)
+    return " ".join(m.group(1).split()) if m else ""
+
+
+def handoff_may_rewrite(raw, role_dir, ddir):
+    """True only when HAND OFF may rewrite this how-to.md without losing client text: its raw bytes are exactly an
+    installer stub (installer_stub_tokens), or it is a legacy PENDING stub whose every non-boilerplate line is the
+    writer's own "<role> in <department>." line and whose persona section is one of the installer's own wordings
+    (an owner description in a stub is carried into the SOP-NEEDED record). Anything else, a routed notice with
+    added text included, is left byte-identical and reported."""
+    if raw is None:
+        return False
+    if installer_stub_tokens(raw, role_dir, ddir) is not None:
+        return True
+    text = raw.decode("utf-8", errors="replace")
+    m = re.match(r"#\s*(.+?)\s+(?:\u2014|-)\s+how-to\.md", text)
+    dept = _field(text, "Department")
+    title = next((l for l in text.splitlines() if l.startswith("#")), "")
+    if fpm.ROUTED_MARKER in title or not m:
+        return False
+    allowed = {f"{m.group(1)} in {dept}."} if dept else set()
+    if any(line not in allowed for line in residual_list(text)):
+        return False
+    known = {" ".join(x.split()) for x in (crw.STANDARD_DEFERRAL, _LEGACY_STANDARD_DEFERRAL, crw.CEO_DEFERRAL,
+                                           "Defer to the governing persona.")}
+    persona = _persona_section(text)
+    return persona == "" or persona in known
 
 
 def classify(text):
@@ -844,17 +893,31 @@ def _iter_non_role_folders(ddir, depts):
                     yield real_top, here
 
 
+def _stored_path_is_elsewhere(p):
+    """True when an absolute stored path names something that exists, or sits inside a departments folder that exists
+    (another departments tree on this machine): such a record belongs to that tree, never to this one."""
+    try:
+        if p.exists() or p.is_symlink():
+            return True
+        i = len(p.parts) - 1 - p.parts[::-1].index("departments")
+        return Path(*p.parts[:i + 1]).is_dir()
+    except (OSError, ValueError, RuntimeError):
+        return True
+
+
 def _record_real_paths(ddir, value):
     """Every real path a record's path string can mean on this box, links followed: the string itself when it is
-    absolute, or relative to the departments tree; and, for an absolute path stored under another root, the part after
-    its last 'departments' folder rebased onto this departments tree. Works for a path whose file is already gone
-    (the folder part still resolves)."""
+    absolute, or relative to the departments tree. A stored absolute path is rebased onto this departments tree (the
+    part after its last 'departments' folder) ONLY when the stored path does not exist and its own departments folder
+    does not exist either, i.e. a record copied from a box that is gone. A stored path that exists, or that lies in
+    another departments tree that exists, is never rebased: that record is not this run's. Works for a path whose file
+    is already gone (the folder part still resolves)."""
     out = set()
     if not isinstance(value, str) or not value:
         return out
     p = Path(value)
     cands = [p if p.is_absolute() else Path(ddir) / p]
-    if p.is_absolute() and "departments" in p.parts:
+    if p.is_absolute() and "departments" in p.parts and not _stored_path_is_elsewhere(p):
         i = len(p.parts) - 1 - p.parts[::-1].index("departments")
         cands.append(Path(ddir).joinpath(*p.parts[i + 1:]))
     for c in cands:
@@ -910,7 +973,10 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, decided):
                 removals.append(f)
             elif f.is_file() or f.is_symlink():
                 counts["scaffold_files_kept"] += 1
-                log(f"KEEP {rel}/{name}: not byte-for-byte what the installer writes (left untouched, for review)")
+                if f.resolve() not in decided:   # a kept scaffold file is a file for a human: counted once, like a kept how-to.md
+                    decided.add(f.resolve())
+                    counts["needs_manual_review"] += 1
+                log(f"KEEP {rel}/{name}: not byte-for-byte what the installer writes (left untouched, needs manual review)")
         index_dir = folder / "SOP"
         index = index_dir / "00-INDEX.md"
         if index.is_file() and not index.is_symlink() and _raw(index) == _sop_index_text(role, dept).encode("utf-8"):
@@ -1066,10 +1132,16 @@ def repair(ddir, manifest, depts, apply):
                 c["already_awaiting_authoring"] += 1
                 log(f"AWAITING authoring {rel} ({why})")
                 continue
+            if not handoff_may_rewrite(_raw(how_to), role_dir, ddir):
+                # HAND OFF rewrites the file. Only the installer's own bytes may be rewritten; text a client
+                # added or changed stays byte-identical and is reported.
+                if mark_review(how_to):
+                    log(f"REVIEW {rel}: placeholder but not byte-for-byte the installer's stub (client text may be in it), so it is not handed off -- left untouched")
+                continue
             decided.add(how_to.resolve())
             c["handed_to_authoring"] += 1
             log(f"{'HAND OFF' if apply else 'WOULD HAND OFF'} {rel} to authoring ({why})")
-            if apply and classify(read(how_to)) in ("stub", "routed"):
+            if apply and classify(read(how_to)) in ("stub", "routed") and handoff_may_rewrite(_raw(how_to), role_dir, ddir):
                 rec = manifest.open_record(role_dir, how_to, title, dept.name, desc)
                 cfg = crw._load_company_config()
                 write_atomic(how_to, crw.routing_how_to(
