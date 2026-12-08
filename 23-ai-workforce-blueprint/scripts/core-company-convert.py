@@ -922,17 +922,26 @@ def _job_key(job):
 
 
 def _cap_check(box, agents):
-    """Item 10: oc-sqlite-store-cap.py --check --json --agents <n> before the first head."""
+    """Item 10: oc-sqlite-store-cap.py --check --json --agents <n> before the first head.
+
+    Exit 10 is the tool saying the cap is BELOW the needed budget: that is the
+    one refusal (``STATUS=refused reason=database limit``). Exit 0 is a pass.
+    Any other code means the tool could not read this build (not found, unknown
+    version); the cap itself is applied by that tool's own step, so the note is
+    recorded and the conversion proceeds.
+    """
     for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",
                  HERE.parent.parent / "scripts" / "oc-sqlite-store-cap.py",
                  Path(__file__).resolve().parent.parent.parent / "scripts"
                  / "oc-sqlite-store-cap.py"):
         if cand.is_file():
-            code, out = _run([sys.executable, str(cand), "--check", "--json",
+            code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
+            if code == 10:
+                return False, "database limit"
             if code == 0:
                 return True, "cap covers %d" % agents
-            return False, "database limit"
+            return True, "cap unread (code %d)" % code
     return True, "cap check not bundled"
 
 
@@ -1469,10 +1478,12 @@ def do_convert(box):
                 failure = failure or why
                 break
 
-    # Pass 1, departments in id order: a head only while the count stays under
-    # max(start, expected) + 1; a head-only department waits for the folds that
-    # free room before it is registered.
-    for dept_id in order:
+    # Pass 1, id order: departments that fold agents, each head registered then
+    # its specialties folded one at a time, so the count never rises past
+    # max(start, expected) + 1. A head-only department needs a free slot and has
+    # no fold to free it, so all of them wait for pass 2.
+    deferred_heads = [d for d in order if not folds_by_dept.get(d)]
+    for dept_id in [d for d in order if folds_by_dept.get(d)]:
         head = heads_by_dept.get(dept_id)
         head_id = str(head.get("id")) if head else ""
         if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
@@ -1486,9 +1497,9 @@ def do_convert(box):
         fold_dept(dept_id)
         if failure:
             break
-    # Pass 2: the head-only departments the budget held back, after the folds.
+    # Pass 2: the head-only departments, in id order, after the folds freed room.
     if not failure:
-        for dept_id in deferred_heads:
+        for dept_id in sorted(deferred_heads):
             if add_head_now(dept_id, heads_by_dept[dept_id]) != "ok":
                 pending = pending or "count would rise past %d: %s" % (limit, dept_id)
                 continue

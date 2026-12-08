@@ -465,7 +465,11 @@ class Converter(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         after = {k: v for k, v in sha_tree(depts).items()
                  if k.endswith("MEMORY.md") or "/memory/" in k}
-        self.assertEqual(after, before)
+        # S3: every path that existed BEFORE keeps its exact bytes. New head
+        # state files at a container root are allowed; lost or changed client
+        # memory never is.
+        for path, digest in before.items():
+            self.assertEqual(after.get(path), digest, path)
 
     # ── c11 ─────────────────────────────────────────────────────────────────
     def test_c11_binding_count_unchanged_and_every_one_names_a_head(self):
@@ -482,13 +486,16 @@ class Converter(unittest.TestCase):
                                         .read_text(encoding="utf-8"))["departments"].items():
             heads.add(str(dept.get("agent") or "dept-%s" % dept_id))
         live = set(self.entries(root))
+        folded = 0
         for binding in bindings:
             match = json.dumps(binding.get("match"), sort_keys=True)
             before = by_match.get(match)
             if before and before.startswith("dept-") and before not in live:
+                folded += 1
                 self.assertIn(binding["agentId"], heads,
                               "binding from %s must name a head: %s"
                               % (before, binding["agentId"]))
+        self.assertGreater(folded, 0, "the fixture must move real bindings")
 
     # ── c12 ─────────────────────────────────────────────────────────────────
     def test_c12_unmovable_job_keeps_that_agent_and_its_job(self):

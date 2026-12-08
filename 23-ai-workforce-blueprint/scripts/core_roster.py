@@ -338,7 +338,10 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None):
     for agent_id in KEPT_THREE:
         kept.append({"id": agent_id, "kind": "agent", "reason": KEPT_BY_NAME})
         kept_ids.add(agent_id)
-    if DESK_AGENT in live_ids and is_operator_desk(DESK_AGENT):
+    # D15 is operator-only: the desk is kept where it lives, never added. The
+    # build registers every agent on `kept_agents`, so a desk listed on a client
+    # box would create one there (check A2/A3).
+    if DESK_AGENT.lower() in live_ids and is_operator_desk(DESK_AGENT):
         kept.append({"id": DESK_AGENT, "kind": "agent", "reason": DESK_REASON})
         kept_ids.add(DESK_AGENT)
     for job in (jobs or []):
@@ -399,14 +402,17 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None):
                               "name": job_name(job), "job": job})
 
     # expected_agents is exactly what the box must END with: every live id that
-    # is not folded, every head, the CEO, and a kept agent only when it is live
-    # (a kept-by-name id that was never registered is not an expected agent).
+    # is not folded, every standard head, the CEO, and a kept agent only when it
+    # is live (a kept-by-name id that was never registered is not expected).
+    # A custom head joins only once it is live: it is the client's, "exactly as
+    # it is" (rule 4), so a build-record row whose department has no agent yet
+    # never inflates the count (operator Mac: 34, not 35).
     expected = {CEO_ID}
     for agent_id in live_ids:
         real_id = live_by_id[agent_id][0]
         if real_id not in fold_ids:
             expected.add(real_id)
-    expected |= head_ids
+    expected |= {h["id"] for h in heads}
     # The three kept-by-name ids are part of the roster the box must end with
     # (spec: "a normal client box ends at 15"), whether or not an older build
     # still has them registered; CORE-06's floor test pins that count at 15.
