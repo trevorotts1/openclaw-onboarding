@@ -491,7 +491,11 @@ class Base(unittest.TestCase):
 
     def snapshot(self):
         snap = self.tmp / "snap.json"
+        # the fixture's own stub MUST answer channels/cron/gateway reads, or a
+        # test run here would read the real box's gateway
+        bin_dir = self.tmp / "bin"
         rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)],
+                                bin_dir=bin_dir if bin_dir.is_dir() else None,
                                 health_url=self.health_url)
         self.assertEqual(rc, 0, "snapshot failed: %s %s" % (out, err))
         return snap
@@ -535,9 +539,18 @@ class TestCleanConvertedBox(Base):
         built = self.box()
         snap = self.snapshot()
         text = snap.read_text(encoding="utf-8")
-        for forbidden in ("CEO", "Head Of", "chatId", "telegram", "buzz",
-                          "client/own", "channels-value"):
+        # a person's name, a chat id, a model value, a setting value: none may
+        # appear. A channel TYPE ("telegram") is not a name and not a chat id.
+        for forbidden in ("CEO", "Head Of", "chatId", "client/own",
+                          "channels-value", "plugins-value"):
             self.assertNotIn(forbidden, text)
+        data = json.loads(text)
+        # bindings are (agentId, sha of the rest) only
+        for row in data.get("bindings") or []:
+            self.assertEqual(set(row), {"agentId", "rest"})
+        # a name is never stored, only its hash and whether it was a default
+        for row in (data.get("agent_names") or {}).values():
+            self.assertEqual(set(row), {"sha", "default"})
         data = json.loads(text)
         self.assertTrue(all(isinstance(v, dict) and set(v) == {"sha", "default"}
                             for v in (data.get("agent_names") or {}).values()))
