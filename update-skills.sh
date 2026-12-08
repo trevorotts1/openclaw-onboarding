@@ -5502,6 +5502,14 @@ oc_update_exit_trap() {
   exit "$_rc"
 }
 
+# A signal-stopped run must exit with the conventional 128+N code so the EXIT
+# trap above records the true status ($? after a signal is the last command's).
+oc_install_signal_traps() {
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+}
+
 # ONB-RUNRECORD: a true end-of-run record, additive and independent of the
 # .onboarding-version stamp (which can be written mid-run). State "running" is
 # written once the skills directory is known; the EXIT trap replaces it with
@@ -5866,6 +5874,7 @@ main() {
   # ----------------------------------------------------------
   acquire_update_lock
   trap oc_update_exit_trap EXIT
+  oc_install_signal_traps
   retire_legacy_sunday_crontab
 
   # ----------------------------------------------------------
