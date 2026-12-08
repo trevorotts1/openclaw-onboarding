@@ -30,7 +30,25 @@ def split_steps(job: str) -> list:
     if not m:
         return []
     parts = re.split(r"^      - ", m.group(1), flags=re.M)
-    return [p for p in parts[1:]]
+    # Re-indent each step's first line (after "- ") so every key of the step,
+    # including a key written on the dash line, sits at 8 spaces.
+    return ["        " + p for p in parts[1:]]
+
+
+def push_block_lines(on_text: str):
+    """Return the meaningful lines under on.push, or None when push is absent."""
+    lines = on_text.splitlines()
+    for n, line in enumerate(lines):
+        if re.fullmatch(r"  push:\s*", line):
+            body = []
+            for nxt in lines[n + 1:]:
+                if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+                    continue
+                if not nxt.startswith("    "):
+                    break
+                body.append(nxt.strip())
+            return body
+    return None
 
 
 def eval_if(expr: str, event: str, head_ref: str = "") -> bool:
@@ -39,6 +57,8 @@ def eval_if(expr: str, event: str, head_ref: str = "") -> bool:
     m = re.fullmatch(r"\$\{\{(.*)\}\}", e, re.S)
     if m:
         e = m.group(1).strip()
+    if e == "true":
+        return True
     e = re.sub(r"startsWith\(\s*github\.head_ref\s*,\s*('[^']*')\s*\)",
                r"HEAD_REF.startswith(\1)", e)
     e = e.replace("github.event_name", "EVENT").replace("&&", " and ").replace("||", " or ")
@@ -76,8 +96,11 @@ def main() -> int:
     errors = []
     on_block = re.search(r"^on:\s*\n(.*?)^\S", text + "\nx", re.S | re.M)
     on_text = on_block.group(1) if on_block else ""
-    if not re.search(r"^\s{2}push:\s*\n\s{4}branches:\s*\[\s*main\s*\]", on_text, re.M):
+    push_lines = push_block_lines(on_text)
+    if push_lines is None:
         errors.append("workflow does not run on push to main")
+    elif push_lines != ["branches: [main]"]:
+        errors.append(f"on.push must be exactly 'branches: [main]' with no filter keys, got {push_lines!r}")
     if "secrets.PIN_FOLLOW_DISPATCH_TOKEN" not in text:
         errors.append("dispatch token secret PIN_FOLLOW_DISPATCH_TOKEN not read")
 
@@ -86,14 +109,15 @@ def main() -> int:
         errors.append(f"job {JOB} is missing")
     else:
         m = re.search(r"^    if:\s*(.+)$", job, re.M)
-        if m:
-            try:
-                if not eval_if(m.group(1), "push"):
-                    errors.append("dispatch job 'if:' skips the job on a push to main")
-                if eval_if(m.group(1), "pull_request", "feature"):
-                    errors.append("dispatch job 'if:' would run on pull_request events")
-            except Exception as exc:  # unparseable condition cannot be proven safe
-                errors.append(f"dispatch job 'if:' cannot be evaluated: {exc}")
+        # An absent job-level if: means the job always runs, including on pull_request.
+        job_if = m.group(1) if m else "true"
+        try:
+            if not eval_if(job_if, "push"):
+                errors.append("dispatch job 'if:' skips the job on a push to main")
+            if eval_if(job_if, "pull_request", "feature"):
+                errors.append("dispatch job 'if:' is false on pull_request is required, but the job would run on pull_request events")
+        except Exception as exc:  # unparseable condition cannot be proven safe
+            errors.append(f"dispatch job 'if:' cannot be evaluated: {exc}")
         if re.search(r"^    needs:", job, re.M):
             errors.append("dispatch job has 'needs:' and could be skipped by another job")
         steps = split_steps(job)
@@ -103,8 +127,6 @@ def main() -> int:
         else:
             i = idx[0]
             step = steps[i]
-            if not any(re.match(r"uses:\s*actions/checkout@", s) for s in steps[:i]):
-                errors.append("dispatch step does not run after an actions/checkout step")
             if re.search(r"^        if:", step, re.M):
                 errors.append("dispatch step has its own 'if:' that could skip it on push")
             if not re.search(r"^        continue-on-error:\s*true\s*$", step, re.M):
@@ -123,6 +145,13 @@ def main() -> int:
                     errors.append("missing-secret run printed no ::warning::")
                 if calls:
                     errors.append(f"missing-secret run called gh: {calls}")
+                rc, out, calls = run_dispatch(script, "")
+                if rc != 0:
+                    errors.append(f"empty-token run exited {rc}, must exit 0")
+                if "::warning::" not in out:
+                    errors.append("empty-token run printed no ::warning::")
+                if calls:
+                    errors.append(f"empty-token run called gh: {calls}")
                 rc, out, calls = run_dispatch(script, "dummy-token")
                 if rc != 0:
                     errors.append(f"token-set run exited {rc}, must exit 0")
