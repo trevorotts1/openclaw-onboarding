@@ -894,6 +894,8 @@ rm -f "$CO/main.txt"
 roll_skips "X8Lc roll 1" "$CO" "$HEAD0"
 rm -f "$CO/main.txt"; : > "$CO/.git/index.lock"
 roll_skips "X8Lc roll 2" "$CO" "$HEAD0"
+if ! printf '%s' "$LAST_GATE" | grep -q 'main.txt (kept on git branch'; then ok "X8Lc roll 2: the failure line does not name the branch that records only the earlier deletion"
+else bad "X8Lc roll 2: failure line names a deletion-only branch: $(printf '%s' "$LAST_GATE" | tr '\n' '|' | cut -c1-1400)"; fi
 rm -f "$CO/.git/index.lock"; chmod 755 "$CO/cfg"
 OUT3="$(run_gate "$CO")"
 if gate_proceeds "$OUT3" && ! printf '%s' "$OUT3" | grep -q 'saved an older version' \
