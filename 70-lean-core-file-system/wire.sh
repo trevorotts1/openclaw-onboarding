@@ -117,7 +117,12 @@ if first is None:
     kept.extend(block)
 else:
     kept[first:first] = block
-open(os.environ["OUT"], "w", encoding="utf-8", errors="surrogateescape").write("\n".join(kept).rstrip("\n") + "\n")
+# Keep the file's own trailing newlines when a block is replaced in place (the
+# UPDATE PENDING notice ends the file with a blank line; trimming it rewrote the
+# file every roll).
+_orig = "\n".join(lines)
+_tail = (_orig[len(_orig.rstrip("\n")):] or "\n") if first is not None else "\n"
+open(os.environ["OUT"], "w", encoding="utf-8", errors="surrogateescape").write("\n".join(kept).rstrip("\n") + _tail)
 PY
   if cmp -s "$file" "$tmp"; then
     rm -f "$tmp"; echo "[skill 70] $(basename "$file"): block '$target' already current, no change"
