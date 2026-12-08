@@ -28,7 +28,6 @@ Run ONLY this file:  python3 -B test_guard_department_runtime_parity_core.py
 Nothing is written outside a throwaway temp dir.
 """
 import json
-import os
 import sqlite3
 import subprocess
 import sys
