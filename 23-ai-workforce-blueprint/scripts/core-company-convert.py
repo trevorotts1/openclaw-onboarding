@@ -1370,10 +1370,38 @@ def _fold_one(box, receipt, agent_id, head_id):
         return "failed", "%s still on the roster" % agent_id
     good, detail = _bindings_prove(box, head_id, moved_b)
     if not good:
-        return "failed", "%s %s" % (agent_id, detail)
+        # Item 5: a binding lost after the delete is restored and reported
+        # failed — the agent's entry comes back, its bindings come back.
+        _restore_fold(box, row, agent_id, moved_b, moved_j)
+        return "failed", "%s %s (restored)" % (agent_id, detail)
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
+
+
+def _restore_fold(box, row, agent_id, moved_b, moved_j):
+    """Put a folded agent back: its entry, its bindings and its jobs."""
+    entry = row.get("entry") or {}
+
+    def back(cfg):
+        if entry:
+            _put_entry(cfg, agent_id, entry)
+        bindings = cfg.get("bindings") or []
+        for record in moved_b:
+            if record["index"] < len(bindings):
+                bindings[record["index"]]["agentId"] = agent_id
+        return True
+
+    try:
+        _config_write(box, back)
+    except (Failed, ValueError):
+        return
+    for moved in moved_j or []:
+        key = moved.get("id") if isinstance(moved, dict) else None
+        if key:
+            _cron_repoint(key, agent_id)
+    row["done"] = False
+    row["restored"] = True
 
 
 def _add_head(box, receipt, row):
