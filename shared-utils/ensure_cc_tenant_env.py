@@ -97,7 +97,7 @@ def ensure_company_slug(app, check_only=False):
 
 
 def registry_access_gaps(env):
-    """(entries missing Access identity, sorted missing field names) over the non-loopback kind=self registry entries."""
+    """(entries missing Access identity, sorted missing field names) over the public (non-private) kind=self registry entries."""
     raw = (env.get("MC_TENANT_REGISTRY_JSON") or "").strip()
     if not raw:
         return 0, []
@@ -109,7 +109,7 @@ def registry_access_gaps(env):
         return -1, []
     bad, missing = 0, set()
     for host, reg in registry.items():
-        if host.lower() in LOOPBACK or not isinstance(reg, dict) or reg.get("kind") != "self":
+        if host.lower() in LOOPBACK or is_private_host(host) or not isinstance(reg, dict) or reg.get("kind") != "self":
             continue
         gaps = {f for f in ("issuer", "audience") if not reg.get(f)}
         if gaps:

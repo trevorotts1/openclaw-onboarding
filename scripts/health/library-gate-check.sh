@@ -59,6 +59,7 @@ SIG = re.compile(
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)   # backup snapshot dirs are not departments
 NONROLE = {"sops", "_sops", "scripts", "memory", "roles"}        # not role folders ("roles" holds flat role files)
+ROLE_PREFIX = re.compile(r"^\d+-")                               # 00-director-of-<department>, 35-infographic-checklist
 # devils-advocate/ and intake/ are NOT roles for the installer (create_role_workspaces.py SKIP_NAMES),
 # the repair (repair-placeholder-sops.py NOT_ROLES / CONTAINERS) or verify-wiring.sh
 # (NON_ROLE_DIR_NAMES), so the gate does not demand a how-to.md in them either. They are still
@@ -176,8 +177,25 @@ def _is_side_dir(r):
     return r.is_dir() and _visible(r) and r.name.lower() in SIDE
 
 
+def _is_runtime_media_dir(r):
+    """media/ holding an inbound/ folder is the runtime's staging area for received files (Monique
+    Tucker's leadership-planning/master-orchestrator/media), not a role. An old installer bug gave it
+    a role scaffold; create_role_workspaces.py never augments it now. Same test as
+    repair-placeholder-sops.py is_runtime_media_dir."""
+    return r.name.lower() == "media" and (r / "inbound").is_dir()
+
+
+def _is_own_sop_dir(r):
+    """A SOP/ folder directly inside a role folder (00-director-of-<department>/SOP) holds that role's own
+    procedures; it is never a role of its own. An old installer bug gave such folders a role scaffold
+    (IDENTITY.md, how-to.md ...), which made the director look like a container of roles. A SOP/ folder
+    anywhere else can be a real role (publishing-studio/SOP is the SOP-Writer) and is still scored as one."""
+    return r.name.lower() == "sop" and bool(ROLE_PREFIX.match(r.parent.name))
+
+
 def _is_role_dir(r):
     return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE and r.name.lower() not in SIDE \
+        and not _is_runtime_media_dir(r) and not _is_own_sop_dir(r) \
         and not ROLES_FROM.match(r.name) \
         and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())
 
@@ -268,6 +286,11 @@ for label, dept, specialty_kids in depts:
                 for f in sorted(r.glob("*.md")):
                     if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
                         files.setdefault(f, bad_reason(f, True))
+            continue
+        if _is_runtime_media_dir(r):   # not a role (no how-to.md demanded), but a how-to.md that is present must not be placeholder text
+            h = r / "how-to.md"
+            if h.is_file():
+                files.setdefault(h, bad_reason(h, False))
             continue
         if _is_role_dir(r):
             names.append(r.name)

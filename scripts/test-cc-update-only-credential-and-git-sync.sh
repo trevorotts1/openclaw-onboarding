@@ -116,13 +116,13 @@ extract_func() {
     $0 ~ pat { p=1 }
     p { print }
     p && /^}/ { exit }
-  ' "$file"
+  ' "$file" "$(dirname "$file")/cc-leftover-lib.sh" 2>/dev/null
 }
 
 FRAG="$(mktemp)"
 for fn in log cc_env_has_nonempty cc_env_set_if_absent cc_env_get \
           cc_mirror_api_auth_to_agent_secrets cc_resolve_sovereign_model \
-          cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_clear_branch_note cc_git_sync_to_default_branch \
+          cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch \
           cc_zero_downtime_ready cc_resolve_pinned_target; do
   body="$(extract_func "$fn" "$INSTALLER")"
   if [ -z "$body" ]; then
