@@ -33,6 +33,23 @@ def _load(name, path):
     spec.loader.exec_module(mod)
     return mod
 
+def receipt_present(state_path):
+    """DONE-D: True when this box carries an interview completion receipt.
+
+    DONE-A's receipt module ships in the repo-root scripts/ folder, which is
+    ../../scripts from here in a checkout and ../../../scripts on an installed
+    box. Any failure (module absent, unreadable receipt) answers False, so a box
+    without the receipt feature keeps exactly today's eligibility rules.
+    """
+    for relative in (("..", ".."), ("..", "..", "..")):
+        candidate = HERE.joinpath(*relative, "scripts", "interview_receipt.py")
+        try:
+            module = _load("interview_receipt", candidate)
+            return bool(module.exists(state_path=state_path))
+        except Exception:  # noqa: BLE001 — a receipt read never decides an error
+            continue
+    return False
+
 
 def now_dt():
     return dt.datetime.now(dt.timezone.utc)
@@ -126,6 +143,11 @@ def run(args):
         return out(0, "ALREADY_ACTIVE")
     if state.get("interviewComplete") is True:
         return out(3, "INELIGIBLE INTERVIEW_COMPLETE")
+    # DONE-D: a completion receipt means the interview finished — the placeholder
+    # exists for a box that never finished, so a receipt makes it ineligible even
+    # when the flag itself was rewritten or lost. Read failure = no receipt.
+    if receipt_present(state_path):
+        return out(3, "INELIGIBLE INTERVIEW_COMPLETE_RECEIPT")
     if state.get("buildCompletedAt") or state.get("closeoutStatus") in ("done", "sent"):
         return out(3, "INELIGIBLE BUILT_COMPANY")
     if state.get("buildType") == "legacy":

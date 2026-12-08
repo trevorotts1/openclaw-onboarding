@@ -105,7 +105,10 @@ norm() {  # normalize fixture paths, ANSI color and timestamps
          -e "s#${ESC}\\[[0-9;]*m##g" \
          -e "s/[0-9]+ depts >= floor [0-9]+/N depts >= floor F/" \
          -e "s/^Date:.*/Date: X/" \
-         -e "s/LOCAL-[0-9T:+.]+/LOCAL-T/"
+         -e "s/LOCAL-[0-9T:+.]+/LOCAL-T/" \
+         -e 's/("ranAt"[[:space:]]*:[[:space:]]*")[^"]*"/\1<T>"/g' \
+         -e 's/^([[:space:]]*Ran at:).*/\1 <T>/' \
+         -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?/<T>/g'
 }
 
 same() {  # same <label> <old-rc> <new-rc> <old-file> <new-file>

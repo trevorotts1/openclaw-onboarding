@@ -785,7 +785,9 @@ def _dispatch_self_test() -> bool:
         def _mock(name: str, body: str) -> str:
             p = Path(td) / name
             p.write_text(body, encoding="utf-8")
-            return f"{sys.executable} {p}"
+            # shell=True consumer: quote both paths (a TMPDIR with a space, such as an external volume, split the command)
+            import shlex
+            return f"{shlex.quote(sys.executable)} {shlex.quote(str(p))}"
 
         good = _mock("mock_good.py", textwrap.dedent('''
             import sys, json

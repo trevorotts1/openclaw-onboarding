@@ -556,8 +556,8 @@
         "slide-submitter",
         "typography-architect"
       ],
-      "content_sha": "sha256:25522f3d8bb5144d8b9de9b1d9fc1cb4edb7b9d346f3b8f62200d0c052347143",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
+      "content_sha": "sha256:204467cf6c96ff44f56b472b675684d8c4ab2b545b9e907077f669213a03ecd5",
+      "content_hashed_at": "2026-12-08T03:51:00.991241+00:00"
     },
     "product-production": {
       "count": 4,
@@ -759,7 +759,7 @@
         "structured-fix-operator--rescue-rangers",
         "ticket-clerk--rescue-rangers"
       ],
-      "content_sha": "sha256:2fbfdc50e30b00aa517b873b403ddca4cd3fcf587da6d3d11e1247a065c3c0f2",
+      "content_sha": "sha256:c4ee1b630b583ad72c10b7112c5a23ab806e12780a6d5737df0cc928bee88196",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     "ai-ceo": {
@@ -7848,9 +7848,9 @@
       "path": "templates/role-library/rescue-rangers/diagnostician--rescue-rangers.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:dc723cb661ee4f5df44efdbfebe8717d1d67d5edcd8ca3e44728b8db52d3b0b6",
-      "render_sha": "sha256:49f86e1b065e29423bd902144b8439462460cefa12432db8d9e01f85ac1ef239",
-      "content_version": "1.0.4",
+      "content_sha": "sha256:dd40543a86bc09f60251e814645b3c1e32a6f1d24ae3d9d395ee49c8fba17999",
+      "render_sha": "sha256:c4ecf898925a31797a70768941e9444df203225a5af8e27bbed90dc5bc12684d",
+      "content_version": "1.0.5",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
@@ -7864,9 +7864,9 @@
       "path": "templates/role-library/rescue-rangers/director-of-rescue-rangers.md",
       "capability_class": "HEAVY-REASONING",
       "vision_flag": false,
-      "content_sha": "sha256:6f7f1596a0fb3135ff9fc1710199c56e7f4732d3a1b92dda929032ad23804cbd",
-      "render_sha": "sha256:c867dd733c35e669ed1b3ab438cb89fd2dc40095bcfc47763421d59f6118a5f2",
-      "content_version": "1.0.7",
+      "content_sha": "sha256:e065784df9fba1dd50674a139b8bf84479dd86b5cca4b182c2e3d8da2e149092",
+      "render_sha": "sha256:fd66dbccfe06281fe86c7c985068ff1b80ade2de6a1f56f7f06643fe237464e2",
+      "content_version": "1.0.8",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
@@ -7880,9 +7880,9 @@
       "path": "templates/role-library/rescue-rangers/qc-postmortem-specialist--rescue-rangers.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:6701c2c2b322525a4cec0d18aa2df69c42973df63e59921bfaad11b8a7f7dbf9",
-      "render_sha": "sha256:e493d8b3fb66a94716709535c806d1f5c1e478c9ca779ce654b23c00da1adcf5",
-      "content_version": "1.0.5",
+      "content_sha": "sha256:0b08dbd5c91f62749c8c4e8b30d391d4f89d9c91d05b174207c35e8e8ea8c905",
+      "render_sha": "sha256:f41d8294c944f5a334850e667e24ffe70f5190cadfb1e827431ab0bea363041c",
+      "content_version": "1.0.6",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
@@ -7896,9 +7896,9 @@
       "path": "templates/role-library/rescue-rangers/structured-fix-operator--rescue-rangers.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:f0be17b3064247ce22d0e2657c2d88b23a83d1dcd818aa541a50b6471506c6ab",
-      "render_sha": "sha256:c8ff26f1bbe2d9389fcb74e310e1ad65431b87f218b42ac082e7fd1382aa3165",
-      "content_version": "1.0.4",
+      "content_sha": "sha256:7a9f74ee8fbff2aff17e7ab8160a59b765032f6ec6ac5d058ca34908602016b3",
+      "render_sha": "sha256:851e5b274b183591f54b10bc0c62a1837fb102f9a6ca498aa8000a961f258f70",
+      "content_version": "1.0.5",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
@@ -7912,9 +7912,9 @@
       "path": "templates/role-library/rescue-rangers/ticket-clerk--rescue-rangers.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:99704d43ee424656c1dc898f1851f57e4419c441167e5f7462a5537b2d969e62",
-      "render_sha": "sha256:a934b977f00207e989c5eb48f40ab6f8651411d8a78096b5a7c7e785a6456e94",
-      "content_version": "1.0.6",
+      "content_sha": "sha256:e8cb1e889ff0faa690ec23a8f6b84a968440a22f87b95f61181475a731398086",
+      "render_sha": "sha256:7229ade10ceac7d8171c70bdac135e1cc0e9145f5f68544cd2c8d01deb3ddd31",
+      "content_version": "1.0.7",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
@@ -9634,16 +9634,16 @@
       "dept": "presentations",
       "title": "infographic-checklist — Independent Infographic QC Unit (Presentations)",
       "role_type": "specialist",
-      "word_count": 380,
-      "sop_count": 0,
+      "word_count": 1344,
+      "sop_count": 6,
       "sop_min": 1,
       "path": "templates/role-library/presentations/infographic-checklist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
-      "render_sha": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
-      "content_version": "1.0.0",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
+      "content_sha": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
+      "render_sha": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
+      "content_version": "1.0.1",
+      "content_hashed_at": "2026-12-08T03:51:00.991241+00:00"
     }
   ],
   "sops": [
@@ -12755,7 +12755,7 @@
       "path": "templates/role-library/presentations/roles/infographic-checklist.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:1c355e73a07e1f24b514c63f6080c6eb4d09ed02f005d1300b5eca060272d902",
+      "hash": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
       "status": "supporting-document"
     },
     {
@@ -13490,28 +13490,28 @@
       "path": "templates/role-library/rescue-rangers/RELAY-BRAIN-PATCH.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:7b4e8fc34fbcc44d7d0a3cec370ed2581d2b6e360d49a4e0711de031c139e117",
+      "hash": "sha256:33d75be38ed94d012596f52c267ccf63c7f249edfde87be695e02dfe0ca43f2d",
       "status": "supporting-document"
     },
     {
       "path": "templates/role-library/rescue-rangers/TOOLS.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:f62986eb98ac0f847a2302e51a515845751e83708a14c3287eaad8abb28827d0",
+      "hash": "sha256:4d0bd6f586ec16b5174a38b2a5bce340775fa3c7b0167bb7e4faf33269152b8d",
       "status": "supporting-document"
     },
     {
       "path": "templates/role-library/rescue-rangers/contract/HEARTBEAT-TRUTH-CONTRACT.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:81a7d07af531026fa3810b87fb7b34e3eafd820d1a9bfe1120838b6248283821",
+      "hash": "sha256:dfa0cad1115e33f91747d63efecda555074c0cff3424b271dfb7ac06f1c5ba54",
       "status": "supporting-document"
     },
     {
       "path": "templates/role-library/rescue-rangers/contract/IDENTITY-ADMISSION-CONTRACT.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:422006f2fdaf73341b6daac5a82acee91a7eac2a925f3a4e9b7c7489862e8ba4",
+      "hash": "sha256:61602fd37abb816337b5c5705b79b55939b57fadfbe04a60e32aec77da7ba42c",
       "status": "supporting-document"
     },
     {
@@ -13525,7 +13525,7 @@
       "path": "templates/role-library/rescue-rangers/contract/PUBLIC-CLIENT-CONTRACT.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:afe44e8773cca0184ba089d7fdf8761ba212f694fb2bba9073b7ff556917e36b",
+      "hash": "sha256:8f951d61ef96e968d6e99ef1295ef186c3c82f742ca9ac6a2e26a5fceedbff97",
       "status": "supporting-document"
     }
   ],
@@ -13905,7 +13905,7 @@
       "path": "templates/role-library/rescue-rangers/how-to-use-this-department.md",
       "department": "quality-reliability",
       "specialty": "rescue-rangers",
-      "hash": "sha256:f3da23dd950387ec68a76711f8ec1bb5e0287fd8ca9a4dc942e73308111effc7",
+      "hash": "sha256:d8c4466a7d9033f13853014956b711253e338934ce95d3ce719542b9526922b7",
       "status": "department-guide"
     },
     {

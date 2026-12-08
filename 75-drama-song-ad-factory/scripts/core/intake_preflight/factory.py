@@ -645,8 +645,14 @@ def _studio_published_digest(run_dir, stage, version):
 
 
 def _studio_answer(run_dir, stage):
-    """The client's studio answer for one approval stage, or None — never opens
-    a gate on a studio error, a missing bridge, or a never-published stage.
+    """The client's answer for one approval stage, or None — never opens a gate
+    on a studio error, a missing bridge, or a never-published stage.
+
+    F11: when the Studio page holds no answer, the CAMPAIGN CARD is read. The
+    card and the chat are two places to answer the same question, so a client
+    who answered on the card is handed back here and takes the identical reply
+    path a chat answer takes. A card answer carries no presentation digest, so
+    it can never open the script gate in-process.
 
     S75-036: returns the bridge's WHOLE verified record (value, who, when,
     version and the presentation digest), never a bare scalar, so an approval
@@ -657,7 +663,7 @@ def _studio_answer(run_dir, stage):
     order = _studio_order(run_dir)
     ab = _approvals_bridge() if order else None
     if not order or ab is None:
-        return None
+        return _card_answer(run_dir, stage)
     version = int(_studio_versions(run_dir).get(stage) or 1)
     try:
         read_item = getattr(ab, "answer_item", None)
@@ -666,14 +672,44 @@ def _studio_answer(run_dir, stage):
                                order.get("order_id"), stage, version)
             if isinstance(record, dict) and record.get("value") is not None:
                 return record
-            return None
+            return _card_answer(run_dir, stage)
         value = ab.answer(order.get("base_url") or "", _studio_key(),
                           order.get("order_id"), stage, version)
         if value is None:
-            return None
+            return _card_answer(run_dir, stage)
         return {"stage": stage, "version": version, "value": value, "digest": None}
     except Exception:   # noqa: BLE001 - a studio outage keeps the gate waiting
+        return _card_answer(run_dir, stage)
+
+
+def _card_answer(run_dir, stage):
+    """F11: the client's answer left on the campaign card for this stage, or
+    None. Best effort in every direction: no Command Center configured, no
+    campaign card, a board that cannot answer or a question still open all
+    answer None and the gate keeps waiting exactly as it does today."""
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_send as _AS                       # noqa: PLC0415
+        return _AS.card_answer(str(run_dir), stage)
+    except Exception:   # noqa: BLE001 - a broken board never opens a gate
         return None
+
+
+def _clear_card(run_dir, stage, evidence=None):
+    """F11: the client answered in chat, so the stage card leaves blocked.
+
+    Called AFTER the chat answer is recorded exactly as it is today; best
+    effort, never raises, and never delays the reply path."""
+    try:
+        core = str(Path(__file__).resolve().parent.parent)
+        if core not in sys.path:
+            sys.path.insert(0, core)
+        import approval_send as _AS                       # noqa: PLC0415
+        return _AS.clear_card(str(run_dir), stage, evidence=evidence)
+    except Exception:   # noqa: BLE001 - a board that is down changes nothing
+        return "skipped"
 
 
 #: S75-072: the page sends every storyboard note in ONE answer, one line per
@@ -1001,6 +1037,11 @@ def cmd_storyboard(a):
                         str(e)[:300])
     out = "ok" if r["action"] in ("approved", "revised") else "waiting"
     data = dict(r)
+    if r["action"] in ("approved", "revised"):
+        # F11: the client answered in chat, so the stage card leaves blocked.
+        data["card_released"] = _clear_card(
+            run_dir, "storyboard",
+            "the client %s the storyboard in chat" % r["action"])
     if sent:
         data["messages"], data["stills"] = sent, stills
     if studio_failure:
@@ -1174,6 +1215,11 @@ def _script_gate(run_dir, a, reply):
                         "NOT sent. Record the client's chat for this run, then send it.")
     r["delivered"] = out
     r["approval_context"] = _script_presentation_context(run_dir, _approval, _events)
+    if reply is not None and r.get("outcome") == "ok":
+        # F11: the client answered in chat, so the stage card leaves blocked.
+        # After the answer is recorded exactly as it is today; best effort.
+        r["card_released"] = _clear_card(
+            run_dir, "script", "the client approved the script in chat")
     return r
 
 
@@ -1199,7 +1245,6 @@ def _sa_envelope(cmd, sid, r):
                             "like it, or tell me what to change.")}))
     return envelope(cmd, sid, "ok", "script-approved",
                     "Script approved (or not asked for). Run `next` for the music stage.", data=r)
-
 
 def cmd_script_reply(a):
     run_dir = Path(a.run_dir).expanduser().resolve()
@@ -1710,7 +1755,9 @@ def _music_song_pick(a, run_dir):
                             data={"stage": MUSIC, "fork": rec})
         return envelope("music", sid, "ok", "song-picked",
                         "Picked: %s. Run `next` for the next stage." % label,
-                        data={"stage": MUSIC, "pick": label})
+                        data={"stage": MUSIC, "pick": label,
+                              "card_released": _clear_card(run_dir, "song",
+                                                           "the client picked song %s in chat" % label)})
     except Exception as e:   # noqa: BLE001 - a refused pick never becomes a pick
         return envelope("music", sid, "error", "SONG_PICK_REFUSED", str(e)[:300])
 
@@ -1842,7 +1889,9 @@ def cmd_production_go(a):
                             "Should I start making your video now?")
         return envelope("production-go", str(sid), "ok", "PRODUCTION_GO_RECORDED",
                         "The client said go. Run `next` for the video stage.",
-                        data={"path": fr.go_path(str(run_dir)), "go": out})
+                        data={"path": fr.go_path(str(run_dir)), "go": out,
+                              "card_released": _clear_card(
+                                  run_dir, "recap", "the client said go in chat")})
     if not getattr(a, "go", None):
         return envelope("production-go", str(sid), "error", "PRODUCTION_GO_INVALID",
                         "Give the client's own words with --reply, or a Go file with --go.")

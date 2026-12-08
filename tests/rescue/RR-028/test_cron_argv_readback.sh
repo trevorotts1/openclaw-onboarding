@@ -149,29 +149,48 @@ json.dump(d, open(p, "w", encoding="utf-8"))' \
 #    it lets the engine and its own fixture agree while both are wrong.
 # ---------------------------------------------------------------------------
 echo "--- 1. the harness double emits the REAL CLI field form ---"
+# RR-E15a: wire.sh no longer registers the pick-up job, so the double's field
+# form is observed on a job the pass DOES still register — the daily re-send.
 B_SHAPE="$WORK/box-shape"
 rr028_make_box "$B_SHAPE"
 rr028_wire "$B_SHAPE" >/dev/null 2>&1
-SHAPE="$(RR028_JOBS="$B_SHAPE/jobs.json" python3 -c '
+SHAPE="$(RR028_JOBS="$B_SHAPE/jobs.json.aux" python3 -c '
 import json, os
-d = json.load(open(os.environ["RR028_JOBS"], encoding="utf-8"))
+try:
+    d = json.load(open(os.environ["RR028_JOBS"], encoding="utf-8"))
+except Exception:
+    d = {}
 j = (d.get("jobs") or [{}])[0]
 p = j.get("payload") or {}
-print(json.dumps({"argv": p.get("argv"), "command": p.get("command"), "kind": p.get("kind")}))')"
-[ "$SHAPE" = '{"argv": ["sh", "-lc", "sh '"$B_SHAPE"'/.openclaw/skills/65-rescue-receiver/rescue-poll.sh"], "command": null, "kind": "command"}' ] \
-  && ok "wire's registered job has the REAL shape: payload.argv=[sh,-lc,<cmd>], payload.command ABSENT" \
+print(json.dumps({"argv": bool(p.get("argv")), "command": p.get("command"), "kind": p.get("kind")}))')"
+[ "$SHAPE" = '{"argv": true, "command": null, "kind": "command"}' ] \
+  && ok "wire's registered daily job has the REAL shape: payload.argv set, payload.command ABSENT" \
   || bad "the harness double does not mirror the real CLI field form" "$SHAPE"
+# And the pick-up name is absent from the store entirely — the retirement.
+[ "$(RR028_JOBS="$B_SHAPE/jobs.json" python3 -c '
+import json, os
+try:
+    d = json.load(open(os.environ["RR028_JOBS"], encoding="utf-8"))
+except Exception:
+    d = {}
+print(len(d.get("jobs") or []))')" = "0" ] \
+  && ok "and no pick-up job was registered at all (the job is retired)" \
+  || bad "a pick-up job was registered" \
+         "$(RR028_JOBS="$B_SHAPE/jobs.json" python3 -c 'import json,os; print(json.load(open(os.environ["RR028_JOBS"]))["jobs"])')"
 # Control: RR028_MOCK_JOB_SHAPE=command reproduces the OLD, non-real form, so
 # the assertion above is discriminating rather than trivially true.
 B_OLD="$WORK/box-shape-old"
 rr028_make_box "$B_OLD"
 RR028_MOCK_JOB_SHAPE=command rr028_wire "$B_OLD" >/dev/null 2>&1
-OLD="$(RR028_JOBS="$B_OLD/jobs.json" python3 -c '
+OLD="$(RR028_JOBS="$B_OLD/jobs.json.aux" python3 -c '
 import json, os
-d = json.load(open(os.environ["RR028_JOBS"], encoding="utf-8"))
+try:
+    d = json.load(open(os.environ["RR028_JOBS"], encoding="utf-8"))
+except Exception:
+    d = {}
 p = ((d.get("jobs") or [{}])[0].get("payload") or {})
-print(json.dumps({"argv": p.get("argv"), "command": "set" if p.get("command") else None}))')"
-[ "$OLD" = '{"argv": null, "command": "set"}' ] \
+print(json.dumps({"argv": bool(p.get("argv")), "command": "set" if p.get("command") else None}))')"
+[ "$OLD" = '{"argv": false, "command": "set"}' ] \
   && ok "control: the legacy payload.command form is still reachable by knob (assertion discriminates)" \
   || bad "shape control did not produce the legacy form" "$OLD"
 

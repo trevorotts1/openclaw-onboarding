@@ -11,3 +11,7 @@ bash 23-ai-workforce-blueprint/scripts/test-board-join-chain.sh
 set -e
 python3 tests/unit/test_board_join_stray_template_depts.py
 )
+( # step: Container Director role folders are roles, not departments (ZHE-DRIFT 30 vs 77)
+set -e
+python3 tests/unit/test_board_join_container_director_folders.py
+)

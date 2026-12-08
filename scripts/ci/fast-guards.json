@@ -77,6 +77,7 @@
      "23-ai-workforce-blueprint/scripts/prove-board-join.py",
      "23-ai-workforce-blueprint/scripts/test-board-join-chain.sh",
      "tests/unit/test_board_join_stray_template_depts.py",
+     "tests/unit/test_board_join_container_director_folders.py",
      "23-ai-workforce-blueprint/scripts/build-workforce.py",
      "23-ai-workforce-blueprint/scripts/department-floor.py",
      "32-command-center-setup/scripts/seed-workspaces.py",
@@ -95,6 +96,7 @@
      "23-ai-workforce-blueprint/scripts/prove-board-join.py",
      "23-ai-workforce-blueprint/scripts/test-board-join-chain.sh",
      "tests/unit/test_board_join_stray_template_depts.py",
+     "tests/unit/test_board_join_container_director_folders.py",
      "23-ai-workforce-blueprint/scripts/build-workforce.py",
      "23-ai-workforce-blueprint/scripts/department-floor.py",
      "32-command-center-setup/scripts/seed-workspaces.py",
@@ -311,6 +313,7 @@
     ],
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
@@ -322,6 +325,7 @@
     ],
     "paths": [
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
@@ -526,8 +530,14 @@
      "37-zhc-closeout/scripts/fleet-sweep-closeouts.sh",
      "37-zhc-closeout/scripts/resume-closeout-cron.sh",
      "37-zhc-closeout/scripts/test-closeout-watchdog.sh",
+     "37-zhc-closeout/scripts/test-closeout-receipt-gate.sh",
+     "37-zhc-closeout/scripts/test-closeout-fin-a-delivery.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/send-operator-summary.sh",
+     "tests/unit/test_owner_sends_hold.py",
      "shared-utils/nudge-incomplete-interviews.py",
      "scripts/ensure-pipeline-crons.sh",
+     "scripts/interview_receipt.py",
      "install.sh",
      ".github/workflows/closeout-watchdog-guard.yml"
     ]
@@ -547,8 +557,14 @@
      "37-zhc-closeout/scripts/fleet-sweep-closeouts.sh",
      "37-zhc-closeout/scripts/resume-closeout-cron.sh",
      "37-zhc-closeout/scripts/test-closeout-watchdog.sh",
+     "37-zhc-closeout/scripts/test-closeout-receipt-gate.sh",
+     "37-zhc-closeout/scripts/test-closeout-fin-a-delivery.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/send-operator-summary.sh",
+     "tests/unit/test_owner_sends_hold.py",
      "shared-utils/nudge-incomplete-interviews.py",
      "scripts/ensure-pipeline-crons.sh",
+     "scripts/interview_receipt.py",
      "install.sh",
      ".github/workflows/closeout-watchdog-guard.yml"
     ]
@@ -865,7 +881,13 @@
      "scripts/onboarding-state.sh",
      "tests/unit/fleet-preflight.test.py",
      "tests/unit/client-skills-untouched.test.sh",
-     ".github/workflows/fleet-standing-fail-open-guard.yml"
+     ".github/workflows/fleet-standing-fail-open-guard.yml",
+     "tests/unit/updater-paused-exit-75.test.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/fleet-refresh.sh",
+     "scripts/weekly-full-update.sh",
+     "force-update.sh",
+     "cron-prompt.txt"
     ]
    },
    "pull_request": {
@@ -880,7 +902,13 @@
      "scripts/onboarding-state.sh",
      "tests/unit/fleet-preflight.test.py",
      "tests/unit/client-skills-untouched.test.sh",
-     ".github/workflows/fleet-standing-fail-open-guard.yml"
+     ".github/workflows/fleet-standing-fail-open-guard.yml",
+     "tests/unit/updater-paused-exit-75.test.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/fleet-refresh.sh",
+     "scripts/weekly-full-update.sh",
+     "force-update.sh",
+     "cron-prompt.txt"
     ]
    }
   }
@@ -2292,10 +2320,8 @@
     "paths": [
      "shared-utils/rescue-env.sh",
      "65-rescue-receiver/wire.sh",
-     "65-rescue-receiver/rescue-poll.sh",
      "scripts/seed-rr-agent-map.sh",
      "tests/unit/rr027-*.test.sh",
-     "tests/rescue/RR-004/**",
      ".github/workflows/rescue-rangers-rr027-gates.yml"
     ]
    },
@@ -2304,10 +2330,8 @@
     "paths": [
      "shared-utils/rescue-env.sh",
      "65-rescue-receiver/wire.sh",
-     "65-rescue-receiver/rescue-poll.sh",
      "scripts/seed-rr-agent-map.sh",
      "tests/unit/rr027-*.test.sh",
-     "tests/rescue/RR-004/**",
      ".github/workflows/rescue-rangers-rr027-gates.yml"
     ]
    }
@@ -3344,6 +3368,34 @@
   }
  },
  {
+  "name": "updater-run-record-guard",
+  "was": "updater-run-record-guard.yml",
+  "script": "scripts/ci/fast-guards.d/updater-run-record-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "tests/unit/update-skills-run-record.test.sh",
+     "scripts/ci/fast-guards.d/updater-run-record-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "tests/unit/update-skills-run-record.test.sh",
+     "scripts/ci/fast-guards.d/updater-run-record-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "updater-skill-box-state-guard",
   "was": "updater-skill-box-state-guard.yml",
   "script": "scripts/ci/fast-guards.d/updater-skill-box-state-guard.sh",
@@ -3390,6 +3442,7 @@
      "cc-compat.json",
      "tests/unit/cc-runtime-preflight.test.py",
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/test-updater-traps-1-and-3.sh",
      "scripts/test-loop-protection-wiring.sh",
      "scripts/setup-weekly-update.sh",
@@ -3410,6 +3463,7 @@
      "cc-compat.json",
      "tests/unit/cc-runtime-preflight.test.py",
      "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/test-updater-traps-1-and-3.sh",
      "scripts/test-loop-protection-wiring.sh",
      "scripts/setup-weekly-update.sh",
@@ -5506,64 +5560,6 @@
   }
  },
  {
-  "name": "rescue-rangers-rr025-rr026-gates",
-  "was": "rescue-rangers-rr025-rr026-gates.yml",
-  "script": "scripts/ci/fast-guards.d/rescue-rangers-rr025-rr026-gates.sh",
-  "python311": false,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "shared-utils/rescue-supervise.py",
-     "tests/rescue/RR-025/**",
-     "tests/rescue/RR-026/**",
-     ".github/workflows/rescue-rangers-rr025-rr026-gates.yml"
-    ]
-   },
-   "pull_request": {
-    "branches": null,
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "shared-utils/rescue-supervise.py",
-     "tests/rescue/RR-025/**",
-     "tests/rescue/RR-026/**",
-     ".github/workflows/rescue-rangers-rr025-rr026-gates.yml"
-    ]
-   }
-  }
- },
- {
-  "name": "rescue-rangers-rr029-notifications",
-  "was": "rescue-rangers-rr029-notifications.yml",
-  "script": "scripts/ci/fast-guards.d/rescue-rangers-rr029-notifications.sh",
-  "python311": false,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "65-rescue-receiver/rescue-notification.py",
-     "tests/rescue/RR-029/**",
-     ".github/workflows/rescue-rangers-rr029-notifications.yml"
-    ]
-   },
-   "pull_request": {
-    "branches": null,
-    "paths": [
-     "65-rescue-receiver/rescue-poll.sh",
-     "65-rescue-receiver/rescue-notification.py",
-     "tests/rescue/RR-029/**",
-     ".github/workflows/rescue-rangers-rr029-notifications.yml"
-    ]
-   }
-  }
- },
- {
   "name": "rescue-rangers-rr031-gates",
   "was": "rescue-rangers-rr031-gates.yml",
   "script": "scripts/ci/fast-guards.d/rescue-rangers-rr031-gates.sh",
@@ -5580,7 +5576,10 @@
      "scripts/apply-fleet-standards.sh",
      "tests/unit/rr031-*.test.sh",
      "tests/unit/fixtures/mock-rr-datatable.py",
-     ".github/workflows/rescue-rangers-rr031-gates.yml"
+     ".github/workflows/rescue-rangers-rr031-gates.yml",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "65-rescue-receiver/rr_install_verify.py",
+     "scripts/ci/fast-guards.json"
     ]
    },
    "pull_request": {
@@ -5594,7 +5593,10 @@
      "scripts/apply-fleet-standards.sh",
      "tests/unit/rr031-*.test.sh",
      "tests/unit/fixtures/mock-rr-datatable.py",
-     ".github/workflows/rescue-rangers-rr031-gates.yml"
+     ".github/workflows/rescue-rangers-rr031-gates.yml",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "65-rescue-receiver/rr_install_verify.py",
+     "scripts/ci/fast-guards.json"
     ]
    }
   }
@@ -6227,6 +6229,214 @@
      "scripts/restore-dept-tools-md.py",
      "tests/unit/restore-dept-tools-md.test.py",
      "scripts/ci/fast-guards.d/dept-tools-md-restore-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unify-once-guard",
+  "was": "(new, ONB-UNIFYORDER 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/unify-once-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
+     "07-kie-setup/wire.sh",
+     "63-agnes-image/wire.sh",
+     "64-agnes-video/wire.sh",
+     "66-kie-image/wire.sh",
+     "67-kie-video/wire.sh",
+     "68-kie-audio/wire.sh",
+     "70-lean-core-file-system/wire.sh",
+     "74-kie-live-adapter/wire.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "38-conversational-ai-system/scripts/05-update-agents-md.sh",
+     "tests/unit/unify-runs-once-after-canonical-final.test.sh",
+     "tests/unit/update-skills-pending-flag-staleness.test.sh",
+     "tests/unit/update-pending-strip-keeps-markers.test.sh",
+     "install.sh",
+     "07-kie-setup/wire.sh",
+     "63-agnes-image/wire.sh",
+     "64-agnes-video/wire.sh",
+     "66-kie-image/wire.sh",
+     "67-kie-video/wire.sh",
+     "68-kie-audio/wire.sh",
+     "70-lean-core-file-system/wire.sh",
+     "74-kie-live-adapter/wire.sh",
+     "scripts/ci/fast-guards.d/unify-once-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "installer-failure-causes-guard",
+  "was": "installer-failure-causes-guard.yml",
+  "script": "scripts/ci/fast-guards.d/installer-failure-causes-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "scripts/run-with-deadline.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/ensure-burn-guard.sh",
+     "06-ghl-install-pages/scripts/**",
+     "06-ghl-install-pages/schedule/**",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "77-council-of-wise-elders/**",
+     "52-avatar-alchemist/scripts/**",
+     "52-avatar-alchemist/AA-GATE-HASHES.json",
+     "70-lean-core-file-system/scripts/**",
+     "74-kie-live-adapter/qc-74-kie-live-adapter.sh",
+     "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+     "docs/lattice-citations.json",
+     "tests/unit/installer-failure-causes.test.sh",
+     "tests/unit/skill6-maintenance-installers-all-run.test.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "scripts/run-with-deadline.py",
+     "shared-utils/cron-lib.sh",
+     "scripts/ensure-burn-guard.sh",
+     "06-ghl-install-pages/scripts/**",
+     "06-ghl-install-pages/schedule/**",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "77-council-of-wise-elders/**",
+     "52-avatar-alchemist/scripts/**",
+     "52-avatar-alchemist/AA-GATE-HASHES.json",
+     "70-lean-core-file-system/scripts/**",
+     "74-kie-live-adapter/qc-74-kie-live-adapter.sh",
+     "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+     "docs/lattice-citations.json",
+     "tests/unit/installer-failure-causes.test.sh",
+     "tests/unit/skill6-maintenance-installers-all-run.test.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "cc-update-leftovers-guard",
+  "was": "cc-update-leftovers-guard (new, ONB-CCLEFTOVERS)",
+  "script": "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
+     "update-skills.sh",
+     "scripts/test-cc-update-leftovers.sh",
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+     "tests/unit/cc-dirty-ff-when-safe.test.sh",
+     "tests/unit/content-recheck-convergence-probes.test.sh",
+     "scripts/test-cc-at-pin-stale-currency.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/cc-leftover-lib.sh",
+     "update-skills.sh",
+     "scripts/test-cc-update-leftovers.sh",
+     "scripts/ci/fast-guards.d/cc-update-leftovers-guard.sh",
+     "tests/unit/cc-dirty-ff-when-safe.test.sh",
+     "tests/unit/content-recheck-convergence-probes.test.sh",
+     "scripts/test-cc-at-pin-stale-currency.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "onb-fastupdate-guard",
+  "was": "onb-fastupdate-guard.yml",
+  "script": "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "47-movie-producer/install.sh",
+     "tests/unit/onb-fastupdate.test.sh",
+     "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh",
+     "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "update-skills.sh",
+     "scripts/skill-content-hash.sh",
+     "47-movie-producer/install.sh",
+     "tests/unit/onb-fastupdate.test.sh",
+     "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh",
+     "scripts/ci/fast-guards.d/onb-fastupdate-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "oc-sqlite-store-cap",
+  "was": "(new, oc-sqlite-store-cap)",
+  "script": "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/oc-sqlite-store-cap.py",
+     "tests/unit/oc-sqlite-store-cap.test.py",
+     "tests/fixtures/onb-sqlitecap/**",
+     "update-skills.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/oc-sqlite-store-cap.py",
+     "tests/unit/oc-sqlite-store-cap.test.py",
+     "tests/fixtures/onb-sqlitecap/**",
+     "update-skills.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "scripts/ci/fast-guards.d/oc-sqlite-store-cap.sh"
     ]
    }
   }

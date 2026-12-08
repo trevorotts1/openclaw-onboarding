@@ -1,4 +1,31 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
+
+- `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
+- `scripts/test-closeout-fin-a-delivery.sh`: C2b delivery-verification stub now writes the exact artifact digest and every delivered slot (as `test-closeout-without-notion.sh` does) so C2b asserts `done`; new C8 proves the per-state summary with the real sender.
+- `run-closeout.sh`: removed dead code, the `telegram-preflight` skip branch, the leftover pre-step `STEP_VISUAL_STATUS` block and the uncalled `fail_closeout`.
+
+## v13.2.26 - 2026-12-07 - FIN-A independent-QC round 3
+
+- A FINALIZED hold is never delivered: `run-closeout.sh` re-derives the held list (live `.qualityHeld` plus every `.closeoutFinalizedHolds` key) on every send, and `send-telegram-celebration.sh` also reads the finalized ledger itself.
+- Warnings (routing defect, provider probe, passive Telegram preflight) no longer make a closeout partial and never skip the operator summary; a partial closeout now sends the operator summary too, and the summary names warnings and finalized holds. The direct operator hold notice (first hold, and hold finalized) is restored.
+- Stage-two follow-ups (picture two, video) go out after the media-library upload again, so the open-it-directly link is not lost.
+- `--redeliver` now runs after the build, interview-QC and department-floor gates (and the already-done check).
+- Tests: `scripts/test-closeout-fin-a-delivery.sh` (stage one with kie.ai and Notion missing, provider-probe warning, hold day 2 / stop after day 3 / never delivered, redeliver once, upload order, redeliver gates, mutation proofs); `scripts/test-closeout-receipt-gate.sh` now writes only inside its own temp folder; both run in the closeout-watchdog fast guard. Removed dead `_zhc_to` and `tg_gateway_ok`.
+
+## v13.2.25 - 2026-12-07 - finalized holds never re-run the paid generator (DEC6 FIN-A fix-r3)
+
+- New `scripts/test-closeout-receipt-gate.sh`: proves the interview-receipt check (`_zhc_receipt_ok`) can fail -- refuses with the module present and no receipt, on a corrupt or empty receipt, and with the module absent; passes on a receipt written by the real module; a mutation case shows the old script-style call passed with no receipt. Removed a duplicated comment block above `_zhc_stage_send`.
+
+- `scripts/run-closeout.sh` `generate_rate_gate`: a key listed in `.closeoutFinalizedHolds` is skipped-only (GATE result `held`, not re-added to `.qualityHeld`) -- the finalize branch removes the key from `.qualityHeld`, so a later closeout fire used to fall through and spend the paid backend again (supervisor-QC defect 4 at bf956591f; reproduced: pre-fix head re-ran the video generator 3x on the fire after finalization, fixed head runs it 0x).
+- `scripts/test-closeout-watchdog.sh` T5 re-pointed at the shipped skip-only missing-kie.ai-key rule (FIN-2): the test now proves the QC gate is passed INTO the preflight chain (missing-key legs skipped, run stops at the downstream missing-verifier gate) instead of asserting main's old fail-closed `preflight: KIE_API_KEY` rule, which made main's watchdog 32/1.
+
+## v13.2.24 - 2026-12-06 - celebrate first, nothing blocks anything else (DEC6 FIN-A)
+
+- `scripts/run-closeout.sh`: stage one (announcement, org chart, Command Center link) is sent as soon as the build is done; stage-two items (picture two, video, Notion guide) each land alone with their own follow-up message.
+- A missing kie.ai key skips only kie.ai items; a missing Notion token skips only Notion; routing and provider-probe failures are warnings in the operator summary; held items retry once a day for three days; `--redeliver` re-sends without regenerating.
+- `scripts/test-closeout-gated-pipeline.sh` T19a/b/d/MUT: assertions follow the new preflight wording; T19d now proves a key absent everywhere is reported and skipped alone (rc 0, legs recorded) instead of failing the whole closeout.
+
 ## v13.2.23 - 2026-12-06 - read-only closeout-status.sh with tests (DEC6 FIN-D)
 
 - New `scripts/closeout-status.sh`: read-only closeout status (wip, smoke-checked).

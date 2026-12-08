@@ -123,5 +123,94 @@ class Registry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(E.check_tenant_registry(box(td, env="MC_API_TOKEN='x'\n"))[0], 0)
 
+class TenantIdentity(unittest.TestCase):
+    ENTRY = dict(kind="self", tenantId="tenant-1", companyId="company-1", installationId="install-1",
+                 issuer="https://x.cloudflareaccess.com", audience="aud", subjects=["o@example.test"])
+    EMPTY = "MC_TENANT_ID=\nMC_COMPANY_ID=''\nMC_INSTALLATION_ID=''\nMC_TENANT_PUBLIC_URL=''\nMC_TENANT_SESSION_SECRET=''\nMC_API_TOKEN='tok'\n"
+    def env(self, registry, base=None):
+        return (base if base is not None else self.EMPTY) + "MC_TENANT_REGISTRY_JSON='%s'\n" % json.dumps(registry, separators=(",", ":"))
+    def test_operator_shape_fills_the_four_and_only_the_four(self):
+        reg = {"client.example.test": self.ENTRY, "localhost": dict(self.ENTRY, tenantId="other"), "10.0.0.5": dict(self.ENTRY, tenantId="o2")}
+        with tempfile.TemporaryDirectory() as td:
+            app = box(td, env=self.env(reg))
+            rc, msg = E.ensure_tenant_identity(app, True)                    # --check writes nothing
+            self.assertEqual(rc, 3); self.assertEqual(read_env(app / ".env.local")["MC_TENANT_ID"], "")
+            self.assertEqual(E.ensure_tenant_identity(app)[0], 0)
+            got = read_env(app / ".env.local")
+            self.assertEqual((got["MC_TENANT_ID"], got["MC_COMPANY_ID"], got["MC_INSTALLATION_ID"], got["MC_TENANT_PUBLIC_URL"]),
+                             ("tenant-1", "company-1", "install-1", "https://client.example.test"))
+            self.assertEqual((got["MC_TENANT_SESSION_SECRET"], got["MC_API_TOKEN"]), ("", "tok"))   # secret never invented
+            self.assertEqual((app / ".env.local").read_text().count("MC_TENANT_ID"), 1)
+            self.assertEqual(oct((app / ".env.local").stat().st_mode & 0o777), "0o600")
+            self.assertNotIn("client.example.test", msg)
+    def test_second_run_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = box(td, env=self.env({"client.example.test": self.ENTRY}))
+            E.ensure_tenant_identity(app)
+            before = (app / ".env.local").read_text()
+            self.assertEqual(E.ensure_tenant_identity(app)[0], 0)
+            self.assertEqual(before, (app / ".env.local").read_text())
+    def test_zero_or_two_public_entries_refuse(self):
+        for name, reg in {"zero": {"localhost": self.ENTRY, "foo.local": self.ENTRY, "c.example.test": dict(self.ENTRY, kind="peer")},
+                          "two": {"a.example.test": self.ENTRY, "b.example.test": self.ENTRY}, "none": {}}.items():
+            with tempfile.TemporaryDirectory() as td:
+                app = box(td, env=self.env(reg))
+                before = (app / ".env.local").read_text()
+                rc, msg = E.ensure_tenant_identity(app)
+                self.assertEqual(rc, 3, name); self.assertIn("CC_TENANT_IDS_UNDETERMINED", msg)
+                self.assertEqual(before, (app / ".env.local").read_text(), name)
+    def test_conflicting_existing_value_refuses_and_set_values_are_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = box(td, env=self.env({"client.example.test": self.ENTRY}, base="MC_TENANT_ID='different'\nMC_COMPANY_ID=''\n"))
+            before = (app / ".env.local").read_text()
+            rc, msg = E.ensure_tenant_identity(app)
+            self.assertEqual(rc, 3); self.assertIn("CC_TENANT_IDS_CONFLICT", msg)
+            self.assertEqual(before, (app / ".env.local").read_text())
+        with tempfile.TemporaryDirectory() as td:                            # a matching set value stays, the rest fill
+            app = box(td, env=self.env({"client.example.test": self.ENTRY}, base="MC_TENANT_ID='tenant-1'\n"))
+            self.assertEqual(E.ensure_tenant_identity(app)[0], 0)
+            got = read_env(app / ".env.local")
+            self.assertEqual((got["MC_TENANT_ID"], got["MC_COMPANY_ID"], got["MC_TENANT_PUBLIC_URL"]), ("tenant-1", "company-1", "https://client.example.test"))
+    def test_nothing_invented_when_entry_lacks_a_value(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = box(td, env=self.env({"client.example.test": dict(self.ENTRY, installationId="")}))
+            before = (app / ".env.local").read_text()
+            self.assertEqual(E.ensure_tenant_identity(app)[0], 3)
+            self.assertEqual(before, (app / ".env.local").read_text())
+    def test_all_set_is_untouched_and_main_runs_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            full = "MC_TENANT_ID='a'\nMC_COMPANY_ID='b'\nMC_INSTALLATION_ID='c'\nMC_TENANT_PUBLIC_URL='https://z.example.test'\n"
+            app = box(td, env=self.env({"client.example.test": self.ENTRY}, base=full))
+            before = (app / ".env.local").read_text()
+            self.assertEqual(E.ensure_tenant_identity(app)[0], 0)
+            self.assertEqual(before, (app / ".env.local").read_text())
+        with tempfile.TemporaryDirectory() as td:
+            app = box(td, companies=(("c1", "alpha"),), env=self.env({"client.example.test": self.ENTRY}))
+            E.main(["--app", str(app)])
+            self.assertEqual(read_env(app / ".env.local")["MC_TENANT_ID"], "tenant-1")
+class PrivateHosts(unittest.TestCase):
+    ident = dict(kind="self", tenantId="t", companyId="c1", installationId="i")
+    full = dict(ident, issuer="https://x.cloudflareaccess.com", audience="a", subjects=["o@example.test"])
+    def env(self, registry):
+        return "MC_TENANT_REGISTRY_JSON='%s'\n" % json.dumps(registry, separators=(",", ":"))
+    def check(self, registry):
+        with tempfile.TemporaryDirectory() as td:
+            return E.check_tenant_registry(box(td, env=self.env(registry)))
+    def test_monique_exact_shape_passes(self):
+        reg = {"monique.example.test": self.full, "localhost": self.ident, "127.0.0.1": self.ident, "172.16.1.2": self.ident}
+        self.assertEqual(self.check(reg)[0], 0)
+    def test_public_host_missing_audience_still_fails(self):
+        bad = dict(self.full); del bad["audience"]
+        rc, msg = self.check({"monique.example.test": bad, "172.16.1.2": self.ident})
+        self.assertEqual(rc, 3); self.assertTrue(msg.startswith("CC_TENANT_REGISTRY_ACCESS_MISSING"))
+        self.assertIn("1 public host", msg)
+    def test_every_private_form_is_skipped(self):
+        for h in ("10.1.2.3", "192.168.1.5", "169.254.10.10", "fd00::1", "[fd00::1]", "[fe80::1]", "fe80::1", "box.local",
+                  "svc.internal", "nas.lan", "172.16.1.2:4000", "172.31.255.1", "10.0.0.1:4000", "[::1]:4000", "0.0.0.0"):
+            self.assertEqual(self.check({h: self.ident})[0], 0, h)
+    def test_public_ip_and_borderline_ranges_still_checked(self):
+        for h in ("203.0.113.5", "8.8.8.8", "172.32.0.1", "172.15.0.1", "203.0.113.5:4000", "[2001:4860::1]", "example.test"):
+            self.assertEqual(self.check({h: self.ident})[0], 3, h)
+
 if __name__ == "__main__":
     unittest.main()

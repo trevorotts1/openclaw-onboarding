@@ -21,7 +21,6 @@ rr028_require_files() {
   _miss=""
   for _f in "$RR028_REPO/65-rescue-receiver/wire.sh" \
             "$RR028_REPO/65-rescue-receiver/rr-readiness.sh" \
-            "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" \
             "$RR028_REPO/shared-utils/rr-readiness.sh" \
             "$RR028_REPO/shared-utils/rescue-env.sh" \
             "$RR028_REPO/shared-utils/oc-env-descriptor.sh"; do
@@ -46,7 +45,15 @@ rr028_make_box() {
            "$_box/.openclaw/state/rr-receiver" \
            "$_box/.openclaw/workspace" \
            "$_box/bin"
-  cp "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" "$_box/.openclaw/skills/65-rescue-receiver/"
+  # DEC6 RR-E15d deleted the pick-up script from the repository; wire.sh and the
+  # readiness engine still name its installed path until RR-E15a lands. The fixture
+  # carries a one-line placeholder at that path so the wiring gate still sees "a file".
+  if [ -f "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" ]; then
+    cp "$RR028_REPO/65-rescue-receiver/rescue-poll.sh" "$_box/.openclaw/skills/65-rescue-receiver/"
+  else
+    printf '#!/bin/sh\n# rr028 fixture placeholder: the pick-up script was removed (DEC6 RR-E15d)\nexit 0\n' \
+      > "$_box/.openclaw/skills/65-rescue-receiver/rescue-poll.sh"
+  fi
   cp "$RR028_REPO/65-rescue-receiver/wire.sh"        "$_box/.openclaw/skills/65-rescue-receiver/"
   cp "$RR028_REPO/65-rescue-receiver/rr-readiness.sh" "$_box/.openclaw/skills/65-rescue-receiver/"
   cp "$RR028_REPO/shared-utils/rescue-env.sh"        "$_box/.openclaw/skills/shared-utils/"

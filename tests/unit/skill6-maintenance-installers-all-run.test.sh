@@ -64,6 +64,8 @@ build_skill() {
   rm -rf "$SK"; mkdir -p "$SK/scripts"
   cp "$HELPER" "$SK/scripts/"
   for i in $INSTALLERS; do cp "$SKILL/scripts/$i" "$SK/scripts/"; done
+  # the installers source this shared helper from their own folder (it ships beside them)
+  cp "$SKILL/scripts/lib-cron-presence.sh" "$SK/scripts/"
   cp -r "$SKILL/schedule" "$SK/"
 }
 build_skill

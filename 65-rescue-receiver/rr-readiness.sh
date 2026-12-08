@@ -267,6 +267,17 @@ except Exception:
 # ---------------------------------------------------------------------------
 # rrr_report <exit-mapped> — resolve inputs, run the state machine, print.
 # ---------------------------------------------------------------------------
+# RR-E15a: this reporter ships in the same bundle as the retiring wire.sh, so
+# on a box carrying this file the every-2-minute pick-up job is RETIRED by
+# construction. Nothing here has to read a marker the installer wrote: a fleet
+# update brings both files, and a box that has not updated yet keeps running
+# the old copy of this same script beside the old wire.sh, which still
+# registers the job and still reports it. That keeps the state machine's
+# input deterministic (every fixture and every pre-update box answers from its
+# own bundle) and stops `--reconcile` from ever adding the job back.
+RRR_RETIRED=1
+export RRR_RETIRED
+
 rr_report() {
   rr_prime
   if [ "$RRR_DIGEST_STATE" = "resolved" ]; then
@@ -295,8 +306,13 @@ except Exception: print(json.dumps({"class": "UNREADABLE", "since": ""}))' "$RR_
   rr_intake_auth_flag_line
   # RRX-023: with --strict, any recorded problem is a non-zero exit, so a caller
   # that reads only the exit code can never see "ready" on a box the receiver is refusing.
+  # RR-E15a: RRW_POLL_FALSE is 1 whenever the installer recorded
+  # poll_registered=false, which is now EVERY box (the job is retired). Under
+  # --strict that would turn every retired box into a failure, so the flag only
+  # counts when the record does NOT name the retirement.
   if [ "${STRICT:-0}" = "1" ]; then
-    if [ -n "$RRF_UNAUTH" ] || [ -n "$RRF_MISMATCH" ] || [ -r "$RR_ROOT/state/rr-intake-auth.flag" ] || [ "${RRW_POLL_FALSE:-0}" = "1" ]; then
+    if [ -n "$RRF_UNAUTH" ] || [ -n "$RRF_MISMATCH" ] || [ -r "$RR_ROOT/state/rr-intake-auth.flag" ] \
+       || { [ "${RRW_POLL_FALSE:-0}" = "1" ] && ! printf '%s' "$RRW_JSON" | grep -q '"reason": *"pickup_retired"'; }; then
       return 4
     fi
   fi

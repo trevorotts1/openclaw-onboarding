@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -85,8 +86,32 @@ def is_department_container(path):
     return any(department_of(child.name) == path.name for child in children)
 
 
+_ROLE_PREFIX = re.compile(r"^\d{2}-")
+
+
+def is_role_folder(path, name=None):
+    """True when ``path`` is a ROLE folder (``00-director-of-x``, ``35-infographic-checklist``).
+
+    A role folder is never a specialty: its children (``SOP/``, ``media/``) are
+    its own content, not roles, and the role itself is not a specialty. ``name``
+    overrides the folder name for a link whose own name is the role slug.
+    A director folder always counts; any other ``NN-`` folder counts once it
+    holds the role's own IDENTITY.md or how-to.md, so a client's custom
+    specialty that merely starts with digits is not swallowed.
+    """
+    path = Path(path)
+    name = name or path.name
+    if not _ROLE_PREFIX.match(name):
+        return False
+    if "director-of" in name:
+        return True
+    return (path / "IDENTITY.md").is_file() or (path / "how-to.md").is_file()
+
+
 def department_ids():
-    """The ten department ids, sorted; raises when no naming map can be read."""
+    """The department ids in the naming map, sorted (ELEVEN: ``general`` is a table
+    department but has no folder of its own); raises when no naming map can be read.
+    Use ``physical_container_ids()`` for the ten folders that exist on disk."""
     global _IDS
     if _IDS is None:
         try:
@@ -99,6 +124,25 @@ def department_ids():
         if not _IDS:
             raise RuntimeError("department naming map is empty: %s" % department_groups.OUTPUT)
     return _IDS
+
+
+def physical_container_ids():
+    """The ten department ids that exist as folders on a box, sorted.
+
+    ``general`` is in the table, but every one of its specialties is homed
+    elsewhere by ``department_groups.PHYSICAL_HOME`` (general-task lives under
+    operations-delivery), so it never has a container folder. A department id is
+    dropped only when it lists specialties and every one of them lives elsewhere.
+    """
+    data = json.loads(department_groups.OUTPUT.read_text(encoding="utf-8"))
+    out = []
+    for dep in department_ids():
+        entry = (data.get("departments") or {}).get(dep) or {}
+        names = [str(n) for key in department_groups.LISTS for n in (entry.get(key) or [])]
+        if names and all(department_groups.PHYSICAL_HOME.get(n, dep) != dep for n in names):
+            continue
+        out.append(dep)
+    return tuple(out)
 
 
 def _depth(root, real):
@@ -140,6 +184,8 @@ def iter_specialties(departments_dir):
         if entry.name in ids and entry.is_dir() and is_department_container(entry):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
                 if child.is_dir():  # follows a link to a real folder
+                    if is_role_folder(child, child.name):
+                        continue  # a role folder is never a specialty
                     offer(entry.name, child.name, child)
             continue
         if entry.name in ids and entry.is_dir():
@@ -149,6 +195,8 @@ def iter_specialties(departments_dir):
             continue
         if entry.is_symlink():
             if entry.is_dir():
+                if is_role_folder(entry.resolve(), entry.name):
+                    continue  # compat link to a role folder, not a specialty
                 offer(department_of(entry.name), entry.name, entry)
             continue
         if not entry.is_dir():

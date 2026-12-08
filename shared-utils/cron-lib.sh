@@ -140,15 +140,15 @@ oc_cron_present() {
   fi
 
   if command -v python3 >/dev/null 2>&1; then
-    # NOTE: JSON is passed via env var, not a pipe — `python3 -` already reads
+    # NOTE: JSON is passed on fd 3 (never an env var: a Linux env string is capped at 128KB and a full `cron list --all` is larger), not a pipe — `python3 -` already reads
     # its OWN script text from stdin via the heredoc below, so a pipe feeding
     # the SAME stdin would be silently overridden (shellcheck SC2259) and
     # `sys.stdin.read()` inside the script would see EOF, not the JSON.
-    OC_CRON_RAW="$raw" python3 - "$name" 2>/dev/null <<'PYEOF'
+    python3 - "$name" 3<<<"$raw" 2>/dev/null <<'PYEOF'
 import json, os, sys
 name = sys.argv[1]
 try:
-    data = json.loads(os.environ.get("OC_CRON_RAW", ""))
+    data = json.loads(os.fdopen(3, encoding="utf-8").read())
     jobs = data if isinstance(data, list) else data["jobs"]
     if not isinstance(jobs, list):
         raise ValueError
@@ -275,7 +275,7 @@ oc_cron_minute_jitter() {
 OC_BOX_UPDATE_CRON_NAME="weekly-onboarding-update"   # name kept: tombstones + presence checks key on it
 OC_BOX_UPDATE_SCHEDULE="0 2 * * 0,2,5"               # Sun, Tue, Fri at 02:00
 OC_BOX_UPDATE_TZ="America/New_York"                  # Eastern wall clock (follows daylight saving)
-OC_BOX_UPDATE_COMMAND='f=$(mktemp) && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && bash "$f" >> "$HOME/.openclaw/skills/.update-log" 2>&1; rc=$?; rm -f "$f"; exit $rc'
+OC_BOX_UPDATE_COMMAND='f=$(mktemp) && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && bash "$f" >> "$HOME/.openclaw/skills/.update-log" 2>&1; rc=$?; rm -f "$f"; if [ "$rc" = 75 ]; then echo "update paused (exit 75): nothing installed, retry next scheduled run" >> "$HOME/.openclaw/skills/.update-log"; rc=0; fi; exit $rc'
 
 # oc_box_update_cron_ensure
 # 0 = the job is a current command job (already, or converted now)

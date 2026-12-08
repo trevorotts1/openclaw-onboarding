@@ -292,6 +292,22 @@ if [[ -z "$OC_WORKFORCE_STATE_PY" ]]; then
 fi
 export OC_WORKFORCE_STATE_PY
 unset _ws_cand
+# CORE-06: the build state and CORE-04's roster module. Both are read ONLY when
+# the state carries the marker rosterModel == "core-v1"; with no marker the
+# mutation below is byte-for-byte today's behaviour.
+export OC_BUILD_STATE_FILE="$_MATERIALIZE_STATE_FILE"
+OC_CORE_ROSTER_PY=""
+for _cr_cand in \
+    "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../23-ai-workforce-blueprint/scripts/core_roster.py" \
+    "$HOME/.openclaw/skills/23-ai-workforce-blueprint/scripts/core_roster.py" \
+    "/data/.openclaw/skills/23-ai-workforce-blueprint/scripts/core_roster.py"; do
+  if [[ -f "$_cr_cand" ]]; then
+    OC_CORE_ROSTER_PY="$_cr_cand"
+    break
+  fi
+done
+export OC_CORE_ROSTER_PY
+unset _cr_cand
 
 _MUTATE_ATTEMPT=0
 RC=0
@@ -609,6 +625,36 @@ updated = 0
 
 manifest_rows = []  # (roster_key, pretty name, workspace path, dept slug)
 
+# ── CORE-06: the roster model ────────────────────────────────────────────────
+# On a box whose build state says rosterModel == "core-v1" this run registers
+# ONLY CORE-04's roster heads (core_roster.py, imported never copied): a folder
+# that is not a roster head is skipped, so a retired agent is never re-created,
+# and an existing entry's name is never overwritten (the client's name stays).
+# The operator rescue desk (D15) is not a roster head, so it is never
+# registered, renamed or re-created here. No marker: CORE_HEADS stays None and
+# every line of the loop below runs exactly as it does today.
+CORE_HEADS = None   # dept slug -> (roster agent id, roster name)
+_core_state_file = os.environ.get("OC_BUILD_STATE_FILE", "")
+_core_roster_py = os.environ.get("OC_CORE_ROSTER_PY", "")
+if _core_state_file and _core_roster_py and os.path.isfile(_core_state_file):
+    try:
+        _core_state = json.load(open(_core_state_file))
+    except (OSError, json.JSONDecodeError):
+        _core_state = {}
+    if isinstance(_core_state, dict) and _core_state.get("rosterModel") == "core-v1":
+        _cr_spec = importlib.util.spec_from_file_location(
+            "core_roster_for_materialize", _core_roster_py)
+        core_roster = importlib.util.module_from_spec(_cr_spec)
+        _cr_spec.loader.exec_module(core_roster)
+        CORE_HEADS = {}
+        _cr = core_roster.roster(_core_state, config=cfg)
+        for _row in _cr["heads"] + _cr["custom_heads"]:
+            _slug = str(_row.get("department") or "").strip()
+            if _slug:
+                CORE_HEADS[_slug] = (_row["id"], _row.get("name") or "")
+        print(f"[materialize-dept-agents] core-v1 roster: {len(CORE_HEADS)} department heads "
+              "expected; only those are registered and no existing name is rewritten")
+
 # A department with no LIVE workspace row gets no runtime entry. Measured on a
 # client box: entries were written for departments whose workspace was archived
 # or absent, and two of them were attributed to the `default` workspace. Absent
@@ -657,6 +703,15 @@ for slug, workspace_path in sorted(discovered.items()):
         roster_key = key_by_norm.get(norm_id, norm_id)
     else:
         roster_key = agent_id
+    # CORE-06: core-v1 registers the roster and nothing else. A folder that is
+    # not a roster head is left exactly as found (a retired agent is never
+    # re-created), and the head's name comes from CORE-04's one name function.
+    if CORE_HEADS is not None:
+        _head = CORE_HEADS.get(slug)
+        if _head is None:
+            print(f"  = skipped {roster_key:40s} (not a core-v1 roster head; never re-created)")
+            continue
+        roster_key, name = _head[0], (_head[1] or name)
     # FIX (v12.9.12): derive agentDir from OC_ROOT/agents/<agent-id> so the
     # routing agent can resolve this dept agent at runtime. Without agentDir
     # the gateway cannot locate the agent's state directory and the routing
@@ -747,7 +802,13 @@ for slug, workspace_path in sorted(discovered.items()):
         # don't override (e.g. custom memorySearch.extraPaths, telegram bot
         # binding). Only update fields where we're authoritative.
         changed = False
-        if existing.get("name") != name:
+        # CORE-06: a name is never overwritten on a core-v1 box -- the client's
+        # own name (e.g. "Head Of Sales & Partnerships - Ana") always survives.
+        if existing.get("name") != name and CORE_HEADS is None:
+            existing["name"] = name
+            changed = True
+        elif CORE_HEADS is not None and "name" not in existing and name:
+            # A head that has no name at all gets one; only create, never change.
             existing["name"] = name
             changed = True
         if existing.get("workspace") != workspace_path:

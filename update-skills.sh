@@ -744,8 +744,9 @@ fi
 #  The checks live in shared-utils/fleet_preflight.py (one place, one set of named
 #  constants, one notice mechanism). Any enforced failure = NO install this run:
 #  the run ends with the documented status PAUSED-PREFLIGHT, printed as the line
-#  "FLEET-PREFLIGHT-PAUSED: <reasons>", exit 0 (the same shape as the standing
-#  hold: nothing changed, nothing broken). Provider standing is warn-only until
+#  "FLEET-PREFLIGHT-PAUSED: <reasons>", exit 75 (EX_TEMPFAIL: nothing changed,
+#  nothing broken, nothing installed, so never exit 0; callers treat 75 as "paused,
+#  retry next time"). Provider standing is warn-only until
 #  FLEET_PREFLIGHT_ENFORCE_FROM; storage and memory pressure are enforced now.
 #  A missing helper or python3, or any internal error, PROCEEDS (fail open).
 #  FLEET_PREFLIGHT_BYPASS=1 skips it (operator).
@@ -796,7 +797,11 @@ fleet_preflight_checks() {
         echo "  update installs on the next scheduled run once it clears."
         echo "============================================================"
         echo ""
-        exit 0
+        # Exit 75 (EX_TEMPFAIL), never 0: a paused run installed NOTHING, and a caller
+        # that sees 0 believes the update happened. Callers read 75 as "paused, retry
+        # next time" (not a failure, no client alert).
+        echo "Update paused (pre-flight check): nothing was installed; it will retry on the next scheduled run."
+        exit 75
     fi
     return 0
 }
@@ -858,7 +863,12 @@ oc_bounded_run() {
     return $?
   fi
   diag="${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}/.onboarding-qc-diagnostics/bounded/$kind"
-  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script -- "$@"
+  # --stdout: the helper keeps the child's output in private diagnostics AND
+  # replays it to our stdout/stderr. Every caller already redirects that into
+  # the roll log and prints its "cause (last 12 lines)" from it; without the
+  # replay those cause lines were always EMPTY ("Installer cause:" then
+  # nothing), which hid the real reason an installer or verify.sh failed.
+  python3 "$helper" --seconds "$secs" --diagnostics "$diag" --label qc-script --stdout -- "$@"
 }
 #=== END BOUNDED-CHILD-V1 ===
 
@@ -1945,6 +1955,20 @@ EOF
 # <<< WRITE-PREFLIGHT-END
 
 # ----------------------------------------------------------
+# _update_pending_strip_pattern -- THE ONE definition of the "## ... UPDATE
+# PENDING ..." / "## ... ONBOARDING PENDING ..." section pattern (two python
+# raw-string lines, concatenated by the caller). Used by
+# _strip_update_pending_sections and _update_pending_flag_unchanged. install.sh
+# keeps a line-identical copy; tests/unit/update-pending-strip-keeps-markers.test.sh checks that.
+# ----------------------------------------------------------
+_update_pending_strip_pattern() {
+  cat <<'PATEOF'
+    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'
+    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',
+PATEOF
+}
+
+# ----------------------------------------------------------
 # _strip_update_pending_sections <AGENTS_FILE>
 #
 # Removes EVERY "## … UPDATE PENDING …" / "## … ONBOARDING PENDING …" section
@@ -1964,7 +1988,7 @@ _strip_update_pending_sections() {
   local rc=0
   # NOTE the command form: no `2>/dev/null`, no `|| true`. The real error has to
   # reach the operator, and a refusal has to be detectable by the caller.
-  AGENTS_FILE="$AGENTS_FILE" python3 - <<'PYEOF' || rc=$?
+  AGENTS_FILE="$AGENTS_FILE" PEND_PAT="$(_update_pending_strip_pattern)" python3 - <<'PYEOF' || rc=$?
 import errno, os, re, sys, time
 
 p = os.environ["AGENTS_FILE"]
@@ -2057,10 +2081,7 @@ else:
 # section: from its "## " header up to (but not including) the next top-level
 # "## " heading, or EOF. Non-greedy, multiline. This sweeps EVERY such section,
 # including stale ones left by earlier waves, not just the newest.
-pattern = re.compile(
-    r'(?m)^##[^\n]*(?:UPDATE PENDING|ONBOARDING PENDING)[^\n]*\n'   # the header
-    r'(?:(?!^##\s)(?!^[ \t]*<!--\s*(?:BEGIN|END)\b).*\n?)*',                                         # body until next "## "
-)
+pattern = re.compile(eval("(" + os.environ["PEND_PAT"].strip().rstrip(",") + ")"))   # the one shared pattern
 # Measured in BYTES, because it is compared against byte sizes below. Counting
 # CHARACTERS here under-counted every non-ASCII character in a removed section
 # (the flag text contains a few), so on a file carrying several stacked old
@@ -2106,6 +2127,16 @@ stripped = pattern.sub("", original)
 new = stripped
 # Collapse >2 blank lines left behind.
 new = re.sub(r'\n{3,}', '\n\n', new)
+
+# BYTE-STABLE ENDING (ONB-UNIFYORDER round 3). Removing a section that sat at
+# the end of the file leaves it ending in blank lines ('-->\n\n'). Skill 38
+# renders a notice-free file ending in exactly ONE newline, so the next update
+# rewrote the canonical file (and every department copy) to drop the extra
+# blank line. Whenever this strip removed something, end the file with exactly
+# one newline, so the clear path, the replace path and the write path all leave
+# the same bytes. Trailing blank lines only; the check below proves it.
+if new.strip():
+    new = new.rstrip("\n") + "\n"
 
 # The collapse above is allowed to touch blank lines and nothing else.
 if "".join(new.split()) != "".join(stripped.split()):
@@ -2195,6 +2226,46 @@ clear_update_pending_flag() {
 }
 
 # ----------------------------------------------------------
+# ----------------------------------------------------------
+# _update_pending_flag_unchanged <AGENTS_FILE> <NEW_FLAG_FILE>
+#
+# ONB-UNIFYORDER. Exit 0 when running write_update_pending_flag() would leave
+# AGENTS.md saying exactly what it says now, so the caller can skip the strip,
+# the backup and the append altogether. Without this, every roll stripped the
+# notice and appended a fresh copy, which rewrote the canonical file (new date
+# in the text) and sent every department copy back out of step with it.
+#
+# The comparison is the real thing, not a guess: strip every PENDING section the
+# way _strip_update_pending_sections() does (same pattern, same blank-line
+# collapse), append the notice that would be written, and compare with the file
+# on disk. The only thing ignored is the calendar date inside the notice's two
+# "applied ... on YYYY-MM-DD" sentences: a notice about the same version, the
+# same skills and the same summary is the same notice a day later, and keeping
+# the date it was first written is true ("applied on" = when it was applied).
+# Exit 1 = it would change (or anything could not be read): the caller writes.
+# ----------------------------------------------------------
+_update_pending_flag_unchanged() {
+  AGENTS_FILE="$1" NEW_FLAG_FILE="$2" PEND_PAT="$(_update_pending_strip_pattern)" python3 -I - <<'PYEOF'
+import os, re, sys
+p = os.environ["AGENTS_FILE"]
+try:
+    original = open(p, encoding="utf-8", errors="surrogateescape").read()
+    flag = open(os.environ["NEW_FLAG_FILE"], encoding="utf-8", errors="surrogateescape").read()
+except Exception:
+    sys.exit(1)
+pattern = re.compile(eval("(" + os.environ["PEND_PAT"].strip().rstrip(",") + ")"))   # the one shared pattern
+if not pattern.search(original):
+    sys.exit(1)
+candidate = re.sub(r'\n{3,}', '\n\n', pattern.sub("", original)) + flag
+date = re.compile(r'((?:update-skills\.sh|update applied) on )\d{4}-\d{2}-\d{2}')
+# Blank-line runs are not content: the strip/append pair leaves one blank line
+# before the notice the first time and two afterwards, and that alone must not
+# count as a change.
+norm = lambda t: re.sub(r'\n{3,}', '\n\n', date.sub(r'\1DATE', t))
+sys.exit(0 if norm(candidate) == norm(original) else 1)
+PYEOF
+}
+
 # Write UPDATE PENDING flag to AGENTS.md
 # ----------------------------------------------------------
 write_update_pending_flag() {
@@ -2271,44 +2342,11 @@ write_update_pending_flag() {
   # multi-line body behind and STACKING a fresh full flag on every run.
   # The strip itself now lives in _strip_update_pending_sections() so the REMOVER
   # (clear_update_pending_flag) runs byte-identical logic behind the same guards.
-  local FLAG_STRIP_RC=0
-  _strip_update_pending_sections "$AGENTS_FILE" || FLAG_STRIP_RC=$?
-
-  if [ "$FLAG_STRIP_RC" -ne 0 ]; then
-    # The rewrite was REFUSED. The file is untouched. Do not append the flag
-    # either: the previous flag could not be stripped, so appending would
-    # stack a duplicate on top of it. Say so as loudly as possible, in the
-    # Terminal and in the log, and leave the file alone.
-    {
-      echo ""
-      echo "  =============================================================="
-      echo "  AGENTS.md WAS NOT MODIFIED -- the rewrite was refused above."
-      echo "  The file was NOT truncated and NOT emptied. No flag appended."
-      echo "  The rest of this update already completed; only the agent's"
-      echo "  UPDATE PENDING notice is missing. Fix the error printed above"
-      echo "  and re-run the updater to write it."
-      echo "  =============================================================="
-      echo ""
-    } 2>&1 | tee -a "${LOG_FILE:-/dev/null}" >&2
-    return 0
-  fi
-
-  # Size AFTER the dedupe rewrite but BEFORE the append below. The rewrite is
-  # ALLOWED to shrink the file -- removing stale flag sections is exactly what
-  # it is for, and it has already size-checked itself against what it read.
-  # The APPEND is the step that can only ever grow the file, so that is what
-  # the assertion further down compares against. Comparing the final size to
-  # the size before the dedupe instead cried wolf on every box carrying more
-  # than one stale flag: a correct run printed "this file lost content,
-  # restore it from backup". A wipe alarm that fires on good runs is an alarm
-  # the operator learns to ignore.
-  local AGENTS_SIZE_STRIPPED
-  AGENTS_SIZE_STRIPPED="$(oc_file_size_bytes "$AGENTS_FILE")"
-
   local DATE_STAMP
   DATE_STAMP=$(date +%Y-%m-%d)
-
-  cat >> "$AGENTS_FILE" <<FLAGCONTENT
+  local _FLAG_NEW
+  _FLAG_NEW="$(mktemp "${TMPDIR:-/tmp}/update-pending-flag.XXXXXX")"
+  cat > "$_FLAG_NEW" <<FLAGCONTENT
 
 ## UPDATE PENDING -- Skill Update to ${version}
 
@@ -2354,6 +2392,77 @@ For each such skill folder under \`~/.openclaw/skills/\`:
 
 FLAGCONTENT
 
+  local _FLAG_UNCHANGED=0
+  if _update_pending_flag_unchanged "$AGENTS_FILE" "$_FLAG_NEW"; then
+    _FLAG_UNCHANGED=1
+    rm -f "$_FLAG_NEW"
+    echo "  ✓ UPDATE PENDING flag already says exactly this in $AGENTS_FILE -- no rewrite, no backup"
+  fi
+
+  if [ "$_FLAG_UNCHANGED" = "0" ]; then
+  local FLAG_STRIP_RC=0
+  _strip_update_pending_sections "$AGENTS_FILE" || FLAG_STRIP_RC=$?
+
+  if [ "$FLAG_STRIP_RC" -ne 0 ]; then
+    # The rewrite was REFUSED. The file is untouched. Do not append the flag
+    # either: the previous flag could not be stripped, so appending would
+    # stack a duplicate on top of it. Say so as loudly as possible, in the
+    # Terminal and in the log, and leave the file alone.
+    {
+      echo ""
+      echo "  =============================================================="
+      echo "  AGENTS.md WAS NOT MODIFIED -- the rewrite was refused above."
+      echo "  The file was NOT truncated and NOT emptied. No flag appended."
+      echo "  The rest of this update already completed; only the agent's"
+      echo "  UPDATE PENDING notice is missing. Fix the error printed above"
+      echo "  and re-run the updater to write it."
+      echo "  =============================================================="
+      echo ""
+    } 2>&1 | tee -a "${LOG_FILE:-/dev/null}" >&2
+    rm -f "$_FLAG_NEW"
+    return 0
+  fi
+
+  # Size AFTER the dedupe rewrite but BEFORE the append below. The rewrite is
+  # ALLOWED to shrink the file -- removing stale flag sections is exactly what
+  # it is for, and it has already size-checked itself against what it read.
+  # The APPEND is the step that can only ever grow the file, so that is what
+  # the assertion further down compares against. Comparing the final size to
+  # the size before the dedupe instead cried wolf on every box carrying more
+  # than one stale flag: a correct run printed "this file lost content,
+  # restore it from backup". A wipe alarm that fires on good runs is an alarm
+  # the operator learns to ignore.
+  # BYTE-STABLE JOIN: the strip leaves the file ending in a blank line, and the
+  # notice begins with its own blank line, so a replaced notice used to sit
+  # behind TWO blank lines while a first-time notice sat behind one. Skill 38
+  # renders exactly one, so it rewrote the canonical file (and every department
+  # copy) on the next update just to remove a blank line. Trim the trailing
+  # newlines down to one so the notice is always behind exactly one blank line.
+  # In place through the link (r+), same as the strip; blank lines only.
+  AGENTS_FILE="$AGENTS_FILE" python3 - <<'TRIMEOF' || true
+import os
+p = os.environ["AGENTS_FILE"]
+try:
+    with open(p, "rb") as fh:
+        data = fh.read()
+    trimmed = data.rstrip(b"\n")
+    if trimmed:
+        trimmed += b"\n"
+    if trimmed != data and trimmed:
+        with open(p, "r+b") as fh:
+            fh.write(trimmed)
+            fh.truncate()
+except Exception as exc:
+    import sys
+    sys.stderr.write("  [agents-flag] trailing-blank trim skipped: " + repr(exc) + "\n")
+TRIMEOF
+
+  local AGENTS_SIZE_STRIPPED
+  AGENTS_SIZE_STRIPPED="$(oc_file_size_bytes "$AGENTS_FILE")"
+
+  cat "$_FLAG_NEW" >> "$AGENTS_FILE"
+  rm -f "$_FLAG_NEW"
+
   # ------------------------------------------------------------------
   # POST-WRITE ASSERTIONS. Appending a flag can only make the file BIGGER,
   # and a shared file must still be shared afterwards. Both are checked
@@ -2376,6 +2485,7 @@ FLAGCONTENT
   if [ "$AGENTS_WAS_LINK" = "1" ]; then
     echo "    (written through a symlink onto the shared file; the link is intact)"
   fi
+  fi  # _FLAG_UNCHANGED
 
   # Seed Core.md terminology into MEMORY.md (idempotent)
   local MEMORY_FILE="$WORKSPACE_DIR/MEMORY.md"
@@ -2996,6 +3106,24 @@ link_shared_core_files() {
   # missing/unreadable. PATH travels via an env var (never interpolated into
   # the python source) so paths with spaces/quotes are safe.
   _lsc_sha256() {
+    # ONB-UNIFYORDER (per-file cost): starting python3 for every hash was most of the
+    # ~1.2 s a department copy cost on a 16-core box (three starts per file: the
+    # current copy, the canonical, the result). sha256sum / shasum give the
+    # identical digest in a few milliseconds; python stays as the fallback and as
+    # the answer whenever the fast tools print anything that is not a digest.
+    local _fp="$1" _fh=""
+    if [ -f "$_fp" ] && [ -r "$_fp" ]; then
+      if command -v sha256sum >/dev/null 2>&1; then
+        _fh="$(sha256sum -- "$_fp" 2>/dev/null)" || _fh=""
+      elif command -v shasum >/dev/null 2>&1; then
+        _fh="$(shasum -a 256 -- "$_fp" 2>/dev/null)" || _fh=""
+      fi
+      _fh="${_fh%% *}"
+      if [[ "$_fh" =~ ^[0-9a-f]{64}$ ]]; then
+        printf '%s' "$_fh"
+        return 0
+      fi
+    fi
     LSC_HASH_PATH="$1" python3 -c '
 import hashlib, os, sys
 p = os.environ.get("LSC_HASH_PATH", "")
@@ -3399,6 +3527,24 @@ try:
     id_text = open(idf, encoding="utf-8", errors="replace").read()
 except Exception:
     id_text = ""
+# ONB-UNIFYORDER round 5: the notice that write_update_pending_flag() itself
+# writes is transient (the updater strips it from AGENTS.md when it is replaced
+# or cleared), so its exact bytes are not preserved into IDENTITY.md. The match
+# is the notice's OWN template: heading line "## UPDATE PENDING -- Skill Update
+# to <v>" through its own closing line (the quoted "... update applied on <d>.
+# Verification gate PASSED. Skills activated: <s>." line). It never runs on to
+# the next heading or to the end of the file, so whatever a department agent
+# wrote after the notice (a note, a "### " section) is preserved exactly as main
+# preserves it. Nothing already in IDENTITY.md is read-modified: the append below
+# is the only write, in binary append mode.
+_NOTICE = re.compile(
+    r'(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n'
+    r'(?:(?!^## UPDATE PENDING)[\s\S])*?'
+    r'^### When the GATE passes\n'
+    r'- This section is removed AUTOMATICALLY by the next update-skills\.sh run\. Leave it alone\.\n'
+    r'- Optional: add one line to MEMORY\.md under "## System Updates":\n'
+    r'  "[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*"(?:\n|\Z)')
+src_text = _NOTICE.sub("", src_text)
 # Split the agent's file into blank-line-delimited blocks; keep only blocks
 # whose stripped text is non-empty AND not already present in the canonical file.
 blocks, cur = [], []
@@ -3429,11 +3575,11 @@ for b in unique:
         continue
     fresh.append((h, b))
 if fresh:
-    with open(idf, "a", encoding="utf-8") as fh:
-        fh.write("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
-                 % (agent, fname, ts, ",".join(h for h, _ in fresh)))
-        fh.write("\n\n".join(b for _, b in fresh))
-        fh.write("\n")
+    _out = ("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
+            % (agent, fname, ts, ",".join(h for h, _ in fresh))
+            + "\n\n".join(b for _, b in fresh) + "\n")
+    with open(idf, "ab") as fh:
+        fh.write(_out.encode("utf-8"))
     print("PRESERVED")
 PYEOF
         if grep -qF "$PMARK" "$IDFILE" 2>/dev/null; then
@@ -5492,9 +5638,55 @@ release_update_lock() {
 oc_update_exit_trap() {
   local _rc=$?
   oc_skill_box_state_on_exit || true
+  oc_run_record_write finished "$_rc" || true
   release_update_lock || true
   exit "$_rc"
 }
+
+# A signal-stopped run must exit with the conventional 128+N code so the EXIT
+# trap above records the true status ($? after a signal is the last command's).
+oc_install_signal_traps() {
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+}
+
+# ONB-RUNRECORD: a true end-of-run record, additive and independent of the
+# .onboarding-version stamp (which can be written mid-run). State "running" is
+# written once the skills directory is known; the EXIT trap replaces it with
+# state "finished" and the real exit code (0, 2, 75 or other). A run killed
+# without an EXIT trap (SIGKILL, power loss) leaves state "running" behind, so
+# a reader can tell "did not finish" from "finished". Never fails the run.
+#=== BEGIN ONB-RUNRECORD ===
+_OC_RUN_RECORD_STARTED_AT=""
+_OC_RUN_RECORD_ARMED=""
+oc_run_record_path() {
+  [ -n "${SKILLS_DIR:-}" ] || return 1
+  printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
+}
+oc_run_record_write() {
+  # $1 = running | finished ; $2 = exit code (finished only)
+  local _state="$1" _rc="${2:-}" _path _tmp
+  _path="$(oc_run_record_path)" || return 0
+  [ -d "$SKILLS_DIR" ] || return 0
+  if [ "$_state" = "finished" ] && [ -z "$_OC_RUN_RECORD_ARMED" ]; then return 0; fi
+  command -v python3 >/dev/null 2>&1 || return 0
+  _tmp="${_path}.tmp.$$"
+  OC_RR_STATE="$_state" OC_RR_RC="$_rc" OC_RR_STARTED="$_OC_RUN_RECORD_STARTED_AT" \
+  OC_RR_PIN="${RELEASE_REF:-}" OC_RR_VERSION="${ONBOARDING_VERSION:-}" OC_RR_PID="$$" \
+  python3 -I -c 'import json,os,sys,datetime
+e=os.environ
+now=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+rc=e.get("OC_RR_RC","")
+d={"state":e["OC_RR_STATE"],"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("OC_RR_VERSION",""),
+ "pid":int(e["OC_RR_PID"]),"started_at":e.get("OC_RR_STARTED",""),
+ "finished_at":now if e["OC_RR_STATE"]=="finished" else None,
+ "exit_code":int(rc) if rc!="" else None}
+json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
+    && mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null || true
+  return 0
+}
+#=== END ONB-RUNRECORD ===
 
 # Detect a legacy Unix crontab entry `0 3 * * 0` (system-local timezone)
 # that collides with the OpenClaw cron weekly-onboarding-update
@@ -5706,6 +5898,52 @@ oc_migrate_departments_to_ten() {
   return 0
 }
 
+# CORE-10 (2026-12-06): the roll runs the core-company conversion. Two call
+# sites in the plan's 7D.2 order -- add before the shared-file refresh and the
+# count check, retire after the Command Center refresh. Calls
+# core-company-convert.py (CORE-09) through its documented surface; a box
+# without that file (or with no marker) behaves exactly as today.
+# OC_CORE_COMPANY = full (default) | add | check | off. Never stops the roll.
+oc_convert_core_company() {
+  local step="${1:-add}" mode py cand out rc=0
+  mode="${OC_CORE_COMPANY:-full}"
+  [ "$mode" = "off" ] && return 0
+  [ "$step" = "retire" ] && [ "$mode" != "full" ] && return 0
+  py=""
+  for cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py"; do
+    [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
+  done
+  [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  out="$(python3 "$py" --check 2>&1)" || rc=$?
+  if [ "$mode" = "check" ]; then
+    echo "  [core-company] plan (check mode, nothing changed):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: already"
+    return 0
+  elif [ "$rc" -ne 1 ]; then
+    echo "  ⚠ [core-company] check returned rc=$rc -- roll continues" >&2
+    printf '%s\n' "$out" | sed 's/^/    /' >&2
+    return 0
+  fi
+  rc=0
+  out="$(python3 "$py" --apply --phase "$step" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  if printf '%s' "$out" | grep -q 'retire-pending'; then
+    echo "  [core-company] ${step}: retire-pending (a proof did not pass; next roll retries)"
+  elif [ "$rc" -eq 0 ]; then
+    echo "  [core-company] ${step}: done"
+  else
+    echo "  ⚠ [core-company] ${step} returned rc=$rc -- roll continues" >&2
+  fi
+  return 0
+}
+
 # FR2 (2026-12-06, Trevor: "number 2 yes do it") -- oc_restore_dept_tools_md
 # OpenClaw's `doctor --fix` (any run: oc-atomic-upgrade.sh --upgrade or
 # --rebind-workspaces, or a hand-run doctor) merges every agent's TOOLS.md into
@@ -5777,6 +6015,7 @@ main() {
   # ----------------------------------------------------------
   acquire_update_lock
   trap oc_update_exit_trap EXIT
+  oc_install_signal_traps
   retire_legacy_sunday_crontab
 
   # ----------------------------------------------------------
@@ -6106,6 +6345,9 @@ main() {
   SKILLS_DIR=$(discover_skills_dir)
   export SKILLS_DIR
   echo "  📂 Skills directory: $SKILLS_DIR"
+  _OC_RUN_RECORD_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  _OC_RUN_RECORD_ARMED=1
+  oc_run_record_write running "" || true
 
   # MERGE NOTE (PR #670 + PR #671): both of these landed at this exact spot,
   # independently, and for the SAME structural reason — every exit path below
@@ -6442,6 +6684,24 @@ main() {
     echo "burn-guard: ADVISORY ensure-burn-guard.sh not in bundle — skipped"
   fi
 
+  # SQLITE STORE CAP (FLEETFIX ONB-SQLITECAP): OpenClaw hard-codes 64 open SQLite stores in its
+  # worker broker; every agent holds one, so a box with more than ~30 agents fails opens with
+  # "SQLite worker store capacity reached" whenever the runtime reloads. This raises the cap in
+  # the installed OpenClaw (the npm prefix the RUNNING gateway uses) by exact pattern match, or
+  # sets database.sqlite.maxStores when the installed OpenClaw supports it. Refuses and changes
+  # nothing when the installed files are not exactly what this version is known to carry. A
+  # changed cap gets ONE gateway restart (healthz 200 within 5 minutes, else the files go back).
+  # Runs on EVERY roll (before the content-recheck exit) and is ADVISORY: it never fails the
+  # update. scripts/oc-atomic-upgrade.sh re-applies it after every OpenClaw upgrade it performs.
+  # Report only: python3 oc-sqlite-store-cap.py --check
+  _SQLITE_CAP="$_OC_SCRIPTS_DEST/oc-sqlite-store-cap.py"
+  [ -f "$_SQLITE_CAP" ] || _SQLITE_CAP="$ONBOARDING_DIR/scripts/oc-sqlite-store-cap.py"
+  if [ -f "$_SQLITE_CAP" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || true
+  else
+    echo "sqlitecap: ADVISORY oc-sqlite-store-cap.py not in bundle (or no python3) — skipped"
+  fi
+
   # DELIVER THE CANONICAL LIBRARY BESIDE THE SCRIPTS TREE.
   #
   # deliver_canonical_scripts_tree above copies repo scripts/ to
@@ -6634,7 +6894,7 @@ _ocs_tree_compare() {
   fi
   _out="$(diff -rq \
             -x '.git' -x '__pycache__' -x '*.pyc' -x '*.pyo' -x '.DS_Store' \
-            -x '*.bak' -x '*.bak-*' -x '.wired-*' \
+            -x '*.bak' -x '*.bak-*' -x '.wired-*' -x '.needs-client-input' \
             "$_src" "$_dst" 2>/dev/null || true)"
   [ -n "$_out" ] || return 0
   while IFS= read -r _line; do
@@ -6917,6 +7177,29 @@ u009_presentations_sync_check() {
     _untracked="$(printf '%s' "${_untracked:-0}" | tr -d '[:space:]')"
 
     _preserved=""
+    # ONB-CCLEFTOVERS: an interrupted earlier git operation (merge/rebase/cherry-pick/revert in
+    # progress, unmerged index) is WORK TO DO, not a state to wave through: the refresh gate
+    # clears it (client edits kept on a cc-rescue branch) and the refresh then proceeds. Return 1
+    # so a re-roll on a box already stamped current does not exit before that gate runs.
+    _lo_gd="$(git -C "$_d" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_lo_gd" ] && { [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      _lo_op_live=0
+      if [ -e "$_lo_gd/MERGE_HEAD" ] || [ -d "$_lo_gd/rebase-merge" ] || [ -d "$_lo_gd/rebase-apply" ] \
+         || [ -e "$_lo_gd/CHERRY_PICK_HEAD" ] || [ -e "$_lo_gd/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_d" ls-files -u 2>/dev/null | head -n 1)" ]; then _lo_op_live=1; fi
+      if [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ] && [ "$_lo_op_live" = 0 ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — no unfinished git operation is left in the checkout any more, but a marker from an earlier FAILED recovery is still there (marker onboarding-cc-leftover-unresolved); the refresh clears that stale marker in this roll and then continues."
+      elif [ -e "$_lo_gd/onboarding-cc-leftover-unresolved" ]; then
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout and an earlier recovery of it FAILED (marker onboarding-cc-leftover-unresolved); the refresh retries the recovery in this roll and does NOT refresh Command Center until it succeeds."
+      else
+        echo "  ✗ [CC CURRENCY] state=dirty head=${_head:-unknown} dir=$_d — an unfinished earlier git operation is left in the checkout; the refresh tries to clear it in this roll (the client's edits are saved on a rescue branch first). If that recovery cannot finish, Command Center is NOT refreshed and the next roll retries it."
+      fi
+      _cc_write_marker "$_marker" "dirty" "$_d" "$_head" ""
+      return 1
+    fi
     if [ -n "$_dirty" ]; then
       # Local edits only block when upstream touched the same files.
       _ov=""; _ov_rc=2
@@ -7550,6 +7833,21 @@ print(state + " " + str(len(headers)))
   # absent files, silently-edited files, and unbumped content alike. The cost
   # of a false "drift" verdict is one extra sync; the cost of a false "clean"
   # verdict is a broken box reporting success — so this errs toward syncing.
+  _RC_UNCHANGED_SKILLS=" "
+  _RC_COPIED_COUNT=0
+  _RC_SENTINEL_ONLY=0
+  # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
+  # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
+  _rc_shipped_excluded_same() {
+    local _s="$1" _d="$2" _f _n_src=0 _n_dst=0
+    while IFS= read -r _f; do
+      [ -n "$_f" ] || continue
+      _n_src=$((_n_src + 1))
+      cmp -s "$_f" "$_d/${_f#"$_s"/}" || return 1
+    done < <(find "$_s" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null)
+    _n_dst="$(find "$_d" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null | wc -l | tr -d ' ')"
+    [ "$_n_src" -eq "$_n_dst" ]
+  }
   if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ]; then
     _RECHECK_DRIFT=""
     if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
@@ -7561,8 +7859,38 @@ print(state + " " + str(len(headers)))
                            | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
         if [ "$_rc_dest_digest" != "$_rc_src_digest" ]; then
           _RECHECK_DRIFT="${_RECHECK_DRIFT} ${_rc_name}"
+        elif [ -d "$SKILLS_DIR/$_rc_name" ]; then
+          # ONB-FASTUPDATE: the v1 digest is NOT proof of identity -- it ignores symbolic
+          # links and the hash-excluded shipped files (skill-version.txt, _index.json,
+          # how-to-use-this-department.md, _qc-summary.md). A skill is "unchanged" (left
+          # alone, .wired sentinel kept) ONLY when the hash-version-2 digest (links count)
+          # is equal on both sides AND every excluded shipped file is byte-identical.
+          # Anything else is drift and gets the full copy, exactly as before this PR.
+          if [ -z "${_RC_V2_READY:-}" ]; then
+            _RC_SRC_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$EXTRACTED_DIR" --hash-version 2 2>/dev/null || true)"
+            _RC_DEST_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" --hash-version 2 2>/dev/null || true)"
+            _RC_V2_READY=1
+          fi
+          _rc_src_v2="$(printf '%s\n' "$_RC_SRC_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
+          _rc_dest_v2="$(printf '%s\n' "$_RC_DEST_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
+          if [ -n "$_rc_src_v2" ] && [ "$_rc_src_v2" = "$_rc_dest_v2" ] \
+             && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name"; then
+            _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_rc_name} "
+          else
+            _RECHECK_DRIFT="${_RECHECK_DRIFT} ${_rc_name}"
+          fi
         fi
       done < <(printf '%s\n' "$SRC_MANIFEST")
+      # ONB-FASTUPDATE: skill 39's wire.sh step 05 writes a file INTO skill 38. Re-copying 38
+      # deletes it while 39 would keep its .wired sentinel and never re-run. So whenever 38 is
+      # re-copied, 39 is re-copied too (its sentinel goes, its wiring re-runs).
+      case "$_RC_UNCHANGED_SKILLS" in
+        *" 39-real-estate-playbook "*)
+          case "$_RC_UNCHANGED_SKILLS" in
+            *" 38-conversational-ai-system "*) ;;
+            *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
+          esac ;;
+      esac
     else
       # No manifest = no proof of health. Fail toward syncing, never toward exit 0.
       _RECHECK_DRIFT="${_RECHECK_DRIFT} (content-manifest-unavailable)"
@@ -7591,6 +7919,14 @@ print(state + " " + str(len(headers)))
       echo "  ! [CONTENT RECHECK] content current but ${_MISSING_WIRED_SENTINELS} sentinels missing — falling through to wiring"
       _RECHECK_DRIFT="${_RECHECK_DRIFT} (wired-sentinels-incomplete:${_MISSING_WIRED_SENTINELS})"
     fi
+    # ONB-FASTUPDATE: a missing sentinel is a WIRING gap, not a content gap. When it is
+    # the ONLY drift, nothing is re-copied: the copy loop below skips every digest-equal
+    # skill (keeping its .wired sentinel) and the wiring loop runs only the unwired ones.
+    # (Before this, one skill whose installer can never finish -- 47-movie-producer in a
+    # container -- forced a full 104-minute sync and re-wired all 78 skills every roll.)
+    case "$(echo $_RECHECK_DRIFT)" in
+      "(wired-sentinels-incomplete:"[0-9]*")") _RC_SENTINEL_ONLY=1 ;;
+    esac
     if [ -z "$_RECHECK_DRIFT" ]; then
       # Skills content is current. But CONTENT currency and RUNTIME/DB
       # convergence are SEPARATE questions that must be answered BEFORE we
@@ -7648,6 +7984,7 @@ print(state + " " + str(len(headers)))
         # is load-bearing (the probe's own comment: "uncommitted work on a
         # client box is load-bearing") — do NOT reset it; report and let the
         # full pass (which also refuses to touch it) surface the same state.
+        # >>> CC-FASTPATH-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
         for _fast_p in "${CC_APP_DIR:-}" "${BLACKCEO_COMMAND_CENTER_ROOT:-}" \
                       "$HOME/projects/command-center" "/data/projects/command-center" \
                       "$HOME/projects/blackceo-command-center" \
@@ -7658,6 +7995,16 @@ print(state + " " + str(len(headers)))
           [ -d "$_fast_p/.git" ] || continue
           _fast_remote="$(git -C "$_fast_p" remote get-url origin 2>/dev/null || true)"
           case "$_fast_remote" in *command-center*) : ;; *) continue ;; esac
+          # ONB-CCLEFTOVERS: an unfinished earlier git operation, or a marker left by a recovery that
+          # failed, means the checkout is NOT fast-forwarded here (the full pass retries the recovery).
+          _fast_gd="$(git -C "$_fast_p" rev-parse --absolute-git-dir 2>/dev/null || true)"
+          if [ -n "$_fast_gd" ] && { [ -e "$_fast_gd/onboarding-cc-leftover-unresolved" ] \
+               || [ -e "$_fast_gd/MERGE_HEAD" ] || [ -d "$_fast_gd/rebase-merge" ] || [ -d "$_fast_gd/rebase-apply" ] \
+               || [ -e "$_fast_gd/CHERRY_PICK_HEAD" ] || [ -e "$_fast_gd/REVERT_HEAD" ] \
+               || [ -n "$(git -C "$_fast_p" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+            echo "    [fast-path] CC checkout $_fast_p has an unfinished earlier git operation (or a failed-recovery marker) — NOT fast-forwarded; the full pass retries the recovery."
+            break
+          fi
           # TRACKED changes only — the canonical spelling, inline because this
           # block is extracted verbatim and sourced standalone by
           # tests/unit/content-recheck-convergence-probes.test.sh.
@@ -7691,6 +8038,7 @@ print(state + " " + str(len(headers)))
           fi
           break
         done
+        # <<< CC-FASTPATH-END
         # --- the Command Center DB both SOP repairs below read ---------------
         # The shared resolver (shared-utils/resolve_db.py) is the DB the running
         # CC uses: env/.env.local first, 0-byte decoys skipped, layout candidates
@@ -7797,7 +8145,11 @@ print(state + " " + str(len(headers)))
       # <<< CONTENT-RECHECK-CONVERGENCE-GATE-END
     fi
     echo "  ✗ [CONTENT RECHECK] stamp is current but these trees DRIFTED:${_RECHECK_DRIFT}"
-    echo "    Proceeding with a full content sync — version strings are not a sync signal."
+    if [ "$_RC_SENTINEL_ONLY" = "1" ]; then
+      echo "    Content is identical to source: NO skill is re-copied. Only the skill(s) missing a .wired sentinel are wired."
+    else
+      echo "    Proceeding with a content sync of the drifted skills only — digest-equal skills keep their files and .wired sentinels."
+    fi
   fi
 
   # v10.15.48 (FIX 1): source the onboarding STATE MACHINE + verification GATE.
@@ -8021,6 +8373,19 @@ PYEOF
       echo "  ============================================"
     fi
 
+    # ONB-FASTUPDATE: same-version recheck proved this skill's content digest equals the
+    # source, so there is nothing to copy. Leave the folder (and its .wired-<version>
+    # sentinel, which is NOT on the box-state keep-list) exactly as it is.
+    if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ] && [ -d "$SKILLS_DIR/$SKILL_NAME" ]; then
+      case "${_RC_UNCHANGED_SKILLS:- }" in
+        *" $SKILL_NAME "*)
+          echo "    Unchanged: $SKILL_NAME (content digest matches source; not re-copied, .wired sentinel kept)"
+          command -v obs_set_status >/dev/null 2>&1 && obs_set_status "$SKILL_NAME" "downloaded"
+          continue
+          ;;
+      esac
+    fi
+
     # Remove old version if exists.
     # GUARDED (2026-09-17). A bare `rm -rf` here deleted everything it could,
     # returned 1 on the one path it could not, and `set -e` then killed the
@@ -8084,6 +8449,7 @@ X11EOF
     # named subdirectory, producing dest/01-skill/ as intended.
     # Skill 23 department-groups.json and department-groups.d/ ship inside this wholesale per-skill copy.
     cp -R "${SKILL_DIR%/}" "$SKILLS_DIR/"
+    _RC_COPIED_COUNT=$((${_RC_COPIED_COUNT:-0} + 1))
     oc_skill_box_state_restore "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
       if [ -n "$_x11_keep" ]; then
         (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
@@ -8340,6 +8706,9 @@ X11EOF
   # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
   # runs inside the step above, or ran before this roll). Before link_shared_core_files.
   oc_restore_dept_tools_md
+  # CORE-10: convert step 1 (add the heads) BEFORE the shared-file refresh, so
+  # the new heads get their copies in the next step. Never stops the roll.
+  oc_convert_core_company add
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
@@ -8368,7 +8737,15 @@ X11EOF
   if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
     echo ""
     echo "  [A2.5] Early content-gate: verifying the copy landed before continuing..."
-    _EARLY_DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+    if [ "${_RC_COPIED_COUNT:-0}" -eq 0 ] && [ -n "${_RC_DEST_MANIFEST:-}" ]; then
+      # ONB-FASTUPDATE: nothing was copied since the recheck measured the destination, so
+      # that manifest IS the destination now. Measured once, reused here; A3 below still
+      # re-measures after wiring (installers may write into skill trees).
+      echo "  [A2.5] no skill was copied this run -- reusing the destination manifest the content recheck just measured."
+      _EARLY_DEST_MANIFEST="$_RC_DEST_MANIFEST"
+    else
+      _EARLY_DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+    fi
     _EARLY_FAIL=0
     _EARLY_DETAIL=""
     if [ -z "$_EARLY_DEST_MANIFEST" ]; then
@@ -10231,6 +10608,19 @@ PYEOF
       fi
       if [ "$_installer_rc" = "0" ]; then
         echo "    Installer OK: $SKILL_NAME"
+        # the client has since supplied the input: drop the stale marker
+        rm -f "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
+      elif [ "$_installer_rc" = "78" ]; then
+        # EX_CONFIG: the installer ran to the end and reports that the ONLY thing
+        # missing is something the CLIENT must supply (a key, an account, a
+        # sign-in). That is not a broken install, so it must not withhold the
+        # sentinel: a withheld sentinel makes every roll's content recheck report
+        # wired-sentinels-incomplete and fall through to a full content sync (rm -rf
+        # plus cp -r of every skill) for a problem no re-install can ever fix.
+        # Say so plainly, keep the cause on disk, and wire the skill.
+        echo "    Installer needs CLIENT INPUT for $SKILL_NAME (rc=78) -- nothing is broken; the client must supply what the lines above name. Recorded as waiting on the client, .wired sentinel written, NOT retried as a failure"
+        # .needs-client-input is excluded from the content digest (scripts/skill-content-hash.sh), so it cannot fail the A3 gate
+        { date -u +%Y-%m-%dT%H:%M:%SZ; echo "$SKILL_NAME installer rc=78: waiting on client-supplied input (see the roll log)"; } > "$SKILL_DIR/.needs-client-input" 2>/dev/null || true
       elif [ "$_installer_rc" = "124" ]; then
         _INSTALLER_FAILED=1
         echo "    Installer TIMED OUT for $SKILL_NAME after ${_inst_secs:-?}s (rc=124) -- child and descendants killed, files kept, recorded UNVERIFIED, .wired sentinel withheld, will retry next roll"
@@ -10722,14 +11112,13 @@ else:
   # agents exempt. Idempotent. Reads THIS box's openclaw.json only
   # (co-mingling guard) -- never a foreign/hardcoded target.
   # ----------------------------------------------------------
-  echo ""
-  echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
-  if link_shared_core_files; then
-    :
-  else
-    echo "  ⚠ link_shared_core_files reported warnings (update continues)"
-    _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
-  fi
+  # ONB-UNIFYORDER: the unify call itself no longer runs HERE. Later in this roll
+  # the fleet-standards step stamps blocks into the canonical AGENTS.md and the
+  # UPDATE PENDING step rewrites its notice, so the canonical file was still
+  # changing after this point and every department copy made here was stale the
+  # moment the roll ended (1,972 files rewritten, ~39 minutes, on every roll).
+  # It runs once, after the canonical file is final: see "ONB-UNIFYORDER: UNIFY
+  # RUNS ONCE" below the UPDATE-PENDING-FLAG-LIFECYCLE block.
 
   # END-OF-ROLL GLOBAL RECLAIM. The per-target prune above only reaches paths
   # the unify scan enumerated; this bounds the orphaned + out-of-tree
@@ -10809,7 +11198,9 @@ try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-n = d.get('expected_floor_count')
+n = d.get('expected_agent_count')
+if not isinstance(n, int) or n <= 0:
+    n = d.get('expected_floor_count')
 if isinstance(n, int) and n > 0:
     sys.stdout.write(str(n))
 " 2>/dev/null || true)"
@@ -10963,7 +11354,9 @@ if isinstance(n, int) and n > 0:
   #     CC data, or an unprovisioned box) is CC-side runtime config, not skills
   #     content -- it no longer lands here; see _U6D_CC_RUNTIME_FATAL and
   #     _WORKFORCE_INCOMPLETE_NOTES at the U6d call site instead.)
-  #   - _SHAREDCORE_STATUS: link_shared_core_files wiring step errored.
+  #   - _SHAREDCORE_STATUS: link_shared_core_files wiring step errored. (ONB-UNIFYORDER: that step now
+  #     runs after the canonical files are final, past the stamp, so it is checked there: a failure
+  #     withdraws the stamp and the run returns 1. It is still "ok" when this gate is evaluated.)
   #   - _SHAREDUTILS_STATUS: shared-utils/ refresh landed incomplete (a source
   #     top-level entry — e.g. sop-embed-once/ — is missing from the box). This tree
   #     is NOT covered by the A3 numbered-skill content-gate, so it is gated here.
@@ -12781,7 +13174,19 @@ PY
         _AGENT_COUNT="${_AGENT_ROSTER_INFO%% *}"
         _AGENT_ROSTER_LABEL="${_AGENT_ROSTER_INFO#* }"
       fi
-      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt 2 ]; then
+      # CORE-10: roster-aware count when department-floor.py supplies one
+      # (a core-v1 box only); the prior threshold of 2 otherwise, as today.
+      _AGENT_MIN=2
+      _AGENT_FLOOR_PY="$SKILLS_DIR/23-ai-workforce-blueprint/scripts/department-floor.py"
+      if [ -f "$_AGENT_FLOOR_PY" ] && command -v python3 >/dev/null 2>&1; then
+        _AGENT_MIN="$(python3 "$_AGENT_FLOOR_PY" --json 2>/dev/null | python3 -c "import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+n=d.get('expected_agent_count')
+sys.stdout.write(str(n) if isinstance(n,int) and n>0 else '')" 2>/dev/null || true)"
+        [ -n "$_AGENT_MIN" ] || _AGENT_MIN=2
+      fi
+      if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt "$_AGENT_MIN" ]; then
         echo "  ⚠ WIRING-ASSERT FAIL: ${_AGENT_ROSTER_LABEL} holds only ${_AGENT_COUNT:-0} agents after materialize"
         echo "  ⚠ Dept agents NOT live — re-run update after build-workforce.py completes or check Skill 32 path"
       else
@@ -13113,12 +13518,56 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # is extracted verbatim and sourced standalone by
     # scripts/test-updater-traps-1-and-3.sh. A tree whose only difference is
     # untracked files pulls fine, so it is refreshed, not skipped.
+    # >>> CC-GATE-BEGIN  (extracted verbatim by scripts/test-cc-update-leftovers.sh)
+    # ONB-CCLEFTOVERS: an interrupted earlier update (unmerged index, merge/rebase/cherry-pick in
+    # progress, stash-pop conflict) is tracked dirt to the gate below, so the refresh used to be
+    # SKIPPED and the installer's own recovery never ran. Run the SAME recovery first (the client's
+    # edits go to a cc-rescue/<stamp> branch plus copies; untracked files are never touched). The gate
+    # below is unchanged: ordinary uncommitted client edits are still judged exactly as before.
+    _CC_LEFTOVER_LIB="$(dirname "$_CC_RUN_INSTALL")/cc-leftover-lib.sh"
+    _CC_LEFTOVER_FAILED=0
+    _CC_GD="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$_CC_GD" ] && [ ! -f "$_CC_LEFTOVER_LIB" ] && [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ]; then
+      # a failed recovery left its marker and the recovery code is not here: fail CLOSED
+      _CC_LEFTOVER_FAILED=1
+    fi
+    if [ -f "$_CC_LEFTOVER_LIB" ] && [ -n "$_CC_GD" ] \
+       && { [ -e "$_CC_GD/onboarding-cc-leftover-unresolved" ] || [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+            || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+            || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; }; then
+      rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      _CC_LEFTOVER_FAILED=1
+      _CC_LO_OP_LIVE=0
+      if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+         || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+         || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OP_LIVE=1; fi
+      if ( log() { printf '%s [%-5s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >>"$LOG_FILE"; }
+           source "$_CC_LEFTOVER_LIB" && cc_recover_interrupted_state "$_CC_DIR" ) >>"$LOG_FILE" 2>&1; then
+        _CC_LEFTOVER_FAILED=0
+        if [ "$_CC_LO_OP_LIVE" = 1 ]; then
+          echo "  Command Center checkout carried an unfinished earlier git operation — cleared before the refresh (client edits kept)."
+        else
+          echo "  Command Center checkout had only a stale marker from an earlier failed recovery (no unfinished git operation was left) — the marker was cleared before the refresh."
+        fi
+      else
+        echo "  ⚠ Command Center checkout carries an unfinished earlier git operation that could not be cleared safely — no client edit was lost; the refresh is SKIPPED." >&2
+      fi
+      if [ -s "$_CC_GD/onboarding-cc-leftover-note.txt" ]; then
+        while IFS= read -r _cc_lo_line; do
+          [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+        done < "$_CC_GD/onboarding-cc-leftover-note.txt"
+        rm -f "$_CC_GD/onboarding-cc-leftover-note.txt" 2>/dev/null || true
+      fi
+    fi
     _CC_DIRTY_STATUS="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -v '^??' || true)"
     _CC_UNTRACKED_N="$(git -C "$_CC_DIR" status --porcelain 2>/dev/null | grep -c '^??' || true)"
     _CC_UNTRACKED_N="$(printf '%s' "${_CC_UNTRACKED_N:-0}" | tr -d '[:space:]')"
-    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || \
-      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
-    if [ -n "$_CC_DIRTY_STATUS" ]; then
+    if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+      # The recovery could not finish. The leftover is now plain tracked dirt, so the ordinary overlap
+      # check below could let a fast-forward and a deploy through (with conflict markers still in the
+      # live tree). A failed recovery always takes the SKIP branch; it never reaches that check.
+      [ -n "$_CC_DIRTY_STATUS" ] || _CC_DIRTY_STATUS="(an unfinished earlier git operation that could not be cleared safely)"
+    elif [ -n "$_CC_DIRTY_STATUS" ]; then
       # Local edits only block when upstream touched the same files; otherwise
       # the installer's ff merge keeps them (it never resets or stashes).
       _CC_OV=""; _CC_OV_RC=2
@@ -13131,9 +13580,35 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
         _CC_DIRTY_STATUS=""
       fi
     fi
+    # Said only when the refresh really proceeds: never directly before a "refresh SKIPPED".
+    [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ -n "$_CC_DIRTY_STATUS" ] || \
+      echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ -n "$_CC_DIRTY_STATUS" ]; then
-      echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
-      echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
+        # Only claim what is true right now: the lines are built from the CUMULATIVE marker (every rescue
+        # branch any failed attempt made, every file an attempt really returned to the committed version)
+        # and the live git refs, never from the newest attempt alone.
+        _CC_LO_MARK="$_CC_GD/onboarding-cc-leftover-unresolved"
+        _CC_LO_TXT=""; _CC_LO_BRS=""
+        if [ -f "$_CC_LEFTOVER_LIB" ]; then
+          _CC_LO_TXT="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_skip_text "$_CC_DIR" ) 2>/dev/null || true )"
+          _CC_LO_BRS="$( ( source "$_CC_LEFTOVER_LIB" && cc_leftover_branch_list "$_CC_DIR" ) 2>/dev/null || true )"
+        fi
+        _CC_LO_OPEN=0
+        if [ -e "$_CC_GD/MERGE_HEAD" ] || [ -d "$_CC_GD/rebase-merge" ] || [ -d "$_CC_GD/rebase-apply" ] \
+           || [ -e "$_CC_GD/CHERRY_PICK_HEAD" ] || [ -e "$_CC_GD/REVERT_HEAD" ] \
+           || [ -n "$(git -C "$_CC_DIR" ls-files -u 2>/dev/null | head -n 1)" ]; then _CC_LO_OPEN=1; fi
+        if [ -n "$_CC_LO_TXT" ]; then
+          printf '%s\n' "$_CC_LO_TXT" | sed 's/^/    /' >&2
+        else
+          echo "    The earlier failed recovery's marker $_CC_LO_MARK lists what it saved and changed; the recovery code is not available here to read it, so read it before touching the checkout." >&2
+        fi
+        echo "    The updater retries the recovery on every roll and does not refresh Command Center until it succeeds." >&2
+      else
+        echo "  ⚠ Command Center checkout at $_CC_DIR has UNCOMMITTED local changes to TRACKED files — refresh SKIPPED." >&2
+        echo "    A git pull against a dirty tree is unsafe, so nothing was pulled, reset, or discarded." >&2
+      fi
       printf '%s\n' "$_CC_DIRTY_STATUS" | head -n 10 | sed 's/^/      /' >&2
       if [ -n "${_CC_OV:-}" ]; then
         echo "    BLOCKED BY (modified locally AND changed upstream):" >&2
@@ -13141,10 +13616,22 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
       fi
       echo "    REMEDIATION: on this box, run:" >&2
       echo "      cd \"$_CC_DIR\" && git status --short" >&2
-      echo "      git stash                    # to park the changes, OR" >&2
-      echo "      git add -A && git commit      # to keep them" >&2
+      if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
+        if [ -n "$_CC_LO_BRS" ]; then
+          while IFS= read -r _cc_lo_b; do
+            [ -z "$_cc_lo_b" ] || echo "      git show $_cc_lo_b   # the client's edits are saved on this branch and in .client-preserved/" >&2
+          done <<EOF_CC_LO_BRS
+$_CC_LO_BRS
+EOF_CC_LO_BRS
+        fi
+        [ "$_CC_LO_OPEN" != "1" ] || echo "      then finish or abandon the unfinished git operation by hand (or leave it: the next roll retries the recovery)" >&2
+      else
+        echo "      git stash                    # to park the changes, OR" >&2
+        echo "      git add -A && git commit      # to keep them" >&2
+      fi
       echo "    then re-run the updater to pick up the Command Center refresh." >&2
       echo "    Skills content is current; the rest of this update continues normally." >&2
+    # <<< CC-GATE-END
     else
       # CONTRACT CHECK (WARN-only on an update roll). The CC ships
       # scripts/openclaw-contract-check.mjs, which proves the config/runtime
@@ -13194,6 +13681,17 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
           fi
         fi
         echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        # Report a branch switch the installer made (checkout was not on the default branch).
+        _CC_BRANCH_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt"
+        if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
+          echo "  ⚠ NOTE FOR OPERATOR (Command Center branch): $(cat "$_CC_BRANCH_NOTE_FILE")"
+        fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line"
+          done < "$_CC_LEFTOVER_NOTE_FILE"
+        fi
         # Refresh outcome and parity outcome are separate facts. The installer
         # no longer fails an --update-only roll on a parity finding, so surface
         # it here as its own line instead of letting a green refresh imply a
@@ -13225,6 +13723,12 @@ except Exception:
           echo "PENDING: skills content is current; interview launch prerequisites remain unresolved (this is not proof of a failed app deployment)." >&2
           echo "         Read the client-scoped interviewLaunch receipt and $OC_WORKSPACE_DEFAULT/.command-center-install.log; resume through this updater." >&2
           exit 8
+        fi
+        _CC_LEFTOVER_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-leftover-note.txt"
+        if [ -s "$_CC_LEFTOVER_NOTE_FILE" ]; then
+          while IFS= read -r _cc_lo_line; do
+            [ -n "$_cc_lo_line" ] && echo "  ⚠ NOTE FOR OPERATOR (Command Center leftovers): $_cc_lo_line" >&2
+          done < "$_CC_LEFTOVER_NOTE_FILE"
         fi
         echo "FATAL: Command Center refresh failed or rolled back; skills content is current but CC web-app is NOT fully refreshed." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run the updater." >&2
@@ -13345,6 +13849,10 @@ except Exception:
     fi
   fi
   # <<< TRAP3-CC-BOOTSTRAP-BRANCH-END
+
+  # CORE-10: convert step 2 (retire) only after the Command Center refresh
+  # above, whose build the retire proofs read.
+  oc_convert_core_company retire
 
   # POST-REFRESH CC CURRENCY PROBE (2026-08-15 fix): the pre-refresh probe call
   # above wrote the marker BEFORE the CC refresh ran. run-full-install.sh's
@@ -14118,6 +14626,37 @@ PY
   # <<< UPDATE-PENDING-FLAG-LIFECYCLE-END
 
   # ----------------------------------------------------------
+  # ONB-UNIFYORDER: UNIFY RUNS ONCE, AFTER THE CANONICAL AGENTS.md IS FINAL.
+  # Everything that writes the canonical AGENTS.md / TOOLS.md / USER.md in this
+  # roll (skill installers, fleet standards, the UPDATE PENDING notice) has
+  # finished by here, so the department copies made now are the copies the next
+  # roll will find unchanged: a second update in a row copies and backs up
+  # nothing, and writes no PRESERVED block into any IDENTITY.md. What the files
+  # say is unchanged; only WHEN they are written moved.
+  # A failure keeps the old contract (it used to gate the version stamp): the
+  # stamp is withdrawn so the next roll retries, and this run returns 1.
+  # ----------------------------------------------------------
+  echo ""
+  echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
+  if link_shared_core_files; then
+    :
+  else
+    echo "  ⚠ link_shared_core_files reported warnings"
+    _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
+    {
+      echo ""
+      echo "  ============================================================"
+      echo "  SHARED CORE FILE UNIFICATION INCOMPLETE (link_shared_core_files)."
+      echo "  The version stamp is WITHDRAWN so the next update retries it."
+      echo "  ============================================================"
+    } >&2
+    rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
+    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+      rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
+    fi
+  fi
+
+  # ----------------------------------------------------------
   # v17.0.21: make roll-time activation SELF-HEALING. When this roll left work
   # for the agent (new numbered skills copied, OR the verification gate did NOT
   # pass), install the SAME SILENT, bounded, self-removing onboarding-resume cron
@@ -14340,6 +14879,10 @@ BACKUP_BLOCK
     } >&2
   fi
 
+  # ONB-UNIFYORDER: unification failed after the stamp was written -> stamp withdrawn above; not a success.
+  if [ "${_SHAREDCORE_STATUS:-ok}" != "ok" ]; then
+    return 1
+  fi
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ] || [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     return 2
   fi

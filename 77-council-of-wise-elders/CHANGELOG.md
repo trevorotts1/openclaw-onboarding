@@ -1,4 +1,18 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.89 - 2026-12-07 - the installer no longer fails on Docker boxes or Macs with a removed Node
+
+- Docker client boxes put an npm-global `unzip` shim first on PATH. It ignores `-Z1` and `-p`, so the selected-tree gate saw an archive with no runtime entry and the installer exited 1 on every roll. The gate now reads the archive with python3 zipfile (real `unzip` only if python3 is absent).
+- When `active.json` recorded a Node that has since been removed (an uninstalled nvm version), `wire.sh` failed its entry check with "does not load". It now uses the Node it resolved and says so.
+- The skill's own QC (`qc-council-of-wise-elders.sh`) failed on every box with "entry point missing: runtime/dist/blackceo-council.mjs": `runtime/dist` is generated and gitignored, so no installed or checked-out copy has it. `verify-bundles.mjs` now reads the built executable from the shipped `council-of-wise-elders.skill` archive (whose SHA-256 it has just verified), checks it byte for byte against `manifest.json` `runtime_entry`, and loads it. A folder with neither a build nor a verified archive still fails.
+- The same QC failed with "em dash character found in package files" for `extensions/council-before-dispatch/INSTALL.md` and `CONTRACT.md`, the two fixture samples and `INSTRUCTIONS.md`. Those em dashes are now plain hyphens (wording unchanged).
+## v1.0.88 - 2026-12-07 - G3 lockstep roll for PR 4099 (no behaviour change)
+
+- Version bumped above main so the version-sync of the interview-path bypass release (1.0.87) passes G3. No functional change.
+
+## v1.0.87 - 2026-12-06 - G3 lockstep roll for the DEC 6 fixes (no behaviour change)
+
+- Version bumped so the interview-path bypass work in scripts/ensure-cc-access.sh carries the version G3 requires above main. No functional change.
+
 ## v1.0.86 - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.

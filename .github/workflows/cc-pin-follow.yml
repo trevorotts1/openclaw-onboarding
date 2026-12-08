@@ -75,7 +75,9 @@ jobs:
           python-version: "3.11"
 
       - name: Self-test the compare + bump logic (no writes, no PR)
-        run: python3 tests/unit/cc-pin-follow.test.py
+        run: |
+          python3 tests/unit/cc-pin-follow.test.py
+          python3 -I -B tests/unit/pin-follow-open-pr.test.py
 
       - name: Anti-vacuity — the compare must answer BOTH ways
         shell: bash
@@ -216,11 +218,12 @@ jobs:
           **Not self-merged.** This PR lands through the batch merger after the deterministic QC ticket and CI.
           EOF
 
-          if gh pr view "$branch" --json number --jq .number >/dev/null 2>&1; then
-            gh pr edit "$branch" --title "chore(cc-pin): follow Command Center ${NEWEST}" --body-file "$body_file"
-            echo "updated the open pin PR for ${NEWEST}"
-          else
-            gh pr create --base main --head "$branch" \
-              --title "chore(cc-pin): follow Command Center ${NEWEST}" \
-              --body-file "$body_file"
+          # The door: update the OPEN pull request from $branch, or create a NEW one
+          # when none is open (the last one merged or closed). Never edit a merged or
+          # closed pull request - the old view-by-branch call answered with the newest PR of any state,
+          # which retitled merged #4119 and left the v8.0.15 bump with no open PR.
+          if [ "$(git rev-list --count origin/main..HEAD)" = "0" ]; then
+            echo "branch carries nothing beyond main; no pull request to open"; exit 0
           fi
+          bash scripts/pin-follow-open-pr.sh "$branch" \
+            "chore(cc-pin): follow Command Center ${NEWEST}" "$body_file"

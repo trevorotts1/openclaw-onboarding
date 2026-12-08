@@ -3,14 +3,16 @@
 **Department:** rescue-rangers (operator-only)
 **Runtime seat:** the existing `rescue-rangers` OpenClaw agent on the operator Mac.
 
-> **RR-017 OWNERSHIP CORRECTION (2026-09-08, BINDING):** the live current-v2
-> rescue pipeline persists ticket state in **RR-04 n8n Data Tables** (the
-> RR-04-ledger subworkflow is the sole ticket-state writer). The Python SQLite
-> ledger below is **compatibility-only** — offline drill/migration tooling. It
-> is NOT the live system of record and must never run against production
-> ticket state. The old "Rescue Rangers Relay" webhook is **retired**. The
-> authoritative private contract: `blackceo-fleet-ops:rescue/contract-manifest.json`.
-> Public-safe client contract: `contract/PUBLIC-CLIENT-CONTRACT.md`.
+> **RR-E15f OWNERSHIP CORRECTION (2026-12-06, BINDING):** tickets arrive by
+> email in **support@blackceo.com** through the mail slot, get numbered
+> `RR-YYMMDD-NNN`, and are owned by the support desk, which coaches the client's
+> agent over a remote login, checks at 15, 30, 45 and 60 minutes and takes over
+> after an hour. The Python SQLite ledger below is **compatibility-only** —
+> offline drill/migration tooling. It is NOT the live system of record and must
+> never run against production ticket state. The old "Rescue Rangers Relay"
+> webhook and the 2-minute pick-up job are **retired**. The authoritative private
+> contract: `blackceo-fleet-ops:rescue/contract-manifest.json`. Public-safe
+> client contract: `contract/PUBLIC-CLIENT-CONTRACT.md`.
 
 This department did not invent its runtime — it FORMALIZES the ad-hoc rescue tooling
 that has run for months into a governed department. This file is the canonical
@@ -36,14 +38,13 @@ and cloud (documented here, run by the operator — see "DEFERRED live steps").
 
 | Tool | Where | What it does |
 |---|---|---|
-| **n8n "Rescue Rangers Relay"** | `main.blackceoautomations.com` | **RETIRED (RR-017):** inactive legacy path. Canonical intake is `rr-v2-intake` (RR-01). A box env still carrying the old `webhook/rescue-rangers` URL is a false-pass trap — rr-reconcile.sh check 5 reports it. Do not reactivate as a state writer. |
+| **Mail slot `rr-v2-intake`** | one email in support@blackceo.com | The intake: one escalation becomes one numbered ticket. A repeat from the same box is folded into its open ticket (`duplicate_ignored`). The old "Rescue Rangers Relay" and the 2-minute pick-up job are RETIRED; a box env still carrying the old URL is a false-pass trap — rr-reconcile.sh check 5 reports it. |
 | **`rescue-receiver.mjs`** | operator Mac `127.0.0.1:8799` (launchd), CF tunnel `rescue-gw.zerohumanworkforce.com/rescue` | Push transport: authenticated POST runs ONE turn of the rescue agent; tier routing; structured `remediate.sh` fixer (DRY-RUN default); posts the answer back to the relay. |
-| **`rescue-rangers-poller.sh`** | operator Mac cron `*/10` | Pull transport (fallback): drains `{action:"pending"}`, runs one agent turn per ticket, posts answers back; idempotent. |
+| **Support desk** | operator side | Numbers the ticket, coaches the client's agent over a remote login, checks at 15, 30, 45 and 60 minutes, takes over after an hour. It reaches a client box only through that box's own `openclaw agent` command. |
 | **`rescue-receiver-watchdog.sh`** | operator Mac cron (every minute) | Health-checks :8799, kickstarts, bounded at MAX_RESTARTS=5 (anti-crash-loop), one deduped alarm to the Fixer topic. |
 
-In the live current-v2 pipeline, ticket state is written through the **RR-04 n8n
-Data Tables ledger** (subworkflow `RR-04-ledger`, the sole production writer)
-and boarded via the Command Center rescue dashboard (read-only) plus the
+In the live pipeline, ticket state is written by the support desk's ticket
+record and boarded via the Command Center rescue dashboard (read-only) plus the
 RR-018/019 external-rescue execution contract. The `rescue_ledger.py` /
 `rescue_cc_board.py` wiring below is **compatibility-only drill tooling** — use
 it for offline drills and historical migration, never against production ticket
