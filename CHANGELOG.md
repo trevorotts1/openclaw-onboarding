@@ -6,6 +6,12 @@
 - `42-personal-assistant-library/specialists/19-study-partner/how-to.md` was 1024 bytes (under the floor); expanded to a real operating procedure.
 - New CI guard `role-howto-completeness-guard` (`tests/unit/role-library-howto-completeness.test.py`): every role in `role-library/_index.json` and every committed how-to.md must be real and at least 3072 bytes, every committed role folder needs a how-to.md, and the guard cross-checks its thresholds and signatures against `library-gate-check.sh`. It also runs `test_repair_placeholder_sops.py`.
 
+## [Unreleased]  -  2026-12-07  -  A paused update exits 75 instead of 0, so callers no longer think it installed
+
+- update-skills.sh: when the pre-flight pauses a run (memory pressure, storage, provider standing) it now prints one plain line ("Update paused ... it will retry on the next scheduled run") and exits 75 (EX_TEMPFAIL), not 0.
+- Callers read 75 as "paused, retry next time", never a hard failure and never a client alert: fleet_refresh_runner.py, scripts/fleet-refresh.sh (exit 75 when only pauses), scripts/weekly-full-update.sh, force-update.sh --apply, the weekly-onboarding-update command in shared-utils/cron-lib.sh, and cron-prompt.txt.
+- Tests: tests/unit/updater-paused-exit-75.test.py; tests/unit/fleet-preflight.test.py now expects 75.
+
 ## [Unreleased]  -  2026-12-07  -  Skill 75's unsupported-architecture preflight test passes on Linux arm64
 
 - 75-drama-song-ad-factory: `scripts/core/intake_preflight/test_preflight_capability_derivation.py` (check `incompatibility named precisely`) looked for the raw `platform.machine()` string, but the preflight names the host by its canonical architecture, so on Linux arm64 (`aarch64`, e.g. the batch merger's Docker check on Apple silicon) a correct `linux/arm64` message failed the test and `# Skill 75 empty-home test suite (manual 02 B6)` was red on main in Docker. The test now derives the host architecture itself, picks a real architecture that is guaranteed foreign for its negative case, and asserts `<platform>/<arch>` plus the supported set in the message. Passes on x86_64 and arm64, Linux and macOS. Test-only; no production code changed. Skill 75 v2.9.224 -> **v2.9.225** (skill-version.txt + SKILL.md frontmatter in lockstep, skill CHANGELOG entry). Not merged, not deployed, not rolled onto any client box.

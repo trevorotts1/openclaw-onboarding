@@ -76,6 +76,8 @@
 #   1  fatal (e.g., cannot find runner, bad flags)
 #   2  at least one box partial or failed
 #   3  at least one box UNKNOWN (atomic-deploy exit 3 — CC state indeterminate)
+#  75  no box failed, but at least one was PAUSED by the pre-flight (EX_TEMPFAIL):
+#      nothing was installed there; retry next time. Never a hard failure.
 #
 # PRD 1.11 — v11.14.0 (WAVE 5)
 # =============================================================================
@@ -844,6 +846,7 @@ ALL_RESULTS="[]"
 ALL_OK=1
 ANY_FAILED=0
 ANY_UNKNOWN=0
+ANY_PAUSED=0
 
 for box in "${FINAL_BOXES[@]}"; do
   result_file="$TMPDIR_RESULTS/${box}.json"
@@ -916,6 +919,14 @@ print('yes' if any('[exit-3]' in str(v) for v in steps.values()) else 'no')
       fi
       ;;
     unknown) icon="?"; ANY_UNKNOWN=1 ;;
+    skipped)
+      # A box the pre-flight paused ("paused-preflight: ...") installed nothing, by design:
+      # retry next time, not a failure. Any other skipped result keeps its old handling.
+      if echo "$box_result" | python3 -c "import json,sys; sys.exit(0 if str(json.load(sys.stdin).get('outcome_detail','')).startswith('paused-preflight') else 1)" 2>/dev/null; then
+        icon="…"; ANY_PAUSED=1
+      else
+        icon="✗"; ANY_FAILED=1; ALL_OK=0
+      fi ;;
     *)       icon="✗"; ANY_FAILED=1; ALL_OK=0 ;;
   esac
 
@@ -1241,6 +1252,9 @@ elif [ $ANY_UNKNOWN -eq 1 ]; then
   echo "[fleet-refresh]   atomic-deploy.sh exit 3 means the health-check was inconclusive after all retries."
   echo "[fleet-refresh]   No rollback was performed on those boxes. Operator must investigate."
   exit 3
+elif [ $ANY_PAUSED -eq 1 ]; then
+  echo "[fleet-refresh] RESULT: PAUSED — the pre-flight paused at least one box; nothing was installed there. It will retry next time."
+  exit 75
 else
   echo "[fleet-refresh] RESULT: OK — all boxes refreshed"
   exit 0
