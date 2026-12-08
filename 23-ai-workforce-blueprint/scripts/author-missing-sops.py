@@ -45,7 +45,7 @@ EXIT CODES:
   0 = every record authored (nothing left open)
   0 also when no SOP-NEEDED.json exists and none was passed (no gaps recorded)
   1 = SOP-NEEDED.json malformed, or --sop-needed names a missing file, or the
-      company folder could not be resolved ("not run: company folder could not
+      box layout could not be resolved ("not run: company folder could not
       be resolved") -- the step did NOT run, which is never "no gaps"
   2 = one or more records failed authoring/QC (manifest unchanged for them)
   3 = records remain open (deterministic fill done, LLM step pending/failed)
@@ -115,10 +115,13 @@ def find_sop_needed(explicit=None):
 
 
 def company_dir_resolved():
-    """True when the company folder can be resolved on this box."""
+    """False when the box layout itself cannot be resolved (no platform found), so the
+    company folder cannot even be looked for. A box that resolves but has no company
+    folder built yet is True: nothing was ever recorded there, which is a real "no gaps"."""
     try:
         from detect_platform import get_openclaw_paths  # noqa: E402
-        return bool(get_openclaw_paths().get("company_dir"))
+        get_openclaw_paths()
+        return True
     except (Exception, SystemExit):
         return False
 
