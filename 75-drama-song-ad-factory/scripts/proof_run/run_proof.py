@@ -53,9 +53,12 @@ CHECKS — the accepted criteria, each named (all must reach PASS):
                          dry-run receipt comes back ok with the E6 lip-sync
                          coverage gate run and recorded.
 13. receipt-frame-motion F9+F12: the dry-run receipt carries frame_text (one
-                         row per lip-sync clip) AND motion (per-clip
-                         motion_score dicts) — flagged rows would block
-                         before render spend.
+                         row per lip-sync clip) AND the motion gate result.
+                         N-03: lip-sync takes are exempt from story-motion
+                         scoring, so an all-lip-sync timeline correctly has
+                         an empty `scores` map; every NON-lip-sync clip must
+                         be scored (a missing one is red), and a refused
+                         gate is red before render spend.
 14. soundtrack           F1: ONE Suno generation request carries the spoken
                          words inside the song's own lyrics ([Spoken] tagged),
                          the receipt stamps exactly one generation id, and
@@ -692,6 +695,30 @@ def stage_assembler_dry_run():
             % (receipt["evidence"]["plan"]["total_frames"],))
 
 
+def motion_receipt_verdict(evid):
+    """(ok, detail) for the F12 half of stage 13 over one dry-run receipt.
+
+    N-03: lip-sync takes are exempt from story-motion scoring
+    (motion_score.gate_clips skips `lip_sync` rows), so an all-lip-sync
+    timeline correctly reports ok/CLIPS_MOTION_PASS with an EMPTY `scores`
+    map — no score is owed there and none is missing. Every NON-lip-sync
+    clip planned on the timeline MUST be scored: that count is what this
+    verdict compares, so a missing story-motion score still goes RED.
+    """
+    motion = evid.get("motion") or {}
+    segs = (evid.get("plan") or {}).get("segments") or []
+    story_segs = [s for s in segs
+                  if not (s.get("lip_sync") or s.get("lip_sync_line_ids"))]
+    scores = motion.get("scores") or {}
+    ok = (motion.get("outcome") == "ok"
+          and len(scores) == len(story_segs)
+          and all(isinstance(v, (int, float)) for v in scores.values())
+          and motion.get("reason_code") in
+          ("CLIPS_MOTION_PASS", "MOTION_FLAG_ADVISORY", "CLIPS_MOTION_WAIVED"))
+    return (ok, "%s story-motion score(s) for %d non-lip-sync clip(s): %s"
+            % (len(scores), len(story_segs), scores))
+
+
 def stage_receipt_frame_motion():
     import final_assembler.assembler as asm
     receipt = asm.assemble(CTX["timeline_path"],
@@ -705,15 +732,12 @@ def stage_receipt_frame_motion():
                        % (PENDING_W7, " and ".join(missing)))
     rows = evid["frame_text"]
     one_per_clip = len(rows) == 3 and all(r["sampled"] > 0 for r in rows)
-    motion = evid["motion"]
-    scored = (motion.get("outcome") == "ok"
-              and len(motion.get("scores") or {}) == 3
-              and all(isinstance(v, (int, float))
-                      for v in motion["scores"].values()))
-    return (one_per_clip and scored,
+    motion_ok, motion_detail = motion_receipt_verdict(evid)
+    return (one_per_clip and motion_ok,
             "frame_text rows=%d (one per lip-sync clip); motion outcome=%r "
-            "scores=%s" % (len(rows), motion.get("outcome"),
-                           motion.get("scores")))
+            "%s; %s (lip-sync takes exempt, N-03)"
+            % (len(rows), evid["motion"].get("outcome"),
+               evid["motion"].get("reason_code"), motion_detail))
 
 
 def stage_soundtrack():
