@@ -47,6 +47,7 @@ LIVE_VIDEO_UNREAD = "needs Trevor's go: one real MiniMax H3 video spends his kie
 
 
 def _env(home: str) -> dict:
+    """The hermetic env for a unit's own test (HOME and TMPDIR redirected)."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("MC_", "CF_ACCESS_", "OPENCLAW_OWNER", "SMOKE_"))}
     env["HOME"] = home
@@ -54,6 +55,11 @@ def _env(home: str) -> dict:
     os.makedirs(env["TMPDIR"], exist_ok=True)
     env["DEC6_PROOF"] = "1"
     return env
+
+
+def _box_env() -> dict:
+    """The REAL environment, for the box form: this machine, its own HOME."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("DEC6_PROOF")}
 
 
 class Run:
@@ -95,7 +101,9 @@ def verdict(run, what="") -> tuple:
     return "NOT DELIVERED", (run.tail or "exit %s, no output" % run.rc)
 
 
-def _state_file() -> Path:
+def _state_file(box: bool = False) -> Path:
+    """The build-state file. `box=True` means THIS machine's real HOME, for the
+    box form; the tests always run with HOME redirected to a throwaway folder."""
     explicit = os.environ.get("DEC6_STATE_FILE", "").strip()
     if explicit:
         return Path(explicit).expanduser()
@@ -118,16 +126,18 @@ def link_a(env):
     return out
 
 
-def link_c(env):
+def link_c(env, box=False):
     """X-LINK (c): send-interview-link.sh --prove-only, nothing sent, on this box."""
     sender = REPO / "23-ai-workforce-blueprint/scripts/send-interview-link.sh"
     if not sender.exists():
         return [("--prove-only", None)]
     if "--prove-only" not in sender.read_text(encoding="utf-8", errors="replace"):
         return [("--prove-only", "NOT DELIVERED", "send-interview-link.sh has no --prove-only flag")]
-    if not _state_file().is_file():
-        return [("--prove-only", "UNREAD", "no build-state file on this machine (%s)" % _state_file())]
-    return [("--prove-only", Run(["bash", sender, "--prove-only"], timeout=180, env=env))]
+    state = _state_file(box)
+    if not state.is_file():
+        return [("--prove-only", "UNREAD", "no build-state file on this machine (%s)" % state)]
+    return [("--prove-only", Run(["bash", sender, "--prove-only"], timeout=180,
+                                 env=env if box else _box_env()))]
 
 
 def done_a(env):
@@ -156,9 +166,9 @@ def _json_has_open(document) -> bool:
     return False
 
 
-def done_b(env):
+def done_b(env, box=False):
     """X-DONE (b): the receipt file exists on this box, and gate-status answers open."""
-    state = _state_file()
+    state = _state_file(box)
     if not state.is_file():
         return [("receipt on the box", "UNREAD", "no build-state file on this machine (%s)" % state),
                 ("gate-status", "UNREAD", "no build-state file on this machine")]
@@ -213,7 +223,7 @@ def cust(env):
     return out
 
 
-def fin(env):
+def fin(env, box=False):
     """X-FIN: stage one delivers with kie.ai and Notion missing; a provider probe is a warning."""
     out = []
     fin_a = REPO / "37-zhc-closeout/scripts/test-closeout-fin-a-delivery.sh"
@@ -237,14 +247,15 @@ def fin(env):
     # names the probe is UNREAD here, never a fake green and never a red that the
     # code no longer produces.
     status_script = REPO / "37-zhc-closeout/scripts/closeout-status.sh"
-    if not _state_file().is_file() or not status_script.exists():
+    state = _state_file(box)
+    if not state.is_file() or not status_script.exists():
         out.append(("box: closeout-status names the stop", "UNREAD",
-                    "no build-state file on this machine" if not _state_file().is_file()
+                    "no build-state file on this machine" if not state.is_file()
                     else "closeout-status.sh is not in this checkout"))
         return out
-    run = Run(["bash", status_script], timeout=120, env=env)
+    run = Run(["bash", status_script], timeout=120, env=_box_env())
     line = next((l for l in run.text.splitlines() if l.startswith("STATUS:")), "")
-    reason = next((l for l in run.text.splitlines() if l.startswith("STATUS:")), "")
+    reason = line
     if run.rc != 0 or not line:
         out.append(("box: closeout-status names the stop", "UNREAD", run.skipped or "no STATUS line"))
         return out
@@ -376,11 +387,20 @@ def evaluate(item):
 
     A check function returns entries of two shapes: (name, Run | None), or a
     decided (name, word, reason) triple for a check that reads rather than runs.
+    Box-form checks take a third argument, `box=True`, so they read THIS machine
+    instead of a throwaway HOME.
     """
     sub_results = []
     for label, fn in ROWS[item]:
         with tempfile.TemporaryDirectory(prefix="dec6-proof-") as home:
-            for entry in fn(_env(home)):
+            # The box form reads THIS machine (its real HOME and state file); a
+            # unit's own test runs in a throwaway HOME so nothing it writes lands
+            # on the box. `box` is declared by the check's own signature.
+            try:
+                entries = fn(_env(home), box=True)
+            except TypeError:
+                entries = fn(_env(home))
+            for entry in entries:
                 name = entry[0]
                 if len(entry) == 3:
                     word, reason = entry[1], entry[2]
