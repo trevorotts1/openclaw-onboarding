@@ -1,0 +1,11 @@
+DEC 6 FIXES AI WORKFORCE   6:57 PM Eastern
+BUILD    [####################] 100%   55 of 55 units built
+CHECKED  [####################] 100%   55 of 55 units passed quality control
+MERGED   [####################]  98%   54 of 55 units proven on main
+Not built yet: none (list is empty)
+CORE     [####################] 100% merged   built 20 of 20, passed 20 of 20, merged 20 of 20
+Conversion path: 8 of 8 merged (merged: CORE-01, CORE-02, CORE-04, CORE-05, CORE-06, CORE-07, CORE-09, CORE-10)
+CORE not built yet: none (list is empty)
+ALL      built 75 of 75 (100%), merged 74 of 75 (99%)
+Fix rounds: 3 total; at the limit (2): E8
+Denominator: 75 (21 Fable units + RV-01..RV-03 + 7C F1..F12 and E1..E12 (48) + 7D CORE-01..CORE-20 (20) + 7E RR-E15a..RR-E15f, RR-E16 (7) = 75; rebuilt from GitHub on December 8 2026 (25-a); versioncount moved to watch); ledger sha256 0d323b396fd4

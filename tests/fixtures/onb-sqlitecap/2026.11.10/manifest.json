@@ -1,0 +1,18 @@
+{
+ "files": {
+  "native-hook-relay/sqlite-worker-store-f3ILbpbs.mjs": {
+   "bytes": 53693,
+   "sha256": "3fc2c2d712e6bd85e51f8aacf1f4778a20bfedd8989af7fbc77171dfab3456cf"
+  },
+  "state-retention/sqlite-worker-store-DhtnWwTf.js": {
+   "bytes": 52649,
+   "sha256": "e0ee845e2c366399fd1869947a5eef877ec8625162cce95b8d45f617219f03f1"
+  },
+  "state/openclaw-state-read-sqlite-worker-store-CFmwiWVG.mjs": {
+   "bytes": 46851,
+   "sha256": "cd17208f4ced20e26913d0526a37ad5412d0e12b278abda33e827b6885aa78b0"
+  }
+ },
+ "full_dist": false,
+ "version": "2026.11.10"
+}
