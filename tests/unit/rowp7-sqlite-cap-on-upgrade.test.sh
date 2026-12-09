@@ -29,7 +29,7 @@
 #      (1) goes RED -- so (1) is caused by the block, not by the harness.
 #
 # Portable-drive rule (Part 0A): everything is built under $TMPDIR, which MUST be
-# set to a lane folder under /Volumes/mac mini m4. Run:
+# set to a lane folder on the portable drive. Run:
 #   TMPDIR="<lane>/tmp" bash tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh
 
 set -uo pipefail
@@ -44,10 +44,11 @@ fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 
 echo "=== ROW-P7: the 200 SQLite store cap is re-applied by every binary-swap path ==="
 
+_portable_prefix="${TMPDIR%%/Downloads/*}/"
 case "${TMPDIR:-}" in
-  "/Volumes/mac mini m4/"*) ;;
+  "${_portable_prefix}Downloads/"*) ;;
   "${RUNNER_TEMP:-/nonexistent-runner-temp}/"*) ;;
-  *) echo "FATAL: TMPDIR is '${TMPDIR:-unset}' -- set it to a lane tmp folder under /Volumes/mac mini m4 (Part 0A), or run via the fast-guards CI wrapper"; exit 1 ;;
+  *) echo "FATAL: TMPDIR is '${TMPDIR:-unset}' -- set it to a lane tmp folder on the portable drive (Part 0A), or run via the fast-guards CI wrapper"; exit 1 ;;
 esac
 [ -f "$SELF" ]   || { echo "FATAL: $SELF not found"; exit 1; }
 [ -f "$ATOMIC" ] || { echo "FATAL: $ATOMIC not found"; exit 1; }

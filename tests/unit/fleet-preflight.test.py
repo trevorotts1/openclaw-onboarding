@@ -157,14 +157,28 @@ class Memory(Base):
         os.environ.update(env)
         return self.run_pf(rid=env.get("rid", "r1"))
 
-    def test_mac_warn_and_critical_levels_are_heavy(self):
-        for lvl in ("2", "4"):
-            os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = lvl
-            self.assertEqual(self.run_pf(rid=f"lvl{lvl}")["pause_reasons"], ["memory pressure"])
+    def test_mac_warn_level_is_not_heavy_and_critical_is(self):
+        # Trevor's only memory rule (DEC6:3108-3124): red ONLY above 90 percent pressure.
+        # Level 2 is Apple's "warn" and sits lit on an idle Mac Mini (measured on the operator
+        # Mac Dec 9 2026: level 2 with 44-57 percent free); pausing on it was the false red that
+        # switched the update's own safety check off (status P12).
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "2"
+        self.assertEqual(self.run_pf(rid="lvl2")["status"], "proceed")
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "4"
+        self.assertEqual(self.run_pf(rid="lvl4")["pause_reasons"], ["memory pressure"])
 
     def test_normal_level_is_fine(self):
         os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "1"
         self.assertEqual(self.run_pf()["status"], "proceed")
+
+    def test_operator_mac_readings_do_not_pause_the_update(self):
+        # The exact P12 case: the operator Mac measured Dec 9 2026 reads pressure level 2
+        # (Apple's "warn", lit on an idle Mac Mini) with 44-57 percent free. On main this
+        # paused the update, which is why both Dec 8 rolls ran with the safety check bypassed.
+        os.environ.update(FLEET_PREFLIGHT_MAC_LEVEL="2", FLEET_PREFLIGHT_MEM_FREE_PCT="44")
+        self.assertEqual(self.run_pf(rid="p12")["status"], "proceed")
+        os.environ["FLEET_PREFLIGHT_MEM_FREE_PCT"] = "57"
+        self.assertEqual(self.run_pf(rid="p12b")["status"], "proceed")
 
     def test_low_free_percentage_is_heavy(self):
         os.environ["FLEET_PREFLIGHT_MEM_FREE_PCT"] = "9"
@@ -181,16 +195,16 @@ class Memory(Base):
         self.assertEqual(self.run_pf(rid="c")["status"], "proceed")
 
     def test_retry_is_bounded_and_a_calm_run_resets_it(self):
-        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "2"
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "4"
         outs = [self.run_pf(rid=f"run{i}")["status"] for i in range(fp.MEMORY_MAX_DEFERRALS + 1)]
         self.assertEqual(outs, ["paused-preflight"] * fp.MEMORY_MAX_DEFERRALS + ["proceed"])
         os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "1"
         self.assertEqual(self.run_pf(rid="calm")["status"], "proceed")
-        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "2"
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "4"
         self.assertEqual(self.run_pf(rid="again")["status"], "paused-preflight")
 
     def test_two_phases_of_one_run_count_as_one_deferral(self):
-        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "2"
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "4"
         self.run_pf("early", rid="same"); self.run_pf("checks", rid="same")
         n = json.loads((self.box.root / "fleet-preflight" / "memory-deferrals.json").read_text())["count"]
         self.assertEqual(n, 1)
@@ -512,14 +526,14 @@ class Notices(Base):
         self.assertEqual(self.run_pf(rid="c")["notices"]["storage"], "sent")
 
     def test_memory_note_text(self):
-        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "2"
+        os.environ["FLEET_PREFLIGHT_MAC_LEVEL"] = "4"
         self.run_pf()
         t = self.box.messages()[0]["text"].lower()
         self.assertTrue("busy" in t and "waiting so nothing gets interrupted" in t and "try again" in t, t)
 
     def test_weekly_cap(self):
         self.storage_low()
-        os.environ.update(FLEET_PREFLIGHT_MAC_LEVEL="2", FLEET_PREFLIGHT_NOW="2026-11-06")
+        os.environ.update(FLEET_PREFLIGHT_MAC_LEVEL="4", FLEET_PREFLIGHT_NOW="2026-11-06")
         (self.box.root / "provider-standing.json").write_text(json.dumps(
             {"kie": {"status": "fail", "checked_at": "2026-11-06T00:00:00Z"}}))
         r = self.run_pf()

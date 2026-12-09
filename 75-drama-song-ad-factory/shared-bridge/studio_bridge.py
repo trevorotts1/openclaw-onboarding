@@ -996,6 +996,29 @@ def cmd_capability(args):
 
 # --- poll (SPEC §6) ----------------------------------------------------------
 
+def _card_workspace(skill_root):
+    """The workspace the board binds: CC_WORKSPACE, else the box's own (G12).
+
+    G12: the card was created only when `CC_WORKSPACE` was hand-set, and it is
+    not set on the operator Mac. An empty value now resolves the box's own
+    Command Center workspace for Skill 75's department through the read-only
+    resolver in scripts/core/cc_workspace.py; nothing is written to any settings
+    file. No Command Center answers "" and the caller skips the card exactly as
+    it did before.
+    """
+    value = (os.environ.get("CC_WORKSPACE") or "").strip()
+    if value:
+        return value
+    core = str(pathlib.Path(skill_root) / "scripts" / "core")
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        import cc_workspace  # noqa: PLC0415
+        return cc_workspace.workspace()
+    except Exception:  # noqa: BLE001 - no resolver, old behavior
+        return ""
+
+
 def ensure_campaign(skill_root, job_id, title):
     """Create this run's campaign card when a Command Center is configured.
 
@@ -1005,7 +1028,8 @@ def ensure_campaign(skill_root, job_id, title):
     second call for the same run enqueues nothing and sends nothing.
     Returns the outbox, or None when there is no board or it refuses.
     """
-    if not (os.environ.get("CC_WORKSPACE") or "").strip():
+    workspace = _card_workspace(skill_root)
+    if not workspace:
         return None
     core = str(pathlib.Path(skill_root) / "scripts" / "core")
     if core not in sys.path:
@@ -1013,7 +1037,7 @@ def ensure_campaign(skill_root, job_id, title):
     try:
         from cc_sync import Outbox  # noqa: PLC0415
         from batch_mode.batch import STAGES  # noqa: PLC0415
-        out = Outbox(run_id=job_id)
+        out = Outbox(run_id=job_id, workspace=workspace)
         out.enqueue_create(job_id=job_id, show_name=(title or "Drama Song Ad")[:500],
                            stages=[{"slug": s[0]} for s in STAGES],
                            workspace=out.workspace,
@@ -1027,12 +1051,13 @@ def ensure_campaign(skill_root, job_id, title):
 
 
 def _board_epic(skill_root, order_id, title):
-    """One epic card when `CC_WORKSPACE` is set; a silent skip when it is not.
+    """One epic card when a Command Center is configured; a silent skip when not.
 
     F11: the campaign cards are created for EVERY run that reaches this point,
     not only studio orders. The caller runs it once the run is materialized, so
     a chat run gets the same board the studio order does and every approval ask
-    has a card to park on.
+    has a card to park on. G12: a hand-set `CC_WORKSPACE` is no longer required;
+    the box's own Command Center workspace is used when it is empty.
     """
     ensure_campaign(skill_root, order_id, title)
 
