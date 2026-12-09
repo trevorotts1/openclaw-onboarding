@@ -222,6 +222,28 @@ with tempfile.TemporaryDirectory() as td:
     check("FEED: a placeholder marker (epoch 1000) yields an UNKNOWN age, not 'dead since 1970'",
           ph and ph[0].get("last_fire_age_hours") is None,
           "got %r" % (ph[0].get("last_fire_age_hours") if ph else None,))
+    # A LIVE loop whose trailing-24h fire history still holds a transition from
+    # 23h ago but whose scheduler marker is fresh (fired 10 min ago) must NOT
+    # alarm: the newest witness proves it is alive. Taking the oldest stamp
+    # (min) read this shape as age 23h and raised a false LP-D4 on healthy
+    # loops - the false-green mirror image of the original bug.
+    led3 = Ledger(os.path.join(td, "lp3"))
+    led3.set_meta("d4_cron_fires", json.dumps(
+        {"live-with-history": {"marker": str(int((NOW - timedelta(hours=23)).timestamp() * 1000)),
+                               "fires": [(NOW - timedelta(hours=23)).isoformat()]}}))
+    live3 = W.collect_crons(led3, jobs=[job("live-with-history",
+                                            int((NOW - timedelta(minutes=10)).timestamp() * 1000))],
+                            now=NOW)
+    age3 = live3[0].get("last_fire_age_hours") if live3 else None
+    # The marker changed since the seeded tick, so the collector also stamps
+    # "now" as an observed transition; the newest witness is therefore ~0h.
+    # Either fresh value proves liveness - the bug read 23.0 (the oldest stamp).
+    check("FEED: fresh marker + 23h-old trailing fire stamp reads as a FRESH age",
+          age3 is not None and age3 < 1.0, "got %r" % (age3,))
+    check("END TO END: that live loop raises NO LP-D4 (no false alarm on healthy loops)",
+          not [x for x in D.d4_timer_refire(live3, {}, TH) if x["loop_class"] == "LP-D4"],
+          "got %r" % (live3,))
+    led3.close()
     led.close()
 
 print("")
