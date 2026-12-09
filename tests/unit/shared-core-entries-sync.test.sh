@@ -292,7 +292,7 @@ battery() {
   # <workspace>/identity-archive/ (never into IDENTITY.md); install.sh keeps the
   # old target. Read the workspace's own IDENTITY.md plus its archive.
   local pr=0
-  pres() { cat "$1" "$2"/identity-archive/PRESERVED.*.md 2>/dev/null; }
+  pres() { { cat "$1" "$2"/identity-archive/PRESERVED.*.md 2>/dev/null || true; } ; }
   pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'SALES-ONLY RULE: always cc the closer' || pr=1
   pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'PRESERVED FROM sales AGENTS.md' || pr=1
   pres "$OCR/workspaces/command-center/support/IDENTITY.md" "$OCR/workspaces/command-center/support" | grep -qF 'SUPPORT-ONLY RULE: tag every ticket' || pr=1
@@ -391,7 +391,7 @@ drift_check() {
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
   # WS20-f: preserved content lands in identity-archive/ (updater), so read both.
-  pres() { cat "$1/IDENTITY.md" "$1"/identity-archive/PRESERVED.*.md 2>/dev/null; }
+  pres() { { cat "$1/IDENTITY.md" "$1"/identity-archive/PRESERVED.*.md 2>/dev/null || true; } ; }
   [ "$(pres "$S" | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
   [ "$(pres "$S" | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
