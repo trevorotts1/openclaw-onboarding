@@ -818,7 +818,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    },
    "pull_request": {
@@ -832,7 +833,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    }
   }

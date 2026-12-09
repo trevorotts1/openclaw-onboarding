@@ -1927,8 +1927,27 @@ def collect_crons(led=None, jobs=None, now=None, has_more=False, notes=None,
         hist[key] = {"marker": marker if marker is not None else rec.get("marker"),
                      "fires": fires}
         delivery = j.get("delivery") if isinstance(j.get("delivery"), dict) else {}
+        # LP-D4 (order R4): age of the last OBSERVED fire, for the under-fire face.
+        # D4 previously measured only over-fire, so nine loops going silent at 12:29 PM
+        # Dec 7 raised nothing for ~40h. The age is the oldest honest witness we hold:
+        # the scheduler's own marker (state.lastRunAtMs et al) OR the last transition
+        # this collector itself observed in the trailing 24h, whichever is EARLIER -
+        # never "now, so it is fine". Unknown marker and no observed fire => None, and
+        # the detector stays silent (never-guess law).
+        age_h = None
+        stamps = [_ts_any(marker)] + [_ts_any(x) for x in fires]
+        stamps = [d for d in stamps if d is not None]
+        if stamps:
+            last = min(stamps)
+            age_h = max(0.0, (now - last).total_seconds() / 3600.0)
+            # A stamp older than ten years is a placeholder/synthetic marker (the test
+            # fixtures' lastRunAtMs=1000 parses to 1970), never evidence that a live loop
+            # died in 1970. Treat it as unknown, so the never-guess law holds both ways.
+            if age_h > 87600.0:
+                age_h = None
         entry = {"name": name, "declared_schedule": declared,
                  "actual_fires_per_day": len(fires) if fires else None,
+                 "last_fire_age_hours": age_h,
                  "announce": delivery.get("mode") == "announce"}
         if sm:
             entry["actual_fires_per_day"] = None  # D4 over-fire stays silent
