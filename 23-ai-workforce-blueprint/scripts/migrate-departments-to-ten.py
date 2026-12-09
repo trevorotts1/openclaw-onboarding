@@ -59,6 +59,13 @@ evaluation, which is the exact failure this migration exists to prevent. An
 explicit ``--receipt`` inside the departments root with a hashed suffix is
 refused for that reason.
 
+One receipt per tree (WS4-a). With no ``--receipt`` the receipt lives at
+``<tree>/.migrate-departments-to-ten.receipt``. An existing receipt of an
+applied run is never overwritten: a later run writes
+``.migrate-departments-to-ten.receipt.<stamp>`` beside it, so two trees on one
+box keep two receipts and each rolls back on its own, and ``--rollback`` with no
+``--receipt`` undoes the oldest applied one.
+
 Usage::
 
     migrate-departments-to-ten.py [--check|--apply] [--departments DIR]
@@ -254,6 +261,117 @@ def _default_receipt(departments_root):
     # under the departments root, and a receipt that changed the digest would
     # un-verify the finished build this migration is protecting.
     return Path(departments_root) / ".migrate-departments-to-ten.receipt"
+
+
+def _receipt_stamp():
+    """A filesystem-safe UTC stamp for a receipt that must not overwrite another."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _read_receipt(receipt_file):
+    try:
+        data = json.loads(Path(receipt_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _is_applied_receipt(data):
+    """True when this receipt is a completed APPLY run (moves may have happened)."""
+    return bool(isinstance(data, dict) and data.get("mode") == "apply"
+                and not data.get("refused") and data.get("finishedAt"))
+
+
+def _receipt_siblings(default_path):
+    """Every receipt this tool wrote for one tree: the default plus its stamps.
+
+    A stamped receipt is ``<default>.<stamp>`` beside the default, exactly the
+    name ``_next_receipt_path`` makes. A client file that merely shares the
+    prefix is never listed: the entry must be a file whose name is the default
+    name plus one dot segment, and must parse as a receipt of this tool.
+    """
+    default_path = Path(default_path)
+    found = []
+    if default_path.is_file():
+        found.append(default_path)
+    parent, base = default_path.parent, default_path.name
+    try:
+        entries = sorted(parent.iterdir(), key=lambda p: p.name)
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry == default_path or entry.is_symlink() or not entry.is_file():
+            continue
+        if not entry.name.startswith(base + "."):
+            continue
+        if "." in entry.name[len(base) + 1:]:
+            continue
+        data = _read_receipt(entry)
+        if data is not None and data.get("departmentsRoot"):
+            found.append(entry)
+    return found
+
+
+def _receipt_order(receipt_file, data):
+    """Oldest first: the run's own startedAt, else the file's mtime, else the name."""
+    started = (data or {}).get("startedAt")
+    if isinstance(started, str) and started:
+        return (0, started, Path(receipt_file).name)
+    try:
+        return (1, "%020.6f" % Path(receipt_file).stat().st_mtime, Path(receipt_file).name)
+    except OSError:
+        return (2, "", Path(receipt_file).name)
+
+
+def _next_receipt_path(default_path):
+    """The file a new run writes: the default until an APPLIED run holds it.
+
+    An existing receipt of an applied run is NEVER overwritten (the run writes
+    ``<name>.<stamp>`` beside it), so a rollback can always reach the run that
+    first changed the tree. A refused or unreadable receipt is not an applied
+    run and may be replaced.
+    """
+    default_path = Path(default_path)
+    if not default_path.exists():
+        return default_path
+    if not _is_applied_receipt(_read_receipt(default_path)):
+        return default_path
+    stamp = _receipt_stamp()
+    candidate = default_path.with_name("%s.%s" % (default_path.name, stamp))
+    counter = 2
+    while candidate.exists():
+        candidate = default_path.with_name("%s.%s-%d" % (default_path.name, stamp, counter))
+        counter += 1
+    return candidate
+
+
+def _newest_applied_receipt(default_path):
+    """The applied receipt that speaks for the tree today (check mode's flags).
+
+    The newest one wins: a later run that completed the re-index clears the
+    pending word an earlier run left, and a receipt that was never applied
+    (refused) has nothing to say about pending work.
+    """
+    candidates = []
+    for receipt_file in _receipt_siblings(default_path):
+        data = _read_receipt(receipt_file)
+        if _is_applied_receipt(data):
+            candidates.append((_receipt_order(receipt_file, data), receipt_file))
+    if not candidates:
+        return Path(default_path)
+    return sorted(candidates)[-1][1]
+
+
+def _oldest_applied_receipt(default_path):
+    """The receipt ``--rollback`` undoes when no ``--receipt`` names one."""
+    applied = []
+    for receipt_file in _receipt_siblings(default_path):
+        data = _read_receipt(receipt_file)
+        if _is_applied_receipt(data):
+            applied.append((_receipt_order(receipt_file, data), receipt_file))
+    if not applied:
+        return None
+    return sorted(applied)[0][1]
 
 
 def _receipt_breaks_digest(departments_root, receipt_path):
@@ -1015,7 +1133,22 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     recoveries = plan_recoveries(root)
     loose = [str(p) for p in sorted(root.iterdir(), key=lambda p: p.name)
              if p.is_file() or (p.is_symlink() and not p.is_dir())]
-    receipt_path = Path(receipt_path) if receipt_path else _default_receipt(root)
+    # WS4-a: the per-tree receipt. With no --receipt the writer never overwrites
+    # an APPLIED run's receipt (it writes <name>.<stamp> beside it), and the
+    # reader in check mode is the newest applied receipt, so a pending re-index
+    # from an earlier applied run is still reported after a later no-op run.
+    # A caller that names --receipt owns that file: it is read and written as
+    # given, exactly as on main (update-skills.sh's call is WS20-d's).
+    if receipt_path is not None:
+        receipt_path = Path(receipt_path)
+    elif apply:
+        target = _default_receipt(root)
+        receipt_path = _next_receipt_path(target)
+        if receipt_path != target:
+            print("receipt: the earlier applied receipt is kept; this run writes %s" % receipt_path,
+                  file=sys.stderr)
+    else:
+        receipt_path = _newest_applied_receipt(_default_receipt(root))
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
               "choose a path outside %s or drop the .json/.md suffix" % (receipt_path, root),
@@ -1271,9 +1404,16 @@ def main(argv=None):
         return 0
 
     if args.rollback:
-        if not args.receipt:
-            parser.error("--rollback needs --receipt <path> from the run being undone")
-        return rollback(args.departments, args.receipt)
+        # WS4-a: with no --receipt, undo the OLDEST applied receipt for this
+        # tree (the run that first changed it), never a later run's stamped copy.
+        receipt_file = args.receipt
+        if not receipt_file:
+            receipt_file = _oldest_applied_receipt(_default_receipt(args.departments))
+            if receipt_file is None:
+                parser.error("--rollback needs --receipt <path> from the run being undone "
+                             "(no applied receipt found under %s)" % args.departments)
+            print("rollback: oldest applied receipt %s" % receipt_file, file=sys.stderr)
+        return rollback(args.departments, receipt_file)
 
     return migrate(args.departments, apply=args.apply,
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,

@@ -416,5 +416,116 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         self.assertEqual(migrate.compare_trees(a, b), ["f.txt (differs)"])
 
 
+class TestOneReceiptPerTree(unittest.TestCase):
+    """WS4-a: a per-tree receipt that an applied run never overwrites."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tree(self, name, specialty):
+        root = self.base / name / "departments"
+        _write(root / specialty / "roles" / "one.md", "%s\n" % specialty)
+        return root
+
+    def _run(self, root, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(root),
+               "--reindex-cmd", "true {path}", "--embedding-health-cmd",
+               "sh %s" % shlex.quote(str(self.health))] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def _default(self, root):
+        return root / ".migrate-departments-to-ten.receipt"
+
+    def _stamped(self, root):
+        base = self._default(root).name
+        return sorted(p for p in root.iterdir()
+                      if p.name.startswith(base + ".") and p.is_file())
+
+    def test_a_second_run_does_not_replace_the_first_applied_receipt(self):
+        root = self._tree("one", "marketing")
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        first_bytes = self._default(root).read_bytes()
+        first = json.loads(first_bytes)
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(self._default(root).read_bytes(), first_bytes,
+                         "an applied receipt is never overwritten")
+        stamped = self._stamped(root)
+        self.assertEqual(len(stamped), 1, "the second run writes <name>.<stamp> beside it")
+        second = json.loads(stamped[0].read_text())
+        self.assertEqual(second["departmentsRoot"], str(root))
+        self.assertEqual(second["mode"], "apply")
+        # the receipt still rolls the tree back on its own, oldest applied first
+        out = self._run(root, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
+        self.assertFalse((root / "marketing").is_symlink())
+        self.assertEqual(json.loads(self._default(root).read_text())["startedAt"],
+                         first["startedAt"], "the first receipt is still the one on disk")
+
+    def test_two_trees_on_one_box_keep_two_receipts_and_each_rolls_back_its_own(self):
+        first = self._tree("client-a", "marketing")
+        second = self._tree("client-b", "video")
+        # one shared --receipt would make the second tree share the first's file
+        # (main's only option for a caller that names one); no --receipt per tree
+        # is the shape the updater uses, and each tree must keep its own
+        self.assertEqual(self._run(first, "--apply").returncode, 0)
+        self.assertEqual(self._run(second, "--apply").returncode, 0)
+        self.assertEqual(json.loads(self._default(first).read_text())["departmentsRoot"], str(first))
+        self.assertEqual(json.loads(self._default(second).read_text())["departmentsRoot"], str(second))
+
+        out = self._run(first, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((first / "marketing" / "roles" / "one.md").is_file(),
+                        "tree one rolls back to its own pre-migration layout")
+        self.assertFalse((first / "marketing").is_symlink())
+        self.assertTrue((second / "creative-media" / "video" / "roles" / "one.md").is_file(),
+                        "tree two is untouched by tree one's rollback")
+
+        out = self._run(second, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((second / "video" / "roles" / "one.md").is_file())
+
+    def test_rollback_with_no_receipt_reads_the_oldest_applied_one(self):
+        root = self._tree("one", "marketing")
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(len(self._stamped(root)), 1)
+        out = self._run(root, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(str(self._default(root)), out.stderr,
+                      "rollback reads the oldest applied receipt and names it")
+        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
+
+    def test_a_refused_receipt_is_not_an_applied_run_and_may_be_replaced(self):
+        root = self._tree("one", "marketing")
+        original = migrate._apply_moves_to_copy
+
+        def broken(copy_root, moves):
+            original(copy_root, moves)
+            (pathlib.Path(copy_root) / "injected-after-move.md").write_text("x\n")
+
+        with mock.patch.object(migrate, "_apply_moves_to_copy", side_effect=broken):
+            rc = migrate.migrate(root, apply=True, reindex_cmd="true {path}",
+                                 health_cmd="sh %s" % shlex.quote(str(self.health)))
+        self.assertEqual(rc, 2)
+        refused = json.loads(self._default(root).read_text())
+        self.assertTrue(refused["refused"])
+        self.assertFalse(migrate._is_applied_receipt(refused),
+                         "a refused run never protects its receipt from being replaced")
+        out = self._run(root, "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        applied = json.loads(self._default(root).read_text())
+        self.assertEqual(applied["mode"], "apply")
+        self.assertTrue(migrate._is_applied_receipt(applied))
+        self.assertEqual(self._stamped(root), [],
+                         "a refused run left no applied receipt to preserve")
+
+
 if __name__ == "__main__":
     unittest.main()
