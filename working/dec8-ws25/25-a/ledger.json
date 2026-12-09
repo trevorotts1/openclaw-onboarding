@@ -1,0 +1,2865 @@
+{
+ "conversion_path": [
+  "CORE-01",
+  "CORE-02",
+  "CORE-04",
+  "CORE-05",
+  "CORE-06",
+  "CORE-07",
+  "CORE-09",
+  "CORE-10"
+ ],
+ "core_denominator": 20,
+ "deferred": {},
+ "denominator": 75,
+ "denominator_note": "21 Fable units + RV-01..RV-03 + 7C F1..F12 and E1..E12 (48) + 7D CORE-01..CORE-20 (20) + 7E RR-E15a..RR-E15f, RR-E16 (7) = 75; rebuilt from GitHub on December 8 2026 (25-a); versioncount moved to watch",
+ "excluded": {
+  "E13": {
+   "what": "live check on the operator box (every-channel report)",
+   "why": "no box tests in this job"
+  },
+  "F13": {
+   "what": "live check on the operator box (Skill 75 report)",
+   "why": "no box tests in this job"
+  }
+ },
+ "handins": [
+  {
+   "at": "7:40 PM Eastern, December 6 2026",
+   "by": "opus hand-in agent (Trevor order ~7:30 PM, control/ORDER-BATCH-MERGE-NOW-20261206.md)",
+   "join_ticket": "tickets/join-onb-1-r2.json (PASS at 69a862c1f786792888efb6df4080b9cb4227e6ab)",
+   "not_handed": {
+    "999#521 F4": "no QC ticket on head",
+    "cc#902 join-cc-1": "ticket BLOCKED; GitHub checks red at cbe670bd (2 failures); its four members handed individually instead",
+    "cc#905 F3": "no QC ticket on head",
+    "onb#4092/4088/4104/4091/4089/4093": "carried by join onb#4105 instead (never both)",
+    "onb#4095 LINK-G": "G3 red",
+    "onb#4098 F8": "G3 + QC static invariants + Skill 75 pytest red",
+    "onb#4099 LINK-B": "G3 red",
+    "onb#4100 FIN-A": "G3 + QC static invariants red",
+    "onb#4101 FIN-C": "G3 red",
+    "onb#4113 DONE-D": "G3 red",
+    "onb#4115 F7": "G3 red",
+    "onb#4124 E8": "G3 red"
+   },
+   "requests": {
+    "999": "dec6-ai-workforce-999-1796603716.json",
+    "cc": "dec6-ai-workforce-cc-1796603715.json",
+    "onb": "dec6-ai-workforce-onb-1796603707.json"
+   }
+  },
+  {
+   "at": "10:25 AM Eastern, December 7 2026",
+   "by": "orchestrator (wf_96dd861c QC wave + DeepSeek race restamps)",
+   "join_ticket": "tickets/KAIZEN-999-eject.json PASS a334897a + tickets/DIGESTS2-999.json PASS a334897a (ledger lag entry from wf_96dd861c tail cleared)",
+   "not_handed": {},
+   "requests": {
+    "999": "dec6-ai-workforce-999-restamp-524-1796656405336.json (524@66672f42, ticket F7-999-eject) + dec6-ai-workforce-999-restamp-533-1796656405336.json (533@a334897a, ticket DIGESTS2-999) + earlier F6/F8 files accepted 9:47",
+    "cc": "dec6-ai-workforce-cc-restamp-{898,904,920,928,931,932,934}-1796656374966.json (each N@current-head, ticket holds full sha)"
+   }
+  }
+ ],
+ "job": "DEC 6 FIXES AI WORKFORCE",
+ "joins": {
+  "F-999-join": {
+   "branch": "dec6/F-999-join",
+   "head": "ce307a11fdd894901139697ae8b3fe4f73c6d501",
+   "pr": 538,
+   "repo": "trevorotts1/999-setup",
+   "run": "wf_a6174cac-6ba",
+   "state": "checks-pending",
+   "units": [
+    "F5",
+    "F6",
+    "F7",
+    "F8"
+   ]
+  }
+ },
+ "loops": {
+  "1": "db4f5935",
+  "2": "734a2d58",
+  "3": "ebab68d7",
+  "4": "24fbb6aa",
+  "5": "5bf9644b",
+  "6": "9d00a1ae",
+  "7": "9593d7f5",
+  "8": "2f79c12c",
+  "9": "2628eb81"
+ },
+ "pins_pending": {
+  "PIN-A": {
+   "evidence_read_20261208": {
+    "blocking": "cc#905 (F3's Command Center half) is OPEN, so not every cc unit is merged",
+    "cc_891": "MERGED (fix/pins-u1)",
+    "cc_main_now": "d78a334a31802134e206ecd0092dc6d467278ccb",
+    "cc_tag_v8_0_15_commit": "d78a334a31802134e206ecd0092dc6d467278ccb",
+    "onb_cc_compat_pinnedTag": "v8.0.15"
+   },
+   "note": "only what is left after onb#4076 (7.6 update); may close with no pull request",
+   "parents": [
+    "every cc unit merged (including the 7C and CORE cc units)",
+    "cc#891 (DEC6-01) merged and a cc tag containing every cc unit exists",
+    "the pinned tag contains CORE-01 before any roll"
+   ],
+   "repo": "onb",
+   "state": "blocked"
+  },
+  "PIN-B": {
+   "evidence_read_20261208": {
+    "999_519": "MERGED",
+    "999_7c_prs": "521 522 523 524 527 538 MERGED; 526 OPEN (F5's 999 half, content landed via 538)",
+    "onb_main": "df67567d87377111b428a2382860dc8858f936b8",
+    "onb_units": "all 45 dec6 unit PRs MERGED; F5 content landed at 07bb16ca7",
+    "remaining": "999#526 open as a leftover (content on main); closing is Part D line 13"
+   },
+   "parents": [
+    "every onb unit merged (including the last CORE onb unit)",
+    "999#519 (DEC6-06) merged or closed",
+    "every 999 pull request of the 7C units merged"
+   ],
+   "repo": "999",
+   "state": "waiting"
+  }
+ },
+ "rebuilt": {
+  "at_eastern": "2026-12-08 06:53 PM",
+  "by": "WS25 25-a",
+  "from": "gh reads of every dec6/ pull request in openclaw-onboarding, blackceo-command-center, 999-setup",
+  "ledger_before_sha256": "9aa6e1d5fdc258e04a50ace8a90193503693e849f1b639c998939cc19d00457a",
+  "one_open": "F3's Command Center half cc#905 is the one open pull request of the job",
+  "state_changes": [
+   "CUST-B: handed -> merged",
+   "DONE-B: handed -> merged",
+   "DONE-D: handed -> merged",
+   "E1: handed -> merged",
+   "E10: blocked -> merged",
+   "E11: handed -> merged",
+   "E2: handed -> merged",
+   "E3: handed -> merged",
+   "E4: handed -> merged",
+   "E5: handed -> merged",
+   "E6: handed -> merged",
+   "E7: handed -> merged",
+   "F1: handed -> merged",
+   "F10: handed -> merged",
+   "F11: handed -> merged",
+   "F12: handed -> merged",
+   "F2: handed -> merged",
+   "F3: merged -> handed",
+   "F5: handed -> merged",
+   "F6: handed -> merged",
+   "F7: handed -> merged",
+   "F8: handed -> merged",
+   "F9: handed -> merged",
+   "FIN-A: handed -> merged",
+   "FIN-D: handed -> merged",
+   "LINK-A: handed -> merged",
+   "LINK-C: handed -> merged",
+   "LINK-D: handed -> merged",
+   "LINK-E: handed -> merged",
+   "LINK-H: handed -> merged",
+   "RV-01: handed -> merged",
+   "RV-03: handed -> merged",
+   "UX-A: handed -> merged",
+   "CORE-01: handed -> merged",
+   "CORE-03: handed -> merged",
+   "CORE-04: handed -> merged",
+   "CORE-05: handed -> merged",
+   "CORE-06: handed -> merged",
+   "CORE-08: handed -> merged",
+   "CORE-09: handed -> merged",
+   "CORE-10: handed -> merged",
+   "CORE-12: handed -> merged",
+   "CORE-14: handed -> merged",
+   "CORE-15: handed -> merged",
+   "CORE-16: handed -> merged",
+   "CORE-17: handed -> merged",
+   "CORE-18: handed -> merged",
+   "CORE-19: handed -> merged",
+   "CORE-20: handed -> merged",
+   "RR-E15a: handed -> merged",
+   "RR-E15b: handed -> merged",
+   "RR-E15c: handed -> merged",
+   "RR-E15d: handed -> merged",
+   "RR-E15e: handed -> merged",
+   "RR-E15f: handed -> merged",
+   "RR-E16: handed -> merged"
+  ]
+ },
+ "room": "dec6-ai-workforce",
+ "units": {
+  "CORE-01": {
+   "branch": "dec6/CORE-01",
+   "build_min": 0,
+   "commit": "077bb602a03e78b43610af074aac154192f11e09",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#913@077bb602a03e"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "0e5855287fee26f8ab171d91cd458d4259eea5df",
+   "merged_at": "2026-12-07T16:57:51Z",
+   "note": "7D; roster-checked lookup, department-head fallback, marker; conversion path",
+   "owner": null,
+   "parents": [],
+   "pr": 913,
+   "prs": [
+    {
+     "head": "077bb602a03e78b43610af074aac154192f11e09",
+     "number": 913,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/913"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#913 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-01-r1-fix2.json",
+   "track": "core"
+  },
+  "CORE-02": {
+   "branch": "dec6/CORE-02",
+   "build_min": 0,
+   "commit": "9f0b1dc6722fdf67a0edaaf843c908aa4619d884",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4127@9f0b1dc6722f"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "d35c104a7514ba14295cdd31705e345561ac6af4",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "7D; General as eleventh department; agent id and soul card per department; conversion path",
+   "owner": null,
+   "parents": [],
+   "pr": 4127,
+   "prs": [
+    {
+     "head": "9f0b1dc6722fdf67a0edaaf843c908aa4619d884",
+     "number": 4127,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4127"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4127 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-02-r1-fix3.json",
+   "track": "core"
+  },
+  "CORE-03": {
+   "branch": "dec6/CORE-03",
+   "build_min": 0,
+   "commit": "b8df09dde9b855179e572e3f762d46070182e700",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "2fab90b13c064919791e8261966539086fec743a",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "7D; migrations.ts after F2, F9; DepartmentBoard.tsx after CUST-B",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:dec6-qc-core-03-04",
+   "parents": [
+    "CORE-02",
+    "F9",
+    "CUST-B"
+   ],
+   "pr": 920,
+   "prs": [
+    {
+     "head": "b8df09dde9b855179e572e3f762d46070182e700",
+     "number": 920,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/920"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#920 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-04": {
+   "branch": "dec6/CORE-04",
+   "build_min": 0,
+   "commit": "0fc129259a6f3de3566c2dda92641dfef20709aa",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "557ef9f431c2823425437aaa286b0e7178a9844d",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; new core_roster.py; conversion path | 8:30 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-04-1796649430.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:dec6-qc-core-03-04",
+   "parents": [
+    "CORE-02"
+   ],
+   "pr": 4131,
+   "prs": [
+    {
+     "head": "0fc129259a6f3de3566c2dda92641dfef20709aa",
+     "number": 4131,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4131"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4131 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-05": {
+   "branch": "dec6/CORE-05",
+   "build_min": 0,
+   "commit": "9ae737b0589a8084dedbace2a52cb958c9aa7023",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "bed8aa55d834d3bff42c844e0700927d110ab710",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; new core_agent_files.py; conversion path | BUILT 9ae737b0589a PR 4137 | 8:26 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-05-1796649414.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_b119cea7",
+   "parents": [
+    "CORE-02",
+    "CORE-04"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "9ae737b0589a8084dedbace2a52cb958c9aa7023",
+     "number": 4137,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4137"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4137 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-06": {
+   "branch": "dec6/CORE-06",
+   "build_min": 0,
+   "commit": "c7513d43169b9737a913265b09fd92aad9a00d50",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "9f4f998c950821f89155147b4353fd4457d26011",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed (materialize-dept-agents.sh bump above main) c7513d431; r2 PASS 11 turns (52 checks 0 failures + required checks green); handed 8:41 AM. NOTE 7D.4: CORE-06 must merge before CORE-08/CORE-10 hand-ins take effect \u2014 both already handed (8:11 AM), intake order preserved by merger queue.",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_b119cea7",
+   "parents": [
+    "CORE-04"
+   ],
+   "pr": 4145,
+   "prs": [
+    {
+     "head": "c7513d43169b9737a913265b09fd92aad9a00d50",
+     "number": 4145,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4145"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4145 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-06-r2.json",
+   "track": "core"
+  },
+  "CORE-07": {
+   "branch": "dec6/CORE-07",
+   "build_min": 0,
+   "commit": "fbcef27c99a2527bfb1ae2adc27754f1bca47218",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4121@fbcef27c99a2"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "59e097ab415843944e03916eae6901003a9755ac",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "7D; workforce_completion.py; conversion path",
+   "owner": null,
+   "parents": [],
+   "pr": 4121,
+   "prs": [
+    {
+     "head": "fbcef27c99a2527bfb1ae2adc27754f1bca47218",
+     "number": 4121,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4121"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4121 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-07-r1-fix.json",
+   "track": "core"
+  },
+  "CORE-08": {
+   "branch": "dec6/CORE-08",
+   "build_min": 0,
+   "commit": "86bd000e3aefb8f815249682da28db5f2ef0cc59",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "85d0aeeb9166c4820107a3427cde2d1ee672ce3f",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; build-workforce.py after DONE-A, CUST-C; hand-in after CORE-06 merged | BUILT 86bd000e3aef PR 4146 | 5:36 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-08-1796649098.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7b22e2b1",
+   "parents": [
+    "CUST-C",
+    "CORE-04",
+    "CORE-05",
+    "CORE-06",
+    "CORE-07"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "86bd000e3aefb8f815249682da28db5f2ef0cc59",
+     "number": 4146,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4146"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4146 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-09": {
+   "branch": "dec6/CORE-09",
+   "build_min": 0,
+   "commit": "9ab60ec496defd1fb6aa247ce5ab73261e21a43b",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "743f836cc6e64d885da0ac87f2f9bcd0da929f3b",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; new core-company-convert.py; hand-in after CORE-01 and CORE-07 merged; conversion path | BUILT 9ab60ec496de PR 4143 | 8:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-09-1796649403.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_934fbb72",
+   "parents": [
+    "CORE-04",
+    "CORE-05",
+    "CORE-06",
+    "CORE-07"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "9ab60ec496defd1fb6aa247ce5ab73261e21a43b",
+     "number": 4143,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4143"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4143 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-10": {
+   "branch": "dec6/CORE-10",
+   "build_min": 0,
+   "commit": "009ce3186d1cbbc0c5cda5ec464e462990e8b1eb",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "dad7f4cd8ce1c20332feaeea27b4672bdabd8265",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; update-skills.sh, sole CORE editor, under 80 lines; hand-in after CORE-06 merged; conversion path | BUILT 009ce3186d1c PR 4142 | 3:08 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-10-1796648818.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_934fbb72",
+   "parents": [
+    "CORE-06",
+    "CORE-09"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "009ce3186d1cbbc0c5cda5ec464e462990e8b1eb",
+     "number": 4142,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4142"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4142 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-11": {
+   "branch": "dec6/CORE-11",
+   "build_min": 0,
+   "commit": "78b466bd6eda2e241dd04af69d997023336a4ace",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4122@78b466bd6eda"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "bb1585ea58b548d7b2fade49ffdefec3b0eb78f2",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "7D; questions.v2.json and interview_gate.py after CUST-A; joined only with CUST-A or after it is on main",
+   "owner": null,
+   "parents": [
+    "CUST-A"
+   ],
+   "pr": 4122,
+   "prs": [
+    {
+     "head": "78b466bd6eda2e241dd04af69d997023336a4ace",
+     "number": 4122,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4122"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4122 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-11-r1-fix.json",
+   "track": "core"
+  },
+  "CORE-12": {
+   "branch": "dec6/CORE-12",
+   "build_min": 0,
+   "commit": "c2b12e346d629ac65ac68d82100d675145d80e1e",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "8aad6ed9336a39a63e558bc79254e938f5e36fc4",
+   "merged_at": "2026-12-07T19:17:45Z",
+   "note": "7D; questions copy and QuestionCard.tsx after CUST-B",
+   "owner": null,
+   "parents": [
+    "CORE-11",
+    "CUST-B"
+   ],
+   "pr": 917,
+   "prs": [
+    {
+     "head": "c2b12e346d629ac65ac68d82100d675145d80e1e",
+     "number": 917,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/917"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#917 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-13": {
+   "branch": "dec6/CORE-13",
+   "build_min": 0,
+   "commit": "d0a85fc2ebb0508cfc7fd2f717b3a813b8af50cc",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4125@d0a85fc2ebb0"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "53a433b6ef3579e0910bf6e7611572bbae6d0c40",
+   "merged_at": "2026-12-07T01:51:47Z",
+   "note": "7D; answers_to_config.py after CUST-C",
+   "owner": null,
+   "parents": [
+    "CUST-C"
+   ],
+   "pr": 4125,
+   "prs": [
+    {
+     "head": "d0a85fc2ebb0508cfc7fd2f717b3a813b8af50cc",
+     "number": 4125,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4125"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4125 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-13-r1.json",
+   "track": "core"
+  },
+  "CORE-14": {
+   "branch": "dec6/CORE-14",
+   "build_min": 0,
+   "commit": "d2b0e11ad963e76d5350d6e3873d8d3c3655c6bf",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "ffcad9cd231a82505a7d2cc86bf9331cf5660151",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7D; AGENTS.md after E9, E8; agents-doctrine-blocks.sh after E8 | BUILT d2b0e11ad963 PR 4138 (7:12 AM) | 2:34 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-14-1796648741.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7b22e2b1",
+   "parents": [
+    "E9",
+    "E8"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "d2b0e11ad963e76d5350d6e3873d8d3c3655c6bf",
+     "number": 4138,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4138"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4138 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-15": {
+   "branch": "dec6/CORE-15",
+   "build_min": 0,
+   "commit": "962f469f09414e52bc1ffff36502fba5a77fce69",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "422e7e5ded9f56edcfb761d6868c130fdce26a51",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed v13.1.87 (main 86+1) 962f469f0; r2 PASS; handed 8:47 AM",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_0c66c00b (fix pushed 962f469f0, QC leg running)",
+   "parents": [
+    "CORE-04"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "962f469f09414e52bc1ffff36502fba5a77fce69",
+     "number": 4139,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4139"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4139 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-15-r2.json",
+   "track": "core"
+  },
+  "CORE-16": {
+   "branch": "dec6/CORE-16",
+   "build_min": 0,
+   "commit": "e022c36c4788b718dc101992d88a042188c39b3f",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "dfeb73d756cb1875cad036a858e8ff4509126b6c",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "7D; task-dispatcher.ts after F9, E6; dispatch/route.ts after CORE-01",
+   "owner": null,
+   "parents": [
+    "F9",
+    "E6",
+    "E4",
+    "CORE-01"
+   ],
+   "pr": 916,
+   "prs": [
+    {
+     "head": "e022c36c4788b718dc101992d88a042188c39b3f",
+     "number": 916,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/916"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#916 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-17": {
+   "branch": "dec6/CORE-17",
+   "build_min": 0,
+   "commit": "f0d355e68264d8d1c3a7fb2b442cdbbc58d7927f",
+   "fix_rounds": 0,
+   "hand_at": "11:14",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796659960678-934.json",
+   "join": null,
+   "merge_commit": "e4ab82ba2d0208c095d00c3f189c40f31930060f",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "anti-rot literal bump for tell-support route; head f0d355e6",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7b22e2b1",
+   "parents": [
+    "E1",
+    "E3",
+    "E4",
+    "E5"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "f0d355e68264d8d1c3a7fb2b442cdbbc58d7927f",
+     "number": 934,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/934"
+    }
+   ],
+   "qc": "PASS (CORE-17-937)",
+   "qc_sha": "f0d355e68264",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#934 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-17-937.json",
+   "track": "core"
+  },
+  "CORE-18": {
+   "branch": "dec6/CORE-18",
+   "build_min": 0,
+   "commit": "9ce3dfde2254978112d9d3ca53760f7b22df73b9",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "87e12d1059b86f09931cc8fcb6abc0d1d9f6aed2",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "7D; new owner-morning-report.ts; scheduler.ts one entry; decision C7 | BUILT 8a356a7130b8 PR 933 | 11:00 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-18-1796648320.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
+   "parents": [
+    "E1",
+    "E3",
+    "E7",
+    "CORE-16"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "9ce3dfde2254978112d9d3ca53760f7b22df73b9",
+     "number": 933,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/933"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#933 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "core"
+  },
+  "CORE-19": {
+   "branch": "dec6/CORE-19",
+   "build_min": 0,
+   "commit": "53c5913254129bd0618a0bcc68e9b59a9aecf8ff",
+   "fix_rounds": 0,
+   "hand_at": "11:19",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660253320-928.json",
+   "join": null,
+   "merge_commit": "938664cca357ae20b4aa37463a6297259c77ed1f",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "7D; owner-morning-report.ts after CORE-18 | BUILT 53c591325412 PR 928 | 9:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-19-1796648033.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
+   "parents": [
+    "CORE-18",
+    "CORE-13"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "53c5913254129bd0618a0bcc68e9b59a9aecf8ff",
+     "number": 928,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/928"
+    }
+   ],
+   "qc": "PASS (CORE-19-937)",
+   "qc_sha": "53c5913254129bd0618a0bcc68e9b59a9aecf8ff",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#928 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-19-937.json",
+   "track": "core"
+  },
+  "CORE-20": {
+   "branch": "dec6/CORE-20",
+   "build_min": 0,
+   "commit": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",
+   "eject": "FIXED 20261207-docker",
+   "fix_rounds": 0,
+   "hand_at": "11:29",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660881823-931.json",
+   "join": null,
+   "merge_commit": "35702951f99588099b9276857c285c6e81cd9fb6",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_038eb2ff (eject fixer: non-route exports out of route.ts/page.tsx)",
+   "parents": [
+    "CORE-01",
+    "CORE-18"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",
+     "number": 931,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/931"
+    }
+   ],
+   "qc": "PASS (CORE-20-937)",
+   "qc_sha": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#931 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CORE-20-937.json",
+   "track": "core"
+  },
+  "CUST-A": {
+   "branch": "dec6/CUST-A",
+   "build_min": 0,
+   "commit": "5980cf9347c631ddf037b1f614640726656e2fc5",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4097@5980cf9347c6"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "2a245b997d943a9c47404aca61616ba3af589d17",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_d729c3c8-1e6): 25 proof cases PASS, cold-reload survival proven, required count 15 kept; CUST-B/CUST-C unblocked after join",
+   "owner": null,
+   "parents": [],
+   "pr": 4097,
+   "prs": [
+    {
+     "head": "5980cf9347c631ddf037b1f614640726656e2fc5",
+     "number": 4097,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4097"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4097 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-A-onb/check/VERDICT.json"
+  },
+  "CUST-B": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "b3aaea52e4199285cb89b7c7c6623b3068af5f67",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#911@b3aaea52e419"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "68562ef61962149bbd41f4d823ce5392045bd2c3",
+   "merged_at": "2026-12-07T18:53:54Z",
+   "owner": null,
+   "parents": [
+    "CUST-A"
+   ],
+   "pr": 911,
+   "prs": [
+    {
+     "head": "b3aaea52e4199285cb89b7c7c6623b3068af5f67",
+     "number": 911,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/911"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#911 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-B-cc/check/VERDICT.json"
+  },
+  "CUST-C": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "290c51493837cee06bfcd3c84e5d9c3097809a2b",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4117@290c51493837"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "2dba2aa5e4a26ed99416ac83a8f7fcb036af6cb4",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "owner": null,
+   "parents": [
+    "CUST-A",
+    "DONE-A"
+   ],
+   "pr": 4117,
+   "prs": [
+    {
+     "head": "290c51493837cee06bfcd3c84e5d9c3097809a2b",
+     "number": 4117,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4117"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4117 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-C-onb/check/VERDICT.json"
+  },
+  "CUST-D": {
+   "branch": "dec6/CUST-D",
+   "build_min": 0,
+   "commit": "725232c98df0138befc74f1552f30165cae5a002",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4123@725232c98df0"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "669dd1487ec9a3fb670d8e862e080fed8d3f301c",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "owner": null,
+   "parents": [
+    "CUST-C"
+   ],
+   "pr": 4123,
+   "prs": [
+    {
+     "head": "725232c98df0138befc74f1552f30165cae5a002",
+     "number": 4123,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4123"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4123 MERGED",
+   "state": "merged",
+   "ticket": "tickets/CUST-D-r1-fix.json"
+  },
+  "DONE-A": {
+   "branch": "dec6/DONE-A",
+   "build_min": 0,
+   "commit": "0dc10ac29510c84e46bcf3bb4b9597714603744b",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4096@0dc10ac29510"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "46a88c70e581b3e54df615682643a136c1ef6b89",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_d729c3c8-1e6): 26/26 tests, gates proven by live import, receipt fixtures; body line-count inaccuracy noted, no breach (244 code-only added < 300)",
+   "owner": null,
+   "parents": [],
+   "pr": 4096,
+   "prs": [
+    {
+     "head": "0dc10ac29510c84e46bcf3bb4b9597714603744b",
+     "number": 4096,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4096"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4096 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-A-onb/check/VERDICT.json"
+  },
+  "DONE-B": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "daa53b7fee9d6f9673f814fd53f283082a07029d",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#906@daa53b7fee9d"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "73ef648f1a762cb1f8e572579985950a2f7134e3",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "pushed (cc); PR read-back next",
+   "owner": null,
+   "parents": [
+    "DONE-A"
+   ],
+   "pr": 906,
+   "prs": [
+    {
+     "head": "daa53b7fee9d6f9673f814fd53f283082a07029d",
+     "number": 906,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/906"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#906 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-B-cc/check/VERDICT.json"
+  },
+  "DONE-C": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "f551f1e530c3be1c9971f4bc8e203d22dcd00663",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4111@f551f1e530c3"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "295346020f711e374446653ca48e10c3a517762e",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "pushed fast (backfill tool unit); PR number read-back pending; batch 8",
+   "owner": null,
+   "parents": [
+    "DONE-A"
+   ],
+   "pr": 4111,
+   "prs": [
+    {
+     "head": "f551f1e530c3be1c9971f4bc8e203d22dcd00663",
+     "number": 4111,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4111"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4111 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-C-onb/check/VERDICT.json"
+  },
+  "DONE-D": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "9ed0a1de049abf5e9314dcfbe8cf3174c7dd5dbd",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "9da4e4cc8f6b941ea4afcbd3dfc844171a1178cd",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "PASS g3 judged G3-only: fix diff 421b76d55..d68b18bfa version-only (2 files 4 lines v13.1.86->v13.1.87); G3 GitHub check PASS at merged-head merge ref (run 47835796866); head advanced to 9ed0a1de0 (origin/main merge); handed 8:59 AM inbox dec6-ai-workforce-DONE-D-1796651998 | 9:20 AM: r3 QC PASS 9ed0a1de0 (22 turns, merge-only diff, G3 green at merged head) -> fresh request file dec6-ai-workforce-DONE-D-r3 supersedes the 8:59 one (same unit, new head + r3 ticket)",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_2a9ed9c8 (fix r3: merge origin/main conflict) + wf_39f6122f (referee)",
+   "parents": [
+    "DONE-A"
+   ],
+   "pr": 4113,
+   "prs": [
+    {
+     "head": "9ed0a1de049abf5e9314dcfbe8cf3174c7dd5dbd",
+     "number": 4113,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4113"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4113 MERGED",
+   "state": "merged",
+   "ticket": "tickets/DONE-D-g3-r3.json",
+   "waits_merged": [
+    "onb#4082 (DEC6-02)"
+   ]
+  },
+  "DONE-E": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "28ab49d16fa219d7728cf22d453356055daaaf0e",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4116@28ab49d16fa2"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "d623a4df5147baf2a6c417c1e7e1bd8755b7267f",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "owner": null,
+   "parents": [
+    "DONE-A"
+   ],
+   "pr": 4116,
+   "prs": [
+    {
+     "head": "28ab49d16fa219d7728cf22d453356055daaaf0e",
+     "number": 4116,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4116"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4116 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-E-onb/check/VERDICT.json"
+  },
+  "E1": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "817a781a51c8d8c84a04c2c9abd6a8ef7f926c8d",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#893@817a781a51c8"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "cc-1",
+   "merge_commit": "b13ab75d78099050636b4e7370d4371b0d6bd506",
+   "merged_at": "2026-12-07T18:42:43Z",
+   "note": "checker PASS 11:36 AM (wf_f6195aaf-fbf): 14/14 proof tests, negative control at base, tsc/eslint clean, 0 new suite failures (111 files identical base vs head)",
+   "owner": null,
+   "parents": [],
+   "pr": 893,
+   "prs": [
+    {
+     "head": "817a781a51c8d8c84a04c2c9abd6a8ef7f926c8d",
+     "number": 893,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/893"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#893 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "E10": {
+   "blocked_reason": "red check at 21741899187f: Real paired onboarding invitation acceptance; cure is onb chain (#4156 -> #4151)",
+   "branch": "dec6/E10",
+   "build_min": 0,
+   "commit": "21741899187f4fd949af1d702b4cf0fb6339d762",
+   "fix_rounds": 0,
+   "hand_file": "dec6-ai-workforce-cc-932-rehand-1796661582.json",
+   "join": null,
+   "merge_commit": "e58d21be6a7dc87b761dafebeb34b8cdb0c1772f",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": " | BUILT 4957a09b3f0a PR 932 | 9:28 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E10-1796648051.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
+   "parents": [
+    "E1",
+    "E3",
+    "E5",
+    "F1"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "21741899187f4fd949af1d702b4cf0fb6339d762",
+     "number": 932,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/932"
+    }
+   ],
+   "qc_sha": "21741899187f4fd949af1d702b4cf0fb6339d762",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#932 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/tickets/E10-937-qc2.json"
+  },
+  "E11": {
+   "branch": "dec6/E11",
+   "build_min": 0,
+   "commit": "b48be9d3623e8e4202c043136a82f85810703fe2",
+   "fix_rounds": 0,
+   "hand_at": "11:19",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660310611-914.json",
+   "join": null,
+   "merge_commit": "06b05c6b37fc6cc57c79f5bd04928c955800e2f0",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": " | 1:02 PM re-handed with sha-ticket /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E11-sha-1796646036.json",
+   "owner": null,
+   "parents": [
+    "E3",
+    "E4",
+    "F2"
+   ],
+   "pr": 914,
+   "prs": [
+    {
+     "head": "b48be9d3623e8e4202c043136a82f85810703fe2",
+     "number": 914,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/914"
+    }
+   ],
+   "qc": "PASS (E11-937)",
+   "qc_sha": "b48be9d3623e8e4202c043136a82f85810703fe2",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#914 MERGED",
+   "state": "merged",
+   "ticket": "tickets/E11-937.json"
+  },
+  "E12": {
+   "branch": "dec6/E12",
+   "build_min": 0,
+   "commit": "172d61c3fe51e8ca37b753c3c6aabada8d26ee82",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "d1860e03a923be0f16f4b79b902993f9d1aa9481",
+   "merged_at": "2026-12-07T03:45:27Z",
+   "note": "999 launcher only | MERGED 3:45 AM PR 527, merge commit d1860e03 proven on fresh main (merge-base --is-ancestor); result dec6-ai-workforce-1796610271-E12.result.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:dec6-qc-wave3b",
+   "parents": [
+    "E7",
+    "E8"
+   ],
+   "pr": 527,
+   "prs": [
+    {
+     "head": "172d61c3fe51e8ca37b753c3c6aabada8d26ee82",
+     "number": 527,
+     "repo": "999-setup",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/999-setup/pull/527"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "999",
+   "source": "gh: 999-setup#527 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "E2": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "e3ca70614f752288a7f006b30f85b83f32e6da2a",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#908@e3ca70614f75"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "1b982901152b0f3cc7a864d68de8aa368b6af14a",
+   "merged_at": "2026-12-07T18:42:43Z",
+   "owner": null,
+   "parents": [
+    "E1"
+   ],
+   "pr": 908,
+   "prs": [
+    {
+     "head": "e3ca70614f752288a7f006b30f85b83f32e6da2a",
+     "number": 908,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/908"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#908 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E2-cc/check/VERDICT.json"
+  },
+  "E3": {
+   "branch": "dec6/E3",
+   "build_min": 0,
+   "commit": "d0fe2469f99b428c5a191ded07ebe008d4838e9d",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#900@d0fe2469f99b"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "e3f5e5681d6d059e0bdf8bfda37d6fe944c5f7de",
+   "merged_at": "2026-12-07T19:05:51Z",
+   "note": "checker PASS (wf_70b493a6-598): 3 sends 1 claim proof, dedup + second-tick zero; E5/E10/E4/E11 unblocked after join",
+   "owner": null,
+   "parents": [],
+   "pr": 900,
+   "prs": [
+    {
+     "head": "d0fe2469f99b428c5a191ded07ebe008d4838e9d",
+     "number": 900,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/900"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#900 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E3-cc/check/VERDICT.json"
+  },
+  "E4": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "56e364f8d8f79f83a80ff4f552ae3cf35d47119b",
+   "fix_rounds": 1,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#912@56e364f8d8f7"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "46f5ecf1b2ba789bd3c3c598d4047d423bb12a3d",
+   "merged_at": "2026-12-07T18:53:54Z",
+   "owner": null,
+   "parents": [
+    "E1",
+    "E3"
+   ],
+   "pr": 912,
+   "prs": [
+    {
+     "head": "56e364f8d8f79f83a80ff4f552ae3cf35d47119b",
+     "number": 912,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/912"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#912 MERGED",
+   "state": "merged",
+   "ticket": "tickets/E4-r2.json"
+  },
+  "E5": {
+   "branch": "dec6/E5",
+   "build_min": 0,
+   "commit": "7199aa120828b3132c4d67b6e6ef673772c5abb9",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#915@ec428c852d8d"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "eb319df4034caad90ca87d45da3232f982c843d7",
+   "merged_at": "2026-12-07T19:05:51Z",
+   "note": "decision D1 default yes | 8:07 AM re-handed r2 ejection repair /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E5-r2-1796644453.json",
+   "owner": null,
+   "parents": [
+    "E1",
+    "E2",
+    "E3",
+    "E4"
+   ],
+   "pr": 915,
+   "prs": [
+    {
+     "head": "7199aa120828b3132c4d67b6e6ef673772c5abb9",
+     "number": 915,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/915"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#915 MERGED",
+   "state": "merged",
+   "ticket": "tickets/E5-r1.json"
+  },
+  "E6": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "bdbd2a1f8b6880678cdd94bf78c8c1127c8e4904",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#907@bdbd2a1f8b68"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "919cd58781382f193955d88e0d63631303de7cbd",
+   "merged_at": "2026-12-07T18:42:43Z",
+   "note": "pushed, DRAFT PR #907; batch 8",
+   "owner": null,
+   "parents": [
+    "E1",
+    "F9"
+   ],
+   "pr": 907,
+   "prs": [
+    {
+     "head": "bdbd2a1f8b6880678cdd94bf78c8c1127c8e4904",
+     "number": 907,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/907"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#907 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E6-cc/check/VERDICT.json"
+  },
+  "E7": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "1543fd881776905b72f8f2c5c38f58972492356a",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#909@1543fd881776"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "34956da24812acc50d40a776213225a1f3c258f0",
+   "merged_at": "2026-12-07T18:42:43Z",
+   "owner": null,
+   "parents": [
+    "E1"
+   ],
+   "pr": 909,
+   "prs": [
+    {
+     "head": "1543fd881776905b72f8f2c5c38f58972492356a",
+     "number": 909,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/909"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#909 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E7-cc/check/VERDICT.json"
+  },
+  "E8": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "c10f7ef54d69532f396516bbaf7289b624ba32a3",
+   "fix_rounds": 2,
+   "join": null,
+   "merge_commit": "3d7c34d08129773c973ab41f4776c218e88b62d5",
+   "merged_at": "2026-12-07T11:48:25Z",
+   "note": "REFEREE PASS (10.0, no round three) at c10f7ef54; handed E8-referee-1796641024; PR 4124 stays in engine batch 4136 CI too | 8:27 AM loop6: PR reads MERGED with merge commit on main -> merged",
+   "owner": null,
+   "parents": [
+    "E7",
+    "E9",
+    "F1",
+    "F2",
+    "F3"
+   ],
+   "pr": 4124,
+   "prs": [
+    {
+     "head": "c10f7ef54d69532f396516bbaf7289b624ba32a3",
+     "number": 4124,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4124"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4124 MERGED",
+   "state": "merged",
+   "ticket": "tickets/E8-referee.json"
+  },
+  "E9": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "b5bb0cd6d8616ca23cf6fd94c0963e7c87424caf",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "onb-1",
+   "merge_commit": "c3cf65edf95ccc7c9d209b1446daacdbfa9365d5",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_f6195aaf-fbf); E8 unlocked after this | 8:27 AM loop6: PR reads MERGED with merge commit on main -> merged",
+   "owner": null,
+   "parents": [],
+   "pr": 4092,
+   "prs": [
+    {
+     "head": "b5bb0cd6d8616ca23cf6fd94c0963e7c87424caf",
+     "number": 4092,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4092"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4092 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "F1": {
+   "branch": "dec6/F1",
+   "build_min": 0,
+   "commit": "f5d28d23178e53b47cea4b21fd41fbce1ee67638",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#903@f5d28d23178e"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "6aff3670b6fdbc815e40c7c02c0c33dc7c95f26b",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "checker PASS (wf_fb3e8e86-4e2): all proof items incl. paid_asset_budget refusal kept; actions.ts untouched per D3 default",
+   "owner": null,
+   "parents": [],
+   "pr": 903,
+   "prs": [
+    {
+     "head": "f5d28d23178e53b47cea4b21fd41fbce1ee67638",
+     "number": 903,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/903"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#903 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F1-cc/check/VERDICT.json"
+  },
+  "F10": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "38072f756f69bdc1e39751a31559ff29874bcf1a",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#910@b908cb92c468"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "85c7c4fc422b4805b969bc40a8c7ed30656decf2",
+   "merged_at": "2026-12-07T20:10:00Z",
+   "owner": null,
+   "parents": [
+    "F9"
+   ],
+   "pr": 910,
+   "prs": [
+    {
+     "head": "38072f756f69bdc1e39751a31559ff29874bcf1a",
+     "number": 910,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/910"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#910 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F10-cc/check/VERDICT.json"
+  },
+  "F11": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "781873c1f22087ac0a2f95e7ef2854d34c5d252c",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "400df791db43670d71a716fdedba437b825172a4",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed (v2.9.228 above main) + s75 isolation entry added; head 781873c1f2 (origin/main merge, PR CLEAN, ALL required checks PASS); PASS g3 QC; handed 9:25 AM \u2014 ALL 55 UNITS HANDED",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_4ea1ba44 (G3 fixer v2.9.228 + s75 entry fix + own QC)",
+   "parents": [
+    "F5",
+    "F6",
+    "F9",
+    "F10"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "781873c1f22087ac0a2f95e7ef2854d34c5d252c",
+     "number": 4144,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4144"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4144 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F11-g3.json"
+  },
+  "F12": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "d0461fdba0b00fa5b795e93a2d16bc3a3a24f872",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "8817b76ccab69c29918f5748b4f599eea78c86d2",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed: 75-drama v2.9.228 + main-merge resolve d0461fdba; all 8 required checks green, merge CLEAN; PASS g3 20 turns; handed 8:40 AM inbox dec6-ai-workforce-F12-1796650803",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7125deed (G3 fixer re-check)",
+   "parents": [
+    "F5",
+    "F7"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "d0461fdba0b00fa5b795e93a2d16bc3a3a24f872",
+     "number": 4141,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4141"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4141 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F12-g3.json"
+  },
+  "F2": {
+   "branch": "dec6/F2",
+   "build_min": 0,
+   "commit": "b2d693359580fb1b29f862b0a76dcb9aac318a27",
+   "fix_rounds": 0,
+   "hand_at": "11:30",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660889468-896.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#896@18178fd77ad4"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "cc-1",
+   "merge_commit": "25eed9bfe9be622e1b77a8a4224ea6d087cc4eff",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "checker PASS (wf_5cf527e7-3e8); F9 migration gate now open",
+   "owner": null,
+   "parents": [],
+   "pr": 896,
+   "prs": [
+    {
+     "head": "b2d693359580fb1b29f862b0a76dcb9aac318a27",
+     "number": 896,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/896"
+    }
+   ],
+   "qc": "PASS (F2-937)",
+   "qc_sha": "b2d693359580fb1b29f862b0a76dcb9aac318a27",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#896 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F2-937.json"
+  },
+  "F3": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "646f34a73db5481b4ac04d478b2294591820ee80",
+   "commit2": "b6178e1a8ed4",
+   "commit_2": null,
+   "commit_cc": "b6178e1a8ed4065593d276bebc8a25ccd5f22589",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "not_handed": "cc#905 has no QC ticket on its head b6178e1a8ed4",
+    "prs": [
+     "onb#4112@646f34a73db5"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "note": "both copies pushed: onb DRAFT PR 4112 (head 646f34a7), cc DRAFT PR 905 (head b6178e1a); batch 8 | 25-a rebuild: onb#4112 MERGED; cc#905 OPEN \u2014 the one open pull request of the job.",
+   "owner": null,
+   "parents": [
+    "F1",
+    "F2"
+   ],
+   "pr": 4112,
+   "pr2": 905,
+   "pr_999": 905,
+   "prs": [
+    {
+     "head": "646f34a73db5481b4ac04d478b2294591820ee80",
+     "number": 4112,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4112"
+    },
+    {
+     "head": "16009d6d25c500a35f39536e37dfc067d2db89aa",
+     "number": 905,
+     "repo": "blackceo-command-center",
+     "state": "OPEN",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/905"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: onb#4112 MERGED; cc#905 OPEN",
+   "state": "handed",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F3-onb/check/VERDICT.json"
+  },
+  "F4": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "d2ffca2da463e213aaddeedf55f13ba52c1a4a5f",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "not_handed": "999#521 has no QC ticket on its head d2ffca2da463",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "head_999": "d2ffca2da463e213aaddeedf55f13ba52c1a4a5f",
+   "head_onb": "5a9b5dbd7a963bde32e76c0d58945a5af53deab8",
+   "join": "onb-1",
+   "merge_commit": "4fe700047fda960285458814b900b86bd864a4bf",
+   "merged_at": "2026-12-07T21:25:56Z",
+   "note": "onb-half PASS by opus-chain checker wf_3e55b360-b3a 10:55 AM; VERDICT.json in lane; 999 PR 521 awaiting its check; hand-in via join per 14.2",
+   "owner": null,
+   "parents": [],
+   "pr": 4088,
+   "pr_999": 521,
+   "prs": [
+    {
+     "head": "5a9b5dbd7a963bde32e76c0d58945a5af53deab8",
+     "number": 4088,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4088"
+    },
+    {
+     "head": "d2ffca2da463e213aaddeedf55f13ba52c1a4a5f",
+     "number": 521,
+     "repo": "999-setup",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/999-setup/pull/521"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4088 MERGED, 999-setup#521 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "F5": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "62d6bdbf8a10dfaeae6ccdf969ddc33285555c33",
+   "content_landed": {
+    "999": {
+     "pr": 538,
+     "proof": "dec6/F-999-join carries F5+F6+F7+F8 on the 999 side",
+     "state": "MERGED"
+    },
+    "onb": {
+     "commit": "07bb16ca7d23709d7d23e7b681b527db45635f7b",
+     "proof": "git merge-base --is-ancestor: ancestor of origin/main; branch tree equals main for its four files"
+    }
+   },
+   "eject": "FIXED 20261207-docker 999 (b0b565842811: CHANGELOG ## v2.9.228 header; 999 CHANGELOG + onb tests pass locally)",
+   "fix_rounds": 0,
+   "hand_at": "11:11",
+   "hand_file": "dec6-ai-workforce-999-restamp1796659711514-526.json",
+   "join": null,
+   "note": "999 side moves inside the JOIN (ORDER-999-JOIN); 999 #526 no longer handed separately | 25-a rebuild: both PRs (onb#4129, 999#526) are leftovers; content proven on main at 07bb16ca7d23709d7d23e7b681b527db45635f7b and by 999 #538. Closing them is Part D line 13.",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_f428ac11 (G3 fixer v2.9.228 + own QC) + 999-side eject: 7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_1abe8bc4 (F5-999 CHANGELOG ## v2.9.228 + digests + QC)",
+   "parents": [
+    "F6"
+   ],
+   "pr": 4129,
+   "pr_state_by_repo": {
+    "999-setup": "OPEN",
+    "openclaw-onboarding": "OPEN"
+   },
+   "prs": [
+    {
+     "head": "718518b418da1f1b23d713da2b1b3c73d7a354e9",
+     "number": 4129,
+     "repo": "openclaw-onboarding",
+     "state": "OPEN",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4129"
+    },
+    {
+     "head": "5ef45a81668596ee3cc3cbbe5e88eedddd37d7eb",
+     "number": 526,
+     "repo": "999-setup",
+     "state": "OPEN",
+     "url": "https://github.com/trevorotts1/999-setup/pull/526"
+    }
+   ],
+   "qc": "PASS (F5-999-ds)",
+   "qc_sha": "7d7cd27fd71a1f",
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: onb#4129 OPEN + 999#526 OPEN; content landed 07bb16ca7 + 999#538",
+   "state": "merged",
+   "ticket": "tickets/F5-999-ds.json"
+  },
+  "F6": {
+   "branch": "dec6/F6",
+   "build_min": 0,
+   "commit": "d2386f4781167b1819b7a9577dd96dc5af0d81ab",
+   "commit_999": "ec627e8ace8c85e5d066f49fc2c8e5db68c5e4b7",
+   "fix_rounds": 0,
+   "hand_at": "9:47",
+   "hand_file": "dec6-ai-workforce-999-F6-999-pass-1796654869.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)",
+     "999#523@ec627e8ace8c"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "onb-1",
+   "merge_commit": "795e4c9b4518b71c274c26bfa4593cb128787394",
+   "merged_at": "2026-12-07T21:25:56Z",
+   "note": "BOTH copies PASS (wf_772af784-211) 12:52 PM: 42-reply gate parity on both, byte-identical diffs proven (all 8 post-blobs sha256 match), 4,467-test sweep fail-set identical to base; F5/F7 unblocked after join",
+   "owner": null,
+   "parents": [],
+   "pr": 4104,
+   "pr_999": 523,
+   "prs": [
+    {
+     "head": "ba28ae20bb082ae6978c66912fb2d17ece101b47",
+     "number": 4104,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4104"
+    },
+    {
+     "head": "d2386f4781167b1819b7a9577dd96dc5af0d81ab",
+     "number": 523,
+     "repo": "999-setup",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/999-setup/pull/523"
+    }
+   ],
+   "qc": "PASS",
+   "qc_sha": "ec627e8ace8c85e5d066f49fc2c8e5db68c5e4b7",
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4104 MERGED, 999-setup#523 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F6-999-eject.json"
+  },
+  "F7": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "8f566b3d48971c4160c009c785dd8000657c394c",
+   "commit2": "66672f4246b1",
+   "fix_rounds": 0,
+   "hand_at": "9:52",
+   "hand_file": "dec6-ai-workforce-999-F7-999-pass.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "not_handed": "onb#4115 G3 red at head (skill-version bump missing)",
+    "prs": [
+     "999#524@66672f4246b1"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "f68470228a2cfcea98d35fa0e3a9ef121559ce28",
+   "merged_at": "2026-12-07T21:25:56Z",
+   "note": "MERGED in batch #4133 3:09 AM; merge-base --is-ancestor PROVEN on fresh main a3b474167c",
+   "owner": null,
+   "parents": [
+    "F6"
+   ],
+   "pr": 4115,
+   "pr2": 524,
+   "prs": [
+    {
+     "head": "a686ed1e4b0923152b75404d1210c22e9e45e71d",
+     "number": 4115,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4115"
+    },
+    {
+     "head": "8f566b3d48971c4160c009c785dd8000657c394c",
+     "number": 524,
+     "repo": "999-setup",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/999-setup/pull/524"
+    }
+   ],
+   "qc": "PASS",
+   "qc_sha": "66672f4246b1add57eb30bdac6638d994338e7d7",
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4115 MERGED, 999-setup#524 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F7-999-eject.json"
+  },
+  "F8": {
+   "branch": "dec6/F8",
+   "build_min": 0,
+   "commit": "16192de6c5f4e5e9f3bd528e0e83997a8cf33c5b",
+   "commit_999": "455f5d37a48a7a3c4c725921eae1a0a408989cf2",
+   "fix_rounds": 0,
+   "hand_at": "9:47",
+   "hand_file": "dec6-ai-workforce-999-F8-999-pass-1796654869.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "not_handed": "onb#4098 red at head: G3, QC static invariants, Skill 75 whole-tree pytest",
+    "prs": [
+     "999#522@455f5d37a48a"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "b7d9a001243f5264adb75f22ad3e718be65532da",
+   "merged_at": "2026-12-07T21:25:56Z",
+   "note": "r2 QC PASS 035c8e30c; handed F8-r2-1796633702 with ticket F8-r2.json | 8:27 AM loop6: PR reads MERGED with merge commit on main -> merged",
+   "owner": null,
+   "parents": [],
+   "pr": 4098,
+   "pr_999": 522,
+   "prs": [
+    {
+     "head": "035c8e30ce3c0e4a2108148028ac6679aa83cc41",
+     "number": 4098,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4098"
+    },
+    {
+     "head": "16192de6c5f4e5e9f3bd528e0e83997a8cf33c5b",
+     "number": 522,
+     "repo": "999-setup",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/999-setup/pull/522"
+    }
+   ],
+   "qc": "PASS",
+   "qc_sha": "e9d2d8e162bb92ca96654bf76f63b73eccae4b04",
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4098 MERGED, 999-setup#522 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F8-999-eject.json"
+  },
+  "F9": {
+   "branch": "dec6/F9",
+   "build_min": 0,
+   "commit": "89903970dc41858b8fd04842d1b3300bde26d887",
+   "file_waits": [
+    "F2 checked, before editing migrations.ts"
+   ],
+   "fix_rounds": 0,
+   "hand_at": "11:30",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660889782-898.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#898@f2f73fd6a3d7"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "92378f07093232ee9b287d6dfc92afa0aee1f703",
+   "merged_at": "2026-12-07T21:55:08Z",
+   "note": "paired-red blocked; Eddie owner re-hands",
+   "owner": null,
+   "parents": [],
+   "pr": 898,
+   "prs": [
+    {
+     "head": "89903970dc41858b8fd04842d1b3300bde26d887",
+     "number": 898,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/898"
+    }
+   ],
+   "qc": "PASS (F9-r3)",
+   "qc_sha": "89903970dc41858b8fd04842d1b3300bde26d887",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#898 MERGED",
+   "state": "merged",
+   "ticket": "tickets/F9-r3.json"
+  },
+  "FIN-A": {
+   "branch": "dec6/FIN-A",
+   "build_min": 0,
+   "commit": "617496e4d55ec2965fab6d45a8b957cfba265a59",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "eea75fc0a216ac4626e7d26d4c14cfb560f97046",
+   "merged_at": "2026-12-07T23:47:48Z",
+   "note": "r3 fixer wf_079d4723 (finalized-hold + T5); hand-in after fresh QC PASS | 6:48 AM: r3 QC PASS f9c922887 (tickets/FIN-A-r3.json); handed dec6-ai-workforce-FIN-A-r3-1796643715",
+   "owner": null,
+   "parents": [],
+   "pr": 4100,
+   "prs": [
+    {
+     "head": "617496e4d55ec2965fab6d45a8b957cfba265a59",
+     "number": 4100,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4100"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4100 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-A-onb/check/VERDICT.json"
+  },
+  "FIN-C": {
+   "branch": "dec6/FIN-C",
+   "build_min": 0,
+   "commit": "3aa6a8ca8b62bd0f7c6af572ae1481a793ad6bf8",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "f3c7197eec9e936dd051c611d7113f96d83be5da",
+   "merged_at": "2026-12-07T08:09:18Z",
+   "note": "MERGED in batch #4133 3:09 AM; merge-base --is-ancestor PROVEN on fresh main a3b474167c",
+   "owner": null,
+   "parents": [],
+   "pr": 4101,
+   "prs": [
+    {
+     "head": "3aa6a8ca8b62bd0f7c6af572ae1481a793ad6bf8",
+     "number": 4101,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4101"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4101 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-C-onb/check/VERDICT.json"
+  },
+  "FIN-D": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "74b7f9b704d212dbd4845b4d4121f767b92db746",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "onb-1",
+   "merge_commit": "0cfbcb326d5e47f8b4a37ef6ad1d9ffeb977b517",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_f6195aaf-fbf)",
+   "owner": null,
+   "parents": [],
+   "pr": 4091,
+   "prs": [
+    {
+     "head": "74b7f9b704d212dbd4845b4d4121f767b92db746",
+     "number": 4091,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4091"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4091 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "LINK-A": {
+   "branch": "dec6/LINK-A",
+   "build_min": 0,
+   "commit": "43407c775912af4ae7b01588e31c5cf84b05dbc8",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#899@43407c775912"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "44dbf9671a4547ab1a454c2be103f91038be6e0a",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "checker PASS (wf_70b493a6-598)",
+   "owner": null,
+   "parents": [],
+   "pr": 899,
+   "prs": [
+    {
+     "head": "43407c775912af4ae7b01588e31c5cf84b05dbc8",
+     "number": 899,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/899"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#899 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-A-cc/check/VERDICT.json"
+  },
+  "LINK-B": {
+   "branch": "dec6/LINK-B",
+   "build_min": 0,
+   "commit": "94b7c0742c98b65349cc644a5e0427ed5702089a",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "6e1c6fdd0755727ed069f6fab2c8dc0eb091027b",
+   "merged_at": "2026-12-07T22:02:25Z",
+   "note": "PR 4099 head moved to 0cd803b2 AFTER #4133 pinned d8295713; batch merged the pinned commit; branch still OPEN with the newer bump commit \u2014 hand in the newer head after QC",
+   "owner": null,
+   "parents": [],
+   "pr": 4099,
+   "prs": [
+    {
+     "head": "94b7c0742c98b65349cc644a5e0427ed5702089a",
+     "number": 4099,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4099"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4099 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-B-onb/check/VERDICT-bump.json"
+  },
+  "LINK-C": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "1e91e63fa27c14b8229a6193e70b3294ec957c2f",
+   "fix_rounds": 0,
+   "hand_at": "11:29",
+   "hand_file": "dec6-ai-workforce-cc-restamp1796660881609-894.json",
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#894@b4a1200bff68"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "cc-1",
+   "merge_commit": "04bdc90ac5f7f30fb35d8bde82c4e3e29ebd1e73",
+   "merged_at": "2026-12-07T20:24:43Z",
+   "note": "checker PASS 11:32 AM (wf_f6195aaf-fbf); VERDICT.json in lane | 12:45 PM re-handed r3 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-LINK-C-r3-1796645988.json",
+   "owner": null,
+   "parents": [],
+   "pr": 894,
+   "prs": [
+    {
+     "head": "1e91e63fa27c14b8229a6193e70b3294ec957c2f",
+     "number": 894,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/894"
+    }
+   ],
+   "qc": "PASS (LINK-C-937)",
+   "qc_sha": "16f129e4b696a4a4bb8c6963c59680f6feb4c1f7",
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#894 MERGED",
+   "state": "merged",
+   "ticket": "tickets/LINK-C-937.json"
+  },
+  "LINK-D": {
+   "branch": "dec6/LINK-D",
+   "build_min": 0,
+   "commit": "67d25fabccc20c924b50c7dcc4594b7741fb5e26",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#897@34e24d7eb668"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "d1f7d52b652ae1459bdcd5251542ebd271380382",
+   "merged_at": "2026-12-07T20:24:43Z",
+   "note": "checker PASS 12:35 PM (wf_d729c3c8-1e6): 4/4 proof tests, 10 middleware neighbor suites green, 143 non-test lines",
+   "owner": null,
+   "parents": [],
+   "pr": 897,
+   "prs": [
+    {
+     "head": "67d25fabccc20c924b50c7dcc4594b7741fb5e26",
+     "number": 897,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/897"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#897 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-D-cc/check/VERDICT.json"
+  },
+  "LINK-E": {
+   "branch": "dec6/LINK-E",
+   "build_min": 0,
+   "commit": "56586b43bca7145e8fc70ec992db233a68140e7b",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#895@56586b43bca7"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "cc-1",
+   "merge_commit": "6d9f31552624a727b02863dee7ad863bfe1eed11",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "checker PASS (wf_5cf527e7-3e8)",
+   "owner": null,
+   "parents": [],
+   "pr": 895,
+   "prs": [
+    {
+     "head": "56586b43bca7145e8fc70ec992db233a68140e7b",
+     "number": 895,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/895"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#895 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "LINK-F": {
+   "branch": "dec6/LINK-F",
+   "build_min": 0,
+   "commit": "d9be6715936d0c7c60e0eb1bd33fa408d54ab009",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4103@d9be6715936d"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "38955a623f038d3b893ff32971ce673374a2827d",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "pushed, DRAFT PR #4103; batch 6",
+   "owner": null,
+   "parents": [],
+   "pr": 4103,
+   "prs": [
+    {
+     "head": "d9be6715936d0c7c60e0eb1bd33fa408d54ab009",
+     "number": 4103,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4103"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4103 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-F-onb/check/VERDICT.json"
+  },
+  "LINK-G": {
+   "branch": "dec6/LINK-G",
+   "build_min": 0,
+   "commit": "339f7713352dbe0c7cf5a2ef45fc0b2224ffa588",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "348331395e257954354255cc8cdf1da55bc2d81e",
+   "merged_at": "2026-12-07T08:09:18Z",
+   "note": "MERGED in batch #4133 3:09 AM; merge-base --is-ancestor PROVEN on fresh main a3b474167c",
+   "owner": null,
+   "parents": [],
+   "pr": 4095,
+   "prs": [
+    {
+     "head": "339f7713352dbe0c7cf5a2ef45fc0b2224ffa588",
+     "number": 4095,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4095"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4095 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-G-onb/check/VERDICT.json"
+  },
+  "LINK-H": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "c2c940f15ee1071b9d0d7364a2a0144f5105b017",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "onb-1",
+   "merge_commit": "c0320766d71dea35154dba1c23b6c297305b5e3b",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_f6195aaf-fbf) ~11:22 AM; VERDICT.json in lane",
+   "owner": null,
+   "parents": [],
+   "pr": 4089,
+   "prs": [
+    {
+     "head": "c2c940f15ee1071b9d0d7364a2a0144f5105b017",
+     "number": 4089,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4089"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4089 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "RR-E15a": {
+   "branch": "dec6/RR-E15a",
+   "build_min": 0,
+   "commit": "953acddca6966a9d039d7e0fe75e82c58fc7f264",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "3f7be548b4337969c0937fd708c3836b69c37288",
+   "merged_at": "2026-12-07T22:23:01Z",
+   "note": "RACE WON + QC PASS: branch dec6/RR-E15a 610ec0d03 from origin/main; 10 files +656/-657 all card files; 7/7 suites green (70/72/48/77/24/12/18); NO PR OPEN YET (racer pushed branch only \u2014 merger opens/reuses dec6/RR-E15a PR at this head); handed 9:13 AM | 9:33 AM: PR 4149 OPENED (head 610ec0d03) per dry-run fix; re-handed as dec6-ai-workforce-RR-E15a-r2 with N@sha (old branch-form request file superseded) | 9:46 AM: intake RED_AT_HANDIN at 610ec0d03 (G3 no-bump + RR-028 gates red on CI) -> fixer+QC wf_4ff598dc; hand-in follows at the new head",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_4ff598dc (RED_AT_HANDIN fixer: G3 bump + RR-028 gates)",
+   "parents": [],
+   "pr": 4149,
+   "prs": [
+    {
+     "head": "953acddca6966a9d039d7e0fe75e82c58fc7f264",
+     "number": 4149,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4149"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4149 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E15a-r1.json",
+   "track": "rr"
+  },
+  "RR-E15b": {
+   "branch": "dec6/RR-E15b",
+   "build_min": 0,
+   "commit": "170b6fc63b7036f711ddec48d103330deb6033bd",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "891b3d94f9653cdf7685476fdd64acf624779a95",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed: 65-rescue-receiver v23.6.11 (main 23.6.10+1), push 2958ebfda->170b6fc63; PASS g3 4 turns; handed 8:25 AM inbox dec6-ai-workforce-RR-E15b",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_920c7fd0 (G3 fixer v23.6.11 + own QC)",
+   "parents": [],
+   "pr": 4126,
+   "prs": [
+    {
+     "head": "170b6fc63b7036f711ddec48d103330deb6033bd",
+     "number": 4126,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4126"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4126 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E15b-g3.json",
+   "track": "rr"
+  },
+  "RR-E15c": {
+   "branch": "dec6/RR-E15c",
+   "build_min": 0,
+   "commit": "267c1d322cb867b84fea994104890b035488e786",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "b9c4690acef2047b36cde31ba9d53f122506ebdb",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "r1 FAIL F1 (sop_zero_loss) -> SOP-CHANGES.d/rr-e15c.csv fragment added 0f7ecb50->267c1d322, losses=0 PASS; r2 PASS 12 turns; handed 8:26 AM",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_fe78f122 (SOP fragment fixer + r2 QC)",
+   "parents": [],
+   "pr": 4128,
+   "prs": [
+    {
+     "head": "267c1d322cb867b84fea994104890b035488e786",
+     "number": 4128,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4128"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4128 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E15c-r2.json",
+   "track": "rr"
+  },
+  "RR-E15d": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "2ad841e820b2fb2f52b59b839cb0bebc03716df8",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "8e43ab1f321458a9573f1c7b7aa488a854d4470b",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "r1 FAIL G3 (65-rescue-receiver no bump) -> bump v23.6.11 (main+1) 2ad841e82; r2 PASS 15 turns (G3 green, fix diff version-only, pickup-retired test 39 pass); handed 8:37 AM",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_2d781de6 (G3 fixer + r2 QC)",
+   "parents": [
+    "RR-E15a"
+   ],
+   "pr": 4148,
+   "prs": [
+    {
+     "head": "2ad841e820b2fb2f52b59b839cb0bebc03716df8",
+     "number": 4148,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4148"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4148 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E15d-r2.json",
+   "track": "rr"
+  },
+  "RR-E15e": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "74e2b7c087a0cab726784c5838e8344623a97675",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "c5d4fbe61405a1da7d9a6a1ad27b7ea8cbbad601",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "7E; AGENTS.md fourth holder after E9, E8, CORE-14; Rescue Rangers block only; the shared paragraph byte for byte | 6:36 AM ORDER-BUILD-CAP-8: build stopped cleanly (worktree/branch kept); relaunch one a time under cap 8 | BUILT 74e2b7c087a0 PR 4147 (1:42 PM) | 10:40 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RR-E15e-1796648268.json",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_dae7fe2c",
+   "parents": [
+    "CORE-14"
+   ],
+   "pr": null,
+   "prs": [
+    {
+     "head": "74e2b7c087a0cab726784c5838e8344623a97675",
+     "number": 4147,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4147"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4147 MERGED",
+   "state": "merged",
+   "ticket": null,
+   "track": "rr",
+   "waits_merged": [
+    "onb#4107 (FR2)"
+   ]
+  },
+  "RR-E15f": {
+   "branch": "dec6/RR-E15f",
+   "build_min": 0,
+   "commit": "cb9d529feec87712009826eb81313f2ab394628e",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "2c254902c34f08cbd7f18f1fa314ebcd4857adf8",
+   "merged_at": "2026-12-07T17:23:25Z",
+   "note": "G3 fixed: 60-zhc +61-loop bumped above main (cb9d529fe); FIRST QC PASS 21 turns (diff matches card, both versions above main, G3 green); handed 8:49 AM",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_6ac86071 (fix pushed cb9d529fe, QC leg running)",
+   "parents": [],
+   "pr": 4130,
+   "prs": [
+    {
+     "head": "cb9d529feec87712009826eb81313f2ab394628e",
+     "number": 4130,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4130"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4130 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E15f-r1.json",
+   "track": "rr"
+  },
+  "RR-E16": {
+   "branch": "dec6/RR-E16",
+   "build_min": 0,
+   "commit": "f8358307d551a9fd5db56225f14486408cc3332d",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "8eb5fb1bde60c807581f52a0806a67dca57fbd5d",
+   "merged_at": "2026-12-07T20:24:42Z",
+   "note": "7E; docs/RESCUE-INTEGRATION.md words only: one ticket, no Telegram post | 9:44 AM: r1 FAIL was harness artifact (onboarding-only sop scripts on cc repo); eject re-QC PASS at same head b41674cb -> re-handed with ABS ticket path",
+   "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:dec6-qc-rr-e16-r2-st",
+   "parents": [
+    "E5"
+   ],
+   "pr": 918,
+   "prs": [
+    {
+     "head": "f8358307d551a9fd5db56225f14486408cc3332d",
+     "number": 918,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/918"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#918 MERGED",
+   "state": "merged",
+   "ticket": "tickets/RR-E16-eject.json",
+   "track": "rr"
+  },
+  "RV-01": {
+   "branch": null,
+   "build_min": 0,
+   "commit": "8ab07b5cff0454b88fbae6e77b84c605bc8491b3",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4105@69a862c1f786 (join-onb-1)"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": "onb-1",
+   "merge_commit": "0b29711e21b2766f9d4be75453fe092ab95926c2",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_f6195aaf-fbf)",
+   "owner": null,
+   "parents": [],
+   "pr": 4093,
+   "prs": [
+    {
+     "head": "8ab07b5cff0454b88fbae6e77b84c605bc8491b3",
+     "number": 4093,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4093"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4093 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "RV-02": {
+   "branch": "dec6/RV-02",
+   "build_min": 0,
+   "commit": "e5ab613382bde94841c79d2d977a4efc6eb57842",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "onb#4094@e5ab613382bd"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "16fb8759a1661e5668c60db57aad692454596e24",
+   "merged_at": "2026-12-07T01:51:48Z",
+   "note": "checker PASS (wf_5cf527e7-3e8) 12:12 PM; 9-of-9 guard mutations caught",
+   "owner": null,
+   "parents": [],
+   "pr": 4094,
+   "prs": [
+    {
+     "head": "e5ab613382bde94841c79d2d977a4efc6eb57842",
+     "number": 4094,
+     "repo": "openclaw-onboarding",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/openclaw-onboarding/pull/4094"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "onb",
+   "source": "gh: openclaw-onboarding#4094 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/RV-02-onb/check/VERDICT.json"
+  },
+  "RV-03": {
+   "branch": "dec6/RV-03",
+   "build_min": 0,
+   "commit": "0b3a9f940621e4b76d049cd705aa60bec4718500",
+   "fix_rounds": 0,
+   "join": null,
+   "merge_commit": "60205060a8f0475db4c161d88065c42726706093",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "DOCKER BAN (supervisor 4:0x AM): RV-03 debug/proof is host-only from now \u2014 no container of any kind; E1 893 ejected false by container CPU starvation (see CC-893-THINPROBE) | 12:52 PM handed r2 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RV-03-r2-1796646013.json",
+   "owner": null,
+   "parents": [],
+   "pr": 904,
+   "prs": [
+    {
+     "head": "0b3a9f940621e4b76d049cd705aa60bec4718500",
+     "number": 904,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/904"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#904 MERGED",
+   "state": "merged",
+   "ticket": null
+  },
+  "UX-A": {
+   "branch": "dec6/UX-A",
+   "build_min": 0,
+   "commit": "5e29b86a8fc39ae1cbe53b282e2a570abcdbdb16",
+   "fix_rounds": 0,
+   "handin": {
+    "at": "7:40 PM Eastern, December 6 2026",
+    "prs": [
+     "cc#901@5e29b86a8fc3"
+    ],
+    "room": "dec6-ai-workforce"
+   },
+   "join": null,
+   "merge_commit": "c525bfffcd9d3574b096d058dd26b913955bc46f",
+   "merged_at": "2026-12-07T19:21:57Z",
+   "note": "checker PASS (wf_fb3e8e86-4e2): 4/4 unit + both phone walkthroughs 4/4 + interview-lock 22/22; 41 neighbor tests green",
+   "owner": null,
+   "parents": [],
+   "pr": 901,
+   "prs": [
+    {
+     "head": "5e29b86a8fc39ae1cbe53b282e2a570abcdbdb16",
+     "number": 901,
+     "repo": "blackceo-command-center",
+     "state": "MERGED",
+     "url": "https://github.com/trevorotts1/blackceo-command-center/pull/901"
+    }
+   ],
+   "qcfix_min": 0,
+   "repo": "cc",
+   "source": "gh: blackceo-command-center#901 MERGED",
+   "state": "merged",
+   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/UX-A-cc/check/VERDICT.json"
+  }
+ },
+ "watch": {
+  "DEC6-01": {
+   "build_here": false,
+   "pr": "cc#891",
+   "what": "cc main red; auto-bump cut no tag"
+  },
+  "DEC6-02": {
+   "build_here": false,
+   "pr": "onb#4082",
+   "what": "fix #10 update rebuilds CC"
+  },
+  "DEC6-03": {
+   "build_here": false,
+   "pr": null,
+   "what": "fix #11 truthful roll verdict (operator tool)"
+  },
+  "DEC6-04": {
+   "build_here": false,
+   "pr": "onb#4081",
+   "what": "fix #14 fast_guards.py never wipes a workspace"
+  },
+  "DEC6-05": {
+   "build_here": false,
+   "pr": "cc#891, onb#4083",
+   "what": "pins always latest"
+  },
+  "DEC6-06": {
+   "build_here": false,
+   "pr": "999#519",
+   "what": "999 and helper pin-follow"
+  },
+  "DEC6-07": {
+   "build_here": false,
+   "pr": null,
+   "what": "OpenClaw 2026.12.3 upgrade, operator Mac mini"
+  },
+  "FR1": {
+   "build_here": false,
+   "pr": "onb#4109",
+   "what": "Docker rebind of moved department workspaces"
+  },
+  "FR2": {
+   "build_here": false,
+   "pr": "onb#4107 (batch onb#4110)",
+   "what": "department TOOLS.md back, AGENTS.md back to the template"
+  },
+  "FR3": {
+   "build_here": false,
+   "pr": "onb#4106",
+   "what": "Skill 61 loop-guard check reads the agent list once"
+  },
+  "FR4": {
+   "build_here": false,
+   "pr": null,
+   "what": "OpenClaw upgrade inside the roll tool (operator tool)"
+  },
+  "FR5": {
+   "build_here": false,
+   "pr": "onb#4108",
+   "what": "GHL MCP retirement finish; library gate counts each department folder once"
+  },
+  "RR-DESK": {
+   "build_here": false,
+   "pr": null,
+   "what": "operator rescue desk on Trevor's OpenClaw, live: rr-repair-desk-poll and rr-repair-desk-morning-summary, agent dept-rescue-rangers (DeepSeek Direct newest Flash, thinking max); reaches clients only through their own agent; morning summary to support@blackceo.com; never touched by this job"
+  },
+  "RR-OLD": {
+   "build_here": false,
+   "pr": null,
+   "what": "delete rr_tickets rows older than 7 days"
+  },
+  "RR-RETIRE": {
+   "build_here": false,
+   "pr": null,
+   "what": "other Rescue Rangers n8n workflows retired; RR-07 and RR-04 off only after the roll has carried RR-E15a and RR-E15d and 48 quiet hours (operator step)"
+  },
+  "RR-SLOT": {
+   "build_here": false,
+   "pr": null,
+   "what": "Rescue Rangers mail slot RR-MAIL-intake at /webhook/rr-v2-intake: one email as and to support@blackceo.com, subject OpenClaw Repair Request - <box> - <ticket>; live since about 4:51 PM; answers as the command needs (7E.0)"
+  },
+  "versioncount": {
+   "build_here": false,
+   "note": "moved to watch by the 25-a rebuild; it sits outside the 75-unit denominator",
+   "pr": null,
+   "reason_from_ledger": "batch-only: main 1d6f2245a4 EXIT=0 but #920 #933 #916 #905 #929 #942 all EXIT=1; carry rule applies per batch",
+   "what": "version-count drift: not a dec6/ pull request; batch-only carry rule"
+  }
+ }
+}
