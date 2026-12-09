@@ -453,7 +453,16 @@ class Base(unittest.TestCase):
         snap = self.tmp / "snap.json"
         rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         self.assertEqual(rc, 0, "snapshot failed: %s %s" % (out, err))
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        # This file proves the department, procedure, persona and own-file
+        # groups on a fixture whose agent half is a stub. The agent and
+        # stability groups are proven by consolidation-proof-cores.test.py on a
+        # converted fixture, so the clean box here is asked only about this
+        # file's own groups. own-files reads openclaw.json and each agent's
+        # workspace directly -- both are real in this fixture -- so it belongs
+        # here; without it F3 and K2 could not flip on their own fixtures.
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only",
+                                           "departments,procedures,personas,own-files"])
         return rc, out, err, built
 
 
@@ -523,7 +532,10 @@ class TestOneFixturePerCheck(Base):
         conn.close()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        # the departments group only: this fixture stubs no agent-half source,
+        # so the agent checks correctly answer UNREAD here and are not D4's
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
         self.assert_only("D4", rc, out, err)
 
     def test_d4_group_outside_the_eleven(self):
@@ -534,7 +546,8 @@ class TestOneFixturePerCheck(Base):
         conn.close()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
         self.assert_only("D4", rc, out, err)
 
     def test_d5_route_refuses_department_with_422(self):
@@ -848,18 +861,27 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2, out)
         self.assertIn("REASON R2: UNREAD", out)
 
-    def test_a_check_outside_this_build_is_unread_never_a_pass(self):
-        rc, out, err, _ = self.verify()
-        rc2, out2, err2 = (None, None, None)
+    def test_a_source_that_cannot_be_read_is_unread_in_every_group(self):
+        # This fixture stubs none of the agent half's sources, so every agent
+        # check must answer UNREAD here: never a pass, never a silent skip.
+        # A check that reports a failure is also correct (the box really does
+        # lack the receipt and the names); what may NEVER happen is a pass.
+        built = self.box()
         snap = self.tmp / "snap.json"
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         rc2, out2, err2 = run_tool(self.tmp, ["verify", "--before", str(snap),
-                                              "--only", "agents,embeddings,stability"])
-        self.assertEqual(rc2, 2, out2)
-        self.assertIn("REASON A1: UNREAD (owner:", out2)
-        self.assertIn("REASON E1: UNREAD (owner:", out2)
-        self.assertIn("REASON F1: UNREAD (owner:", out2)
-        # F3 and K2 are THIS build's: they run, and they never hide behind an
-        # owner label
+                                              "--only",
+                                              "agents,embeddings,stability,own-files"])
+        # The agent, embedding and stability groups now run for real (WS8-core),
+        # so their answer here is a failure or UNREAD but never a pass; F3 and
+        # K2 are this build's and must never hide behind an owner label.
+        self.assertIn(rc2, (1, 2), out2)
+        self.assertFalse(last_line(out2).startswith(
+            "CONSOLIDATION-PROOF: CONSOLIDATED"), out2)
+        for line in out2.splitlines():
+            if line.startswith("REASON A") or line.startswith("REASON E") \
+                    or line.startswith("REASON F"):
+                self.assertNotIn(": PASS", line)
         self.assertNotIn("REASON F3: UNREAD (owner:", out2)
         self.assertNotIn("REASON K2: UNREAD (owner:", out2)
 
@@ -881,9 +903,9 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2)
         self.assertIn("UNREAD", last_line(out))
 
-    def test_not_applicable_is_unreported_by_this_build(self):
-        # Not-applicable needs the converter's own status (A1); this build's
-        # groups never claim it, so a missing interview must not fake a pass.
+    def test_not_applicable_is_a_verdict_of_its_own_exit_3(self):
+        # An interview that is not complete is NOT APPLICABLE (exit 3), never a
+        # pass and never a consolidation verdict.
         built = self.box()
         state_path = self.tmp / "work" / ".workforce-build-state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -893,8 +915,26 @@ class TestUnreadIsNeverAPass(Base):
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", "departments"])
-        self.assertEqual(rc, 0, out)
-        self.assertIn("CONSOLIDATED", last_line(out))
+        self.assertEqual(rc, 3, out)
+        self.assertIn("NOT APPLICABLE", last_line(out))
+
+    def test_a_departments_tree_that_cannot_be_read_is_unread_never_not_applicable(self):
+        # The resolver failing is a read failure, not "no departments tree".
+        # NOT APPLICABLE is exit 3, a success code: a broken resolver that
+        # lands there is exactly a check that says pass when it is not.
+        built = self.box()
+        snap = self.tmp / "snap.json"
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        data = json.loads(snap.read_text(encoding="utf-8"))
+        data["departments_trees"] = []
+        data.setdefault("read", {})["departments"] = "unread: resolve failed (rc=2)"
+        snap.write_text(json.dumps(data), encoding="utf-8")
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("CONSOLIDATION-PROOF: UNREAD", last_line(out))
+        self.assertNotIn("NOT APPLICABLE", out)
+        self.assertIn("D1", reasons(out), out)
 
 
 if __name__ == "__main__":

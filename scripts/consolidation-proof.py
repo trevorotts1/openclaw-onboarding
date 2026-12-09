@@ -68,10 +68,11 @@ GROUPS = {
     # group because `stability` is another unit's: a check must be able to run
     # and fail on its own rather than hide behind an UNREAD owner label.
     "own-files": {"checks": ("F3", "K2"), "owner": "WS8"},
-    "agents": {"checks": ("A1", "A2", "A3", "A4", "A5", "A6", "A7"), "owner": "WS8-not-this-build"},
-    "embeddings": {"checks": ("E1", "E2", "E3", "E4"), "owner": "WS8-not-this-build"},
+    "agents": {"checks": ("A1", "A2", "A3", "A4", "A5", "A6", "A7"),
+               "owner": "WS8-core"},
+    "embeddings": {"checks": ("E1", "E2", "E3", "E4"), "owner": "WS8-core"},
     "stability": {"checks": ("S1", "S2", "S3", "S4", "C1", "K1", "F1", "F2"),
-                  "owner": "WS8-not-this-build"},
+                  "owner": "WS8-core"},
 }
 THIS_BUILD_GROUPS = ("departments", "procedures", "personas", "own-files")
 
@@ -339,6 +340,45 @@ def gateway_call(method, *args):
         return True, json.loads(out)
     except ValueError:
         return False, "gateway call %s returned non-JSON" % method
+
+
+def cron_job_owners():
+    """{job name: agentId} from `openclaw cron list --json`, paged to the end.
+
+    Scheduled jobs are NOT stored in openclaw.json on the installed build (the
+    converter's row-8 defect); the gateway owns them. `hasMore`/`nextOffset`
+    are followed so a box with more jobs than one page is not under-counted.
+    (owners, reason): reason != "ok" means the list could not be read whole.
+    """
+    exe = shutil_which("openclaw")
+    if not exe:
+        return None, "openclaw not on PATH"
+    owners, offset, pages = {}, 0, 0
+    while True:
+        cmd = [exe, "cron", "list", "--json", "--all"]
+        if offset:
+            cmd += ["--offset", str(offset)]
+        rc, out, err = run(cmd, timeout=GATEWAY_TIMEOUT)
+        if rc != 0:
+            return None, "cron list rc=%s" % rc
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return None, "cron list printed non-JSON"
+        if not isinstance(data, dict):
+            return None, "cron list printed no object"
+        for job in data.get("jobs") or ():
+            if not isinstance(job, dict):
+                continue
+            owners[str(job.get("name") or job.get("id"))] = str(
+                job.get("agentId") or job.get("effectiveAgentId") or "")
+        pages += 1
+        if not data.get("hasMore") or data.get("nextOffset") is None:
+            break
+        if pages >= 50:
+            return None, "cron list did not end after 50 pages"
+        offset = int(data["nextOffset"])
+    return owners, "ok"
 
 
 def shutil_which(name):
@@ -968,20 +1008,61 @@ def do_snapshot(args):
         snap["agents"] = {k: sha_text(json.dumps(v, ensure_ascii=False, sort_keys=True,
                                                  default=str))
                           for k, v in live.items()}
-        snap["agent_names"] = {k: str(v.get("name") or "") for k, v in live.items()}
-        snap["bindings"] = config.get("bindings") or []
+        # Names are never stored: only (sha of the name, whether it was a
+        # shipped default). A7 needs exactly that and nothing more.
+        snap["agent_names"] = {}
+        _table_for_names = department_table()
+        _agent_labels = {}
+        for _dept_id, _dept in ((_table_for_names or {}).get("departments") or {}).items():
+            _agent_labels[str(_dept.get("agent") or "dept-%s" % _dept_id).lower()] = str(
+                _dept.get("label") or _dept_id).lower()
+        for k, v in live.items():
+            name = str(v.get("name") or "")
+            # A head's shipped default is "Head Of <label>". Without the label
+            # EVERY head name reads as client-set and A7 could never fire.
+            snap["agent_names"][k] = {
+                "sha": sha_text(name),
+                "default": name_is_default(name, k, _agent_labels.get(k.lower())),
+            }
+        # Bindings are never stored whole: a binding carries a chat id. The
+        # projection is (agentId, sha of everything else), which is all A6
+        # needs to prove a move without a chat id leaving the box.
+        snap["bindings"] = [{"agentId": binding_projection(row)[0],
+                             "rest": binding_projection(row)[1]}
+                            for row in (config.get("bindings") or [])]
         cron_raw = config.get("cron")
         jobs = cron_raw.get("jobs") if isinstance(cron_raw, dict) else cron_raw
         if not isinstance(jobs, list):
             jobs = config.get("jobs") if isinstance(config.get("jobs"), list) else []
         snap["job_owners"] = {str(j.get("name") or j.get("id")): str(j.get("agentId") or "")
                               for j in jobs if isinstance(j, dict)}
+        # The gateway's own job list is the truth (row 8: jobs are not in this
+        # file on the installed build). When it answers, it replaces the file's.
+        gateway_owners, gateway_reason = cron_job_owners()
+        if gateway_owners is not None:
+            snap["job_owners"] = gateway_owners
+            snap["read"]["cron"] = "ok: gateway"
+        else:
+            snap["read"]["cron"] = "unread: %s" % gateway_reason
+        # S1 needs every top-level section outside agents/bindings, by hash.
+        snap["config_sections"] = top_level_section_hashes(config)
     except FileNotFoundError:
         problems.append("openclaw.json not on this box")
         snap["read"]["openclaw_json"] = "unread: not on this box"
     except (OSError, ValueError) as exc:
         problems.append("openclaw.json unread (%s)" % exc)
         snap["read"]["openclaw_json"] = "unread: %s" % exc
+
+    # S2's "was connected" baseline: channel names, never a token or an id.
+    snap["channels"] = {}
+    channel_map, channel_reason = channel_states()
+    if channel_map is None:
+        snap["read"]["channels"] = "unread: %s" % channel_reason
+    else:
+        snap["read"]["channels"] = "ok"
+        snap["channels"] = {name: ("connected" if row.get("connected") else
+                                   "disconnected" if row.get("configured") else "absent")
+                            for name, row in channel_map.items()}
 
     # the Command Center
     status, directory, db = cc_status()
@@ -1063,6 +1144,585 @@ class Result:
     def as_dict(self):
         return {"id": self.id, "group": self.group, "status": self.status,
                 "detail": self.detail}
+
+
+# ----------------------------------- settings and the box (S1..S4, C1, K1,
+#                                                         F1, F2) ---
+
+def top_level_section_hashes(config):
+    """{section: sha} for every top-level section except agents and bindings."""
+    return {k: sha_text(json.dumps(v, ensure_ascii=False, sort_keys=True, default=str))
+            for k, v in (config or {}).items()
+            if k not in ("agents", "bindings")}
+
+def check_stability(before, results, state):
+    """S1..S4, C1, K1, F1, F2."""
+    cfg = state.get("config")
+
+    # S1 -- the settings file parses and nothing outside agents/bindings moved
+    if cfg is None:
+        results.append(Result("S1", "stability", "unread",
+                              state.get("config_reason") or "openclaw.json unread"))
+    else:
+        prev_sections = before.get("config_sections")
+        if not isinstance(prev_sections, dict):
+            results.append(Result("S1", "stability", "unread",
+                                  "snapshot holds no section hashes"))
+        else:
+            now = top_level_section_hashes(cfg)
+            missing = sorted(set(prev_sections) - set(now))
+            changed = sorted(k for k in prev_sections
+                             if k in now and now[k] != prev_sections[k])
+            if missing or changed:
+                results.append(Result("S1", "stability", "fail",
+                                      "%d section(s) gone (%s), %d changed (%s)"
+                                      % (len(missing), ", ".join(missing[:5]) or "-",
+                                         len(changed), ", ".join(changed[:5]) or "-")))
+            else:
+                results.append(Result("S1", "stability", "pass",
+                                      "%d section(s), every one outside agents/bindings identical"
+                                      % len(prev_sections)))
+
+    # S2 -- the person can still use it: gateway /healthz 200 and channels that
+    # were connected are still connected. Unread is red (the spec's rule).
+    port = 18789
+    try:
+        port = int(((cfg or {}).get("gateway") or {}).get("port") or 18789)
+    except (TypeError, ValueError):
+        port = 18789
+    health = healthz(port)
+    prev_channels = before.get("channels") or {}
+    now_channels, channel_reason = channel_states()
+    problems = []
+    if health != "200":
+        problems.append("gateway /healthz %s" % health)
+    if now_channels is None:
+        problems.append("channels unread (%s)" % channel_reason)
+    else:
+        was_connected = {k for k, v in prev_channels.items() if v == "connected"}
+        lost = sorted(name for name in was_connected
+                      if (now_channels.get(name) or {}).get("connected") is not True)
+        if lost:
+            problems.append("%d channel(s) no longer connected: %s"
+                            % (len(lost), ", ".join(lost[:5])))
+    if problems:
+        results.append(Result("S2", "stability", "fail", "; ".join(problems)))
+    else:
+        results.append(Result("S2", "stability", "pass",
+                              "gateway /healthz 200, every channel that was connected is"))
+
+    # S3 -- memory untouched
+    prev_memory = before.get("memory")
+    if not isinstance(prev_memory, dict):
+        results.append(Result("S3", "stability", "unread",
+                              "snapshot holds no memory hashes"))
+    else:
+        roots = [Path(p) for p in (before.get("departments_trees") or [])]
+        roots.append(openclaw_root() / "agents")
+        now = memory_manifest(roots)
+        lost = sorted(p for p in prev_memory if p not in now)
+        changed = sorted(p for p in prev_memory if p in now and now[p] != prev_memory[p])
+        if lost or changed:
+            results.append(Result("S3", "stability", "fail",
+                                  "%d memory file(s) gone, %d changed"
+                                  % (len(lost), len(changed))))
+        else:
+            results.append(Result("S3", "stability", "pass",
+                                  "%d memory file(s), every hash identical" % len(prev_memory)))
+
+    # S4 -- no hidden warning in the end-of-run record
+    record_path = openclaw_root() / "skills" / ".onboarding-last-run.json"
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        results.append(Result("S4", "stability", "unread",
+                              "no end-of-run record on this box"))
+        record = None
+    except (OSError, ValueError) as exc:
+        results.append(Result("S4", "stability", "unread",
+                              "end-of-run record unread (%s)" % type(exc).__name__))
+        record = None
+    if record is not None:
+        steps = ("departments", "core-company", "sop-files", "personas",
+                 "embeddings", "core-files")
+        warnings = record.get("warnings")
+        if not isinstance(warnings, list):
+            results.append(Result("S4", "stability", "unread",
+                                  "record carries no warnings list (older updater)"))
+        else:
+            hits = [w for w in warnings
+                    if isinstance(w, dict) and str(w.get("step") or "") in steps]
+            if hits:
+                results.append(Result("S4", "stability", "fail",
+                                      "%d hidden warning(s): %s"
+                                      % (len(hits), ", ".join(
+                                          sorted({str(w.get("step")) for w in hits})))))
+            else:
+                results.append(Result("S4", "stability", "pass",
+                                      "no hidden warning from the six steps"))
+
+    # C1 -- nothing left stuck after the gateway came back
+    status, directory, db = cc_status()
+    if status == "absent":
+        results.append(Result("C1", "stability", "listed", "no Command Center on this box"))
+    elif status == "unread":
+        results.append(Result("C1", "stability", "unread", directory))
+    elif health != "200":
+        results.append(Result("C1", "stability", "unread",
+                              "gateway not answering, so a stuck card cannot be judged"))
+    else:
+        try:
+            conn = open_db(db)
+            try:
+                cols = set(db_columns(conn, "tasks"))
+                if "block_reason" not in cols or "status" not in cols:
+                    results.append(Result("C1", "stability", "unread",
+                                          "tasks has no status/block_reason column"))
+                    cols = None
+                if cols is not None:
+                    stuck = conn.execute(
+                        "select count(*) from tasks where status='blocked' "
+                        "and block_reason='gateway_down' "
+                        "and updated_at < datetime('now','-15 minutes')").fetchone()[0]
+                    if stuck:
+                        results.append(Result("C1", "stability", "fail",
+                                              "%d card(s) still blocked on gateway_down" % stuck))
+                    else:
+                        results.append(Result("C1", "stability", "pass",
+                                              "no card stuck on gateway_down past 15 minutes"))
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            results.append(Result("C1", "stability", "unread",
+                                  "tasks unreadable (%s)" % type(exc).__name__))
+
+    # K1 -- chat approvals accepted, through WS15's selftest
+    selftest = None
+    for candidate in ((repo_root() or skill_dir()) / "shared-utils"
+                      / "owner_approval_selftest.py",
+                      skill_dir() / "shared-utils" / "owner_approval_selftest.py"):
+        if candidate.is_file():
+            selftest = candidate
+            break
+    if selftest is None:
+        results.append(Result("K1", "stability", "unread",
+                              "owner_approval_selftest.py not on this box (WS15)"))
+    else:
+        rc, out, err = run([sys.executable, "-I", str(selftest), "--dry",
+                            "--json"], timeout=120)
+        if rc == 127 or (rc == 2 and "unrecognized" in (out + err)):
+            results.append(Result("K1", "stability", "unread",
+                                  "selftest --dry unsupported (WS15 not on this branch)"))
+        elif rc != 0:
+            results.append(Result("K1", "stability", "fail",
+                                  "selftest rc=%s" % rc))
+        else:
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = None
+            kinds = (data or {}).get("kinds") if isinstance(data, dict) else None
+            if not isinstance(kinds, list) or len(kinds) < 9:
+                results.append(Result("K1", "stability", "unread",
+                                      "selftest printed no nine-kind result"))
+            else:
+                bad = [str(k.get("kind")) for k in kinds
+                       if isinstance(k, dict) and k.get("accepted") is not True]
+                if bad:
+                    results.append(Result("K1", "stability", "fail",
+                                          "%d of 9 kind(s) not accepted: %s"
+                                          % (len(bad), ", ".join(bad[:6]))))
+                else:
+                    results.append(Result("K1", "stability", "pass",
+                                          "all nine approval kinds accepted"))
+
+    # F1 -- own files short (measured; a file of a custom or non-department
+    # agent is reported, never shortened)
+    table = department_table()
+    lengths = own_file_lengths(cfg, table)
+    if lengths is None:
+        results.append(Result("F1", "stability", "unread",
+                              "openclaw.json unread, so no own file can be named"))
+    else:
+        over = [(aid, name, n, limit) for (aid, name, n, limit) in lengths if n > limit]
+        if over:
+            results.append(Result("F1", "stability", "fail",
+                                  "%d own file(s) over the limit: %s"
+                                  % (len(over), "; ".join(
+                                      "%s/%s %d>%d" % row for row in over[:6]))))
+        else:
+            results.append(Result("F1", "stability", "pass",
+                                  "%d own file(s), every one within its limit" % len(lengths)))
+
+    # F2 -- shared files identical everywhere
+    if cfg is None:
+        results.append(Result("F2", "stability", "unread", "openclaw.json unread"))
+    else:
+        differing, missing, checked = shared_file_check(cfg)
+        if differing or missing:
+            results.append(Result("F2", "stability", "fail",
+                                  "%d agent workspace(s) differ, %d missing a shared file"
+                                  % (len(differing), len(missing))))
+        elif checked == 0:
+            results.append(Result("F2", "stability", "unread",
+                                  "no agent workspace holds a shared file"))
+        else:
+            results.append(Result("F2", "stability", "pass",
+                                  "%d agent(s), AGENTS/TOOLS/USER identical everywhere"
+                                  % checked))
+
+
+def check_embeddings(before, results):
+    """E1..E4, all read from the LIVE database and the installed tools."""
+    status, directory, db = cc_status()
+
+    # E1 -- the health check told the truth about the live database
+    tool = None
+    for candidate in ((repo_root() or skill_dir()) / "shared-utils"
+                      / "embedding_health.py",
+                      skill_dir() / "shared-utils" / "embedding_health.py"):
+        if candidate.is_file():
+            tool = candidate
+            break
+    if tool is None:
+        results.append(Result("E1", "embeddings", "unread",
+                              "embedding_health.py not on this box"))
+    else:
+        rc, out, err = run([sys.executable, "-I", str(tool), "--json",
+                            "--openclaw-root", str(openclaw_root())],
+                           timeout=180)
+        try:
+            data = json.loads(out) if out.strip() else None
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            results.append(Result("E1", "embeddings", "unread",
+                                  "embedding_health --json printed no object"))
+        else:
+            problems = []
+            shown = data.get("cc_db_path")
+            if status == "ok" and shown and Path(str(shown)).resolve() != Path(db).resolve():
+                problems.append("cc_db_path is not the live database")
+            if status == "ok" and not shown:
+                problems.append("cc_db_path not printed")
+            if data.get("overall") != "pass":
+                problems.append("overall=%s" % data.get("overall"))
+            null_legs = [name for name, res in (data.get("indexes") or {}).items()
+                         if isinstance(res, dict)
+                         and (res.get("leg_b_stamp_match") is None
+                              and res.get("pass") is True)]
+            if null_legs:
+                problems.append("%d index(es) pass with a null leg" % len(null_legs))
+            if problems:
+                results.append(Result("E1", "embeddings", "fail", "; ".join(problems)))
+            else:
+                results.append(Result("E1", "embeddings", "pass",
+                                      "overall pass on the live database"))
+
+    # E2 -- every live procedure has a vector on ONE active model
+    if status == "absent":
+        results.append(Result("E2", "embeddings", "listed", "no Command Center on this box"))
+    elif status == "unread":
+        results.append(Result("E2", "embeddings", "unread", directory))
+    else:
+        try:
+            conn = open_db(db)
+            try:
+                cols = set(db_columns(conn, "sops"))
+                live_clause = "deleted_at is null" if "deleted_at" in cols else "1=1"
+                missing = conn.execute(
+                    "select count(*) from sops s where %s and not exists "
+                    "(select 1 from sop_embeddings e where e.sop_id=s.id)"
+                    % live_clause).fetchone()[0]
+                model = conn.execute(
+                    "select count(distinct embedding_model||'/'||embedding_dims) "
+                    "from sop_embeddings").fetchone()[0]
+            finally:
+                conn.close()
+            if missing or model != 1:
+                results.append(Result("E2", "embeddings", "fail",
+                                      "%d live procedure(s) without a vector, %d model(s)"
+                                      % (missing, model)))
+            else:
+                results.append(Result("E2", "embeddings", "pass",
+                                      "every live procedure has a vector on one model"))
+        except sqlite3.Error as exc:
+            results.append(Result("E2", "embeddings", "unread",
+                                  "database unreadable (%s)" % type(exc).__name__))
+
+    # E3 -- procedure vectors untouched by the move
+    prev_ids = before.get("sop_embedding_ids")
+    if status == "absent":
+        results.append(Result("E3", "embeddings", "listed", "no Command Center on this box"))
+    elif status == "unread":
+        results.append(Result("E3", "embeddings", "unread", directory))
+    elif not isinstance(prev_ids, list):
+        results.append(Result("E3", "embeddings", "unread",
+                              "snapshot holds no sop_embeddings id set"))
+    else:
+        try:
+            now_ids = sop_embedding_ids(db)
+        except sqlite3.Error as exc:
+            results.append(Result("E3", "embeddings", "unread",
+                                  "database unreadable (%s)" % type(exc).__name__))
+        else:
+            lost = sorted(set(prev_ids) - now_ids)
+            if lost:
+                results.append(Result("E3", "embeddings", "fail",
+                                      "%d before-id(s) missing: %s"
+                                      % (len(lost), ", ".join(lost[:6]))))
+            else:
+                results.append(Result("E3", "embeddings", "pass",
+                                      "%d id(s) before, all still present" % len(prev_ids)))
+
+    # E4 -- each head can search its specialties' memory
+    if status == "absent":
+        results.append(Result("E4", "embeddings", "listed", "no Command Center on this box"))
+    else:
+        cfg = None
+        try:
+            cfg = load_config_strict(openclaw_root() / "openclaw.json")
+        except (OSError, ValueError):
+            cfg = None
+        if cfg is None:
+            results.append(Result("E4", "embeddings", "unread", "openclaw.json unread"))
+        else:
+            uncovered, heads = head_memory_coverage(cfg)
+            if uncovered is None:
+                results.append(Result("E4", "embeddings", "unread",
+                                      "department table or tree unread"))
+            elif uncovered:
+                results.append(Result("E4", "embeddings", "fail",
+                                      "%d head(s) with an uncovered memory path: %s"
+                                      % (len(uncovered), ", ".join(sorted(uncovered)[:6]))))
+            else:
+                results.append(Result("E4", "embeddings", "pass",
+                                      "%d head(s), every specialty memory path covered"
+                                      % heads))
+
+
+def healthz(port):
+    """'200' or a short reason word. Never raises, never long.
+
+    CONSOLIDATION_HEALTH_URL overrides the address; tests use it so a fixture
+    box can answer its own /healthz without binding a gateway port.
+    """
+    import urllib.error
+    import urllib.request
+    base = os.environ.get("CONSOLIDATION_HEALTH_URL") or "http://127.0.0.1:%d" % port
+    try:
+        with urllib.request.urlopen(base.rstrip("/") + "/healthz",
+                                    timeout=10) as resp:
+            return str(resp.status)
+    except urllib.error.HTTPError as exc:
+        return str(exc.code)
+    except (urllib.error.URLError, OSError, ValueError):
+        return "unreachable"
+
+
+def channel_states():
+    """{channel: {configured, running, connected}} or (None, reason)."""
+    exe = shutil_which("openclaw")
+    if not exe:
+        return None, "openclaw not on PATH"
+    rc, out, err = run([exe, "channels", "status", "--json"],
+                       timeout=GATEWAY_TIMEOUT)
+    if rc != 0:
+        return None, "channels status rc=%s" % rc
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None, "channels status printed non-JSON"
+    channels = data.get("channels") if isinstance(data, dict) else None
+    if not isinstance(channels, dict):
+        return None, "channels status printed no channels"
+    out_map = {}
+    for name, row in channels.items():
+        if not isinstance(row, dict):
+            continue
+        out_map[str(name)] = {
+            "configured": bool(row.get("configured")),
+            "running": bool(row.get("running")),
+            "connected": bool(row.get("connected")),
+        }
+    return out_map, "ok"
+
+
+def entry_workspace(entry, agent_id):
+    """An entry's workspace: its own key, else <root>/workspace or agents/<id>."""
+    raw = entry.get("workspace") if isinstance(entry, dict) else None
+    if raw:
+        return Path(os.path.expanduser(str(raw)))
+    candidate = openclaw_root() / "agents" / str(agent_id)
+    return candidate
+
+
+LIMITS = {"IDENTITY.md": 1200, "SOUL.md": 1800}
+
+
+def own_file_lengths(cfg, table):
+    """[(agent_id, file, size, limit)] for the CEO, every head and General."""
+    if not isinstance(cfg, dict):
+        return None
+    live = []
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    live.extend((str(k), v) for k, v in entries.items() if isinstance(v, dict))
+    for row in (agents.get("list") if isinstance(agents.get("list"), list) else ()):
+        if isinstance(row, dict) and row.get("id"):
+            live.append((str(row["id"]), row))
+    targets = {"main", "dept-general-task"}
+    for dept_id, dept in (table or {}).get("departments", {}).items():
+        targets.add(str(dept.get("agent") or "dept-%s" % dept_id))
+    out = []
+    for agent_id, entry in live:
+        if agent_id not in targets:
+            continue
+        workspace = entry_workspace(entry, agent_id)
+        for name, limit in LIMITS.items():
+            path = workspace / name
+            if not path.is_file():
+                continue
+            try:
+                size = len(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            this_limit = limit
+            if name == "SOUL.md" and agent_id == "main":
+                # CEO SOUL: 3,000 outside its CEO rule block. Measured on the
+                # whole file, a stricter reading.
+                this_limit = 3000
+            out.append((agent_id, name, size, this_limit))
+    return out
+
+
+def shared_file_check(cfg):
+    """(differing agents, missing agents, checked count) for AGENTS/TOOLS/USER."""
+    names = ("AGENTS.md", "TOOLS.md", "USER.md")
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    rows = [(str(k), v) for k, v in entries.items() if isinstance(v, dict)]
+    for row in (agents.get("list") if isinstance(agents.get("list"), list) else ()):
+        if isinstance(row, dict) and row.get("id"):
+            rows.append((str(row["id"]), row))
+    main_ws = None
+    for agent_id, entry in rows:
+        if agent_id == "main":
+            main_ws = entry_workspace(entry, agent_id)
+    reference = {}
+    for name in names:
+        for base in (main_ws, openclaw_root() / "workspace"):
+            if base is None:
+                continue
+            path = base / name
+            if path.is_file():
+                try:
+                    reference[name] = sha_file(path)
+                except OSError:
+                    pass
+                break
+    if not reference:
+        return [], [], 0
+    differing, missing, checked = [], [], 0
+    for agent_id, entry in rows:
+        workspace = entry_workspace(entry, agent_id)
+        got = 0
+        for name in names:
+            path = workspace / name
+            if not path.is_file():
+                missing.append(agent_id)
+                break
+            try:
+                digest = sha_file(path)
+            except OSError:
+                missing.append(agent_id)
+                break
+            if name in reference and digest != reference[name]:
+                differing.append(agent_id)
+                break
+            got += 1
+        if got == len(names):
+            checked += 1
+    return sorted(set(differing)), sorted(set(missing)), checked
+
+
+def head_memory_coverage(cfg):
+    """(uncovered head ids or None, head count) for check E4.
+
+    A head covers its specialty memory when every MEMORY.md and memory/ folder
+    under its department folder is named, or sits under a named folder, in its
+    memory-search extra paths.
+    """
+    table = department_table()
+    tool, _why = department_tool()
+    trees = []
+    if tool is not None:
+        paths, reason = resolve_trees(tool)
+        if paths is None:
+            return None, 0
+        trees = paths
+    if not trees:
+        return None, 0
+    custom, _why = custom_department_ids(table)
+    by_folder = {}
+    for tree in trees:
+        for dept_id in ELEVEN:
+            folder = Path(tree) / dept_id
+            if folder.is_dir() and not folder.is_symlink():
+                by_folder.setdefault(dept_id, []).append(folder)
+        for slug in custom:
+            folder = Path(tree) / slug
+            if folder.is_dir() and not folder.is_symlink():
+                by_folder.setdefault(slug, []).append(folder)
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    uncovered, heads = [], 0
+    for dept_id, dept in (table or {}).get("departments", {}).items():
+        head_id = str(dept.get("agent") or "dept-%s" % dept_id)
+        entry = entries.get(head_id)
+        if not isinstance(entry, dict):
+            continue
+        heads += 1
+        paths = memory_extra_paths(entry)
+        for folder in by_folder.get(dept_id, []):
+            for path in specialty_memory_files(folder):
+                if not any(_covers(named, path) for named in paths):
+                    uncovered.append(head_id)
+                    break
+    return sorted(set(uncovered)), heads
+
+
+def memory_extra_paths(entry):
+    """The entry's memory-search extra paths, whichever roster shape."""
+    mem = entry.get("memory") if isinstance(entry, dict) else None
+    search = mem.get("search") if isinstance(mem, dict) else None
+    if not isinstance(search, dict):
+        search = entry.get("memorySearch") if isinstance(entry, dict) else None
+    raw = (search or {}).get("extraPaths") if isinstance(search, dict) else None
+    return [Path(os.path.expanduser(str(p))) for p in (raw or []) if p]
+
+
+def specialty_memory_files(folder, limit=4000):
+    """Every MEMORY.md and every file under a memory/ folder, bounded."""
+    out = []
+    try:
+        for root, dirs, files in os.walk(str(folder), followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            here = Path(root)
+            for name in sorted(files):
+                if name == "MEMORY.md" or "memory" in here.parts:
+                    out.append(here / name)
+                    if len(out) >= limit:
+                        return out
+    except OSError:
+        return out
+    return out
+
+
+def _covers(named, path):
+    named = Path(os.path.abspath(str(named)))
+    path = Path(os.path.abspath(str(path)))
+    return path == named or named in path.parents
 
 
 def check_departments(before, results, state):
@@ -1390,6 +2050,407 @@ def check_procedures(before, results):
                                   "every row keeps its original spelling"))
 
 
+# -------------------------------------------------------- agents (A1..A7) ---
+
+def converter_tool():
+    """(path, reason) for core-company-convert.py, or (None, reason)."""
+    root = repo_root()
+    candidates = []
+    if root:
+        candidates.append(root / "23-ai-workforce-blueprint" / "scripts"
+                          / "core-company-convert.py")
+    candidates.append(skill_dir() / "23-ai-workforce-blueprint" / "scripts"
+                      / "core-company-convert.py")
+    for path in candidates:
+        if path.is_file():
+            return path, "ok"
+    return None, "core-company-convert.py not on this box"
+
+def roster_tool():
+    root = repo_root()
+    candidates = []
+    if root:
+        candidates.append(root / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py")
+    candidates.append(skill_dir() / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py")
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+def converter_status():
+    """--status --json from the checkout/installed tool. (dict, reason)."""
+    tool, why = converter_tool()
+    if tool is None:
+        return None, why
+    rc, out, err = run([sys.executable, "-I", str(tool), "--status", "--json",
+                        "--root", str(openclaw_root())], timeout=120)
+    if rc != 0:
+        return None, "converter --status rc=%s" % rc
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None, "converter --status printed non-JSON"
+    return (data, "ok") if isinstance(data, dict) else (None, "converter --status no object")
+
+def roster_expected():
+    """core_roster.py --json --expected (WS1 item 16). (set, reason).
+
+    A roster tool without --expected is a real absence: A2 is UNREAD naming
+    WS1, never a pass.
+    """
+    tool = roster_tool()
+    if tool is None:
+        return None, "core_roster.py not on this box"
+    root = openclaw_root()
+    rc, out, err = run([sys.executable, "-I", str(tool), "--json", "--expected",
+                        "--config", str(root / "openclaw.json"),
+                        "--state", str(root / "workspace" / ".workforce-build-state.json")],
+                       timeout=180)
+    if rc != 0:
+        text = (err + out).strip().splitlines()
+        tail = (": " + text[-1]) if text else ""
+        return None, "core_roster --expected unsupported or failed (rc=%s)%s" % (rc, tail)
+    names = set()
+    for line in out.splitlines():
+        line = line.strip()
+        if line and not line.startswith("{") and not line.startswith("}"):
+            names.add(line)
+    if not names:
+        try:
+            data = json.loads(out)
+        except ValueError:
+            data = None
+        rows = (data or {}).get("expected_agents") if isinstance(data, dict) else None
+        if isinstance(rows, list):
+            names |= {str(r) for r in rows}
+    if not names:
+        return None, "core_roster --expected printed no ids"
+    return names, "ok"
+
+A3_REASONS = ("kept by name", "operator rescue desk")
+
+def receipt():
+    """(receipt dict, reason) from <root>/workspace/.core-company-convert.receipt.json."""
+    path = openclaw_root() / "workspace" / ".core-company-convert.receipt.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, "no conversion receipt on this box"
+    except (OSError, ValueError) as exc:
+        return None, "receipt unread (%s)" % type(exc).__name__
+    return (data, "ok") if isinstance(data, dict) else (None, "receipt is not an object")
+
+def receipt_kept():
+    """The receipt's `kept` rows: {id: reason}. The converter records them."""
+    data, _why = receipt()
+    out = {}
+    for row in (data or {}).get("kept") or ():
+        if isinstance(row, dict) and row.get("id"):
+            out[str(row["id"])] = str(row.get("reason") or "")
+    return out
+
+def entry_sha(entry):
+    """The same hash the snapshot stores: deep equality provable by hash alone,
+    so no setting value is ever held or printed."""
+    return sha_text(json.dumps(entry if isinstance(entry, dict) else {},
+                               ensure_ascii=False, sort_keys=True, default=str))
+
+def binding_projection(row):
+    """(agentId, sha of the rest) -- a chat id never leaves the box."""
+    if not isinstance(row, dict):
+        return "", sha_text(json.dumps(row, sort_keys=True, default=str))
+    rest = {k: v for k, v in row.items() if k != "agentId"}
+    return str(row.get("agentId") or ""), sha_text(
+        json.dumps(rest, ensure_ascii=False, sort_keys=True, default=str))
+
+def name_is_default(name, agent_id, label=None):
+    """True when a name is a shipped default, i.e. the client never set one."""
+    name = str(name or "")
+    # "CEO" itself is a shipped default: the converter writes it. Omitting it
+    # made every fresh box's CEO read as "the client set this name" and A7
+    # could never require the ordered name (a false green).
+    defaults = {"", "Main", "main", "CEO", "OpenClaw", "CEO Assistant",
+                "General Task", "general-task", agent_id}
+    if label:
+        label = str(label)
+        defaults |= {label, label.title(), "Head Of %s" % label,
+                     "Head Of %s" % label.title()}
+    folded = {d.lower() for d in defaults}
+    return name.lower() in folded
+
+def check_agents(before, results, state):
+    """A1..A7."""
+    cfg = state.get("config")
+    live = state.get("live") or {}
+    if cfg is None:
+        for cid in ("A1", "A2", "A3", "A4", "A5", "A6", "A7"):
+            results.append(Result(cid, "agents", "unread",
+                                  state.get("config_reason") or "openclaw.json unread"))
+        return
+    snap_agents = before.get("agents") or {}
+    snap_names = before.get("agent_names") or {}
+    table = department_table()
+    live_low = {str(k).lower() for k in live}
+
+    # A1 -- the tool's own status: marker, phase, nothing to add, nothing pending
+    status, why = converter_status()
+    if status is None:
+        results.append(Result("A1", "agents", "unread", why))
+    else:
+        problems = []
+        if status.get("marker") != "core-v1":
+            problems.append("marker=%s" % (status.get("marker") or "none"))
+        if status.get("phase") != "retired":
+            problems.append("phase=%s" % (status.get("phase") or "none"))
+        if status.get("would_add"):
+            problems.append("would_add=%d" % len(status["would_add"]))
+        if status.get("retire_partial"):
+            problems.append("retire_partial set")
+        if status.get("pending"):
+            problems.append("pending=%d" % len(status["pending"]))
+        if problems:
+            results.append(Result("A1", "agents", "fail", ", ".join(problems)))
+        else:
+            results.append(Result("A1", "agents", "pass",
+                                  "core-v1, phase retired, nothing to add, nothing pending"))
+
+    # A2 -- the live id set EQUALS the expected set exactly
+    expected, why = roster_expected()
+    if expected is None:
+        results.append(Result("A2", "agents", "unread", why))
+    else:
+        want = {str(x).lower() for x in expected}
+        extra = sorted(live_low - want)
+        missing = sorted(want - live_low)
+        if extra or missing:
+            results.append(Result("A2", "agents", "fail",
+                                  "%d live, %d expected; %d extra%s, %d missing%s"
+                                  % (len(live_low), len(want), len(extra),
+                                     (" (" + ", ".join(extra[:6]) + ")") if extra else "",
+                                     len(missing),
+                                     (" (" + ", ".join(missing[:6]) + ")") if missing else "")))
+        else:
+            results.append(Result("A2", "agents", "pass",
+                                  "%d ids, exactly the expected list" % len(want)))
+
+    # A3 -- no live shipped specialty agent outside the receipt's fixed reasons
+    if table is None:
+        results.append(Result("A3", "agents", "unread", "department-groups.json unread"))
+    else:
+        shipped = set()
+        for dept_id, dept in table.get("departments", {}).items():
+            for key in ("specialties", "industry", "library_only", "compatibility"):
+                for name in dept.get(key) or ():
+                    shipped.add(("dept-%s" % name).lower())
+        kept = receipt_kept()
+        kept_low = {str(k).lower(): v for k, v in kept.items()}
+        bad = []
+        for raw_id in live:
+            agent_id = str(raw_id).lower()
+            if agent_id not in shipped or agent_id == "dept-rescue-rangers":
+                continue
+            reason = kept_low.get(agent_id, "")
+            if reason not in A3_REASONS:
+                bad.append(str(raw_id) if not reason else "%s (%s)" % (raw_id, reason))
+        if bad:
+            results.append(Result("A3", "agents", "fail",
+                                  "%d live shipped specialty id(s) without a fixed reason: %s"
+                                  % (len(bad), ", ".join(sorted(bad)[:8]))))
+        else:
+            results.append(Result("A3", "agents", "pass",
+                                  "no live shipped specialty agent outside the fixed reasons"))
+
+    # A4 -- every folded agent holds its WHOLE old entry (hash-equal) and files
+    data, why = receipt()
+    if data is None:
+        results.append(Result("A4", "agents", "unread", why))
+    else:
+        retired = {}
+        for row in data.get("retired") or ():
+            if isinstance(row, dict) and row.get("id"):
+                retired[str(row["id"]).lower()] = row
+        folded = [a for a in snap_agents if a.lower() not in live_low]
+        missing, wrong, no_files = [], [], []
+        for agent_id in folded:
+            row = retired.get(agent_id.lower())
+            if row is None:
+                missing.append(agent_id)
+                continue
+            if row.get("done") is not True:
+                wrong.append("%s done!=true" % agent_id)
+                continue
+            if entry_sha(row.get("entry")) != snap_agents.get(agent_id):
+                wrong.append("%s entry differs" % agent_id)
+            # The receipt must say what moved to the head, even when nothing
+            # did: `bindings_moved` and `jobs_moved` are the audit trail A6
+            # and the job checks cannot rebuild from the entries alone.
+            for key in ("bindings_moved", "jobs_moved"):
+                if key not in row:
+                    wrong.append("%s no %s" % (agent_id, key))
+                    break
+            entry = row.get("entry") if isinstance(row.get("entry"), dict) else {}
+            for key in ("workspace", "agentDir"):
+                path = entry.get(key)
+                if path and not Path(str(path)).exists():
+                    no_files.append("%s %s" % (agent_id, key))
+        if missing or wrong or no_files:
+            detail = []
+            if missing:
+                detail.append("%d folded with no receipt row (%s)"
+                              % (len(missing), ", ".join(missing[:5])))
+            if wrong:
+                detail.append("%d receipt row(s) wrong: %s"
+                              % (len(wrong), "; ".join(wrong[:4])))
+            if no_files:
+                detail.append("%d file path(s) missing: %s"
+                              % (len(no_files), "; ".join(no_files[:4])))
+            results.append(Result("A4", "agents", "fail", "; ".join(detail)))
+        else:
+            results.append(Result("A4", "agents", "pass",
+                                  "%d folded agent(s), every old entry held whole"
+                                  % len(folded)))
+
+    # A5 -- every live agent outside the shipped set deep-equals its snapshot
+    if table is None:
+        results.append(Result("A5", "agents", "unread", "department-groups.json unread"))
+    else:
+        shipped = {"main", "dept-general-task"}
+        for dept_id, dept in table.get("departments", {}).items():
+            shipped.add(str(dept.get("agent") or "dept-%s" % dept_id).lower())
+            for key in ("specialties", "industry", "library_only", "compatibility"):
+                for name in dept.get(key) or ():
+                    shipped.add(("dept-%s" % name).lower())
+        for alias, target in aliases(table).items():
+            shipped.add(("dept-%s" % alias).lower())
+            shipped.add(("dept-%s" % target).lower())
+        diffs, checked = [], 0
+        for agent_id, entry in live.items():
+            low = agent_id.lower()
+            if low in shipped:
+                continue
+            old = snap_agents.get(agent_id)
+            if old is None:
+                continue  # newer than the snapshot; A2 owns the set
+            checked += 1
+            if entry_sha(entry) != old:
+                diffs.append(agent_id)
+        if diffs:
+            results.append(Result("A5", "agents", "fail",
+                                  "%d client agent(s) changed: %s"
+                                  % (len(diffs), ", ".join(sorted(diffs)[:8]))))
+        else:
+            results.append(Result("A5", "agents", "pass",
+                                  "%d client agent(s), each identical to its snapshot"
+                                  % checked))
+
+    # A6 -- chat connections moved, none lost
+    snap_bindings = before.get("bindings")
+    live_bindings = cfg.get("bindings")
+    if not isinstance(snap_bindings, list) or not isinstance(live_bindings, list):
+        results.append(Result("A6", "agents", "unread", "bindings unread"))
+    else:
+        folded = {str(a).lower() for a in snap_agents} - live_low
+        problems = []
+        if len(live_bindings) != len(snap_bindings):
+            problems.append("count %d -> %d" % (len(snap_bindings), len(live_bindings)))
+        live_moved = {}
+        live_still = []
+        for row in live_bindings:
+            agent_id, digest = binding_projection(row)
+            low = agent_id.lower()
+            if low in folded:
+                problems.append("a binding still names a folded agent")
+            live_moved[low] = live_moved.get(low, 0) + 1
+            live_still.append((low, digest))
+        moved = 0
+        snap_projected = []
+        for row in snap_bindings:
+            if not isinstance(row, dict):
+                continue
+            # the snapshot already holds the projection; never project twice
+            snap_projected.append((str(row.get("agentId") or ""),
+                                   str(row.get("rest") or "")))
+            if str(row.get("agentId") or "").lower() in folded:
+                moved += 1
+        # every non-moved binding's payload must survive byte-identically
+        snap_rest = {}
+        for agent_id, digest in snap_projected:
+            if agent_id.lower() in folded:
+                continue
+            snap_rest[(agent_id.lower(), digest)] = snap_rest.get((agent_id.lower(), digest), 0) + 1
+        for key in snap_rest:
+            n = live_still.count(key)
+            if n < snap_rest[key]:
+                problems.append("a binding outside the fold changed or was lost")
+                break
+        # A job whose owner was folded must now name a live agent. A job that
+        # vanished is a loss the binding count cannot see.
+        prev_jobs = before.get("job_owners")
+        now_jobs, jobs_reason = cron_job_owners()
+        if not isinstance(prev_jobs, dict):
+            problems.append("snapshot holds no job owners")
+        elif now_jobs is None:
+            results.append(Result("A6", "agents", "unread",
+                                  "jobs unread (%s)" % jobs_reason))
+            prev_jobs = None
+        else:
+            vanished = sorted(set(prev_jobs) - set(now_jobs))
+            if vanished:
+                problems.append("%d job(s) gone: %s"
+                                % (len(vanished), ", ".join(vanished[:5])))
+            for name, owner in now_jobs.items():
+                if owner and owner.lower() in folded:
+                    problems.append("a job still names a folded agent")
+                    break
+        if prev_jobs is not None:
+            if problems:
+                results.append(Result("A6", "agents", "fail",
+                                      "; ".join(sorted(set(problems)))))
+            else:
+                results.append(Result("A6", "agents", "pass",
+                                      "%d binding(s), %d moved to a head, %d job(s) kept"
+                                      % (len(live_bindings), moved, len(now_jobs or {}))))
+
+    # A7 -- names, using the snapshot only for "the client set one"
+    if table is None:
+        results.append(Result("A7", "agents", "unread", "department-groups.json unread"))
+    else:
+        problems = []
+        ceo = live.get("main") or {}
+        ceo_name = str(ceo.get("name") or "")
+        prior = (snap_names.get("main") or {}) if isinstance(snap_names, dict) else {}
+        if not prior.get("default", True):
+            pass  # the client set it
+        elif not (ceo_name == "CEO" or ceo_name.startswith("CEO - ")):
+            problems.append("main is not named CEO")
+        for dept_id, dept in sorted(table.get("departments", {}).items()):
+            agent_id = str(dept.get("agent") or "dept-%s" % dept_id)
+            if agent_id == "dept-general-task":
+                continue
+            entry = live.get(agent_id) or {}
+            name = str(entry.get("name") or "")
+            label = str(dept.get("label") or dept_id)
+            prior = (snap_names.get(agent_id) or {}) if isinstance(snap_names, dict) else {}
+            if not prior.get("default", True) and prior.get("sha") == sha_text(name):
+                continue  # the client set it and it is unchanged
+            if not (name == "Head Of %s" % label
+                    or name.startswith("Head Of %s - " % label)):
+                problems.append("%s not Head Of %s" % (agent_id, label))
+        general = live.get("dept-general-task") or {}
+        g_name = str(general.get("name") or "")
+        prior = (snap_names.get("dept-general-task") or {}) if isinstance(snap_names, dict) else {}
+        if not prior.get("default", True):
+            pass
+        elif not (g_name == "Head Of General" or g_name.startswith("Head Of General - ")):
+            problems.append("dept-general-task not Head Of General")
+        if problems:
+            results.append(Result("A7", "agents", "fail",
+                                  "%d name(s) wrong: %s"
+                                  % (len(problems), "; ".join(problems[:6]))))
+        else:
+            results.append(Result("A7", "agents", "pass",
+                                  "CEO and every head carry the ordered name"))
+
 def _norm_rel(tree, path):
     path = Path(path)
     if path.is_absolute():
@@ -1541,6 +2602,33 @@ def check_personas(before, results):
                                           % (prev.get("count"), count)))
 
 
+def not_applicable(before):
+    """A reason word when the check does not apply, else None.
+
+    The two reasons the spec pins: the interview is not complete, or there is
+    no departments tree. Read from the box (the build state) and the snapshot
+    (the trees), never assumed.
+    """
+    state_path = openclaw_root() / "workspace" / ".workforce-build-state.json"
+    if os.environ.get("WORKFORCE_BUILD_STATE_FILE"):
+        state_path = Path(os.environ["WORKFORCE_BUILD_STATE_FILE"])
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = None
+    if isinstance(state, dict) and state.get("interviewComplete") is False:
+        return "interview not complete"
+    read = before.get("read") if isinstance(before.get("read"), dict) else {}
+    departments_read = str(read.get("departments") or "")
+    if departments_read.startswith("unread"):
+        # The tree could not be READ (a broken resolver, a missing tool). That
+        # is UNREAD, never "no departments tree": a read failure that reads as
+        # NOT APPLICABLE (exit 3, a success code) is a false green.
+        return None
+    if not (before.get("departments_trees") or []):
+        return "no departments tree"
+    return None
+
 def do_verify(args):
     """Read the box, compare with the snapshot, print the one verdict line."""
     before_path = Path(args.before)
@@ -1562,22 +2650,54 @@ def do_verify(args):
     # The whole check is UNREAD when the box cannot even be named.
     state = {}
     results = []
-    # The default run is every group THIS build implements. A group another
+    # The default run is every group this tool implements. A group another
     # unit owes is not run unless --only names it, where it reports UNREAD with
     # its owner: an unbuilt check must never be able to read as a pass, and it
     # must never be able to block a real verdict either.
     if args.only:
         selected = args.only.split(",")
     else:
-        selected = [g for g, meta in GROUPS.items() if meta["owner"] == "WS8"]
+        selected = [g for g, meta in GROUPS.items()
+                    if meta["owner"] in ("WS8", "WS8-core")]
     unknown = [g for g in selected if g not in GROUPS]
     if unknown:
         print("CONSOLIDATION-PROOF: UNREAD (unknown group: %s)" % ",".join(unknown))
         return 2
 
+    # NOT APPLICABLE: interview not complete, or no departments tree. Both are
+    # read here, once, and both are checked before any check runs.
+    applicable = not_applicable(before)
+    if applicable:
+        for group in selected:
+            for cid in GROUPS[group]["checks"]:
+                results.append(Result(cid, group, "unread", "not applicable: %s" % applicable))
+        if args.json:
+            print(json.dumps({"tool": TOOL, "version": VERSION, "verdict": "NOT APPLICABLE",
+                              "reason": applicable,
+                              "checks": [r.as_dict() for r in results]},
+                             indent=1, sort_keys=True))
+        print("CONSOLIDATION-PROOF: NOT APPLICABLE (%s)" % applicable)
+        return 3
+
+    # The settings file is read ONCE, strictly. A broken file is a real
+    # refusal of every agent and stability check, never an empty config.
+    try:
+        state["config"] = load_config_strict(openclaw_root() / "openclaw.json")
+        agents = state["config"].get("agents") if isinstance(state["config"].get("agents"), dict) else {}
+        entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+        live = {str(k): (v if isinstance(v, dict) else {}) for k, v in entries.items()}
+        for row in (agents.get("list") if isinstance(agents.get("list"), list) else ()):
+            if isinstance(row, dict) and row.get("id"):
+                live.setdefault(str(row["id"]), row)
+        state["live"] = live
+    except (OSError, ValueError) as exc:
+        state["config"] = None
+        state["config_reason"] = "openclaw.json unread (%s)" % (
+            exc if isinstance(exc, ValueError) else type(exc).__name__)
+
     for group in selected:
         owner = GROUPS[group]["owner"]
-        if owner != "WS8":
+        if owner not in ("WS8", "WS8-core"):
             for cid in GROUPS[group]["checks"]:
                 results.append(Result(cid, group, "unread",
                                       "owner: %s" % owner))
@@ -1590,6 +2710,12 @@ def do_verify(args):
             check_personas(before, results)
         elif group == "own-files":
             check_own_files(results)
+        elif group == "agents":
+            check_agents(before, results, state)
+        elif group == "embeddings":
+            check_embeddings(before, results)
+        elif group == "stability":
+            check_stability(before, results, state)
 
     # Verdict. A definite failure beats UNREAD: the box is provably not
     # consolidated whatever else could not be read, and the unread checks are
@@ -1614,10 +2740,11 @@ def do_verify(args):
         print("NOTE %s: %s" % (row.id, row.detail))
 
     if failed:
-        extra = len(unread)
-        print("CONSOLIDATION-PROOF: NOT CONSOLIDATED (%d reasons%s)"
-              % (len(failed) + extra,
-                 (", %d unread listed above" % extra) if extra else ""))
+        # The spec freezes this line: reasons, nothing appended. Unread checks
+        # are already listed above by id and are counted as reasons, so a box
+        # with both still reports one honest count.
+        print("CONSOLIDATION-PROOF: NOT CONSOLIDATED (%d reasons)"
+              % (len(failed) + len(unread)))
         return 1
 
     if unread:
