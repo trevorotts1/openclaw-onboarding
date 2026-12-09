@@ -837,12 +837,18 @@ class TestOneFixturePerEmbeddingCheck(Base):
         self.assertIn("E2", failing_reasons(out), out)
 
     def test_e3_a_before_id_missing(self):
+        # The procedure row is removed TOO, so the live-procedure-vs-vector
+        # count stays consistent (E2) and only the before-id set moves (E3).
+        # A vector removed while its procedure stays live is E2's finding, by
+        # definition -- proven by test_e2_a_live_procedure_without_a_vector.
         built = self.box()
         snap = self.snapshot()
         conn = sqlite3.connect(str(self.tmp / "command-center" / "mission-control.db"))
         conn.execute("delete from sop_embeddings where sop_id='sop-3'")
+        conn.execute("delete from sops where id='sop-3'")
         conn.commit()
         conn.close()
+        # P1 would see a lost row, but this run asks only about embeddings.
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", "embeddings"], built["bin"],
                                 health_url=self.health_url)
