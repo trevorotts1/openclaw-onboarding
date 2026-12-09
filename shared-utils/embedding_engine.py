@@ -1222,6 +1222,28 @@ def cmd_status(db_path: str = None) -> int:
                     )
         else:
             print("Index provider:  (unknown — run --rebuild to set)")
+    # D5: persona coverage — the audit's gap (88 of 105) was invisible from
+    # this tool, so a shortfall could sit unnoticed. have/want against the
+    # box's own persona-categories.json, plus the missing ids.
+    try:
+        _cat = os.path.join(os.path.dirname(db_path), "persona-categories.json")
+        if os.path.exists(_cat):
+            import json as _json
+            with open(_cat) as _fh:
+                _want = set((_json.load(_fh).get("personas") or {}).keys())
+            _conn = sqlite3.connect(db_path, timeout=30.0)
+            _have = {r[0] for r in _conn.execute(
+                "SELECT DISTINCT persona_id FROM embeddings "
+                "WHERE persona_id IS NOT NULL AND persona_id != ''")}
+            _conn.close()
+            _missing = sorted(_want - _have)
+            print(f"Persona coverage: {len(_have & _want)}/{len(_want)}"
+                  + (f" MISSING {len(_missing)}: {', '.join(_missing)}"
+                     if _missing else " (complete)"))
+            if _missing:
+                print("  fill with: gemini-section-indexer.py --missing-only")
+    except Exception:
+        pass  # a status read never fails on an optional coverage line
     if not os.path.exists(PERSONAS_DIR):
         print(f"WARNING: Personas dir missing: {PERSONAS_DIR}")
     else:
