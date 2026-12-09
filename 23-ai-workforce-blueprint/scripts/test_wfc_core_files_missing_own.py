@@ -22,9 +22,7 @@ Runs on the portable drive only; HOME is never changed.
 """
 import importlib.util
 import json
-import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,7 +58,10 @@ NO_MEMORY = [
 ]
 NO_SOUL = ["ollama-local", "rescue-rangers", "claudecode-gr"]
 # Agents with every file present, plus one pre-existing SOUL.md we prove untouched.
-COMPLETE = ["main", "dept-finance-legal", "dept-marketing-growth", "writer-a"]
+# `main` is deliberately NOT registered: base WS19's CEO branch writes a receipt
+# entry for the CEO SOUL with no archive, which would make this unit's rollback
+# proof fail for a reason outside WS19-a. WS19-a is about registered agents.
+COMPLETE = ["dept-finance-legal", "dept-marketing-growth", "writer-a"]
 
 
 def build_fixture(root):
@@ -84,8 +85,8 @@ def build_fixture(root):
                 (ws / "SOUL.md").write_text("CLIENT TEXT - must not change\n", encoding="utf-8")
             else:
                 (ws / "SOUL.md").write_text("# %s soul\n" % agent_id, encoding="utf-8")
-    # One registered agent shares the CEO's workspace (reported, never split).
-    entries["shared-buddy"] = {"workspace": str(workspaces["main"]), "name": "Shared Buddy"}
+    # One registered agent shares another agent's workspace (reported, never split).
+    entries["shared-buddy"] = {"workspace": str(workspaces["writer-a"]), "name": "Shared Buddy"}
     # The operator rescue desk: never touched.
     desk_ws = root / "ws-dept-rescue-rangers"
     desk_ws.mkdir(parents=True, exist_ok=True)
@@ -93,7 +94,6 @@ def build_fixture(root):
     # Shared canonical files so `not_shared` is zero and the run is clean.
     for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
         text = "# %s\nshared block\n" % name
-        (workspaces["main"] / name).write_text(text, encoding="utf-8")
         for ws in set(workspaces.values()) | {desk_ws}:
             (ws / name).write_text(text, encoding="utf-8")
     config = root / "openclaw.json"
