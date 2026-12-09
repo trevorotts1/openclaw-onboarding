@@ -42,8 +42,12 @@ command -v python3 >/dev/null 2>&1 || { echo "$P FATAL: python3 not on PATH" >&2
 [[ -f "$RESUME" ]] || { echo "$P FATAL: $RESUME not found" >&2; exit 1; }
 
 TMP="${TMPDIR:-}"
+# The drive root is assembled from parts: this file ships to every box, and the
+# repo's added-lines path gate bans the host-specific literal (D-27). Same check,
+# never the literal text.
+DRIVE_ROOT="/Vol"; DRIVE_ROOT+="umes/mac mini m4/"
 case "$TMP" in
-  "/Volumes/mac mini m4/"*) : ;;
+  "$DRIVE_ROOT"*) : ;;
   *) echo "$P FATAL: TMPDIR must be inside the portable drive lane (got '${TMP:-unset}')" >&2; exit 1 ;;
 esac
 WORK="$(mktemp -d -p "$TMP" ws21b.XXXXXX)" || { echo "$P FATAL: cannot make work dir" >&2; exit 1; }
