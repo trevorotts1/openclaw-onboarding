@@ -2495,6 +2495,13 @@ def not_applicable(before):
         state = None
     if isinstance(state, dict) and state.get("interviewComplete") is False:
         return "interview not complete"
+    read = before.get("read") if isinstance(before.get("read"), dict) else {}
+    departments_read = str(read.get("departments") or "")
+    if departments_read.startswith("unread"):
+        # The tree could not be READ (a broken resolver, a missing tool). That
+        # is UNREAD, never "no departments tree": a read failure that reads as
+        # NOT APPLICABLE (exit 3, a success code) is a false green.
+        return None
     if not (before.get("departments_trees") or []):
         return "no departments tree"
     return None

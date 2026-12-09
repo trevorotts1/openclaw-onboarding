@@ -789,6 +789,25 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 3, out)
         self.assertIn("NOT APPLICABLE", last_line(out))
 
+    def test_a_departments_tree_that_cannot_be_read_is_unread_never_not_applicable(self):
+        # A resolver FAILURE is a read failure, not "no departments tree".
+        # NOT APPLICABLE is exit 3, a success code: a box whose department
+        # tool is broken that lands there is a check saying pass when it is
+        # not. It must be UNREAD (exit 2) with D1 among the reasons.
+        built = self.box()
+        snap = self.tmp / "snap.json"
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        data = json.loads(snap.read_text(encoding="utf-8"))
+        data["departments_trees"] = []
+        data.setdefault("read", {})["departments"] = "unread: resolve failed (rc=2)"
+        snap.write_text(json.dumps(data), encoding="utf-8")
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("CONSOLIDATION-PROOF: UNREAD", last_line(out))
+        self.assertNotIn("NOT APPLICABLE", out)
+        self.assertIn("D1", reasons(out), out)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
