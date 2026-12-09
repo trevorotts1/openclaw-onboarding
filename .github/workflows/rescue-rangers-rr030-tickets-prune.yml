@@ -1,0 +1,42 @@
+name: rescue-rangers-rr030-tickets-prune
+
+# RR-030 (ROW N4, Trevor Dec 6 DEC6:1382): "tickets older than 7 days deleted".
+# The retired RR-06-digest-gc never pruned rr_tickets, so nothing ever removed
+# a ticket. This gates 65-rescue-receiver/rr_tickets_prune.py — the job that
+# does, fail-closed and read-back verified — against a hermetic fake n8n.
+#
+# Triggered whenever the pruner, its test, or this workflow changes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "65-rescue-receiver/rr_tickets_prune.py"
+      - "tests/rescue/RR-030/test_rr_tickets_prune.sh"
+      - ".github/workflows/rescue-rangers-rr030-tickets-prune.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "65-rescue-receiver/rr_tickets_prune.py"
+      - "tests/rescue/RR-030/test_rr_tickets_prune.sh"
+      - ".github/workflows/rescue-rangers-rr030-tickets-prune.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rescue-rangers-rr030-tickets-prune:
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax
+        run: |
+          python3 -c "import ast; ast.parse(open('65-rescue-receiver/rr_tickets_prune.py').read())"
+          bash -n tests/rescue/RR-030/test_rr_tickets_prune.sh
+
+      - name: Prune plans, deletes exactly the stale rows, verifies, and fails closed
+        run: |
+          bash tests/rescue/RR-030/test_rr_tickets_prune.sh

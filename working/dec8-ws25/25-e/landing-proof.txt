@@ -1,0 +1,16 @@
+WS25-e LEFTOVER PULL REQUESTS — where each one's content landed (read-only; none is closed)
+onb #4129  dec6/F5                          head 718518b418da not an ancestor, but its TREE 3b91bc046608 equals origin/main's tree 3b91bc046608 (byte-identical content; nothing to land)
+onb #4105  dec6/join-onb-1                  JOIN of 18 members; 18 of 18 member heads are ancestors of origin/main
+onb #4151  fix/paired-acceptance-link7-o2   head 826646db3668 not an ancestor; files 1 same-on-main 0 diff 1
+        DIFF tests/unit/interview-paired-acceptance.test.py
+onb #902  dec6/join-cc-1                   JOIN of 15 members; 15 of 15 member heads are ancestors of refs/remotes/cc/main
+cc  #929  batch 17 members; 16 of 17 member heads ancestors of cc main (the 17th, #703 BU-25 head 4897899f47, is not; its marker 'we cannot reach your system' IS on cc main in next/route.ts and QuestionCard.tsx)
+999 #526  dec6/F5                          head 5ef45a816685 not an ancestor; files 15 same-on-main 12 diff 3
+        DIFF CONTROL/bundle-digests.json
+        DIFF CONTROL/bundled-components.json
+        DIFF CONTROL/release-pin.json
+999 #534  fix/helper-pins-sync-a3b474167   head 4947b2341036 not an ancestor; files 13 same-on-main 9 diff 4
+        DIFF .claude/skills/drama-song-ad-factory/scripts/core/final_recap.py
+        DIFF .claude/skills/drama-song-ad-factory/scripts/core/storyboard_director/approval_runner.py
+        DIFF CONTROL/bundle-digests.json
+        DIFF CONTROL/release-pin.json

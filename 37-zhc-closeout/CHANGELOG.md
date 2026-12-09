@@ -40,6 +40,15 @@
 - `scripts/smoke-test-provider-capabilities.sh` no longer writes
   `closeoutStatus=blocked-provider-mismatch`: FIN-5 makes a probe result a
   warning, never a stage-one stop. No setting is touched.
+## v13.2.29 - 2026-12-09 - a client who never got their celebration can be sent it (Order L7)
+
+- `run-closeout.sh --redeliver` existed and its acceptance fixture passed, but **nothing ever passed the flag**: `fleet-sweep-closeouts.sh --apply` invoked `run-closeout.sh` bare, both locally and over SSH, so per-client redelivery was hand-SSH only and the order was unreachable by any tool.
+- `scripts/fleet-sweep-closeouts.sh`: new `--redeliver` flag. On `--apply` the flag is passed straight through to `run-closeout.sh` (local mode and the fleet/SSH command both carry it), so a client whose closeout is incomplete is SENT the celebration from what is already in state — nothing is regenerated. Per client with `--box <name>`, or the whole manifest. Without `--apply` it prints which boxes would be sent and sends nothing. Without `--redeliver` the invoked command is unchanged (byte-for-byte the same as before), so no one is messaged unasked.
+- The gates stay in front of it: the redeliver block in `run-closeout.sh` sits after the build, interview-QC and department-floor gates and the already-done check (proven by `test-closeout-fin-a-delivery.sh` C7), so a box that fails those gates is never told its company is built.
+- `tests/unit/closeout-redeliver-reachable.test.sh`: 11 checks against the REAL sweep with a stub `run-closeout.sh` that records its argv — the flag is passed locally, NOT passed without `--redeliver`, dry run sends nothing, a mutation proof shows R1 is non-vacuous, and the fleet/SSH command carries the flag (and does not, without it). Wired into `qc-static.yml` so it runs on every change.
+## v13.2.29 - 2026-12-09 - one missing key skips only that item (DEC8 row L8)
+
+- `scripts/test-closeout-fin-a-delivery.sh`: new C9a (kie.ai key missing ONLY, Notion token present -> Notion still delivers), C9b (Notion token missing ONLY, kie.ai key present -> picture two and the video still deliver), and C9 MUT (mutating run-closeout back to "one missing key fails the whole closeout" IS caught). C1 only covered both keys missing at once, which the old fail-everything behaviour also passed. `run-closeout.sh` itself is unchanged: measured, it already skips only the affected legs (`:397-408`).
 
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 

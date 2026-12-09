@@ -1591,6 +1591,17 @@ jobs:
           bash tests/unit/cc-done-degraded-retry-gate.test.sh
           echo "✓ cc-done-degraded-retry-gate.test.sh (Issue #12) all pass"
 
+      - name: "Order L7: a client who never got their celebration can be sent it"
+        shell: bash
+        run: |
+          set -uo pipefail
+          # run-closeout.sh --redeliver existed but nothing ever passed it:
+          # fleet-sweep-closeouts.sh --apply invoked run-closeout.sh bare, so
+          # per-client redelivery was hand-SSH only. This locks the passthrough
+          # (local + fleet/SSH) so the order stays reachable.
+          bash tests/unit/closeout-redeliver-reachable.test.sh
+          echo "✓ closeout-redeliver-reachable.test.sh (Order L7) all pass"
+
       - name: "CC currency gate: untracked files are not dirt (v25.1.63)"
         shell: bash
         run: |
