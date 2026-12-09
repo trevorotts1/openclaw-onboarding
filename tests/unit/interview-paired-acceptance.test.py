@@ -466,23 +466,51 @@ class MissingAccessTriple(unittest.TestCase):
         # readiness itself — 503, ready=false, the allowlisted reason in
         # `missing`, and the capability keys telling the truth about issuance —
         # while the actual invitation route keeps the same precise 409.
+        #
+        # ROW H5 (Trevor, Dec 9): a missing registration no longer blocks
+        # sending the link on a `self` box. This suite is pinned to TWO
+        # Command Center versions — the vendored v7.6.121 in Onboarding's own
+        # CI (old contract) and whatever CC main holds for CC's CI (new
+        # contract) — so it names BOTH contracts exactly and accepts exactly
+        # one of them. Never "either answer passes": each branch asserts its
+        # own full set, and a mixed answer fails both.
         status, receipt, _ = self._call('/api/auth/interview-ready')
         caps = receipt.get('capabilities') or {}
-        record('missing_triple_readiness_503',
-               status == 503 and receipt.get('ready') is False
-               and 'access_identity_unregistered' in (receipt.get('missing') or []),
-               f'status={status} ready={receipt.get("ready")} missing={receipt.get("missing")}')
+        missing = receipt.get('missing') or []
+        warnings = receipt.get('warnings') or []
+        old_contract = (status == 503 and receipt.get('ready') is False
+                        and 'access_identity_unregistered' in missing)
+        new_contract = (status == 200 and receipt.get('ready') is True
+                        and 'access_identity_unregistered' not in missing
+                        and 'missing_registry_identity' in warnings)
+        record('missing_triple_readiness_names_exactly_one_contract',
+               old_contract != new_contract,
+               f'status={status} ready={receipt.get("ready")} missing={missing} warnings={warnings}')
         record('missing_triple_capabilities_tell_the_truth',
-               caps.get('enrollment') is False and caps.get('invitationIssuable') is False
-               and caps.get('signingSecretConfigured') is True,
+               caps.get('signingSecretConfigured') is True
+               and ((old_contract and caps.get('enrollment') is False and caps.get('invitationIssuable') is False)
+                    or (new_contract and caps.get('enrollment') is True and caps.get('invitationIssuable') is True)),
                f'enrollment={caps.get("enrollment")} invitationIssuable={caps.get("invitationIssuable")} signingSecretConfigured={caps.get("signingSecretConfigured")}')
         mstatus, mbody, _ = self._call('/api/auth/interview-invitation', method='POST',
                                        body={'recipientHash': hashlib.sha256(RECIPIENT.encode()).hexdigest()})
-        record('missing_triple_invitation_409_access_identity_unregistered',
-               mstatus == 409 and mbody.get('error') == 'access_identity_unregistered',
-               f'status={mstatus} error={mbody.get("error")}')
-        record('missing_triple_never_minted', 'url' not in mbody and 'enroll=' not in json.dumps(mbody),
-               'a ticket was minted without a registered Access identity')
+        if old_contract:
+            record('missing_triple_invitation_409_access_identity_unregistered',
+                   mstatus == 409 and mbody.get('error') == 'access_identity_unregistered',
+                   f'status={mstatus} error={mbody.get("error")}')
+            record('missing_triple_never_minted', 'url' not in mbody and 'enroll=' not in json.dumps(mbody),
+                   'a ticket was minted without a registered Access identity')
+        else:
+            # ROW H5: the link is minted. The ticket is read only to prove the
+            # mint, and is never recorded in the proof (the leak check below
+            # enforces that).
+            record('missing_triple_invitation_minted_under_rows_h5',
+                   mstatus == 200 and mbody.get('protocol') == 'interview-invitation.v1'
+                   and str(mbody.get('url', '')).startswith(f'https://{HOST}/interview?enroll='),
+                   f'status={mstatus} protocol={mbody.get("protocol")}')
+            record('missing_triple_mint_keeps_installation_identity',
+                   mbody.get('tenantId') == TENANT and mbody.get('companyId') == COMPANY
+                   and mbody.get('installationId') == INSTALLATION,
+                   'a minted ticket drifted from the installation identity')
 
 
 class RealPairedMint(unittest.TestCase):
