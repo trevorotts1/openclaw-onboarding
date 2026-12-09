@@ -1,113 +1,217 @@
-WS25-d CLEANUP LIST (dry run; nothing deleted). Deeper pass, 2026-12-08 7:35 PM to 8:02 PM Eastern.
-Supersedes nothing: the earlier cleanup-list.txt in this directory stands as its own round; this file answers the same unit with a full walk of every file in every lane.
+WS25-d CLEANUP LIST (dry run; nothing deleted). lanes read: 191
 
-METHOD
-  merged  : every PR for the lane's branch reads MERGED on GitHub (gh pr list per repo, exact branch name)
-  clean   : git status --porcelain on EVERY registered worktree of the lane returns no line
-  idle 6h : newest mtime of ANY file under the lane >= 6 hours before the read (skipping .git/node_modules/__pycache__/.venv/venv/.next/dist/build/.turbo/coverage)
-  excluded: any lane written at or after 2026-12-08 00:00 Eastern, by name
-  size    : du -sk allocated size at read time
+== LIST 1 merged + clean + idle >=6h (eligible) (37 lanes, 32.48 GB)
+  LINK-A-cc                       2638.4 MB  idle  57.5 h  2026-12-06T11:40:35 unt 0    mod 0    blackceo-command-center#899:MERGED
+  UX-A-cc                         2438.0 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    blackceo-command-center#901:MERGED
+  LINK-G-onb                      1860.0 MB  idle  57.8 h  2026-12-06T11:26:01 unt 0    mod 0    openclaw-onboarding#4095:MERGED
+  LINK-D-cc                       1706.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    blackceo-command-center#897:MERGED
+  fix2-ZHE-DRIFT                  1356.0 MB  idle  22.7 h  2026-12-07T22:33:43 unt 0    mod 0    openclaw-onboarding#4172:MERGED
+  DONE-E-onb                      1246.3 MB  idle  33.1 h  2026-12-07T12:07:24 unt 0    mod 0    openclaw-onboarding#4116:MERGED
+  DONE-A-onb                      1243.2 MB  idle  57.6 h  2026-12-06T11:34:20 unt 0    mod 0    openclaw-onboarding#4096:MERGED
+  fix2-NINEGUARDS                 1196.4 MB  idle  22.1 h  2026-12-07T23:06:29 unt 0    mod 0    999-setup#541:MERGED
+  E6-cc                           1086.5 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    blackceo-command-center#907:MERGED
+  999-join                        1061.2 MB  idle  32.8 h  2026-12-07T12:22:21 unt 0    mod 0    999-setup#538:MERGED
+  fix2-onb-pintrigger-r3          1040.0 MB  idle  22.3 h  2026-12-07T22:54:46 unt 0    mod 0    openclaw-onboarding#4164:MERGED
+  fix2-ONB-RUNRECORD              1039.5 MB  idle  22.3 h  2026-12-07T22:52:13 unt 0    mod 0    openclaw-onboarding#4174:MERGED
+  fix2-ONB-UPDPAUSE               1038.4 MB  idle  23.9 h  2026-12-07T21:17:10 unt 0    mod 0    openclaw-onboarding#4166:MERGED
+  fix2-ONB-CCBRANCH               1037.2 MB  idle  23.9 h  2026-12-07T21:18:36 unt 0    mod 0    openclaw-onboarding#4168:MERGED
+  fix2-ONB-CLOSEOUT               1036.6 MB  idle  24.5 h  2026-12-07T20:40:53 unt 0    mod 0    openclaw-onboarding#4167:MERGED
+  fix2-ONB-PINTRIGGER             1036.5 MB  idle  24.1 h  2026-12-07T21:07:45 unt 0    mod 0    openclaw-onboarding#4164:MERGED
+  fix2-ONB-TESTFIX                1036.5 MB  idle  24.9 h  2026-12-07T20:19:52 unt 0    mod 0    openclaw-onboarding#4165:MERGED
+  F7-onb+999                       985.0 MB  idle  52.7 h  2026-12-06T16:29:15 unt 0    mod 0    999-setup#524:MERGED,openclaw-onboarding#4115:MERGED
+  F4-onb                           910.6 MB  idle  58.2 h  2026-12-06T11:01:46 unt 0    mod 0    999-setup#521:MERGED,openclaw-onboarding#4088:MERGED
+  CUST-C-onb                       670.3 MB  idle  35.7 h  2026-12-07T09:31:45 unt 0    mod 0    openclaw-onboarding#4117:MERGED
+  RR-E15f-onb                      626.2 MB  idle  36.9 h  2026-12-07T08:21:19 unt 0    mod 0    openclaw-onboarding#4130:MERGED
+  DONE-C-onb                       623.0 MB  idle  33.1 h  2026-12-07T12:07:24 unt 0    mod 0    openclaw-onboarding#4111:MERGED
+  LINK-F-onb                       622.8 MB  idle  33.1 h  2026-12-07T12:07:24 unt 0    mod 0    openclaw-onboarding#4103:MERGED
+  CORE-04-onb                      622.7 MB  idle  36.9 h  2026-12-07T08:16:32 unt 0    mod 0    openclaw-onboarding#4131:MERGED
+  RR-E15d-onb                      622.6 MB  idle  36.6 h  2026-12-07T08:37:10 unt 0    mod 0    openclaw-onboarding#4148:MERGED
+  E9-onb                           621.9 MB  idle  33.1 h  2026-12-07T12:07:24 unt 0    mod 0    openclaw-onboarding#4092:MERGED
+  CUST-A-onb                       621.9 MB  idle  57.7 h  2026-12-06T11:33:46 unt 0    mod 0    openclaw-onboarding#4097:MERGED
+  R-build-skill75-arch             620.2 MB  idle  42.9 h  2026-12-07T02:17:08 unt 0    mod 0    openclaw-onboarding#4134:MERGED
+  KAIZEN-999-ds                    612.9 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    999-setup#533:MERGED
+  F7-999-ds                        549.8 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    999-setup#524:MERGED,openclaw-onboarding#4115:MERGED
+  fix2-999-join                    435.9 MB  idle  29.6 h  2026-12-07T15:34:41 unt 0    mod 0    999-setup#538:MERGED
+  F8-999-ds                        271.9 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    999-setup#522:MERGED,openclaw-onboarding#4098:MERGED
+  F6-999-ds                        271.9 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    999-setup#523:MERGED,openclaw-onboarding#4104:MERGED
+  DONE-B-cc                        206.6 MB  idle  53.1 h  2026-12-06T16:07:17 unt 0    mod 0    blackceo-command-center#906:MERGED
+  E2-cc                            124.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    blackceo-command-center#908:MERGED
+  fix2-CC-FOLLOWUPS                 71.9 MB  idle  24.9 h  2026-12-07T20:17:27 unt 0    mod 0    blackceo-command-center#954:MERGED
+  fix2-CC-PINTRIGGER                71.8 MB  idle  24.9 h  2026-12-07T20:17:24 unt 0    mod 0    blackceo-command-center#953:MERGED
 
-TOTALS
-  lanes read                                          191
-  merged + idle >=6h                                  73   107.83 GB
-  ... of which tree fully clean (LIST 1)              38   34.31 GB
-  ... of which holds .hygiene-keep (LIST 2, HELD)     35   73.52 GB
-  clones no open unit uses (LIST 3)                    4   7.12 GB
-  old-window transcript dirs, fully merged units       13   98.1 MB (0.10 GB)
-  ELIGIBLE IF TREVOR SAYS GO (Part D line 22)             41.53 GB
-  HELD BY THE STANDING WORKTREE RULE                       73.52 GB
+== LIST 2 merged + idle but NOT clean - HELD by the .hygiene-keep rule (47 lanes, 85.75 GB)
+  LINK-C-cc                       7493.7 MB  idle  33.2 h  2026-12-07T12:03:08 unt 6    mod 1    blackceo-command-center#894:MERGED
+  RV-02-onb                       7427.1 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    openclaw-onboarding#4094:MERGED
+  RV-03-cc                        4390.1 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    blackceo-command-center#904:MERGED
+  F9-cc                           3967.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#898:MERGED
+  F8-onb                          3777.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 0    999-setup#522:MERGED,openclaw-onboarding#4098:MERGED
+  E5-cc                           3293.5 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 0    blackceo-command-center#915:MERGED
+  CORE-07-onb                     3160.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 0    openclaw-onboarding#4121:MERGED
+  CORE-11-onb                     3111.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 0    openclaw-onboarding#4122:MERGED
+  CORE-10-onb                     3108.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 3    mod 0    openclaw-onboarding#4142:MERGED
+  CORE-02-onb                     2920.4 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 4    openclaw-onboarding#4127:MERGED
+  CORE-09-onb                     2343.1 MB  idle  33.3 h  2026-12-07T11:56:51 unt 23   mod 11   openclaw-onboarding#4143:MERGED
+  F6-onb                          2254.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    999-setup#523:MERGED,openclaw-onboarding#4104:MERGED
+  CORE-08-onb                     1871.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    openclaw-onboarding#4146:MERGED
+  E8-onb                          1869.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    openclaw-onboarding#4124:MERGED
+  CUST-D-onb                      1868.4 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    openclaw-onboarding#4123:MERGED
+  RR-E15e-onb                     1868.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    openclaw-onboarding#4147:MERGED
+  CORE-14-onb                     1865.8 MB  idle  33.3 h  2026-12-07T11:56:51 unt 3    mod 0    openclaw-onboarding#4138:MERGED
+  RR-E15b-onb                     1865.5 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    openclaw-onboarding#4126:MERGED
+  CORE-13-onb                     1789.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 1    openclaw-onboarding#4125:MERGED
+  F11-onb                         1789.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 20   mod 9    openclaw-onboarding#4144:MERGED
+  RR-E15a-onb                     1787.1 MB  idle  36.0 h  2026-12-07T09:11:58 unt 7    mod 9    openclaw-onboarding#4149:MERGED
+  F12-onb                         1753.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 20   mod 10   openclaw-onboarding#4141:MERGED
+  CORE-06-onb                     1752.8 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 2    openclaw-onboarding#4145:MERGED
+  CORE-05-onb                     1752.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 2    openclaw-onboarding#4137:MERGED
+  FIN-D-onb                       1704.7 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    openclaw-onboarding#4091:MERGED
+  RV-01-onb                       1687.4 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    openclaw-onboarding#4093:MERGED
+  LINK-H-onb                      1686.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    openclaw-onboarding#4089:MERGED
+  E7-cc                           1591.5 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#909:MERGED
+  CUST-B-cc                       1586.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    blackceo-command-center#911:MERGED
+  LINK-E-cc                       1559.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#895:MERGED
+  E1-cc                           1551.8 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#893:MERGED
+  E11-cc                          1450.1 MB  idle  33.3 h  2026-12-07T11:56:51 unt 4    mod 0    blackceo-command-center#914:MERGED
+  E4-cc                            931.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#912:MERGED
+  F2-cc                            887.3 MB  idle  33.2 h  2026-12-07T12:03:08 unt 4    mod 1    blackceo-command-center#896:MERGED
+  CORE-03-cc                       847.4 MB  idle  33.3 h  2026-12-07T11:56:51 unt 3    mod 0    blackceo-command-center#920:MERGED
+  E12-999                          819.6 MB  idle  33.1 h  2026-12-07T12:07:24 unt 2    mod 0    999-setup#527:MERGED
+  F8-999-999                       718.7 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    999-setup#522:MERGED,openclaw-onboarding#4098:MERGED
+  CORE-01-cc                       379.1 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 0    blackceo-command-center#913:MERGED
+  CORE-17-cc                       236.0 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 0    blackceo-command-center#934:MERGED
+  E10-cc                           154.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 1    blackceo-command-center#932:MERGED
+  CORE-19-cc                       154.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    blackceo-command-center#928:MERGED
+  CORE-18-cc                       151.0 MB  idle  33.3 h  2026-12-07T11:56:51 unt 9    mod 2    blackceo-command-center#933:MERGED
+  RR-E16-cc                        149.8 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    blackceo-command-center#918:MERGED
+  CORE-20-cc                       149.7 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    blackceo-command-center#931:MERGED
+  F10-cc                           114.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 1    blackceo-command-center#910:MERGED
+  CORE-12-cc                       106.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    blackceo-command-center#917:MERGED
+  E3-cc                            106.9 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 1    blackceo-command-center#900:MERGED
 
-LIST 1 - merged, tree fully clean, idle >= 6h (38 lanes, 34.31 GB)
-lane                          size_MB   idle_h  newest_eastern      PRs (merged)
-LINK-A-cc                      2638.4     56.2  2026-12-06T11:40:35 cc#899
-UX-A-cc                        2438.0     31.9  2026-12-07T11:56:51 cc#901
-F1-cc                          1869.3     31.9  2026-12-07T11:56:51 cc#903
-LINK-G-onb                     1860.0     56.4  2026-12-06T11:26:01 onb#4095
-LINK-D-cc                      1706.9     31.9  2026-12-07T11:56:51 cc#897
-fix2-ZHE-DRIFT                 1356.0     21.3  2026-12-07T22:33:43 onb#4172
-DONE-E-onb                     1246.3     31.7  2026-12-07T12:07:24 onb#4116
-DONE-A-onb                     1243.2     56.3  2026-12-06T11:34:20 onb#4096
-fix2-NINEGUARDS                1196.4     20.7  2026-12-07T23:06:29 999#541
-E6-cc                          1086.5     31.9  2026-12-07T11:56:51 cc#907
-999-join                       1061.2     31.5  2026-12-07T12:22:21 999#538
-fix2-onb-pintrigger-r3         1040.0     20.9  2026-12-07T22:54:46 onb#4164
-fix2-ONB-RUNRECORD             1039.5     21.0  2026-12-07T22:52:13 onb#4174
-fix2-ONB-UPDPAUSE              1038.4     22.6  2026-12-07T21:17:10 onb#4166
-fix2-ONB-CCBRANCH              1037.2     22.5  2026-12-07T21:18:36 onb#4168
-fix2-ONB-CLOSEOUT              1036.6     23.2  2026-12-07T20:40:53 onb#4167
-fix2-ONB-PINTRIGGER            1036.5     22.7  2026-12-07T21:07:45 onb#4164
-fix2-ONB-TESTFIX               1036.5     23.5  2026-12-07T20:19:52 onb#4165
-F7-onb+999                      985.0     51.4  2026-12-06T16:29:15 999#524,onb#4115
-F4-onb                          910.6     56.8  2026-12-06T11:01:46 999#521,onb#4088
-CUST-C-onb                      670.3     34.3  2026-12-07T09:31:45 onb#4117
-RR-E15f-onb                     626.2     35.5  2026-12-07T08:21:19 onb#4130
-DONE-C-onb                      623.0     31.7  2026-12-07T12:07:24 onb#4111
-LINK-F-onb                      622.8     31.7  2026-12-07T12:07:24 onb#4103
-CORE-04-onb                     622.7     35.6  2026-12-07T08:16:32 onb#4131
-RR-E15d-onb                     622.6     35.2  2026-12-07T08:37:10 onb#4148
-E9-onb                          621.9     31.7  2026-12-07T12:07:24 onb#4092
-CUST-A-onb                      621.9     56.3  2026-12-06T11:33:46 onb#4097
-R-build-skill75-arch            620.2     41.6  2026-12-07T02:17:08 onb#4134
-KAIZEN-999-ds                   612.9     32.3  2026-12-07T11:36:13 999#533
-F7-999-ds                       549.8     32.3  2026-12-07T11:36:13 999#524,onb#4115
-fix2-999-join                   435.9     28.3  2026-12-07T15:34:41 999#538
-F8-999-ds                       271.9     32.3  2026-12-07T11:36:13 999#522,onb#4098
-F6-999-ds                       271.9     32.3  2026-12-07T11:36:13 999#523,onb#4104
-DONE-B-cc                       206.6     51.7  2026-12-06T16:07:17 cc#906
-E2-cc                           124.6     31.9  2026-12-07T11:56:51 cc#908
-fix2-CC-FOLLOWUPS                71.9     23.6  2026-12-07T20:17:27 cc#954
-fix2-CC-PINTRIGGER               71.8     23.6  2026-12-07T20:17:24 cc#953
+== EXCLUDED - written today (26 lanes, 45.27 GB)
+  fix2-ONB-STUBCLEAN             23298.4 MB  idle   9.9 h  2026-12-08T11:19:42 unt 0    mod 2    openclaw-onboarding#4186:MERGED
+  fix2-ONB-SOPGATE                6763.7 MB  idle  18.8 h  2026-12-08T02:26:06 unt 1145 mod 0    openclaw-onboarding#4170:MERGED
+  fix2-ONB-UNIFYORDER             2342.0 MB  idle  16.9 h  2026-12-08T04:16:36 unt 0    mod 0    openclaw-onboarding#4180:MERGED
+  pins-autohandin                 1668.0 MB  idle  11.9 h  2026-12-08T09:17:36 unt 0    mod 0    999-setup#544:MERGED,openclaw-onboarding#4189:MERGED
+  fix3-parity                      834.0 MB  idle  13.6 h  2026-12-08T07:39:02 unt 0    mod 0     local-branch-no-PR: w-fleetfix-pins-newpr
+  F6-999-999                       752.8 MB  idle -893.8 h  2027-01-15T03:00:00 unt 1    mod 0    999-setup#523:MERGED,openclaw-onboarding#4104:MERGED
+  fix2-ONB-FAILINSTALLERS          752.6 MB  idle  20.7 h  2026-12-08T00:28:31 unt 0    mod 0    openclaw-onboarding#4177:MERGED
+  fix2-ONB-FASTUPDATE              700.5 MB  idle   8.4 h  2026-12-08T12:46:50 unt 0    mod 0    openclaw-onboarding#4197:MERGED
+  fix2-ONB-TENANTIDS               627.9 MB  idle  10.1 h  2026-12-08T11:06:56 unt 0    mod 0    openclaw-onboarding#4193:MERGED
+  fix2-ONB-CCLEFTOVERS             589.9 MB  idle  10.8 h  2026-12-08T10:23:55 unt 9    mod 5    openclaw-onboarding#4175:MERGED
+  fix2-ONB-DEPTREE-RECONCILE       589.7 MB  idle   3.8 h  2026-12-08T17:22:50 unt 0    mod 0    openclaw-onboarding#4206:OPEN
+  fix2-ONB-SQLITECAP               589.7 MB  idle   6.2 h  2026-12-08T15:00:05 unt 0    mod 0    openclaw-onboarding#4203:MERGED
+  fix2-ONB-CONSOL-CORE             589.6 MB  idle   3.9 h  2026-12-08T17:20:28 unt 0    mod 0    
+  fix2-ONB-COREFLAG                585.8 MB  idle   6.1 h  2026-12-08T15:07:24 unt 0    mod 0    openclaw-onboarding#4204:OPEN
+  fix2-ONB-CCLEFTOVERS-2           584.9 MB  idle   9.8 h  2026-12-08T11:26:21 unt 0    mod 0    openclaw-onboarding#4195:MERGED
+  fix2-ONB-STUBCLEAN-3             584.8 MB  idle   8.0 h  2026-12-08T13:11:09 unt 0    mod 0    openclaw-onboarding#4199:MERGED
+  fix2-ONB-STUBCLEAN-2             584.8 MB  idle   8.5 h  2026-12-08T12:40:50 unt 0    mod 0    openclaw-onboarding#4196:MERGED
+  fix2-ONB-TENANTPRIVATE           584.7 MB  idle  10.2 h  2026-12-08T11:02:27 unt 0    mod 0    openclaw-onboarding#4192:MERGED
+  onb-4188                         584.6 MB  idle  13.6 h  2026-12-08T07:37:14 unt 0    mod 0    
+  fix2-ONB-STUBMAKERS              584.5 MB  idle  21.1 h  2026-12-08T00:06:28 unt 0    mod 0    openclaw-onboarding#4176:MERGED
+  fix2-BFR-TOOL                    572.0 MB  idle  14.7 h  2026-12-08T06:30:42 unt 2    mod 5    
+  F7-onb                           519.2 MB  idle   2.3 h  2026-12-08T18:53:22 unt 0    mod 0    
+  fix2-CC-DESC-EXACT               430.7 MB  idle  20.0 h  2026-12-08T01:15:53 unt 0    mod 0    blackceo-command-center#959:MERGED
+  fix2-DEPT-SLUG                   428.7 MB  idle  19.6 h  2026-12-08T01:35:25 unt 0    mod 0    blackceo-command-center#955:MERGED
+  fix2-BFR-CLIENTCHECKS            205.0 MB  idle   9.4 h  2026-12-08T11:51:02 unt 2    mod 5    
+  fix2-BFR-MACAPP                    3.5 MB  idle   3.3 h  2026-12-08T17:52:34 unt 0    mod 0    
 
-LIST 2 - merged and idle >=6h but NOT clean: every one holds .hygiene-keep, so HELD (35 lanes, 73.52 GB)
-Trevor's rule 2026-12-06 (SUP-1796552285): never remove a worktree with .hygiene-keep, modified in the last 6 h, or outside the owner's scratch.
-lane                          size_MB   idle_h  newest_eastern      unt    mod    untracked files
-LINK-C-cc                      7493.7     31.8  2026-12-07T12:03:08 4      0      .hygiene-keep, paired-onboarding/
-RV-02-onb                      7427.1     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-FIN-A-onb                      4784.4     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, WHAT.md, lanes
-RV-03-cc                       4390.1     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep
-F9-cc                          3967.6     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-F8-onb                         3777.6     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, proof-init-handoff.log, proof-intakecard-full.log, proof-isolation-entry-fail.log, proof-purpos
-E5-cc                          3293.5     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, tests/unit/block-explanations.test.ts, tests/unit/dec6-e5-stop-support.test.ts, tests/unit/plai
-CORE-07-onb                    3160.3     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py
-CORE-11-onb                    3111.2     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_core11_agent_names.py
-CORE-10-onb                    3108.6     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, tests/unit/core-company-roll-hook.test.sh
-F6-onb                         2254.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-CORE-08-onb                    1871.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-E8-onb                         1869.9     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, shared-utils/owner_approval/test_cc_reply_door.py
-CUST-D-onb                     1868.4     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_cust_d_queue_custom_authoring.py
-RR-E15e-onb                    1868.3     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/dec6-rr-e15e-rescue-rangers-block.test.sh
-CORE-14-onb                    1865.8     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, shared-utils/test_plain_stop.py, tests/unit/test_core14_every_agent_work_block.py
-RR-E15b-onb                    1865.5     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/rescue/RRX-ESC/test_escalate_wording.py
-FIN-D-onb                      1704.7     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-RV-01-onb                      1687.4     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-LINK-H-onb                     1686.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-E7-cc                          1591.5     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-CUST-B-cc                      1586.9     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, pnpm-lock.yaml
-LINK-E-cc                      1559.6     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-E1-cc                          1551.8     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-E11-cc                         1450.1     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, tests/unit/dec6-e4-question-store.test.ts, tests/unit/e11-approval-reminder.test.ts, tests/unit
-E4-cc                           931.9     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-CORE-03-cc                      847.4     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, tests/unit/dec6-core-03-general-department.test.ts, tests/unit/wfc-cust-b-custom-departments-sa
-E12-999                         819.6     31.7  2026-12-07T12:07:24 2      0      .hygiene-keep, launchers/tests/test-claude-nine-waiting-hint.sh
-F8-999-999                      718.7     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
-CORE-01-cc                      379.1     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, tests/unit/core-01-department-head-fallback.test.ts
-CORE-17-cc                      236.0     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, tests/unit/block-explanations.test.ts, tests/unit/core-17-two-owner-messages.test.ts, tests/uni
-CORE-19-cc                      154.3     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/owner-morning-recommendations.test.ts
-RR-E16-cc                       149.8     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/dec6-rr-e16-rescue-page-one-ticket.test.ts
-CORE-20-cc                      149.7     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/core-20-head-names-and-morning-report.test.ts
-CORE-12-cc                      106.9     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+== NOT ELIGIBLE - a PR open, or a local branch with no PR record (81 lanes, 34.57 GB)
+  FIN-A-onb                       4784.4 MB  idle  33.3 h  2026-12-07T11:56:51 unt 3    mod 0    openclaw-onboarding#4100:MERGED local-branch-no-PR: fin-a-fix-r2
+  DONE-D-onb                      4674.7 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 4    openclaw-onboarding#4113:MERGED local-branch-no-PR: dec6/DONE-D-fixr2
+  CORE-15-onb                     2923.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 5    mod 2    openclaw-onboarding#4139:MERGED local-branch-no-PR: fixr2/dec6-CORE-15
+  LINK-B-onb                      2664.4 MB  idle  46.0 h  2026-12-06T23:12:57 unt 0    mod 0    
+  F1-cc                           1869.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    blackceo-command-center#903:MERGED local-branch-no-PR: dec6/F1-check
+  wfc-race                        1753.4 MB  idle  33.1 h  2026-12-07T12:04:58 unt 0    mod 0    openclaw-onboarding#4153:OPEN,openclaw-onboarding#4156:OPEN,openclaw-onboarding#4157:OPEN
+  RR-E15c-onb                     1752.3 MB  idle  33.3 h  2026-12-07T11:56:51 unt 2    mod 0    
+  paired-main                     1211.6 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    openclaw-onboarding#4151:OPEN,openclaw-onboarding#4152:OPEN local-branch-no-PR: fix/paired-acceptance-main-readiness
+  RR-E15a-race                    1169.0 MB  idle  33.3 h  2026-12-07T11:56:51 unt 6    mod 0     local-branch-no-PR: dec6/RR-E15a-race
+  F5-onb+999                      1066.2 MB  idle  33.3 h  2026-12-07T11:54:42 unt 0    mod 0    999-setup#526:OPEN,openclaw-onboarding#4129:OPEN
+  F5-999-526-fix2                  833.7 MB  idle  33.4 h  2026-12-07T11:49:06 unt 0    mod 5    
+  F5-onb                           833.0 MB  idle  33.3 h  2026-12-07T11:56:51 unt 1    mod 0    
+  999-item5-verify                 747.6 MB  idle  33.6 h  2026-12-07T11:35:45 unt 0    mod 0    
+  F3-onb+cc                        636.7 MB  idle  54.8 h  2026-12-06T14:27:12 unt 0    mod 0    blackceo-command-center#905:OPEN,openclaw-onboarding#4112:MERGED
+  FIN-C-onb                        591.1 MB  idle  47.1 h  2026-12-06T22:07:55 unt 0    mod 0    
+  F5-onb-ds                        584.6 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    999-setup#526:OPEN,openclaw-onboarding#4129:OPEN
+  RR-E15a-onb-ds-qc                584.5 MB  idle  33.6 h  2026-12-07T11:36:13 unt 3    mod 0    
+  onb-ten                          584.5 MB  idle  32.8 h  2026-12-07T12:26:26 unt 0    mod 2     local-branch-no-PR: dec6/onb-ten-fix
+  wfc-exact                        584.5 MB  idle  33.3 h  2026-12-07T11:57:19 unt 0    mod 0    
+  wfc-guard                        584.5 MB  idle  33.0 h  2026-12-07T12:14:41 unt 0    mod 0    
+  wfc-guard-r3                     584.5 MB  idle  32.9 h  2026-12-07T12:19:16 unt 0    mod 1     local-branch-no-PR: fix/wfc-guard-main-r3
+  wfc-racer2                       584.5 MB  idle  33.2 h  2026-12-07T12:02:25 unt 0    mod 0    openclaw-onboarding#4155:OPEN
+  fix2-ONB-PINBOT                  584.4 MB  idle  24.9 h  2026-12-07T20:18:34 unt 0    mod 0    openclaw-onboarding#4163:CLOSED
+  F8-onb-redfix2                   584.4 MB  idle  46.1 h  2026-12-06T23:04:12 unt 0    mod 0     local-branch-no-PR: fix/dec6-F8-redfix
+  fix2-f5                          251.4 MB  idle  30.1 h  2026-12-07T15:08:13 unt 0    mod 0    999-setup#526:OPEN,openclaw-onboarding#4129:OPEN
+  fix2-999-PINBOT                  249.3 MB  idle  24.9 h  2026-12-07T20:17:09 unt 0    mod 0    999-setup#540:CLOSED
+  999-join-qc                      249.2 MB  idle  32.7 h  2026-12-07T12:28:27 unt 0    mod 0    
+  F5-999-526-fix3                  249.2 MB  idle  33.3 h  2026-12-07T11:54:11 unt 0    mod 4    
+  F5-999-526-qc                    249.2 MB  idle  32.9 h  2026-12-07T12:16:18 unt 0    mod 0    999-setup#526:OPEN,openclaw-onboarding#4129:OPEN
+  F8-999-999-ds                    249.2 MB  idle  34.2 h  2026-12-07T11:01:08 unt 0    mod 0    
+  F6-999-999-ds                    249.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    
+  F8-999                           249.2 MB  idle  33.3 h  2026-12-07T11:56:51 unt 0    mod 0    
+  CORE-16-cc                        51.1 MB  idle  45.3 h  2026-12-06T23:53:15 unt 0    mod 0    
+  cc-static-guard                   43.2 MB  idle  33.0 h  2026-12-07T12:15:40 unt 0    mod 0     local-branch-no-PR: fix/cc942-static-guard-core18
+  fix2-cc-631                       43.2 MB  idle  25.1 h  2026-12-07T20:07:42 unt 0    mod 0    blackceo-command-center#631:CLOSED
+  E10-cc-937                        43.2 MB  idle  33.6 h  2026-12-07T11:39:12 unt 0    mod 0    
+  LINK-C-u55                        43.1 MB  idle  24.4 h  2026-12-07T20:50:41 unt 0    mod 0    
+  cc-versioncount                   43.0 MB  idle  33.1 h  2026-12-07T12:07:11 unt 0    mod 0    
+  CORE-17-cc-937                    42.7 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0     local-branch-no-PR: cc937-core17-fix
+  RR-E16-918-antirot                42.7 MB  idle  33.3 h  2026-12-07T11:54:11 unt 0    mod 0    
+  E11-cc-937                        42.7 MB  idle  33.6 h  2026-12-07T11:36:13 unt 0    mod 0    
+  cc-verloc                         42.7 MB  idle  32.8 h  2026-12-07T12:27:41 unt 0    mod 1     local-branch-no-PR: verloc-carry
+  F10-u55                           42.7 MB  idle  32.9 h  2026-12-07T12:16:45 unt 0    mod 0     local-branch-no-PR: dec6/F10-u55
+  CORE-20-cc-931-build              42.7 MB  idle  33.6 h  2026-12-07T11:37:50 unt 0    mod 0    
+  cc-versioncount2                  42.7 MB  idle  33.1 h  2026-12-07T12:07:11 unt 0    mod 0    
+  versioncount                      42.7 MB  idle  33.6 h  2026-12-07T11:36:42 unt 0    mod 0    
+  E10-cc-932-qc                      7.7 MB  idle  33.4 h  2026-12-07T11:51:25 unt 0    mod 0    
+  cc-versioncount2-qc                4.2 MB  idle  33.0 h  2026-12-07T12:16:03 unt 0    mod 0    
+  fix2-onb-mainred                   4.1 MB  idle  30.2 h  2026-12-07T14:58:44 unt 0    mod 0    
+  fix2-link-b                        2.7 MB  idle  30.0 h  2026-12-07T15:14:01 unt 0    mod 0    
+  fix2-cc-join                       1.4 MB  idle  30.0 h  2026-12-07T15:14:37 unt 0    mod 0    
+  skill23-investigate                1.0 MB  idle  33.4 h  2026-12-07T11:51:48 unt 0    mod 0    
+  F3-onb                             0.2 MB  idle  53.2 h  2026-12-06T15:59:39 unt 0    mod 0    
+  onb-item6-verify                   0.2 MB  idle  33.7 h  2026-12-07T11:34:04 unt 0    mod 0    
+  wfc-racer2-qc                      0.1 MB  idle  32.7 h  2026-12-07T12:28:55 unt 0    mod 0    
+  F2-cc-937                          0.0 MB  idle  33.9 h  2026-12-07T11:20:16 unt 0    mod 0    
+  CORE-19-928-cc-937                 0.0 MB  idle  34.0 h  2026-12-07T11:11:59 unt 0    mod 0    
+  E10-cc-932-paired-qc               0.0 MB  idle  33.3 h  2026-12-07T11:56:27 unt 0    mod 0    
+  F5-999                             0.0 MB  idle  34.2 h  2026-12-07T11:00:59 unt 0    mod 0    
+  F5-onb-ds-qc                       0.0 MB  idle  34.3 h  2026-12-07T10:57:42 unt 0    mod 0    
+  F9-898-cc-937                      0.0 MB  idle  33.8 h  2026-12-07T11:22:34 unt 0    mod 0    
+  nine-router-999                    0.0 MB  idle  35.3 h  2026-12-07T09:52:22 unt 0    mod 0    
+  E11-914-cc-937                     0.0 MB  idle  33.9 h  2026-12-07T11:17:47 unt 0    mod 0    
+  F6-999                             0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  F7-999                             0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  F9-cc-937                          0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  KAIZEN-999                         0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  KAIZEN-999-999-ds                  0.0 MB  idle  34.4 h  2026-12-07T10:49:42 unt 0    mod 0    
+  LINK-C-r2-proofs                   0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  LINK-D-onb                         0.0 MB  idle  57.7 h  2026-12-06T11:31:55 unt 0    mod 0    
+  cc-937-investigate                 0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  cc-drift-investigate               0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-cc-f10                        0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-cc-linkc                      0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-cc-linkd                      0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-cc-rre16                      0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-fin-a                         0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  fix2-rr-e15a                       0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  onb-4188-qc                        0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  onb-4193-qc                        0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+  tmp                                0.0 MB  idle 499106.2 h  1969-12-31T19:00:00 unt 0    mod 0    
+
+ELIGIBLE IF TREVOR SAYS GO: 32.48 GB over 37 lanes
+HELD: 85.75 GB over 47 lanes
+Deleting is Part D line 22. Nothing was deleted by this script.
 
 LIST 3 - clones no open unit uses (4, 7.12 GB)
-  onb-fix            5275.7 MB  idle  35.3 h  newest 2026-12-07T08:36:49  registered worktrees 3
-  onb-main-pg        1072.6 MB  idle  33.8 h  newest 2026-12-07T10:03:17  registered worktrees 1
-  cc-fix              831.5 MB  idle  48.0 h  newest 2026-12-06T19:51:31  registered worktrees 1
-  cc-main-pg          107.5 MB  idle  48.3 h  newest 2026-12-06T19:35:47  registered worktrees 1
-  NOT a clone, listed separately: clones/lanes (a copy folder, 626 MB, 0 registered worktrees) - not proposed for deletion.
-  Clones still in use and NOT listed: 999 (0.55 GB), cc (1.93 GB), onb (1.24 GB, written today).
+  onb-fix           5275.7 MB  idle  35.3 h  newest 2026-12-07T08:36:49  registered worktrees 3
+  onb-main-pg       1072.6 MB  idle  33.8 h  newest 2026-12-07T10:03:17  registered worktrees 1
+  cc-fix             831.5 MB  idle  48.0 h  newest 2026-12-06T19:51:31  registered worktrees 1
+  cc-main-pg         107.5 MB  idle  48.3 h  newest 2026-12-06T19:35:47  registered worktrees 1
+  Not a clone, listed separately and not proposed for deletion: clones/lanes (copy folder, 626 MB, 0 worktrees).
+  Clones still used and NOT listed: 999 (0.55 GB), cc (1.93 GB), onb (1.24 GB, written today 07:31).
 
-LIST 4 - old window transcripts of fully merged units (13 workflow dirs, 98.1 MB)
-  session 30042918-69c3-4174-9a6b-eea174de110e, subagents/workflows/
+LIST 4 - old window transcripts of fully merged units (13 workflow dirs, 98.1 MB = 0.10 GB)
   wf_bbbb8d1d-563       17.9 MB  LINK-A,LINK-C,LINK-D,LINK-E,UX-A,RV-03
   wf_e7ec8ffe-69c       15.4 MB  DONE-A,CUST-A,LINK-B,LINK-F,LINK-G,LINK-H
   wf_5f974d3d-6c6       12.8 MB  F1,F2,F9,E1,E3
@@ -121,46 +225,9 @@ LIST 4 - old window transcripts of fully merged units (13 workflow dirs, 98.1 MB
   wf_772af784-211        2.7 MB  F6,F6-999
   wf_b72d8d0f-12d        1.4 MB  RV-03
   wf_3e55b360-b3a        1.0 MB  F4
-  EXCLUDED because their units are open: wf_1e7a0858-1dc (join-cc-1, cc#902), wf_574eb827-e5a (join-cc-1), wf_7fd03e24-807 (join-onb-1, onb#4105)
-  NOT ATTRIBUTABLE (no runs.json entry; 371 dirs, 1099.3 MB): not listed as eligible.
-  Informational, that session's own files: root transcript 88.4 MB; tool-results/ 27.0 MB; workflows/ 5.4 MB; total dir 1.23 GB.
+  EXCLUDED (units open): wf_1e7a0858-1dc 6.9 MB join-cc-1; wf_574eb827-e5a 3.9 MB join-cc-1; wf_7fd03e24-807 7.8 MB join-onb-1
+  Not attributable (no runs.json entry): 371 dirs, 1099.3 MB - not listed as eligible.
+  Informational, that session's own files: root transcript 88.4 MB + tool-results/ 27.0 MB + workflows/ 5.4 MB + subagents/workflows/ 1226.4 MB = 1.23 GB.
 
-EXCLUDED BY NAME - WRITTEN TODAY (26)
-  F6-999-999
-  F7-onb
-  fix2-BFR-CLIENTCHECKS
-  fix2-BFR-MACAPP
-  fix2-BFR-TOOL
-  fix2-CC-DESC-EXACT
-  fix2-DEPT-SLUG
-  fix2-ONB-CCLEFTOVERS
-  fix2-ONB-CCLEFTOVERS-2
-  fix2-ONB-CONSOL-CORE
-  fix2-ONB-COREFLAG
-  fix2-ONB-DEPTREE-RECONCILE
-  fix2-ONB-FAILINSTALLERS
-  fix2-ONB-FASTUPDATE
-  fix2-ONB-SOPGATE
-  fix2-ONB-SQLITECAP
-  fix2-ONB-STUBCLEAN
-  fix2-ONB-STUBCLEAN-2
-  fix2-ONB-STUBCLEAN-3
-  fix2-ONB-STUBMAKERS
-  fix2-ONB-TENANTIDS
-  fix2-ONB-TENANTPRIVATE
-  fix2-ONB-UNIFYORDER
-  fix3-parity
-  onb-4188
-  pins-autohandin
-
-ALSO HELD - PR still open or no merged PR (never list-eligible):
-  F5 (onb#4129, 999#526), F3 cc#905, join-onb-1 onb#4105, join-cc-1 cc#902, paired-main onb#4151/#4152,
-  wfc-race onb#4153/#4156/#4157, wfc-racer2 onb#4155, fix2-ONB-COREFLAG onb#4204, fix2-ONB-DEPTREE-RECONCILE onb#4206, 999#534,
-  and the 35 lanes with no PR record at all (F5-onb, F5-999-526-qc, cc-static-guard, cc-verloc, versioncount, wfc-exact, wfc-guard, wfc-guard-r3, DONE-D-onb, CORE-15-onb, F8-onb-redfix2, RR-E15a-race, ...).
-
-ANOMALIES FLAGGED (do not touch here):
-  - one registered worktree on the INTERNAL disk: /private/var/folders/.../tmp.hAxhCSKwld/pin (onb clone) - Part 0A violation left by the old window
-  - one registered worktree gone: lanes/wfc-guard/mainwt
-  - 65 detached-HEAD worktree entries in candidate lanes; merge proof comes from each lane's branch worktree
-
-Deleting any of this is Part D line 22: Trevor's word. Nothing in this list was deleted, moved or closed by this unit.
+ELIGIBLE IF TREVOR SAYS GO: LIST 1 32.48 GB + LIST 3 7.12 GB + LIST 4 0.10 GB = 39.70 GB
+Everything else listed is HELD. Deleting is Part D line 22 (Trevor's word). Nothing was deleted by this unit.

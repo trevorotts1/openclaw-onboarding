@@ -54,9 +54,10 @@ def repo_roots(lane):
 
 
 def git_status(lane):
-    """Only worktrees whose path is inside THIS lane count. git worktree list reports the
-    whole clone, and one clone serves many lanes; counting a sibling lane's worktree here
-    would borrow its branch and its dirty files."""
+    """Every checkout inside the lane counts: a worktree directory, or an independent
+    clone that lives under the lane (several lanes keep 'base' clones of their own).
+    git worktree list is per-clone and one clone serves many lanes, so its entries are
+    filtered to this lane's own paths before they are read."""
     base = os.path.join(LANES, lane)
     wts, brs = [], []
     for root in repo_roots(lane):
@@ -70,14 +71,18 @@ def git_status(lane):
                 if cur == base or cur.startswith(base + os.sep):
                     wts.append(cur)
                     brs.append(line[7:].replace("refs/heads/", ""))
+        # the clone root itself is a checkout even when git lists it as its own worktree
+        wts.append(root)
+        rb = subprocess.run(["git", "--no-optional-locks", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"],
+                            capture_output=True, text=True, timeout=60)
+        if rb.returncode == 0 and rb.stdout.strip() and rb.stdout.strip() != "HEAD":
+            brs.append(rb.stdout.strip())
     n_unt = n_mod = 0
     seen = set()
     for wt in wts:
-        if wt in seen:
+        if wt in seen or not os.path.isdir(wt):
             continue
         seen.add(wt)
-        if not os.path.isdir(wt):
-            continue
         rs = subprocess.run(["git", "--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"],
                             capture_output=True, text=True, timeout=300)
         for l in rs.stdout.splitlines():
@@ -109,7 +114,25 @@ def main():
         kb = int(r["du_kb"]) if r["du_kb"] else int(int(r["app_bytes"]) / 1024)
         wts, brs, n_unt, n_mod = git_status(lane)
         prs = sorted({"%s#%s:%s" % (rp, num, st) for b in brs for (rp, num, st) in merged.get(b, [])})
-        no_pr_branches = [b for b in brs if not merged.get(b)]
+        # 'main' has no PR by definition; and a local check branch whose head commit is the
+        # head of a branch that does have a merged PR adds nothing unmerged. Everything else
+        # with no PR record holds the lane.
+        merged_heads = set()
+        for b in brs:
+            if merged.get(b):
+                rb = subprocess.run(["git", "--no-optional-locks", "-C", os.path.join(LANES, lane), "rev-parse", b],
+                                    capture_output=True, text=True, timeout=120)
+                if rb.returncode == 0:
+                    merged_heads.add(rb.stdout.strip())
+        no_pr_branches = []
+        for b in brs:
+            if b in ("main", "master") or merged.get(b):
+                continue
+            rb = subprocess.run(["git", "--no-optional-locks", "-C", os.path.join(LANES, lane), "rev-parse", b],
+                                capture_output=True, text=True, timeout=120)
+            if rb.returncode == 0 and rb.stdout.strip() in merged_heads:
+                continue
+            no_pr_branches.append(b)
         all_merged = bool(prs) and all(p.endswith(":MERGED") for p in prs) and not no_pr_branches
         idle = (now - newest) / 3600.0
         rec = {"lane": lane, "kb": kb, "idle_h": round(idle, 1),
@@ -136,6 +159,7 @@ def main():
     dump("LIST 1 merged + clean + idle >=6h (eligible)", tier_a)
     dump("LIST 2 merged + idle but NOT clean - HELD by the .hygiene-keep rule", tier_b)
     dump("EXCLUDED - written today", today)
+    dump("NOT ELIGIBLE - a PR open, or a local branch with no PR record", open_or_nopr)
     print("\nELIGIBLE IF TREVOR SAYS GO: %.2f GB over %d lanes" % (sum(x["kb"] for x in tier_a) / 1048576.0, len(tier_a)))
     print("HELD: %.2f GB over %d lanes" % (sum(x["kb"] for x in tier_b) / 1048576.0, len(tier_b)))
     print("Deleting is Part D line 22. Nothing was deleted by this script.")
