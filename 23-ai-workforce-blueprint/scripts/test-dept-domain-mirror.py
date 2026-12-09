@@ -53,6 +53,14 @@ ASSERTIONS (each also proven to FAIL on injected drift — the NO-WEAKENING bloc
   T10 ONE-SELECTOR every persona-selector-v2.py the repository tracks (git ls-files)
                   resolves to exactly ONE sha256 — the stale department copy F-09
                   removed can never come back and silently re-diverge.
+T11 WS13-UNION  every one of the eleven department ids resolves a non-empty pool equal
+                  to the union of its specialties' pools (WS13, Dec 8, order 5).
+T12 FIVE-MAPS   ALL FIVE persona maps (both build-workforce dept_to_domains copies,
+                  create_role_workspaces DEPT_DOMAIN_HINTS, the selector and its
+                  vendored copy) carry a department row for every one of the eleven
+                  ids, and that row is the union of that map's own specialties' tags.
+                  WS13 item 1: "update all five persona maps in one row" — a map left
+                  out is RED here, and the NO-WEAKENING block proves it.
 
 EXIT: 0 = every assertion (incl. every NO-WEAKENING case) passed; 1 otherwise.
 Usage:
@@ -70,6 +78,10 @@ REPO = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().pare
 SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
 SELECTOR = SCRIPTS / "persona-selector-v2.py"
 BUILDER = SCRIPTS / "build-workforce.py"
+CRW = SCRIPTS / "create_role_workspaces.py"
+VENDORED_SELECTOR = (SCRIPTS.parent / "templates" / "role-library" / "presentations"
+                     / "scripts" / "presentation_job" / "persona_service"
+                     / "resources" / "scripts" / "persona-selector-v2.py")
 INDEX = REPO / "23-ai-workforce-blueprint" / "templates" / "role-library" / "_index.json"
 # The ten department identifiers and their specialties: department-groups.json is the
 # single source department_layout.py reads (department_groups.OUTPUT).
@@ -356,6 +368,87 @@ def check_ws13_generated_union(DEPT, groups):
     return probs
 
 
+FIVE_MAP_NAMES = (
+    "build-workforce.py dept_to_domains #1",
+    "build-workforce.py dept_to_domains #2",
+    "create_role_workspaces.py DEPT_DOMAIN_HINTS",
+    "persona-selector-v2.py DEPT_DOMAIN_TAGS",
+    "vendored persona-selector-v2.py DEPT_DOMAIN_TAGS",
+)
+
+
+def _five_maps():
+    """The five persona maps, by name: both build-workforce dept_to_domains copies,
+    create_role_workspaces DEPT_DOMAIN_HINTS, the selector and its vendored copy.
+    A copy that is absent is returned as None so the caller reports it as LEFT OUT.
+    """
+    build = extract_assign(BUILDER, "dept_to_domains")
+    crw = extract_assign(CRW, "DEPT_DOMAIN_HINTS")
+    vendored = (extract_assign(VENDORED_SELECTOR, "DEPT_DOMAIN_TAGS")
+                if VENDORED_SELECTOR.is_file() else [])
+    return [
+        ("build-workforce.py dept_to_domains #1", build[0] if len(build) > 0 else None),
+        ("build-workforce.py dept_to_domains #2", build[1] if len(build) > 1 else None),
+        ("create_role_workspaces.py DEPT_DOMAIN_HINTS", crw[0] if crw else None),
+        ("persona-selector-v2.py DEPT_DOMAIN_TAGS", extract_assign(SELECTOR, "DEPT_DOMAIN_TAGS")[0]),
+        ("vendored persona-selector-v2.py DEPT_DOMAIN_TAGS", vendored[0] if vendored else None),
+    ]
+
+
+def check_five_maps(groups, maps=None, canonical=None):
+    """T12 FIVE-MAPS (WS13 item 1): all five persona maps carry a department row for
+    every one of the eleven ids, and every one of those rows is the SAME union.
+
+    The canonical union is computed ONE way — from the selector's DEPT_DOMAIN_TAGS
+    specialty entries (the table the no-shrink rule pins) over the specialties
+    department-groups.json assigns to each department, plus the PHYSICAL_HOME join
+    (General Task lives under operations-delivery, so that department really serves
+    its domains). Every map's department row must equal it. That is what "generated
+    from department-groups.json by one function so the five cannot drift" means:
+    the specialty entries stay byte-for-byte as they are and only the department row
+    is derived — from ONE table, not from five differently-shaped ones.
+
+    A map that is missing, or whose row for a department is absent or narrowed, is
+    RED — "one of the five left out" is exactly the drift this test exists to catch.
+    """
+    probs = []
+    maps = maps if maps is not None else _five_maps()
+    canonical = canonical if canonical is not None else extract_assign(SELECTOR, "DEPT_DOMAIN_TAGS")[0]
+    present = {name for name, _ in maps}
+    for required in FIVE_MAP_NAMES:
+        if required not in present:
+            probs.append(f"{required}: map LEFT OUT — all five must carry the department rows")
+    for dept_id, g in sorted(groups.items()):
+        if not isinstance(g, dict):
+            continue
+        want = set()
+        for spec in g.get("specialties") or []:
+            want |= normset(canonical.get(canonical_dept_slug(spec) or spec, []))
+        for identity, home in PHYSICAL_HOME.items():
+            if home == dept_id:
+                want |= normset(canonical.get(canonical_dept_slug(identity) or identity, []))
+        for name, table in maps:
+            if table is None:
+                probs.append(f"{name}: map LEFT OUT (not found in the shipped source)")
+                continue
+            # A department row is keyed by the department ID. `general` is the one id
+            # that canonicalises to a different slug (`general-task`), and that slug is
+            # also General Task's OWN specialty entry, which stays byte-for-byte as it
+            # is — so the department row is looked up by its literal id first, and only
+            # an absent one falls back to the canonical slug.
+            own = table.get(dept_id)
+            if own is None:
+                own = table.get(_dept_slug(dept_id))
+            if own is None:
+                probs.append(f"{name}: no department row for {dept_id!r}")
+            elif normset(own) != want:
+                probs.append(
+                    f"{name}: department {dept_id!r} is {sorted(normset(own))}, not the union "
+                    f"{sorted(want)} (missing {sorted(want - normset(own))}, "
+                    f"extra {sorted(normset(own) - want)})")
+    return probs
+
+
 def check_one_selector_sha(repo: Path):
     """Every tracked persona-selector-v2.py resolves to ONE sha256.
 
@@ -483,6 +576,7 @@ for label, probs in [
     ("T9 GROUP-WALK", check_group_walk(DEPT, GROUPS)),
     ("T10 ONE-SELECTOR", check_one_selector_sha(REPO)),
     ("T11 WS13-UNION", check_ws13_generated_union(DEPT, GROUPS)),
+    ("T12 FIVE-MAPS", check_five_maps(GROUPS)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")
@@ -575,6 +669,18 @@ lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
 expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
 lmut = dict(DEPT); lmut["public-relations"] = ["leadership"]
 expect_catches("GROUP-WALK(leadership-only craft team)", check_group_walk(lmut, GROUPS))
+
+# 10) WS13 item 1: leave ONE of the five maps out -> FIVE-MAPS must fire. This is the
+#     exact defect the check exists for ("update all five persona maps in one row").
+five = _five_maps()
+expect_catches("FIVE-MAPS(one map LEFT OUT)",
+               check_five_maps(GROUPS, maps=five[:4]))
+# and a map whose department row was NARROWED (not regenerated) must fire too.
+narrowed = [(name, dict(tbl) if tbl else tbl) for name, tbl in five]
+_n_name, _n_tbl = narrowed[2]                     # DEPT_DOMAIN_HINTS
+if _n_tbl:
+    _n_tbl["marketing-growth"] = ["marketing"]    # was the five-tag union
+expect_catches("FIVE-MAPS(a department row NARROWED)", check_five_maps(GROUPS, maps=narrowed))
 
 print("=" * 70)
 print(f"RESULTS: {PASS} passed, {FAIL} failed")

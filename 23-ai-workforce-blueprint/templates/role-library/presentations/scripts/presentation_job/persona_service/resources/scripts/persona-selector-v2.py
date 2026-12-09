@@ -3326,6 +3326,12 @@ def main():
     parser.add_argument("--pool-for", default=None, metavar="ID",
                         help="WS13 (Dec 8) checks R2/R3: print the ORDERED persona pool for a specialty or "
                              "department id and exit. Read-only: makes no model call, writes nothing.")
+    # The spec spells the check `--pool-for <id> --json`. --json is an alias for
+    # --format json so that exact command line works; it only selects the output
+    # spelling and is inert everywhere else.
+    parser.add_argument("--json", action="store_true",
+                        help="Alias for --format json (WS13 R2/R3 spells the check "
+                             "`--pool-for <id> --json`).")
     parser.add_argument("--no-record", action="store_true",
                         help="Dry-run / no-persist: skip ALL DB + selection-log writes "
                              "(persona_assignment, persona_selection_log, and the "
@@ -3339,6 +3345,8 @@ def main():
     parser.add_argument("--task-output-file", help="(record-completion) path to task output file")
     parser.add_argument("--task-output", help="(record-completion) inline task output")
     args = parser.parse_args()
+    if getattr(args, "json", False):
+        args.format = "json"
 
     # PRD 1.5: normalise --department to the canonical slug form immediately after
     # parsing, before ANY DB write, stickiness key, or dir lookup.  This ensures
