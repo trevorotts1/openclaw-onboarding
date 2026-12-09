@@ -5863,6 +5863,27 @@ oc_migrate_departments_to_ten() {
     fi
 
     rc=0
+    # WS20-d one-time adoption: a box updated before this fix kept one shared
+    # receipt in the logs folder. When it records THIS tree and this tree has no
+    # receipt yet, copy it in, so the pending job it names is retried on this
+    # very update instead of waiting for the next apply. Only a completed APPLY
+    # receipt is adopted (a refused run moved nothing and needs no receipt).
+    _r6_legacy="${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt"
+    if [ ! -f "$tree/.migrate-departments-to-ten.receipt" ] && [ -f "$_r6_legacy" ]; then
+      python3 - "$_r6_legacy" "$tree/.migrate-departments-to-ten.receipt" "$tree" <<'PY' 2>/dev/null || true
+import json, os, shutil, sys
+src, dst, tree = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.loads(open(src, encoding="utf-8").read())
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(data, dict) or data.get("mode") != "apply" or data.get("refused"):
+    raise SystemExit(0)
+if os.path.realpath(str(data.get("departmentsRoot") or "")) != os.path.realpath(tree):
+    raise SystemExit(0)
+shutil.copyfile(src, dst)
+PY
+    fi
     out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
@@ -5875,8 +5896,13 @@ oc_migrate_departments_to_ten() {
     echo "  [departments] applying the ten-department layout to $tree"
     mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
     rc=0
-    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" \
-          --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
+    # WS20-d (order B6/B7): pass NO receipt path. With no --receipt the migration
+    # writes <tree>/.migrate-departments-to-ten.receipt -- the same per-tree file
+    # --check reads. Naming a shared path here made check and apply use two
+    # different files, so a tree whose re-index never completed was reported
+    # "already" on every later update and the retry could never fire. A second
+    # applied run writes <name>.<stamp> beside it, never over it (WS4-a).
+    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
@@ -5884,7 +5910,7 @@ oc_migrate_departments_to_ten() {
       6) oc_departments_status "workspace-rebind-pending" "$tree"
          echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
          printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
-         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2
+         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: $tree/.migrate-departments-to-ten.receipt). Roll continues." >&2
          # v1.7.0: inside a Docker/VPS container the rebind needs the host watchdog paused by the roll's
          # host relay (bfr-roll.py) or by the operator (OC_ATOMIC_HOST_WATCHDOG=operator-paused).
          if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then

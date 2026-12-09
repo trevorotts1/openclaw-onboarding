@@ -551,15 +551,18 @@ a box back if a move was applied and the client needs the old shape again.
 
 **Every command below runs with the real HOME — this is the client's own box.**
 
-1. Find the receipt. The updater writes it where the roll keeps its logs:
+1. Find the receipt. The updater writes one receipt per tree, inside the tree:
 
    ```
-   ~/.openclaw/logs/migrate-departments-to-ten.receipt
+   <the company's departments tree>/.migrate-departments-to-ten.receipt
    ```
 
-   A manual run defaults to `departments/.migrate-departments-to-ten.receipt`
-   inside the tree. The receipt records every move and the completion digest of
-   versions 1, 2 and 3 BEFORE the migration.
+   That is the same file the update's check step reads, so a later update picks a
+   half-finished move back up. An applied receipt is never overwritten: a second
+   applied run writes `<name>.<stamp>` beside it. A box updated before this
+   change has its receipt at `~/.openclaw/logs/migrate-departments-to-ten.receipt`
+   instead; use that path in step 2 for such a box. The receipt records every
+   move and the completion digest of versions 1, 2 and 3 BEFORE the migration.
 
 2. Roll back. This removes each old-path link, renames every folder back,
    removes department folders left empty, and then proves the completion digest
@@ -567,7 +570,7 @@ a box back if a move was applied and the client needs the old shape again.
 
    ```
    python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py \
-     --rollback --receipt ~/.openclaw/logs/migrate-departments-to-ten.receipt \
+     --rollback --receipt <the company's departments tree>/.migrate-departments-to-ten.receipt \
      --departments <the company's departments tree>
    ```
 
