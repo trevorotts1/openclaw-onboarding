@@ -84,6 +84,66 @@ _migrate_v2() {
   python3 -c "import json;d=json.load(open('$wf'));d['schemaVersion']=2;d.setdefault('departments',{});json.dump(d,open('$wf','w'),indent=2)" 2>/dev/null && _finding "F6" "FIXED" "migrated" || _finding "F6" "FAILED" "migrate failed"
 }
 
+# _heal_flag_from_receipt — order I4 (DEC6 DONE-E, finding DONE-4). A VALID
+# build-state whose interviewComplete was rewritten to false is repaired from
+# the create-only receipt, exactly as `_quarantine` does. Writes only that flag
+# and the receipt path; every other field is carried over (temp-file then
+# rename). No receipt, or the flag already true: nothing is written and today's
+# "OK" line stands.
+_heal_flag_from_receipt() {
+  local wf="$1" outcome
+  outcome=$(python3 - "$wf" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY' 2>/dev/null || echo "SKIP"
+import json, os, sys, tempfile
+state_path, here = sys.argv[1], sys.argv[2]
+for directory in (here,
+                  os.path.join(here, os.pardir, os.pardir, "scripts"),
+                  os.path.join(here, os.pardir, os.pardir, os.pardir, "scripts")):
+    if os.path.isfile(os.path.join(directory, "interview_receipt.py")):
+        sys.path.insert(0, os.path.normpath(directory))
+        break
+else:
+    print("SKIP"); sys.exit(0)
+try:
+    from interview_receipt import read as read_receipt
+    receipt = read_receipt(state_path=state_path)
+except Exception:
+    print("SKIP"); sys.exit(0)
+if not isinstance(receipt, dict):
+    print("SKIP"); sys.exit(0)
+try:
+    with open(state_path, encoding="utf-8") as handle:
+        state = json.load(handle)
+except Exception:
+    print("SKIP"); sys.exit(0)          # an unreadable file is the corrupt path's job
+if not isinstance(state, dict) or state.get("interviewComplete") is True:
+    print("SKIP"); sys.exit(0)
+root = (os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_CONFIG")
+        or os.path.expanduser("~/.openclaw"))
+canonical = os.path.join(os.path.dirname(os.path.abspath(state_path)),
+                         "company-discovery", "interview-completion-receipt.json")
+receipt_path = next((p for p in (canonical, os.path.join(root, ".interview-completion-receipt.json"))
+                     if os.path.isfile(p)), canonical)
+state["interviewComplete"] = True
+state["interviewCompletionReceipt"] = receipt_path
+try:
+    directory = os.path.dirname(os.path.abspath(state_path))
+    handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8")
+    with handle:
+        json.dump(state, handle, indent=2)
+        handle.write("\n")
+    os.replace(handle.name, state_path)
+except Exception:
+    print("FAILED"); sys.exit(0)
+print("HEALED")
+PY
+)
+  case "$outcome" in
+    HEALED) _finding "F6" "FIXED" "interviewComplete repaired from the completion receipt" ;;
+    FAILED) _finding "F6" "FAILED" "could not rewrite ${wf} from the receipt" ;;
+    *) : ;;                            # no receipt / already true: the OK line stands
+  esac
+}
+
 # _agents_list_blocks_upgrade — FALLBACK PRE-UPGRADE GATE for F1.
 #
 # Prints a reason and returns 0 when this box MUST NOT be moved onto a new
@@ -274,7 +334,10 @@ sv=d.get('schemaVersion');print('NO_SCHEMA' if sv is None else ('FUTURE:'+str(sv
     JSON_ERROR) _finding "F6" "CORRUPT" "invalid JSON"; [[ "$_APPLY" -eq 1 ]] && _quarantine "$wf" "invalid JSON" ;;
     NO_SCHEMA) _finding "F6" "STALE" "no schemaVersion"; [[ "$_APPLY" -eq 1 ]] && _migrate_v2 "$wf" ;;
     FUTURE:*) _finding "F6" "WARN" "future";;
-    OK:*) _finding "F6" "OK" "valid sv=${r#OK:}";;
+    OK:*) _finding "F6" "OK" "valid sv=${r#OK:}"
+      # DEC6 DONE-E / order I4: a VALID file whose flag was rewritten to false
+      # is repaired from the create-only receipt, exactly as a quarantine is.
+      [[ "$_APPLY" -eq 1 ]] && _heal_flag_from_receipt "$wf" ;;
     INVALID) _finding "F6" "CORRUPT" "invalid sv";;
     PYTHON_UNAVAILABLE) _finding "F6" "SKIP" "python3 absent";;
   esac

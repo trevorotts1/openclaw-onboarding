@@ -44,10 +44,12 @@
   },
   "d4_timer_refire": {
     "cron_overfire_multiple": 2,
+    "silence_multiple": 2,
+    "silence_min_hours": 2,
     "wedge_no_progress_ticks": 3,
     "handoff_file_age_hours": 6,
     "gateway_port": 18789,
-    "_source": "Cron fires > 2x declared cadence = P1 (a job OpenClaw's own scheduler has already auto-disabled or is backing off is evidence only, never a finding); healthy-probe-but-no-progress 3 ticks = P1 wedge (agent.run.started with zero agent.run.finished from `openclaw audit --kind agent_run`); an orphan listener on :18789 = P1 ONLY when the listener pid differs from the pid the gateway's own supervisor reports (macOS `launchctl list` label ai.openclaw.gateway; Linux `systemctl --user show -p MainPID`) AND that supervisor pid is alive. NEVER read from gateway-supervisor-restart-handoff.json: October keeps the handoff in SQLite, and a leftover July file named a dead pid and raised a false P1 every 15 minutes. Inside docker, or with the supervisor pid unreadable: UNDETERMINED, nothing raised. handoff_file_age_hours is retained for config compatibility and is no longer read."
+    "_source": "Cron fires > 2x declared cadence = P1 (a job OpenClaw's own scheduler has already auto-disabled or is backing off is evidence only, never a finding); healthy-probe-but-no-progress 3 ticks = P1 wedge (agent.run.started with zero agent.run.finished from `openclaw audit --kind agent_run`); an orphan listener on :18789 = P1 ONLY when the listener pid differs from the pid the gateway's own supervisor reports (macOS `launchctl list` label ai.openclaw.gateway; Linux `systemctl --user show -p MainPID`) AND that supervisor pid is alive. NEVER read from gateway-supervisor-restart-handoff.json: October keeps the handoff in SQLite, and a leftover July file named a dead pid and raised a false P1 every 15 minutes. Inside docker, or with the supervisor pid unreadable: UNDETERMINED, nothing raised. handoff_file_age_hours is retained for config compatibility and is no longer read. UNDER-FIRE (order R4, the 2026-12-07 incident: nine governing loops went silent at 12:29 PM and nothing alarmed for about 40 hours): a recurring job whose last fire is older than max(silence_multiple x its own period, silence_min_hours) raises LP-D4 at P2, tier 2 (alert, never auto-fix - restarting a dead loop is an owner/agent decision). silence_multiple=2 mirrors the over-fire multiple so one period of jitter never alarms; silence_min_hours=2 keeps a */15 loop from alarming until it has missed about 8 fires, and uses the RAW period (never the 1/day over-fire floor, which would call every normal week 'silent'). An unknown last-fire age is never a finding."
   },
   "d5_transcript_poison": {
     "gap_records": 3,
