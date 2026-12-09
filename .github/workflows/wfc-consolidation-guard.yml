@@ -46,6 +46,9 @@ jobs:
         run: python3 -B 23-ai-workforce-blueprint/scripts/test_generate_how_to_use_docs.py
       - name: SOP catalogs
         run: python3 -B 23-ai-workforce-blueprint/scripts/test_sop_catalogs.py
+      # WS12: every procedure file's home, proved per file (h1 to h7).
+      - name: SOP files home
+        run: python3 -B 23-ai-workforce-blueprint/scripts/test_sop_files_home.py
       - name: WF-13 layout equivalence
         run: python3 -B 23-ai-workforce-blueprint/scripts/test_wf13_layout_equivalence.py
       - name: WF-12 scripts work in both layouts

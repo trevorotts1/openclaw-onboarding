@@ -6476,6 +6476,64 @@
   }
  },
  {
+  "name": "sop-files-home",
+  "was": "(new, WS12 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
+    ]
+   }
+  }
+ },
+ {
   "name": "qc-cost-gate-guard",
   "was": "qc-cost-gate-guard.yml",
   "script": "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh",
