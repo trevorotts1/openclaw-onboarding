@@ -617,8 +617,8 @@ class Converter(unittest.TestCase):
         ids = [row.get("id") for row in receipt.get("added") or []]
         self.assertEqual(len(ids), len(set(ids)), "added recorded a head twice: %r" % (ids,))
 
-    # ── c15 ─────────────────────────────────────────────────────────────────
-    def test_c15_add_gives_each_head_its_own_files(self):
+    # ── c16 (c15 was taken by the ROW A2 delete-proof test) ─────────────────
+    def test_c16_add_gives_each_head_its_own_files(self):
         """A11: a head must get the files that tell it to work from SOPs.
 
         On main, ``_head_own_files`` passed the department SLUG to
@@ -629,7 +629,7 @@ class Converter(unittest.TestCase):
         personas. This asserts the files exist and name the department's
         procedure and persona duties.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c16")
         self.set_jobs(self.jobs())
         proc = self.run_conv(root, "--apply", "--phase", "add")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
