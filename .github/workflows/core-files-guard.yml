@@ -17,6 +17,7 @@ on:
       - '23-ai-workforce-blueprint/scripts/core_files.py'
       - '23-ai-workforce-blueprint/scripts/test_core_files.py'
       - '23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py'
+      - '23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py'
       - '23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py'
       - '23-ai-workforce-blueprint/scripts/core_agent_files.py'
       - '23-ai-workforce-blueprint/scripts/test_core_agent_files.py'
@@ -59,6 +60,7 @@ jobs:
           python3 -I -B -m py_compile 23-ai-workforce-blueprint/scripts/core_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_agent_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_roster.py

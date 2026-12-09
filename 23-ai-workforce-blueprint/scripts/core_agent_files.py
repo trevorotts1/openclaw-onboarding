@@ -282,9 +282,14 @@ def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time"
     merged = _replace_between(current, CEO_BLOCK, rendered)
     if merged is None:
         merged = current.rstrip("\n") + "\n\n" + rendered
-    # Never fail on text the client already had: only new growth is budgeted.
-    enforce(CEO_RULE_REGION.sub("", merged),
-            max(CEO_SOUL_LIMIT, ceo_soul_size(current)), soul_path)
+    # Only the generated block is budgeted. Text the client already had is
+    # never the reason the block is missing (order A8: "the CEO block was never
+    # written" -- on a box whose own SOUL already runs past the limit, the old
+    # max(limit, current) test refused every stamp, so the two owner tools were
+    # never named). A SOUL already over its limit is reported with its own-text
+    # size by core_files.py, exactly as an over-limit IDENTITY is; it is not
+    # refused here and never cut.
+    enforce(rendered, CEO_SOUL_LIMIT, soul_path)
     if merged == current:
         return "unchanged"
     soul_path.write_text(merged, encoding="utf-8")

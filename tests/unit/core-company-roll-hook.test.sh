@@ -65,11 +65,15 @@ case "${1:-} ${2:-}" in
 import json, os, sys
 box = os.environ["OC_FAKE_BOX"]
 params = json.loads(sys.argv[1])
+if not isinstance(params, dict) or "agentId" not in params:
+    # the real gateway answers exactly this, and removes nothing
+    print("Gateway call failed: invalid agents.delete params: must have required property 'agentId'")
+    raise SystemExit(1)
 path = os.path.join(box, "openclaw.json")
 cfg = json.load(open(path))
 entries = (cfg.get("agents") or {}).get("entries") or {}
 # The real schema is {agentId: NonEmptyString, deleteFiles?: bool}. A caller
-# sending {"id": ...} is invalid params on the live gateway — never accept it
+# sending {"id": ...} is invalid params on the live gateway \u2014 never accept it
 # here, or a real defect passes this test.
 agent = params.get("agentId")
 if not agent:
@@ -81,7 +85,8 @@ if agent in entries:
     cfg["bindings"] = [b for b in (cfg.get("bindings") or [])
                        if str(b.get("agentId") or "") != agent]
     json.dump(cfg, open(path, "w"), indent=2)
-    print("deleted"); raise SystemExit(0)
+    print("{\"ok\": true, \"agentId\": \"%s\"}" % params["agentId"])
+    raise SystemExit(0)
 print("no such agent"); raise SystemExit(1)
 ' "${5:-{\}}" ; exit $? ;;
       *) echo "unknown method: $method" >&2; exit 2 ;;

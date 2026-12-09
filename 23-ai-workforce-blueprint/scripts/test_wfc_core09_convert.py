@@ -77,10 +77,9 @@ def save(path, value):
 
 args = sys.argv[1:]
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
-    # The real 2026.12.5 build prints NO agents.delete here. It still offers
-    # `openclaw agents delete` (handled below), which is the signal the
-    # converter must accept (A1: a real box was retire-pending forever).
-    print("methods: health, agents.list")
+    # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
+    # while still offering `openclaw agents delete` (handled below).
+    print("Usage: openclaw gateway call [options] <method>")
     raise SystemExit(0)
 if args[:2] == ["gateway", "call"] and len(args) >= 3:
     method = args[2]
@@ -89,6 +88,9 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
         raise SystemExit(0)
     if method == "agents.delete":
         params = json.loads(args[args.index("--params") + 1])
+        if not isinstance(params, dict) or "agentId" not in params:
+            print("Gateway call failed: invalid agents.delete params: must have required property 'agentId'")
+            raise SystemExit(1)
         cfg = load(CFG)
         entries = (cfg.get("agents") or {}).get("entries") or {}
         # The real schema is {agentId: NonEmptyString, deleteFiles?: bool}.
@@ -501,6 +503,38 @@ class Converter(unittest.TestCase):
         self.assertIn("openclaw-unavailable", line)
         self.assertEqual(sha_tree(root), before)
 
+    # ── c15 ─────────────────────────────────────────────────────────────────
+    def test_c15_delete_proof_reads_the_build_not_a_help_page(self):
+        """ROW A2: the real build prints no method names in `gateway call --help`.
+
+        The probe must pass on a build whose --help is usage only and whose
+        agents.delete answers "invalid ... required property 'agentId'" for
+        empty params (that is the measured OpenClaw 2026.12.5 answer), and the
+        real delete must send agentId, not id.
+        """
+        root = self.copy_tree("c15")
+        sys.path.insert(0, str(HERE))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cc15", str(CONVERTER))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(self.stub) + os.pathsep + old_path
+        os.environ["STUB_BOX"] = str(root)
+        try:
+            box = module.Box(root)
+            ok, detail = module._proof_agents_delete(box, box.st())
+            self.assertTrue(ok, detail)
+            self.assertIn("agents.delete", detail)
+            # The proof sent no real id: every agent is still on the roster.
+            self.assertIn("dept-graphics", self.entries(root))
+            # The delete path sends agentId (the closed schema rejects "id").
+            good, detail = module.gateway_delete("dept-podcast")
+            self.assertTrue(good, detail)
+            self.assertNotIn("dept-podcast", self.entries(root))
+        finally:
+            os.environ["PATH"] = old_path
+
     # ── c9 ──────────────────────────────────────────────────────────────────
     def test_c9_rollback_restores_entries_bindings_jobs(self):
         root = self.copy_tree("c9")
@@ -627,7 +661,7 @@ class Converter(unittest.TestCase):
         personas. This asserts the files exist and name the department's
         procedure and persona duties.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c17")
         self.set_jobs(self.jobs())
         proc = self.run_conv(root, "--apply", "--phase", "add")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
