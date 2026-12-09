@@ -970,6 +970,10 @@ MANAGED_RECONCILE_CRONS=(
   # (scripts/agent-transcript-cleanup.py). Listed here so an existing copy born
   # announce+last is silenced, in lockstep with the registrar and the audit list.
   "agent-transcript-cleanup"
+  # Every-30-minutes copy of Claude session transcripts to the portable drive
+  # (scripts/transcripts-to-drive.py, order R23). Same reason: silence an
+  # existing copy born announce+last, in lockstep with the registrar and the audit.
+  "transcripts-to-drive"
 )
 
 # Emit one TSV row per managed cron that currently exists, with the fields the
@@ -1354,6 +1358,13 @@ main() {
   # job archives rows before deleting, stops after 5 minutes and resumes next day.
   _ensure_health_cron "agent-transcript-cleanup" "30 4 * * *" "agent-transcript-cleanup.sh" "America/New_York" || fails=$((fails + 1))
 
+  # ── TRANSCRIPTS TO DRIVE (R23): every 30 minutes, copy Claude session transcripts ──
+  # R23: "transcripts copied to the drive every 30 minutes" (the audit found the folder empty after the
+  # Dec 7 home-folder wipe destroyed the record). COMMAND kind: no model, no delivery, never messages
+  # anyone. Incremental (only changed files), atomic per file, never deletes. Skips quietly on a box
+  # with no drive folder set (a client box has none; the copy is an operator-Mac job).
+  _ensure_health_cron "transcripts-to-drive" "*/30 * * * *" "transcripts-to-drive.sh" || fails=$((fails + 1))
+
   # ── GHL TOKEN LIVENESS (Skills 44 + 46) ─────────────────────────────────────
   # Daily at 08:00 UTC: checks if the client's GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN
   # is still exchangeable at securetoken.googleapis.com. On INVALID, the check
@@ -1376,7 +1387,8 @@ main() {
   for _n in "workforce-build-resume" "interview-nudge" "closeout-readiness-watchdog" "closeout-resume" \
             "index-model-drift-check" "orphan-temp-sweep" "disk-usage-alert" "pre-july14-embed-migrate" \
             "toolsearch-drift-guard" "agent-browser-reaper" "ghl-token-liveness" \
-            "bootstrap-validate-daily" "bootstrap-compact-weekly" "memory-guard" "agent-transcript-cleanup"; do
+            "bootstrap-validate-daily" "bootstrap-compact-weekly" "memory-guard" "agent-transcript-cleanup" \
+            "transcripts-to-drive"; do
     _cron_present "$_n" && present="${present}${_n} "
   done
   present="${present% }"  # trim trailing space

@@ -6474,5 +6474,39 @@
     ]
    }
   }
+ },
+ {
+  "name": "transcripts-to-drive",
+  "was": "(new, transcripts-to-drive)",
+  "script": "scripts/ci/fast-guards.d/transcripts-to-drive.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
+    ]
+   }
+  }
  }
 ]
