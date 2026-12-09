@@ -282,10 +282,12 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    converted=converted_department_counts(state)
-    if converted is not None:
-        if converted[0]!=converted[1]:missing.append('departments')
-    elif not isinstance(depts,list) or not depts or any(not isinstance(d,dict) or d.get('status') not in ('done',) for d in depts):missing.append('departments')
+    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status') in ('done',) for d in depts)
+    if not legacy_ok:
+        # Legacy all-done rule stays the contract; the converted-tree count can
+        # only rescue a record that the legacy rule rejects (converted boxes).
+        converted=converted_department_counts(state)
+        if converted is None or converted[0]!=converted[1]:missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
     evidence=state.get('buildArtifactVerification') or {}
     if evidence.get('inputDigest')!=input_digest(state,evidence.get('inputDigestVersion',1)):missing.append('changed-inputs')
