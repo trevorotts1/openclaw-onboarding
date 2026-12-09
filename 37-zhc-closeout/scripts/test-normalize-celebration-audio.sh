@@ -96,12 +96,11 @@ if [[ -n "$BEFORE" && -n "$AFTER" ]] && awk -v b="$BEFORE" -v a="$AFTER" 'BEGIN{
 else
   fail "audio did not get substantially louder (${BEFORE} -> ${AFTER} LUFS)"
 fi
-if [[ -n "$AFTER" ]] && awk -v a="$AFTER" -v t=-16 'BEGIN{d=a-t; if(d<0)d=-d; exit (d>2.5)}'; then
+if [[ -n "$AFTER" ]] && awk -v a="$AFTER" -v t=-16 'BEGIN{d=a-t; if(d<0)d=-d; exit !(d>2.5)}'; then
   fail "result ${AFTER} LUFS is outside -16 +/- 2.5 LUFS (the phone-loudness target)"
 else
   pass "result ${AFTER} LUFS is within -16 +/- 2.5 LUFS"
 fi
-
 # ---- 3. picture not re-encoded ----
 VCODEC=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$QUIET")
 [[ "$VCODEC" == "h264" ]] && pass "video stream survives untouched (codec $VCODEC)" \
