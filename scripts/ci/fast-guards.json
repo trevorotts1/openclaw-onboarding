@@ -730,6 +730,7 @@
     "paths": [
      "32-command-center-setup/scripts/guard-department-runtime-parity.py",
      "32-command-center-setup/scripts/test_guard_department_runtime_parity.py",
+     "32-command-center-setup/scripts/test_guard_department_runtime_parity_core.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "shared-utils/resolve_db.py",
      "shared-utils/canonical_slug.py",
@@ -744,6 +745,7 @@
     "paths": [
      "32-command-center-setup/scripts/guard-department-runtime-parity.py",
      "32-command-center-setup/scripts/test_guard_department_runtime_parity.py",
+     "32-command-center-setup/scripts/test_guard_department_runtime_parity_core.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "shared-utils/resolve_db.py",
      "shared-utils/canonical_slug.py",
