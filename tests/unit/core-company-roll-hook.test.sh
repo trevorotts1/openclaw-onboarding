@@ -51,6 +51,13 @@ box="${OC_FAKE_BOX:?}"
 case "${1:-} ${2:-}" in
   "gateway call")
     method="${3:-}"
+    # The real 2026.12.5 build lists only health/status/system-presence/cron.*
+    # in `gateway call --help`; agents.delete is a registered method but is
+    # NOT printed there (A1, measured on the operator Mac 2026-12-09).
+    if [ "$method" = "--help" ]; then
+      echo "method (health/status/system-presence/cron.*)"
+      exit 0
+    fi
     case "$method" in
       health) echo '{"ok": true}'; exit 0 ;;
       agents.delete)
@@ -65,8 +72,18 @@ if not isinstance(params, dict) or "agentId" not in params:
 path = os.path.join(box, "openclaw.json")
 cfg = json.load(open(path))
 entries = (cfg.get("agents") or {}).get("entries") or {}
-if params.get("agentId") in entries:
-    del entries[params["agentId"]]
+# The real schema is {agentId: NonEmptyString, deleteFiles?: bool}. A caller
+# sending {"id": ...} is invalid params on the live gateway \u2014 never accept it
+# here, or a real defect passes this test.
+agent = params.get("agentId")
+if not agent:
+    print("invalid params: agentId required"); raise SystemExit(1)
+if params.get("deleteFiles") is not False:
+    print("refused: deleteFiles must be false on this box"); raise SystemExit(1)
+if agent in entries:
+    del entries[agent]
+    cfg["bindings"] = [b for b in (cfg.get("bindings") or [])
+                       if str(b.get("agentId") or "") != agent]
     json.dump(cfg, open(path, "w"), indent=2)
     print("{\"ok\": true, \"agentId\": \"%s\"}" % params["agentId"])
     raise SystemExit(0)
@@ -74,6 +91,15 @@ print("no such agent"); raise SystemExit(1)
 ' "${5:-{\}}" ; exit $? ;;
       *) echo "unknown method: $method" >&2; exit 2 ;;
     esac ;;
+  "agents delete")
+    # The real 2026.12.5 build ships this subcommand; it is the proof signal
+    # the converter reads (it prunes files, so the converter never calls it).
+    if [ "${3:-}" = "--help" ]; then
+      echo "usage: openclaw agents delete [options] <id>"
+      exit 0
+    fi
+    echo "refused: the converter must not use this path (deleteFiles: true)" >&2
+    exit 3 ;;
   "sessions list") echo '[]'; exit 0 ;;
   "config validate") echo 'ok'; exit 0 ;;
   "cron list") echo '{"jobs": [], "hasMore": false}'; exit 0 ;;
