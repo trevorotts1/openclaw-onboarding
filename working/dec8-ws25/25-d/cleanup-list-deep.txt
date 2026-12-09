@@ -1,0 +1,166 @@
+WS25-d CLEANUP LIST (dry run; nothing deleted). Deeper pass, 2026-12-08 7:35 PM to 8:02 PM Eastern.
+Supersedes nothing: the earlier cleanup-list.txt in this directory stands as its own round; this file answers the same unit with a full walk of every file in every lane.
+
+METHOD
+  merged  : every PR for the lane's branch reads MERGED on GitHub (gh pr list per repo, exact branch name)
+  clean   : git status --porcelain on EVERY registered worktree of the lane returns no line
+  idle 6h : newest mtime of ANY file under the lane >= 6 hours before the read (skipping .git/node_modules/__pycache__/.venv/venv/.next/dist/build/.turbo/coverage)
+  excluded: any lane written at or after 2026-12-08 00:00 Eastern, by name
+  size    : du -sk allocated size at read time
+
+TOTALS
+  lanes read                                          191
+  merged + idle >=6h                                  73   107.83 GB
+  ... of which tree fully clean (LIST 1)              38   34.31 GB
+  ... of which holds .hygiene-keep (LIST 2, HELD)     35   73.52 GB
+  clones no open unit uses (LIST 3)                    4   7.12 GB
+  old-window transcript dirs, fully merged units       13   98.1 MB (0.10 GB)
+  ELIGIBLE IF TREVOR SAYS GO (Part D line 22)             41.53 GB
+  HELD BY THE STANDING WORKTREE RULE                       73.52 GB
+
+LIST 1 - merged, tree fully clean, idle >= 6h (38 lanes, 34.31 GB)
+lane                          size_MB   idle_h  newest_eastern      PRs (merged)
+LINK-A-cc                      2638.4     56.2  2026-12-06T11:40:35 cc#899
+UX-A-cc                        2438.0     31.9  2026-12-07T11:56:51 cc#901
+F1-cc                          1869.3     31.9  2026-12-07T11:56:51 cc#903
+LINK-G-onb                     1860.0     56.4  2026-12-06T11:26:01 onb#4095
+LINK-D-cc                      1706.9     31.9  2026-12-07T11:56:51 cc#897
+fix2-ZHE-DRIFT                 1356.0     21.3  2026-12-07T22:33:43 onb#4172
+DONE-E-onb                     1246.3     31.7  2026-12-07T12:07:24 onb#4116
+DONE-A-onb                     1243.2     56.3  2026-12-06T11:34:20 onb#4096
+fix2-NINEGUARDS                1196.4     20.7  2026-12-07T23:06:29 999#541
+E6-cc                          1086.5     31.9  2026-12-07T11:56:51 cc#907
+999-join                       1061.2     31.5  2026-12-07T12:22:21 999#538
+fix2-onb-pintrigger-r3         1040.0     20.9  2026-12-07T22:54:46 onb#4164
+fix2-ONB-RUNRECORD             1039.5     21.0  2026-12-07T22:52:13 onb#4174
+fix2-ONB-UPDPAUSE              1038.4     22.6  2026-12-07T21:17:10 onb#4166
+fix2-ONB-CCBRANCH              1037.2     22.5  2026-12-07T21:18:36 onb#4168
+fix2-ONB-CLOSEOUT              1036.6     23.2  2026-12-07T20:40:53 onb#4167
+fix2-ONB-PINTRIGGER            1036.5     22.7  2026-12-07T21:07:45 onb#4164
+fix2-ONB-TESTFIX               1036.5     23.5  2026-12-07T20:19:52 onb#4165
+F7-onb+999                      985.0     51.4  2026-12-06T16:29:15 999#524,onb#4115
+F4-onb                          910.6     56.8  2026-12-06T11:01:46 999#521,onb#4088
+CUST-C-onb                      670.3     34.3  2026-12-07T09:31:45 onb#4117
+RR-E15f-onb                     626.2     35.5  2026-12-07T08:21:19 onb#4130
+DONE-C-onb                      623.0     31.7  2026-12-07T12:07:24 onb#4111
+LINK-F-onb                      622.8     31.7  2026-12-07T12:07:24 onb#4103
+CORE-04-onb                     622.7     35.6  2026-12-07T08:16:32 onb#4131
+RR-E15d-onb                     622.6     35.2  2026-12-07T08:37:10 onb#4148
+E9-onb                          621.9     31.7  2026-12-07T12:07:24 onb#4092
+CUST-A-onb                      621.9     56.3  2026-12-06T11:33:46 onb#4097
+R-build-skill75-arch            620.2     41.6  2026-12-07T02:17:08 onb#4134
+KAIZEN-999-ds                   612.9     32.3  2026-12-07T11:36:13 999#533
+F7-999-ds                       549.8     32.3  2026-12-07T11:36:13 999#524,onb#4115
+fix2-999-join                   435.9     28.3  2026-12-07T15:34:41 999#538
+F8-999-ds                       271.9     32.3  2026-12-07T11:36:13 999#522,onb#4098
+F6-999-ds                       271.9     32.3  2026-12-07T11:36:13 999#523,onb#4104
+DONE-B-cc                       206.6     51.7  2026-12-06T16:07:17 cc#906
+E2-cc                           124.6     31.9  2026-12-07T11:56:51 cc#908
+fix2-CC-FOLLOWUPS                71.9     23.6  2026-12-07T20:17:27 cc#954
+fix2-CC-PINTRIGGER               71.8     23.6  2026-12-07T20:17:24 cc#953
+
+LIST 2 - merged and idle >=6h but NOT clean: every one holds .hygiene-keep, so HELD (35 lanes, 73.52 GB)
+Trevor's rule 2026-12-06 (SUP-1796552285): never remove a worktree with .hygiene-keep, modified in the last 6 h, or outside the owner's scratch.
+lane                          size_MB   idle_h  newest_eastern      unt    mod    untracked files
+LINK-C-cc                      7493.7     31.8  2026-12-07T12:03:08 4      0      .hygiene-keep, paired-onboarding/
+RV-02-onb                      7427.1     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+FIN-A-onb                      4784.4     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, WHAT.md, lanes
+RV-03-cc                       4390.1     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep
+F9-cc                          3967.6     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+F8-onb                         3777.6     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, proof-init-handoff.log, proof-intakecard-full.log, proof-isolation-entry-fail.log, proof-purpos
+E5-cc                          3293.5     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, tests/unit/block-explanations.test.ts, tests/unit/dec6-e5-stop-support.test.ts, tests/unit/plai
+CORE-07-onb                    3160.3     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py
+CORE-11-onb                    3111.2     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_core11_agent_names.py
+CORE-10-onb                    3108.6     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, tests/unit/core-company-roll-hook.test.sh
+F6-onb                         2254.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+CORE-08-onb                    1871.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+E8-onb                         1869.9     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, shared-utils/owner_approval/test_cc_reply_door.py
+CUST-D-onb                     1868.4     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, 23-ai-workforce-blueprint/scripts/test_wfc_cust_d_queue_custom_authoring.py
+RR-E15e-onb                    1868.3     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/dec6-rr-e15e-rescue-rangers-block.test.sh
+CORE-14-onb                    1865.8     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, shared-utils/test_plain_stop.py, tests/unit/test_core14_every_agent_work_block.py
+RR-E15b-onb                    1865.5     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/rescue/RRX-ESC/test_escalate_wording.py
+FIN-D-onb                      1704.7     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+RV-01-onb                      1687.4     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+LINK-H-onb                     1686.2     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+E7-cc                          1591.5     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+CUST-B-cc                      1586.9     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, pnpm-lock.yaml
+LINK-E-cc                      1559.6     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+E1-cc                          1551.8     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+E11-cc                         1450.1     31.9  2026-12-07T11:56:51 4      0      .hygiene-keep, tests/unit/dec6-e4-question-store.test.ts, tests/unit/e11-approval-reminder.test.ts, tests/unit
+E4-cc                           931.9     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+CORE-03-cc                      847.4     31.9  2026-12-07T11:56:51 3      0      .hygiene-keep, tests/unit/dec6-core-03-general-department.test.ts, tests/unit/wfc-cust-b-custom-departments-sa
+E12-999                         819.6     31.7  2026-12-07T12:07:24 2      0      .hygiene-keep, launchers/tests/test-claude-nine-waiting-hint.sh
+F8-999-999                      718.7     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+CORE-01-cc                      379.1     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, tests/unit/core-01-department-head-fallback.test.ts
+CORE-17-cc                      236.0     31.9  2026-12-07T11:56:51 6      0      .hygiene-keep, tests/unit/block-explanations.test.ts, tests/unit/core-17-two-owner-messages.test.ts, tests/uni
+CORE-19-cc                      154.3     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/owner-morning-recommendations.test.ts
+RR-E16-cc                       149.8     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/dec6-rr-e16-rescue-page-one-ticket.test.ts
+CORE-20-cc                      149.7     31.9  2026-12-07T11:56:51 2      0      .hygiene-keep, tests/unit/core-20-head-names-and-morning-report.test.ts
+CORE-12-cc                      106.9     31.9  2026-12-07T11:56:51 1      0      .hygiene-keep
+
+LIST 3 - clones no open unit uses (4, 7.12 GB)
+  onb-fix            5275.7 MB  idle  35.3 h  newest 2026-12-07T08:36:49  registered worktrees 3
+  onb-main-pg        1072.6 MB  idle  33.8 h  newest 2026-12-07T10:03:17  registered worktrees 1
+  cc-fix              831.5 MB  idle  48.0 h  newest 2026-12-06T19:51:31  registered worktrees 1
+  cc-main-pg          107.5 MB  idle  48.3 h  newest 2026-12-06T19:35:47  registered worktrees 1
+  NOT a clone, listed separately: clones/lanes (a copy folder, 626 MB, 0 registered worktrees) - not proposed for deletion.
+  Clones still in use and NOT listed: 999 (0.55 GB), cc (1.93 GB), onb (1.24 GB, written today).
+
+LIST 4 - old window transcripts of fully merged units (13 workflow dirs, 98.1 MB)
+  session 30042918-69c3-4174-9a6b-eea174de110e, subagents/workflows/
+  wf_bbbb8d1d-563       17.9 MB  LINK-A,LINK-C,LINK-D,LINK-E,UX-A,RV-03
+  wf_e7ec8ffe-69c       15.4 MB  DONE-A,CUST-A,LINK-B,LINK-F,LINK-G,LINK-H
+  wf_5f974d3d-6c6       12.8 MB  F1,F2,F9,E1,E3
+  wf_82b0d231-d76       10.1 MB  F4,F6,F8,E9
+  wf_87dda8bd-f31        9.5 MB  FIN-A,FIN-C,FIN-D,RV-01,RV-02
+  wf_70b493a6-598        7.7 MB  F8,E3,LINK-A,FIN-A,LINK-B,F8-999
+  wf_f6195aaf-fbf        7.0 MB  E1,LINK-C,E9,FIN-D,LINK-H,RV-01
+  wf_5cf527e7-3e8        4.5 MB  F2,LINK-E,LINK-G,RV-02
+  wf_d729c3c8-1e6        4.4 MB  F9,LINK-D,CUST-A,DONE-A
+  wf_f4c538d4-a64        3.7 MB  F9,CUST-A,DONE-A,LINK-D
+  wf_772af784-211        2.7 MB  F6,F6-999
+  wf_b72d8d0f-12d        1.4 MB  RV-03
+  wf_3e55b360-b3a        1.0 MB  F4
+  EXCLUDED because their units are open: wf_1e7a0858-1dc (join-cc-1, cc#902), wf_574eb827-e5a (join-cc-1), wf_7fd03e24-807 (join-onb-1, onb#4105)
+  NOT ATTRIBUTABLE (no runs.json entry; 371 dirs, 1099.3 MB): not listed as eligible.
+  Informational, that session's own files: root transcript 88.4 MB; tool-results/ 27.0 MB; workflows/ 5.4 MB; total dir 1.23 GB.
+
+EXCLUDED BY NAME - WRITTEN TODAY (26)
+  F6-999-999
+  F7-onb
+  fix2-BFR-CLIENTCHECKS
+  fix2-BFR-MACAPP
+  fix2-BFR-TOOL
+  fix2-CC-DESC-EXACT
+  fix2-DEPT-SLUG
+  fix2-ONB-CCLEFTOVERS
+  fix2-ONB-CCLEFTOVERS-2
+  fix2-ONB-CONSOL-CORE
+  fix2-ONB-COREFLAG
+  fix2-ONB-DEPTREE-RECONCILE
+  fix2-ONB-FAILINSTALLERS
+  fix2-ONB-FASTUPDATE
+  fix2-ONB-SOPGATE
+  fix2-ONB-SQLITECAP
+  fix2-ONB-STUBCLEAN
+  fix2-ONB-STUBCLEAN-2
+  fix2-ONB-STUBCLEAN-3
+  fix2-ONB-STUBMAKERS
+  fix2-ONB-TENANTIDS
+  fix2-ONB-TENANTPRIVATE
+  fix2-ONB-UNIFYORDER
+  fix3-parity
+  onb-4188
+  pins-autohandin
+
+ALSO HELD - PR still open or no merged PR (never list-eligible):
+  F5 (onb#4129, 999#526), F3 cc#905, join-onb-1 onb#4105, join-cc-1 cc#902, paired-main onb#4151/#4152,
+  wfc-race onb#4153/#4156/#4157, wfc-racer2 onb#4155, fix2-ONB-COREFLAG onb#4204, fix2-ONB-DEPTREE-RECONCILE onb#4206, 999#534,
+  and the 35 lanes with no PR record at all (F5-onb, F5-999-526-qc, cc-static-guard, cc-verloc, versioncount, wfc-exact, wfc-guard, wfc-guard-r3, DONE-D-onb, CORE-15-onb, F8-onb-redfix2, RR-E15a-race, ...).
+
+ANOMALIES FLAGGED (do not touch here):
+  - one registered worktree on the INTERNAL disk: /private/var/folders/.../tmp.hAxhCSKwld/pin (onb clone) - Part 0A violation left by the old window
+  - one registered worktree gone: lanes/wfc-guard/mainwt
+  - 65 detached-HEAD worktree entries in candidate lanes; merge proof comes from each lane's branch worktree
+
+Deleting any of this is Part D line 22: Trevor's word. Nothing in this list was deleted, moved or closed by this unit.
