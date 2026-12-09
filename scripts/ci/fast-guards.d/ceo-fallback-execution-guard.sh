@@ -19,10 +19,12 @@ trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards ceo-fallback-ex
 export STANDARD_FIRST_ONBOARDING=1
 bash 32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh
 bash 32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh
-# WS3-a (audit row A16): a name the client set is never overwritten (the real
-# script runs against temp boxes; the test needs TMPDIR inside the drive lane
-# on the operator Mac and uses the runner's temp folder in CI).
-TMPDIR="${TMPDIR:-${RUNNER_TEMP:-/tmp}}" python3 -B 32-command-center-setup/scripts/test_materialize_client_name_kept.py
+# WS3-a (audit row A16): a name the client set is never overwritten. The test
+# runs the REAL script against temp boxes. On the operator Mac TMPDIR is the
+# drive lane (Part 0A); on a GitHub runner the test itself falls back to
+# RUNNER_TEMP, which is the only temp root a runner has -- so this line is
+# byte-identical to the workflow's, and the check can actually go green.
+python3 -B 32-command-center-setup/scripts/test_materialize_client_name_kept.py
 ONB_TEST_REGISTRY=list bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
 ONB_TEST_REGISTRY=entries bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
 )

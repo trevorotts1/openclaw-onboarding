@@ -15,7 +15,9 @@ from the shipped table (PRETTY_NAMES plus pretty_name's titlecase rule), never
 a second hand-written copy beside the condition that reads it.
 
 Runs the REAL script against temp boxes built under TMPDIR (Part 0A: nothing is
-written outside the lane; HOME points at the temp box).
+written outside the lane; HOME points at the temp box). On a GitHub runner,
+where there is no drive, it uses RUNNER_TEMP instead (main() gates that on
+GITHUB_ACTIONS) so the check this test carries can actually run in CI.
 
 Discriminator vs main: on main the first fixture's "Tom" becomes "Chief
 Marketing Officer" and the check fails. On this branch it stays "Tom".
@@ -82,8 +84,17 @@ def names(box):
 
 def main():
     lane_tmp = os.environ.get("TMPDIR", "")
-    if not lane_tmp or "/Volumes/mac mini m4/" not in lane_tmp:
-        print("TMPDIR must be inside /Volumes/mac mini m4/ (Part 0A); got %r" % lane_tmp)
+    # Part 0A keeps every run ON THE OPERATOR MAC on the portable drive. A
+    # GitHub runner has no such drive: it sets GITHUB_ACTIONS=true and gives
+    # the job RUNNER_TEMP. There -- and only there -- the runner's own temp
+    # folder is the run root, so the check that carries this fix can actually
+    # run in CI instead of refusing on every Linux job. Everywhere else the
+    # refusal is byte-for-byte what it was.
+    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    if not lane_tmp and in_ci:
+        lane_tmp = os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
+    if not lane_tmp or ("/Volumes/mac mini m4/" not in lane_tmp and not in_ci):
+        print("TMPDIR must be inside /Volumes/mac mini m4/ (Part 0A) outside CI; got %r" % lane_tmp)
         return 2
     root = tempfile.mkdtemp(prefix="ws3a-name-", dir=lane_tmp)
     try:
