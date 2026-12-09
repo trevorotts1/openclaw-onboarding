@@ -1888,26 +1888,6 @@ def _last_index_time(sqlite_file: Path) -> Optional[str]:
         return str(row[0])
 
 
-def _memory_extra_paths(openclaw_json: dict) -> list[str]:
-    """The memory-search extraPaths every agent inherits — the top-level block
-    plus each entry's own block (DEC 8 WS1 item 13 writes the heads' paths here)."""
-    out: list[str] = []
-    top = _memory_search_cfg(openclaw_json).get("extraPaths")
-    if isinstance(top, list):
-        out += [str(p) for p in top if p]
-    entries = ((openclaw_json.get("agents") or {}).get("entries") or {})
-    if isinstance(entries, dict):
-        for entry in entries.values():
-            if not isinstance(entry, dict):
-                continue
-            mem = entry.get("memory")
-            search = mem.get("search") if isinstance(mem, dict) else None
-            paths = search.get("extraPaths") if isinstance(search, dict) else None
-            if isinstance(paths, list):
-                out += [str(p) for p in paths if p]
-    return list(dict.fromkeys(out))
-
-
 def _extra_path_covered(extra: str, sources: list[str], openclaw_root: Optional[Path]) -> bool:
     """Is this configured extraPath represented in the index's own source list?
 
