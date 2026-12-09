@@ -31,6 +31,12 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/zhc-loudness.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+# file_sha <file> -- portable digest (ubuntu CI has sha256sum, macOS has shasum).
+file_sha() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+
 # lufs_of <file> -- integrated loudness via ebur128 (independent of the tool's own meter).
 lufs_of() {
   ffmpeg -hide_banner -nostats -i "$1" -af ebur128 -f null - </dev/null 2>"$WORK/eb.log"
@@ -77,9 +83,9 @@ awk -v d="$dur" 'BEGIN{exit !(d+0 >= 7.5 && d+0 <= 8.5)}' \
   && pass "T1 duration preserved (${dur}s)" || fail "T1 duration changed: ${dur}s"
 
 # T2 -- idempotent: second run leaves the now-normal file byte-for-byte alone.
-sum_before=$(shasum -a 256 "$QUIET" | awk '{print $1}')
+sum_before=$(file_sha "$QUIET")
 out=$(bash "$TARGET" "$QUIET" 2>&1); rc=$?
-sum_after=$(shasum -a 256 "$QUIET" | awk '{print $1}')
+sum_after=$(file_sha "$QUIET")
 [[ "$rc" -eq 0 && "$sum_before" == "$sum_after" ]] \
   && pass "T2 in-band file untouched by a second run (AUDIO_LOUDNESS_OK)" \
   || fail "T2 second run rewrote or failed (rc=$rc, same=$([[ "$sum_before" == "$sum_after" ]] && echo yes || echo no)): $out"
@@ -91,9 +97,9 @@ SIL="$WORK/silent.mp4"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=64x64:d=4:r=10" \
   -f lavfi -i "anullsrc=r=48000:cl=mono" -c:v libx264 -pix_fmt yuv420p \
   -c:a aac -b:a 96k -shortest "$SIL" </dev/null
-sil_sum=$(shasum -a 256 "$SIL" | awk '{print $1}')
+sil_sum=$(file_sha "$SIL")
 out=$(bash "$TARGET" "$SIL" 2>&1); rc=$?
-sil_sum2=$(shasum -a 256 "$SIL" | awk '{print $1}')
+sil_sum2=$(file_sha "$SIL")
 [[ "$rc" -eq 0 ]] && printf '%s' "$out" | grep -q '^AUDIO_SILENT' \
   && pass "T3 silent track reported AUDIO_SILENT, exit 0" || fail "T3 silent track: rc=$rc out=$out"
 [[ "$sil_sum" == "$sil_sum2" ]] && pass "T3 silent file left byte-for-byte untouched" \
@@ -108,9 +114,9 @@ out=$(bash "$TARGET" "$NOA" 2>&1); rc=$?
 
 # T5 -- --check mode: never writes; exit 3 out of band, 0 in band.
 Q2="$WORK/quiet2.mp4"; build_video "$Q2" "volume=-34dB" yes
-q2_sum=$(shasum -a 256 "$Q2" | awk '{print $1}')
+q2_sum=$(file_sha "$Q2")
 out=$(bash "$TARGET" --check "$Q2" 2>&1); rc=$?
-q2_sum2=$(shasum -a 256 "$Q2" | awk '{print $1}')
+q2_sum2=$(file_sha "$Q2")
 [[ "$rc" -eq 3 ]] && pass "T5 --check exits 3 on an out-of-band video" || fail "T5 --check out-of-band exit $rc: $out"
 [[ "$q2_sum" == "$q2_sum2" ]] && pass "T5 --check wrote nothing" || fail "T5 --check rewrote the file"
 out=$(bash "$TARGET" --check "$QUIET" 2>&1); rc=$?
@@ -118,9 +124,9 @@ out=$(bash "$TARGET" --check "$QUIET" 2>&1); rc=$?
 
 # T6 -- the failure path keeps the original: a non-media file is never replaced.
 JUNK="$WORK/junk.mp4"; printf 'not a video at all' > "$JUNK"
-junk_sum=$(shasum -a 256 "$JUNK" | awk '{print $1}')
+junk_sum=$(file_sha "$JUNK")
 out=$(bash "$TARGET" "$JUNK" 2>&1); rc=$?
-junk_sum2=$(shasum -a 256 "$JUNK" | awk '{print $1}')
+junk_sum2=$(file_sha "$JUNK")
 [[ "$junk_sum" == "$junk_sum2" ]] && pass "T6 unreadable input kept byte-for-byte" \
   || fail "T6 unreadable input was modified"
 printf '%s' "$out" | grep -q '^AUDIO_' && pass "T6 failure is reported with an AUDIO_ word" \
