@@ -3,6 +3,13 @@
 ## v13.1.94 - 2026-12-08 - fix(32): the embedding heartbeat probe reads the live database (DEC8 WS14)
 
 - `heartbeat-embedding-probe.py` resolves the Command Center database the way the box itself states it: `dir=` in `<openclaw root>/skills/.command-center-state` first, then the app's own `DASHBOARD_DB_PATH`/`DATABASE_PATH`, then `resolve_db`, then the fixed layouts. A database whose highest migration id is below that checkout's is refused with exit 3 and both levels printed before anything is counted, so a stale sibling can no longer be reported healthy.
+## v13.1.94 - 2026-12-08 - fix(32): a name the client set is never overwritten (spec WS3-a, audit row A16)
+
+- `materialize-dept-agents.sh:807` wrote this script's own title over ANY existing `name` on a box that is not converted (`if existing.get("name") != name and CORE_HEADS is None:`), so every update renamed an agent the client had named. The audit found the live case: an agent renamed "Tom" on an unconverted box. The client's order is that a name they set is never changed on any box.
+- The condition now writes the name only when the current one is empty or absent, or equals the shipped default title for that agent (`name_is_ours`). That list is ONE list generated from the shipped table this file already carries -- `pretty_name` (PRETTY_NAMES for the slugs it lists, titlecase for the rest) -- never a second hand-written copy beside the condition. Any other name is kept, and the run prints `= kept name <id> (<name> is the client's; not rewritten)`.
+- Converted (core-v1) boxes are unchanged: they already kept the client's name and only created one when absent.
+- No model, `thinkingDefault`, provider or budget setting is touched; `workspace`, `agentDir` and the memory-search migrations are unchanged (a stale workspace is still repaired).
+- Test: `32-command-center-setup/scripts/test_materialize_client_name_kept.py`, run against the real script and temp boxes under the lane's `TMPDIR`. It fails on main (`'Tom'` becomes `'Chief Marketing Officer'`; `'Sales'` becomes `'Chief Revenue Officer'`) and passes on this branch. Wired into the `ceo-fallback-execution-guard` fast guard and its path filters.
 
 ## v13.1.93 - 2026-12-08 - fix(32): the parity guard actually finds the build state from --config (spec WS3)
 
