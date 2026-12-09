@@ -711,6 +711,12 @@ def scenario_2(base, report):
         report.check("scenario 2 can run (3.0 STATUS= contract present)", False,
                      "(no STATUS= line: WS1 is not on this branch)")
         return
+    # The contract's table pairs each word with an exit code. A converter that
+    # says `refused` and exits 0 changes what every caller that reads the exit
+    # code believes, so the word alone is not enough.
+    report.check("a refused check exits 2 (spec 3.0's table)",
+                 word == "refused" and probe.returncode == 2,
+                 "(word=%r exit=%s)" % (word, probe.returncode))
     _rc, out = run_pass(home, skills, bin_dir)
     words = {parse_status(out)[0], record_status(skills)}
     report.check("a trailing comma ends refused", "refused" in words,
