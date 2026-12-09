@@ -44,7 +44,18 @@ else
 fi
 OC_JSON="$OC_ROOT/openclaw.json"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Persistent layout: driver delivered to <root>/scripts/, block library to
+# <root>/skills/shared-utils/. Resolve beside driver first, then installed.
 BLOCKS="$SELF_DIR/../shared-utils/operator-notes-blocks.sh"
+if [ ! -f "$BLOCKS" ]; then
+  for _ocn_blocks in "${OC_SKILLS_DIR:-$OC_ROOT/skills}/shared-utils/operator-notes-blocks.sh" \
+                     "${OPENCLAW_ROOT:-$OC_ROOT}/skills/shared-utils/operator-notes-blocks.sh" \
+                     "$HOME/.openclaw/skills/shared-utils/operator-notes-blocks.sh" \
+                     "/data/.openclaw/skills/shared-utils/operator-notes-blocks.sh"; do
+    if [ -f "$_ocn_blocks" ]; then BLOCKS="$_ocn_blocks"; break; fi
+  done
+  unset _ocn_blocks
+fi
 
 _verdict() { echo "OPERATOR-NOTES: $*"; }
 

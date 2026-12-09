@@ -48,6 +48,7 @@ mkbox() { # $1=label $2=operator(1|0) -> prints HOME
 JSON
   if [ "$2" = "1" ]; then printf 'OPERATOR_BOX=1\n' > "$home/.openclaw/secrets/.env"
   else printf 'SOMEKEY=x\n' > "$home/.openclaw/secrets/.env"; fi
+  chmod 600 "$home/.openclaw/secrets/.env"
   printf '%s' "$home"
 }
 

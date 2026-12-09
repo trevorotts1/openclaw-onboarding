@@ -4516,11 +4516,13 @@ unset _BP_LIB
 _OCN_SCRIPT=""
 for _ocn_candidate in "${ONBOARDING_DIR:-}/scripts/operator-core-notes.sh" \
                      "${_FS_SCRIPT_DIR:-}/../scripts/operator-core-notes.sh" \
-                     "$OC_ROOT/skills/scripts/operator-core-notes.sh"; do
+                     "$OC_ROOT/skills/scripts/operator-core-notes.sh" \
+                     "$OC_ROOT/scripts/operator-core-notes.sh" \
+                     "${OC_SKILLS_DIR:-$OC_ROOT/skills}/../scripts/operator-core-notes.sh"; do
   if [ -f "$_ocn_candidate" ]; then _OCN_SCRIPT="$_ocn_candidate"; break; fi
 done
 if [ -n "$_OCN_SCRIPT" ]; then
-  _OCN_OUT="$(bash "$_OCN_SCRIPT" --apply 2>&1)" || true
+  _OCN_OUT="$(OC_SKILLS_DIR="${OC_SKILLS_DIR:-$OC_ROOT/skills}" bash "$_OCN_SCRIPT" --apply 2>&1)" || true
   _OCN_VERDICT="$(printf '%s\n' "$_OCN_OUT" | grep -m1 '^OPERATOR-NOTES:' || true)"
   echo "[apply-fleet-standards] ${_OCN_VERDICT:-(operator notes: no verdict)}"
   unset _OCN_OUT _OCN_VERDICT
