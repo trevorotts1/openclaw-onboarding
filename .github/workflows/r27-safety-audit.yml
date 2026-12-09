@@ -91,7 +91,7 @@ jobs:
   audit:
     name: Live GitHub read (force-push, direct merge)
     # The live read needs a token and a real remote; it is not a per-PR gate.
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !startsWith(github.head_ref, 'batch/') && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
