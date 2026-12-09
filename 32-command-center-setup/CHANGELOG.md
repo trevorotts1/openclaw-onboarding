@@ -10,6 +10,9 @@
 - Converted (core-v1) boxes are unchanged: they already kept the client's name and only created one when absent.
 - No model, `thinkingDefault`, provider or budget setting is touched; `workspace`, `agentDir` and the memory-search migrations are unchanged (a stale workspace is still repaired).
 - Test: `32-command-center-setup/scripts/test_materialize_client_name_kept.py`, run against the real script and temp boxes under the lane's `TMPDIR`. It fails on main (`'Tom'` becomes `'Chief Marketing Officer'`; `'Sales'` becomes `'Chief Revenue Officer'`) and passes on this branch. Wired into the `ceo-fallback-execution-guard` fast guard and its path filters.
+## v13.1.94 - 2026-12-09 - fix(32): interview readiness reads the shared invitation state (order row H11)
+
+- `interview-launch.py` and `verify-tenant-readiness.py` now share the interview-invitation helper in `shared-utils/interview_invitation.py`; covered by `tests/unit/test_interview_invitation.py`.
 
 ## v13.1.93 - 2026-12-08 - fix(32): the parity guard actually finds the build state from --config (spec WS3)
 
