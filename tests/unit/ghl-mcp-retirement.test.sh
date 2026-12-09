@@ -492,6 +492,32 @@ BOX8="$WORK/box8"; make_unfinished "$BOX8"; touch "$BOX8/pm2/app"
 OUT="$(run_as "$BOX8" "" --status)"; S="$(status_of "$OUT")"
 case "$S" in *SERVICE_PRESENT*) pass "(N14) a live pm2 app on an unfinished box is SERVICE_PRESENT, not pending" ;; *) fail "(N14) live surface: '$S'" ;; esac
 
+# ── N15: the success line tells the truth about mcp.servers (ORDER G24, P5#22)
+# The OFFICIAL `ghl-mcp` registration (Tier 1, streamable-http) is PRESERVED by
+# design; only `ghl-community-mcp` is retired. A success line that says "no
+# mcp.servers entry" while the official entry sits in openclaw.json is why a
+# finished retirement read as unfinished on the operator Mac. The line must name
+# the community entry and state the official one is preserved.
+BOX9="$WORK/box9"; make_box "$BOX9"
+OUT="$(run_as "$BOX9" "" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in
+  *"no mcp.servers entry"*) fail "(N15) the success line claims no mcp.servers entry while the official ghl-mcp registration is present -- a finished retirement reads as unfinished" ;;
+  *"no ghl-community-mcp entry"*) pass "(N15) the success line names the community entry, not a blanket 'no mcp.servers entry'" ;;
+  *) fail "(N15) the success line does not say what was verified: '$S'" ;;
+esac
+case "$S" in *official*) pass "(N15b) the success line states the official ghl-mcp registration is preserved" ;; *) fail "(N15b) the success line is silent on the preserved official entry: '$S'" ;; esac
+SV="$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join(sorted(((d.get("mcp") or {}).get("servers") or {}).keys())))' "$BOX9/home/.openclaw/openclaw.json" 2>/dev/null)"
+case "$SV" in
+  *ghl-mcp*) pass "(N15c) control: the official ghl-mcp registration SURVIVES retirement (servers: $SV)" ;;
+  *) fail "(N15c) the official ghl-mcp registration was destroyed by retirement (servers: '$SV')" ;;
+esac
+case "$SV" in
+  *ghl-community-mcp*) fail "(N15d) ghl-community-mcp is still registered after retirement" ;;
+  *) pass "(N15d) ghl-community-mcp is absent after retirement" ;;
+esac
+OUT="$(run_as "$BOX9" "" --status)"; S="$(status_of "$OUT")"
+case "$S" in *RETIRED_VERIFIED_OFF*) pass "(N15e) with the official entry present the box is still RETIRED_VERIFIED_OFF" ;; *) fail "(N15e) status with the official entry present: '$S'" ;; esac
+
 echo ""
 echo "ghl-mcp-retirement: $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ] || exit 1
