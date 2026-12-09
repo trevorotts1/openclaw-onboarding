@@ -23,6 +23,7 @@ Proof (the card, A14):
 Runs on the portable drive only; HOME is never changed.
 """
 import importlib.util
+import types
 import json
 import shutil
 import tempfile
@@ -108,12 +109,10 @@ def build_fixture(root):
 
 class TestMissingOwnFiles(unittest.TestCase):
     def _args(self, module, config, root, state):
-        class Args:
-            config_path = str(config)
-            root = str(root)
-            json = False
-            state = str(state)
-        return Args()
+        # A plain namespace, not a class body: a class body cannot see the
+        # enclosing function's names (the original raised NameError on `root`).
+        return types.SimpleNamespace(config_path=str(config), root=str(root),
+                                     json=False, state=str(state))
 
     def test_creates_17_then_none_then_rolls_back_17(self):
         module = _load()

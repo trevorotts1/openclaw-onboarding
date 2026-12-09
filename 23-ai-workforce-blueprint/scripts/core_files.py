@@ -97,6 +97,22 @@ SHARED_NAMES = ("AGENTS.md", "TOOLS.md", "USER.md")
 OWN_FILES = ("IDENTITY.md", "SOUL.md", "MEMORY.md")
 RECEIPT_NAME = ".core-files.receipt.json"
 
+# WS19-b (DEC8 addendum Part B, status rows A4, A8): one chain of command.
+# The generated sections of every own file must end naming the CEO and no other
+# top agent; a reference in the agent's own text is only reported, never changed.
+LEGACY_BEGIN = "<!-- BEGIN dept-head-identity -->"
+LEGACY_END = "<!-- END dept-head-identity -->"
+CORE05_BLOCK = re.compile(r"<!-- CORE-05:BEGIN ([A-Za-z0-9_-]+) -->")
+CORE05_BEGIN = "<!-- CORE-05:BEGIN %s -->"
+CORE05_END = "<!-- CORE-05:END %s -->"
+REPLACEMENT = "the CEO"
+# "Stephanie (AI CEO)", "Stefanie (AI CEO, #34)".
+TAGGED_TOP = re.compile(
+    r"([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){0,3})\s*\(AI\s+CEO[^)]*\)")
+# "You are Stephanie, the AI CEO."
+SELF_TOP = re.compile(
+    r"\b(?:You are|I am)\s+([A-Z][\w.'’-]*),?\s+the\s+AI\s+CEO\b")
+
 # Where the bloat comes from, with both files and the exact lines that append.
 # --check reports this; --apply never edits either file.
 CAUSE = {
@@ -407,6 +423,209 @@ def own_text_of(text):
 
 
 # --------------------------------------------------------------------------
+# WS19-b: one chain of command (A4, A8)
+# --------------------------------------------------------------------------
+def generated_spans(text):
+    """(start, end) ranges of every generated section, both marker families."""
+    spans = []
+    start = text.find(LEGACY_BEGIN)
+    while start >= 0:
+        stop = text.find(LEGACY_END, start + len(LEGACY_BEGIN))
+        if stop < 0:
+            break
+        spans.append((start, stop + len(LEGACY_END)))
+        start = text.find(LEGACY_BEGIN, stop + len(LEGACY_END))
+    for match in CORE05_BLOCK.finditer(text):
+        end_marker = CORE05_END % match.group(1)
+        stop = text.find(end_marker, match.start())
+        if stop >= 0:
+            spans.append((match.start(), stop + len(end_marker)))
+    span = find_section(text)
+    if span is not None:                      # this tool's own role card
+        spans.append(span)
+    spans.sort()
+    return spans
+
+
+def _inside(offset, spans):
+    return any(start <= offset < stop for start, stop in spans)
+
+
+def _ceo_names(state=None, plan=None):
+    """Every spelling that means the current CEO, from the state and roster."""
+    names = {"ceo", "the ceo", "main"}
+    recorded = None
+    if isinstance(state, dict):
+        company = state.get("company")
+        if isinstance(company, dict):
+            recorded = (company.get("agentNames") or {}).get("ceo")
+    if not recorded and isinstance(plan, dict):
+        recorded = (plan.get("ceo") or {}).get("name")
+    if recorded:
+        names.add(" ".join(str(recorded).lower().split()))
+    return names
+
+
+def _ceo_given_names(ceo_names):
+    out = set()
+    for ceo in ceo_names:
+        if ceo.startswith("ceo"):
+            given = ceo[3:].strip(" -")
+            if given:
+                out.add(given)
+    return out
+
+
+def is_ceo_token(token, ceo_names):
+    """A name that means the current CEO, in any spelling the box records."""
+    name = " ".join(str(token).lower().split())
+    if name in ceo_names:
+        return True
+    core = name
+    for prefix in ("ceo - ", "ceo-", "ceo "):
+        if core.startswith(prefix):
+            core = core[len(prefix):].strip()
+            break
+    if core != name and (not core or core in ceo_names):
+        return True
+    if name == "ceo" or name.startswith("ceo ") or name.startswith("ceo -"):
+        return True
+    return name in _ceo_given_names(ceo_names)
+
+
+def chain_hits(text, ceo_names):
+    """Every old-chain reference, as dicts with offset, line and text."""
+    hits = []
+    for pattern in (TAGGED_TOP, SELF_TOP):
+        for match in pattern.finditer(text):
+            if is_ceo_token(match.group(1), ceo_names):
+                continue
+            hits.append({"offset": match.start(), "end": match.end(),
+                         "line": text.count("\n", 0, match.start()) + 1,
+                         "text": match.group(0)})
+    hits.sort(key=lambda hit: hit["offset"])
+    return hits
+
+
+def split_chain_hits(text, hits):
+    """(generated, own) hit lists, by whether the hit sits in a generated span."""
+    spans = generated_spans(text)
+    generated, own = [], []
+    for hit in hits:
+        (generated if _inside(hit["offset"], spans) else own).append(hit)
+    return generated, own
+
+
+def rewrite_generated(text, hits):
+    """Replace every hit with "the CEO"; every byte outside the hits stays put."""
+    out, cursor = [], 0
+    for hit in sorted(hits, key=lambda h: h["offset"]):
+        if hit["offset"] < cursor:
+            continue
+        out.append(text[cursor:hit["offset"]])
+        out.append(REPLACEMENT)
+        cursor = hit["end"]
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def _chain_ceo_names(state, plan):
+    return _ceo_names(state, plan)
+
+
+def _chain_fix_file(path, ceo_names, stamp):
+    """Rewrite old-chain lines inside generated spans only; report the rest.
+
+    Returns ``(edited, generated_hits, own_hits)``. The whole file is archived
+    byte for byte beside the agent's own content before any write.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    hits = chain_hits(text, ceo_names)
+    if not hits:
+        return False, [], []
+    generated, own = split_chain_hits(text, hits)
+    if not generated:
+        return False, [], own
+    updated = rewrite_generated(text, generated)
+    if updated == text:
+        return False, generated, own
+    archive = path.parent / "identity-archive" / ("CHAIN-%s" % stamp)
+    archive.mkdir(parents=True, exist_ok=True)
+    backup = archive / path.name
+    backup.write_bytes(path.read_bytes())
+    path.write_text(updated, encoding="utf-8")
+    return True, generated, own
+
+
+def chain_scan(config, state, plan, custom):
+    """Per own file: generated and own chain hits, and whether --apply may touch it.
+
+    Only the CEO, a standard department's head and a kept shipped agent are
+    writable; a custom head and any agent outside the roster are reported.
+    """
+    ceo_names = _chain_ceo_names(state, plan)
+    plan_rows, heads, custom_heads, table, live = load_roster(config, state)
+    writable = {"main"}
+    writable |= {head["id"] for head in (plan_rows.get("heads") or ())}
+    writable |= {row["id"] for row in (plan_rows.get("kept") or ())
+                 if row.get("kind") == "agent"}
+    rows = []
+    for real_id, entry in live:
+        ws = workspace_of(entry)
+        if ws is None:
+            continue
+        allowed = str(real_id) in writable
+        for name in OWN_FILES:
+            path = ws / name
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            hits = chain_hits(text, ceo_names)
+            if not hits:
+                continue
+            generated, own = split_chain_hits(text, hits)
+            rows.append({"agent": real_id, "path": path,
+                         "mode": "apply" if allowed else "report",
+                         "generated": generated, "own": own})
+    return rows, ceo_names
+
+
+def _role_card_reports_to_ceo(templates):
+    """The generated role card says "I report to the CEO." (A4)."""
+    table = templates.department_table()["departments"]
+    offenders = []
+    for dept in table.values():
+        card = templates.render_identity("Head Of Card", dept)
+        if "I report to the CEO." not in card:
+            offenders.append("role card lacks 'I report to the CEO.'")
+        return not offenders, offenders
+    return True, []
+
+
+def role_card_says_ceo(templates=None):
+    """WS19-b entry point: the role card reports to the CEO and no other top agent."""
+    templates = templates or _templates()
+    ok, offenders = _role_card_reports_to_ceo(templates)
+    if ok:
+        table = templates.department_table()["departments"]
+        for dept in table.values():
+            card = templates.render_identity("Head Of Card", dept)
+            if chain_hits(card, _ceo_names()):
+                return False, ["role card names another top agent"]
+            break
+    return ok, offenders
+
+
+def ceo_block_status(templates=None):
+    """WS19-b entry point: the CEO's stamped block names the two owner tools (A8)."""
+    templates = templates or _templates()
+    block = templates.render_ceo_soul_block("check")
+    missing = [tool for tool in ("add-department.sh", "--name-set", "core_roster.py")
+               if tool not in block]
+    return not missing, missing
+
+
+# --------------------------------------------------------------------------
 # The role card (requirement 2d)
 # --------------------------------------------------------------------------
 def role_card(kind, dept, display_name):
@@ -589,7 +808,17 @@ def run_check(args):
         "subagents": subagent_list, "subagents_without_hard_list": open_lists,
         "counts": {"agents": len(kinds), "heads": len(heads), "custom": len(custom)},
     }
+    chain_rows, _names = chain_scan(config, state, plan, custom)
+    chain_gen = sum(len(row["generated"]) for row in chain_rows)
+    chain_own = sum(len(row["own"]) for row in chain_rows)
+    ok_card, card_notes = _role_card_reports_to_ceo(_templates())
     if args.json:
+        result["chain"] = {"generated": chain_gen, "own": chain_own,
+                           "rows": [{"agent": row["agent"], "path": str(row["path"]),
+                                     "mode": row["mode"],
+                                     "generated": row["generated"],
+                                     "own": row["own"]} for row in chain_rows],
+                           "role_card_ok": ok_card}
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print("%-30s %-12s %9s %7s  %s" % ("AGENT", "FILE", "SIZE", "LIMIT", "STATE"))
@@ -616,8 +845,25 @@ def run_check(args):
               % (len(subagent_list), open_lists))
         for row in subagent_list:
             print("subagents %-28s %s" % (row["agent"], row["state"]))
+        for row in chain_rows:
+            if row["generated"]:
+                tag = "APPLY" if row["mode"] == "apply" else row["mode"].upper()
+                print("OLD-CHAIN %s generated=%d mode=%s"
+                      % (row["path"], len(row["generated"]), tag))
+                for hit in row["generated"]:
+                    print("  line %d: %s" % (hit["line"], hit["text"]))
+            if row["own"]:
+                print("OWN-TEXT %s own=%d mode=report-untouched"
+                      % (row["path"], len(row["own"])))
+                for hit in row["own"]:
+                    print("  line %d: %s" % (hit["line"], hit["text"]))
+        if not ok_card:
+            for note in card_notes:
+                print("ROLE-CARD %s" % note)
+    print("CORE-FILES: chain_gen=%d chain_own=%d" % (chain_gen, chain_own))
     print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
-    return 1 if (over or missing or not_shared) else 0
+    return 1 if (over or missing or not_shared or chain_gen or chain_own
+                 or not ok_card) else 0
 
 
 def ceo_control_state(config):
@@ -818,6 +1064,29 @@ def run_apply(args):
             receipt["files"] = dict(earlier.get("files") or {})
             receipt["settings"] = list(earlier.get("settings") or [])
     changes = []
+
+    # WS19-b: one chain of command, BEFORE any shrink, so the CHAIN archive
+    # holds the bytes as they were and a rollback returns the file to them.
+    # Only the generated sections of the CEO's, a head's and a kept shipped
+    # agent's own files are rewritten; a reference in the agent's own text is
+    # reported and left byte-identical.
+    chain_rows, chain_names = chain_scan(config, state, plan, custom)
+    chain_changes = []
+    for row in chain_rows:
+        if row["mode"] != "apply" or not row["generated"]:
+            continue
+        edited, generated, own = _chain_fix_file(row["path"], chain_names, stamp)
+        if not edited:
+            continue
+        backup = (row["path"].parent / "identity-archive"
+                  / ("CHAIN-%s" % stamp) / row["path"].name)
+        chain_changes.append(
+            {"agent": row["agent"], "file": str(row["path"]), "action": "chain-rewritten",
+             "generated_rewritten": len(generated), "own_reported": len(own),
+             "backup": str(backup),
+             "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()})
+    receipt["chain"] = chain_changes
+    changes.extend(chain_changes)
 
     # Own files. Only the CEO, each head and General are ever changed.
     for agent_id in sorted(kinds):
@@ -1131,6 +1400,23 @@ def run_rollback(args):
             removed.append(target)
         except OSError as exc:
             failed.append({"file": target, "why": "could not remove: %s" % exc})
+
+    # WS19-b: restore every file a CHAIN archive recorded, verify its sha256.
+    for row in receipt.get("chain") or ():
+        target = row.get("file")
+        backup = row.get("backup")
+        if not target or not backup or not Path(backup).is_file():
+            failed.append({"file": target, "why": "chain backup missing"})
+            continue
+        data = Path(backup).read_bytes()
+        if hashlib.sha256(data).hexdigest() != row.get("sha256"):
+            failed.append({"file": target, "why": "chain backup sha256 differs"})
+            continue
+        Path(target).write_bytes(data)
+        if hashlib.sha256(Path(target).read_bytes()).hexdigest() == row.get("sha256"):
+            restored.append(target)
+        else:
+            failed.append({"file": target, "why": "chain restore could not be verified"})
 
     if receipt.get("settings"):
         raw = Path(args.config_path).read_bytes()

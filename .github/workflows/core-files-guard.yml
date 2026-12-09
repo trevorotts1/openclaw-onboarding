@@ -16,6 +16,8 @@ on:
     paths:
       - '23-ai-workforce-blueprint/scripts/core_files.py'
       - '23-ai-workforce-blueprint/scripts/test_core_files.py'
+      - '23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py'
+      - '23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py'
       - '23-ai-workforce-blueprint/scripts/core_agent_files.py'
       - '23-ai-workforce-blueprint/scripts/test_core_agent_files.py'
       - '23-ai-workforce-blueprint/scripts/core_roster.py'
@@ -53,6 +55,8 @@ jobs:
           export HOME="$(mktemp -d)"
           python3 -I -B -m py_compile 23-ai-workforce-blueprint/scripts/core_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_agent_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_roster.py
           python3 -I -B tests/unit/test_core14_every_agent_work_block.py
