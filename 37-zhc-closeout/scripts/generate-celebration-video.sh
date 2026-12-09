@@ -570,6 +570,25 @@ if [[ ! -s "$LOCAL_MP4" ]]; then
   exit 1
 fi
 
+# ----------------------------------------------------------------------
+# ORDER (Trevor, Dec 9 2026, decision C): H3 renders came back audible but far
+# too quiet (mean about -40 dB). Bring the audio to normal phone loudness
+# (about -16 LUFS) here, before the file is ever uploaded or sent. The
+# normalizer is idempotent (measures first; a file already at target is left
+# byte-identical) and fail-open (a video that cannot be normalized is still
+# sendable; the WARN/INFO line says why). Picture is never re-encoded.
+# ----------------------------------------------------------------------
+NORMALIZER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+if [[ -x "$NORMALIZER" || -f "$NORMALIZER" ]]; then
+  _norm_out="$(bash "$NORMALIZER" "$LOCAL_MP4" 2>>"$LOG_FILE")"; _norm_rc=$?
+  log "INFO" "audio loudness: ${_norm_out:-no output} (rc=$_norm_rc)"
+  if (( _norm_rc != 0 )); then
+    log "WARN" "celebration video audio could not be normalized (rc=$_norm_rc) -- shipping the original file unchanged"
+  fi
+else
+  log "WARN" "normalize-celebration-audio.sh not found beside this script -- audio loudness NOT normalized"
+fi
+
 # Soft-verify it's actually MP4 / ISO Media. We don't fail hard on this
 # because `file` may not be installed on every container - but we log it.
 if command -v file >/dev/null 2>&1; then

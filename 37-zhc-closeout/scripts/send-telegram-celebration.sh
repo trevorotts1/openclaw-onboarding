@@ -410,6 +410,18 @@ elif [[ ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$VIDEO_LOCAL" || ! -s "$V
   failed_messages+=("msg-4-no-url")
 else
   log "INFO" "msg 4: sending celebration video"
+  # ORDER (Trevor, Dec 9 2026, decision C): audio must be at normal phone
+  # loudness (~-16 LUFS) before it is sent. Generation normalizes; this is the
+  # send-time backstop so a video produced by an older generator (or a resume
+  # from an existing file) still lands loud. Idempotent: a file already at
+  # target is left byte-identical. Fail-open: a normalizer failure never blocks
+  # the send -- the log names it.
+  _norm_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+  if [[ -n "$VIDEO_LOCAL" && -s "$VIDEO_LOCAL" && ( -x "$_norm_script" || -f "$_norm_script" ) ]]; then
+    _norm_out="$(bash "$_norm_script" "$VIDEO_LOCAL" 2>>"$LOG_FILE")"; _norm_rc=$?
+    log "INFO" "msg 4: audio loudness: ${_norm_out:-no output} (rc=$_norm_rc)"
+    (( _norm_rc != 0 )) && log "WARN" "msg 4: audio normalization failed (rc=$_norm_rc) -- sending the original file"
+  fi
   if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
     log "INFO" "msg 4: delivered"
     sleep 8

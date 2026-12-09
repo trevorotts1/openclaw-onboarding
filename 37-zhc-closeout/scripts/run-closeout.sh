@@ -258,6 +258,20 @@ _zhc_held_all() {
 
 _zhc_stage_send() {
   local _why="$1" _rc=0 _s _r
+  # ORDER (Trevor, Dec 9 2026, decision C): audio must be at normal phone loudness
+  # (~-16 LUFS) before ANY send. Generation and the sender each normalize; this
+  # gate covers --redeliver and every other path into the sender. Idempotent: a
+  # file already at target is left byte-identical. Fail-open: a failure is
+  # logged, never a block -- a quiet video still beats no video.
+  local _vid _nrm
+  _vid="$(state_get '.celebrationVideoLocalPath')"
+  _nrm="$SKILL_DIR/scripts/normalize-celebration-audio.sh"
+  if [[ -n "$_vid" && "$_vid" != "null" && -s "$_vid" && ( -x "$_nrm" || -f "$_nrm" ) ]]; then
+    local _nout
+    _nout="$(bash "$_nrm" "$_vid" 2>>"$LOG_FILE")"; local _nrc=$?
+    log "INFO" "delivery[$_why]: audio loudness: ${_nout:-no output} (rc=$_nrc)"
+    (( _nrc != 0 )) && log "WARN" "delivery[$_why]: audio normalization failed (rc=$_nrc) -- sending the file unchanged"
+  fi
   # Re-derived on EVERY send, never trusted from an earlier export.
   export ZHC_QUALITY_HELD="$(_zhc_held_all)"
   export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"

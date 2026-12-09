@@ -1205,6 +1205,20 @@ jobs:
           # resolver, and that the anti-faking messageId gate is still intact.
           bash 37-zhc-closeout/scripts/test-closeout-openable-links.sh
 
+      - name: Skill 37 celebration audio loudness (~-16 LUFS before send)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # ORDER (Trevor, Dec 9 2026, decision C): the H3 celebration video's
+          # sound was audible but far too quiet (mean about -40 dB). Every
+          # celebration video's audio is normalized to normal phone loudness
+          # (~-16 LUFS) before it is sent. Three send paths must invoke the
+          # normalizer (generation, sender msg 4, run-closeout delivery gate which
+          # covers --redeliver), a quiet clip must actually reach -16 LUFS by
+          # ffmpeg's own measurement, a second run must be a byte-identical
+          # no-op, and no-audio/missing files must fail open.
+          bash 37-zhc-closeout/scripts/test-normalize-celebration-audio.sh
+
       - name: Skill 23 WS-4 department selection (CEO column + vertical-pack auto-add)
         shell: bash
         run: |
