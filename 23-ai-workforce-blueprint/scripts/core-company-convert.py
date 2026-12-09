@@ -350,15 +350,22 @@ def _ceo_tools_only(before, after):
                 return False
     b_sess = b.get("sessions") if isinstance(b.get("sessions"), dict) else None
     a_sess = a.get("sessions") if isinstance(a.get("sessions"), dict) else None
-    if b_sess is not None and b_sess != a_sess:
-        return False
-    if a_sess is not None:
-        for key in set(b_sess or {}) | set(a_sess):
-            if key != "visibility" and (b_sess or {}).get(key) != a_sess.get(key):
-                return False
-        if b_sess is None and a_sess != {"visibility": "all"}:
+    if b_sess is None and a_sess is not None:
+        if a_sess != {"visibility": "all"}:
             return False
-        if b_sess is not None and "visibility" not in b_sess and a_sess.get("visibility") != "all":
+    elif b_sess is not None:
+        if a_sess is None:
+            return False
+        for key in set(b_sess) | set(a_sess):
+            if key == "visibility":
+                continue
+            if b_sess.get(key) != a_sess.get(key):
+                return False
+        # _ensure_ceo's setdefault only ADDS visibility, never changes one.
+        if "visibility" in b_sess:
+            if b_sess.get("visibility") != a_sess.get("visibility"):
+                return False
+        elif a_sess.get("visibility") != "all":
             return False
     if b.get("agentToAgent") is not None and b.get("agentToAgent") != a.get("agentToAgent"):
         return False
