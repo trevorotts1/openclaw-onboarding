@@ -500,6 +500,29 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         self.assertFalse(self.capture.exists())
     def test_suppressed_message_is_not_acknowledged(self):
         self.assertIsNone(m.acknowledgement({'status':'suppressed','messageId':'1','chatId':'123456789'},'123456789'))
+    def test_form_ready_answer_survives_the_issuers_503(self):
+        # LINK-E live defect: the issuer answers HTTP 503 whenever ANY runtime
+        # prerequisite is missing, even when formReady is true and its own
+        # invitation route would mint a ticket. The sender refused the STATUS
+        # before reading the body, so a real box could not deliver a link its
+        # form could deliver, while both sides' tests stayed green.
+        form_only=dict(self.receipt,ready=False,formReady=True,
+                       missing=['interviewer_runtime_configuration'],
+                       capabilities={'state':True,'localInterviewPrerequisites':False,'enrollment':True})
+        with patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(form_only)+'\n503','')):
+            self.assertEqual(m.resolve_public_origin(self.state,self.env)['origin'],'https://client.example.com')
+        # A 503 that does NOT state formReady is still a refusal: nothing about
+        # the form can be claimed from a body that never mentions it.
+        runtime_only=dict(self.receipt,ready=False,missing=['interviewer_runtime_configuration'])
+        with patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(runtime_only)+'\n503','')):
+            with self.assertRaisesRegex(m.Pending,'readiness HTTP failure'):m.resolve_public_origin(self.state,self.env)
+        # formReady false on a 503 is refused by name, not by status.
+        with patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(dict(form_only,formReady=False))+'\n503','')):
+            with self.assertRaisesRegex(m.Pending,'form not ready'):m.resolve_public_origin(self.state,self.env)
+        # Every other non-200 keeps the old refusal.
+        for status in ('500','502','404'):
+            with self.subTest(status=status),patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(dict(form_only,formReady=True))+'\n'+status,'')) as run:
+                with self.assertRaisesRegex(m.Pending,'readiness HTTP failure'):m.resolve_public_origin(self.state,self.env)
     def test_standard_first_requires_actual_foundation_receipt(self):
         with self.assertRaises(m.Pending):self.resolve(state=dict(self.state,buildType='standard-first'))
         self.assertEqual(self.resolve(state=dict(self.state,buildType='standard-first'),receipt=dict(self.receipt,foundation={'ready':True,'missing':[]}))['origin'],'https://client.example.com')

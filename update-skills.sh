@@ -9335,31 +9335,39 @@ X11EOF
     # WS20 step 4 record: the shared files refresh has now run.
     oc_dec8_record_existing_step shared-files "$([ "$_SHAREDUTILS_STATUS" = "ok" ] && echo ok || echo failed)" "shared-utils refresh (missing:${_SU_MISSING:-none})"
 
-    # U006: ORPHAN DETECTION. The merge-copy above is ADDITIVE (trailing "/."):
-    # it creates/overwrites but never deletes, so a file canonical has RETIRED
-    # stays on the box forever (the _ocs_tree_compare check above only asserts
-    # src ⊆ dest and treats dest supersets as fine). Run the orphan reconciler in
-    # REPORT-ONLY mode (no --apply) so a retired file is LOGGED, never silently
-    # left invisible and never moved during an automated update. Non-fatal: an
-    # orphan report must never withhold the stamp or fail the update. The
-    # operator can quarantine with:
-    #   python3 shared-utils/reconcile-orphan-shared-utils.py \
-    #     --src <canonical>/shared-utils --dest "$SKILLS_DIR/shared-utils" --apply
+    # U006: RETIRED SHIPPED FILES ARE SET ASIDE (N6 DEC9). The merge-copy above is
+    # ADDITIVE (trailing "/."): it creates/overwrites but never deletes, so a file
+    # canonical has RETIRED stays on the box forever (the _ocs_tree_compare check
+    # above only asserts src ⊆ dest and treats dest supersets as fine).
+    #
+    # DEC9: this step now RUNS THE RECONCILER IN APPLY MODE, because "would
+    # quarantine" was the audit's own finding (N6: the removed pick-up helper
+    # still on the Mac). The safety that made
+    # apply unsafe before is now in the tool: a file is quarantined ONLY when its
+    # relative path AND its bytes both match shared-utils/_retired-shared-utils.json
+    # (generated from canonical history). A box-authored file fails the path key;
+    # a client-edited dead file fails the sha key and is reported CONFLICT, kept.
+    # Quarantine MOVES under <skills-dir>/.orphan-shared-utils-quarantine/<ts>/,
+    # restorable with --restore. Non-fatal: never withholds the stamp.
     _SU_ORPHAN_TOOL="$EXTRACTED_DIR/shared-utils/reconcile-orphan-shared-utils.py"
     if [ -f "$_SU_ORPHAN_TOOL" ]; then
       if python3 "$_SU_ORPHAN_TOOL" \
            --src "$EXTRACTED_DIR/shared-utils" \
            --dest "$SKILLS_DIR/shared-utils" \
-           --quarantine-root "$SKILLS_DIR" >&2; then
-        : # clean (no orphans) — nothing to report
+           --ledger "$EXTRACTED_DIR/shared-utils/_retired-shared-utils.json" \
+           --quarantine-root "$SKILLS_DIR" \
+           --apply >&2; then
+        : # clean (no retired files) — nothing to report
       else
         _SU_ORPHAN_RC=$?
-        # rc 10 = orphans found (dry-run); anything else is a tool problem. Both
-        # are advisory here — never fail the update on an orphan report.
-        if [ "$_SU_ORPHAN_RC" -eq 10 ]; then
-          echo "  ! shared-utils has ORPHAN files canonical no longer ships (see report above; run the reconciler with --apply to quarantine)"
+        # rc 4 = a modified dead file / symlink reported and kept; rc 2/5 = tool
+        # or move problem. All advisory here — never fail the update on it.
+        if [ "$_SU_ORPHAN_RC" -eq 4 ]; then
+          echo "  ! shared-utils has a RETIRED file this box modified (kept, see report above)"
+        elif [ "$_SU_ORPHAN_RC" -eq 2 ]; then
+          echo "  ! shared-utils retire step had no usable ledger (advisory; update continues)"
         else
-          echo "  ! shared-utils orphan reconciler exited ${_SU_ORPHAN_RC} (advisory; update continues)"
+          echo "  ! shared-utils retire reconciler exited ${_SU_ORPHAN_RC} (advisory; update continues)"
         fi
       fi
     fi

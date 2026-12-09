@@ -1,0 +1,194 @@
+WS25-d full lane table - all 191 lane dirs, state from GitHub PR reads + git worktree status + full-file mtime walk (2026-12-08 7:35-8:02 PM Eastern)
+lane                         newest_eastern         size_MB state        prs
+999-item5-verify             2026-12-07T11:35:45        n/a no-pr        
+999-join                     2026-12-07T12:22:21     1061.2 MERGED       999#538:MERGED:dec6/F-999-join:clean
+999-join-qc                  2026-12-07T12:28:27        n/a no-pr        
+CORE-01-cc                   2026-12-07T11:56:51      379.1 MERGED       cc#913:MERGED:dec6/CORE-01:clean
+CORE-02-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4127:MERGED:dec6/CORE-02:clean
+CORE-03-cc                   2026-12-07T11:56:51      847.4 MERGED       cc#920:MERGED:dec6/CORE-03:clean
+CORE-04-onb                  2026-12-07T08:16:32      622.7 MERGED       onb#4131:MERGED:dec6/CORE-04:clean
+CORE-05-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4137:MERGED:dec6/CORE-05:clean
+CORE-06-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4145:MERGED:dec6/CORE-06:clean
+CORE-07-onb                  2026-12-07T11:56:51     3160.3 MERGED       onb#4121:MERGED:dec6/CORE-07:clean
+CORE-08-onb                  2026-12-07T11:56:51     1871.2 MERGED       onb#4146:MERGED:dec6/CORE-08:clean
+CORE-09-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4143:MERGED:dec6/CORE-09:clean
+CORE-10-onb                  2026-12-07T11:56:51     3108.6 MERGED       onb#4142:MERGED:dec6/CORE-10:clean
+CORE-11-onb                  2026-12-07T11:56:51     3111.2 MERGED       onb#4122:MERGED:dec6/CORE-11:clean
+CORE-12-cc                   2026-12-07T11:56:51      106.9 MERGED       cc#917:MERGED:dec6/CORE-12:clean
+CORE-13-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4125:MERGED:dec6/CORE-13:clean
+CORE-14-onb                  2026-12-07T11:56:51     1865.8 MERGED       onb#4138:MERGED:dec6/CORE-14:clean
+CORE-15-onb                  2026-12-07T11:56:51        n/a MERGED       onb#4139:MERGED:dec6/CORE-15:clean
+CORE-16-cc                   2026-12-06T23:53:15        n/a no-pr        
+CORE-17-cc                   2026-12-07T11:56:51      236.0 MERGED       cc#934:MERGED:dec6/CORE-17:clean
+CORE-17-cc-937               2026-12-07T11:36:13        n/a no-pr        
+CORE-18-cc                   2026-12-07T11:56:51        n/a MERGED       cc#933:MERGED:dec6/CORE-18:clean
+CORE-19-928-cc-937           2026-12-07T11:11:59        n/a no-git       
+CORE-19-cc                   2026-12-07T11:56:51      154.3 MERGED       cc#928:MERGED:dec6/CORE-19:clean
+CORE-20-cc                   2026-12-07T11:56:51      149.7 MERGED       cc#931:MERGED:dec6/CORE-20:clean
+CORE-20-cc-931-build         2026-12-07T11:37:50        n/a no-pr        
+CUST-A-onb                   2026-12-06T11:33:46      621.9 MERGED       onb#4097:MERGED:dec6/CUST-A:clean
+CUST-B-cc                    2026-12-07T11:56:51     1586.9 MERGED       cc#911:MERGED:dec6/CUST-B:clean
+CUST-C-onb                   2026-12-07T09:31:45      670.3 MERGED       onb#4117:MERGED:dec6/CUST-C:clean
+CUST-D-onb                   2026-12-07T11:56:51     1868.4 MERGED       onb#4123:MERGED:dec6/CUST-D:clean
+DONE-A-onb                   2026-12-06T11:34:20     1243.2 MERGED       onb#4096:MERGED:dec6/DONE-A:clean
+DONE-B-cc                    2026-12-06T16:07:17      206.6 MERGED       cc#906:MERGED:dec6/DONE-B:clean
+DONE-C-onb                   2026-12-07T12:07:24      623.0 MERGED       onb#4111:MERGED:dec6/DONE-C:clean
+DONE-D-onb                   2026-12-07T11:56:51        n/a MERGED       onb#4113:MERGED:dec6/DONE-D:clean; onb#4113:MERGED:dec6/DONE-D:dirty
+DONE-E-onb                   2026-12-07T12:07:24     1246.3 MERGED       onb#4116:MERGED:dec6/DONE-E:clean
+E1-cc                        2026-12-07T11:56:51     1551.8 MERGED       cc#893:MERGED:dec6/E1:clean
+E10-cc                       2026-12-07T11:56:51        n/a MERGED       cc#932:MERGED:dec6/E10:clean
+E10-cc-932-paired-qc         2026-12-07T11:56:27        n/a no-git       
+E10-cc-932-qc                2026-12-07T11:51:25        n/a no-git       
+E10-cc-937                   2026-12-07T11:39:12        n/a no-pr        
+E11-914-cc-937               2026-12-07T11:17:47        n/a no-git       
+E11-cc                       2026-12-07T11:56:51     1450.1 MERGED       cc#914:MERGED:dec6/E11:clean
+E11-cc-937                   2026-12-07T11:36:13        n/a no-pr        
+E12-999                      2026-12-07T12:07:24      819.6 MERGED       999#527:MERGED:dec6/E12:clean
+E2-cc                        2026-12-07T11:56:51      124.6 MERGED       cc#908:MERGED:dec6/E2:clean
+E3-cc                        2026-12-07T11:56:51        n/a MERGED       cc#900:MERGED:dec6/E3:clean; cc#900:MERGED:dec6/E3:dirty
+E4-cc                        2026-12-07T11:56:51      931.9 MERGED       cc#912:MERGED:dec6/E4:clean
+E5-cc                        2026-12-07T11:56:51     3293.5 MERGED       cc#915:MERGED:dec6/E5:clean
+E6-cc                        2026-12-07T11:56:51     1086.5 MERGED       cc#907:MERGED:dec6/E6:clean
+E7-cc                        2026-12-07T11:56:51     1591.5 MERGED       cc#909:MERGED:dec6/E7:clean
+E8-onb                       2026-12-07T11:56:51     1869.9 MERGED       onb#4124:MERGED:dec6/E8:clean
+E9-onb                       2026-12-07T12:07:24      621.9 MERGED       onb#4092:MERGED:dec6/E9:clean
+F1-cc                        2026-12-07T11:56:51     1869.3 MERGED       cc#903:MERGED:dec6/F1:clean
+F10-cc                       2026-12-07T11:56:51        n/a MERGED       cc#910:MERGED:dec6/F10:clean; cc#910:MERGED:dec6/F10:dirty
+F10-u55                      2026-12-07T12:16:45        n/a no-pr        
+F11-onb                      2026-12-07T11:56:51        n/a MERGED       onb#4144:MERGED:dec6/F11:clean
+F12-onb                      2026-12-07T11:56:51        n/a MERGED       onb#4141:MERGED:dec6/F12:clean
+F2-cc                        2026-12-07T12:03:08        n/a MERGED       cc#896:MERGED:dec6/F2:clean; cc#896:MERGED:dec6/F2:dirty
+F2-cc-937                    2026-12-07T11:20:16        n/a no-git       
+F3-onb                       2026-12-06T15:59:39        n/a no-git       
+F3-onb+cc                    2026-12-06T14:27:12        n/a OPEN/CONFLICT cc#905:OPEN:dec6/F3:clean; onb#4112:MERGED:dec6/F3:clean
+F4-onb                       2026-12-06T11:01:46      910.6 MERGED       999#521:MERGED:dec6/F4:clean; onb#4088:MERGED:dec6/F4:clean
+F5-999                       2026-12-07T11:00:59        n/a no-git       
+F5-999-526-fix2              2026-12-07T11:49:06        n/a no-pr        
+F5-999-526-fix3              2026-12-07T11:54:11        n/a no-pr        
+F5-999-526-qc                2026-12-07T12:16:18        n/a OPEN/CONFLICT 999#526:OPEN:dec6/F5:clean; onb#4129:OPEN:dec6/F5:clean
+F5-onb                       2026-12-07T11:56:51        n/a no-pr        
+F5-onb+999                   2026-12-07T11:54:42        n/a OPEN/CONFLICT 999#526:OPEN:dec6/F5:clean; onb#4129:OPEN:dec6/F5:clean
+F5-onb-ds                    2026-12-07T11:36:13        n/a OPEN/CONFLICT 999#526:OPEN:dec6/F5:clean; onb#4129:OPEN:dec6/F5:clean
+F5-onb-ds-qc                 2026-12-07T10:57:42        n/a no-git       
+F6-999                       1969-12-31T19:00:00        n/a no-git       
+F6-999-999                   2027-01-15T03:00:00        n/a MERGED       999#523:MERGED:dec6/F6:clean; onb#4104:MERGED:dec6/F6:clean
+F6-999-999-ds                2026-12-07T11:56:51        n/a no-pr        
+F6-999-ds                    2026-12-07T11:36:13      271.9 MERGED       999#523:MERGED:dec6/F6:clean; onb#4104:MERGED:dec6/F6:clean
+F6-onb                       2026-12-07T11:56:51     2254.2 MERGED       999#523:MERGED:dec6/F6:clean; onb#4104:MERGED:dec6/F6:clean
+F7-999                       1969-12-31T19:00:00        n/a no-git       
+F7-999-ds                    2026-12-07T11:36:13      549.8 MERGED       999#524:MERGED:dec6/F7:clean; onb#4115:MERGED:dec6/F7:clean
+F7-onb                       2026-12-08T18:53:22        n/a no-pr        
+F7-onb+999                   2026-12-06T16:29:15      985.0 MERGED       999#524:MERGED:dec6/F7:clean; onb#4115:MERGED:dec6/F7:clean
+F8-999                       2026-12-07T11:56:51        n/a no-pr        
+F8-999-999                   2026-12-07T11:56:51      718.7 MERGED       999#522:MERGED:dec6/F8:clean; onb#4098:MERGED:dec6/F8:clean
+F8-999-999-ds                2026-12-07T11:01:08        n/a no-pr        
+F8-999-ds                    2026-12-07T11:36:13      271.9 MERGED       999#522:MERGED:dec6/F8:clean; onb#4098:MERGED:dec6/F8:clean
+F8-onb                       2026-12-07T11:56:51     3777.6 MERGED       999#522:MERGED:dec6/F8:clean; onb#4098:MERGED:dec6/F8:clean
+F8-onb-redfix2               2026-12-06T23:04:12        n/a no-pr        
+F9-898-cc-937                2026-12-07T11:22:34        n/a no-git       
+F9-cc                        2026-12-07T11:56:51     3967.6 MERGED       cc#898:MERGED:dec6/F9:clean
+F9-cc-937                    1969-12-31T19:00:00        n/a no-git       
+FIN-A-onb                    2026-12-07T11:56:51     4784.4 MERGED       onb#4100:MERGED:dec6/FIN-A:clean
+FIN-C-onb                    2026-12-06T22:07:55        n/a no-pr        
+FIN-D-onb                    2026-12-07T11:56:51     1704.7 MERGED       onb#4091:MERGED:dec6/FIN-D:clean
+KAIZEN-999                   1969-12-31T19:00:00        n/a no-git       
+KAIZEN-999-999-ds            2026-12-07T10:49:42        n/a no-git       
+KAIZEN-999-ds                2026-12-07T11:36:13      612.9 MERGED       999#533:MERGED:fix/docker-main-red-kaizen-auto-compact-stat:clean
+LINK-A-cc                    2026-12-06T11:40:35     2638.4 MERGED       cc#899:MERGED:dec6/LINK-A:clean
+LINK-B-onb                   2026-12-06T23:12:57        n/a no-pr        
+LINK-C-cc                    2026-12-07T12:03:08     7493.7 MERGED       cc#894:MERGED:dec6/LINK-C:clean
+LINK-C-r2-proofs             1969-12-31T19:00:00        n/a no-git       
+LINK-C-u55                   2026-12-07T20:50:41        n/a no-pr        
+LINK-D-cc                    2026-12-07T11:56:51     1706.9 MERGED       cc#897:MERGED:dec6/LINK-D:clean
+LINK-D-onb                   2026-12-06T11:31:55        n/a no-git       
+LINK-E-cc                    2026-12-07T11:56:51     1559.6 MERGED       cc#895:MERGED:dec6/LINK-E:clean
+LINK-F-onb                   2026-12-07T12:07:24      622.8 MERGED       onb#4103:MERGED:dec6/LINK-F:clean
+LINK-G-onb                   2026-12-06T11:26:01     1860.0 MERGED       onb#4095:MERGED:dec6/LINK-G:clean
+LINK-H-onb                   2026-12-07T11:56:51     1686.2 MERGED       onb#4089:MERGED:dec6/LINK-H:clean
+R-build-skill75-arch         2026-12-07T02:17:08      620.2 MERGED       onb#4134:MERGED:fix/docker-main-red-skill75-arch:clean
+RR-E15a-onb                  2026-12-07T09:11:58        n/a MERGED       onb#4149:MERGED:dec6/RR-E15a:dirty
+RR-E15a-onb-ds-qc            2026-12-07T11:36:13        n/a no-pr        
+RR-E15a-race                 2026-12-07T11:56:51        n/a no-pr        
+RR-E15b-onb                  2026-12-07T11:56:51     1865.5 MERGED       onb#4126:MERGED:dec6/RR-E15b:clean
+RR-E15c-onb                  2026-12-07T11:56:51        n/a no-pr        
+RR-E15d-onb                  2026-12-07T08:37:10      622.6 MERGED       onb#4148:MERGED:dec6/RR-E15d:clean
+RR-E15e-onb                  2026-12-07T11:56:51     1868.3 MERGED       onb#4147:MERGED:dec6/RR-E15e:clean
+RR-E15f-onb                  2026-12-07T08:21:19      626.2 MERGED       onb#4130:MERGED:dec6/RR-E15f:clean
+RR-E16-918-antirot           2026-12-07T11:54:11        n/a no-pr        
+RR-E16-cc                    2026-12-07T11:56:51      149.8 MERGED       cc#918:MERGED:dec6/RR-E16:clean
+RV-01-onb                    2026-12-07T11:56:51     1687.4 MERGED       onb#4093:MERGED:dec6/RV-01:clean
+RV-02-onb                    2026-12-07T11:56:51     7427.1 MERGED       onb#4094:MERGED:dec6/RV-02:clean
+RV-03-cc                     2026-12-07T11:56:51     4390.1 MERGED       cc#904:MERGED:dec6/RV-03:clean
+UX-A-cc                      2026-12-07T11:56:51     2438.0 MERGED       cc#901:MERGED:dec6/UX-A:clean
+cc-937-investigate           1969-12-31T19:00:00        n/a no-git       
+cc-drift-investigate         1969-12-31T19:00:00        n/a no-git       
+cc-static-guard              2026-12-07T12:15:40        n/a no-pr        
+cc-verloc                    2026-12-07T12:27:41        n/a no-pr        
+cc-versioncount              2026-12-07T12:07:11        n/a no-pr        
+cc-versioncount2             2026-12-07T12:07:11        n/a no-pr        
+cc-versioncount2-qc          2026-12-07T12:16:03        n/a no-git       
+fix2-999-PINBOT              2026-12-07T20:17:09        n/a OPEN/CONFLICT 999#540:CLOSED:fix/pinbot-ci-dispatch:clean
+fix2-999-join                2026-12-07T15:34:41      435.9 MERGED       999#538:MERGED:dec6/F-999-join:clean
+fix2-BFR-CLIENTCHECKS        2026-12-08T11:51:02        n/a no-git       
+fix2-BFR-MACAPP              2026-12-08T17:52:34        n/a no-git       
+fix2-CC-DESC-EXACT           2026-12-08T01:15:53        n/a MERGED       cc#959:MERGED:fix/cc-desc-exact-20261208:clean
+fix2-CC-FOLLOWUPS            2026-12-07T20:17:27       71.9 MERGED       cc#954:MERGED:fleetfix-cc-followups:clean
+fix2-CC-PINTRIGGER           2026-12-07T20:17:24       71.8 MERGED       cc#953:MERGED:fleetfix/cc-pintrigger:clean
+fix2-DEPT-SLUG               2026-12-08T01:35:25        n/a MERGED       cc#955:MERGED:fix/dept-slug-collision-20261207:clean
+fix2-NINEGUARDS              2026-12-07T23:06:29     1196.4 MERGED       999#541:MERGED:fleetfix/999-nineguards:clean
+fix2-ONB-CCBRANCH            2026-12-07T21:18:36     1037.2 MERGED       onb#4168:MERGED:fleetfix/onb-ccbranch:clean
+fix2-ONB-CCLEFTOVERS         2026-12-08T10:23:55        n/a MERGED       onb#4175:MERGED:fleetfix/onb-ccleftovers:clean
+fix2-ONB-CLOSEOUT            2026-12-07T20:40:53     1036.6 MERGED       onb#4167:MERGED:fleetfix/ONB-CLOSEOUT:clean
+fix2-ONB-CONSOL-CORE         2026-12-08T17:20:28        n/a no-pr        
+fix2-ONB-COREFLAG            2026-12-08T15:07:24        n/a OPEN/CONFLICT onb#4204:OPEN:fleetfix/onb-coreflag:clean
+fix2-ONB-DEPTREE-RECONCILE   2026-12-08T17:22:50        n/a OPEN/CONFLICT onb#4206:OPEN:fleetfix/ONB-DEPTREE-RECONCILE:clean
+fix2-ONB-FAILINSTALLERS      2026-12-08T00:28:31        n/a MERGED       onb#4177:MERGED:fleetfix/onb-failinstallers:clean
+fix2-ONB-FASTUPDATE          2026-12-08T12:46:50        n/a MERGED       onb#4197:MERGED:fleetfix/onb-fastupdate:clean
+fix2-ONB-PINBOT              2026-12-07T20:18:34        n/a OPEN/CONFLICT onb#4163:CLOSED:fleetfix-onb-pinbot:clean
+fix2-ONB-PINTRIGGER          2026-12-07T21:07:45     1036.5 MERGED       onb#4164:MERGED:fleetfix/onb-pintrigger:clean
+fix2-ONB-RUNRECORD           2026-12-07T22:52:13     1039.5 MERGED       onb#4174:MERGED:fleetfix/onb-runrecord:clean
+fix2-ONB-SOPGATE             2026-12-08T02:26:06        n/a MERGED       onb#4170:MERGED:fleetfix/ONB-SOPGATE:clean
+fix2-ONB-SQLITECAP           2026-12-08T15:00:05        n/a MERGED       onb#4203:MERGED:fleetfix/ONB-SQLITECAP:clean
+fix2-ONB-STUBCLEAN           2026-12-08T11:19:42        n/a MERGED       onb#4186:MERGED:fleetfix/ONB-STUBCLEAN:dirty
+fix2-ONB-STUBCLEAN-2         2026-12-08T12:40:50        n/a MERGED       onb#4196:MERGED:fleetfix/ONB-STUBCLEAN-2:clean
+fix2-ONB-STUBCLEAN-3         2026-12-08T13:11:09        n/a MERGED       onb#4199:MERGED:fleetfix/ONB-STUBCLEAN-3:clean
+fix2-ONB-STUBMAKERS          2026-12-08T00:06:28        n/a MERGED       onb#4176:MERGED:fleetfix/onb-stubmakers:clean
+fix2-ONB-TENANTIDS           2026-12-08T11:06:56        n/a MERGED       onb#4193:MERGED:fleetfix/ONB-TENANTIDS:clean
+fix2-ONB-TENANTPRIVATE       2026-12-08T11:02:27        n/a MERGED       onb#4192:MERGED:fleetfix/ONB-TENANTPRIVATE:clean
+fix2-ONB-TESTFIX             2026-12-07T20:19:52     1036.5 MERGED       onb#4165:MERGED:fleetfix/onb-testfix:clean
+fix2-ONB-UNIFYORDER          2026-12-08T04:16:36        n/a MERGED       onb#4180:MERGED:fleetfix/onb-unifyorder-v2:clean
+fix2-ONB-UPDPAUSE            2026-12-07T21:17:10     1038.4 MERGED       onb#4166:MERGED:fleetfix/onb-updpause:clean
+fix2-ZHE-DRIFT               2026-12-07T22:33:43     1356.0 MERGED       onb#4172:MERGED:fleetfix/zhe-drift-container-director-folders:clean
+fix2-cc-631                  2026-12-07T20:07:42        n/a OPEN/CONFLICT cc#631:CLOSED:fix/sticky-interview-gate-1yr-signin:clean
+fix2-cc-f10                  1969-12-31T19:00:00        n/a no-git       
+fix2-cc-join                 2026-12-07T15:14:37        n/a no-git       
+fix2-cc-linkc                1969-12-31T19:00:00        n/a no-git       
+fix2-cc-linkd                1969-12-31T19:00:00        n/a no-git       
+fix2-cc-rre16                1969-12-31T19:00:00        n/a no-git       
+fix2-f5                      2026-12-07T15:08:13        n/a OPEN/CONFLICT 999#526:OPEN:dec6/F5:clean; onb#4129:OPEN:dec6/F5:clean
+fix2-fin-a                   1969-12-31T19:00:00        n/a no-git       
+fix2-link-b                  2026-12-07T15:14:01        n/a no-git       
+fix2-onb-mainred             2026-12-07T14:58:44        n/a no-git       
+fix2-onb-pintrigger-r3       2026-12-07T22:54:46     1040.0 MERGED       onb#4164:MERGED:fleetfix/onb-pintrigger:clean
+fix2-rr-e15a                 1969-12-31T19:00:00        n/a no-git       
+fix3-parity                  2026-12-08T07:39:02        n/a no-pr        
+lane-out-1.txt               2026-12-06T14:38:49        n/a no-git       
+nine-router-999              2026-12-07T09:52:22        n/a no-git       
+onb-4188                     2026-12-08T07:37:14        n/a no-pr        
+onb-4188-qc                  1969-12-31T19:00:00        n/a no-git       
+onb-4193-qc                  1969-12-31T19:00:00        n/a no-git       
+onb-item6-verify             2026-12-07T11:34:04        n/a no-git       
+onb-ten                      2026-12-07T12:26:26        n/a no-pr        
+paired-main                  2026-12-07T11:56:51        n/a OPEN/CONFLICT onb#4151:OPEN:fix/paired-acceptance-link7-o2:clean; onb#4152:OPEN:fix/paired-acceptance-link7-ds2:clean
+pins-autohandin              2026-12-08T09:17:36        n/a MERGED       999#544:MERGED:fleetfix-pins-newpr:clean; onb#4189:MERGED:fleetfix-pins-newpr:clean
+skill23-investigate          2026-12-07T11:51:48        n/a no-git       
+tmp                          1969-12-31T19:00:00        n/a no-git       
+versioncount                 2026-12-07T11:36:42        n/a no-pr        
+wfc-exact                    2026-12-07T11:57:19        n/a no-pr        
+wfc-guard                    2026-12-07T12:14:41        n/a no-pr        
+wfc-guard-r3                 2026-12-07T12:19:16        n/a no-pr        
+wfc-race                     2026-12-07T12:04:58        n/a OPEN/CONFLICT onb#4153:OPEN:fix/wfc-dept-folders-ds1:clean; onb#4156:OPEN:fix/wfc-dept-folders-o1:clean; onb#4157:OPEN:fix/wfc-dept-fo
+wfc-racer2                   2026-12-07T12:02:25        n/a OPEN/CONFLICT onb#4155:OPEN:fix/wfc-dept-count-racer2:clean
+wfc-racer2-qc                2026-12-07T12:28:55        n/a no-git       
+
+state meaning: MERGED = every PR on its branch merged; OPEN/CONFLICT = some PR open or closed-unmerged; no-pr = git present but no PR record for its branch; no-git = no worktree in the lane
