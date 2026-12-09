@@ -359,7 +359,8 @@ def _evidence_dir(tmp, **laws):
         "L10": {"files_changed_without_collision_check": []},
         "L11": {"open_prs_for_unit": 1, "closed_prs_all_link_replacement": True},
         "L14": {"out_of_scope_paths_written": []},
-        "L15": {"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "opus-chain"},
+        "L15": {"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "opus-chain",
+                "builder_requested_route": "deepseek-chain", "builder_served_route": "deepseek-chain"},
         "L16": {"verdict": "CONFIRMED", "defects": []},
     }
     defaults.update(laws)
@@ -425,9 +426,53 @@ def test_evidence_self_qc_fails():
 def test_evidence_deepseek_qc_fails():
     r = Repo()
     try:
-        d = _evidence_dir(r.path, L15={"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "deepseek-chat"})
+        d = _evidence_dir(r.path, L15={"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "deepseek-chat",
+                                       "builder_requested_route": "deepseek-chain", "builder_served_route": "deepseek-chain"})
         rc, out = run(r, "--evidence-dir", d)
         assert statuses(out)["L15"] == "FAIL", out
+    finally:
+        r.cleanup()
+
+
+def test_evidence_qc_on_the_builders_own_route_fails():
+    # Trevor R15: "The builder's model never checks its own work." RR-E15a (#4149)
+    # was built on opus-chain and checked on opus-chain -- a non-DeepSeek checker,
+    # so the old law passed it. Two distinct lanes, different models, same route.
+    r = Repo()
+    try:
+        d = _evidence_dir(r.path, L15={"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "opus-chain",
+                                       "builder_requested_route": "opus-chain", "builder_served_route": "opus-chain"})
+        rc, out = run(r, "--evidence-dir", d)
+        assert statuses(out)["L15"] == "FAIL", out
+        assert "checks its own work" in out, out
+    finally:
+        r.cleanup()
+
+
+def test_evidence_builder_route_substitution_fails():
+    # Trevor R15: "no model is ever substituted." Requested deepseek-chain,
+    # harness served opus-chain: a silent substitution is a violation even when
+    # the checker is genuinely a different model.
+    r = Repo()
+    try:
+        d = _evidence_dir(r.path, L15={"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "haiku-chain",
+                                       "builder_requested_route": "deepseek-chain", "builder_served_route": "opus-chain"})
+        rc, out = run(r, "--evidence-dir", d)
+        assert statuses(out)["L15"] == "FAIL", out
+        assert "substituted" in out, out
+    finally:
+        r.cleanup()
+
+
+def test_evidence_missing_builder_route_fails():
+    # An unobserved builder route is UNPROVEN independence, never a pass: the
+    # absence of a witness is not evidence that the routes differ.
+    r = Repo()
+    try:
+        d = _evidence_dir(r.path, L15={"qc_lane_id": "qc-1", "builder_lane_id": "build-1", "qc_model": "opus-chain"})
+        rc, out = run(r, "--evidence-dir", d)
+        assert statuses(out)["L15"] == "FAIL", out
+        assert "builder_served_route" in out, out
     finally:
         r.cleanup()
 

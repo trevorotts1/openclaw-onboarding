@@ -51,6 +51,10 @@ from embedding_engine import (  # type: ignore
     GEMINI_OUTPUT_DIM,
     LEADERSHIP_SECTION_NUMBER,
     COACHING_SECTION_NUMBER,
+    OLLAMA_EMBED_DIM,
+    OLLAMA_EMBED_MODEL,
+    OLLAMA_EMBED_URL,
+    get_db_index_provider,
     get_embedder,
     get_embedding,
     is_credential_error,
@@ -168,6 +172,46 @@ def resolve_real_embedder():
         return None
 
 
+def resolve_index_embedder(db_path):
+    """Resolve the embedder the INDEX is stamped with, so a local-Ollama box
+    can add rows at all (D5: 17 personas had no search data and no path could
+    ever create them — --reembed-local only rewrites existing rows).
+
+    Returns (embedder, provider, model, dim) or None when the index's provider
+    has no usable key/model. Never mixes models inside one index: a stamped
+    ollama model that is not the box's current local model is refused, because
+    vectors from two different models are not comparable.
+    """
+    try:
+        info = get_db_index_provider(str(db_path))
+    except Exception:
+        info = None
+    if info is not None and info[0] == "ollama":
+        stamped_model = info[1]
+        if stamped_model != OLLAMA_EMBED_MODEL:
+            print(
+                f"ERROR: index is stamped ollama/{stamped_model!r} but this box's "
+                f"local model is {OLLAMA_EMBED_MODEL!r}. Re-embed the index with "
+                f"`embedding_engine.py --reembed-local` first; refusing to add "
+                f"rows from a second model.",
+                file=sys.stderr,
+            )
+            return None
+        return (("ollama", OLLAMA_EMBED_URL, stamped_model),
+                "ollama", stamped_model, OLLAMA_EMBED_DIM)
+    if info is not None and info[0] == "gemini":
+        embedder = resolve_real_embedder()
+        if embedder is None:
+            return None
+        return (embedder, "gemini", info[1], GEMINI_OUTPUT_DIM)
+    # No provider stamp (empty index, or rows written before the columns
+    # existed): the historical behaviour is Gemini.
+    embedder = resolve_real_embedder()
+    if embedder is None:
+        return None
+    return (embedder, "gemini", GEMINI_MODEL, GEMINI_OUTPUT_DIM)
+
+
 def generate_fake_embedding(text: str, dim: int = FAKE_DIM) -> bytes:
     """Deterministic hash-driven pseudo-embedding (NOT semantic, valid shape).
     Only reachable via --allow-fake-embeddings; rows are stamped provider='fake'."""
@@ -179,16 +223,20 @@ def generate_fake_embedding(text: str, dim: int = FAKE_DIM) -> bytes:
     return struct.pack(f"{dim}f", *floats)
 
 
-def embed_section(embedder, text: str) -> bytes:
+def embed_section(embedder, text: str, expect_dim: int = None) -> bytes:
     """
-    Real Gemini embed via the canonical engine. Raises / exits on failure —
+    Real embed via the canonical engine. Raises / exits on failure —
     NEVER silently degrades to a fake vector.
+
+    expect_dim defaults to the Gemini contract; a local-Ollama index passes its
+    own stamped dim (D5: a 768-dim local index must be extendable).
     """
+    want = GEMINI_OUTPUT_DIM if expect_dim is None else expect_dim
     vec = get_embedding(embedder, text[:8000])
-    if vec is None or vec.shape[0] != GEMINI_OUTPUT_DIM:
+    if vec is None or vec.shape[0] != want:
         raise RuntimeError(
             f"embedding returned {'None' if vec is None else vec.shape[0]} "
-            f"instead of a {GEMINI_OUTPUT_DIM}-dim vector — refusing to write"
+            f"instead of a {want}-dim vector — refusing to write"
         )
     return vec.tobytes()
 
@@ -256,13 +304,19 @@ def ensure_v2_1_schema(conn):
 # ---- Main indexing ----
 def index_blueprint(conn, blueprint_path: Path, embedder=None,
                     allow_fake: bool = False,
-                    dry_run: bool = False, force: bool = False) -> int:
+                    dry_run: bool = False, force: bool = False,
+                    stamp=None) -> int:
     """Returns the number of sections indexed, or -1 if the blueprint was
     HASH-SKIPped (content byte-identical to what's already in the index).
 
     embedder: the (provider, client, model) tuple from resolve_real_embedder().
+    stamp: (provider, model, dim) the index is already on; defaults to the
+    Gemini contract. A local-Ollama index passes its own stamp so new rows are
+    written in the same vector space (D5).
     allow_fake: EXPLICIT opt-in — write deterministic fake vectors with
     truthful provider='fake' metadata (tests/plumbing only)."""
+    if stamp is None:
+        stamp = ("gemini", GEMINI_MODEL, GEMINI_OUTPUT_DIM)
     meta = parse_persona_metadata(blueprint_path)
     if not meta["persona_id"]:
         print(f"  SKIP {blueprint_path}: cannot parse persona_id from path")
@@ -305,7 +359,7 @@ def index_blueprint(conn, blueprint_path: Path, embedder=None,
     if allow_fake:
         prov, mdl, dim = FAKE_PROVIDER, FAKE_MODEL, FAKE_DIM
     else:
-        prov, mdl, dim = "gemini", GEMINI_MODEL, GEMINI_OUTPUT_DIM
+        prov, mdl, dim = stamp
 
     count = 0
     for section_num, section_name, body in parse_sections(content):
@@ -323,7 +377,7 @@ def index_blueprint(conn, blueprint_path: Path, embedder=None,
             vector_bytes = generate_fake_embedding(full_text)
         else:
             # Real embed or raise — never a silent fake (EMBED-3 hard gate).
-            vector_bytes = embed_section(embedder, full_text)
+            vector_bytes = embed_section(embedder, full_text, expect_dim=dim)
         cur.execute("""
             INSERT OR REPLACE INTO embeddings
               (id, file_path, chunk_index, content, vector, last_updated,
@@ -367,6 +421,11 @@ def main():
     parser = argparse.ArgumentParser(description="Section-level Gemini indexer for persona blueprints")
     parser.add_argument("--reindex-all", action="store_true", help="Re-index every persona at section level")
     parser.add_argument("--persona-id", help="Index only a specific persona by id")
+    parser.add_argument("--missing-only", action="store_true",
+                        help="D5: index ONLY personas that have no rows in the "
+                             "index. Never re-embeds a persona that is already "
+                             "present (the 88 present rows are untouched). "
+                             "Exit 0 with 'nothing missing' when the set is whole.")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true",
                         help="Bypass the md5 content-hash skip and re-embed every section, "
@@ -449,7 +508,10 @@ def main():
         return 1
 
     # EMBED-3: resolve the embedder UP FRONT — real vectors or fail loud.
+    # D5: the embedder follows the INDEX's own stamp, so a local-Ollama index
+    # (768-dim) can be extended instead of being permanently stuck at 88/105.
     embedder = None
+    stamp = ("gemini", GEMINI_MODEL, GEMINI_OUTPUT_DIM)
     if args.allow_fake_embeddings:
         print(
             "=" * 60 + "\n"
@@ -459,18 +521,19 @@ def main():
             "no consumer can mistake them for real Gemini vectors.\n" + "=" * 60
         )
     elif not args.dry_run:
-        embedder = resolve_real_embedder()
-        if embedder is None:
+        resolved = resolve_index_embedder(db_path)
+        if resolved is None:
             print(
-                "ERROR: no usable Gemini embedder (GOOGLE_API_KEY/GEMINI_API_KEY "
-                "not found in any canonical secret store, or google-genai not "
-                "installed). REFUSING to index — this tool never writes fake "
-                "vectors implicitly. Fix the key/SDK, or pass "
-                "--allow-fake-embeddings WITH --db for plumbing tests. "
-                "(embedding-subsystem hard gate EMBED-3)",
+                "ERROR: no usable embedder for this index (Gemini: "
+                "GOOGLE_API_KEY/GEMINI_API_KEY not found in any canonical secret "
+                "store, or google-genai not installed; Ollama: the index's stamped "
+                "local model does not match this box's OLLAMA_EMBED_MODEL). "
+                "REFUSING to index — this tool never writes fake vectors "
+                "implicitly. (embedding-subsystem hard gate EMBED-3)",
                 file=sys.stderr,
             )
             return 4
+        embedder, stamp = resolved[0], resolved[1:]
 
     conn = sqlite3.connect(str(db_path))
     ensure_v2_1_schema(conn)
@@ -491,10 +554,24 @@ def main():
             if bp.exists():
                 targets.append(bp)
 
+    if args.missing_only:
+        # D5: only personas with NO row in the index. Every present persona is
+        # left byte-identical (its last_updated is untouched) — a full
+        # re-embed is never triggered by this mode.
+        have = {row[0] for row in conn.execute(
+            "SELECT DISTINCT persona_id FROM embeddings "
+            "WHERE persona_id IS NOT NULL AND persona_id != ''")}
+        targets = [bp for bp in targets if bp.parent.name not in have]
+        print(f"Missing only: {len(targets)} persona(s) have no index rows")
+        if not targets:
+            print("nothing missing — every on-disk persona is indexed")
+            conn.close()
+            return 0
+
     print(f"Indexing {len(targets)} persona blueprint(s) at section level")
     print(f"DB: {db_path}")
     print(f"Embedding model: "
-          f"{FAKE_MODEL + ' (FAKE — explicit opt-in)' if args.allow_fake_embeddings else GEMINI_MODEL + ' (real Gemini via embedding_engine)'}")
+          f"{FAKE_MODEL + ' (FAKE — explicit opt-in)' if args.allow_fake_embeddings else stamp[1] + ' via ' + stamp[0]}")
     print()
 
     total = 0
@@ -504,7 +581,8 @@ def main():
             print(f"=== {bp.parent.name} ===")
             n = index_blueprint(conn, bp, embedder=embedder,
                                 allow_fake=args.allow_fake_embeddings,
-                                dry_run=args.dry_run, force=args.force)
+                                dry_run=args.dry_run, force=args.force,
+                                stamp=stamp)
             if n < 0:
                 skipped += 1
                 print("  -> unchanged (hash-skip; no re-embed)")

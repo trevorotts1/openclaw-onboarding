@@ -1,0 +1,66 @@
+name: swarm run ledger guard (order R26 - swarm size, critical path first, speed)
+
+# ORDER R26 (Trevor, December 8 build audit rows P1#15, P7#25, P8#115).
+# The December 6 swarm room recorded runs as bare clock times ("10:39 AM") in
+# control/runs.json, so the peak number of live workflows and agents could not be
+# computed afterwards, and the caps in force at a given hour lived only in order
+# files nobody consults. Measuring that record today returns UNMEASURABLE -- it
+# must never return a number it cannot compute.
+#
+# scripts/lib/swarm_run_ledger.py is the measurement: it holds the dated cap
+# ladder (Dec 6 document -> ORDER-BUILD-CAP-8 -> ORDER-MAX-SWARM ->
+# ORDER-LIGHT-QC-MAX-CHECKERS -> ORDER-ENDGAME -> Trevor 2026-12-09 3:12 AM,
+# 20 workflows of up to 10 agents), measures an interval-overlap peak against the
+# cap in force at that instant, and checks that the earliest-started run carried
+# a critical-path unit. An undated record exits 2 with UNKNOWN, never a pass.
+#
+# Hermetic: reads only repo files and fixtures the test creates; no network, no
+# fleet box, no credentials, no absolute host path.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  swarm-run-ledger:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: measure the record, or say UNMEASURABLE
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unit tests (14 - caps, critical path, open runs, undated record, recorder)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -I scripts/tests/test_swarm_run_ledger.py 2>&1 | tee /tmp/out.txt
+          grep -q "^Ran 14 tests" /tmp/out.txt || { echo "::error::expected 14 tests to execute (collection error present?)"; exit 1; }
+
+      - name: Anti-vacuity (an undated record must exit 2, never print a peak)
+        shell: bash
+        run: |
+          set -o pipefail
+          printf '%s' '{"runs":[{"workflow":"wf_x","started_at":"10:39 AM","ended_at":"ended","agents":6}]}' > /tmp/undated.json
+          set +e
+          OUT="$(python3 -I scripts/lib/swarm_run_ledger.py measure --runs /tmp/undated.json 2>&1)"
+          RC=$?
+          set -e
+          echo "$OUT"
+          [ "$RC" -eq 2 ] || { echo "::error::undated record exited $RC, expected 2 (UNMEASURABLE)"; exit 1; }
+          echo "$OUT" | grep -q "peak_workflows=UNKNOWN" || { echo "::error::undated record printed a peak it could not compute"; exit 1; }

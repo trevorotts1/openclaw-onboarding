@@ -173,7 +173,7 @@ class NoNotifyEnv(Base):
 
 class PausedLineIsByteExact(Base):
     def test_python_prints_exactly_the_marker_and_the_reasons(self):
-        os.environ.update(FLEET_PREFLIGHT_FREE_BYTES="1", FLEET_PREFLIGHT_MAC_LEVEL="2")
+        os.environ.update(FLEET_PREFLIGHT_FREE_BYTES="1", FLEET_PREFLIGHT_MAC_LEVEL="4")
         out = self.cli("--phase", "checks", "--no-notify", "--scope", "repo-only")
         self.assertEqual(out.returncode, 10)
         lines = [l for l in out.stdout.splitlines() if l.startswith("FLEET-PREFLIGHT-PAUSED")]
