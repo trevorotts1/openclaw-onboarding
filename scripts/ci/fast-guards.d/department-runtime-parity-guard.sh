@@ -7,6 +7,7 @@ set -e -o pipefail
 set -euo pipefail
 cd 32-command-center-setup/scripts
 python3 test_guard_department_runtime_parity.py
+python3 -B test_guard_department_runtime_parity_core.py
 echo "department-runtime-parity-guard: PASS — no_specialist_runtime regressions caught fail-closed."
 )
 ( # step: Assert the guard is actually wired into run-full-install.sh (BUILD-08)
