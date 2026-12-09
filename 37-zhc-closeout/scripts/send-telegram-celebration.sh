@@ -420,12 +420,25 @@ else
     _norm_receipt="$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh" "$VIDEO_LOCAL" 2>&1)"; _norm_rc=$?
     if (( _norm_rc == 0 )); then
       log "INFO" "msg 4: audio loudness: $_norm_receipt"
+      # A master that just CHANGED the bytes invalidates a GHL link uploaded from
+      # the pre-fix quiet bytes: captioning it would ship the quiet video anyway.
+      # Drop the stale link for this send (the inline --media bytes are the
+      # mastered file) and make the next closeout run re-upload the mastered one.
+      if [[ "$_norm_receipt" == status=normalized* ]]; then
+        GHL_VIDEO_PUBLIC_URL=""
+        state_set '.ghlMediaUploaded = "reupload-audio"' || true
+        log "WARN" "msg 4: the video was just mastered, so any GHL link from the quiet upload is stale -- link dropped for this send; the next closeout run re-uploads the mastered video"
+      fi
     else
-      log "ERROR" "msg 4: audio loudness NOT normal -- ${_norm_receipt:-normalizer produced no receipt}; the local video is NOT sent"
+      log "ERROR" "msg 4: audio loudness NOT normal -- ${_norm_receipt:-normalizer produced no receipt}; the video is NOT sent"
       record_failed 4 "audio-not-normal"
       failed_messages+=("msg-4-audio-not-normal")
+      # Nothing for this slot may carry the video: a link-only send would ship
+      # the same quiet bytes the local file just failed on.
       VIDEO_LOCAL=""
       VIDEO=""
+      GHL_VIDEO_PUBLIC_URL=""
+      _sendable=0
       # The owner still hears what happened: a quiet video is never slipped in,
       # and the slot stays open so a resume sends the real one.
       if send_text 40 "🎬 Your celebration video is not ready yet. Everything else below is ready to go."; then

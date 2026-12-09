@@ -230,4 +230,44 @@ ok "a video that cannot be mastered (fake bytes) is NOT sent"
   || fail "slot 4 not recorded as audio-not-normal after a refused video"
 ok "slot 4 records audio-not-normal and stays open for a real, normalized video"
 
+# Scenario F: the refused local file must not be slipped in through the durable
+# GHL link either -- a link-only send would carry the same quiet bytes.
+jq --arg v "$FAKE_VIDEO" '.celebrationVideoLocalPath = $v | .celebrationVideoUrl = "" | .ghlVideoPublicUrl = "https://storage.googleapis.com/msgsndr/abc123/quiet.mp4"' \
+  "$STATE_E" > "$STATE_E.tmp" && mv "$STATE_E.tmp" "$STATE_E" || fail "could not stage scenario F state"
+REC_F="$WORK/records-f"
+run_celebration "$REC_F" "$STATE_E"
+ALL_F="$(records_text "$REC_F")"
+[[ -n "$ALL_F" ]] || fail "scenario F recorded no messages (harness broken)"
+if grep -qi 'quiet\.mp4\|storage\.googleapis' <<< "$ALL_F"; then
+  fail "a refused video was still sent through the durable GHL link"
+fi
+ok "a refused video is not sent through the GHL link either"
+[[ "$(jq -r '[.messagesDelivered // [] | .[] | select(.n == 4) | .reason] | join(",")' "$STATE_E" 2>/dev/null)" == "audio-not-normal" ]] \
+  || fail "slot 4 not recorded as audio-not-normal when the link could have carried it"
+ok "slot 4 still records audio-not-normal when only a link was available"
+
+# Scenario G: mastering a real quiet video invalidates a link from the quiet
+# upload -- the send must not caption the stale link, and the state must ask the
+# next closeout run to re-upload the mastered video.
+VIDEO_G="$WORK/celebration-g.mp4"
+cp "$QUIET" "$VIDEO_G"
+STATE_G="$WORK/state-g.json"
+jq --arg v "$VIDEO_G" 'del(.messagesDelivered) | .closeoutStatus = "pending" | .celebrationVideoLocalPath = $v | .celebrationVideoUrl = "" | .ghlVideoPublicUrl = "https://storage.googleapis.com/msgsndr/abc123/quiet-g.mp4"' \
+  "$STATE_A" > "$STATE_G.tmp" && mv "$STATE_G.tmp" "$STATE_G" || fail "could not stage scenario G state"
+REC_G="$WORK/records-g"
+run_celebration "$REC_G" "$STATE_G"
+ALL_G="$(records_text "$REC_G")"
+[[ -n "$ALL_G" ]] || fail "scenario G recorded no messages (harness broken)"
+if grep -qi 'quiet-g\.mp4' <<< "$ALL_G"; then
+  fail "the stale quiet-upload link was captioned on the send that mastered the video"
+fi
+ok "a stale link from the quiet upload is not captioned once the bytes are mastered"
+[[ "$(jq -r '.ghlMediaUploaded // empty' "$STATE_G" 2>/dev/null)" == "reupload-audio" ]] \
+  || fail "state does not ask the next closeout run to re-upload the mastered video"
+ok "state asks for one re-upload of the mastered video"
+G_LUFS="$(quiet_lufs "$VIDEO_G")"
+[[ -n "$G_LUFS" ]] && awk -v l="$G_LUFS" 'BEGIN{exit !(l >= -17 && l <= -15)}' \
+  && ok "the file the owner received in scenario G is mastered to ${G_LUFS} LUFS" \
+  || fail "scenario G shipped a video at ${G_LUFS:-unmeasured} LUFS"
+
 echo "✓ Skill 37 celebration messages promise only what is sent (deferred video and link wording; no media-library address; video mastered to phone loudness)"
