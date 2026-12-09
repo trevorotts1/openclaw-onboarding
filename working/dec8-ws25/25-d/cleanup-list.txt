@@ -1,0 +1,199 @@
+WS25-d CLEANUP LIST (dry run; nothing deleted)
+lanes scanned: 191
+ELIGIBLE: 74 lanes, 117.94 GB
+
+lane                                     unit          size_KB  idle_h     tree  verdict / why kept
+fix2-ONB-STUBCLEAN                       -            28042600     8.7  not-run  KEEP  (written today;no dec6/ PR)
+fix2-ONB-SOPGATE                         -            13565452    17.6  not-run  KEEP  (written today;no dec6/ PR)
+LINK-C-cc                                LINK-C        7673584    36.7    clean  ELIGIBLE
+F2-cc                                    F2            7662120    37.7    clean  ELIGIBLE
+RV-02-onb                                RV-02         7605352    37.5    clean  ELIGIBLE
+FIN-A-onb                                FIN-A         4899204    25.2    clean  ELIGIBLE
+RV-03-cc                                 RV-03         4495412    36.8    clean  ELIGIBLE
+F9-cc                                    F9            4062800    36.7    clean  ELIGIBLE
+F8-onb                                   F8            3868304    38.7    clean  ELIGIBLE
+fix2-ONB-STUBCLEAN-2                     -             3656316     7.4  not-run  KEEP  (written today;no dec6/ PR)
+E5-cc                                    E5            3372512    37.3    clean  ELIGIBLE
+CORE-07-onb                              CORE-07       3236132    35.2    clean  ELIGIBLE
+CORE-02-onb                              CORE-02       3188612    35.6    clean  ELIGIBLE
+CORE-11-onb                              CORE-11       3185920    35.0    clean  ELIGIBLE
+CORE-10-onb                              CORE-10       3183248    35.9    clean  ELIGIBLE
+fix2-ONB-UNIFYORDER                      -             3165196    15.8  not-run  KEEP  (written today;no dec6/ PR)
+pins-autohandin                          -             2874592    10.8  not-run  KEEP  (written today;no dec6/ PR)
+LINK-B-onb                               LINK-B        2855128    33.2    clean  ELIGIBLE
+LINK-A-cc                                LINK-A        2701712    56.4    clean  ELIGIBLE
+paired-main                              -             2583600    32.4  not-run  KEEP  (no dec6/ PR)
+CORE-09-onb                              CORE-09       2555044    35.8    clean  ELIGIBLE
+fix2-BFR-TOOL                            -             2542076    13.5  not-run  KEEP  (written today;no dec6/ PR)
+UX-A-cc                                  UX-A          2496488    55.7    clean  ELIGIBLE
+F6-onb                                   F6            2308308    55.6    clean  ELIGIBLE
+F11-onb                                  F11           1992944    34.7    clean  ELIGIBLE
+CORE-13-onb                              CORE-13       1956500    34.8    clean  ELIGIBLE
+RR-E15a-onb                              RR-E15a       1951168    34.9    dirty  KEEP  (dirty tree)
+CORE-08-onb                              CORE-08       1916080    35.9    clean  ELIGIBLE
+F12-onb                                  F12           1914828    35.4    clean  ELIGIBLE
+E8-onb                                   E8            1914732    34.0    clean  ELIGIBLE
+F1-cc                                    F1            1914152    56.1    clean  ELIGIBLE
+RR-E15e-onb                              RR-E15e       1913148    36.1    clean  ELIGIBLE
+CORE-06-onb                              CORE-06       1911672    35.4    clean  ELIGIBLE
+CORE-14-onb                              CORE-14       1910596    36.0    clean  ELIGIBLE
+RR-E15c-onb                              RR-E15c       1910548    35.6    clean  ELIGIBLE
+RR-E15b-onb                              RR-E15b       1910312    35.6    clean  ELIGIBLE
+CORE-05-onb                              CORE-05       1910112    35.8    clean  ELIGIBLE
+wfc-race                                 -             1905440    32.1  not-run  KEEP  (no dec6/ PR)
+LINK-G-onb                               LINK-G        1904664    37.5    clean  ELIGIBLE
+fix2-ONB-FAILINSTALLERS                  -             1759492    19.8  not-run  KEEP  (written today;no dec6/ PR)
+LINK-D-cc                                LINK-D        1747884    56.5    clean  ELIGIBLE
+FIN-D-onb                                FIN-D         1745600    56.9    clean  ELIGIBLE
+RV-01-onb                                RV-01         1727876    56.8    clean  ELIGIBLE
+LINK-H-onb                               LINK-H        1726648    56.9    clean  ELIGIBLE
+E7-cc                                    E7            1629664    51.9    clean  ELIGIBLE
+LINK-E-cc                                LINK-E        1597032    56.7    clean  ELIGIBLE
+E11-cc                                   E11           1484944    33.9    clean  ELIGIBLE
+fix3-parity                              -             1436820    12.6  not-run  KEEP  (written today;no dec6/ PR)
+F3-onb+cc                                F3            1411088    53.6  not-run  KEEP  (no MERGED dec6/ PR)
+fix2-ZHE-DRIFT                           -             1388588    21.5  not-run  KEEP  (no dec6/ PR)
+RR-E15a-race                             RR-E15a       1268316    33.4    dirty  KEEP  (dirty tree)
+F5-onb+999                               F5            1229532    34.4  not-run  KEEP  (no MERGED dec6/ PR)
+fix2-NINEGUARDS                          -             1225156    20.9  not-run  KEEP  (no dec6/ PR)
+F6-999-999                               F6            1181060    55.2   UNREAD  KEEP  (no git tree read)
+fix2-ONB-CCLEFTOVERS                     -             1161564     9.6  not-run  KEEP  (written today;no dec6/ PR)
+CORE-20-cc-931-build                     CORE-20       1142844    32.4    clean  ELIGIBLE
+fix2-ONB-FASTUPDATE                      -             1125052     7.3  not-run  KEEP  (written today;no dec6/ PR)
+E6-cc                                    E6            1112548    51.8    clean  ELIGIBLE
+999-join                                 -             1086628    31.7  not-run  KEEP  (no dec6/ PR)
+fix2-onb-pintrigger-r3                   -             1064952    21.1  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-RUNRECORD                       -             1064468    21.2  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-UPDPAUSE                        -             1063372    23.7  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-CCBRANCH                        -             1062052    22.7  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-CLOSEOUT                        -             1061500    23.7  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-PINTRIGGER                      -             1061340    22.9  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-TESTFIX                         -             1061340    23.7  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-PINBOT                          -             1061248    23.8  not-run  KEEP  (no dec6/ PR)
+F7-onb+999                               F7            1008604    51.6    clean  ELIGIBLE
+fix2-ONB-SQLITECAP                       -             1004804     5.0  not-run  KEEP  (written today;no dec6/ PR;idle 5.0h)
+fix2-ONB-DEPTREE-RECONCILE               -             1001144     2.7  not-run  KEEP  (written today;no dec6/ PR;idle 2.7h)
+fix2-ONB-CONSOL-CORE                     -              999632     2.7  not-run  KEEP  (written today;no dec6/ PR;idle 2.7h)
+fix2-ONB-COREFLAG                        -              992592     4.9  not-run  KEEP  (written today;no dec6/ PR;idle 4.9h)
+fix2-ONB-CCLEFTOVERS-2                   -              991620     8.6  not-run  KEEP  (written today;no dec6/ PR)
+E4-cc                                    E4             954228    50.9    clean  ELIGIBLE
+F4-onb                                   F4             932488    33.3    clean  ELIGIBLE
+F5-999-526-fix2                          F5             931300    32.1  not-run  KEEP  (no MERGED dec6/ PR)
+F5-onb                                   F5             916944    35.7  not-run  KEEP  (no MERGED dec6/ PR)
+F10-cc                                   F10            897240    52.1    clean  ELIGIBLE
+E3-cc                                    E3             883276    56.4    clean  ELIGIBLE
+999-item5-verify                         -              839836    32.5  not-run  KEEP  (no dec6/ PR)
+E12-999                                  E12            839260    31.9    clean  ELIGIBLE
+LINK-C-u55                               LINK-C         759568    31.8    clean  ELIGIBLE
+fix2-BFR-CLIENTCHECKS                    -              751352     7.9  not-run  KEEP  (written today;no dec6/ PR)
+F8-999-999                               F8             735968    56.4   UNREAD  KEEP  (no git tree read)
+CUST-C-onb                               CUST-C         686416    34.5    clean  ELIGIBLE
+F5-onb-ds                                F5             646796    32.4  not-run  KEEP  (no MERGED dec6/ PR)
+FIN-C-onb                                FIN-C          644712    37.5    clean  ELIGIBLE
+F8-onb-redfix2                           F8             644020    45.0    clean  ELIGIBLE
+onb-ten                                  -              641740    31.5  not-run  KEEP  (no dec6/ PR)
+RR-E15f-onb                              RR-E15f        641228    49.4    clean  ELIGIBLE
+DONE-C-onb                               DONE-C         637952    31.9    clean  ELIGIBLE
+LINK-F-onb                               LINK-F         637792    31.9    clean  ELIGIBLE
+CORE-04-onb                              CORE-04        637620    35.8    clean  ELIGIBLE
+RR-E15d-onb                              RR-E15d        637552    35.4    clean  ELIGIBLE
+E9-onb                                   E9             636872    31.9    clean  ELIGIBLE
+R-build-skill75-arch                     -              635092    41.8  not-run  KEEP  (no dec6/ PR)
+onb-4188                                 -              634800    12.4  not-run  KEEP  (written today;no dec6/ PR)
+wfc-guard-r3                             -              634624    31.8  not-run  KEEP  (no dec6/ PR)
+RR-E15a-onb-ds-qc                        RR-E15a        634188    32.4    dirty  KEEP  (dirty tree)
+wfc-racer2                               -              634140    32.1  not-run  KEEP  (no dec6/ PR)
+wfc-exact                                -              634124    32.1  not-run  KEEP  (no dec6/ PR)
+wfc-guard                                -              634116    31.8  not-run  KEEP  (no dec6/ PR)
+KAIZEN-999-ds                            -              627568    32.4  not-run  KEEP  (no dec6/ PR)
+F8-999-999-ds                            F8             576288    33.0   UNREAD  KEEP  (no git tree read)
+F7-999-ds                                F7             562960    32.4    clean  ELIGIBLE
+F7-onb                                   F7             562876    37.5   UNREAD  KEEP  (no git tree read)
+F5-999-526-qc                            F5             550256    31.8  not-run  KEEP  (no MERGED dec6/ PR)
+fix2-CC-DESC-EXACT                       -              471116    18.8  not-run  KEEP  (written today;no dec6/ PR)
+fix2-DEPT-SLUG                           -              469468    19.8  not-run  KEEP  (written today;no dec6/ PR)
+fix2-f5                                  -              448708    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-999-join                            -              446344    28.5  not-run  KEEP  (no dec6/ PR)
+fix2-999-PINBOT                          -              445800    23.8  not-run  KEEP  (no dec6/ PR)
+CORE-01-cc                               CORE-01        388244    49.8    clean  ELIGIBLE
+fix2-cc-631                              -              313624    23.9  not-run  KEEP  (no dec6/ PR)
+F8-999                                   F8             285024    34.2   UNREAD  KEEP  (no git tree read)
+F6-999-999-ds                            F6             282160    33.2   UNREAD  KEEP  (no git tree read)
+F5-999-526-fix3                          F5             281052    32.1  not-run  KEEP  (no MERGED dec6/ PR)
+F8-999-ds                                F8             278428    32.4    clean  ELIGIBLE
+999-join-qc                              -              278424    31.6  not-run  KEEP  (no dec6/ PR)
+F6-999-ds                                F6             278424    32.4    clean  ELIGIBLE
+CORE-17-cc                               CORE-17        241668    35.8    clean  ELIGIBLE
+DONE-B-cc                                DONE-B         211540    51.9    clean  ELIGIBLE
+E10-cc                                   E10            188584    33.8    clean  ELIGIBLE
+CORE-18-cc                               CORE-18        184020    36.1    clean  ELIGIBLE
+CORE-19-cc                               CORE-19        157964    36.2    clean  ELIGIBLE
+RR-E16-cc                                RR-E16         153416    34.3    clean  ELIGIBLE
+CORE-20-cc                               CORE-20        153336    32.8    clean  ELIGIBLE
+E2-cc                                    E2             127628    51.9    clean  ELIGIBLE
+CORE-12-cc                               CORE-12        109468    44.1    clean  ELIGIBLE
+fix2-CC-FOLLOWUPS                        -               73588    23.8  not-run  KEEP  (no dec6/ PR)
+fix2-CC-PINTRIGGER                       -               73480    23.8  not-run  KEEP  (no dec6/ PR)
+CORE-16-cc                               CORE-16         59956    44.2    clean  ELIGIBLE
+cc-static-guard                          -               50596    31.8  not-run  KEEP  (no dec6/ PR)
+E10-cc-937                               E10             50572    32.4    clean  ELIGIBLE
+cc-versioncount                          -               50492    31.9  not-run  KEEP  (no dec6/ PR)
+F10-u55                                  F10             50156    31.8    clean  ELIGIBLE
+CORE-17-cc-937                           CORE-17         50124    32.4    clean  ELIGIBLE
+RR-E16-918-antirot                       RR-E16          50116    32.1    clean  ELIGIBLE
+E11-cc-937                               E11             50104    32.4    clean  ELIGIBLE
+cc-verloc                                -               50096    31.6  not-run  KEEP  (no dec6/ PR)
+cc-versioncount2                         -               50028    31.9  not-run  KEEP  (no dec6/ PR)
+versioncount                             -               50028    32.4  not-run  KEEP  (no dec6/ PR)
+E10-cc-932-qc                            E10              9020    32.2   UNREAD  KEEP  (no git tree read)
+cc-versioncount2-qc                      -                4424    31.7  not-run  KEEP  (no dec6/ PR)
+fix2-onb-mainred                         -                4236    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-link-b                              -                4220    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-BFR-MACAPP                          -                3644     2.3  not-run  KEEP  (written today;no dec6/ PR;idle 2.3h)
+fix2-cc-join                             -                2884    25.2  not-run  KEEP  (no dec6/ PR)
+F3-onb                                   F3               1688    33.3  not-run  KEEP  (no MERGED dec6/ PR)
+skill23-investigate                      -                1080    32.1  not-run  KEEP  (no dec6/ PR)
+onb-item6-verify                         -                 184    32.5  not-run  KEEP  (no dec6/ PR)
+wfc-racer2-qc                            -                  64    31.6  not-run  KEEP  (no dec6/ PR)
+F2-cc-937                                F2                 48    32.7   UNREAD  KEEP  (no git tree read)
+CORE-19-928-cc-937                       CORE-19            44    32.8   UNREAD  KEEP  (no git tree read)
+nine-router-999                          -                  16    34.2  not-run  KEEP  (no dec6/ PR)
+F9-898-cc-937                            F9                 12    32.7   UNREAD  KEEP  (no git tree read)
+E10-cc-932-paired-qc                     E10                 4    32.1   UNREAD  KEEP  (no git tree read)
+E11-914-cc-937                           E11                 4    32.8   UNREAD  KEEP  (no git tree read)
+F5-999                                   F5                  4    32.9  not-run  KEEP  (no MERGED dec6/ PR)
+F5-onb-ds-qc                             F5                  4    33.1  not-run  KEEP  (no MERGED dec6/ PR)
+KAIZEN-999-999-ds                        -                   4    33.2  not-run  KEEP  (no dec6/ PR)
+CORE-03-cc                               CORE-03             0    46.4    clean  KEEP
+CORE-15-onb                              CORE-15             0    35.3    dirty  KEEP  (dirty tree)
+CUST-A-onb                               CUST-A              0    37.6    clean  KEEP
+CUST-B-cc                                CUST-B              0    51.8    clean  KEEP
+CUST-D-onb                               CUST-D              0    32.4    clean  KEEP
+DONE-A-onb                               DONE-A              0    37.6    clean  KEEP
+DONE-D-onb                               DONE-D              0    34.9    dirty  KEEP  (dirty tree)
+DONE-E-onb                               DONE-E              0    31.9    clean  KEEP
+E1-cc                                    E1                  0    56.7    clean  KEEP
+F6-999                                   F6                  0    34.3   UNREAD  KEEP
+F7-999                                   F7                  0    34.2   UNREAD  KEEP
+F9-cc-937                                F9                  0    33.0   UNREAD  KEEP
+KAIZEN-999                               -                   0    34.2  not-run  KEEP  (no dec6/ PR)
+LINK-C-r2-proofs                         LINK-C              0    39.6   UNREAD  KEEP
+LINK-D-onb                               LINK-D              0    56.5   UNREAD  KEEP
+cc-937-investigate                       -                   0    33.0  not-run  KEEP  (no dec6/ PR)
+cc-drift-investigate                     -                   0    34.5  not-run  KEEP  (no dec6/ PR)
+fix2-ONB-STUBCLEAN-3                     -                   0     6.9  not-run  KEEP  (written today;no dec6/ PR)
+fix2-ONB-STUBMAKERS                      -                   0    19.9  not-run  KEEP  (written today;no dec6/ PR)
+fix2-ONB-TENANTIDS                       -                   0     8.9  not-run  KEEP  (written today;no dec6/ PR)
+fix2-ONB-TENANTPRIVATE                   -                   0     9.2  not-run  KEEP  (written today;no dec6/ PR)
+fix2-cc-f10                              -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-cc-linkc                            -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-cc-linkd                            -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-cc-rre16                            -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-fin-a                               -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+fix2-rr-e15a                             -                   0    25.2  not-run  KEEP  (no dec6/ PR)
+onb-4188-qc                              -                   0    12.4  not-run  KEEP  (written today;no dec6/ PR)
+onb-4193-qc                              -                   0     7.2  not-run  KEEP  (written today;no dec6/ PR)
+tmp                                      -                   0    49.8  not-run  KEEP  (no dec6/ PR)
+
+TOTAL of all measured lanes: 217.53 GB
+TOTAL ELIGIBLE: 117.94 GB
