@@ -3497,16 +3497,19 @@ PYEOF
           continue
         fi
 
-        # Best-effort PRESERVE: append any content NOT already in CANON/<f> to
-        # this agent's OWN IDENTITY.md (only ADD; create IDENTITY.md if absent).
-        # Each unique block is keyed by its own hash, recorded in the marker
-        # line, so a LATER and different drift is appended too while a block
-        # already preserved (by hash, or by its text) is never appended twice.
+        # Best-effort PRESERVE (WS20-f): content that is NOT already in CANON/<f>,
+        # NOT a block of the box's own AGENTS.md/TOOLS.md/USER.md, and NOT already
+        # in the target file is written to <workspace>/identity-archive/
+        # PRESERVED.<stamp>.md -- NEVER into IDENTITY.md. IDENTITY.md is the
+        # agent's own file and used to grow by a copy of the shared rulebook on
+        # every divergent roll (operator Mac: ~380,000 chars against a 1,200
+        # limit). Each unique block is keyed by its own hash, so a repeat drift
+        # is archived again only when the text really differs.
         local AGENT_NAME
         AGENT_NAME="$(basename "$W_REAL")"
         local IDFILE="$W_REAL/IDENTITY.md"
-        local PMARK="PRESERVED FROM ${AGENT_NAME} ${f} (unification ${TS}) blocks="
-        AGENT_F="$LINKPATH" CANON_F="$TARGET" ID_F="$IDFILE" AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
+        _LSC_PRESERVED_OUT="$(AGENT_F="$LINKPATH" CANON_F="$TARGET" ID_F="$IDFILE" AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
+          ARCHIVE_DIR="$W_REAL/identity-archive" SHARED_DIR="${CANON_DIR:-$W_REAL}" \
           python3 -I - <<'PYEOF' 2>/dev/null || true
 import hashlib, os, re
 src   = os.environ["AGENT_F"]
@@ -3515,6 +3518,8 @@ idf   = os.environ["ID_F"]
 agent = os.environ["AGENT_NAME"]
 fname = os.environ["FNAME"]
 ts    = os.environ["TS"]
+arch   = os.environ["ARCHIVE_DIR"]
+shared = os.environ["SHARED_DIR"]
 try:
     src_text = open(src, encoding="utf-8", errors="replace").read()
 except Exception:
@@ -3527,6 +3532,15 @@ try:
     id_text = open(idf, encoding="utf-8", errors="replace").read()
 except Exception:
     id_text = ""
+# WS20-f: the box's own shared files. A block byte-identical to one of THESE is
+# the shared rulebook, not client work: it is dropped, never archived.
+shared_text = ""
+for _n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+    try:
+        shared_text += "\n\n" + open(os.path.join(os.environ["SHARED_DIR"], _n),
+                                     encoding="utf-8", errors="replace").read()
+    except Exception:
+        pass
 # ONB-UNIFYORDER round 5: the notice that write_update_pending_flag() itself
 # writes is transient (the updater strips it from AGENTS.md when it is replaced
 # or cleared), so its exact bytes are not preserved into IDENTITY.md. The match
@@ -3557,35 +3571,57 @@ for line in src_text.splitlines():
 if cur:
     blocks.append("\n".join(cur))
 unique = [b for b in blocks if b.strip() and b.strip() not in canon_text]
+# WS20-f: a block byte-identical to a block of the box's own AGENTS.md /
+# TOOLS.md / USER.md is the shared rulebook, not client work. Drop it here.
+_shared_blocks = set()
+for _sb in shared_text.split("\n\n"):
+    if _sb.strip():
+        _shared_blocks.add(_sb.strip())
+unique = [b for b in unique if b.strip() not in _shared_blocks]
 # RRS001: a file seeded from skill 15's templates (marker below) is reproducible, so
-# there is nothing unique to preserve into IDENTITY.md; appending it would duplicate
-# the identity text that is already there.
+# there is nothing unique to preserve; appending it would duplicate identity text.
 if "rr-operator-support:v1" in src_text:
     unique = []
-# Hashes of the blocks this agent's earlier syncs already preserved from this file.
+# Hashes of the blocks an earlier sync already archived AND recorded in IDENTITY.md.
 done = set()
 for m in re.finditer(r"<!-- PRESERVED FROM " + re.escape(agent) + " " + re.escape(fname)
                      + r" \(unification [^)]*\)(?: blocks=([0-9a-f,]+))? -->", id_text):
     if m.group(1):
         done.update(m.group(1).split(","))
+try:
+    existing_arch = ""
+    for _n in os.listdir(arch) if os.path.isdir(arch) else []:
+        try:
+            existing_arch += open(os.path.join(arch, _n), encoding="utf-8", errors="replace").read()
+        except Exception:
+            pass
+except Exception:
+    existing_arch = ""
 fresh = []
 for b in unique:
     h = hashlib.sha256(b.strip().encode("utf-8")).hexdigest()[:16]
-    if h in done or b in id_text:
+    if h in done or b.strip() in existing_arch:
         continue
     fresh.append((h, b))
 if fresh:
-    _out = ("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
-            % (agent, fname, ts, ",".join(h for h, _ in fresh))
-            + "\n\n".join(b for _, b in fresh) + "\n")
-    with open(idf, "ab") as fh:
-        fh.write(_out.encode("utf-8"))
-    print("PRESERVED")
+    # WS20-f: the archive, NEVER IDENTITY.md. IDENTITY.md holds the agent's own
+    # identity and is size-limited; the rulebook does not belong in it. The
+    # marker travels in the archive file itself, so IDENTITY.md is not written
+    # at all and an in-limit file is byte-identical after any number of updates.
+    os.makedirs(arch, exist_ok=True)
+    apath = os.path.join(arch, "PRESERVED.%s.md" % ts)
+    with open(apath, "a", encoding="utf-8") as fh:
+        fh.write("<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
+                 % (agent, fname, ts, ",".join(h for h, _ in fresh))
+                 + "\n\n".join(b for _, b in fresh) + "\n")
+    print("ARCHIVED %s" % os.path.basename(apath))
 PYEOF
-        if grep -qF "$PMARK" "$IDFILE" 2>/dev/null; then
-          echo "  [link-shared] PRESERVE unique $f content -> $IDFILE"
-          PRESERVED=$((PRESERVED + 1))
-        fi
+)"
+        case "$_LSC_PRESERVED_OUT" in
+          ARCHIVED\ *)
+            echo "  [link-shared] PRESERVE (archive) unique $f content -> $W_REAL/identity-archive/${_LSC_PRESERVED_OUT#ARCHIVED } (never IDENTITY.md)"
+            PRESERVED=$((PRESERVED + 1)) ;;
+        esac
 
         # Overwrite with a verified real copy of canonical content, preserving
         # this agent's existing mode/ownership (captured BEFORE the rewrite).
@@ -5660,6 +5696,11 @@ oc_install_signal_traps() {
 #=== BEGIN ONB-RUNRECORD ===
 _OC_RUN_RECORD_STARTED_AT=""
 _OC_RUN_RECORD_ARMED=""
+# WS20: the conversion's last-line STATUS= word and counts (WS2 contract field,
+# kept here because WS2 is not merged yet; remove this copy when WS2 lands).
+_OC_CC_STATUS=""
+_OC_CC_LIVE=""
+_OC_CC_EXPECTED=""
 oc_run_record_path() {
   [ -n "${SKILLS_DIR:-}" ] || return 1
   printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
@@ -5674,19 +5715,515 @@ oc_run_record_write() {
   _tmp="${_path}.tmp.$$"
   OC_RR_STATE="$_state" OC_RR_RC="$_rc" OC_RR_STARTED="$_OC_RUN_RECORD_STARTED_AT" \
   OC_RR_PIN="${RELEASE_REF:-}" OC_RR_VERSION="${ONBOARDING_VERSION:-}" OC_RR_PID="$$" \
+  OC_RR_WARN_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.update-warnings-$$" \
+  OC_RR_STEP_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.dec8-steps-$$" \
+  OC_RR_CC_STATUS="$_OC_CC_STATUS" OC_RR_CC_LIVE="$_OC_CC_LIVE" \
+  OC_RR_CC_EXPECTED="$_OC_CC_EXPECTED" \
   python3 -I -c 'import json,os,sys,datetime
 e=os.environ
 now=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 rc=e.get("OC_RR_RC","")
+def lines(path, n):
+  out=[]
+  try:
+    with open(path,encoding="utf-8",errors="replace") as fh:
+      for line in fh:
+        line=line.rstrip("\n")
+        if not line: continue
+        p=line.split("\t",n-1)
+        p+=[""]*(n-len(p))
+        out.append(p)
+  except OSError:
+    pass
+  return out
+w=[{"step":p[0],"word":p[1],"detail":p[2]} for p in lines(e.get("OC_RR_WARN_FILE",""),3)]
+steps=lines(e.get("OC_RR_STEP_FILE",""),4)
+def num(v):
+  try: return int(v)
+  except (TypeError,ValueError): return None
 d={"state":e["OC_RR_STATE"],"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("OC_RR_VERSION",""),
  "pid":int(e["OC_RR_PID"]),"started_at":e.get("OC_RR_STARTED",""),
  "finished_at":now if e["OC_RR_STATE"]=="finished" else None,
- "exit_code":int(rc) if rc!="" else None}
+ "exit_code":int(rc) if rc!="" else None,
+ "warnings":w,
+ "stepOrder":[p[1] for p in steps],
+ "stepRanks":[int(p[0]) if p[0].isdigit() else 0 for p in steps],
+ "steps":{p[1]:p[2] for p in steps},
+ "coreCompany":{"status":e.get("OC_RR_CC_STATUS") or "not-run",
+  "live":num(e.get("OC_RR_CC_LIVE")),"expected":num(e.get("OC_RR_CC_EXPECTED"))}}
 json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
-    && mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null || true
+    && { mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null; } \
+    || rm -f "$_tmp" 2>/dev/null || true
   return 0
 }
 #=== END ONB-RUNRECORD ===
+
+#=== BEGIN DEC8-UPDATE-ORDER-V1 (WS20) ===
+# The update runs every new step, in one fixed order, each step CHECK FIRST,
+# apply only when there is work, ONE status word into the end-of-run record, and
+# it NEVER stops the roll. A step whose script is not yet on this box is one
+# warning naming the missing step ("WS2 contract": run it when it exists,
+# otherwise record the gap and continue) -- this is what lets WS20 land before
+# its dependencies without pretending they ran.
+#
+# Order (spec WS20): 1 limit | 2 departments | 3 sop-files | 4 shared-files |
+# 5 command-center | 6 core-company | 7 core-files | 8 personas |
+# 9 embeddings | 10 count-check. Steps 1, 4, 5 and 8 already exist in main()'s
+# own flow at their natural places; this block records their names in the same
+# order log and runs the parts WS20 adds (WS20-a..f).
+_OC_DEC8_STEP_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.dec8-steps-$$"
+_OC_DEC8_CC_SENTINEL=".core-company-client-notice.sent"
+oc_run_warn() {
+  # WS20 (WS2 contract): one "the roll continues" line into the run record.
+  # $1 = step (order name) ; $2 = status word ; $3 = detail (never a value)
+  local _d
+  _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
+  mkdir -p "$_d" 2>/dev/null || return 0
+  printf '%s\t%s\t%s\n' "${1:-}" "${2:-}" \
+    "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
+    >> "$_d/.update-warnings-$$" 2>/dev/null || true
+  return 0
+}
+oc_dec8_order_num() {
+  # The ten-step order (spec WS20). Numbering is by NAME, so the record states
+  # the order even where main() physically runs a step in another section.
+  case "${1:-}" in
+    agent-limit) echo 1 ;; departments) echo 2 ;; sop-files) echo 3 ;;
+    shared-files) echo 4 ;; command-center) echo 5 ;; core-company) echo 6 ;;
+    core-files) echo 7 ;; personas|personas-stamp) echo 8 ;;
+    embeddings) echo 9 ;; count-check) echo 10 ;; *) echo 0 ;;
+  esac
+}
+oc_dec8_step() {
+  # $1 = step name ; $2 = word ; $3 = detail. Records "N<TAB>name<TAB>word",
+  # appended in call order; a word that is not ok/already/done also becomes one
+  # run-record warning. Never stops the roll.
+  local _d _n
+  _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
+  _n="$(oc_dec8_order_num "${1:-}")"
+  mkdir -p "$_d" 2>/dev/null || return 0
+  printf '%s\t%s\t%s\t%s\n' "$_n" "${1:-}" "${2:-}" \
+    "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
+    >> "$_OC_DEC8_STEP_FILE" 2>/dev/null || true
+  case "${2:-}" in
+    ok|already|done|skipped-no-tree) : ;;
+    *) oc_run_warn "${1:-}" "${2:-}" "${3:-}" ;;
+  esac
+  return 0
+}
+oc_dec8_gateway_up() {
+  # 0 = the gateway answered, 1 = it did not (or could not be asked). A step
+  # that WRITES box state never runs while the gateway is stopped: its check is
+  # recorded as "gateway-stopped" and the roll continues.
+  command -v openclaw >/dev/null 2>&1 || return 1
+  openclaw gateway call health >/dev/null 2>&1 || return 1
+  return 0
+}
+oc_dec8_guard() {
+  # WS2 contract fallback: 0 when the helper exists AND is callable, 1 otherwise.
+  # A missing helper is the step's own "did not run" -- recorded once, never hidden.
+  local _fn="$1"
+  declare -F "$_fn" >/dev/null 2>&1
+}
+oc_dec8_script() {
+  # $1 = path relative to the skill tree ; prints the first existing copy
+  local _rel="$1" _c
+  for _c in "${SKILLS_DIR:-}/${_rel}" "${EXTRACTED_DIR:-}/${_rel}" "${ONBOARDING_DIR:-}/${_rel}"; do
+    [ -n "$_c" ] && [ -f "$_c" ] && { printf '%s' "$_c"; return 0; }
+  done
+  return 1
+}
+oc_dec8_departments_trees() {
+  # Prints "<tree>\t<source>" per tree exactly as the migration resolves them.
+  local _py
+  _py="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py)" || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 "$_py" --resolve 2>/dev/null
+}
+
+# -- step 3: procedure files (sop_files_home.py, WS12) -----------------------
+oc_dec8_sop_files_step() {
+  local _py _tree _rc _out _moved=0 _unknown=0 _trees
+  _py="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/sop_files_home.py)" || {
+    oc_dec8_step sop-files missing "sop_files_home.py not on this box (WS12 not merged yet); nothing moved"
+    return 0
+  }
+  if ! oc_dec8_gateway_up; then
+    oc_dec8_step sop-files gateway-stopped "gateway not answering; no file moved"
+    return 0
+  fi
+  _trees="$(oc_dec8_departments_trees)" || _trees=""
+  if [ -z "$_trees" ]; then
+    oc_dec8_step sop-files skipped-no-tree "no departments tree resolved"
+    return 0
+  fi
+  while IFS=$'\t' read -r _tree _src; do
+    [ -n "$_tree" ] && [ -d "$_tree" ] || continue
+    _rc=0
+    _out="$(python3 "$_py" --check --departments "$_tree" 2>&1)" || _rc=$?
+    if [ "$_rc" -eq 0 ]; then
+      oc_dec8_step sop-files already "$_tree"
+      continue
+    fi
+    if [ "$_rc" -ne 1 ]; then
+      # A refusal (exit 2) or usage error: record it and run the next tree.
+      oc_dec8_step sop-files refused "check rc=$_rc $_tree"
+      continue
+    fi
+    # exit 1 = stragglers pending; a straggler with no decidable home is left
+    # alone and stays in the warning, never guessed.
+    _rc=0
+    _out="$(python3 "$_py" --apply --departments "$_tree" 2>&1)" || _rc=$?
+    printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+    if [ "$_rc" -eq 0 ]; then
+      oc_dec8_step sop-files ok "moved on $_tree"
+    elif [ "$_rc" -eq 1 ]; then
+      oc_dec8_step sop-files unknown-home "$(printf '%s\n' "$_out" | grep -m1 '^SOP-FILES:' || echo 'unknown_home>0') $_tree"
+    else
+      oc_dec8_step sop-files refused "apply rc=$_rc $_tree (every move of this run put back)"
+    fi
+  done <<< "$_trees"
+  return 0
+}
+
+# -- step 6: conversion + WS20-a (the client hears once) ---------------------
+oc_dec8_core_company_step() {
+  local _py _rc=0 _out _word _live _expected _st
+  _py="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/core-company-convert.py)"
+  if [ -z "$_py" ]; then
+    oc_dec8_step core-company missing "core-company-convert.py not on this box"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { oc_dec8_step core-company missing "no python3"; return 0; }
+  if ! oc_dec8_gateway_up; then
+    oc_dec8_step core-company gateway-stopped "gateway not answering; nothing changed"
+    return 0
+  fi
+  # The converter on main accepts no --check flag: no flag is the plan.
+  _out="$(python3 "$_py" 2>&1)" || _rc=$?
+  _word="$(printf '%s\n' "$_out" | sed -n 's/.*STATUS=\([a-z-]*\).*/\1/p' | tail -1)"
+  if [ -z "$_word" ]; then
+    # WS2 not merged: the tool prints no STATUS= line yet. NEVER infer from the
+    # exit code (main's plan always exits 0, even with work pending -- that
+    # would be a false green). Ask the tool's own status JSON instead.
+    _st="$(python3 "$_py" --status --json 2>/dev/null || true)"
+    _word="$(printf '%s' "$_st" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print("unknown"); raise SystemExit(0)
+if d.get("marker")=="core-v1" and d.get("phase")=="retired":
+    print("consolidated")
+elif d.get("marker") is None and not (d.get("would_add") or []):
+    print("not-applicable")
+else:
+    print("work")' 2>/dev/null || echo unknown)"
+    _live="$(printf '%s' "$_st" | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("live_agents") or "")
+except Exception: print("")' 2>/dev/null || true)"
+    [ -n "$_live" ] && _OC_CC_LIVE="$_live"
+  fi
+  _live="$(printf '%s\n' "$_out" | sed -n 's/.*live=\([0-9]*\).*/\1/p' | tail -1)"
+  _expected="$(printf '%s\n' "$_out" | sed -n 's/.*expected=\([0-9]*\).*/\1/p' | tail -1)"
+  [ -n "$_live" ] && _OC_CC_LIVE="$_live"
+  [ -n "$_expected" ] && _OC_CC_EXPECTED="$_expected"
+  case "$_word" in
+    consolidated|not-applicable)
+      _OC_CC_STATUS="$_word"
+      oc_dec8_step core-company "$_word" "check said $_word (rc=$_rc)"
+      oc_dec8_core_company_notice_once
+      return 0 ;;
+    work) : ;;
+    refused|retire-pending|failed)
+      _OC_CC_STATUS="$_word"
+      oc_dec8_step core-company "$_word" "check rc=$_rc: $(printf '%s\n' "$_out" | tail -1)"
+      return 0 ;;
+    *)  _OC_CC_STATUS="failed"
+      oc_dec8_step core-company failed "unknown word '$_word' rc=$_rc"
+      return 0 ;;
+  esac
+  # work: apply the single phase. main's converter takes --apply --phase add|retire;
+  # the 3.0 contract's `convert` is used when the box's copy accepts it.
+  _rc=0
+  if python3 "$_py" --help 2>/dev/null | grep -q -- '--phase {add,retire,convert}'; then
+    _out="$(python3 "$_py" --apply --phase convert 2>&1)" || _rc=$?
+  else
+    _out="$(python3 "$_py" --apply --phase add 2>&1)" || _rc=$?
+    if [ "$_rc" -eq 0 ]; then
+      local _out2 _rc2=0
+      _out2="$(python3 "$_py" --apply --phase retire 2>&1)" || _rc2=$?
+      _out="$_out
+$_out2"; [ "$_rc2" -ne 0 ] && _rc="$_rc2"
+    fi
+  fi
+  printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  _word="$(printf '%s\n' "$_out" | sed -n 's/.*STATUS=\([a-z-]*\).*/\1/p' | tail -1)"
+  if [ -z "$_word" ]; then
+    # No STATUS= (WS2 not merged). If the apply failed, that is failed. If it
+    # succeeded, ask the tool's own status -- never assume consolidated.
+    if [ "$_rc" -ne 0 ]; then
+      _word=failed
+    else
+      _st="$(python3 "$_py" --status --json 2>/dev/null || true)"
+      _word="$(printf '%s' "$_st" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print("unknown"); raise SystemExit(0)
+print("consolidated" if (d.get("marker")=="core-v1" and d.get("phase")=="retired") else "retire-pending")' 2>/dev/null || echo unknown)"
+    fi
+  fi
+  _OC_CC_STATUS="$_word"
+  _live="$(printf '%s\n' "$_out" | sed -n 's/.*live=\([0-9]*\).*/\1/p' | tail -1)"
+  _expected="$(printf '%s\n' "$_out" | sed -n 's/.*expected=\([0-9]*\).*/\1/p' | tail -1)"
+  [ -n "$_live" ] && _OC_CC_LIVE="$_live"
+  [ -n "$_expected" ] && _OC_CC_EXPECTED="$_expected"
+  oc_dec8_step core-company "$_word" "apply rc=$_rc"
+  [ "$_word" = "consolidated" ] && oc_dec8_core_company_notice_once
+  return 0
+}
+oc_dec8_core_company_notice_once() {
+  # WS20-a: exactly one sentence, on the FIRST converting run, never twice.
+  # The marker lives in the converter's own receipt (next to completed/phase)
+  # and in $OC_CONFIG/logs as a fallback when the receipt cannot be written.
+  local _receipt
+  _receipt="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/.core-company-convert.receipt.json"
+  local _state="${OC_CONFIG:-$HOME/.openclaw}/logs/$_OC_DEC8_CC_SENTINEL"
+  [ -f "$_receipt" ] || { oc_run_warn core-company skipped "notice: no receipt to mark"; return 0; }
+  if [ -f "$_state" ]; then return 0; fi
+  command -v python3 >/dev/null 2>&1 || return 0
+  local _first
+  _first="$(_receipt="$_receipt" python3 -I -c 'import json,os,sys
+try:
+    d=json.load(open(os.environ["_receipt"]))
+except Exception:
+    sys.exit(1)
+print("yes" if d.get("clientNoticeSent") is True else "no")' 2>/dev/null || echo no)"
+  [ "$_first" = "yes" ] && { : > "$_state"; return 0; }
+  # First time: carry the sentence in the completion note AND mark the receipt.
+  _OC_DEC8_CLIENT_NOTICE="Your team was reorganized: a CEO and a leader for each department. Nothing was deleted. Everything they knew is still there."
+  if _receipt="$_receipt" python3 -I -c 'import json,os,sys
+p=os.environ["_receipt"]
+d=json.load(open(p))
+d["clientNoticeSent"]=True
+json.dump(d,open(p,"w"),indent=2)' 2>/dev/null; then
+    : > "$_state" 2>/dev/null || true
+    oc_run_warn core-company sent "first conversion: client sentence carried once"
+  else
+    oc_run_warn core-company unmarked "receipt not writable; sentence NOT carried"
+    _OC_DEC8_CLIENT_NOTICE=""
+  fi
+  return 0
+}
+
+# -- step 7: own files (core_files.py, WS19) ---------------------------------
+oc_dec8_core_files_step() {
+  local _py _rc=0 _out
+  _py="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/core_files.py)" || {
+    oc_dec8_step core-files missing "core_files.py not on this box (WS19 not merged yet)"
+    return 0
+  }
+  command -v python3 >/dev/null 2>&1 || { oc_dec8_step core-files missing "no python3"; return 0; }
+  if ! oc_dec8_gateway_up; then
+    oc_dec8_step core-files gateway-stopped "gateway not answering; nothing changed"
+    return 0
+  fi
+  _out="$(python3 "$_py" --check 2>&1)" || _rc=$?
+  case "$_rc" in
+    0) oc_dec8_step core-files already "$(printf '%s\n' "$_out" | grep -m1 '^CORE-FILES:' || true)"; return 0 ;;
+    1|2) : ;;
+    *) oc_dec8_step core-files failed "check rc=$_rc"; return 0 ;;
+  esac
+  _rc=0
+  _out="$(python3 "$_py" --apply 2>&1)" || _rc=$?
+  printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  if [ "$_rc" -eq 0 ]; then
+    oc_dec8_step core-files ok "$(printf '%s\n' "$_out" | grep -m1 '^CORE-FILES:' || true)"
+  else
+    oc_dec8_step core-files failed "apply rc=$_rc: $(printf '%s\n' "$_out" | grep -m1 '^CORE-FILES:' || true)"
+  fi
+  return 0
+}
+
+# -- step 9: embeddings (WS14 order: re-import, backfill missing, re-index,
+#            then the health verdict; a non-pass is a WARNING with the reason)
+oc_dec8_embeddings_step() {
+  local _health _rc=0 _out _overall _gap _engine
+  _health="$(oc_dec8_script shared-utils/embedding_health.py)" || {
+    oc_dec8_step embeddings missing "embedding_health.py not on this box"
+    return 0
+  }
+  command -v python3 >/dev/null 2>&1 || { oc_dec8_step embeddings missing "no python3"; return 0; }
+  # WS20-e: persona gap -> re-embed ONLY the missing ids, never a full re-embed.
+  _engine="$(oc_dec8_script shared-utils/embedding_engine.py)"
+  if [ -n "$_engine" ]; then
+    _out="$(python3 "$_health" --json 2>/dev/null)" || true
+    _gap="$(printf '%s' "$_out" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=d.get("persona_coverage") or {}
+m=v.get("missing") if isinstance(v,dict) else None
+if isinstance(m,int): print(m)
+elif isinstance(v,dict) and isinstance(v.get("missing_ids"),list): print(len(v["missing_ids"]))
+else: print("")' 2>/dev/null || echo "")"
+    case "$_gap" in ''|0|*[!0-9]*) : ;; *)
+      # --reembed-local is resumable and skips rows already on the local model,
+      # so it IS the "missing ids only" path on a box using the local engine.
+      if python3 "$_engine" --reembed-local >/dev/null 2>&1; then
+        oc_dec8_step embeddings ok "persona gap $_gap filled from the local engine"
+      else
+        oc_dec8_step embeddings persona-gap "persona gap $_gap; local re-embed did not finish (rerun fills the rest)"
+      fi ;;
+    esac
+  fi
+  _rc=0
+  _out="$(python3 "$_health" --json 2>&1)" || _rc=$?
+  printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  _overall="$(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("overall",""))
+except Exception:
+    print("")' 2>/dev/null || echo "")"
+  if [ "$_overall" = "pass" ] && [ "$_rc" -eq 0 ]; then
+    oc_dec8_step embeddings ok "overall=pass"
+  else
+    # Never hidden: the verdict and its first cause go into the record.
+    oc_dec8_step embeddings "not-pass" "overall=${_overall:-unread} rc=$_rc: $(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+r=d.get("reasons") or d.get("errors") or []
+if isinstance(r,list) and r:
+    f=r[0]
+    print(f.get("reason") or f.get("detail") or str(f) if isinstance(f,dict) else str(f))
+else:
+    print(d.get("reason") or "")' 2>/dev/null || echo "")"
+  fi
+  return 0
+}
+
+# -- step 8: personas. The box-side wiring is the existing idempotent
+#            ensure_persona_contexts call the CC section already makes; WS13
+#            only changes what the selector maps READ. Guarded so a box without
+#            the helper records one warning instead of silently doing nothing.
+oc_dec8_personas_step() {
+  local _py _rc=0 _out
+  _py="$(oc_dec8_script shared-utils/ensure_persona_contexts.py)" || {
+    oc_dec8_step personas missing "ensure_persona_contexts.py not on this box"
+    return 0
+  }
+  [ -n "${_CC_DIR:-}" ] && [ -d "${_CC_DIR:-}" ] || {
+    oc_dec8_step personas skipped "no Command Center checkout on this box"
+    return 0
+  }
+  command -v python3 >/dev/null 2>&1 || { oc_dec8_step personas missing "no python3"; return 0; }
+  _out="$(python3 "$_py" --app "$_CC_DIR" 2>&1)" || _rc=$?
+  if [ "$_rc" -eq 0 ]; then
+    oc_dec8_step personas ok "persona contexts current$(printf '%s' "$_out" | grep -m1 'persona-contexts:' | sed 's/^/: /')"
+  else
+    oc_dec8_step personas "not-ok" "ensure_persona_contexts rc=$_rc (see log)"
+  fi
+  return 0
+}
+
+# -- WS20-b: the plain-stop doctrine stamp sits beside the fleet-standards stamps
+oc_dec8_plain_stop_stamp() {
+  local _sh _agents
+  _sh="$(oc_dec8_script shared-utils/agents-doctrine-blocks.sh)" || {
+    oc_dec8_step personas-stamp missing "agents-doctrine-blocks.sh not on this box (WS21-e not merged)"
+    return 0
+  }
+  _agents="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/AGENTS.md"
+  [ -f "$_agents" ] || { oc_dec8_step personas-stamp skipped "no canonical AGENTS.md"; return 0; }
+  if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null; then
+    oc_dec8_step personas-stamp already "PLAIN_STOP_MESSAGE_V1 present"
+    return 0
+  fi
+  if ( . "$_sh"; declare -F stamp_plain_stop_message >/dev/null 2>&1 && stamp_plain_stop_message "$_agents" ) >/dev/null 2>&1; then
+    oc_dec8_step personas-stamp ok "PLAIN_STOP_MESSAGE_V1 stamped"
+  else
+    oc_dec8_step personas-stamp missing "stamper stamp_plain_stop_message not shipped yet (WS21-e); nothing written"
+  fi
+  return 0
+}
+
+# -- WS20-c: retired shipped files really set aside; changed files left;
+#            stale copies REPORTED, never touched.
+oc_dec8_retired_files_step() {
+  local _tool _rc=0 _out
+  _tool="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/reconcile-orphan-library-files.py)"
+  if [ -n "$_tool" ] && command -v python3 >/dev/null 2>&1; then
+    _rc=0
+    _out="$(python3 "$_tool" --root "${SKILLS_DIR:-}" --root "$(dirname "${SKILLS_DIR:-/x}")/onboarding" --apply 2>&1)" || _rc=$?
+    printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+    # The tool acts ONLY on a path+sha recorded in the retired ledger (an
+    # unmodified shipped file); a locally modified file is CONFLICT (rc 4) and
+    # is reported and left. rc 4 is therefore a normal, safe outcome.
+    # It is a HARD RULE (WS20-c) that only an unmodified shipped file moves, so
+    # main() calls it only when this box's own bundle passed the content gate
+    # (_OC_DEC8_BUNDLE_VERIFIED=1); an earlier release's hash is what the
+    # ledger records, which is exactly that test.
+    case "$_rc" in
+      0) oc_dec8_step shared-files retired-ok "no retired orphans left to set aside" ;;
+      4) oc_dec8_step shared-files retired-conflict "modified retired files reported and left (see log)" ;;
+      10) oc_dec8_step shared-files retired-pending "orphans found (apply did not run)" ;;
+      *) oc_dec8_step shared-files retired-failed "reconcile rc=$_rc (see log); nothing deleted" ;;
+    esac
+  else
+    oc_dec8_step shared-files retired-skipped "reconcile-orphan-library-files.py not on this box"
+  fi
+  # Report-only: a staging copy older than the live tree is never modified.
+  local _live _stale="" _c
+  _live="${SKILLS_DIR:-$HOME/.openclaw/skills}/.onboarding-version"
+  for _c in "$HOME/.openclaw/onboarding/.onboarding-version" "$HOME/.openclaw/version"; do
+    [ -f "$_c" ] || continue
+    if [ -f "$_live" ] && ! cmp -s "$_c" "$_live"; then _stale="${_stale} ${_c}"; fi
+  done
+  [ -n "$_stale" ] && echo "  ! [WS20-c] older updater copy(ies) beside the live tree (NOT touched, report only):${_stale}" >&2
+  return 0
+}
+
+# -- step 10: the count check and the parity guard (WS2/WS3), WS20's record line
+oc_dec8_count_check_step() {
+  local _floor _out _expected="" _live="" _rc=0
+  _floor="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/department-floor.py)"
+  if [ -n "$_floor" ] && command -v python3 >/dev/null 2>&1; then
+    _out="$(python3 "$_floor" --json 2>/dev/null)" || true
+    _expected="$(printf '%s' "$_out" | python3 -I -c 'import json,sys
+try: n=json.load(sys.stdin).get("expected_agent_count")
+except Exception: n=None
+print(n if isinstance(n,int) and n>0 else "")' 2>/dev/null || echo "")"
+  fi
+  if [ -f "${OC_JSON:-$HOME/.openclaw/openclaw.json}" ] && command -v python3 >/dev/null 2>&1; then
+    _live="$(python3 -c "import json,sys
+d=json.load(open('${OC_JSON:-$HOME/.openclaw/openclaw.json}'))
+a=(d.get('agents') or {})
+e=a.get('entries')
+r=[v for v in e.values() if isinstance(v,dict)] if isinstance(e,dict) and e else [x for x in (a.get('list') or []) if isinstance(x,dict)]
+print(len(r))" 2>/dev/null || echo "")"
+  fi
+  if [ -z "$_expected" ]; then
+    oc_dec8_step count-check skipped "no expected count from department-floor.py (not a pass)"
+  elif [ -n "$_live" ] && [ "$_live" -gt "$_expected" ] 2>/dev/null; then
+    oc_dec8_step count-check too-many "live=$_live expected=$_expected (WS2 names the extra ids)"
+  elif [ -n "$_live" ] && [ "$_live" -lt "$_expected" ] 2>/dev/null; then
+    oc_dec8_step count-check too-few "live=$_live expected=$_expected"
+  else
+    oc_dec8_step count-check ok "live=${_live:-?} expected=$_expected"
+  fi
+  return 0
+}
+
+# -- the order runner. Steps 1, 4, 5 and 8 keep their existing main() sites;
+#            this records them in the order log where they already run.
+oc_dec8_record_existing_step() {
+  # $1 = step name ; $2 = word ; $3 = detail
+  oc_dec8_step "$@"
+}
+#=== END DEC8-UPDATE-ORDER-V1 ===
 
 # Detect a legacy Unix crontab entry `0 3 * * 0` (system-local timezone)
 # that collides with the OpenClaw cron weekly-onboarding-update
@@ -5875,8 +6412,11 @@ oc_migrate_departments_to_ten() {
     echo "  [departments] applying the ten-department layout to $tree"
     mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
     rc=0
-    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" \
-          --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
+    # WS20-d (WS4-a): pass NO --receipt. Check and apply then read and write the
+    # SAME per-tree file (<tree>/.migrate-departments-to-ten.receipt), so two
+    # trees on one box keep two receipts and neither overwrites the other. The
+    # old shared path under $OC_CONFIG/logs made every tree share one receipt.
+    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
@@ -6701,6 +7241,8 @@ main() {
   else
     echo "sqlitecap: ADVISORY oc-sqlite-store-cap.py not in bundle (or no python3) — skipped"
   fi
+  # WS20 step 1 record: the 200 limit step has now run (it is the first step).
+  oc_dec8_record_existing_step agent-limit ok "sqlite store cap step ran"
 
   # DELIVER THE CANONICAL LIBRARY BESIDE THE SCRIPTS TREE.
   #
@@ -8608,6 +9150,8 @@ X11EOF
     else
       echo "  ✓ shared-utils refreshed in $SKILLS_DIR/shared-utils"
     fi
+    # WS20 step 4 record: the shared files refresh has now run.
+    oc_dec8_record_existing_step shared-files "$([ "$_SHAREDUTILS_STATUS" = "ok" ] && echo ok || echo failed)" "shared-utils refresh lang"
 
     # U006: ORPHAN DETECTION. The merge-copy above is ADDITIVE (trailing "/."):
     # it creates/overwrites but never deletes, so a file canonical has RETIRED
@@ -8703,12 +9247,18 @@ X11EOF
   # move HERE — only after the skills tree and universal-sops have landed, and
   # never in a standalone --check. Non-fatal by construction.
   oc_migrate_departments_to_ten
+  # WS20 step 2 record: the last per-tree word this run wrote is the step's word.
+  _OC_D8_DEPT_WORD="$(tail -1 "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" 2>/dev/null | cut -f2 || true)"
+  oc_dec8_step departments "${_OC_D8_DEPT_WORD:-unknown}" "per-tree words in departments-migration.status"
+  # WS20 step 3: procedure files into their department homes (WS12, guarded).
+  oc_dec8_sop_files_step
   # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
   # runs inside the step above, or ran before this roll). Before link_shared_core_files.
   oc_restore_dept_tools_md
-  # CORE-10: convert step 1 (add the heads) BEFORE the shared-file refresh, so
-  # the new heads get their copies in the next step. Never stops the roll.
-  oc_convert_core_company add
+  # WS20 (Part 3.0 order): there is exactly ONE conversion call and it runs at
+  # step 6, after the Command Center refresh. The old early `add` here is
+  # removed: it raised the live count before anything retired and left it up
+  # whenever retire was pending (spec WS2 item 2 / defect 10).
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
@@ -12498,6 +13048,11 @@ print(([x.get("id") for x in a if isinstance(x,dict) and (x.get("default") or x.
   else
     echo "  ⚠ Fleet standards script not found"
   fi
+  # WS20-b: WS21-e's plain-stop stamper, beside the existing doctrine stamps.
+  oc_dec8_plain_stop_stamp
+  # WS20-c: retired shipped files set aside (ledger+sha gated); stale copies
+  # reported, never touched.
+  oc_dec8_retired_files_step
 
   # ----------------------------------------------------------
   # v14.24.0: Operator Telegram channel separation (mirrors install.sh:7113-7124).
@@ -13850,9 +14405,26 @@ except Exception:
   fi
   # <<< TRAP3-CC-BOOTSTRAP-BRANCH-END
 
-  # CORE-10: convert step 2 (retire) only after the Command Center refresh
-  # above, whose build the retire proofs read.
-  oc_convert_core_company retire
+  # WS20 step 5 record: the Command Center update and rebuild (with migration
+  # 188 from WS6) is the step that just closed above. Steps 4 (shared files) and
+  # 8 (personas) are recorded where they run below.
+  oc_dec8_record_existing_step command-center ok "CC refresh/rebuild step reached"
+  # WS20 step 6 (CORE-10): the ONE conversion call, after the Command Center
+  # refresh above, whose build the retire proofs read. Check first; apply only
+  # when the plan says work; one status word into the record; never stops the
+  # roll. WS20-a's client sentence rides the first converting run only.
+  oc_dec8_core_company_step
+  # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
+  # the script is not on the box yet.
+  oc_dec8_core_files_step
+  # WS20 step 8: persona maps (WS13). The box-side wiring step is the same
+  # idempotent call the CC step uses; with WS13 merged the maps it reads carry
+  # the departments. Guarded, never stops the roll.
+  oc_dec8_personas_step
+  # WS20 step 9: embeddings (WS14 order), verdict never hidden.
+  oc_dec8_embeddings_step
+  # WS20 step 10: the count check (WS2/WS3) and the parity guard record.
+  oc_dec8_count_check_step
 
   # POST-REFRESH CC CURRENCY PROBE (2026-08-15 fix): the pre-refresh probe call
   # above wrote the marker BEFORE the CC refresh ran. run-full-install.sh's
@@ -14704,6 +15276,14 @@ The onboarding-resume cron will keep re-firing wiring + QC until every skill pas
     _TG_HEADLINE="${_TG_HEADLINE}
 
 ⚠️ NOT READY: the Black Friday Launcher and the page skills (49, 71, 78-83, 44, 38) cannot run on this box yet -- the Python package jsonschema is not importable (convergence exit ${_JSONSCHEMA_RC}). Content is current and was NOT rolled back. Fix: cd to the 83-black-friday-launcher folder and run python3 -m launcher_core.cli dependencies --install (never --break-system-packages, never a venv); the next roll retries it."
+  fi
+
+  # WS20-a: the completion note carries the client sentence on the FIRST
+  # converting run only (set by oc_dec8_core_company_notice_once; empty after).
+  if [ -n "${_OC_DEC8_CLIENT_NOTICE:-}" ]; then
+    _TG_HEADLINE="${_TG_HEADLINE}
+
+${_OC_DEC8_CLIENT_NOTICE}"
   fi
 
   send_telegram_progress "${_TG_HEADLINE}

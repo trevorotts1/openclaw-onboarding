@@ -387,12 +387,14 @@ drift_check() {
   run_fn "$FN" "$D"
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  # WS20-f: preserved content lands in identity-archive/ (updater), so read both.
+  pres() { cat "$1/IDENTITY.md" "$1"/identity-archive/PRESERVED.*.md 2>/dev/null; }
+  [ "$(pres "$S" | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
+  [ "$(pres "$S" | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  [ "$(pres "$S" | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
+  [ "$(pres "$S" | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   cmp -s "$WS/AGENTS.md" "$S/AGENTS.md" || r=1
   emit "$OUT" "$r" "S11 a later different unique block is appended to IDENTITY.md; a repeated block is not duplicated"
 }
@@ -486,10 +488,17 @@ for DEPT in presentations rescue-rangers; do
   R=0
   cmp -s "$WS/TOOLS.md" "$WS/departments/$DEPT/TOOLS.md" || { R=1; echo "   $DEPT TOOLS.md not master" >&2; }
   # every blank-line-delimited block of the template that the master lacks must be in IDENTITY.md
-  MISSING="$(TPL="$TPL" CANON="$WS/TOOLS.md" IDF="$WS/departments/$DEPT/IDENTITY.md" python3 - <<'PYEOF'
+  MISSING="$(TPL="$TPL" CANON="$WS/TOOLS.md" IDF="$WS/departments/$DEPT/IDENTITY.md" AR="$WS/departments/$DEPT/identity-archive" python3 - <<'PYEOF'
 import os
 canon = open(os.environ["CANON"], encoding="utf-8", errors="replace").read()
 idt = open(os.environ["IDF"], encoding="utf-8", errors="replace").read()
+import glob
+ar = os.environ.get("AR", "")
+for p in glob.glob(os.path.join(ar, "PRESERVED.*.md")) if ar else []:
+    try:
+        idt += "\n\n" + open(p, encoding="utf-8", errors="replace").read()
+    except OSError:
+        pass
 blocks, cur = [], []
 for line in open(os.environ["TPL"], encoding="utf-8", errors="replace").read().splitlines():
     if line.strip() == "":
