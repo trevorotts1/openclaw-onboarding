@@ -1217,6 +1217,8 @@ jobs:
           # covers --redeliver), a quiet clip must actually reach -16 LUFS by
           # ffmpeg's own measurement, a second run must be a byte-identical
           # no-op, and no-audio/missing files must fail open.
+          # ubuntu-latest ships no ffmpeg; install it only when absent.
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
           bash 37-zhc-closeout/scripts/test-normalize-celebration-audio.sh
 
       - name: Skill 23 WS-4 department selection (CEO column + vertical-pack auto-add)
