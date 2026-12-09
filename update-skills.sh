@@ -3497,46 +3497,64 @@ PYEOF
           continue
         fi
 
-        # Best-effort PRESERVE: append any content NOT already in CANON/<f> to
-        # this agent's OWN IDENTITY.md (only ADD; create IDENTITY.md if absent).
-        # Each unique block is keyed by its own hash, recorded in the marker
-        # line, so a LATER and different drift is appended too while a block
-        # already preserved (by hash, or by its text) is never appended twice.
+        # ROW-A15 (WS19-c / WS20-f, addendum A-4): this step no longer grows
+        # IDENTITY.md. A block byte-identical to a block of the box's shared
+        # AGENTS.md, TOOLS.md or USER.md is a COPY, not identity -- it is
+        # dropped. What truly remains (text that exists nowhere else) is
+        # archived beside the agent in
+        # <workspace>/identity-archive/PRESERVED.<stamp>.md, never appended to
+        # IDENTITY.md. WS19's core_files.py keeps IDENTITY.md at most 1,200
+        # characters so the bootstrap loads quickly; before this fix every
+        # roll appended about 127,000 characters of the shared copy to 70 of
+        # 70 IDENTITY files (median 380,000; OpenClaw cuts at 200,000).
+        # Each archived block is keyed by its own hash in the marker line, so a
+        # LATER and different drift is archived too while a block already
+        # preserved (by hash, in IDENTITY.md or in the archive) is not repeated.
         local AGENT_NAME
         AGENT_NAME="$(basename "$W_REAL")"
         local IDFILE="$W_REAL/IDENTITY.md"
+        local ARCHFILE="$W_REAL/identity-archive/PRESERVED.$TS.md"
         local PMARK="PRESERVED FROM ${AGENT_NAME} ${f} (unification ${TS}) blocks="
-        AGENT_F="$LINKPATH" CANON_F="$TARGET" ID_F="$IDFILE" AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
+        AGENT_F="$LINKPATH" CANON_DIR="$CANON_REAL" ID_F="$IDFILE" ARCH_F="$ARCHFILE" \
+          AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
           python3 -I - <<'PYEOF' 2>/dev/null || true
-import hashlib, os, re
-src   = os.environ["AGENT_F"]
-canon = os.environ["CANON_F"]
-idf   = os.environ["ID_F"]
-agent = os.environ["AGENT_NAME"]
-fname = os.environ["FNAME"]
-ts    = os.environ["TS"]
+import glob, hashlib, os, re
+src       = os.environ["AGENT_F"]
+canon_dir = os.environ["CANON_DIR"]
+idf       = os.environ["ID_F"]
+archf     = os.environ["ARCH_F"]
+agent     = os.environ["AGENT_NAME"]
+fname     = os.environ["FNAME"]
+ts        = os.environ["TS"]
 try:
     src_text = open(src, encoding="utf-8", errors="replace").read()
 except Exception:
     src_text = ""
-try:
-    canon_text = open(canon, encoding="utf-8", errors="replace").read()
-except Exception:
-    canon_text = ""
+# Every shared file's text on this box. A block of a divergent copy that is
+# byte-identical to any of these is a copy of the rulebook, never the agent's
+# own identity.
+shared_parts = []
+for _n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+    try:
+        shared_parts.append(open(os.path.join(canon_dir, _n),
+                                 encoding="utf-8", errors="replace").read())
+    except Exception:
+        pass
+shared_text = "\n\n".join(shared_parts)
 try:
     id_text = open(idf, encoding="utf-8", errors="replace").read()
 except Exception:
     id_text = ""
 # ONB-UNIFYORDER round 5: the notice that write_update_pending_flag() itself
 # writes is transient (the updater strips it from AGENTS.md when it is replaced
-# or cleared), so its exact bytes are not preserved into IDENTITY.md. The match
+# or cleared), so its exact bytes are not preserved anywhere. The match
 # is the notice's OWN template: heading line "## UPDATE PENDING -- Skill Update
 # to <v>" through its own closing line (the quoted "... update applied on <d>.
 # Verification gate PASSED. Skills activated: <s>." line). It never runs on to
 # the next heading or to the end of the file, so whatever a department agent
-# wrote after the notice (a note, a "### " section) is preserved exactly as main
-# preserves it. Nothing already in IDENTITY.md is read-modified: the append below
-# is the only write, in binary append mode.
+# wrote after the notice (a note, a "### " section) is preserved exactly.
+# IDENTITY.md is only ever READ here (never written); its content feeds the
+# duplicate check. The only write below is the archive file.
 _NOTICE = re.compile(
     r'(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n'
     r'(?:(?!^## UPDATE PENDING)[\s\S])*?'
@@ -3546,7 +3564,7 @@ _NOTICE = re.compile(
     r'  "[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*"(?:\n|\Z)')
 src_text = _NOTICE.sub("", src_text)
 # Split the agent's file into blank-line-delimited blocks; keep only blocks
-# whose stripped text is non-empty AND not already present in the canonical file.
+# whose stripped text is non-empty AND not a copy of any shared file's block.
 blocks, cur = [], []
 for line in src_text.splitlines():
     if line.strip() == "":
@@ -3556,18 +3574,23 @@ for line in src_text.splitlines():
         cur.append(line)
 if cur:
     blocks.append("\n".join(cur))
-unique = [b for b in blocks if b.strip() and b.strip() not in canon_text]
+unique = [b for b in blocks if b.strip() and b.strip() not in shared_text]
 # RRS001: a file seeded from skill 15's templates (marker below) is reproducible, so
-# there is nothing unique to preserve into IDENTITY.md; appending it would duplicate
-# the identity text that is already there.
+# there is nothing unique to archive; appending it would duplicate text already there.
 if "rr-operator-support:v1" in src_text:
     unique = []
-# Hashes of the blocks this agent's earlier syncs already preserved from this file.
+# Hashes of the blocks an earlier sync already preserved for this agent: in
+# IDENTITY.md (older rolls appended there) and in every archive file beside it.
 done = set()
-for m in re.finditer(r"<!-- PRESERVED FROM " + re.escape(agent) + " " + re.escape(fname)
-                     + r" \(unification [^)]*\)(?: blocks=([0-9a-f,]+))? -->", id_text):
-    if m.group(1):
-        done.update(m.group(1).split(","))
+_marker = re.compile(r"<!-- PRESERVED FROM " + re.escape(agent) + " " + re.escape(fname)
+                     + r" \(unification [^)]*\)(?: blocks=([0-9a-f,]+))? -->")
+for _text in [id_text] + [open(_p, encoding="utf-8", errors="replace").read()
+                          for _p in sorted(glob.glob(os.path.join(
+                              os.path.dirname(archf), "PRESERVED.*.md")))
+                          if os.path.isfile(_p)]:
+    for m in _marker.finditer(_text):
+        if m.group(1):
+            done.update(m.group(1).split(","))
 fresh = []
 for b in unique:
     h = hashlib.sha256(b.strip().encode("utf-8")).hexdigest()[:16]
@@ -3575,15 +3598,18 @@ for b in unique:
         continue
     fresh.append((h, b))
 if fresh:
-    _out = ("\n\n<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
-            % (agent, fname, ts, ",".join(h for h, _ in fresh))
-            + "\n\n".join(b for _, b in fresh) + "\n")
-    with open(idf, "ab") as fh:
-        fh.write(_out.encode("utf-8"))
+    os.makedirs(os.path.dirname(archf), exist_ok=True)
+    _first = not os.path.exists(archf)
+    with open(archf, "a", encoding="utf-8") as fh:
+        if not _first:
+            fh.write("\n")
+        fh.write("<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
+                 % (agent, fname, ts, ",".join(h for h, _ in fresh))
+                 + "\n\n".join(b for _, b in fresh) + "\n")
     print("PRESERVED")
 PYEOF
-        if grep -qF "$PMARK" "$IDFILE" 2>/dev/null; then
-          echo "  [link-shared] PRESERVE unique $f content -> $IDFILE"
+        if grep -qF "$PMARK" "$ARCHFILE" 2>/dev/null; then
+          echo "  [link-shared] PRESERVE unique $f content -> $ARCHFILE (never IDENTITY.md)"
           PRESERVED=$((PRESERVED + 1))
         fi
 
@@ -6075,6 +6101,54 @@ oc_convert_core_company() {
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2 ;;
+  esac
+  return 0
+}
+
+# ROW-A15 (WS19-c / WS20-f): the own-files step, after the conversion. WS19's
+# core_files.py keeps each agent's IDENTITY.md at most 1,200 characters (head
+# SOUL 1,800, CEO SOUL 3,000, a new head's MEMORY 1,500) so the bootstrap loads
+# quickly, and sets the CEO's control settings and the seven subagent tools.
+# Same contract as every other step: check first, apply only when there is
+# work, one status word into the run record, never stops the roll. The cause of
+# the 380,000-character files (the shared-files step appending a copy of the
+# shared AGENTS.md into IDENTITY.md on every roll) is fixed in the step above;
+# this step shrinks what earlier rolls already grew.
+oc_core_files() {
+  local py="" cand out rc=0 word
+  for cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core_files.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core_files.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core_files.py"; do
+    [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
+  done
+  [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+
+  out="$(python3 "$py" --check 2>&1)" || rc=$?
+  word="$(printf '%s\n' "$out" | grep '^CORE-FILES: over=' | tail -1)"
+  if [ "$rc" -eq 0 ]; then
+    echo "  [core-files] nothing to change (${word:-no counter line})"
+    return 0
+  fi
+  if [ "$rc" -ne 1 ]; then
+    oc_run_warn core-files "failed" "check rc=$rc ${word:-}"
+    echo "  ⚠ [core-files] check rc=$rc -- recorded failed; roll continues" >&2
+    return 0
+  fi
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+
+  rc=0
+  out="$(python3 "$py" --apply 2>&1)" || rc=$?
+  word="$(printf '%s\n' "$out" | grep '^CORE-FILES: over=' | tail -1)"
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  case "$rc" in
+    0) echo "  [core-files] applied (${word:-no counter line})" ;;
+    2) oc_run_warn core-files "refused" "${word:-}"
+       echo "  ⚠ [core-files] refused (a safety proof failed, nothing changed) -- roll continues" >&2 ;;
+    4) oc_run_warn core-files "failed" "${word:-}"
+       echo "  ⚠ [core-files] failed (a write could not be verified) -- roll continues" >&2 ;;
+    *) oc_run_warn core-files "failed" "apply rc=$rc ${word:-}"
+       echo "  ⚠ [core-files] apply rc=$rc -- recorded failed; roll continues" >&2 ;;
   esac
   return 0
 }
@@ -14068,6 +14142,11 @@ except Exception:
   # (asserted by tests/unit/core-company-updater-contract.test.sh); the
   # converter's own pre-check is what refuses when the limit is too low.
   oc_convert_core_company convert
+
+  # ROW-A15 (WS19-c / WS20-f): own files, after the conversion (spec WS20 step
+  # 7). Each agent's IDENTITY.md within 1,200 characters, and the CEO's control
+  # settings and subagent tools set, so the bootstrap loads quickly.
+  oc_core_files
 
   # POST-REFRESH CC CURRENCY PROBE (2026-08-15 fix): the pre-refresh probe call
   # above wrote the marker BEFORE the CC refresh ran. run-full-install.sh's
