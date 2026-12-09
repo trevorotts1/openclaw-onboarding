@@ -551,27 +551,29 @@ a box back if a move was applied and the client needs the old shape again.
 
 **Every command below runs with the real HOME — this is the client's own box.**
 
-1. Find the receipt. The updater writes one receipt per tree, inside the tree:
+1. Find the receipt. There is ONE receipt per tree, inside the tree itself:
 
    ```
-   <the company's departments tree>/.migrate-departments-to-ten.receipt
+   <company's departments tree>/.migrate-departments-to-ten.receipt
    ```
 
-   That is the same file the update's check step reads, so a later update picks a
-   half-finished move back up. An applied receipt is never overwritten: a second
-   applied run writes `<name>.<stamp>` beside it. A box updated before this
-   change has its receipt at `~/.openclaw/logs/migrate-departments-to-ten.receipt`
-   instead; use that path in step 2 for such a box. The receipt records every
-   move and the completion digest of versions 1, 2 and 3 BEFORE the migration.
+   The updater and a manual run both write this same per-tree file (B7). An
+   applied receipt is never overwritten: a later run writes
+   `.migrate-departments-to-ten.receipt.<stamp>` beside it. A box with two
+   companies therefore has two receipts, and rolling one back never touches
+   the other. (Older boxes updated before B7 have one shared
+   `~/.openclaw/logs/migrate-departments-to-ten.receipt`; it is still read
+   when named with `--receipt`.) The receipt records every move and the
+   completion digest of versions 1, 2 and 3 BEFORE the migration.
 
-2. Roll back. This removes each old-path link, renames every folder back,
-   removes department folders left empty, and then proves the completion digest
-   equals the receipt's `before`:
+2. Roll back. With no `--receipt`, it undoes the OLDEST applied receipt for
+   that tree — the run that first changed it. This removes each old-path link,
+   renames every folder back, removes department folders left empty, and then
+   proves the completion digest equals the receipt's `before`:
 
    ```
    python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py \
-     --rollback --receipt <the company's departments tree>/.migrate-departments-to-ten.receipt \
-     --departments <the company's departments tree>
+     --rollback --departments <the company's departments tree>
    ```
 
    Exit 0 means the tree is back and the digest is proven equal. Exit 3 means it
