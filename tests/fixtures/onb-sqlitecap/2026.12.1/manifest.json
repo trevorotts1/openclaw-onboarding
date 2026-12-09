@@ -1,0 +1,66 @@
+{
+ "files": {
+  "config-doctor/sqlite-worker-store-BuRS5pC7.js": {
+   "bytes": 54485,
+   "sha256": "896e5d3a2b26082d12d4697f601c53ba2821c1a74601ad8fa62d4f68ae4b973b"
+  },
+  "config/sessions/disk-budget.worker-openclaw-state-worker-store-CvFqvMcX.mjs": {
+   "bytes": 56877,
+   "sha256": "989f7a819234730866c6dd9a854fc1f6eed133015843dd1a8ccd5c1e30ad0510"
+  },
+  "config/sessions/session-transcript-reconcile.worker.js": {
+   "bytes": 1294465,
+   "sha256": "8b0a3ce0b3b504225803a03e9afde44fdb96cd1639477d95f167f1aec8033e33"
+  },
+  "cron/store/read-only.worker-openclaw-state-worker-store-DjkMQxwb.mjs": {
+   "bytes": 59033,
+   "sha256": "4fb9461c03ff81c3e313d748c4c2210909956544c46576a55b7a38464a792a0b"
+  },
+  "infra/fs-safe-copy.worker-openclaw-state-worker-store-4j2Ipxrx.mjs": {
+   "bytes": 67914,
+   "sha256": "78bcf714fb79bebce96f18bd86acb5f3255cb4ea3214a32aed153a7b27075d75"
+  },
+  "infra/git-operation.worker-openclaw-state-worker-store-DysTGJ_-.mjs": {
+   "bytes": 55496,
+   "sha256": "c10477e364fbb5d16c7a76b5cfe8187c98719806ae9ac3992dbf2a59448cfb6d"
+  },
+  "infra/shared-worker-host-sqlite-worker-store-DZhHMBOk.mjs": {
+   "bytes": 48250,
+   "sha256": "4d91b80dd106e8c22902580697bcf8eba1c896391d10bec5a25d522c94cbedfb"
+  },
+  "infra/sqlite-readonly-openclaw-state-worker-store-CVAtL2jU.mjs": {
+   "bytes": 57277,
+   "sha256": "68a6d8490c2bfbeee632f27db1d7a8d6c3454ade5027522bbdc54cc8c6f965b9"
+  },
+  "managed-handoff-runtime.mjs": {
+   "bytes": 7613102,
+   "sha256": "e0fd0056109c8c3fdc5ebc63bdb2c68f2bda328debc35a1c63b75faab60f4266"
+  },
+  "native-hook-relay/sqlite-worker-store-DuVUV8Xe.mjs": {
+   "bytes": 55244,
+   "sha256": "e12f72ba8a843e9d326809faf0796adf26631fd28c17f595a0bb757b829bb7eb"
+  },
+  "package-update-activation-recovery.mjs": {
+   "bytes": 6630200,
+   "sha256": "e27035b4c082923ff3e3acd88869937794133f2afe0ffb06e75aa140acd72d02"
+  },
+  "plugins/plugin-preparation-openclaw-state-worker-store-BJ17SLa7.mjs": {
+   "bytes": 59242,
+   "sha256": "e638fa7b40d5a84fc1ae7ce2421d8ab58cd638adcfd196698513595a087cab53"
+  },
+  "process/supervisor/service-child-group-anchor-openclaw-state-worker-store-DVotytSy.mjs": {
+   "bytes": 55842,
+   "sha256": "ae0a260a70c9a28c3b7616feb3a9e670dccfded0dc93c0fee96c31eea7ebdcd1"
+  },
+  "sqlite-worker-store-Dd7_iHJ0.mjs": {
+   "bytes": 56658,
+   "sha256": "550b3e8018fa600f08124ca78e417db326aa040a50fbdfb4346986abed5ff809"
+  },
+  "state/openclaw-state-lease-heartbeat.worker-openclaw-state-worker-store-m3DSqAmt.mjs": {
+   "bytes": 59212,
+   "sha256": "e4dc1c07e720ff498bfaedbae6d25924d1acb5414b404c4c52f5d96deb62c2a2"
+  }
+ },
+ "full_dist": true,
+ "version": "2026.12.1"
+}
