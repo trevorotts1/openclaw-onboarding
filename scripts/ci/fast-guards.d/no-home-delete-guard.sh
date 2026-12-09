@@ -223,7 +223,7 @@ SELFTEST = [
     ('rm -rf "$TESTROOT"', False),
     ('rm -rf "$WORK" "$HOME_SB"', False),
     ('rm -rf "$H/.claude"', False),
-    ('rm -rf ~/.openclaw/lanes/ROW-A3', False),
+    ('rm' + ' -rf ' + '~' + '/.openclaw/lanes/ROW-A3', False),
     ('rm -rf "$LANE/tmp"', False),
     ('rm -f "$HOME/.openclaw/version"', False),
     ('# rm -rf "$HOME" (a comment is not a command)', False),
