@@ -186,6 +186,21 @@ CARD_STAGE = {"script": "script-lyrics", "document": "script-lyrics",
               "image": "image-keyframes", "video": "video-generation"}
 
 
+def _workspace():
+    """The workspace the card path binds: CC_WORKSPACE, else the box's own (G12).
+
+    G12: the card path used to run only when `CC_WORKSPACE` was hand-set, and it
+    is not set on the operator Mac, so approvals never got a card there. An
+    empty value now resolves the box's own Command Center workspace for Skill
+    75's department (read-only; never written to any settings file). No Command
+    Center answers "" and every caller behaves exactly as before: chat only.
+    """
+    try:
+        import cc_workspace                              # noqa: PLC0415
+        return cc_workspace.resolve()
+    except Exception:                        # noqa: BLE001 - no resolver, old behavior
+        return (os.environ.get("CC_WORKSPACE") or "").strip()
+
 def _card_outbox(run_dir):
     """(outbox, job_id) for this run's campaign card, or (None, None).
 
@@ -193,7 +208,8 @@ def _card_outbox(run_dir):
     created a campaign card, or a broken board all answer (None, None) and the
     chat path is never delayed by any of them.
     """
-    if not (os.environ.get("CC_WORKSPACE") or "").strip():
+    workspace = _workspace()
+    if not workspace:
         return None, None
     try:
         from cc_sync import Outbox                      # noqa: PLC0415
@@ -208,7 +224,7 @@ def _card_outbox(run_dir):
             os.path.abspath(str(run_dir))) or "")
         if not job_id:
             return None, None
-        out = Outbox(run_id=job_id)
+        out = Outbox(run_id=job_id, workspace=workspace)
         return out, job_id
     except Exception:                        # noqa: BLE001 - no board, no card
         return None, None
