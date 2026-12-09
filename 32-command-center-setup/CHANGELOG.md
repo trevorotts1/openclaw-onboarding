@@ -1,5 +1,9 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.91 - 2026-12-08 - fix(32): the embedding heartbeat probe reads the live database (DEC8 WS14)
+
+- `heartbeat-embedding-probe.py` resolves the Command Center database the way the box itself states it: `dir=` in `<openclaw root>/skills/.command-center-state` first, then the app's own `DASHBOARD_DB_PATH`/`DATABASE_PATH`, then `resolve_db`, then the fixed layouts. A database whose highest migration id is below that checkout's is refused with exit 3 and both levels printed before anything is counted, so a stale sibling can no longer be reported healthy.
+
 ## v13.1.90 - 2026-12-08 - fix(32): Command Center update leftovers (ONB-CCLEFTOVERS)
 
 - A client-edited file that upstream deleted is kept under `.client-preserved/`, and an interrupted earlier update (unmerged index, merge/rebase/cherry-pick/revert in progress) is saved on a `cc-rescue/<stamp>` branch plus plain copies, then cleared. A failed recovery makes the update-skills.sh gate skip the refresh; a client rename hit by an upstream deletion is refused; ignored or untracked client files are never overwritten; paths are read NUL-separated; the operator note lists only the client's own paths.
