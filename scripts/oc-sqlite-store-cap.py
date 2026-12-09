@@ -2,13 +2,15 @@
 """oc-sqlite-store-cap.py -- raise OpenClaw's hard-coded 64 SQLite store cap (FLEETFIX ONB-SQLITECAP).
 
 PROBLEM
-    OpenClaw 2026.12.5 admits at most 64 open SQLite stores through its worker broker
-    (SqliteWorkerBroker). Every agent has its own agents/<id>/agent/openclaw-agent.sqlite,
-    and this fleet gives every box ~54 department agents plus main and others (the operator
-    Mac has 70). A model-runtime reload for all agents re-opens every agent database while the
+    OpenClaw admits at most 64 open SQLite stores through its worker broker
+    (SqliteWorkerBroker) on every version this fleet runs (2026.11.3 through 2026.12.5). Every
+    agent has its own agents/<id>/agent/openclaw-agent.sqlite, and this fleet gives every box
+    ~54 department agents plus main and others (the operator Mac has 70; LeAnne Dolce's box has
+    84). A model-runtime reload for all agents re-opens every agent database while the
     old runtime generation still holds its handles, so the cap is crossed and every open fails
     with  "SqliteWorkerError: SQLite worker store capacity reached: code=overloaded"
-    (15 of them at 11:38:50 AM Eastern, Dec 8 2026). Upstream: openclaw/openclaw #162497 (open,
+    (15 of them at 11:38:50 AM Eastern, Dec 8 2026; 639 crash-loops on the 84-agent 2026.12.1
+    box). Upstream: openclaw/openclaw #162497 (open,
     P1), #192602 (closed duplicate; a local 64->160 patch for 92 agents worked; this fleet uses exactly 200); the PRs that
     would have made it a setting (#182165, #185767) were closed unmerged.
 
