@@ -6444,37 +6444,6 @@
   }
  },
  {
-  "name": "r27-force-push-guard",
-  "was": "(new, order R27)",
-  "script": "scripts/ci/fast-guards.d/r27-force-push-guard.sh",
-  "python311": true,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "scripts/check-force-push.py",
-     "safety-r27.json",
-     "tests/unit/check-force-push.test.py",
-     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
-    ]
-   },
-   "pull_request": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "scripts/check-force-push.py",
-     "safety-r27.json",
-     "tests/unit/check-force-push.test.py",
-     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
-    ]
-   }
-  },
-  "_comment": "Order R27: proves the independent force-push/direct-merge checker discriminates. Offline only; the live GitHub audit is .github/workflows/r27-safety-audit.yml."
- },
- {
   "name": "celebration-audio-loudness-guard",
   "was": "celebration-audio-loudness-guard.yml",
   "script": "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh",
@@ -6505,5 +6474,36 @@
     ]
    }
   }
+ },
+ {
+  "name": "r27-force-push-guard",
+  "was": "(new, order R27)",
+  "script": "scripts/ci/fast-guards.d/r27-force-push-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   }
+  },
+  "_comment": "Order R27: proves the independent force-push/direct-merge checker discriminates. Offline only; the live GitHub audit is .github/workflows/r27-safety-audit.yml."
  }
 ]
