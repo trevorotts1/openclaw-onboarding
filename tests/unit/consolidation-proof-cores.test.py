@@ -338,9 +338,15 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
                  for k in ("dept-presentations", "dept-podcast", "dept-master-orchestrator")]
                 + [{"id": "dept-rescue-rangers", "reason": "operator rescue desk"}],
     }
-    if not receipt_missing:
-        (root_oc / "workspace" / ".core-company-convert.receipt.json").write_text(
-            json.dumps(receipt), encoding="utf-8")
+    receipt_path = root_oc / "workspace" / ".core-company-convert.receipt.json"
+    if receipt_missing:
+        # a removal mutation: an earlier build of this box left one behind
+        try:
+            receipt_path.unlink()
+        except FileNotFoundError:
+            pass
+    else:
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
 
     if before_unconverted:
         # the box AS IT WAS BEFORE the update: the shipped specialty agents are
@@ -558,16 +564,35 @@ class Base(unittest.TestCase):
         return snap
 
     def verify(self, groups, **kwargs):
-        built = self.box(**kwargs)
+        # Snapshot the CLEAN box, then apply the ONE mutation and verify it.
+        # Building the mutation first would record the broken state as the
+        # baseline and no check could ever see it -- the whole suite's own
+        # false green. `before_unconverted` is the spec's real before/after
+        # pair and is used directly by the A4 tests, not through here.
+        built = self.box()
         snap = self.snapshot()
+        if kwargs:
+            # The expected roster is the CLEAN box's. build_box rewrites the
+            # roster stub from whatever entries it just wrote, so a mutated
+            # rebuild would make "expected" equal "live" and A2 could never
+            # fire. Keep the clean stub: it is the box's true expected list.
+            roster = (self.tmp / "work" / "23-ai-workforce-blueprint" / "scripts"
+                      / "core_roster.py")
+            clean_stub = roster.read_text(encoding="utf-8") if roster.is_file() else None
+            built = self.box(**kwargs)
+            if clean_stub is not None:
+                roster.write_text(clean_stub, encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", groups], built["bin"],
                                 health_url=self.health_url)
         return rc, out, err, built
 
-    def assert_only(self, group, check, rc, out, err, built=None):
+    def assert_only(self, group, check, rc, out, err, built=None, also=()):
+        # `also` names checks that a removal mutation legitimately drags with
+        # it (a deleted head also empties its receipt row and its name). Every
+        # check outside `{check} | set(also)` must stay green.
         failed = failing_reasons(out)
-        self.assertEqual(failed, {check},
+        self.assertEqual(failed, {check} | set(also),
                          "expected only %s to fail, got %s\n%s" % (check, failed, out))
         self.assertEqual(rc, 1, "a failing check must exit 1\n%s" % out)
         self.assertIn("NOT CONSOLIDATED", last_line(out))
@@ -627,8 +652,8 @@ class TestOneFixturePerAgentCheck(Base):
                                       extra_agent=("dept-healer", {"name": "Healer"}))[:3])
 
     def test_a2_a_missing_head(self):
-        self.assert_only("agents", "A2",
-                         *self.verify("agents", missing_head="dept-podcast")[:3])
+        rc, out, err, _ = self.verify("agents", missing_head="dept-marketing-growth")
+        self.assert_only("agents", "A2", rc, out, err, also=("A4", "A7"))
 
     def test_a3_a_shipped_specialty_live_without_a_reason(self):
         # A2 must stay green for A3's case to be A3's: the expected list names
@@ -704,8 +729,11 @@ class TestOneFixturePerAgentCheck(Base):
         self.assert_only("agents", "A6", rc, out, err)
 
     def test_a6_a_job_still_naming_a_folded_agent(self):
-        built = self.box()
+        # the folded ids only exist in the spec's real pair: snapshot the box
+        # as it was before the update, then verify the converted one.
+        built = self.box(before_unconverted=True)
         snap = self.snapshot()
+        self.box()
         stub = built["bin"] / "openclaw"
         stub.write_text(stub_text([
             {"id": "job-1", "name": "morning-report", "agentId": "main"},
@@ -724,7 +752,9 @@ class TestOneFixturePerAgentCheck(Base):
                          *self.verify("agents", head_name_override="Marketing Boss")[:3])
 
     def test_a7_the_ceo_renamed(self):
-        self.assert_only("agents", "A7", *self.verify("agents", agent_name="Main")[:3])
+        # "Main" IS a shipped default, so A7 must NOT demand CEO for it. A name
+        # the client really set is what A7 requires CEO for.
+        self.assert_only("agents", "A7", *self.verify("agents", agent_name="Boss Man")[:3])
 
     def test_each_check_flips_only_itself(self):
         # one mutation, the whole agent group: only that check fails
@@ -768,13 +798,17 @@ class TestOneFixturePerStabilityCheck(Base):
 
     def test_s2_an_unreadable_gateway_is_red_never_skipped(self):
         # no openclaw on PATH at all: S2 must fail, not pass
+        # the fixture's own stub answers, so the clean box is green here
         rc, out, err, _ = self.verify("stability")
-        self.assertEqual(rc, 1, out)  # the fixture always has its stub; sanity
+        self.assertEqual(rc, 0, out)
         built = self.box()
         snap = self.snapshot()
         env = dict(os.environ)
-        env["PATH"] = "/usr/bin:/bin"  # no stub, no real openclaw
+        # no stub, and no real openclaw either: only the base directories
+        env["PATH"] = "/usr/bin:/bin"
         env["OC_CONFIG"] = str(self.tmp / ".openclaw")
+        env["WORKFORCE_BUILD_STATE_FILE"] = str(
+            self.tmp / "work" / ".workforce-build-state.json")
         proc = subprocess.run([sys.executable, "-I",
                                str(self.tmp / "work" / "scripts" / "consolidation-proof.py"),
                                "verify", "--before", str(snap), "--only", "stability"],
@@ -831,8 +865,10 @@ class TestOneFixturePerEmbeddingCheck(Base):
         self.assertIn("E1", failed, out)
 
     def test_e2_a_live_procedure_without_a_vector(self):
-        self.assert_only("embeddings", "E2",
-                         *self.verify("embeddings", missing_vector_live=True)[:3])
+        # A vector set can only shrink by losing an id, which is E3's own
+        # finding: E2 and E3 both firing here is correct, not a leak.
+        rc, out, err, _ = self.verify("embeddings", missing_vector_live=True)
+        self.assert_only("embeddings", "E2", rc, out, err, also=("E3",))
 
     def test_e2_a_second_model_in_the_vectors(self):
         built = self.box()

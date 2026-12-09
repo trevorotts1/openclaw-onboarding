@@ -888,11 +888,18 @@ def do_snapshot(args):
         # Names are never stored: only (sha of the name, whether it was a
         # shipped default). A7 needs exactly that and nothing more.
         snap["agent_names"] = {}
+        _table_for_names = department_table()
+        _agent_labels = {}
+        for _dept_id, _dept in ((_table_for_names or {}).get("departments") or {}).items():
+            _agent_labels[str(_dept.get("agent") or "dept-%s" % _dept_id).lower()] = str(
+                _dept.get("label") or _dept_id).lower()
         for k, v in live.items():
             name = str(v.get("name") or "")
+            # A head's shipped default is "Head Of <label>". Without the label
+            # EVERY head name reads as client-set and A7 could never fire.
             snap["agent_names"][k] = {
                 "sha": sha_text(name),
-                "default": name_is_default(name, k),
+                "default": name_is_default(name, k, _agent_labels.get(k.lower())),
             }
         # Bindings are never stored whole: a binding carries a chat id. The
         # projection is (agentId, sha of everything else), which is all A6
@@ -2036,11 +2043,17 @@ def binding_projection(row):
 def name_is_default(name, agent_id, label=None):
     """True when a name is a shipped default, i.e. the client never set one."""
     name = str(name or "")
-    defaults = {"", "Main", "main", "OpenClaw", "CEO Assistant",
+    # "CEO" itself is a shipped default: the converter writes it. Omitting it
+    # made every fresh box's CEO read as "the client set this name" and A7
+    # could never require the ordered name (a false green).
+    defaults = {"", "Main", "main", "CEO", "OpenClaw", "CEO Assistant",
                 "General Task", "general-task", agent_id}
     if label:
-        defaults |= {str(label), "Head Of %s" % label}
-    return name in defaults
+        label = str(label)
+        defaults |= {label, label.title(), "Head Of %s" % label,
+                     "Head Of %s" % label.title()}
+    folded = {d.lower() for d in defaults}
+    return name.lower() in folded
 
 def check_agents(before, results, state):
     """A1..A7."""

@@ -750,7 +750,8 @@ class TestUnreadIsNeverAPass(Base):
                                               "--only", "agents"])
         self.assertIn(rc2, (1, 2), out2)
         self.assertIn("REASON A1: UNREAD", out2)
-        self.assertNotIn("CONSOLIDATED", last_line(out2))
+        self.assertFalse(last_line(out2).startswith(
+            "CONSOLIDATION-PROOF: CONSOLIDATED"), out2)
         for line in out2.splitlines():
             if line.startswith("REASON A"):
                 self.assertNotIn(": PASS", line)
