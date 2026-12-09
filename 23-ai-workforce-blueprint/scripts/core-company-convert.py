@@ -1213,6 +1213,9 @@ def _before_copy(box, receipt):
 
 
 def do_add(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -1547,7 +1550,29 @@ def _add_head(box, receipt, row):
     flush_receipt(box, receipt)
 
 
+def _canary_gate(box):
+    """ROW A19: no client box converts before the operator box's five proofs.
+
+    Off unless the roll sets OC_CORE_CANARY=require (WS9 installs it after the
+    canary), so every existing fixture and every un-updated box is unchanged.
+    With it on, only the operator box itself, or a release that ships a valid
+    ``canary-approval.json``, may convert. Returns None or a refusal reason.
+    """
+    if str(os.environ.get("OC_CORE_CANARY") or "") != "require":
+        return None
+    canary = _opt("core_canary")
+    if canary is None:
+        return "canary module missing"
+    decision, why = canary.release_gate(box.root)
+    if decision in ("operator", "approved"):
+        return None
+    return "canary not proven: %s" % why
+
+
 def do_convert(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -1762,6 +1787,9 @@ def do_convert(box):
 
 
 def do_retire(box, only=None):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     if state.get(MARKER_KEY) != MARKER:
         print("%s retire-pending: add phase has not run (%s != %s)"
