@@ -3,7 +3,7 @@
 #
 # ORDER R21 (Trevor): "Cleanup never deletes active work."
 # On 2026-12-07 at 12:29 PM Eastern an agent ran `rm -rf "$HOME"` and wiped
-# /Users/blackceomacmini (audit part-07 row 34, part-08 row 38).
+# the operator home folder (audit part-07 row 34, part-08 row 38).
 #
 # This test fails on main and passes on the branch:
 #   A. main has no repository-wide guard for a whole-home delete, so the exact

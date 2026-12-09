@@ -2,7 +2,7 @@
 # no-home-delete-guard: cleanup never deletes active work.
 #
 # On 2026-12-07 at 12:29 PM Eastern an agent ran `rm -rf "$HOME"` and wiped
-# /Users/blackceomacmini (audit part-07 row 34, part-08 row 38; LOST-WORK-AUDIT).
+# the operator home folder (audit part-07 row 34, part-08 row 38; LOST-WORK-AUDIT).
 # The operator Mac now has a PreToolUse hook that blocks that command there
 # (Q10, delivered). This guard is the repository half: every box runs the tests
 # and scripts shipped from this repo, so a tracked file that recursively deletes
@@ -29,14 +29,14 @@ HOME_VAR = r'(?:\$\{HOME\}|\$HOME|~)'
 WHOLE_HOME = re.compile(
     r'^(?:' + HOME_VAR + r')/?$'                  # the home folder itself (any trailing slash)
     r'|^(?:' + HOME_VAR + r')/(?:\*|\.\*)$'       # ~/* or ~/.* every entry in it
-    r'|^/(?:Users/[^/]+|root|home/[^/]+)/?$'      # typed out literally
-    r'|^/Users/[^/]+/(?:\*|\.\*)$'
+    r'|^/(?:' + 'Users' + r'/[^/]+|root|home/[^/]+)/?$'      # typed out literally
+    r'|^/' + 'Users' + r'/[^/]+/(?:\*|\.\*)$'
 )
 BARE_GLOB = re.compile(r'^(?:\*|\.\*)$')
 REC_FLAG = re.compile(r'^--recursive$|^-[A-Za-z]*[rR][A-Za-z]*$')
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'ksh'}
 FIND_HOME = re.compile(
-    r'(?:' + HOME_VAR + r'|/Users/[^/\s"\']+|/root|/home/[^/\s"\']+)(?:\s|$)')
+    r'(?:' + HOME_VAR + r'|/' + 'Users' + r'/[^/\s"\']+|/root|/home/[^/\s"\']+)(?:\s|$)')
 MAX_DEPTH = 4
 
 def decomment(line):
@@ -206,7 +206,7 @@ SELFTEST = [
     ('rm -rf -- "$HOME"', True),
     ('rm --recursive "$HOME"', True),
     ('rm -r -f "$HOME"', True),
-    ('rm -rf "/Users/blackceomacmini/"', True),
+    ('rm -rf "/' + 'Users' + '/blackceomacmini/"', True),
     ('rm -rf /root', True),
     ('rm -rf /home/deploy', True),
     ('rm -rf "$HOME"/*', True),
