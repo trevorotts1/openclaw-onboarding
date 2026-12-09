@@ -834,11 +834,6 @@ def _gateway_agents():
     return out_map
 
 
-def _gateway_agent_ids():
-    agents = _gateway_agents()
-    return None if agents is None else list(agents)
-
-
 # ─── settings safety helpers (items 5, 6, 10) ──────────────────────────────
 def _table():
     try:
@@ -1151,6 +1146,19 @@ def do_add(box):
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
     _config_write(box, _ensure_ceo)
+    before_copy = box.receipt.with_suffix(".config.before.json")
+    if before_copy.is_file():
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
+        ok_settings, why = _prove_settings(load_config_strict(before_copy),
+                                           load_config_strict(box.config), allowed)
+        if not ok_settings:
+            Path(box.config).write_bytes(before_copy.read_bytes())
+            _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
+            receipt["completed"] = False
+            receipt["refused"] = why
+            flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, why))
+            return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
     mem_after = memory_hashes(depts_root, box.agents)
     ok_validate, detail = _validate()
@@ -1231,16 +1239,14 @@ def _retire_candidates(box, state, plan=None):
     rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
         return [], [{"id": "", "reason": "planner missing"}]
-    job_owners = {_job_agent(job) for job in _jobs(cfg) if _job_agent(job)}
+    # Item 6: a job owner is NOT kept for owning a job — its job moves to the
+    # head first and then the agent folds. The only reasons a shipped agent is
+    # kept are the two fixed ones (check A3).
     allow, kept = [], []
     for agent_id in rows.get("retire_allow_list", []):
         if agent_id in FORBIDDEN:
             kept.append({"id": agent_id, "kind": "agent", "reason": (
                 DESK_REASON if agent_id == DESK_AGENT else "kept by name")})
-            continue
-        if agent_id in job_owners:
-            kept.append({"id": agent_id, "kind": "agent",
-                         "reason": "scheduled job belongs to it"})
             continue
         allow.append(agent_id)
     kept += [row for row in (rows.get("kept") or []) if row.get("id")]
@@ -1364,10 +1370,38 @@ def _fold_one(box, receipt, agent_id, head_id):
         return "failed", "%s still on the roster" % agent_id
     good, detail = _bindings_prove(box, head_id, moved_b)
     if not good:
-        return "failed", "%s %s" % (agent_id, detail)
+        # Item 5: a binding lost after the delete is restored and reported
+        # failed — the agent's entry comes back, its bindings come back.
+        _restore_fold(box, row, agent_id, moved_b, moved_j)
+        return "failed", "%s %s (restored)" % (agent_id, detail)
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
+
+
+def _restore_fold(box, row, agent_id, moved_b, moved_j):
+    """Put a folded agent back: its entry, its bindings and its jobs."""
+    entry = row.get("entry") or {}
+
+    def back(cfg):
+        if entry:
+            _put_entry(cfg, agent_id, entry)
+        bindings = cfg.get("bindings") or []
+        for record in moved_b:
+            if record["index"] < len(bindings):
+                bindings[record["index"]]["agentId"] = agent_id
+        return True
+
+    try:
+        _config_write(box, back)
+    except (Failed, ValueError):
+        return
+    for moved in moved_j or []:
+        key = moved.get("id") if isinstance(moved, dict) else None
+        if key:
+            _cron_repoint(key, agent_id)
+    row["done"] = False
+    row["restored"] = True
 
 
 def _add_head(box, receipt, row):

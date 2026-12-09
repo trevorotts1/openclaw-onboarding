@@ -362,7 +362,10 @@ class Converter(unittest.TestCase):
         self.assertIn(proc.returncode, (0,), proc.stdout + proc.stderr)
         receipt_path = root / "workspace" / ".core-company-convert.receipt.json"
         receipt = json.loads(receipt_path.read_text())
-        first_before = root / "workspace" / ".core-company-convert.config.before.json"
+        # Spec Part 3 WS1 item 9: the byte copy is
+        # .core-company-convert.receipt.config.before.json
+        first_before = (root / "workspace"
+                        / ".core-company-convert.receipt.config.before.json")
         self.assertTrue(first_before.is_file())
         first_bytes = first_before.read_bytes()
         first_sha = hashlib.sha256(first_bytes).hexdigest()

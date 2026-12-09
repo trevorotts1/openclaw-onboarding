@@ -755,7 +755,11 @@ def _openclaw_config_path():
 
 
 def _cron_jobs():
-    """`openclaw cron list --json` as a list, or None when unreadable (WS1 item 6)."""
+    """`openclaw cron list --json` as a list, or None when unreadable (WS1 item 6).
+
+    Only ever called once a real settings file was found, so a hermetic test
+    HOME never reaches the CLI.
+    """
     import shutil
     import subprocess
     exe = shutil.which("openclaw")
@@ -769,10 +773,13 @@ def _cron_jobs():
     if proc.returncode != 0:
         return None
     try:
-        return core_roster.read_jobs_from_document(
-            json.loads((proc.stdout or b"").decode("utf-8", "replace")))
+        document = json.loads((proc.stdout or b"").decode("utf-8", "replace"))
     except ValueError:
         return None
+    jobs = document.get("jobs") if isinstance(document, dict) else document
+    if not isinstance(jobs, list):
+        return None
+    return [job for job in jobs if isinstance(job, dict)]
 
 
 def core_roster_expected(build_state):
