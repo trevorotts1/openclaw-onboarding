@@ -14,12 +14,11 @@ This suite exercises the real thing, end to end, with fixture identities only:
                      `scripts/cc-start.sh` refuse with exit 78 + the PRES-046
                      receipt (the missing-manifest failure, reproduced).
   2. MISSING TRIPLE — against a real running app whose fixture registry entry
-                     lacks issuer/audience/subjects: authenticated readiness is
-                     503/ready:false with access_identity_unregistered in
-                     `missing` and capabilities.enrollment=false (items 07+13),
-                     while the actual invitation route refuses 409
-                     access_identity_unregistered — the registration-dependent
-                     issuance failure, reproduced.
+                     lacks issuer/audience/subjects: on a `self` box (ROW H5)
+                     authenticated readiness is 200/ready:true with
+                     missing_registry_identity as a WARNING and
+                     capabilities.invitationIssuable=true; the missing
+                     registration no longer blocks sending the link.
   3. REAL MINT     — a second real run with the full Access triple: the REAL
                      onboarding validator (`shared-utils/interview_invitation.py`
                      resolve_public_origin + issue_invitation, real curl) reaches
@@ -460,29 +459,25 @@ class MissingAccessTriple(unittest.TestCase):
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read().decode()), f.requests[before:]
 
-    def test_01_readiness_is_not_ready_and_issuance_is_refused(self):
-        # Post items 07 + 13 contract (CC batch PR #541 folds #537): the
-        # incomplete Access triple is a machine-readable NOT-ready verdict on
-        # readiness itself — 503, ready=false, the allowlisted reason in
-        # `missing`, and the capability keys telling the truth about issuance —
-        # while the actual invitation route keeps the same precise 409.
+    def test_01_readiness_warns_but_stays_ready_and_issuable(self):
+        # ROW H5 contract (CC PR #975): on a `self` box a missing Access triple
+        # (issuer + audience + subjects) is a WARNING, not a block. Readiness is
+        # 200, ready=true, `missing_registry_identity` is reported as a warning,
+        # and the capability keys say issuance is possible. A `client` host still
+        # refuses an unlisted identity (covered by the CC unit suites).
         status, receipt, _ = self._call('/api/auth/interview-ready')
         caps = receipt.get('capabilities') or {}
-        record('missing_triple_readiness_503',
-               status == 503 and receipt.get('ready') is False
-               and 'access_identity_unregistered' in (receipt.get('missing') or []),
-               f'status={status} ready={receipt.get("ready")} missing={receipt.get("missing")}')
+        record('missing_triple_readiness_warns_but_ready',
+               status == 200 and receipt.get('ready') is True
+               and 'missing_registry_identity' in (receipt.get('warnings') or [])
+               and 'access_identity_unregistered' not in (receipt.get('missing') or []),
+               f'status={status} ready={receipt.get("ready")} missing={receipt.get("missing")} warnings={receipt.get("warnings")}')
         record('missing_triple_capabilities_tell_the_truth',
-               caps.get('enrollment') is False and caps.get('invitationIssuable') is False
+               caps.get('enrollment') is True and caps.get('invitationIssuable') is True
                and caps.get('signingSecretConfigured') is True,
                f'enrollment={caps.get("enrollment")} invitationIssuable={caps.get("invitationIssuable")} signingSecretConfigured={caps.get("signingSecretConfigured")}')
-        mstatus, mbody, _ = self._call('/api/auth/interview-invitation', method='POST',
-                                       body={'recipientHash': hashlib.sha256(RECIPIENT.encode()).hexdigest()})
-        record('missing_triple_invitation_409_access_identity_unregistered',
-               mstatus == 409 and mbody.get('error') == 'access_identity_unregistered',
-               f'status={mstatus} error={mbody.get("error")}')
-        record('missing_triple_never_minted', 'url' not in mbody and 'enroll=' not in json.dumps(mbody),
-               'a ticket was minted without a registered Access identity')
+        record('missing_triple_readiness_never_carries_a_ticket', 'enroll=' not in json.dumps(receipt),
+               'a ticket appeared in the readiness answer')
 
 
 class RealPairedMint(unittest.TestCase):
