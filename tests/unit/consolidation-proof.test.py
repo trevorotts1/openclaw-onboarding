@@ -495,7 +495,10 @@ class TestOneFixturePerCheck(Base):
         conn.close()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        # the departments group only: this fixture stubs no agent-half source,
+        # so the agent checks correctly answer UNREAD here and are not D4's
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
         self.assert_only("D4", rc, out, err)
 
     def test_d4_group_outside_the_eleven(self):
@@ -506,7 +509,8 @@ class TestOneFixturePerCheck(Base):
         conn.close()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)])
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "departments"])
         self.assert_only("D4", rc, out, err)
 
     def test_d5_route_refuses_department_with_422(self):
@@ -734,16 +738,22 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2, out)
         self.assertIn("REASON R2: UNREAD", out)
 
-    def test_a_check_whose_owner_is_not_this_build_is_unread_never_a_pass(self):
-        # This file's fixture stubs no agent-half sources, so the agent group
-        # must answer UNREAD here -- never a pass, never a silent skip.
-        rc, out, err, _ = self.verify()
-        rc2, out2, err2 = (None, None, None)
+    def test_a_source_that_cannot_be_read_is_unread_in_every_group(self):
+        # This fixture stubs none of the agent half's sources, so every agent
+        # check must answer UNREAD here: never a pass, never a silent skip.
+        # A check that reports a failure is also correct (the box really does
+        # lack the receipt and the names); what may NEVER happen is a pass.
+        built = self.box()
         snap = self.tmp / "snap.json"
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         rc2, out2, err2 = run_tool(self.tmp, ["verify", "--before", str(snap),
                                               "--only", "agents"])
-        self.assertEqual(rc2, 2, out2)
+        self.assertIn(rc2, (1, 2), out2)
         self.assertIn("REASON A1: UNREAD", out2)
+        self.assertNotIn("CONSOLIDATED", last_line(out2))
+        for line in out2.splitlines():
+            if line.startswith("REASON A"):
+                self.assertNotIn(": PASS", line)
 
     def test_a_snapshot_from_another_box_is_refused(self):
         built = self.box()
