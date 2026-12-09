@@ -18,7 +18,8 @@ Modes (``--departments <tree>`` on one tree; omitted means every tree
                  every heading count is unchanged, write
                  ``<tree>/.sop-files-move.receipt.json``. Any mismatch: undo
                  every move of this run and exit 2 ``refused``.
-    --rollback   reverse the receipt and prove the before manifest.
+    --rollback   reverse EVERY run the receipt holds (the receipt is appended,
+                 never replaced) and prove the oldest before manifest.
     --manifest   write ``<tree>/.sop-files-manifest.<stamp>.jsonl`` (or ``--out``).
 
 A procedure file is a ``.md`` or ``.json`` whose bytes carry a ``^### SOP``
@@ -61,8 +62,12 @@ SOP_HEADING = re.compile(rb"^### SOP.*$", re.M)
 SOP_HEADING_COUNT = re.compile(rb"^### SOP", re.M)
 RECEIPT_NAME = ".sop-files-move.receipt.json"
 MANIFEST_PREFIX = ".sop-files-manifest."
+STASH_PREFIX = ".sop-files-stash."
 OWNER_PROCEDURE = "owner-procedures.md"
 TEMP_LINK_SUFFIX = ".sop-files-home-link"
+# ``general`` is a department in the table but its container folder is not a
+# home for arbitrary files: a file under it is classified like a loose file.
+GENERAL = "general"
 # Stewardship is the library's cross-department lane; its home is leadership,
 # the same rule sop_catalogs.py applies (the shipped map lists no home for it).
 STEWARDSHIP = "stewardship"
@@ -101,7 +106,7 @@ def is_procedure(path):
 
 def is_tool_artifact(name):
     return name == RECEIPT_NAME or name.startswith(MANIFEST_PREFIX) \
-        or name.endswith(TEMP_LINK_SUFFIX)
+        or name.startswith(STASH_PREFIX) or name.endswith(TEMP_LINK_SUFFIX)
 
 
 # --------------------------------------------------------------------------
@@ -116,6 +121,7 @@ class ShippedMap(object):
         self.specialty_home = {}
         self.by_hash = {}
         self.by_path = {}
+        self._groups = None
         self._load_groups()
         self.specialty_home.setdefault(STEWARDSHIP, STEWARDSHIP_HOME)
         self._load_sop_map()
@@ -128,18 +134,47 @@ class ShippedMap(object):
             spec.loader.exec_module(groups)
         except Exception:  # noqa: BLE001 - a missing map must never crash a checker
             return
-        try:
-            self.department_ids = list(groups.department_ids())
-        except Exception:  # noqa: BLE001
-            self.department_ids = []
+        # department_groups.py has no department_ids(); that function lives in
+        # department_layout.py:111. Calling the wrong module is what left
+        # self.department_ids empty on every run (the AttributeError was
+        # swallowed), so every folder looked "custom" and stragglers were never
+        # seen. The ids are read from the same committed JSON the layout reads.
         try:
             data = groups._groups_data().get("departments") or {}
         except Exception:  # noqa: BLE001
             return
+        self._groups = groups
+        self.department_ids = sorted(str(dept_id) for dept_id in data)
+        try:
+            lists = groups.LISTS
+        except Exception:  # noqa: BLE001
+            lists = ("specialties", "industry", "library_only", "compatibility")
         for dept_id, dept in data.items():
-            for key in groups.LISTS:
+            for key in lists:
                 for name in (dept.get(key) or []):
                     self.specialty_home.setdefault(str(name), dept_id)
+
+    def canonical(self, name):
+        """A spelling-insensitive name: ``Presentations`` == ``presentations``."""
+        if self._groups is not None:
+            try:
+                return self._groups.normalise_identity(name)
+            except Exception:  # noqa: BLE001
+                pass
+        return str(name).strip().lower().replace("_", "-")
+
+    def department_id(self, name):
+        """The naming-map department id for a folder name, or None.
+
+        ``Sales``, ``sales``, ``sales-dept`` and ``social_media`` all resolve.
+        Used so a shipped specialty spelled with capitals is never mistaken for
+        a client's own folder.
+        """
+        key = self.canonical(name)
+        for dept_id in self.department_ids:
+            if self.canonical(dept_id) == key:
+                return dept_id
+        return None
 
     def _load_sop_map(self):
         if not SOP_MAP_GZ.is_file():
@@ -165,7 +200,14 @@ class ShippedMap(object):
                     self.by_path.setdefault(rel, set()).add(home)
 
     def home_of(self, name):
-        return self.specialty_home.get(name)
+        home = self.specialty_home.get(name)
+        if home is not None:
+            return home
+        key = self.canonical(name)
+        for specialty, specialty_home in self.specialty_home.items():
+            if self.canonical(specialty) == key:
+                return specialty_home
+        return None
 
     def home_of_path(self, rel):
         """The one home a shipped map row gives this exact path, or None."""
@@ -212,9 +254,12 @@ def real_children(tree):
 def department_folders(tree):
     """(standard, custom) real top-level folders that ARE a department.
 
-    Standard: the eleven naming-map ids. A real top-level folder that is not a
-    shipped specialty (and not ``custom``) is a client's own department; its
-    files are already home and are never moved.
+    Standard: the ten naming-map department ids that own a folder. ``general`` is
+    deliberately NOT one: it is a department in the table, but a file loose
+    inside it is not in any specialty's home, so it is classified like a file at
+    the tree top (review finding). A real top-level folder that is not a shipped
+    specialty (and not ``custom``) is a client's own department; its files are
+    already home and are never moved.
 
     Never cached across a mutation: the caller reads this before and after it
     moves a file into a new department folder.
@@ -224,10 +269,10 @@ def department_folders(tree):
     standard, custom = set(), set()
     for child in real_children(tree):
         name = child.name
-        if name in ids:
+        if name in ids and name != GENERAL:
             standard.add(name)
-        elif name != "custom" and smap.home_of(name) is not None:
-            continue  # a shipped specialty folder: the home of straggler files
+        elif name != "custom" and (smap.department_id(name) or smap.home_of(name)) is not None:
+            continue  # a shipped specialty (any spelling): a straggler's home
         else:
             custom.add(name)
     return standard, custom
@@ -239,7 +284,7 @@ def walk_files(tree):
     root = tree.resolve()
     seen = {}
     for dirpath, dirnames, filenames in os.walk(str(tree), followlinks=True):
-        dirnames.sort()
+        dirnames[:] = sorted(d for d in dirnames if not is_tool_artifact(d))
         for name in sorted(filenames):
             if is_tool_artifact(name):
                 continue
@@ -260,19 +305,28 @@ def classify(tree, real, rel):
     """('in_home'|'custom'|'to_move'|'unknown', home department or None)."""
     parts = rel.split("/")
     standard, custom = department_folders(tree)
+    smap = shipped_map()
     if len(parts) > 1:
         if parts[0] in standard:
             return "in_home", parts[0]
         if parts[0] in custom:
             return "custom", parts[0]
+        if parts[0] == GENERAL and len(parts) > 2 \
+                and smap.home_of(parts[1]) == GENERAL:
+            # general/<a General specialty>/... is already in its home.
+            return "in_home", GENERAL
     if parts[-1] == OWNER_PROCEDURE:
         return "custom", None  # owner procedures are never moved
-    smap = shipped_map()
     # 1. a shipped specialty folder on the way down
     for segment in reversed(parts[:-1]):
         home = smap.home_of(segment)
         if home:
             return "to_move", home
+    # 1b. a GENERAL specialty at the tree top (general-task/...): its home is
+    # the General department's folder. A file loose elsewhere under general/
+    # is not suppressed: it falls through to the unknown rule (review finding).
+    if len(parts) > 1 and parts[0] == GENERAL:
+        return "unknown", None
     # 2. a loose file named after a shipped specialty
     if len(parts) == 1:
         home = smap.home_of(parts[0].rsplit(".", 1)[0])
@@ -380,7 +434,8 @@ def manifest_rows(tree):
 
 
 def stamp():
-    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    """A unique stamp per run: two runs in one second must not share a file."""
+    return time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "%06d" % (int(time.time() * 1e6) % 1000000)
 
 
 def write_manifest(tree, out_path=None):
@@ -434,19 +489,96 @@ def _move_with_link(src, dst):
     os.replace(pending, src)
 
 
+def _stash_dir(tree, stamp_value):
+    return os.path.join(str(tree), STASH_PREFIX + stamp_value)
+
+
+def _stash_file(stash_root, rel, src):
+    """Copy src's bytes under the stash root at rel; return the stash path."""
+    path = os.path.join(stash_root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copy2(src, path)
+    return path
+
+
+def _restore_row(tree, row, heal=False):
+    """Put one moved file back. Returns a problem string, or None.
+
+    Never overwrites a real file a worker created at the old path while the run
+    was in flight (review finding): that file is kept and the original bytes are
+    restored beside it as ``<path>.restored``.
+
+    ``heal=True`` (the refusal path inside this run): a file whose bytes changed
+    after its move is restored from the stash, so the original bytes exist
+    again. ``heal=False`` (rollback): changed bytes are reported and left; a
+    rollback never overwrites a change a person made after the run.
+    """
+    src = os.path.join(tree, row["path_before"])
+    dst = os.path.join(tree, row["path_after"])
+    stash = row.get("stash")
+    problem = None
+    if os.path.islink(src):
+        os.unlink(src)
+    if os.path.isfile(dst) and not os.path.islink(dst):
+        os.makedirs(os.path.dirname(src), exist_ok=True)
+        if os.path.exists(src):
+            if stash and os.path.isfile(stash):
+                problem = ("KEPT BOTH %s (a file appeared at the old path; the moved "
+                           "file is restored as %s.restored)" % (row["path_before"], row["path_before"]))
+                shutil.copy2(stash, src + ".restored")
+                os.unlink(dst)
+            else:
+                problem = "BLOCKED %s (a real file already sits there)" % row["path_before"]
+                return problem
+        elif heal:
+            shutil.move(dst, src)
+            _restore_exact_bytes(row, src, stash)
+        elif row.get("sha256") and sha256_file(dst) != row["sha256"]:
+            problem = "BYTES %s (changed after the run; left as it is)" % row["path_after"]
+            return problem
+        else:
+            shutil.move(dst, src)
+    elif os.path.isfile(src):
+        if heal:
+            if stash and os.path.isfile(stash) and row.get("sha256") \
+                    and sha256_file(src) != row["sha256"]:
+                _restore_exact_bytes(row, src, stash)
+        elif row.get("sha256") and sha256_file(src) != row["sha256"]:
+            problem = "BYTES %s (changed after the run; left as it is)" % row["path_before"]
+            return problem
+    else:
+        problem = "MISSING %s" % row["path_after"]
+    if problem is None and row.get("sha256") and os.path.isfile(src) \
+            and not os.path.islink(src) and sha256_file(src) != row["sha256"]:
+        problem = "BYTES %s (original bytes are in the stash)" % row["path_before"]
+    return problem
+
+
+def _restore_exact_bytes(row, src, stash):
+    """When the old path's bytes differ from the pre-run hash, put the stashed
+    bytes back and keep the changed copy under the stash's ``changed/``."""
+    if not (stash and os.path.isfile(stash) and row.get("sha256")):
+        return
+    if os.path.isfile(src) and not os.path.islink(src) and sha256_file(src) == row["sha256"]:
+        return
+    if os.path.isfile(src):
+        changed = os.path.join(os.path.dirname(stash) or ".", "changed", row["path_before"])
+        os.makedirs(os.path.dirname(changed), exist_ok=True)
+        shutil.copy2(src, changed)
+    os.makedirs(os.path.dirname(src), exist_ok=True)
+    shutil.copy2(stash, src)
+
+
 def _undo(tree, done):
     """Put every move of this run back, newest first. Never raises."""
     for row in reversed(done):
-        src = os.path.join(tree, row["path_before"])
-        dst = os.path.join(tree, row["path_after"])
         try:
-            if os.path.islink(src):
-                os.unlink(src)
-            if os.path.isfile(dst):
-                os.makedirs(os.path.dirname(src), exist_ok=True)
-                shutil.move(dst, src)
+            problem = _restore_row(tree, row, heal=True)
         except OSError as exc:
             print("UNDO FAILED %s: %s" % (row["path_before"], exc), file=sys.stderr)
+            continue
+        if problem and not problem.startswith("BYTES"):
+            print("UNDO %s" % problem, file=sys.stderr)
 
 
 # --------------------------------------------------------------------------
@@ -532,13 +664,18 @@ def do_apply(tree):
         return 1 if unknown else 0
 
     manifest_before, _ = write_manifest(tree)
+    run_stamp = stamp()
+    stash_root = _stash_dir(tree, run_stamp)
     done = []
     try:
         for rel, target in moves:
-            _move_with_link(os.path.join(tree, rel), os.path.join(tree, target))
+            src = os.path.join(tree, rel)
+            stash = _stash_file(stash_root, rel, src)
+            _move_with_link(src, os.path.join(tree, target))
             done.append({"path_before": rel, "path_after": target,
                          "sha256": before[rel]["sha256"],
-                         "sop_headings": before[rel]["sop_headings"]})
+                         "sop_headings": before[rel]["sop_headings"],
+                         "stash": stash})
     except OSError as exc:
         _undo(tree, done)
         print("SOP-FILES-APPLY: refused moved=%d put back: %s" % (len(done), exc), file=sys.stderr)
@@ -578,15 +715,33 @@ def do_apply(tree):
             print("MISMATCH " + line, file=sys.stderr)
         return 2
 
+    # The receipt is APPENDED, never replaced: rollback must undo every move of
+    # every run on this tree, not only the last one (review finding).
+    receipt_path = os.path.join(tree, RECEIPT_NAME)
+    runs = []
+    if os.path.isfile(receipt_path):
+        try:
+            with open(receipt_path, encoding="utf-8") as fh:
+                old = json.load(fh)
+            runs = list(old.get("runs") or [])
+            if not runs and old.get("moved"):
+                # A receipt written by the pre-fix tool: keep its rows as run 1.
+                runs = [{"applied_at": old.get("applied_at"), "moved": old["moved"],
+                         "manifest_before": old.get("manifest_before"),
+                         "unknown_home": old.get("unknown_home") or []}]
+        except (OSError, ValueError):
+            runs = []
+    runs.append({"applied_at": run_stamp, "manifest_before": manifest_before,
+                 "moved": done, "unknown_home": unknown})
     receipt = {
         "tool": "sop_files_home.py",
         "tree": tree,
-        "applied_at": stamp(),
-        "manifest_before": manifest_before,
-        "moved": done,
+        "runs": runs,
+        "moved": [row for run in runs for row in run.get("moved") or []],
         "unknown_home": unknown,
     }
-    write_json(os.path.join(tree, RECEIPT_NAME), receipt)
+    write_json(receipt_path, receipt)
+    os.makedirs(stash_root, exist_ok=True)
     print("SOP-FILES-APPLY: moved=%d unknown_home=%d receipt=%s"
           % (len(done), len(unknown), os.path.join(tree, RECEIPT_NAME)))
     for row in done:
@@ -604,38 +759,40 @@ def do_rollback(tree):
         return 2
     with open(receipt_path, encoding="utf-8") as fh:
         receipt = json.load(fh)
-    rows = receipt.get("moved") or []
+    # Every run the receipt holds, newest run first, each newest move first:
+    # rollback undoes every move on this tree, not only the last run (finding).
+    rows = list(receipt.get("moved") or [])
     problems = []
     restored = []
     for row in reversed(rows):
-        src = os.path.join(tree, row["path_before"])
-        dst = os.path.join(tree, row["path_after"])
-        if not os.path.isfile(dst) or os.path.islink(dst):
-            if os.path.isfile(src) and not os.path.islink(src):
-                # Already back: a second rollback on the same receipt restores
-                # nothing and is not a failure.
-                restored.append(row)
-                continue
-            problems.append("MISSING %s" % row["path_after"])
+        try:
+            problem = _restore_row(tree, row, heal=False)
+        except OSError as exc:
+            problems.append("UNDO %s: %s" % (row["path_before"], exc))
             continue
-        if os.path.islink(src):
-            os.unlink(src)
-        elif os.path.exists(src):
-            problems.append("BLOCKED %s (a real file already sits there)" % row["path_before"])
+        if problem:
+            problems.append(problem)
             continue
-        os.makedirs(os.path.dirname(src), exist_ok=True)
-        shutil.move(dst, src)
         restored.append(row)
-        if row.get("sha256") and sha256_file(src) != row["sha256"]:
-            problems.append("BYTES %s" % row["path_before"])
-    manifest = receipt.get("manifest_before")
-    if manifest and os.path.isfile(manifest):
-        for row in read_manifest(manifest):
-            path = os.path.join(tree, row["path"])
-            if not os.path.isfile(path):
-                problems.append("MANIFEST MISSING %s" % row["path"])
-            elif row.get("sha256") and sha256_file(path) != row["sha256"]:
-                problems.append("MANIFEST BYTES %s" % row["path"])
+    # Prove the before manifest of the OLDEST run: undoing every run on this
+    # tree returns it to the state before the first move. A missing manifest is a
+    # refusal, never silently skipped (review note).
+    runs = receipt.get("runs") or []
+    manifest = (runs[0].get("manifest_before") if runs else receipt.get("manifest_before"))
+    proved_one = False
+    if manifest:
+        if not os.path.isfile(manifest):
+            problems.append("MANIFEST GONE %s" % manifest)
+        else:
+            proved_one = True
+            for row in read_manifest(manifest):
+                path = os.path.join(tree, row["path"])
+                if not os.path.isfile(path):
+                    problems.append("MANIFEST MISSING %s" % row["path"])
+                elif row.get("sha256") and sha256_file(path) != row["sha256"]:
+                    problems.append("MANIFEST BYTES %s" % row["path"])
+    if not proved_one and rows:
+        problems.append("MANIFEST UNPROVEN (no before manifest left to prove)")
     if problems:
         print("ROLLBACK refused restored=%d" % len(restored), file=sys.stderr)
         for line in problems:
