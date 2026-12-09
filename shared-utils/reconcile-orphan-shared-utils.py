@@ -20,37 +20,47 @@ role-library reconciler), simplified: shared-utils/ is fully canonical-managed
 file whose relative path has NO counterpart in the canonical source tree.
 
 ────────────────────────────────────────────────────────────────────────────
-THE SAFETY MODEL — REPORT OR QUARANTINE, NEVER DELETE IN PLACE
+THE SAFETY MODEL — ALLOWLIST, NEVER BLACKLIST. REPORT OR QUARANTINE, NEVER
+DELETE IN PLACE
 ────────────────────────────────────────────────────────────────────────────
 This tool touches files on CLIENT MACHINES, so it never deletes anything in
-place. It either REPORTS (logs the orphan path) or QUARANTINES (moves the file
-aside under a timestamped batch with a manifest, restorable via --restore).
-A file is an orphan only when ALL of these hold:
+place. It either REPORTS (logs the path) or QUARANTINES (moves the file aside
+under a timestamped batch with a manifest, restorable via --restore).
 
-  (a) it is under the --dest tree and no path component is in the cold-backup /
-      VCS / cache deny-list;
-  (b) it is a regular file (symlinks and unreadable files are UNDECIDABLE and
-      are reported loudly, never moved);
-  (c) its path RELATIVE TO --dest does NOT exist under --src — proving canonical
-      no longer ships it.
+N6 (DEC9): "no source counterpart" alone is a BLACKLIST rule — a file the BOX
+authored also has no source counterpart, and that rule would eat it. So a file
+with no source counterpart is classified against `_retired-shared-utils.json`
+(sibling of this script, generated from canonical history by
+gen-retired-shared-utils-ledger.py):
 
-Everything with a source counterpart is KEPT, by construction (zero false
-positives on a clean tree — a drifted-but-present file is NOT an orphan; drift
-is the existing _ocs_tree_compare byte-check's job, not this tool's).
+  SHIPPED-ONCE — its relative path is in the ledger AND its bytes hash to a
+                 sha the ledger records for that path: canonical shipped this
+                 exact file and has since retired it. Quarantined, --apply only.
+  CONFLICT     — path in the ledger, bytes NOT one the ledger records: a dead
+                 shipped file was locally modified. KEPT, reported, rc 4.
+  UNKNOWN-LOCAL— path in no ledger entry: box-authored, never examined further.
+                 KEPT, reported, never moved. Always means KEEP.
+
+A file with a source counterpart is KEPT by construction (zero false positives
+on a clean tree — a drifted-but-present file is not an orphan; drift is the
+existing _ocs_tree_compare byte-check's job, not this tool's).
 
 DRY-RUN IS THE DEFAULT.  Without --apply no file is moved; the tool reports
 exactly what it WOULD quarantine. BACK UP, NEVER UNLINK: --apply MOVES each
-orphan under <quarantine-root>/.orphan-shared-utils-quarantine/<UTC-timestamp>/
-with a manifest.json recording every original path + sha; --restore puts them
-back. FAIL LOUDLY: an unreadable/symlinked file is rc 4, a failed move is rc 5,
-an unusable source tree is rc 2 (nothing touched). IDEMPOTENT: a second run
-finds nothing.
+SHIPPED-ONCE file under
+<quarantine-root>/.orphan-shared-utils-quarantine/<UTC-timestamp>/ with a
+manifest.json recording every original path + sha; --restore puts them back.
+--apply with no readable ledger is rc 2 and NOTHING is touched. FAIL LOUDLY: a
+failed move is rc 5, an unusable source tree is rc 2 (nothing touched).
+IDEMPOTENT: a second run finds nothing.
 
 ────────────────────────────────────────────────────────────────────────────
 CLI
 ────────────────────────────────────────────────────────────────────────────
   --src <dir>           canonical source shared-utils/ tree (required)
   --dest <dir>          destination shared-utils/ tree on the box (required)
+  --ledger <path>       retired-path allowlist (default: _retired-shared-utils.json
+                        beside this script; also looked up in --src)
   --apply               actually quarantine (default is DRY-RUN: report only)
   --quarantine-root <dir>  where batches + the receipt are written
                            (default: the parent of --dest)
@@ -58,11 +68,12 @@ CLI
   --json                machine-readable report on stdout
 
 EXIT CODES  (precedence: 2 > 5 > 4 > 10 > 0)
-  0   clean — no orphans, or --apply completed with no conflicts
-  10  DRY-RUN: orphans found that --apply would quarantine
-  4   at least one UNREADABLE / symlink file — reported and SKIPPED, never moved
+  0   clean — nothing actionable
+  10  DRY-RUN: SHIPPED-ONCE files found that --apply would quarantine
+  4   at least one CONFLICT (dead file locally modified) or a symlinked
+      candidate — reported and SKIPPED, never moved
   5   --apply: a quarantine move failed
-  2   fatal: source tree unusable — NOTHING was touched
+  2   fatal: source tree or ledger unusable (--apply) — NOTHING was touched
   1   usage error
 """
 import argparse
@@ -76,6 +87,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 TOOL = "reconcile-orphan-shared-utils.py"
+LEDGER_NAME = "_retired-shared-utils.json"
+LEDGER_SCHEMA = "openclaw/retired-shared-utils@1"
 QUARANTINE_SCHEMA = "openclaw/orphan-shared-utils-quarantine@1"
 RECEIPT_SCHEMA = "openclaw/orphan-shared-utils-receipt@1"
 
@@ -134,17 +147,23 @@ def collect_relpaths(root):
     return out
 
 
-def find_orphans(src, dest):
-    """-> (orphans, problems). orphans: dest files with no source counterpart.
-    problems: symlinks / unreadable files (UNDECIDABLE — reported, never moved)."""
+def find_orphans(src, dest, ledger):
+    """-> (orphans, problems). orphans: SHIPPED-ONCE dest files (ledger path AND
+    ledger content sha). problems: CONFLICT / UNREADABLE / symlink candidates
+    (reported, never moved). A dest file whose rel path is in no ledger entry is
+    box-authored: skipped, never examined further."""
     src = Path(src)
     dest = Path(dest)
     src_paths = collect_relpaths(src)
+    retired = ledger.get("retired") or {}
     orphans, problems = [], []
     for rel in sorted(collect_relpaths(dest)):
         if rel in src_paths:
             continue  # has a source counterpart -> keep (zero false positives)
         full = dest / rel
+        shas = retired.get(rel)
+        if not shas:
+            continue  # box-authored (or never shipped): KEEP, not ours to touch
         if full.is_symlink():
             problems.append({"kind": "UNREADABLE", "path": full.as_posix(),
                              "detail": "is a symlink — never followed, never moved"})
@@ -154,6 +173,11 @@ def find_orphans(src, dest):
         except (OSError, UnicodeDecodeError) as e:
             problems.append({"kind": "UNREADABLE", "path": full.as_posix(),
                              "detail": f"cannot read: {e}"})
+            continue
+        if sha not in shas:
+            problems.append({"kind": "CONFLICT", "path": full.as_posix(),
+                             "detail": ("retired shipped file was locally modified "
+                                        f"(sha {sha[:12]} is not in the ledger) — kept")})
             continue
         orphans.append({"path": full.as_posix(), "rel": rel, "content_sha": sha})
     return orphans, problems
@@ -242,6 +266,9 @@ def main(argv=None):
     ap.add_argument("--dest", default=None, help="destination shared-utils/ tree on the box")
     ap.add_argument("--quarantine-root", default=None,
                     help="where batches + the receipt are written (default: parent of --dest)")
+    ap.add_argument("--ledger", default=None,
+                    help="retired-path allowlist (default: _retired-shared-utils.json "
+                         "beside this script, else in --src)")
     ap.add_argument("--apply", action="store_true",
                     help="actually quarantine (default is DRY-RUN: report only)")
     ap.add_argument("--restore", default=None, metavar="BATCH_DIR")
@@ -273,7 +300,33 @@ def main(argv=None):
 
     qroot = Path(args.quarantine_root) if args.quarantine_root else dest.parent
 
-    orphans, problems = find_orphans(src, dest)
+    ledger_path, ledger = None, {}
+    for cand in ([args.ledger] if args.ledger else []) + \
+                [str(Path(__file__).resolve().parent / LEDGER_NAME),
+                 str(src / LEDGER_NAME)]:
+        if cand and Path(cand).is_file():
+            ledger_path = Path(cand)
+            try:
+                ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as e:
+                if args.apply:
+                    return fatal(f"ledger {ledger_path} unreadable ({e}) — refusing to quarantine")
+                print(f"  ! ledger {ledger_path} unreadable ({e}) — report-only", file=sys.stderr)
+                ledger = {}
+            if ledger.get("schema") != LEDGER_SCHEMA:
+                if args.apply:
+                    return fatal(f"ledger {ledger_path} is not {LEDGER_SCHEMA} — refusing to quarantine")
+                print(f"  ! ledger {ledger_path} has schema {ledger.get('schema')!r}, "
+                      f"expected {LEDGER_SCHEMA} — report-only", file=sys.stderr)
+                ledger = {}
+            break
+    if ledger_path is None:
+        if args.apply:
+            return fatal(f"no retired-path ledger found (looked for {LEDGER_NAME} "
+                         "beside this script and in --src) — refusing to quarantine")
+        print(f"  ! no retired-path ledger found — nothing can be proven retired", file=sys.stderr)
+
+    orphans, problems = find_orphans(src, dest, ledger)
 
     batch, moved, failures = None, [], []
     if args.apply and orphans:
@@ -322,6 +375,7 @@ def main(argv=None):
         "tool": TOOL,
         "ran_at": datetime.now(timezone.utc).isoformat(),
         "apply": args.apply, "rc": rc, "src": str(src), "dest": str(dest),
+        "ledger": str(ledger_path) if ledger_path else None,
         "counts": {"orphan": len(orphans), "quarantined": len(moved),
                    "problems": len(problems)},
         "quarantine_batch": str(batch) if (batch and moved) else None,

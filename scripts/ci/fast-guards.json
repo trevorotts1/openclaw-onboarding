@@ -6442,5 +6442,41 @@
     ]
    }
   }
+ },
+ {
+  "name": "dec9-n6-retired-shared-utils-guard",
+  "was": "(new, order N6 2026-12-09)",
+  "script": "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/reconcile-orphan-shared-utils.py",
+     "shared-utils/_retired-shared-utils.json",
+     "shared-utils/gen-retired-shared-utils-ledger.py",
+     "shared-utils/test_reconcile_orphan_shared_utils.py",
+     "tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh",
+     "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+     "update-skills.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/reconcile-orphan-shared-utils.py",
+     "shared-utils/_retired-shared-utils.json",
+     "shared-utils/gen-retired-shared-utils-ledger.py",
+     "shared-utils/test_reconcile_orphan_shared_utils.py",
+     "tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh",
+     "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+     "update-skills.sh"
+    ]
+   }
+  }
  }
 ]
