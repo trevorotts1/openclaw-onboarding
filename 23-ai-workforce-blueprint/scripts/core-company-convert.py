@@ -681,6 +681,9 @@ def _proof_heads(box, state, plan=None):
             mine = agent_dir / name
             if not mine.is_file() or not mine.read_bytes():
                 return False, "shared copy missing for %s: %s" % (agent_id, name)
+            theirs = canonical / name
+            if theirs.is_file() and theirs.read_bytes() != mine.read_bytes():
+                return False, "shared copy differs from the CEO's: %s/%s" % (agent_id, name)
     return True, "heads complete"
 
 
