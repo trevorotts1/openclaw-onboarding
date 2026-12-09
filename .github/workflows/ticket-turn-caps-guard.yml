@@ -1,0 +1,53 @@
+name: ticket turn caps guard
+
+# dec8 order R12: "Turn caps on every agent; a capped agent never reports PASS."
+# Makes scripts/check-ticket-turn-caps.py LIVE. The control suite proves the gate
+# discriminates: a fleet inside its caps passes; each violation shape (the four
+# real over-cap PASS tickets, PASS with no turns, the builder cap boundary) fails
+# on its own line. A gate that cannot fail is not a gate.
+#
+# The gate itself judges a ticket FOLDER, so it runs where the tickets live (the
+# dec6 job folder on the portable drive, and any lane's ticket dir), not here.
+# What CI proves on every change to these files is that the gate still separates
+# a clean fleet from each violation.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'scripts/check-ticket-turn-caps.py'
+      - 'tests/unit/dec8-r12-ticket-turn-caps.test.py'
+      - '.github/workflows/ticket-turn-caps-guard.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/check-ticket-turn-caps.py'
+      - 'tests/unit/dec8-r12-ticket-turn-caps.test.py'
+      - '.github/workflows/ticket-turn-caps-guard.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  control:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: Control suite (the gate must discriminate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Control suite
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 -I tests/unit/dec8-r12-ticket-turn-caps.test.py
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::control suite failed (rc=$rc) — the gate is not trustworthy"
+            exit 1
+          fi
+          echo "control suite PASSED"
