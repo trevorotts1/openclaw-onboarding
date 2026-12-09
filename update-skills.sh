@@ -14747,7 +14747,7 @@ PY
     # GU-019: retirement states. HEALTHY*/DEAF/PIN_* are now unreachable on a
     # current box (the starter fails closed); they stay mapped so an OLD log is
     # still explained correctly.
-    *RETIRED_VERIFIED_OFF*)         echo "  ✓ GHL MCP: community MCP RETIRED and VERIFIED_OFF (no process, no listener, no supervisor, no mcp.servers entry). ${GHL_MCP_STATUS_LINE}" ;;
+    *RETIRED_VERIFIED_OFF*)         echo "  ✓ GHL MCP: community MCP RETIRED and VERIFIED_OFF (no process, no listener, no supervisor, no ghl-community-mcp entry in mcp.servers; the official ghl-mcp registration is preserved). ${GHL_MCP_STATUS_LINE}" ;;
     *RETIRE_DRY_RUN*)               echo "  ℹ GHL MCP retirement DRY RUN -- nothing was touched. ${GHL_MCP_STATUS_LINE}" ;;
     *MIGRATION_FAILED*)             echo "  ⚠ GHL MCP retirement MIGRATION_FAILED -- the community MCP is NOT proven off. Residual state is in the receipt under \$OC_ROOT/.retired/. ${GHL_MCP_STATUS_LINE}" ;;
     *START_REFUSED_RETIRED*)        echo "  ✓ GHL MCP: the community MCP is RETIRED and the old starter refused -- nothing was started. ${GHL_MCP_STATUS_LINE}" ;;
