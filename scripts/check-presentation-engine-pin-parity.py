@@ -7,9 +7,11 @@ DEC8 WS13-a (SPEC-DEC8-ADDENDUM Part B, row D4). The audit proved the
 Command Center's `presentation_job/PARITY-MANIFEST.json` still records
 `generated_at 2026-11-16` and pins Onboarding `5263f7967` (2026-11-09), so
 its `persona-selector-v2.py` (163,897 bytes) is not the file Onboarding main
-carries (184,996 bytes) and neither is 999's copy under
-`.claude/skills/signature-presentation/`. The fix is to re-run the existing
-sync tool from current Onboarding main, never to hand-edit the copy.
+carries (184,996 bytes). Measured at build time: 999's vendored copy under
+`.claude/skills/signature-presentation/` ALREADY holds main's bytes, so only
+the Command Center is behind; the 999 comparison is here so that stays true.
+The fix is to re-run the existing sync tool from current Onboarding main,
+never to hand-edit the copy.
 
 This script is the check the ticket asks for: it FAILS when a copy's hash
 differs from the hash the manifest records, and it FAILS when the manifest's
