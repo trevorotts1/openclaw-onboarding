@@ -3811,7 +3811,7 @@
  },
  {
   "name": "batch-required-only-guard",
-  "was": "new in batch-required-only (not folded from a workflow)",
+  "was": "new in batch-required-only (not folded from a workflow); rule inverted 2026-12-09: batch PRs run every job, fix PRs run required checks plus fast-guards",
   "script": "scripts/ci/fast-guards.d/batch-required-only-guard.sh",
   "python311": true,
   "events": {

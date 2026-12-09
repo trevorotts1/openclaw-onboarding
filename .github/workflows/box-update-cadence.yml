@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   cadence:
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: box updates more than twice a week
     runs-on: ubuntu-latest
     timeout-minutes: 10
