@@ -192,8 +192,18 @@ def _card_outbox(run_dir):
     Best effort only: a box with no Command Center configured, a run that never
     created a campaign card, or a broken board all answer (None, None) and the
     chat path is never delayed by any of them.
+
+    G12 / ROW-G3: when ``CC_WORKSPACE`` is not hand-set, the workspace is the one
+    the box's own Command Center reports for Skill 75's department (cc_workspace).
+    No Command Center: today's behaviour, card skipped, no error. The resolved
+    value is used here and never written into any settings file.
     """
-    if not (os.environ.get("CC_WORKSPACE") or "").strip():
+    try:
+        from cc_workspace import resolve_workspace      # noqa: PLC0415
+        workspace = resolve_workspace()
+    except Exception:                        # noqa: BLE001 - no resolver, no card
+        workspace = (os.environ.get("CC_WORKSPACE") or "").strip()
+    if not workspace:
         return None, None
     try:
         from cc_sync import Outbox                      # noqa: PLC0415
@@ -208,7 +218,7 @@ def _card_outbox(run_dir):
             os.path.abspath(str(run_dir))) or "")
         if not job_id:
             return None, None
-        out = Outbox(run_id=job_id)
+        out = Outbox(run_id=job_id, workspace=workspace)
         return out, job_id
     except Exception:                        # noqa: BLE001 - no board, no card
         return None, None
