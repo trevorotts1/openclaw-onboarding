@@ -6442,5 +6442,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "qc-proof-step-guard",
+  "was": "qc-proof-step-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-proof-step-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   }
+  }
  }
 ]
