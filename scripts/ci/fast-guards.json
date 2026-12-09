@@ -4960,7 +4960,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    },
    "pull_request": {
@@ -4980,7 +4981,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    }
   }
