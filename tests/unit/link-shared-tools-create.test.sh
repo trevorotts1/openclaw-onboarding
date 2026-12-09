@@ -53,7 +53,14 @@ JSON
     # other -- master wins, the original is backed up, its unique text goes to IDENTITY.md
     cmp -s "$CANON/TOOLS.md" "$REG2/TOOLS.md" || { echo "divergent-tools-not-refreshed"; R=1; }
     grep -qF "agent own tools" "$REG2"/TOOLS.md.bak-unify-* 2>/dev/null || { echo "no-backup-of-original"; R=1; }
-    grep -qF "agent own tools" "$REG2/IDENTITY.md" 2>/dev/null || { echo "unique-text-not-preserved"; R=1; }
+    # WS20-f: the UPDATER preserves into <workspace>/identity-archive/ and never
+    # into IDENTITY.md. install.sh is not WS20's file and keeps its old target.
+    case "$SRC" in
+      update-skills.sh)
+        cat "$REG2"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -qF "agent own tools" || { echo "unique-text-not-preserved"; R=1; } ;;
+      *)
+        grep -qF "agent own tools" "$REG2/IDENTITY.md" 2>/dev/null || { echo "unique-text-not-preserved"; R=1; } ;;
+    esac
     [ -e "$UNREG/TOOLS.md" ] && { echo "unregistered-touched"; R=1; }
     cmp -s "$CANON/AGENTS.md" "$REG/AGENTS.md" || { echo "agents-not-created"; R=1; }
     cmp -s "$CANON/USER.md" "$REG/USER.md" || { echo "user-not-created"; R=1; }
