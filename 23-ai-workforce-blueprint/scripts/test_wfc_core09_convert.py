@@ -81,10 +81,6 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
     # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
     # while still offering `openclaw agents delete` (handled below).
     print("Usage: openclaw gateway call [options] <method>")
-    print(json.dumps({"ok": False, "error": {
-        "type": "gateway_request_error", "code": "INVALID_REQUEST",
-        "message": "unknown method: " + str(method), "retryable": False}}))
-    raise SystemExit(1)
     raise SystemExit(0)
 if args[:2] == ["gateway", "call"] and len(args) >= 3:
     method = args[2]
