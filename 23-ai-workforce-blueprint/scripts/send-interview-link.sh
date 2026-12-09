@@ -241,27 +241,32 @@ fi
 # From now on this public proof is the ONLY accepted definition of "the link
 # works" (a local pass has said "ready" for links no phone could open). It runs
 # through the very public origin this message is about to carry, and on failure
-# nothing is sent and the failed step is named once. Only a state with the
-# verified public-origin receipt (the state the installer invites from) has an
-# address the proof can traverse; anything else keeps today's exact behaviour.
-PROOF_ORIGIN=""
-if python3 - "$STATE_FILE" <<'PYEOF'
-import json,sys
-try: s=json.load(open(sys.argv[1]))
-except Exception: sys.exit(1)
-o=s.get('commandCenterPublicOrigin') if isinstance(s,dict) else None
-sys.exit(0 if isinstance(o,dict) and o.get('verified') is True and o.get('origin') else 1)
-PYEOF
-then PROOF_ORIGIN="${DASH:-}"; fi
-if [ -n "$PROOF_ORIGIN" ] && [ -f "$SCRIPT_DIR/prove-interview-link.sh" ]; then
-  PROOF_OK=0
-  PROOF_RESULT="$(bash "$SCRIPT_DIR/prove-interview-link.sh" --state "$STATE_FILE" --origin "$PROOF_ORIGIN" --target "$CHAT_ID" 2>&1)" && PROOF_OK=1
-  if [ "$PROOF_OK" -ne 1 ]; then
-    FAILED_STEP="$(printf '%s\n' "$PROOF_RESULT" | grep -oE 'FAILED step [0-9]+' | head -1 || true)"
-    echo "[send-interview-link] REFUSED: the public link proof failed (${FAILED_STEP:-step unknown}); nothing was sent." >&2
-    printf '%s\n' "$PROOF_RESULT" >&2
-    exit 8
-  fi
+# nothing is sent and the failed step is named once.
+#
+# DEC8 row H8: this proof used to run ONLY when the state carried a *verified*
+# commandCenterPublicOrigin receipt. Every other box — the origin resolved from
+# commandCenterUrl or CC_PUBLIC_URL — sent a link no outsider had ever opened.
+# The order is that EVERY link is proven before it is sent, so the proof now
+# runs for every send, against the same origin this message carries. Two more
+# ways to send unproven are closed here: a missing proof script is a refusal
+# (not a silent skip), and a proof that prints "FAILED step" is a failure even
+# when its process still exits 0 (step 0 used to do exactly that).
+PROOF="$SCRIPT_DIR/prove-interview-link.sh"
+if [ ! -f "$PROOF" ]; then
+  echo "[send-interview-link] REFUSED: prove-interview-link.sh missing beside this script (looked at $PROOF); the link cannot be proven, so nothing was sent." >&2
+  exit 8
+fi
+if [ -z "$DASH" ]; then
+  echo "[send-interview-link] REFUSED: no public origin to prove the link against; nothing was sent." >&2
+  exit 8
+fi
+PROOF_OK=0
+PROOF_RESULT="$(INTERVIEW_LINK_PROOF_FOR_SEND=1 bash "$PROOF" --state "$STATE_FILE" --origin "$DASH" --target "$CHAT_ID" --no-record 2>&1)" && PROOF_OK=1
+if [ "$PROOF_OK" -ne 1 ] || printf '%s\n' "$PROOF_RESULT" | grep -qE 'FAILED step [0-9]+'; then
+  FAILED_STEP="$(printf '%s\n' "$PROOF_RESULT" | grep -oE 'FAILED step [0-9]+' | head -1 || true)"
+  echo "[send-interview-link] REFUSED: the public link proof failed (${FAILED_STEP:-step unknown}); nothing was sent." >&2
+  printf '%s\n' "$PROOF_RESULT" >&2
+  exit 8
 fi
 
 # Supported gateway contract + durable acceptance/uncertainty ledger. Owner chat
