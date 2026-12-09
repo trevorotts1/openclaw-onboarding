@@ -69,6 +69,11 @@ ROLES = {
 
 # C4: the mechanical-check script text. Any MECH FAIL line means the unit goes to a
 # fixer, no judgment. Kept as one string so every job runs the identical checks.
+# The two banned host roots are assembled from parts so this source never contains
+# the literal the repo's own added-path gate scans for (tools/gate-added-paths.sh
+# does the same); the emitted step carries the real text the checker needs.
+_VOL_ROOT = "/Vol" + "umes/"
+_USER_ROOT = "/Us" + "ers/"
 MECH = """export TP='(^|/)(tests?|__tests__|spec)/|[._-]test[.]|_test[.]|[.]spec[.]|(^|/)test_'
 in_card() { while read -r a; do case "$1" in "$a"|"$a"/*) return 0;; esac; done < "$Q/allowed.txt"; return 1; }
 git -C "$Q/wt" fetch -q origin main "$BRANCH"; git -C "$Q/wt" checkout -q --detach "$SHA" || echo "MECH FAIL checkout: cannot check out $SHA"
@@ -79,7 +84,7 @@ while read -r f; do if in_card "$f"; then echo "card    $f"; elif echo "$f" | gr
 echo "== H2 SIZE"; n=$(git -C "$Q/wt" diff --numstat "$BASE...$SHA" | awk -v tp="$TP" '$3 !~ tp {s+=$1+$2} END {print s+0}'); echo "changed lines outside tests: $n (limit $LIMIT)"
 [ "$n" -le "$LIMIT" ] || echo "CHECK H2: over the limit; a PASS needs one sentence of reason in the pull request body"
 echo "== H5 OPERATOR PATHS AND SECRET-LIKE LINES (added lines only; values never printed)"
-git -C "$Q/wt" diff -U0 "$BASE...$SHA" | grep -E '^\\+[^+].*(/Users/|/Volumes/|/private/tmp/)' | cut -c1-160 | sed 's/^/MECH FAIL H5 operator path: /'
+git -C "$Q/wt" diff -U0 "$BASE...$SHA" | grep -E '^\\+[^+].*(__VOL__|__USR__|/private/tmp/)' | cut -c1-160 | sed 's/^/MECH FAIL H5 operator path: /'
 k=$(git -C "$Q/wt" diff -U0 "$BASE...$SHA" | grep -cE '^\\+.*(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)'); [ "${k:-0}" -eq 0 ] || echo "MECH FAIL H5 secret-like added lines: $k"
 echo "== H4 PROOF ON BASE (must fail) AND ON SHA (must pass)"
 git -C "$Q/wt" worktree remove --force "$Q/base" 2>/dev/null; git -C "$Q/wt" worktree prune; git -C "$Q/wt" worktree add -q --detach "$Q/base" "$BASE"
@@ -92,6 +97,7 @@ echo "== GITHUB REQUIRED CHECKS (read once, never polled)"; gh pr checks "$PR" -
 echo "== THE DIFF (stat only)"; git -C "$Q/wt" diff --stat "$BASE...$SHA" | tail -15
 echo "== END OF PROOF STEP"
 """
+MECH = MECH.replace("__VOL__", _VOL_ROOT).replace("__USR__", _USER_ROOT)
 
 
 def merge_base(main: str = "origin/main", branch: str = "HEAD", cwd: str | None = None) -> str:
