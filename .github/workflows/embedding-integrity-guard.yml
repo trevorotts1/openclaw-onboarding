@@ -291,6 +291,13 @@ jobs:
       - name: CC SOP embedding-health — dual-surface reconciliation (dark-box no longer false-passes)
         run: python3 tests/unit/embedding-health-cc-sop-reconciliation.test.py -v
 
+      # DEC 8 WS14: the health check must read the LIVE Command Center database
+      # (state file's dir= first), must not call a fallback of "none" configured,
+      # must not pass a missing memory stamp on a finished box, must report a
+      # head's unindexed extra paths, and must never say pass on a null leg.
+      - name: Embedding health truth — live DB / fallback none / missing stamp / per-head / null legs (e1-e4, e7)
+        run: python3 tests/unit/embedding-health-truth.test.py -v
+
       # SOP CONTENT population (distinct from the embeddings pipeline above).
       # The updater synced FILES but never populated the SOP DATABASE, so a box
       # could report a green "update complete" while holding a 24-row demo
