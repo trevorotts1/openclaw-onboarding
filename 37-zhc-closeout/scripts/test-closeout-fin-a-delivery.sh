@@ -17,6 +17,8 @@
 #   C5  the REAL sender never ships a finalized (below 8.5) hold; mutation proof.
 #   C6  the media-library upload happens BEFORE the stage-two follow-ups.
 #   C7  --redeliver refuses on a box that fails the interview or floor gate.
+#   C9  one missing key (kie.ai only, then Notion only) skips only that item:
+#       the other provider's legs still deliver. Mutation proves it discriminates.
 # EXIT: 0 all PASS, 1 any FAIL.
 
 set -uo pipefail
@@ -292,6 +294,68 @@ jq -r '.closeoutSkippedLegs // [] | map(select(.leg == "provider-probe")) | leng
   && grep -q provider-probe "$WORK/operator-summary.log" && pass "C2 the provider-probe warning is in the operator summary" || fail "C2 provider-probe warning missing from the operator summary"
 grep -q 'providerSmokeBuildId' "$ST1" && fail "C2 a FAILED provider probe was recorded as passing" || pass "C2 failed probe not recorded as passing"
 grep -q '"blocked-provider-mismatch"' "$ST1" && fail "C2 closeout was blocked on the provider probe" || pass "C2 closeout not blocked on the provider probe"
+
+# ============================================================== C9 =========
+# L8: a missing kie.ai key OR a missing Notion token skips ONLY that item's
+# legs -- never the other provider's. C1 covers both keys missing at once, which
+# a "one missing key fails everything" bug would also pass by skipping
+# everything; these cases hold the OTHER key present, so the surviving provider
+# must still deliver. The mutation proves the test discriminates.
+echo
+echo "--- C9a: kie.ai key missing ONLY, Notion token present -> Notion still runs ---"
+BOX9A="$WORK/box9a"; build_box "$BOX9A" || exit 2
+ST9A="$BOX9A/.openclaw/workspace/.workforce-build-state.json"; seed_state "$ST9A"
+LOG9A="$WORK/c9a.log"; : > "$LOG9A"
+rc=0
+FIN_SKIP_SMOKE=1 FIN_NOTION=fixture-notion run_box "$BOX9A" "$ST9A" "$LOG9A" > "$WORK/c9a.out" 2>&1 || rc=$?
+[[ "$rc" -eq 0 || "$rc" -eq 1 ]] && pass "C9a run-closeout exited ($rc) without a hard refusal" || fail "C9a run-closeout exited $rc"
+grep -qx 'send 5' "$LOG9A" && pass "C9a Notion delivered although only the kie.ai key was missing" \
+  || fail "C9a Notion skipped although its token was present (a missing kie.ai key must skip only kie.ai items)"
+grep -qx 'send 4' "$LOG9A" && fail "C9a celebration video sent with no kie.ai key" || pass "C9a kie.ai video skipped (needs kie.ai)"
+jq -r '.closeoutSkippedLegs // [] | map(.leg) | join(",")' "$ST9A" | grep -q 'notion' \
+  && fail "C9a Notion recorded as skipped although its token was present" || pass "C9a Notion not recorded as skipped"
+c9a_status="$(jq -r '.closeoutStatus // "absent"' "$ST9A")"
+[[ "$c9a_status" == "partial" || "$c9a_status" == "done" ]] && pass "C9a closeout completes (status=$c9a_status), not blocked" \
+  || fail "C9a closeout did not complete (status=$c9a_status)"
+
+echo
+echo "--- C9b: Notion token missing ONLY, kie.ai key present -> kie.ai items still run ---"
+BOX9B="$WORK/box9b"; build_box "$BOX9B" || exit 2
+ST9B="$BOX9B/.openclaw/workspace/.workforce-build-state.json"; seed_state "$ST9B"
+LOG9B="$WORK/c9b.log"; : > "$LOG9B"
+rc=0
+FIN_SKIP_SMOKE=1 FIN_KIE=fixture-kie run_box "$BOX9B" "$ST9B" "$LOG9B" > "$WORK/c9b.out" 2>&1 || rc=$?
+[[ "$rc" -eq 0 || "$rc" -eq 1 ]] && pass "C9b run-closeout exited ($rc) without a hard refusal" || fail "C9b run-closeout exited $rc"
+grep -qx 'send 3' "$LOG9B" && pass "C9b picture two delivered although only the Notion token was missing" \
+  || fail "C9b picture two skipped although the kie.ai key was present (a missing Notion token must skip only Notion)"
+grep -qx 'send 4' "$LOG9B" && pass "C9b celebration video delivered although only the Notion token was missing" \
+  || fail "C9b video skipped although the kie.ai key was present"
+grep -qx 'send 5' "$LOG9B" && fail "C9b Notion sent with no token" || pass "C9b Notion skipped (needs its token)"
+jq -r '.closeoutSkippedLegs // [] | map(.leg) | join(",")' "$ST9B" | grep -q 'kie-ai' \
+  && fail "C9b kie-ai recorded as skipped although its key was present" || pass "C9b kie-ai not recorded as skipped"
+c9b_status="$(jq -r '.closeoutStatus // "absent"' "$ST9B")"
+[[ "$c9b_status" == "partial" || "$c9b_status" == "done" ]] && pass "C9b closeout completes (status=$c9b_status), not blocked" \
+  || fail "C9b closeout did not complete (status=$c9b_status)"
+
+# Mutation: one missing key that fails the WHOLE closeout must be caught by C9a
+# (no Notion delivery) -- otherwise the test cannot tell the two behaviours apart.
+echo
+echo "--- C9 MUT: a key that fails the whole closeout must be caught ---"
+BOX9M="$WORK/box9m"; build_box "$BOX9M" || exit 2
+ST9M="$BOX9M/.openclaw/workspace/.workforce-build-state.json"; seed_state "$ST9M"
+python3 - "$BOX9M/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+old='''  log "WARN" "preflight: KIE_API_KEY not set -- skipping kie.ai items (picture two, celebration video); everything else runs"
+  _zhc_skip_leg "kie-ai" "KIE_API_KEY not set"'''
+assert old in s, "preflight block moved; update the mutation"
+open(p,"w").write(s.replace(old,'''  log "ERROR" "preflight: KIE_API_KEY not set -- failing the closeout"
+  exit 1'''))
+PY
+LOG9M="$WORK/c9m.log"; : > "$LOG9M"
+FIN_SKIP_SMOKE=1 FIN_NOTION=fixture-notion run_box "$BOX9M" "$ST9M" "$LOG9M" > "$WORK/c9m.out" 2>&1 || true
+grep -qx 'send 5' "$LOG9M" && fail "C9 MUT: mutating run-closeout did not change behaviour; C9a does not discriminate" \
+  || pass "C9 MUT: the old fail-whole-closeout behaviour IS caught (Notion went undelivered)"
 
 # ============================================================== C3 =========
 echo

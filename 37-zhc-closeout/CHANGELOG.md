@@ -1,4 +1,8 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - one missing key skips only that item (DEC8 row L8)
+
+- `scripts/test-closeout-fin-a-delivery.sh`: new C9a (kie.ai key missing ONLY, Notion token present -> Notion still delivers), C9b (Notion token missing ONLY, kie.ai key present -> picture two and the video still deliver), and C9 MUT (mutating run-closeout back to "one missing key fails the whole closeout" IS caught). C1 only covered both keys missing at once, which the old fail-everything behaviour also passed. `run-closeout.sh` itself is unchanged: measured, it already skips only the affected legs (`:397-408`).
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
