@@ -266,8 +266,15 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
                      plan_sha256: str, summary: str, preview_text: str = "",
                      preview_url: str = "", skill: str = "", requested_by: str = "agent",
                      title: str = "", valid_until: str = "", owner_hours: int = 0,
-                     attachments: list | None = None, view_urls: list | None = None) -> dict:
-    """Register a pending request (idempotent for the same plan) and return its record."""
+                     attachments: list | None = None, view_urls: list | None = None,
+                     dry_run: bool = False) -> dict:
+    """Register a pending request (idempotent for the same plan) and return its record.
+
+    dry_run=True sends the same body with `dry_run: true`: Command Center runs
+    every check and answers the verdict WITHOUT writing an approval or messaging
+    anybody. Nothing is saved on this box either. The selftest walks every kind
+    through this same function in that mode.
+    """
     if not (kind and action and plan_sha256 and summary):
         raise ApprovalError("kind, action, plan_sha256 and summary are required.")
     if kind not in KINDS:
@@ -288,6 +295,12 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
         body["valid_until"] = valid_until
     if owner_hours:
         body["expires_at"] = (datetime.now(timezone.utc) + timedelta(hours=owner_hours)).isoformat(timespec="seconds")
+    if dry_run:
+        # Dry: Command Center checks the whole body and writes nothing. No state file here either.
+        body["dry_run"] = True
+        resp = _call("POST", REQUEST_PATH, body)
+        return {"dry_run": True, "accepted": bool(resp.get("accepted")), "kind": kind,
+                "server": resp}
     idem = _idem_key(body)
     existing = _find_open(idem)
     if existing:                       # same plan already asked: never create a second request
@@ -394,6 +407,8 @@ def chat_decision(request_id: str, *, decision: str, channel: str, source_messag
 
 
 def _ways_to_approve(rec: dict) -> list:
+    """The three ways to answer. The LAST line is the exact reply, so the message
+    always ends with something the client can do (PLAIN_STOP_MESSAGE_V1's rule)."""
     code = rec.get("short_code") or short_code(rec.get("request_id", ""))
     link = rec.get("approval_url") or "(link missing: re-run `request`)"
     return [
@@ -403,6 +418,7 @@ def _ways_to_approve(rec: dict) -> list:
         f"3. Optional: open Command Center: {link}",
         "",
         f"Code: {code}",
+        'Reply "approve" here, or reply "changes: what to change".',
     ]
 
 
@@ -554,6 +570,8 @@ def main(argv=None) -> int:
     r.add_argument("--valid-until", default="", help="ISO end of the window being approved (e.g. end of the week)")
     r.add_argument("--owner-hours", type=int, default=0, help="hours the owner has to answer (default: server 7d)")
     r.add_argument("--message", action="store_true", help="print the owner message instead of JSON")
+    r.add_argument("--dry-run", action="store_true",
+                   help="send the body with dry_run=true: Command Center checks it and writes nothing")
     r.add_argument("--deliver", choices=CHANNELS, default="",
                    help="also put the message (and attachments) in the owner's chat now")
     r.add_argument("--target", default="", help="telegram chat id for --deliver telegram")
@@ -602,7 +620,10 @@ def main(argv=None) -> int:
                                    summary=a.summary, preview_text=preview,
                                    preview_url=a.preview_url, skill=a.skill, title=a.title,
                                    valid_until=a.valid_until, owner_hours=a.owner_hours,
-                                   attachments=attachments, view_urls=a.view_url)
+                                   attachments=attachments, view_urls=a.view_url, dry_run=a.dry_run)
+            if a.dry_run:
+                print(json.dumps(rec, indent=2))
+                return EXIT_OK if rec.get("accepted") else EXIT_CC
             extra = {}
             if a.deliver:
                 extra["delivery"] = deliver(rec, channel=a.deliver, target=a.target, source_problem=a.source_problem)
