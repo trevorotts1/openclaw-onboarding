@@ -4505,6 +4505,30 @@ if [ -f "$_BP_LIB" ]; then
 fi
 unset _BP_LIB
 
+# ─── 5z. Operator-box notes into the core files the agents actually LOAD ─────
+# ROW-Q6 (DEC8 order Q6, audit P10#59). The Eddie's-Mac-mini section was written
+# by hand into <root>/workspace/AGENTS.md + TOOLS.md, a folder no agent on this
+# box loads (agents.defaults.workspace is elsewhere), so 67 of 70 agents had
+# zero lines about it and a wipe would remove it again. The driver refuses on
+# anything that is not the operator box (OPERATOR_BOX=1 in the box's own
+# secrets env), so a client box is a no-op and can never receive this content.
+# Advisory: never fails the run.
+_OCN_SCRIPT=""
+for _ocn_candidate in "${ONBOARDING_DIR:-}/scripts/operator-core-notes.sh" \
+                     "${_FS_SCRIPT_DIR:-}/../scripts/operator-core-notes.sh" \
+                     "$OC_ROOT/skills/scripts/operator-core-notes.sh"; do
+  if [ -f "$_ocn_candidate" ]; then _OCN_SCRIPT="$_ocn_candidate"; break; fi
+done
+if [ -n "$_OCN_SCRIPT" ]; then
+  _OCN_OUT="$(bash "$_OCN_SCRIPT" --apply 2>&1)" || true
+  _OCN_VERDICT="$(printf '%s\n' "$_OCN_OUT" | grep -m1 '^OPERATOR-NOTES:' || true)"
+  echo "[apply-fleet-standards] ${_OCN_VERDICT:-(operator notes: no verdict)}"
+  unset _OCN_OUT _OCN_VERDICT
+else
+  echo "[apply-fleet-standards] operator-core-notes.sh not in this bundle — operator notes not stamped"
+fi
+unset _OCN_SCRIPT _ocn_candidate
+
 echo ""
 echo "[apply-fleet-standards] DONE"
 echo "[apply-fleet-standards] Backup: $OC_BACKUP"
