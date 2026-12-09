@@ -6474,5 +6474,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "tree-shrink-proof",
+  "was": "tree-shrink-proof.yml",
+  "script": "scripts/ci/fast-guards.d/tree-shrink-proof.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   }
+  }
  }
 ]
