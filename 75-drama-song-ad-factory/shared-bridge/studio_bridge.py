@@ -1004,25 +1004,16 @@ def ensure_campaign(skill_root, job_id, title):
     Idempotent: `enqueue_create` dedupes on the campaign identity key, so a
     second call for the same run enqueues nothing and sends nothing.
     Returns the outbox, or None when there is no board or it refuses.
-
-    G12 / ROW-G3: when `CC_WORKSPACE` is not hand-set, the workspace is the one
-    the box's own Command Center reports for Skill 75's department (the skill's
-    cc_workspace). No Command Center: None, exactly as before, chat only.
     """
+    if not (os.environ.get("CC_WORKSPACE") or "").strip():
+        return None
     core = str(pathlib.Path(skill_root) / "scripts" / "core")
     if core not in sys.path:
         sys.path.insert(0, core)
     try:
-        from cc_workspace import resolve_workspace  # noqa: PLC0415
-        workspace = resolve_workspace()
-    except Exception:  # noqa: BLE001 - no resolver, no board
-        workspace = (os.environ.get("CC_WORKSPACE") or "").strip()
-    if not workspace:
-        return None
-    try:
         from cc_sync import Outbox  # noqa: PLC0415
         from batch_mode.batch import STAGES  # noqa: PLC0415
-        out = Outbox(run_id=job_id, workspace=workspace)
+        out = Outbox(run_id=job_id)
         out.enqueue_create(job_id=job_id, show_name=(title or "Drama Song Ad")[:500],
                            stages=[{"slug": s[0]} for s in STAGES],
                            workspace=out.workspace,
