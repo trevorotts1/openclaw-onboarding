@@ -1202,6 +1202,9 @@ jobs:
           # idempotent second call, silence not amplified, and all three entry
           # points (generate / GHL upload / Telegram send) wired. CI requires
           # ffmpeg so a missing binary is a red, never a silent skip.
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
+          fi
           ZHC_LOUDNESS_TEST_REQUIRE_FFMPEG=1 bash 37-zhc-closeout/scripts/test-celebration-loudness.sh
           echo "✓ Skill 37 celebration video is normalized to -16 LUFS before it is sent"
 
