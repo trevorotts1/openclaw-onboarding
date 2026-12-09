@@ -299,6 +299,39 @@ cfg, p, st, base = run(bw, {"customDepartments": ["grant-writing"]})
 check("the owner's own team is registered", "dept-grant-writing" in ids(p), sorted(ids(p)))
 check("15 plus the owner's one team", len(registry(p)) == 16, sorted(ids(p)))
 
+print("== the wiring assert expects no agent for a folded specialty")
+# Both build lanes compute _expected_dept_agent_ids from selected_departments
+# (the 23 floor slugs) UNION the roster heads. A folded specialty must drop
+# out of that set, or every core build fails its wiring assert and the
+# materialize repair re-creates the specialty agents the roster folded.
+# Recompute the set the way the lanes do, from this module's own helpers.
+cfg, p, st, base = run(bw, {"customDepartments": ["grant-writing"]})
+_selected = dict(DEPTS)
+_selected.update({"marketing": {}, "graphics": {}, "general-task": {},
+                  "personal-assistant": {}, "quality-control": {},
+                  "grant-writing": {}})
+_expected = {"dept-%s" % d for d in _selected}
+_rows2 = bw.core_roster_entries()
+_head_ids = {r["id"] for r in _rows2 if r["kind"] == "head"}
+_kept_ids = {r["id"] for r in _rows2 if r["kind"] == "kept"}
+_shipped = bw._core_shipped_agent_ids() if bw._core_shipped_agent_ids else set()
+_expected |= _head_ids
+_expected = {a for a in _expected
+             if a in _head_ids or a in _kept_ids
+             or (a not in _shipped and a != "dept-general")}
+_expected.add("dept-master-orchestrator")
+check("no folded specialty is expected by the wiring assert",
+      not ({"dept-marketing", "dept-graphics", "dept-quality-control",
+            "dept-personal-assistant", "dept-general-task-folded"} & _expected),
+      sorted(_expected))
+check("heads, master-orchestrator and the client team stay expected",
+      (set(HEAD_IDS.values()) | {"dept-master-orchestrator",
+                                 "dept-grant-writing"}) <= _expected,
+      sorted(_expected))
+check("the registered roster satisfies the wiring assert",
+      bw._missing_dept_agents(cfg, _expected) == set(),
+      sorted(bw._missing_dept_agents(cfg, _expected)))
+
 print()
 if FAILS:
     print("FAILED %d: %s" % (len(FAILS), "; ".join(FAILS)))

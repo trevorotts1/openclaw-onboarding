@@ -4288,6 +4288,25 @@ def apply_standard_edits(config):
     if _core_rows:
         _expected_dept_agent_ids |= {r["id"] for r in _core_rows
                                      if r["kind"] == "head"}
+        # CORE-08 folded specialties (marketing, graphics, ...) are selected
+        # departments with NO agent of their own. Expecting dept-<slug> here
+        # made every core build fail the wiring assert, and the materialize
+        # repair then re-created them. Drop every shipped id no head claims;
+        # a client team is not shipped and stays expected.
+        _core_head_ids = {r["id"] for r in _core_rows if r["kind"] == "head"}
+        _core_kept_ids = {r["id"] for r in _core_rows if r["kind"] == "kept"}
+        try:
+            _shipped_ids = (_core_shipped_agent_ids()
+                            if _core_shipped_agent_ids else set())
+        except Exception:  # noqa: BLE001
+            _shipped_ids = set()
+        _expected_dept_agent_ids = {
+            aid for aid in _expected_dept_agent_ids
+            if aid in _core_head_ids or aid in _core_kept_ids
+            or (aid not in _shipped_ids and aid != "dept-general")}
+        # dept-general is the bogus id the legacy slug `general` derives;
+        # the roster's General head is dept-general-task (in _core_head_ids).
+        _expected_dept_agent_ids.add("dept-master-orchestrator")
     if os.path.isfile(OPENCLAW_CONFIG):
         try:
             backup_path = backup_config()
@@ -4320,6 +4339,10 @@ def apply_standard_edits(config):
                       file=sys.stderr)
             if not registration_failures:
                 save_openclaw_config(config_data)
+                # Stamp before the wiring assert below: its materialize repair
+                # reads rosterModel=core-v1 and registers only roster heads.
+                # Unstamped, the repair re-created every folded specialty.
+                _stamp_core_roster_marker()
                 print(f"[STANDARD-FIRST] Registered {len(selected_departments)} "
                       f"department agent(s) in agents.list (deferred Moment 3.5).",
                       file=sys.stderr)
@@ -5195,6 +5218,23 @@ def build_from_config(config):
     if _core_rows:
         _expected_dept_agent_ids |= {r["id"] for r in _core_rows
                                      if r["kind"] == "head"}
+        # CORE-08 folded specialties have no agent of their own (see the
+        # standard-first block): expecting dept-<slug> failed every core
+        # build's wiring assert. Keep heads, kept agents, client teams.
+        _core_head_ids = {r["id"] for r in _core_rows if r["kind"] == "head"}
+        _core_kept_ids = {r["id"] for r in _core_rows if r["kind"] == "kept"}
+        try:
+            _shipped_ids = (_core_shipped_agent_ids()
+                            if _core_shipped_agent_ids else set())
+        except Exception:  # noqa: BLE001
+            _shipped_ids = set()
+        _expected_dept_agent_ids = {
+            aid for aid in _expected_dept_agent_ids
+            if aid in _core_head_ids or aid in _core_kept_ids
+            or (aid not in _shipped_ids and aid != "dept-general")}
+        # dept-general is the bogus id the legacy slug `general` derives;
+        # the roster's General head is dept-general-task (in _core_head_ids).
+        _expected_dept_agent_ids.add("dept-master-orchestrator")
     if _expected_dept_agent_ids and os.path.isfile(OPENCLAW_CONFIG):
         try:
             _cfg_chk = load_openclaw_config()
