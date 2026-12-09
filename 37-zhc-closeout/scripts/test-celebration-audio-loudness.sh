@@ -44,17 +44,27 @@ lufs_of() {
 }
 in_band() { awk -v v="$1" 'BEGIN{exit !(v+0>= -17.5 && v+0<= -14.5)}'; }
 
+# video_stream_sha <file> -- digest of the packetized video stream only. Proves the
+# picture was copied, not re-encoded, without depending on the md5 muxer.
+video_stream_sha() {
+  ffmpeg -hide_banner -loglevel error -i "$1" -map 0:v -c copy -f streamhash -hash sha256 - </dev/null 2>/dev/null | awk -F, '{print $NF}' | tr -d ' '
+}
+
+# ENC: libx264 when the ffmpeg build has it (macOS/CI runners), else the built-in
+# mpeg4 encoder. Either way the fixture is a real H.264/MPEG-4 MP4 the tool can read.
+if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264; then VENC=libx264; else VENC=mpeg4; fi
+
 # build_quiet <out> [gain] -- 8 s of a 440 Hz tone at the SAME level a -40 dB render had.
 build_video() {  # <out> <audio_filter_or_none> <map_audio: yes|no>
   local out="$1" filt="$2" want_audio="$3"
   if [[ "$want_audio" == "no" ]]; then
     ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=64x64:d=8:r=10" \
-      -c:v libx264 -pix_fmt yuv420p "$out" </dev/null
+      -c:v "$VENC" -pix_fmt yuv420p "$out" </dev/null
     return
   fi
   ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=64x64:d=8:r=10" \
     -f lavfi -i "sine=frequency=440:duration=8:sample_rate=48000" \
-    -af "$filt" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$out" </dev/null
+    -af "$filt" -c:v "$VENC" -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$out" </dev/null
 }
 
 # T1 -- a video whose mean loudness is near -40 LUFS is lifted into band.
@@ -66,7 +76,7 @@ if [[ -n "$q_before" ]] && awk -v v="$q_before" 'BEGIN{exit !(v+0 < -30)}'; then
 else
   fail "T1 fixture is not quiet (measured '${q_before:-unmeasured}') -- the test would prove nothing"
 fi
-v_hash_before=$(ffmpeg -hide_banner -loglevel error -i "$QUIET" -map 0:v -c copy -f md5 - </dev/null 2>/dev/null)
+v_hash_before=$(video_stream_sha "$QUIET")
 out=$(bash "$TARGET" "$QUIET" 2>&1); rc=$?
 q_after="$(lufs_of "$QUIET")"
 [[ "$rc" -eq 0 ]] && pass "T1 normalizer exits 0 on a quiet video" || fail "T1 normalizer exited $rc: $out"
@@ -74,9 +84,9 @@ printf '%s' "$out" | grep -q '^AUDIO_NORMALIZED' && pass "T1 prints AUDIO_NORMAL
   || fail "T1 did not print AUDIO_NORMALIZED: $out"
 if in_band "$q_after"; then pass "T1 after is ${q_after} LUFS (inside -17.5..-14.5)"
 else fail "T1 after is '${q_after:-unmeasured}' LUFS, outside the band"; fi
-v_hash_after=$(ffmpeg -hide_banner -loglevel error -i "$QUIET" -map 0:v -c copy -f md5 - </dev/null 2>/dev/null)
+v_hash_after=$(video_stream_sha "$QUIET")
 [[ -n "$v_hash_before" && "$v_hash_before" == "$v_hash_after" ]] \
-  && pass "T1 picture stream is copied, not re-encoded (same video md5)" \
+  && pass "T1 picture stream is copied, not re-encoded (same video stream hash)" \
   || fail "T1 picture stream changed ('$v_hash_before' vs '$v_hash_after')"
 dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$QUIET" 2>/dev/null)
 awk -v d="$dur" 'BEGIN{exit !(d+0 >= 7.5 && d+0 <= 8.5)}' \
@@ -95,7 +105,7 @@ printf '%s' "$out" | grep -q '^AUDIO_LOUDNESS_OK' && pass "T2 prints AUDIO_LOUDN
 # T3 -- digital silence: reported, untouched (loudnorm would divide by nothing).
 SIL="$WORK/silent.mp4"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=black:s=64x64:d=4:r=10" \
-  -f lavfi -i "anullsrc=r=48000:cl=mono" -c:v libx264 -pix_fmt yuv420p \
+  -f lavfi -i "anullsrc=r=48000:cl=mono" -c:v "$VENC" -pix_fmt yuv420p \
   -c:a aac -b:a 96k -shortest "$SIL" </dev/null
 sil_sum=$(file_sha "$SIL")
 out=$(bash "$TARGET" "$SIL" 2>&1); rc=$?
