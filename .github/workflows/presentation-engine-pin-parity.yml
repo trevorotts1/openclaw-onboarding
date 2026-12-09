@@ -34,8 +34,13 @@ on:
     paths:
       - 'scripts/check-presentation-engine-pin-parity.py'
       - 'tests/unit/presentation-engine-pin-parity.test.py'
-      - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/**'
       - '.github/workflows/presentation-engine-pin-parity.yml'
+  # On a pull request this job runs the checker's own tests and NOT the
+  # cross-repo verdict. The verdict is red until the Command Center re-runs its
+  # sync, and that is a Command Center change no PR here can make; gating this
+  # repository's pull requests on another repository's state would block work
+  # that has nothing to do with the defect. A PR therefore proves the checker
+  # discriminates; the verdict runs on main and daily, where its owner can act.
   # The Command Center and 999 move without a commit here, so the pin can go
   # stale (or the copies drift) on a clock: run once a day.
   schedule:
@@ -52,7 +57,7 @@ concurrency:
 jobs:
   pin-parity:
     if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    name: pin parity (CC copy, 999 copy, pin vs this main)
+    name: pin parity (checker tests always; the cross-repo verdict on main and daily)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout openclaw-onboarding (canonical, this repository)
@@ -61,7 +66,15 @@ jobs:
           path: onboarding-checkout
           fetch-depth: 0
 
+      # The checker's own tests run in EVERY event, the pull request included:
+      # they are the proof the check discriminates (a stale pin fails, a moving
+      # one passes) and they depend on nothing outside this checkout.
+      - name: The check's own tests (fail on the stale pin, pass on a moving one)
+        working-directory: onboarding-checkout
+        run: python3 -I -B tests/unit/presentation-engine-pin-parity.test.py
+
       - name: Checkout trevorotts1/blackceo-command-center (the generated copy)
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: trevorotts1/blackceo-command-center
@@ -69,17 +82,19 @@ jobs:
           path: cc-checkout
 
       - name: Checkout trevorotts1/999-setup (the vendored copy)
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: trevorotts1/999-setup
           ref: main
           path: nine-checkout
 
-      - name: The check's own tests (fail on the stale pin, pass on a moving one)
-        working-directory: onboarding-checkout
-        run: python3 -I -B tests/unit/presentation-engine-pin-parity.test.py
-
+      # The verdict is composed of the other two repositories' state, so it runs
+      # where its owner can act on it: after a merge to main, daily, and on
+      # demand. A pull request runs it only when labelled `cross-repo-verdict`
+      # (use that after the Command Center's sync lands, to prove the PASS).
       - name: Pin parity -- CC copy, 999 copy, and the pin against this main
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
         working-directory: onboarding-checkout
         run: |
           python3 -I -B scripts/check-presentation-engine-pin-parity.py \
@@ -87,6 +102,22 @@ jobs:
             --onboarding . \
             --nine ../nine-checkout \
             --json "$RUNNER_TEMP/presentation-engine-pin-parity.json"
+
+      - name: Summarize the verdict in the job log
+        if: always()
+        working-directory: onboarding-checkout
+        run: |
+          python3 - "$RUNNER_TEMP/presentation-engine-pin-parity.json" <<'EOF'
+          import json, sys
+          try:
+              d = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              print("no report was written (the check did not run)"); raise SystemExit(0)
+          print(f"verdict: {d['verdict']}  pin: {d['canonical_commit']}  generated_at: {d['generated_at']}")
+          print(f"selector manifest {d['selector_sha256_manifest']}")
+          print(f"selector main     {d['selector_sha256_onboarding_main']}")
+          print(f"problems: {len(d['problems'])}")
+          EOF
 
       - name: Upload the report
         if: always()

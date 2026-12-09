@@ -251,13 +251,26 @@ class PinParity(unittest.TestCase):
         self.assertEqual(before, after)
 
     # 8. The workflow that is supposed to run this check really names it, so
-    #    the guard cannot land dead.
+    #    the guard cannot land dead. It must also keep the cross-repo verdict
+    #    OFF the pull request path: that verdict is red until the Command
+    #    Center re-syncs, and a PR gate that can never go green is a gate
+    #    everybody turns off. The tests, which prove the check discriminates,
+    #    run on every event.
     def test_workflow_runs_the_check(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("check-presentation-engine-pin-parity.py", text)
         self.assertIn("blackceo-command-center", text)
         self.assertIn("999-setup", text)
         self.assertIn("presentation-engine-pin-parity.test.py", text)
+        self.assertIn("cron:", text)
+        # The verdict step is conditional on a non-PR event or an explicit label.
+        verdict = [i for i, l in enumerate(text.splitlines())
+                   if "scripts/check-presentation-engine-pin-parity.py \\" in l]
+        self.assertTrue(verdict, "the workflow never runs the check")
+        window = "\n".join(text.splitlines()[verdict[0] - 6:verdict[0]])
+        self.assertIn("if:", window)
+        self.assertIn("github.event_name != 'pull_request'", window)
+        self.assertIn("cross-repo-verdict", window)
 
 
 if __name__ == "__main__":
