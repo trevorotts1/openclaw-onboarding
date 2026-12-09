@@ -308,6 +308,25 @@ for _cr_cand in \
 done
 export OC_CORE_ROSTER_PY
 unset _cr_cand
+# WS3/m1: the converter's receipt. An id it lists as retired is never
+# registered again from a department folder still on disk -- not while the
+# heads are being added, not in the window between head registration and the
+# marker reaching `retired`, never. Read tolerantly: an absent or unreadable
+# receipt must not change today's behaviour. Candidate paths, one per line:
+# the canonical <root>/workspace one the converter writes, plus a receipt
+# beside the build state when that state lives in a different workspace.
+OC_RECEIPT_FILE=""
+for _rc_cand in \
+    "$OC_ROOT/workspace/.core-company-convert.receipt.json" \
+    "$(dirname "$_MATERIALIZE_STATE_FILE")/.core-company-convert.receipt.json"; do
+  if [[ -f "$_rc_cand" ]]; then
+    OC_RECEIPT_FILE="$_rc_cand"
+    break
+  fi
+done
+[[ -n "$OC_RECEIPT_FILE" ]] || OC_RECEIPT_FILE="$OC_ROOT/workspace/.core-company-convert.receipt.json"
+export OC_RECEIPT_FILE
+unset _rc_cand
 
 _MUTATE_ATTEMPT=0
 RC=0
@@ -646,6 +665,93 @@ manifest_rows = []  # (roster_key, pretty name, workspace path, dept slug)
 # registered, renamed or re-created here. No marker: CORE_HEADS stays None and
 # every line of the loop below runs exactly as it does today.
 CORE_HEADS = None   # dept slug -> (roster agent id, roster name)
+RETIRED_IDS = set()  # ids the converter's receipt lists as retired -- never re-created
+_receipt_file = os.environ.get("OC_RECEIPT_FILE", "")
+if _receipt_file and os.path.isfile(_receipt_file):
+    try:
+        _receipt = json.load(open(_receipt_file))
+    except (OSError, json.JSONDecodeError):
+        _receipt = {}
+    if isinstance(_receipt, dict):
+        for _row in _receipt.get("retired") or ():
+            if isinstance(_row, dict) and _row.get("id"):
+                RETIRED_IDS.add(str(_row["id"]).strip().lower())
+
+
+def _read_jobs():
+    """``openclaw cron list --json`` as the planner wants it, or None.
+
+    None means the jobs could not be read; the planner then keeps every agent
+    (it never retires on an unread). Jobs are NOT read from openclaw.json:
+    they are not stored there (only ``cron.sessionRetention`` is). The list is
+    followed to the end through ``hasMore`` / ``nextOffset`` -- a partial page
+    presented as the whole list is an unread in disguise. ``OC_CRON_JSON``
+    names a saved ``cron list --json`` output to use instead of the gateway
+    (fixtures, reviewers, a box whose gateway is down).
+    """
+    import subprocess
+    override = os.environ.get("OC_CRON_JSON", "")
+    if override:
+        try:
+            with open(override) as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        pages = [payload]
+    else:
+        # Read the installed help, never guess: the fleet carries more than one
+        # openclaw build, and `--offset` exists on some and not others (measured
+        # 2026.12.5: no --offset, page limit 200). With no way to page, a first
+        # page that says hasMore is an UNREAD, never a complete list.
+        try:
+            help_out = subprocess.run(["openclaw", "cron", "list", "--help"],
+                                      capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        can_page = help_out.returncode == 0 and "--offset" in help_out.stdout
+        pages, offset = [], 0
+        for _page in range(50):  # bounded: 50 x the gateway's page limit
+            cmd = ["openclaw", "cron", "list", "--json", "--all"]
+            if offset:
+                cmd += ["--offset", str(offset)]
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True,
+                                     timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if out.returncode != 0:
+                return None
+            try:
+                payload = json.loads(out.stdout)
+            except (TypeError, ValueError):
+                return None
+            pages.append(payload)
+            if not isinstance(payload, dict) or not payload.get("hasMore"):
+                break
+            if not can_page:
+                return None  # there is more and this build cannot show it
+            offset = payload.get("nextOffset")
+            if not isinstance(offset, int) or offset <= 0:
+                return None
+    jobs, seen = [], set()
+    for payload in pages:
+        if isinstance(payload, dict):
+            payload = next((payload[k] for k in ("jobs", "items", "data")
+                            if isinstance(payload.get(k), list)), None)
+        if not isinstance(payload, list):
+            return None
+        for job in payload:
+            if not isinstance(job, dict):
+                continue
+            jid = job.get("id") or job.get("name")
+            if jid is not None and jid in seen:
+                continue  # a page overlap, not a second job
+            if jid is not None:
+                seen.add(jid)
+            jobs.append(job)
+    return jobs
+
+
 _core_state_file = os.environ.get("OC_BUILD_STATE_FILE", "")
 _core_roster_py = os.environ.get("OC_CORE_ROSTER_PY", "")
 if _core_state_file and _core_roster_py and os.path.isfile(_core_state_file):
@@ -659,7 +765,23 @@ if _core_state_file and _core_roster_py and os.path.isfile(_core_state_file):
         core_roster = importlib.util.module_from_spec(_cr_spec)
         _cr_spec.loader.exec_module(core_roster)
         CORE_HEADS = {}
-        _cr = core_roster.roster(_core_state, config=cfg)
+        # WS3/1: the planner gets what it plans from -- the live config, the
+        # gateway's jobs and the config's bindings -- so the head list is the
+        # same list WS1's converter acts on. The call is built for BOTH
+        # interfaces: before WS1 the planner takes (state, live, config,
+        # table); after it also takes jobs/bindings and returns
+        # expected_agents. The parameter names are read from the planner's own
+        # signature, so a keyword the installed copy does not know is never
+        # passed. list() is passed rather than a name a subclass may shadow.
+        import inspect
+        _cr_params = set(list(inspect.signature(core_roster.roster).parameters))
+        _cr_kwargs = {"config": cfg}
+        if "jobs" in _cr_params:
+            _cr_kwargs["jobs"] = _read_jobs()
+        if "bindings" in _cr_params:
+            _b = cfg.get("bindings")
+            _cr_kwargs["bindings"] = _b if isinstance(_b, list) else []
+        _cr = core_roster.roster(_core_state, **_cr_kwargs)
         for _row in _cr["heads"] + _cr["custom_heads"]:
             _slug = str(_row.get("department") or "").strip()
             if _slug:
@@ -715,6 +837,22 @@ for slug, workspace_path in sorted(discovered.items()):
         roster_key = key_by_norm.get(norm_id, norm_id)
     else:
         roster_key = agent_id
+    # WS3/m1: an id the receipt lists as retired is NEVER re-created, in any
+    # phase. The core-v1 branch below only knows the heads of the CURRENT
+    # marker; a converted box that lost its marker, or the window inside
+    # `--phase convert` before the marker is written, would otherwise register
+    # a retired specialty agent again from its folder, which is still on disk
+    # by design. The receipt is the record of what already left.
+    # ONLY the create path is blocked: an entry that is already live (a
+    # rollback put it back) still gets the normal repairs below -- skipping it
+    # there would silently stop maintaining a client's restored agent.
+    if RETIRED_IDS and roster_key not in by_id:
+        _gone = {roster_key.lower(), agent_id.lower()}
+        if ROSTER_MODE == "entries":
+            _gone.add(normalize_agent_id(agent_id).lower())
+        if _gone & RETIRED_IDS:
+            print(f"  = skipped {roster_key:40s} (retired by the converter's receipt; never re-created)")
+            continue
     # CORE-06: core-v1 registers the roster and nothing else. A folder that is
     # not a roster head is left exactly as found (a retired agent is never
     # re-created), and the head's name comes from CORE-04's one name function.

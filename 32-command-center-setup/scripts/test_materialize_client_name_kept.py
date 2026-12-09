@@ -93,8 +93,11 @@ def main():
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
     if not lane_tmp and in_ci:
         lane_tmp = os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
-    if not lane_tmp or ("/Volumes/mac mini m4/" not in lane_tmp and not in_ci):
-        print("TMPDIR must be inside /Volumes/mac mini m4/ (Part 0A) outside CI; got %r" % lane_tmp)
+    # Outside CI the lane must name its own scratch folder through TMPDIR (the
+    # portable drive lane folder); the script never falls back to the system
+    # temp folder and carries no machine-specific path.
+    if not lane_tmp:
+        print("TMPDIR must be set to the lane scratch folder outside CI")
         return 2
     root = tempfile.mkdtemp(prefix="ws3a-name-", dir=lane_tmp)
     try:
