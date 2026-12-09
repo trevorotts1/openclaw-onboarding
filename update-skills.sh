@@ -5815,7 +5815,7 @@ oc_dec8_step() {
     "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
     >> "$_OC_DEC8_STEP_FILE" 2>/dev/null || true
   case "${2:-}" in
-    ok|already|done|skipped-no-tree) : ;;
+    ok|already|done|skipped-no-tree|retired-ok|retired-quarantined) : ;;
     *) oc_run_warn "${1:-}" "${2:-}" "${3:-}" ;;
   esac
   return 0
@@ -5999,12 +5999,18 @@ oc_dec8_record_cc_from_call() {
   local _w="${_OC_CC_STATUS:-not-run}" _d
   _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
   mkdir -p "$_d" 2>/dev/null || return 0
+  # QC2 fix: the converter already warns on refusal/failure; surface the
+  # remaining non-success words here so the record never hides them.
+  case "$_w" in
+    consolidated|not-applicable|added|retired|work|not-run) : ;;
+    *) oc_run_warn core-company "$_w" "single convert call (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
+  esac
+  case "$_w" in
+    consolidated) oc_dec8_core_company_notice_once ;;
+  esac
   printf '%s\t%s\t%s\t%s\n' "$(oc_dec8_order_num core-company)" core-company "$_w" \
     "single convert call (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" \
     >> "$_OC_DEC8_STEP_FILE" 2>/dev/null || true
-  case "$_w" in
-    consolidated|not-applicable) oc_dec8_core_company_notice_once ;;
-  esac
   return 0
 }
 oc_dec8_core_company_notice_once() {
@@ -6014,7 +6020,10 @@ oc_dec8_core_company_notice_once() {
   local _receipt
   _receipt="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/.core-company-convert.receipt.json"
   local _state="${OC_CONFIG:-$HOME/.openclaw}/logs/$_OC_DEC8_CC_SENTINEL"
-  [ -f "$_receipt" ] || { oc_run_warn core-company skipped "notice: no receipt to mark"; return 0; }
+  # QC2 fix: the record already carries core-company=consolidated; do not add
+  # a second confusing warning for a missing receipt. The sentence is simply
+  # not carried this run and the next run retries.
+  [ -f "$_receipt" ] || return 0
   if [ -f "$_state" ]; then return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   local _first
@@ -6073,7 +6082,7 @@ oc_dec8_core_files_step() {
 # -- step 9: embeddings (WS14 order: re-import, backfill missing, re-index,
 #            then the health verdict; a non-pass is a WARNING with the reason)
 oc_dec8_embeddings_step() {
-  local _health _rc=0 _out _overall _gap _engine
+  local _health _rc=0 _out _overall _gap _engine _gap_word="" _gap_detail=""
   _health="$(oc_dec8_script shared-utils/embedding_health.py)" || {
     oc_dec8_step embeddings missing "embedding_health.py not on this box"
     return 0
@@ -6096,10 +6105,11 @@ else: print("")' 2>/dev/null || echo "")"
     case "$_gap" in ''|0|*[!0-9]*) : ;; *)
       # --reembed-local is resumable and skips rows already on the local model,
       # so it IS the "missing ids only" path on a box using the local engine.
+      # QC2 fix: hold the word; exactly one embeddings line is recorded below.
       if python3 "$_engine" --reembed-local >/dev/null 2>&1; then
-        oc_dec8_step embeddings ok "persona gap $_gap filled from the local engine"
+        _gap_detail="persona gap $_gap filled from the local engine"
       else
-        oc_dec8_step embeddings persona-gap "persona gap $_gap; local re-embed did not finish (rerun fills the rest)"
+        _gap_word="persona-gap"; _gap_detail="persona gap $_gap; local re-embed did not finish (rerun fills the rest)"
       fi ;;
     esac
   fi
@@ -6111,8 +6121,13 @@ try:
     print(json.load(sys.stdin).get("overall",""))
 except Exception:
     print("")' 2>/dev/null || echo "")"
+  # QC2 fix: a persona gap that failed to fill outranks a later pass line.
+  if [ -n "$_gap_word" ]; then
+    oc_dec8_step embeddings "$_gap_word" "$_gap_detail"
+    return 0
+  fi
   if [ "$_overall" = "pass" ] && [ "$_rc" -eq 0 ]; then
-    oc_dec8_step embeddings ok "overall=pass"
+    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}"
   else
     # Never hidden: the verdict and its first cause go into the record.
     oc_dec8_step embeddings "not-pass" "overall=${_overall:-unread} rc=$_rc: $(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
@@ -6141,7 +6156,7 @@ oc_dec8_personas_step() {
     return 0
   }
   [ -n "${_CC_DIR:-}" ] && [ -d "${_CC_DIR:-}" ] || {
-    oc_dec8_step personas skipped "no Command Center checkout on this box"
+    oc_dec8_step personas missing "no Command Center checkout on this box"
     return 0
   }
   command -v python3 >/dev/null 2>&1 || { oc_dec8_step personas missing "no python3"; return 0; }
@@ -6162,7 +6177,7 @@ oc_dec8_plain_stop_stamp() {
     return 0
   }
   _agents="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/AGENTS.md"
-  [ -f "$_agents" ] || { oc_dec8_step personas-stamp skipped "no canonical AGENTS.md"; return 0; }
+  [ -f "$_agents" ] || { oc_dec8_step personas-stamp missing "no canonical AGENTS.md"; return 0; }
   if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null; then
     oc_dec8_step personas-stamp already "PLAIN_STOP_MESSAGE_V1 present"
     return 0
@@ -6178,25 +6193,63 @@ oc_dec8_plain_stop_stamp() {
 # -- WS20-c: retired shipped files really set aside; changed files left;
 #            stale copies REPORTED, never touched.
 oc_dec8_retired_files_step() {
-  local _tool _rc=0 _out
+  local _tool _rc=0 _out _apply_args=""
+  # QC2 fix (WS20-c): gate --apply on this box's own bundle proof. The version
+  # stamp alone is not proof (it is written mid-roll, line ~12166 gates it on
+  # _STEP_GATE_FAILS). The reconciler's own ledger+sha test is the real gate
+  # (it only moves an unmodified shipped file); require the content gate to
+  # be clean at THIS point too: _STEP_GATE_FAILS is only latched later, so
+  # also require the shared-utils + universal-sops tree compares of this run
+  # to have found nothing missing. Otherwise dry-run only.
+  if [ -z "${_SU_MISSING:-missing}" ] && [ -z "${_OC_TREE_MISSING:-missing}" ] && [ -z "${_STEP_GATE_FAILS:-}" ]; then
+    _apply_args="--apply"
+  fi
   _tool="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/reconcile-orphan-library-files.py)"
   if [ -n "$_tool" ] && command -v python3 >/dev/null 2>&1; then
     _rc=0
-    _out="$(python3 "$_tool" --root "${SKILLS_DIR:-}" --root "$(dirname "${SKILLS_DIR:-/x}")/onboarding" --apply 2>&1)" || _rc=$?
+    _out="$(python3 "$_tool" --root "${SKILLS_DIR:-}" --root "$(dirname "${SKILLS_DIR:-/x}")/onboarding" $_apply_args 2>&1)" || _rc=$?
     printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     # The tool acts ONLY on a path+sha recorded in the retired ledger (an
     # unmodified shipped file); a locally modified file is CONFLICT (rc 4) and
     # is reported and left. rc 4 is therefore a normal, safe outcome.
-    # It is a HARD RULE (WS20-c) that only an unmodified shipped file moves, so
-    # main() calls it only when this box's own bundle passed the content gate
-    # (_OC_DEC8_BUNDLE_VERIFIED=1); an earlier release's hash is what the
-    # ledger records, which is exactly that test.
+    # QC2 fix: never claim retired-ok when the tool quarantined files; the
+    # word names what happened. rc 10 with --apply means conflicts blocked
+    # the clean exit, not "apply did not run".
     case "$_rc" in
-      0) oc_dec8_step shared-files retired-ok "no retired orphans left to set aside" ;;
+      0)
+        if [ -n "$_apply_args" ] && printf '%s' "$_out" | grep -q 'quarantined=[1-9]'; then
+          oc_dec8_step shared-files retired-quarantined "retired shipped files set aside (see log)"
+        elif [ -n "$_apply_args" ]; then
+          oc_dec8_step shared-files retired-ok "no retired orphans left to set aside"
+        else
+          oc_dec8_step shared-files retired-ok "dry-run clean (apply gated off; see log)"
+        fi ;;
       4) oc_dec8_step shared-files retired-conflict "modified retired files reported and left (see log)" ;;
       10) oc_dec8_step shared-files retired-pending "orphans found (apply did not run)" ;;
       *) oc_dec8_step shared-files retired-failed "reconcile rc=$_rc (see log); nothing deleted" ;;
     esac
+    # Second tool (WS20-c names both): shared-utils orphans, same gate.
+    local _tool2 _rc2=0 _out2
+    _tool2="$(oc_dec8_script shared-utils/reconcile-orphan-shared-utils.py)"
+    if [ -n "$_tool2" ] && [ -d "${EXTRACTED_DIR:-}/shared-utils" ] && [ -d "${SKILLS_DIR:-}/shared-utils" ]; then
+      _out2="$(python3 "$_tool2" --src "${EXTRACTED_DIR:-}/shared-utils" --dest "${SKILLS_DIR:-}/shared-utils" --quarantine-root "${SKILLS_DIR:-}" $_apply_args 2>&1)" || _rc2=$?
+      printf '%s\n' "$_out2" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+      case "$_rc2" in
+        0)
+          if [ -n "$_apply_args" ] && printf '%s' "$_out2" | grep -q 'quarantined=[1-9]'; then
+            oc_dec8_step shared-files retired-quarantined "shared-utils orphans set aside (see log)"
+          elif [ -n "$_apply_args" ]; then
+            oc_dec8_step shared-files retired-ok "shared-utils orphans none"
+          else
+            oc_dec8_step shared-files retired-ok "shared-utils dry-run clean (apply gated off; see log)"
+          fi ;;
+        10) oc_dec8_step shared-files retired-pending "shared-utils orphans found (apply did not run)" ;;
+        4) oc_dec8_step shared-files retired-conflict "shared-utils conflicts reported and left (see log)" ;;
+        *) oc_dec8_step shared-files retired-failed "shared-utils reconcile rc=$_rc2 (see log); nothing deleted" ;;
+      esac
+    else
+      oc_dec8_step shared-files retired-skipped "reconcile-orphan-shared-utils.py not on this box"
+    fi
   else
     oc_dec8_step shared-files retired-skipped "reconcile-orphan-library-files.py not on this box"
   fi
@@ -7348,7 +7401,9 @@ main() {
     echo "sqlitecap: ADVISORY oc-sqlite-store-cap.py not in bundle (or no python3) — skipped"
   fi
   # WS20 step 1 record: the 200 limit step has now run (it is the first step).
-  oc_dec8_record_existing_step agent-limit ok "sqlite store cap step ran"
+  # QC2 fix: the advisory check above is "ran, outcome in log", never a proof
+  # the cap is raised; the 200-store work is the atomic-upgrade step's.
+  oc_dec8_record_existing_step agent-limit ok "sqlite store cap check ran (advisory; raise is oc-atomic-upgrade)"
 
   # DELIVER THE CANONICAL LIBRARY BESIDE THE SCRIPTS TREE.
   #
@@ -9257,7 +9312,7 @@ X11EOF
       echo "  ✓ shared-utils refreshed in $SKILLS_DIR/shared-utils"
     fi
     # WS20 step 4 record: the shared files refresh has now run.
-    oc_dec8_record_existing_step shared-files "$([ "$_SHAREDUTILS_STATUS" = "ok" ] && echo ok || echo failed)" "shared-utils refresh lang"
+    oc_dec8_record_existing_step shared-files "$([ "$_SHAREDUTILS_STATUS" = "ok" ] && echo ok || echo failed)" "shared-utils refresh (missing:${_SU_MISSING:-none})"
 
     # U006: ORPHAN DETECTION. The merge-copy above is ADDITIVE (trailing "/."):
     # it creates/overwrites but never deletes, so a file canonical has RETIRED
@@ -9353,9 +9408,25 @@ X11EOF
   # move HERE — only after the skills tree and universal-sops have landed, and
   # never in a standalone --check. Non-fatal by construction.
   oc_migrate_departments_to_ten
-  # WS20 step 2 record: the last per-tree word this run wrote is the step's word.
-  _OC_D8_DEPT_WORD="$(tail -1 "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" 2>/dev/null | cut -f2 || true)"
-  oc_dec8_step departments "${_OC_D8_DEPT_WORD:-unknown}" "per-tree words in departments-migration.status"
+  # WS20 step 2 record (QC2 fix): the WORST per-tree word this run wrote is
+  # the step's word; a clean last tree must never hide a refused first tree.
+  # Words today: already|migrated|failed|refused|reindex-pending|
+  # workspace-rebind-pending|skipped-no-tree|skipped-build-running.
+  _OC_D8_DEPT_FILE="${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status"
+  _OC_D8_DEPT_WORD="unknown"; _OC_D8_DEPT_DETAIL=""
+  if [ -f "$_OC_D8_DEPT_FILE" ]; then
+    _OC_D8_DEPT_DETAIL="$(cut -f2 "$_OC_D8_DEPT_FILE" 2>/dev/null | paste -sd, -)"
+    if printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'failed'; then _OC_D8_DEPT_WORD="failed"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'refused'; then _OC_D8_DEPT_WORD="refused"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'workspace-rebind-pending'; then _OC_D8_DEPT_WORD="workspace-rebind-pending"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'reindex-pending'; then _OC_D8_DEPT_WORD="reindex-pending"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'skipped-build-running'; then _OC_D8_DEPT_WORD="skipped-build-running"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'migrated'; then _OC_D8_DEPT_WORD="migrated"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'already'; then _OC_D8_DEPT_WORD="already"
+    elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'skipped-no-tree'; then _OC_D8_DEPT_WORD="skipped-no-tree"
+    fi
+  fi
+  oc_dec8_step departments "$_OC_D8_DEPT_WORD" "per-tree words: ${_OC_D8_DEPT_DETAIL:-none}"
   # WS20 step 3: procedure files into their department homes (WS12, guarded).
   oc_dec8_sop_files_step
   # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
@@ -14233,6 +14304,9 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC installer missing, refresh deferred." >&2
     exit 2
   fi
+  # QC2 fix (WS20 step 5): track what the CC section actually did so the
+  # record says refreshed/skipped/pending/refused, never a bare "reached".
+  _OC_D8_CC_WORD="not-run"; _OC_D8_CC_DETAIL="CC section did not run"
   if cc_is_valid_checkout "$_CC_DIR" && [ -f "$_CC_RUN_INSTALL" ]; then
     echo ""
     # DIRTY-CHECKOUT GUARD (defect fix): `run-full-install.sh --update-only` does
@@ -14320,6 +14394,7 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     [ "${_CC_UNTRACKED_N:-0}" = "0" ] || [ -n "$_CC_DIRTY_STATUS" ] || \
       echo "  Command Center checkout has $_CC_UNTRACKED_N untracked file(s) — not dirt, refresh proceeds."
     if [ -n "$_CC_DIRTY_STATUS" ]; then
+      _OC_D8_CC_WORD="skipped"; _OC_D8_CC_DETAIL="refresh skipped (dirty/unfinished checkout)"
       if [ "$_CC_LEFTOVER_FAILED" = "1" ]; then
         echo "  ⚠ Command Center checkout at $_CC_DIR carries an unfinished earlier git operation that could not be cleared safely — refresh SKIPPED." >&2
         # Only claim what is true right now: the lines are built from the CUMULATIVE marker (every rescue
@@ -14416,6 +14491,7 @@ EOF_CC_LO_BRS
             exit 2
           fi
         fi
+        _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="refreshed on origin/$_CC_DEFAULT"
         echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
         # Report a branch switch the installer made (checkout was not on the default branch).
         _CC_BRANCH_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt"
@@ -14537,12 +14613,14 @@ except Exception:
     fi
 
     if [ -n "$_CC_TARGET_BLOCKED" ]; then
+      _OC_D8_CC_WORD="refused"; _OC_D8_CC_DETAIL="bootstrap refused (poisoned target)"
       echo ""
       echo "  ⚠ Command Center bootstrap REFUSED — $_CC_TARGET_BLOCKED."
       echo "    The installer skips its clone when a .git is already present, so it would"
       echo "    adopt that unrelated repo as the Command Center. Move or remove that"
       echo "    directory, then re-run the update."
     elif [ -n "$_CC_EXISTS_REASON" ]; then
+      _OC_D8_CC_WORD="skipped"; _OC_D8_CC_DETAIL="bootstrap skipped (CC already present)"
       echo ""
       echo "  ⏭ Command Center bootstrap SKIPPED — this box already has one: $_CC_EXISTS_REASON."
       echo "    Bootstrap is only for a box with NO Command Center. Running the full"
@@ -14556,6 +14634,7 @@ except Exception:
       echo ""
       echo "  Command Center not present on this box (no checkout, no pm2 app, port $_CC_PORT free) — bootstrapping full install (clone + db:push + workspace seed + sync)..."
       if bash "$_CC_RUN_INSTALL" "$_CC_SLUG" "$_CC_COMPANY" "$_CC_EMAIL" >>"$LOG_FILE" 2>&1; then
+        _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="bootstrapped (shell install completed)"
         echo "  ✓ Command Center shell installation completed; interviewLaunch receipt separately records verified public prerequisites (provider liveness remains unverified)"
         _CC_BINDING_SYNC="$SKILLS_DIR/shared-utils/sync_ceo_runtime_bindings.py"
         if [ -f "$_CC_BINDING_SYNC" ]; then
@@ -14577,9 +14656,11 @@ except Exception:
         exit 2
       fi
     elif [ -n "$_CC_SLUG" ]; then
+      _OC_D8_CC_WORD="pending"; _OC_D8_CC_DETAIL="not provisioned (missing company/email)"
       echo ""
       echo "  ℹ Command Center not provisioned and build-state is missing company/email — launch PENDING: installation identity needs slug+company+email; skills installed does not mean interview ready."
     else
+      _OC_D8_CC_WORD="pending"; _OC_D8_CC_DETAIL="not provisioned (no client slug)"
       echo ""
       echo "  ℹ Command Center not provisioned and build-state has no client slug — launch PENDING: installation owner identity unresolved; interview answers are not required to initialize it."
     fi
@@ -14589,7 +14670,7 @@ except Exception:
   # WS20 step 5 record: the Command Center update and rebuild (with migration
   # 188 from WS6) is the step that just closed above. Steps 4 (shared files) and
   # 8 (personas) are recorded where they run below.
-  oc_dec8_record_existing_step command-center ok "CC refresh/rebuild step reached"
+  oc_dec8_record_existing_step command-center "${_OC_D8_CC_WORD:-not-run}" "${_OC_D8_CC_DETAIL:-CC section outcome unknown}"
   # WS20 step 6 (CORE-10): the ONE conversion call, after the Command Center
   # refresh above, whose build the retire proofs read. Check first; apply only
   # when the plan says work; one status word into the record; never stops the
