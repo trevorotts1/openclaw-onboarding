@@ -52,6 +52,14 @@ The cause of the bloat (found, not fixed here): ``update-skills.sh`` and
 shared file into that agent's IDENTITY.md.  ``--check --json`` reports the exact
 file and line in ``cause``; ``--apply`` never edits either updater (WS20 owns
 update-skills.sh, and install.sh is Trevor's).
+
+The completion verdict survives ``--apply`` (PR 4218 F1): the digest the
+completion tool hashes moves when own files are rewritten, so each apply that
+changed a file re-derives it (through ``workforce_completion.py``'s
+``chain_digest_stamp``) and records it in its receipt under ``coreFiles``;
+``workforce_completion.finalize`` re-stamps the box's verification from that
+row. One same-build receipt, the version lockstep every other tool of this
+build keeps -- the digest version itself is never lowered.
 """
 import argparse
 import hashlib
@@ -138,7 +146,20 @@ class Failed(Exception):
 def _module(name, filename):
     spec = importlib.util.spec_from_file_location(name, str(HERE / filename))
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # The sibling modules import each other by bare name (workforce_completion
+    # imports workforce_state); under ``python3 -I`` sys.path does not carry
+    # this folder, so lend it for the load and hand sys.path back unchanged.
+    added = str(HERE) not in sys.path
+    if added:
+        sys.path.insert(0, str(HERE))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if added:
+            try:
+                sys.path.remove(str(HERE))
+            except ValueError:
+                pass
     return module
 
 
@@ -1056,19 +1077,6 @@ def run_apply(args):
     stamp = _stamp()
     receipt = {"version": 1, "stamp": stamp, "mode": "apply", "root": str(root),
                "files": {}, "created": [], "settings": [], "completed": False}
-    # WS19-a: a second --apply must not lose what the first created. Carry the
-    # earlier receipt forward for the same root so --rollback still removes
-    # exactly the files this tool made, and nothing else.
-    prior = receipt_path(root)
-    if prior.is_file():
-        try:
-            earlier = json.loads(prior.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            earlier = None
-        if isinstance(earlier, dict) and earlier.get("root") == str(root):
-            receipt["created"] = list(earlier.get("created") or [])
-            receipt["files"] = dict(earlier.get("files") or {})
-            receipt["settings"] = list(earlier.get("settings") or [])
     changes = []
 
     # WS19-b: one chain of command, BEFORE any shrink, so the CHAIN archive
@@ -1091,6 +1099,28 @@ def run_apply(args):
              "generated_rewritten": len(generated), "own_reported": len(own),
              "backup": str(backup),
              "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()})
+
+    # WS19-a: a second --apply must not lose what the first created. Carry the
+    # earlier receipt forward for the same root so --rollback still removes
+    # exactly the files this tool made, and nothing else.
+    prior = receipt_path(root)
+    if prior.is_file():
+        try:
+            earlier = json.loads(prior.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            earlier = None
+        if isinstance(earlier, dict) and earlier.get("root") == str(root):
+            receipt["created"] = list(earlier.get("created") or [])
+            receipt["files"] = dict(earlier.get("files") or {})
+            receipt["settings"] = list(earlier.get("settings") or [])
+            # PR 4218 F2: carry the chain list forward too. An earlier run's
+            # CHAIN archive is the only copy of the file before its generated
+            # chain line was rewritten; this run's rows go FIRST, so the
+            # OLDEST backup restores LAST and wins in rollback's forward loop
+            # -- the same rule the files map below keeps.
+            earlier_chain = [row for row in (earlier.get("chain") or [])
+                             if isinstance(row, dict)]
+            chain_changes = earlier_chain + chain_changes
     receipt["chain"] = chain_changes
     changes.extend(chain_changes)
 
@@ -1290,6 +1320,12 @@ def run_apply(args):
     receipt["changes"] = changes
     receipt["completed"] = True
     receipt["cause"] = CAUSE
+    # PR 4218 F1: ONE unconditional stamp before the receipt is written, after
+    # every write this run makes. A clean box whose settings are already in
+    # place writes no setting and still rewrote own files; the stamp is not a
+    # settings branch's business. Writes nothing when this run changed nothing.
+    _stamp_receipt_verdict(root, state, changes or chain_changes or tool_adds,
+                           receipt=receipt)
     path = receipt_path(root)
     # --rollback must restore the ORIGINAL bytes, so the EARLIEST archive for a
     # file always wins: a later run's entry is kept beside it as later_archive,
@@ -1367,6 +1403,65 @@ def _final_counters(args):
     return 0
 
 
+def _stamp_receipt_verdict(root, state, changes, receipt=None):
+    """Record in THIS run's receipt how the completion verdict must read the box.
+
+    PR 4218 F1: ``core_files.py --apply`` rewrites own files the completion
+    digest hashes, and the box's settled verification receipt (and with it the
+    closeout) would otherwise go pending on the next resume tick. The verdict's
+    digest is versioned, so the fix is not to lower that version: run_apply
+    re-derives the SAME digest the completion tool's own
+    ``workforce_completion.chain_digest_stamp`` entry point produces, and writes
+    it into the receipt. ``workforce_completion.finalize`` then re-stamps the
+    verification with a receipt row that names the artifact root exactly as the
+    tool left it. Fail-closed: the digest is recomputed against the FINAL bytes
+    (a refusal or a mid-run crash leaves no receipt), one call per apply, and
+    the stamp is never written from stale evidence.
+    """
+    if not changes:
+        return None
+    try:
+        verifier = _module("cf_verifier", "workforce_completion.py")
+    except Exception:                               # noqa: BLE001 - never fatal
+        return None
+    state = state if isinstance(state, dict) else {}
+    evidence = state.get("buildArtifactVerification") or {}
+    if not evidence.get("digest"):
+        return None
+    # artifact_digest imports its sibling ``department_layout`` by bare name;
+    # under ``python3 -I`` that import fails unless this folder is on the path
+    # for the call itself (module load alone is not enough). Without it the
+    # container test falls back to the marker file and the stamp would hash a
+    # different file set than finalize does -- a digest that never matches.
+    added = str(HERE) not in sys.path
+    if added:
+        sys.path.insert(0, str(HERE))
+    try:
+        root_hint, stamp = verifier.chain_digest_stamp(
+            evidence.get("root") or Path(root).parent / "departments")
+    finally:
+        if added:
+            try:
+                sys.path.remove(str(HERE))
+            except ValueError:
+                pass
+    if root_hint is None:
+        return None
+    row = {
+        "root": root_hint,
+        "artifactDigest": stamp["digest"],
+        "digestVersion": stamp["digestVersion"],
+        "appliedBy": "core_files.py",
+        "appliedAt": datetime.now(timezone.utc).isoformat(),
+        "reason": ("core_files.py --apply rewrote own files this build also "
+                   "hashes; one same-build receipt row so the settled "
+                   "verification survives the tool"),
+    }
+    if receipt is not None:
+        receipt["coreFiles"] = row
+    return row
+
+
 def run_rollback(args):
     config = load_config_strict(args.config_path)
     state = load_state(args.state)
@@ -1408,21 +1503,29 @@ def run_rollback(args):
             failed.append({"file": target, "why": "could not remove: %s" % exc})
 
     # WS19-b: restore every file a CHAIN archive recorded, verify its sha256.
+    # The list is OLDEST LAST, so the last restore for a file wins in the
+    # rebuilt map below (a second --apply prepends its rows and carries the
+    # first run's forward; the files map needs the same rule as the loop).
+    chain_restored, chain_failed = {}, {}
     for row in receipt.get("chain") or ():
         target = row.get("file")
         backup = row.get("backup")
         if not target or not backup or not Path(backup).is_file():
-            failed.append({"file": target, "why": "chain backup missing"})
+            chain_failed[target or "(no target)"] = {"file": target,
+                                                     "why": "chain backup missing"}
             continue
         data = Path(backup).read_bytes()
         if hashlib.sha256(data).hexdigest() != row.get("sha256"):
-            failed.append({"file": target, "why": "chain backup sha256 differs"})
+            chain_failed[target] = {"file": target, "why": "chain backup sha256 differs"}
             continue
-        Path(target).write_bytes(data)
-        if hashlib.sha256(Path(target).read_bytes()).hexdigest() == row.get("sha256"):
-            restored.append(target)
+        data_written = Path(target).write_bytes(data)
+        if (data_written == len(data)
+                and hashlib.sha256(Path(target).read_bytes()).hexdigest() == row.get("sha256")):
+            chain_restored[target] = backup
         else:
-            failed.append({"file": target, "why": "chain restore could not be verified"})
+            chain_failed[target] = {"file": target, "why": "chain restore could not be verified"}
+    restored.extend(chain_restored.keys())
+    failed.extend(chain_failed.values())
 
     if receipt.get("settings"):
         raw = Path(args.config_path).read_bytes()

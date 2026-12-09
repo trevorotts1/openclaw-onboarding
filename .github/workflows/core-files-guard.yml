@@ -98,3 +98,36 @@ jobs:
             exit 1
           }
           echo "  OK  the suite goes red when the shrink proof is broken"
+
+      - name: "Anti-vacuity 2 - the chain receipt carry-forward is proved"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          cp -R 23-ai-workforce-blueprint "$TMP/23-ai-workforce-blueprint"
+          cp -R shared-utils "$TMP/shared-utils"
+          cp -R tests "$TMP/tests"
+          cp AGENTS.md "$TMP/AGENTS.md"
+          python3 - "$TMP/23-ai-workforce-blueprint/scripts/core_files.py" <<'PY'
+          import sys
+          path = sys.argv[1]
+          source = open(path, encoding="utf-8").read()
+          old = "            earlier_chain = [row for row in (earlier.get(\"chain\") or [])\n                             if isinstance(row, dict)]\n            chain_changes = earlier_chain + chain_changes\n"
+          if source.count(old) != 1:
+              sys.exit("self-test fixture stale: the chain carry-forward is not in the expected shape")
+          open(path, "w", encoding="utf-8").write(source.replace(old, ""))
+          print("injected: the second --apply wipes the first run's chain rows again")
+          PY
+          if python3 -I -B "$TMP/23-ai-workforce-blueprint/scripts/test_core_files.py" >"$TMP/out.txt" 2>&1; then
+            echo "VACUOUS SUITE: a wiped chain list left every test green." >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          fi
+          grep -q "test_i4c_chain_rewritten_file_survives_apply_apply_rollback" "$TMP/out.txt" || {
+            echo "Suite failed, but not on the injected chain-wipe defect:" >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          }
+          echo "  OK  the suite goes red when the chain carry-forward is removed"

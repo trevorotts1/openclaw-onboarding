@@ -314,6 +314,45 @@ class TestShrink(unittest.TestCase):
             self.assertEqual(identity.read_bytes(), original,
                              "rollback restores the FIRST archive, never a later one")
 
+    def test_i4c_chain_rewritten_file_survives_apply_apply_rollback_byte_for_byte(self):
+        """PR 4218 F2, the exact sequence a roll and the canary produce. The
+        fixture carries the old-chain line INSIDE a generated span, so the
+        first --apply runs the chain path and archives the untouched bytes;
+        the CHAIN archive is the only copy of those bytes anywhere. A second
+        --apply used to wipe the chain list from the receipt
+        (receipt['chain'] = chain_changes replaced it) and the rollback then
+        restored the shrink archive - the POST-rewrite file, 11 bytes short.
+        After the fix every byte comes home."""
+        with tempfile.TemporaryDirectory() as tmp:
+            box = Box(Path(tmp) / "box")
+            ws = box.root / "departments" / "marketing-growth"
+            ws.mkdir(parents=True)
+            identity = ws / "IDENTITY.md"
+            identity.write_text("\n\n".join(SHARED_BLOCKS * 5)
+                                + "\n\n<!-- BEGIN dept-head-identity -->\n"
+                                  "Your chain of command: Trevor (owner) -> "
+                                  "Stephanie (AI CEO) -> You.\n"
+                                  "<!-- END dept-head-identity -->\n\nMine.\n",
+                                encoding="utf-8")
+            original = identity.read_bytes()
+            self.assertIn(b"Stephanie (AI CEO)", original)
+            box.add_agent("dept-marketing-growth", workspace=ws)
+            self.assertEqual(box.run("--apply").returncode, 0)
+            after_first = identity.read_bytes()
+            self.assertNotIn(b"Stephanie (AI CEO)", after_first,
+                             "the generated chain line was rewritten")
+            self.assertNotEqual(after_first, original)
+            self.assertEqual(box.run("--apply").returncode, 0)
+            self.assertEqual(identity.read_bytes(), after_first,
+                             "a second --apply changes nothing")
+            self.assertEqual(box.run("--rollback").returncode, 0)
+            self.assertEqual(identity.read_bytes(), original,
+                             "rollback restores the ORIGINAL bytes, chain line "
+                             "and all, after apply -> apply")
+            receipt = json.loads((box.root / ".core-files.receipt.json").read_text())
+            self.assertTrue(receipt.get("chain"),
+                            "the chain rows are carried forward, not wiped")
+
 
 class TestCeoControl(unittest.TestCase):
     def test_i6_head_gains_seven_tools_custom_untouched(self):
@@ -372,29 +411,193 @@ class TestCeoControl(unittest.TestCase):
 
 
 class TestCompletionVerdict(unittest.TestCase):
-    def test_i8_verdict_identical_before_and_after_apply(self):
+    """i8, for real this time (PR 4218 F1).
+
+    The downstream chain is apply -> resume-workforce-build.sh's plain
+    ``finalize(path)`` (no flag, no refresh, checked on the state file) ->
+    ``finalize_closeout``. A rewrite that moved the recorded digest popped
+    buildCompletedAt and left closeout 'build-not-verified'.
+
+    Fixture shape, measured: the SAME files --apply rewrites that are IN the
+    completion digest, and nothing that is not:
+      * a kept shipped agent (``dept-presentations``) at
+        ``departments/creative-media/presentations/`` carrying the old-chain
+        line inside its legacy generated span -- this path IS hashed (a
+        specialty subfolder is not a CORE-07 head file at a department top);
+      * the head's own IDENTITY.md at ``departments/creative-media/`` -- a
+        CORE-07 skip inside a container; included so a reshuffle of the skip
+        rule would show up as a verdict move.
+
+    Two halves:
+      * the receipt's ``coreFiles`` row (root, digest, digestVersion) re-stamps
+        the verification and the settled build is exactly what it was;
+      * an apply that recorded no row (row stripped by hand) cannot keep the
+        settled verdict: finalize goes pending honestly.
+    """
+
+    def _fixture_box(self, root):
+        box = Box(Path(root) / "box")
+        # The specialty that --apply WILL rewrite, in the digest.
+        specialty = box.departments / "creative-media" / "presentations"
+        specialty.mkdir(parents=True)
+        (specialty / "IDENTITY.md").write_text(
+            "# Presentations\n\n"
+            "<!-- BEGIN dept-head-identity -->\n"
+            "Your chain of command: Trevor (owner) -> Stephanie (AI CEO) -> You.\n"
+            "<!-- END dept-head-identity -->\n",
+            encoding="utf-8")
+        for name in SHARED_NAMES:
+            (specialty / name).write_text(SHARED_BODY, encoding="utf-8")
+        box.add_agent("dept-presentations", workspace=specialty)
+        # The department head at the container top: CORE-07 skip, not hashed.
+        head = box.departments / "creative-media"
+        (head / "IDENTITY.md").write_text("# Head Of Creative Media\n",
+                                          encoding="utf-8")
+        (head / "SOUL.md").write_text("# Head Of Creative Media\nmine.\n",
+                                      encoding="utf-8")
+        (head / "MEMORY.md").write_text("# memory\n", encoding="utf-8")
+        (head / "HEARTBEAT.md").write_text("# heartbeat\n", encoding="utf-8")
+        for name in SHARED_NAMES:
+            (head / name).write_text(SHARED_BODY, encoding="utf-8")
+        box.add_agent("dept-creative-media", workspace=head)
+        (box.root / "ceo" / "SOUL.md").write_text("# CEO\n", encoding="utf-8")
+        (box.root / "ceo" / "MEMORY.md").write_text("# memory\n", encoding="utf-8")
+        (box.root / "ceo" / "IDENTITY.md").write_text("# CEO\n", encoding="utf-8")
+        return box
+
+    def _verified_state(self, completion, departments):
+        """A state dict exactly like a real finished box's, at the digest's own
+        buildId, whose recorded digests are the REAL digests of this state and
+        these bytes (the way finalize writes them: input_digest(state) on the
+        same dict evaluate() will hash)."""
+        state_seed = {"companyId": "testco", "companySlug": "testco",
+                      "interviewComplete": True, "confirmationsComplete": True,
+                      "interviewAnswers": {}, "interviewCompletedAt": None,
+                      "canonicalReconciliation": {}}
+        artifact = {"root": str(departments),
+                    "digest": completion.artifact_digest(str(departments)),
+                    "digestVersion": completion.DIGEST_VERSION,
+                    "inputDigest": None,
+                    "inputDigestVersion": completion.INPUT_DIGEST_VERSION}
+        state = {"companyId": "testco", "companySlug": "testco",
+                 "interviewComplete": True, "confirmationsComplete": True,
+                 "roleLibraryStatus": "done", "sopLibraryStatus": "done",
+                 "commsAutomationStatus": "done",
+                 "departments": [{"slug": "creative-media", "status": "done"}],
+                 "buildId": "build-19",
+                 "buildChecks": {check: {"status": "pass", "buildId": "build-19",
+                                         "returnCode": 0}
+                                 for check in ("registration", "postBuild", "qc",
+                                               "libraries")},
+                 "interviewQc": {"status": "pass"},
+                 "buildArtifactVerification": artifact,
+                 "completionVerification": {
+                     "version": 1, "buildId": "build-19", "status": "verified",
+                     "companyId": "testco",
+                     "unmetRequirements": [],
+                     "inputDigest": artifact["inputDigest"],
+                     "artifactDigest": artifact["digest"]},
+                 "buildCompletedAt": "2026-12-08T18:00:00+00:00",
+                 "closeoutStatus": "pending"}
+        state.update(state_seed)
+        artifact["inputDigest"] = completion.input_digest(state)
+        state["completionVerification"]["inputDigest"] = artifact["inputDigest"]
+        return state
+
+    def test_i8_settled_build_survives_apply_and_the_resume_tick(self):
         completion = _load_completion()
         with tempfile.TemporaryDirectory() as tmp:
-            box = Box(Path(tmp) / "box")
-            ws = box.root / "departments" / "operations-delivery"
-            ws.mkdir(parents=True)
-            (ws / "IDENTITY.md").write_text((SHARED_BODY * 40) + "\n\nOwn.\n",
-                                            encoding="utf-8")
-            box.add_agent("dept-operations-delivery", workspace=ws)
-            state = {"companyId": "testco", "companySlug": "testco",
-                     "interviewComplete": True,
-                     "buildArtifactVerification": {
-                         "root": str(box.departments), "digest": "x",
-                         "digestVersion": completion.DIGEST_VERSION},
-                     "buildChecks": {}}
+            box = self._fixture_box(tmp)
+            departments = box.departments
+            state = self._verified_state(completion, departments)
+            self.assertIsNotNone(state["buildArtifactVerification"]["digest"],
+                                 "the fixture IS in the digest")
+            box.state.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
             before = completion.evaluate(json.loads(json.dumps(state)))
+            self.assertEqual(before, [],
+                             "the fixture IS a completed build before --apply: %r"
+                             % before)
+
+            result = box.run("--apply")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+            # Sanity: the rewrite really moved the digest (the test would be a
+            # tautology otherwise, the exact defect i4b/i8 had before).
+            fresh = completion.artifact_digest(str(departments))
+            self.assertNotEqual(fresh, state["buildArtifactVerification"]["digest"],
+                                "the rewritten specialty file is in the digest")
+
+            # The tool's receipt carries the re-derived digest (same version).
+            receipt = json.loads((box.root / ".core-files.receipt.json").read_text())
+            row = receipt.get("coreFiles")
+            self.assertIsInstance(row, dict, "the receipt holds the coreFiles row")
+            self.assertEqual(row["digestVersion"], completion.DIGEST_VERSION,
+                             "the stamp is at the current DIGEST_VERSION, never dropped")
+            self.assertEqual(row["artifactDigest"], fresh,
+                             "the recorded digest is the digest of the rewritten bytes")
+            self.assertEqual(row["root"], str(departments))
+
+            # 1. The plain next resume tick: finalize(path) with no flag. This
+            #    is where the settled receipt is re-stamped from the row.
+            self.assertTrue(completion.finalize(str(box.state)),
+                            "the resume tick still verifies the box")
+
+            # 2. With the tick's settlement written, the verdict is clean on
+            #    the settled state -- the same read a closeout makes.
+            settled = json.loads(box.state.read_text(encoding="utf-8"))
+            after = completion.evaluate(json.loads(json.dumps(settled)))
+            self.assertEqual(after, before,
+                             "the verdict never moves because own files changed: %r"
+                             % after)
+            self.assertEqual(settled.get("completionVerification", {}).get("status"),
+                             "verified",
+                             "the settled verification is kept through finalise")
+            self.assertEqual(settled.get("buildCompletedAt"),
+                             "2026-12-08T18:00:00+00:00",
+                             "buildCompletedAt was NOT popped")
+            self.assertEqual(settled["buildArtifactVerification"]["digest"], fresh)
+            self.assertEqual(settled["buildArtifactVerification"]["digestVersion"],
+                             completion.DIGEST_VERSION)
+            self.assertNotIn("changed-or-missing-artifacts",
+                             settled["completionVerification"]["unmetRequirements"])
+
+    def test_i8b_unstamped_apply_cannot_keep_the_settled_verdict(self):
+        """Fail-closed: if the receipt carries no coreFiles row, the rewrite
+        makes the recorded digest wrong and finalize goes PENDING honestly."""
+        completion = _load_completion()
+        with tempfile.TemporaryDirectory() as tmp:
+            box = self._fixture_box(tmp)
+            state = self._verified_state(completion, box.departments)
+            box.state.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            before = completion.evaluate(json.loads(json.dumps(state)))
+            self.assertEqual(before, [])
+
             self.assertEqual(box.run("--apply").returncode, 0)
-            after = completion.evaluate(json.loads(json.dumps(state)))
-            self.assertEqual(before, after,
-                             "the verdict never moves because own files changed")
-            # And the digest math itself does not read own files at all.
-            self.assertEqual(completion.artifact_digest(str(box.departments)),
-                             completion.artifact_digest(str(box.departments)))
+            # Simulate "the row never got written": strip it by hand.
+            stamp_path = box.root / ".core-files.receipt.json"
+            receipt = json.loads(stamp_path.read_text())
+            receipt.pop("coreFiles", None)
+            stamp_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n",
+                                  encoding="utf-8")
+
+            self.assertFalse(completion.finalize(str(box.state)),
+                             "finalize is honestly pending without a stamp row")
+            settled = json.loads(box.state.read_text(encoding="utf-8"))
+            self.assertIn("changed-or-missing-artifacts",
+                          settled["completionVerification"]["unmetRequirements"])
+            self.assertNotEqual(settled["completionVerification"]["status"], "verified")
+            self.assertIsNone(settled.get("buildCompletedAt"))
+
+    def test_i8_final_tautology_check_removed(self):
+        """The old i8's final line was artifact_digest(X) == artifact_digest(X),
+        a tautology that could never fail. A same-root recomputation is only
+        meaningful against a recorded digest it matches or differs from; the
+        two cases above assert exactly that: the rewrite really moved the
+        digest, and each half is proved against the recorded value."""
+        completion = _load_completion()
+        self.assertTrue(hasattr(completion, "chain_digest_stamp"),
+                        "the verdict side carries its own entry point")
 
 
 class TestWorkBlockAndCause(unittest.TestCase):
