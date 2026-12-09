@@ -818,7 +818,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    },
    "pull_request": {
@@ -832,7 +833,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    }
   }
@@ -4964,7 +4966,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    },
    "pull_request": {
@@ -4984,7 +4987,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    }
   }
