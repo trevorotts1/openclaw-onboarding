@@ -95,6 +95,7 @@ ALLOWLIST=(
   "tests/unit/full-update-path-contract.test.sh"                  # negative-assertion tests
   "tests/unit/one-front-door-full-path.test.sh"                   # asserts the shim stays DELETED (OCT4 issue #10)
   "tests/unit/fleet-refresh-roll-safety.test.py"                 # asserts the cron heal repoints the legacy URL away
+  "tests/unit/wfc-box-version-report.test.sh"                     # fixture writes a stale legacy updater COPY to prove STALE-by-mtime reporting; never runs it (O10)
   "update-skills.sh"                                              # root script's own self-heal + LEGACY_UPDATER_PATH_FRAGMENT
 )
 
