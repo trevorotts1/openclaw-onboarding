@@ -723,12 +723,36 @@ _NO_SHRINK_RETIRED_TAGS = {
 }
 
 
+# A department-group identifier (ROW D3): the ten departments + general. Their heads
+# did not exist when _NO_SHRINK_FILTERED_TEAMS was frozen, so the membership gate
+# below dropped every one of them to [] — the generic pool — while T7/T8 stayed
+# green because they read DEPT_DOMAIN_TAGS and never the function Stage B calls.
+# A department id is filtered, never unfiltered: its DEPT_DOMAIN_TAGS entry is the
+# union of its specialties, which is already the no-shrink answer for it, and a
+# department that inherited tags never had an unfiltered past to preserve.
+_DEPARTMENT_GROUP_IDS = frozenset((
+    "creative-media",
+    "customer-success",
+    "finance-legal",
+    "leadership-planning",
+    "marketing-growth",
+    "operations-delivery",
+    "personal-assistance",
+    "quality-reliability",
+    "sales-partnerships",
+    "technology-automation",
+))
+
 def _stage_b_dept_tags(department: str) -> list:
     """Department tags Stage B filters by (NO-SHRINK rule above).
 
     [] means "no department filter" (the full pool, task category permitting).
     """
-    if not department or department not in _NO_SHRINK_FILTERED_TEAMS:
+    if not department:
+        return []
+    if department not in _NO_SHRINK_FILTERED_TEAMS:
+        if department in _DEPARTMENT_GROUP_IDS:
+            return list(_dept_tags(department))
         return []
     tags = list(_dept_tags(department))
     for t in _NO_SHRINK_RETIRED_TAGS.get(department, []):

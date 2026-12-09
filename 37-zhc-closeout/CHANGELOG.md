@@ -1,10 +1,17 @@
 # Changelog - Skill 37: ZHC Closeout
-## v13.2.28 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
+## v13.2.29 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
 
 - The registry records `native_audio: false` for `minimax-h3/text-to-video` and `minimax-h3/image-to-video`, and the supplied clip (`ZHC_CELEBRATION_AUDIO_URL`) is empty by default — so a film rendered on those routes lands with no sound track at all. New `scripts/ensure-celebration-sound.sh` MEASURES the produced MP4 with ffmpeg (no audio stream, or peak at/below -50 dB = silent) and, **only when it is silent**, muxes the bundled `assets/celebration-clip.mp3` under the existing picture. The video stream is copied (`-c:v copy`), never re-encoded and never regenerated; the supplied clip is 8 s, inside the H3 15 s reference-audio limit.
 - `run-closeout.sh` `_zhc_stage_send`: measures and supplies sound before every send. That one funnel covers stage one, stage two and `--redeliver`, so a film produced before this step existed is fixed at zero cost on the next send.
-- An **audible** film is left byte-identical (measured, not assumed). A silent film that cannot be given sound is logged as an ERROR and named — it is never sent or reported as if it had sound.
+- An **audible** film is left byte-identical (measured, not assumed) — v13.2.28's loudness master and this step therefore never fight: loudness reads the sound that exists, this step only acts when there is none. A silent film that cannot be given sound is logged as an ERROR and named — it is never sent or reported as if it had sound.
 - `scripts/test-celebration-supplied-sound.sh`: 22 checks on real ffmpeg fixtures — no-audio film gets sound, the -91 dB "H3 silent" shape gets sound, the picture codec is unchanged, an audible film is byte-identical, `--check` never writes, a missing clip exits 1 with the original byte-identical, the funnel orders the sound step before the sender, and the bundled clip is audible and inside the 15 s limit. On `main`'s tree 8 of these fail (tool, clip and call site absent) — the test discriminates.
+
+## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
+
+- The H3 celebration video came back with sound but far too quiet on a phone (mean about -40 dB). New `scripts/normalize-celebration-audio.sh` masters the audio to **-16 LUFS integrated** (peak -1.5 dBTP) with a two-pass EBU R128 `loudnorm`, re-measures the result with `ebur128`, and **refuses to replace the original** when the result lands outside -17.5..-14.5 LUFS. The video stream is copied (`-c:v copy`), never re-encoded. Idempotent by measurement, so an already-loud file is left alone.
+- `scripts/generate-celebration-video.sh`: normalizes a fresh render before it is used, and also normalizes on the already-produced idempotent skip -- the zero-cost backfill for the video that was already shipped too quiet. `scripts/send-telegram-celebration.sh` normalizes before slot 4 is sent (so `--redeliver` of an old render is covered). `scripts/upload-ghl-media.sh` normalizes before the durable public link is minted.
+- A missing ffmpeg/ffprobe or a file with no audio is reported, not fatal; a measurable render that cannot be brought into band leaves the original bytes untouched and is logged as an error, never as done.
+- `scripts/test-celebration-audio-loudness.sh`: 15 checks. A real quiet fixture (-66.8 LUFS, H.264 + AAC) proves the result is -16.0 LUFS in band, the video stream is unchanged, a second run is a no-op, an unreadable file is refused byte-identically, audio-only files work, and anti-vacuity controls show the pre-fix tree fails every assertion. `scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh` keeps every call present and ordered before its use.
 
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
