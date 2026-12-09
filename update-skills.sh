@@ -5702,6 +5702,10 @@ _OC_RUN_RECORD_ARMED=""
 _OC_CC_STATUS=""
 _OC_CC_LIVE=""
 _OC_CC_EXPECTED=""
+# WS20-a / A20: the one reorganisation sentence the converter printed on the run
+# that just ended `consolidated`. Empty on every other run. Carried into the
+# update's own completion note (see _TG_HEADLINE) and printed in the terminal.
+_OC_CC_CLIENT_NOTE=""
 oc_run_record_path() {
   [ -n "${SKILLS_DIR:-}" ] || return 1
   printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
@@ -6630,6 +6634,10 @@ oc_convert_core_company() {
   esac
   case "$word" in
     consolidated)
+      # WS20-a: relay the converter's CLIENT-NOTE line (printed only on a first
+      # consolidated run; refused / failed / second runs never print it) into
+      # this update's completion note. Only after a clean exit 0.
+      _OC_CC_CLIENT_NOTE="$(printf '%s\n' "$out" | sed -n 's/^CLIENT-NOTE: //p' | head -1)"
       echo "  [core-company] ${phase}: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
     added)
       echo "  [core-company] ${phase}: added heads (live=${_OC_CC_LIVE:-?})" ;;
@@ -15556,9 +15564,17 @@ The onboarding-resume cron will keep re-firing wiring + QC until every skill pas
 ⚠️ NOT READY: the Black Friday Launcher and the page skills (49, 71, 78-83, 44, 38) cannot run on this box yet -- the Python package jsonschema is not importable (convergence exit ${_JSONSCHEMA_RC}). Content is current and was NOT rolled back. Fix: cd to the 83-black-friday-launcher folder and run python3 -m launcher_core.cli dependencies --install (never --break-system-packages, never a venv); the next roll retries it."
   fi
 
-  # WS20-a: the completion note carries the client sentence on the FIRST
-  # converting run only (set by oc_dec8_core_company_notice_once; empty after).
-  if [ -n "${_OC_DEC8_CLIENT_NOTICE:-}" ]; then
+  # WS20-a / A20: the client sentence rides this completion note exactly once.
+  # PR relay (_OC_CC_CLIENT_NOTE, set only on a first consolidated apply that
+  # printed CLIENT-NOTE) wins; the dec8 notice (_OC_DEC8_CLIENT_NOTICE) is the
+  # fallback for paths where the converter printed no CLIENT-NOTE. Both set
+  # means the same sentence twice, so an elif keeps it to one hearing.
+  if [ -n "${_OC_CC_CLIENT_NOTE:-}" ]; then
+    _TG_HEADLINE="${_TG_HEADLINE}
+
+${_OC_CC_CLIENT_NOTE}"
+    echo "  [core-company] client note: ${_OC_CC_CLIENT_NOTE}"
+  elif [ -n "${_OC_DEC8_CLIENT_NOTICE:-}" ]; then
     _TG_HEADLINE="${_TG_HEADLINE}
 
 ${_OC_DEC8_CLIENT_NOTICE}"
