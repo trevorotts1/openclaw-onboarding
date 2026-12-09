@@ -291,6 +291,8 @@ class Converter(unittest.TestCase):
 
     def copy_tree(self, name):
         dst = self.tmp / name / ".openclaw"
+        if dst.exists():
+            shutil.rmtree(dst.parent)
         shutil.copytree(self.base, dst)
         return dst
 
