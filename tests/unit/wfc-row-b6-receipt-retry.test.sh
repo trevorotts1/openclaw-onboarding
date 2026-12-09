@@ -37,6 +37,7 @@ bash -n "$UPDATE" && pass "bash -n update-skills.sh" || fail "bash -n update-ski
 FUNCS="$TMP/functions.sh"
 awk '
   /^oc_departments_status\(\)/            {on=1}
+  /^oc_run_warn\(\)/                    {on=1}
   /^oc_departments_progress_running\(\)/  {on=1}
   /^oc_migrate_departments_to_ten\(\)/    {on=1}
   on {print}
