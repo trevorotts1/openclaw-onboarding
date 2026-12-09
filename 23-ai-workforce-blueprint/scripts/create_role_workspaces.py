@@ -2118,6 +2118,89 @@ def augment_all_existing_role_folders(dept_path, workspace_root, dry_run=False):
 
 # ─── governing-personas.md per dept (v10.8.0 P0-3 fix) ────────────────────────
 
+# ─── WS13 item 6: a DEPARTMENT's governing-personas.md from its specialties ───
+#
+# A department folder is the unit work is routed to, so its governing-personas.md
+# must list what its specialties pre-qualify. The specialties KEEP their own
+# files where they are (templates/role-library/<specialty>/governing-personas.md);
+# this function only composes them into the department folder's copy. It never
+# moves, edits or deletes a specialty file, and never touches a custom department
+# (a slug outside department-groups.json is not ours and is returned untouched).
+
+def _department_groups_table():
+    """{dept_id: group dict} from the shipped department-groups.json, or {}."""
+    try:
+        data = json.loads((_resolve_skill_dir() / "department-groups.json")
+                          .read_text(encoding="utf-8"))
+        return data.get("departments") or {}
+    except Exception:
+        return {}
+
+
+def department_governing_personas_text(dept_id, dept_label=None):
+    """The text a department folder's governing-personas.md carries, composed
+    from its specialties' own shipped files. None when the slug is not one of the
+    shipped departments or no specialty ships a file (the caller then keeps
+    whatever it would have rendered — never an empty file)."""
+    groups = _department_groups_table()
+    group = groups.get(normalize_dept(dept_id))
+    if not isinstance(group, dict):
+        return None
+    label = dept_label or group.get("label") or normalize_dept(dept_id)
+    library = _resolve_skill_dir() / "templates" / "role-library"
+    parts = []
+    for specialty in (group.get("specialties") or []):
+        path = library / specialty / "governing-personas.md"
+        if not path.is_file():
+            continue
+        parts.append(f"## {specialty}\n\n{path.read_text(encoding='utf-8').strip()}")
+    if not parts:
+        return None
+    head = (f"# Governing Personas — {label}\n\n"
+            f"Built from this department's specialties' own files, which stay "
+            f"where they are. A task routed to this department sees the same "
+            f"personas its specialties see; the selector still picks one per "
+            f"task.\n\n")
+    return head + "\n\n".join(parts) + "\n"
+
+
+def report_loose_governing_personas(root):
+    """Report a loose governing-personas.md sitting at the TOP of a departments
+    tree (beside the folders), without touching it.
+
+    WS13 item 6: the loose file is left in place when its hash is not a shipped
+    one, and reported. A file whose bytes match a shipped file (or one this
+    code composes for a department) is ours and is reported as such; either way
+    it is never moved or deleted here.
+    """
+    import hashlib
+    root = Path(root)
+    path = root / "governing-personas.md"
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    shipped = set()
+    library = _resolve_skill_dir() / "templates" / "role-library"
+    try:
+        for candidate in sorted(library.glob("*/governing-personas.md")):
+            shipped.add(hashlib.sha256(candidate.read_bytes()).hexdigest())
+    except Exception:
+        pass
+    for dept_id in _department_groups_table():
+        text = department_governing_personas_text(dept_id)
+        if text is not None:
+            shipped.add(hashlib.sha256(text.encode("utf-8")).hexdigest())
+    return {
+        "path": str(path),
+        "sha256": digest,
+        "kept": True,
+        "shipped_hash": digest in shipped,
+        "note": ("matches a shipped file" if digest in shipped
+                 else "hash is not a shipped one — left in place and reported, "
+                      "never moved or deleted"),
+    }
+
+
 def write_governing_personas_md(dept_path, dept_id, dept_name=None):
     """
     Write a department's governing-personas.md reference guide. This file is
@@ -2146,12 +2229,22 @@ def write_governing_personas_md(dept_path, dept_id, dept_name=None):
     # thinner guide and no reviewed content at all. The library copy is reviewed
     # content that ships with the repo, so it wins.
     try:
+        # WS13 item 6: a DEPARTMENT slug (one of the eleven) is composed from its
+        # specialties' own files, which stay where they are. The specialty/canonical
+        # copy is tried first so a box's existing content is never replaced by the
+        # composite; the composite only fills a department that has no copy of its own.
         _canon = (_resolve_skill_dir() / "templates" / "role-library"
                   / normalize_dept(dept_id) / "governing-personas.md")
         if _canon.is_file():
             _out = dept_path / "governing-personas.md"
             _out.write_text(_canon.read_text(encoding="utf-8"), encoding="utf-8")
             print(f"  ✓ wrote {_out} (canonical role-library guide)")
+            return _out
+        _dept_text = department_governing_personas_text(dept_id)
+        if _dept_text is not None:
+            _out = dept_path / "governing-personas.md"
+            _out.write_text(_dept_text, encoding="utf-8")
+            print(f"  ✓ wrote {_out} (composed from its specialties' files)")
             return _out
     except Exception:
         pass  # fall through to the runtime render
@@ -2261,6 +2354,21 @@ def write_governing_personas_md(dept_path, dept_id, dept_name=None):
                 "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
                 "leadership-planning": ["strategy-innovation", "operations", "leadership"],
                 "personal-assistance": ["operations", "leadership", "productivity-systems"],
+                # --- WS13 (2026-12-08): the eleven department ids, each the union of its
+                # specialties' hints generated from department-groups.json over the selector's
+                # own tag table, so this map and the other four cannot drift. Every specialty
+                # entry above is unchanged. ---
+                "creative-media":               ["copywriting", "communication", "marketing", "video", "editing", "montage", "visual-storytelling"],
+                "customer-success":             ["communication", "operations", "coaching", "strategy-innovation"],
+                "finance-legal":                ["finance", "operations", "strategy-innovation", "leadership"],
+                "general":                      ["leadership", "strategy-innovation", "productivity-systems"],
+                "leadership-planning":          ["strategy-innovation", "productivity-systems", "operations", "leadership"],
+                "marketing-growth":             ["marketing", "copywriting", "communication", "sales", "strategy-innovation"],
+                "operations-delivery":          ["operations", "productivity-systems", "leadership", "strategy-innovation"],
+                "personal-assistance":          ["communication", "productivity-systems", "operations"],
+                "quality-reliability":          ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
+                "sales-partnerships":           ["sales", "communication", "strategy-innovation", "marketing"],
+                "technology-automation":        ["marketing", "sales", "copywriting", "strategy-innovation", "operations", "productivity-systems", "communication", "software-craft"],
             }
             hints = DEPT_DOMAIN_HINTS.get(dept_lower, [])
             ranked = []
@@ -3842,6 +3950,10 @@ def main():
         print(f"[create_role_workspaces] --refresh-personas-only: scanning {workspace_root}")
         n = refresh_all_governing_personas_md(workspace_root)
         print(f"[create_role_workspaces] Refreshed governing-personas.md in {n} dept folder(s).")
+        # WS13 item 6: report (never move, never delete) a loose top-level file.
+        loose = report_loose_governing_personas(workspace_root)
+        if loose:
+            print(f"[create_role_workspaces] loose {loose['path']}: {loose['note']}")
         return 0
 
     # ── --verify-scripts-only: read-only per-box proof (FIX-DELIVERY-01) ────
