@@ -138,8 +138,14 @@ def render_memory_index(dept, dept_dir):
     lines.append(END % MEMORY_BLOCK)
     return "\n".join(lines) + "\n"
 
-def render_ceo_soul_block(owner_goals, report_time="the morning report time"):
-    """The CEO's stamped block: goals, five lines of authority, duty, two tools."""
+def render_ceo_soul_block(owner_goals, report_time="the morning report time",
+                          heads=()):
+    """The CEO's stamped block: goals, five lines of authority, duty, two tools.
+
+    ``heads`` is the roster (``core_roster.roster()``); when given, the block
+    lists the eleven departments and their heads by name, so the CEO sees who
+    reports to it (WS19 requirement 5). Absent, the block says how to ask.
+    """
     goals = " ".join(str(owner_goals or "").split())
     if len(goals) > OWNER_GOALS_LIMIT:
         raise AgentFileTooLarge("CEO SOUL owner goals", len(goals), OWNER_GOALS_LIMIT)
@@ -159,8 +165,13 @@ def render_ceo_soul_block(owner_goals, report_time="the morning report time"):
         "**The morning report:** once a day at %s, never twice in one day." % report_time,
         "**To add a department or name a leader, I use these two tools:** add-department.sh "
         "and core_roster.py --name-set.",
-        END % CEO_BLOCK,
     ]
+    rows = [(h.get("department"), h.get("name")) for h in (heads or ()) if isinstance(h, dict)]
+    if rows:
+        lines.extend(["", "**Every agent reports to me. My eleven departments and their heads:**"])
+        for department, name in rows:
+            lines.append("- %s: %s" % (department, name))
+    lines.append(END % CEO_BLOCK)
     return "\n".join(lines) + "\n"
 
 def ceo_soul_size(text):
@@ -258,9 +269,9 @@ def write_head_files(dept, dept_dir, display_name, owner_goal=None):
     return {str(path): apply(path, block, rendered, limit)
             for path, block, rendered, limit in plan}
 
-def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time"):
+def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time", heads=()):
     """Stamp the CEO's block at the end of SOUL.md; nothing else in it changes."""
-    rendered = render_ceo_soul_block(owner_goals, report_time)
+    rendered = render_ceo_soul_block(owner_goals, report_time, heads)
     soul_path = Path(soul_path)
     if not soul_path.is_file():
         soul_path.parent.mkdir(parents=True, exist_ok=True)
@@ -271,9 +282,14 @@ def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time"
     merged = _replace_between(current, CEO_BLOCK, rendered)
     if merged is None:
         merged = current.rstrip("\n") + "\n\n" + rendered
-    # Never fail on text the client already had: only new growth is budgeted.
-    enforce(CEO_RULE_REGION.sub("", merged),
-            max(CEO_SOUL_LIMIT, ceo_soul_size(current)), soul_path)
+    # Only the generated block is budgeted. Text the client already had is
+    # never the reason the block is missing (order A8: "the CEO block was never
+    # written" -- on a box whose own SOUL already runs past the limit, the old
+    # max(limit, current) test refused every stamp, so the two owner tools were
+    # never named). A SOUL already over its limit is reported with its own-text
+    # size by core_files.py, exactly as an over-limit IDENTITY is; it is not
+    # refused here and never cut.
+    enforce(rendered, CEO_SOUL_LIMIT, soul_path)
     if merged == current:
         return "unchanged"
     soul_path.write_text(merged, encoding="utf-8")

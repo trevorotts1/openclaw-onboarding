@@ -730,6 +730,7 @@
     "paths": [
      "32-command-center-setup/scripts/guard-department-runtime-parity.py",
      "32-command-center-setup/scripts/test_guard_department_runtime_parity.py",
+     "32-command-center-setup/scripts/test_guard_department_runtime_parity_core.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "shared-utils/resolve_db.py",
      "shared-utils/canonical_slug.py",
@@ -744,6 +745,7 @@
     "paths": [
      "32-command-center-setup/scripts/guard-department-runtime-parity.py",
      "32-command-center-setup/scripts/test_guard_department_runtime_parity.py",
+     "32-command-center-setup/scripts/test_guard_department_runtime_parity_core.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "shared-utils/resolve_db.py",
      "shared-utils/canonical_slug.py",
@@ -816,7 +818,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    },
    "pull_request": {
@@ -830,7 +833,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    }
   }
@@ -4958,7 +4962,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    },
    "pull_request": {
@@ -4978,7 +4983,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    }
   }
@@ -6461,6 +6467,96 @@
      "scripts/ci/dec6-tests-wired.py",
      ".github/dec6-tests-unwired-baseline.txt",
      ".github/workflows/dec6-unit-tests.yml"
+    ]
+   }
+  }
+ },
+ {
+  "name": "celebration-audio-loudness-guard",
+  "was": "celebration-audio-loudness-guard.yml",
+  "script": "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "37-zhc-closeout/scripts/test-celebration-audio-loudness.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "37-zhc-closeout/scripts/test-celebration-audio-loudness.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "sop-files-home",
+  "was": "(new, WS12 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
     ]
    }
   }
