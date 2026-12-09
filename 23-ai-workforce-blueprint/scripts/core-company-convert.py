@@ -604,7 +604,49 @@ def _specialty_memory_paths(row):
     return out
 
 
-def _ensure_ceo(cfg):
+def _rename_ceo(cfg, state):
+    """Row A4: name the main agent the CEO when its name is a shipped default.
+
+    Returns the name that was replaced ("" when nothing changed) so the receipt
+    can put it back on --rollback. A name the client set is never changed
+    (row A16): only ``is_shipped_default_name`` values are replaced.
+    """
+    if roster is None or not isinstance(state, dict):
+        return ""
+    shipped = getattr(roster, "is_shipped_default_name", None)
+    if shipped is None:
+        return ""
+    entry = _entry(cfg, CEO_ID)
+    if not isinstance(entry, dict):
+        return ""
+    old = str(entry.get("name") or "")
+    if not shipped(old, CEO_ID):
+        return ""
+    # The same two keys core_roster._agent_names reads, without the private call.
+    names = state.get("company", {}).get("agentNames") if isinstance(
+        state.get("company"), dict) else None
+    if not isinstance(names, dict):
+        names = state.get("agentNames")
+    new = roster.ceo_display_name((names or {}).get("ceo") if isinstance(names, dict) else None)
+    if not new or old == new:
+        return ""
+    entry["name"] = new
+    return old
+
+
+def _ceo_write(cfg, state, seen):
+    """One settings write: the CEO's name (row A4) then its controls (item 9).
+
+    ``seen`` is a one-item list that receives the replaced name, so the caller
+    can record it once per conversion and --rollback can put it back.
+    """
+    if isinstance(seen, list) and not seen:
+        seen.append(_rename_ceo(cfg, state))
+    _ensure_ceo(cfg)
+    return True
+
+
+def _ensure_ceo(cfg, state=None):
     """Item 9's CEO extension, on ROOT ``tools`` only (WS1-b).
 
     ``sessions`` and ``agentToAgent`` are ROOT ``tools`` keys: the per-agent
@@ -763,21 +805,28 @@ def _cc_head_ok(checkout, head):
 
 
 def _proof_agents_delete(box, state):
-    """Item 9: read the installed build's method list; NEVER call a made-up id.
+    """Item 9: prove ``agents.delete`` exists WITHOUT deleting anything.
 
-    ``openclaw gateway call --help`` names every callable method on this build.
-    ``agents.delete`` present: supported. Absent or unreadable: unsupported, and
-    every fold waits (``retire-pending reason=unsupported``). No probe id is
-    ever sent to a live gateway.
+    ``openclaw gateway call --help`` lists no method names on a real build
+    (measured: OpenClaw 2026.12.5), so a help grep can never pass and every
+    box would fold nobody. The probe calls the method with EMPTY params: the
+    real gateway answers ``invalid agents.delete params: must have required
+    property 'agentId'`` (the method exists, nothing is removed because the
+    params are invalid). ``unknown method`` means the build lacks it. Any
+    other answer is unsupported, and every fold waits
+    (``retire-pending reason=unsupported``). No probe id is ever sent.
     """
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
-    text = (out or "").lower()
-    if "agents.delete" in text:
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
+                     timeout=30)
+    low = (out or "").lower()
+    if "invalid agents.delete params" in low or "required property 'agentid'" in low:
         return True, "agents.delete offered by the installed build"
-    return False, "unsupported: installed build lists no agents.delete method"
+    if "unknown method" in low or "not found: method" in low:
+        return False, "unsupported: installed build lists no agents.delete method"
+    return False, "unsupported: %s" % ((out or "").strip()[-200:] or "no answer")
 
 
 SESSION_WINDOW_SECONDS = 15 * 60
@@ -865,8 +914,11 @@ def gateway_delete(agent_id):
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
+    # The real gateway schema is closedObject({agentId, deleteFiles?}) and
+    # defaults deleteFiles to TRUE; "id" is rejected and files would be
+    # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"id": agent_id, "deleteFiles": False})])
+                      json.dumps({"agentId": agent_id, "deleteFiles": False})])
     return code == 0, (out or "agents.delete")[-300:]
 
 
@@ -1171,6 +1223,9 @@ def _before_copy(box, receipt):
 
 
 def do_add(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -1230,7 +1285,13 @@ def do_add(box):
     for row in adds:
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
-    _config_write(box, _ensure_ceo)
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
         allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
@@ -1499,7 +1560,29 @@ def _add_head(box, receipt, row):
     flush_receipt(box, receipt)
 
 
+def _canary_gate(box):
+    """ROW A19: no client box converts before the operator box's five proofs.
+
+    Off unless the roll sets OC_CORE_CANARY=require (WS9 installs it after the
+    canary), so every existing fixture and every un-updated box is unchanged.
+    With it on, only the operator box itself, or a release that ships a valid
+    ``canary-approval.json``, may convert. Returns None or a refusal reason.
+    """
+    if str(os.environ.get("OC_CORE_CANARY") or "") != "require":
+        return None
+    canary = _opt("core_canary")
+    if canary is None:
+        return "canary module missing"
+    decision, why = canary.release_gate(box.root)
+    if decision in ("operator", "approved"):
+        return None
+    return "canary not proven: %s" % why
+
+
 def do_convert(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -1645,7 +1728,13 @@ def do_convert(box):
             if failure:
                 break
 
-    _config_write(box, _ensure_ceo)
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
@@ -1708,6 +1797,9 @@ def do_convert(box):
 
 
 def do_retire(box, only=None):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     if state.get(MARKER_KEY) != MARKER:
         print("%s retire-pending: add phase has not run (%s != %s)"
@@ -1848,6 +1940,16 @@ def do_rollback(box, remove_heads=False, only=None):
             st.pop(PHASE_KEY, None)
 
         _state_update(box, clear)
+    # Row A4: put the CEO's old name back when this conversion replaced it.
+    old_name = str(receipt.get("ceo_name_before") or "")
+    if old_name:
+        def unname(cfg, old_name=old_name):
+            entry = _entry(cfg, CEO_ID)
+            if isinstance(entry, dict):
+                entry["name"] = old_name
+            return True
+
+        _config_write(box, unname)
     receipt["rolledBackAt"] = True
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
