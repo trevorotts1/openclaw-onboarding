@@ -116,13 +116,21 @@ _normalize_celebration_audio() {
     return 1
   fi
   out=$(bash "$norm" "$video" 2>&1); rc=$?
+  # Receipts are written as plain assignment, never through --arg: the shared
+  # state_set wrapper forwards ONE jq argument, so "state_set --arg ..." would
+  # call jq with only --arg and lose the filter. jq's @json escapes the text.
+  # lib-closeout-state.sh resolves jq itself; call it by absolute path so the
+  # receipt is written even on a box whose PATH is stripped (skip state cleanly).
+  _jq="$(command -v jq 2>/dev/null || true)"
+  [[ -n "$_jq" ]] || _jq=/usr/bin/jq
+  _receipt_json() { "$_jq" -n --arg r "$1" '$r' 2>/dev/null || printf '""'; }
   if (( rc == 0 )); then
     log "INFO" "audio: $out"
-    state_set --arg r "$out" '.celebrationAudioNormalized = "ok" | .celebrationAudioReceipt = $r'
+    state_set ".celebrationAudioNormalized = \"ok\" | .celebrationAudioReceipt = $(_receipt_json "$out")"
     return 0
   fi
   log "ERROR" "audio: NOT normal -- ${out:-normalizer produced no receipt}; the video is NOT placed"
-  state_set --arg r "${out:-normalizer produced no receipt}" '.celebrationAudioNormalized = "failed" | .celebrationAudioReceipt = $r'
+  state_set ".celebrationAudioNormalized = \"failed\" | .celebrationAudioReceipt = $(_receipt_json "${out:-normalizer produced no receipt}")"
   return 1
 }
 # SK1-13: shared, concurrency-safe state_set (portable mkdir-mutex + stale-lock
