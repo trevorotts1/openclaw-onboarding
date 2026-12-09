@@ -1217,6 +1217,24 @@ if (( pending_count == 0 )) && (( stale_building_count == 0 )) \
   fi
 fi
 
+# ---- DEC8 WS21-b (row J3, "the client's own department head writes the custom SOPs") ----
+# queue-custom-authoring.py queues ONE Command Center card per custom department and
+# per owner procedure, assigned to that department's head, who writes the step-by-step
+# instructions in the owner's own words. Before this call the tool was referenced only
+# by itself and its own test: the tool shipped, nothing ever called it, so no box would
+# ever get those tasks. Called once per fire, only after a build has completed, right
+# after the HOP-4 buildCompletedAt stamp above. Idempotent (deterministic card ids,
+# INSERT OR IGNORE), so a later fire queues nothing new. Skipped when the file is absent
+# (an older install). A failure is logged and NEVER stops the build or the closeout.
+_QC_AUTHORING_SCRIPT="$SCRIPT_DIR/queue-custom-authoring.py"
+if [[ -n "$build_completed_at" ]] && [[ -f "$_QC_AUTHORING_SCRIPT" ]]; then
+  if ! python3 -B "$_QC_AUTHORING_SCRIPT" >>"$LOG_FILE" 2>&1; then
+    log "queue-custom-authoring: returned non-zero (non-fatal; the build and closeout are unaffected)"
+  else
+    log "queue-custom-authoring: custom-department and owner-procedure authoring cards queued to each department's head"
+  fi
+fi
+
 # Recompute closeout_dirty now that HOP-4 may have just set buildCompletedAt, so
 # this same fire can dispatch the [CLOSEOUT-RESUME] self-ping below.
 closeout_dirty=0
