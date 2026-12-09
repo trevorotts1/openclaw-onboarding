@@ -205,8 +205,15 @@ python3 - "$BOX/jobs.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 d = json.load(open(p, encoding="utf-8"))
+# Every desk family the update must leave alone (DEC8 WS17 X-RR: rr-repair-desk-*,
+# rr-check-*, rr-wake-*), plus a client job whose NAME CONTAINS the retired name
+# (a whole-name match must not touch it) and one whose name is a near-miss.
 for jid, name, expr in (("d1", "rr-repair-desk-poll", "*/1 * * * *"),
-                        ("d2", "rr-repair-desk-morning-summary", "0 7 * * *")):
+                        ("d2", "rr-repair-desk-morning-summary", "0 7 * * *"),
+                        ("d3", "rr-check-RR-261208-007-watch-20", "*/20 * * * *"),
+                        ("d4", "rr-wake-RR-261208-001", "0 6 * * *"),
+                        ("d5", "rescue-rr-box-poll-archive", "0 3 * * *"),
+                        ("d6", "rescue-rangers-poll-report", "0 4 * * *")):
     d["jobs"].append({"id": jid, "name": name, "enabled": True,
                       "schedule": {"kind": "cron", "expr": expr},
                       "payload": {"kind": "command", "command": "sh /desk/run.sh"},
@@ -214,11 +221,12 @@ for jid, name, expr in (("d1", "rr-repair-desk-poll", "*/1 * * * *"),
 json.dump(d, open(p, "w", encoding="utf-8"))
 PY
 run_wire
-[ "$(names_in_store "$BOX")" = "rr-repair-desk-morning-summary rr-repair-desk-poll" ] \
-  && pass "5a: both desk jobs SURVIVED (names match whole, never a pattern)" \
-  || fail "5a: the desk's jobs were touched" "$(names_in_store "$BOX")"
+_desk_want="rescue-rangers-poll-report rescue-rr-box-poll-archive rr-check-RR-261208-007-watch-20 rr-repair-desk-morning-summary rr-repair-desk-poll rr-wake-RR-261208-001"
+[ "$(names_in_store "$BOX")" = "$_desk_want" ] \
+  && pass "5a: every desk family and both near-miss names SURVIVED (whole-name match only)" \
+  || fail "5a: a job outside the retired names was touched" "$(names_in_store "$BOX")"
 rr028_argv_blocks "$BOX" | grep -q 'cron.rm' \
-  && fail "5b: a cron.rm was issued against the desk's jobs" \
+  && fail "5b: a cron.rm was issued against a job not named rescue-rr-box-poll / rescue-rangers-poll" \
   || pass "5b: no cron.rm was issued at all"
 
 # -----------------------------------------------------------------------------

@@ -1,4 +1,44 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.30 - 2026-12-09 - an old status is never read as today's stop; a parked build is never silent (DEC8 WS17-a)
+
+- `closeout-status.sh` marks a status written before the newest `run-closeout.sh`
+  on the box as `STALE (from <date>)`: on the STATUS line, in a NOTE line saying it
+  is not today's stop, and (when `buildCompletedAt` is unset) a TODAY line naming
+  the unfinished build. The old check is still printed; nothing is hidden or
+  written. With no timestamp on record no label is added.
+- `run-closeout.sh`: a box whose interview is complete but whose
+  `buildCompletedAt` is unset (or whose build is parked) for 24 hours or more no
+  longer logs "nothing to do" and exits silently. It tells the operator one line
+  and the owner one plain-words line, each recorded in `.unbuiltNotice` after the
+  send succeeds; a second run sends nothing, a failed send retries. Hours are
+  `ZHC_UNBUILT_NOTICE_HOURS` (default 24). The build state is never touched.
+- New test `scripts/test-closeout-unbuilt-notice.sh`; STALE cases added to
+  `scripts/test-closeout-status.sh`.
+- Handoff: the exact patch that makes the `buildCompletedAt` writer in
+  `resume-workforce-build.sh` count departments the way
+  `migrate-departments-to-ten.py --list-departments` does is in
+  `docs/dec8/WS17-to-WS21-hop4-department-count.patch` (that file is WS21's).
+
+## v13.2.29 - 2026-12-08 - closeout-status names the stop that actually stopped it (DEC8 WS17 row 30)
+
+- `closeout-status.sh` paired a `failed` status with whatever lay in
+  `closeoutBlockReason`, which can be a blocker an earlier run cleared. A failed
+  run now prints its own `closeoutFailureReason`, so the record names the check
+  that stopped it (the operator Mac read `preflight:Telegram` beside a stale
+  `S2: multimodal.enabled…` block reason). Reads only; nothing is written.
+- `scripts/smoke-test-provider-capabilities.sh` no longer writes
+  `closeoutStatus=blocked-provider-mismatch`: FIN-5 makes a probe result a
+  warning, never a stage-one stop. No setting is touched.
+## v13.2.29 - 2026-12-09 - a client who never got their celebration can be sent it (Order L7)
+
+- `run-closeout.sh --redeliver` existed and its acceptance fixture passed, but **nothing ever passed the flag**: `fleet-sweep-closeouts.sh --apply` invoked `run-closeout.sh` bare, both locally and over SSH, so per-client redelivery was hand-SSH only and the order was unreachable by any tool.
+- `scripts/fleet-sweep-closeouts.sh`: new `--redeliver` flag. On `--apply` the flag is passed straight through to `run-closeout.sh` (local mode and the fleet/SSH command both carry it), so a client whose closeout is incomplete is SENT the celebration from what is already in state — nothing is regenerated. Per client with `--box <name>`, or the whole manifest. Without `--apply` it prints which boxes would be sent and sends nothing. Without `--redeliver` the invoked command is unchanged (byte-for-byte the same as before), so no one is messaged unasked.
+- The gates stay in front of it: the redeliver block in `run-closeout.sh` sits after the build, interview-QC and department-floor gates and the already-done check (proven by `test-closeout-fin-a-delivery.sh` C7), so a box that fails those gates is never told its company is built.
+- `tests/unit/closeout-redeliver-reachable.test.sh`: 11 checks against the REAL sweep with a stub `run-closeout.sh` that records its argv — the flag is passed locally, NOT passed without `--redeliver`, dry run sends nothing, a mutation proof shows R1 is non-vacuous, and the fleet/SSH command carries the flag (and does not, without it). Wired into `qc-static.yml` so it runs on every change.
+## v13.2.29 - 2026-12-09 - one missing key skips only that item (DEC8 row L8)
+
+- `scripts/test-closeout-fin-a-delivery.sh`: new C9a (kie.ai key missing ONLY, Notion token present -> Notion still delivers), C9b (Notion token missing ONLY, kie.ai key present -> picture two and the video still deliver), and C9 MUT (mutating run-closeout back to "one missing key fails the whole closeout" IS caught). C1 only covered both keys missing at once, which the old fail-everything behaviour also passed. `run-closeout.sh` itself is unchanged: measured, it already skips only the affected legs (`:397-408`).
+
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 
 - The H3 celebration video came back with sound but far too quiet on a phone (mean about -40 dB). New `scripts/normalize-celebration-audio.sh` masters the audio to **-16 LUFS integrated** (peak -1.5 dBTP) with a two-pass EBU R128 `loudnorm`, re-measures the result with `ebur128`, and **refuses to replace the original** when the result lands outside -17.5..-14.5 LUFS. The video stream is copied (`-c:v copy`), never re-encoded. Idempotent by measurement, so an already-loud file is left alone.
