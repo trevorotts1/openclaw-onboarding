@@ -16,7 +16,9 @@ v1-v3, so a finished client flipped to "partial" (proved against the released
 v4 skips exactly those files, and only when the folder above them is a REAL
 department container. Every v1-v3 rule is byte-for-byte unchanged, so evidence
 recorded at an older version is re-checked exactly as before, and a tree with no
-head files hashes identically to the released code at every version.
+head files hashes identically to the released code at every version. v4 also
+skips SOUL.md/IDENTITY.md in the OLD flat general-task folder, so the v4 digest
+is identical before and after the ten-department regroup (WF-05 invariant).
 
 Standard library only; writes only under TMPDIR.
 """
@@ -200,17 +202,29 @@ class TestGeneralHeadHomeNeverFlips(unittest.TestCase):
         self.assertNotEqual(before, wc.artifact_digest(self.root, 4),
                             "v4 stopped hashing a specialty SOUL.md")
 
-    # 5. an old flat box is untouched ---------------------------------------
+    # 5. an old flat box: v1-v3 untouched; v4 skips the head home's SOUL/IDENTITY
+    #    too, so v4 is invariant across the ten-department regroup (WF-05). The
+    #    old flat-layout SOUL/IDENTITY counted at v1-v3 in the released code;
+    #    v4 defines them away in BOTH layouts, never mid-migration.
     def test_a_flat_layout_general_task_keeps_every_file(self):
         flat = self.base / "flat" / "departments"
         _write(flat / "general-task" / "01-role" / "SOP.md", "sop\n")
         _write(flat / "general-task" / "SOUL.md", "general task soul\n")
         _write(flat / "general-task" / "IDENTITY.md", "general task identity\n")
         released = _released_module(self.base)
-        for version in VERSIONS:
+        for version in (1, 2, 3):
             self.assertEqual(wc.artifact_digest(flat, version),
                              released.artifact_digest(flat, version),
                              "v%d changed the hash of an old flat-layout box" % version)
+        # v4: flat general-task SOUL/IDENTITY skipped, matching the regrouped
+        # operations-delivery/general-task skip -- migrate's dry copy passes.
+        before = wc.artifact_digest(flat, 4)
+        _write(flat / "general-task" / "SOUL.md", "different soul\n")
+        self.assertEqual(before, wc.artifact_digest(flat, 4),
+                         "v4 flat-layout general-task SOUL.md still counts; regroup would flip it")
+        _write(flat / "general-task" / "notes.md", "a real note\n")
+        self.assertNotEqual(before, wc.artifact_digest(flat, 4),
+                            "v4 dropped a non-head file from flat general-task")
 
     def test_only_the_exact_head_home_is_skipped(self):
         # Every other folder two levels under a department id keeps its head-named

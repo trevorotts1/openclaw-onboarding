@@ -165,6 +165,14 @@ def artifact_digest(root,version=DIGEST_VERSION):
                 if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
                 else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
                 if container:continue
+            # QC2 fix (WF-05 invariant): the SAME head-home skip in the OLD flat
+            # layout, where general-task sits at the top level -- SOUL.md and
+            # IDENTITY.md only. The other five already skip at v3+ via
+            # RUNTIME_FILE_NAMES. Without this, v4 changes across the
+            # ten-department regroup and migrate refuses on the dry copy.
+            if (version>=4 and len(rel.parts)==2 and path.name in ('SOUL.md','IDENTITY.md')
+                    and rel.parts[0] in {name for _dept,name in head_homes()}):
+                continue
             # F-02: drop the department segment ONLY when it really is a
             # container; a client folder that merely shares a department's
             # name keeps every one of its path parts.
