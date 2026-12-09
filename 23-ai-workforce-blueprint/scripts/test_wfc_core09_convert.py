@@ -77,7 +77,9 @@ def save(path, value):
 
 args = sys.argv[1:]
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
-    print("methods: health, agents.delete, agents.list")
+    # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
+    # while still offering `openclaw agents delete` (handled below).
+    print("Usage: openclaw gateway call [options] <method>")
     raise SystemExit(0)
 if args[:2] == ["gateway", "call"] and len(args) >= 3:
     method = args[2]
@@ -86,9 +88,18 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
         raise SystemExit(0)
     if method == "agents.delete":
         params = json.loads(args[args.index("--params") + 1])
+        if not isinstance(params, dict) or "agentId" not in params:
+            print("Gateway call failed: invalid agents.delete params: must have required property 'agentId'")
+            raise SystemExit(1)
         cfg = load(CFG)
         entries = (cfg.get("agents") or {}).get("entries") or {}
-        agent = params.get("id")
+        # The real schema is {agentId: NonEmptyString, deleteFiles?: bool}.
+        # A caller sending {"id": ...} gets invalid params, exactly like the
+        # live gateway. Never fall back to "id": that masked a real defect.
+        agent = params.get("agentId")
+        if not agent:
+            print("invalid params: agentId required")
+            raise SystemExit(1)
         if agent not in entries:
             print("not found")
             raise SystemExit(1)
@@ -102,6 +113,26 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
             save(JOBS, jobs)
         print("deleted")
         raise SystemExit(0)
+if args[:2] == ["agents", "delete"] and "--help" in args:
+    print("usage: openclaw agents delete [options] <id>\\n  --force  --json")
+    raise SystemExit(0)
+if args[:2] == ["agents", "delete"] and len(args) >= 3:
+    agent = args[2]
+    cfg = load(CFG)
+    entries = (cfg.get("agents") or {}).get("entries") or {}
+    if agent not in entries:
+        print("no such agent")
+        raise SystemExit(1)
+    del entries[agent]
+    cfg["bindings"] = [b for b in (cfg.get("bindings") or [])
+                       if str(b.get("agentId") or "") != agent]
+    save(CFG, cfg)
+    if JOBS and os.path.isfile(JOBS):
+        jobs = load(JOBS)
+        jobs = [j for j in jobs if str(j.get("agent") or j.get("agentId") or "") != agent]
+        save(JOBS, jobs)
+    print(json.dumps({"ok": True, "agentId": agent}))
+    raise SystemExit(0)
 if args[:2] == ["agents", "list"]:
     cfg = load(CFG)
     rows = [dict(v, id=k) for k, v in ((cfg.get("agents") or {}).get("entries") or {}).items()]
@@ -165,6 +196,11 @@ def key_order(path):
     raw = Path(path).read_text(encoding="utf-8")
     value = json.loads(raw)
     return list(value.keys())
+
+
+def roster_kept():
+    """The ids kept by name for one release (A1: they survive every fold)."""
+    return ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
 
 
 def build_tree(root, stub_dir):
@@ -287,6 +323,7 @@ class Converter(unittest.TestCase):
 
     def copy_tree(self, name):
         dst = self.tmp / name / ".openclaw"
+        shutil.rmtree(dst.parent, ignore_errors=True)  # two tests share a name
         shutil.copytree(self.base, dst)
         return dst
 
@@ -467,6 +504,38 @@ class Converter(unittest.TestCase):
         self.assertIn("openclaw-unavailable", line)
         self.assertEqual(sha_tree(root), before)
 
+    # ── c15 ─────────────────────────────────────────────────────────────────
+    def test_c15_delete_proof_reads_the_build_not_a_help_page(self):
+        """ROW A2: the real build prints no method names in `gateway call --help`.
+
+        The probe must pass on a build whose --help is usage only and whose
+        agents.delete answers "invalid ... required property 'agentId'" for
+        empty params (that is the measured OpenClaw 2026.12.5 answer), and the
+        real delete must send agentId, not id.
+        """
+        root = self.copy_tree("c15")
+        sys.path.insert(0, str(HERE))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cc15", str(CONVERTER))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(self.stub) + os.pathsep + old_path
+        os.environ["STUB_BOX"] = str(root)
+        try:
+            box = module.Box(root)
+            ok, detail = module._proof_agents_delete(box, box.st())
+            self.assertTrue(ok, detail)
+            self.assertIn("agents.delete", detail)
+            # The proof sent no real id: every agent is still on the roster.
+            self.assertIn("dept-graphics", self.entries(root))
+            # The delete path sends agentId (the closed schema rejects "id").
+            good, detail = module.gateway_delete("dept-podcast")
+            self.assertTrue(good, detail)
+            self.assertNotIn("dept-podcast", self.entries(root))
+        finally:
+            os.environ["PATH"] = old_path
+
     # ── c9 ──────────────────────────────────────────────────────────────────
     def test_c9_rollback_restores_entries_bindings_jobs(self):
         root = self.copy_tree("c9")
@@ -581,6 +650,49 @@ class Converter(unittest.TestCase):
         ids = [row.get("id") for row in receipt.get("added") or []]
         self.assertEqual(len(ids), len(set(ids)), "added recorded a head twice: %r" % (ids,))
 
+    # ── c15 ─────────────────────────────────────────────────────────────────
+    def test_c15_add_gives_each_head_its_own_files(self):
+        """A11: a head must get the files that tell it to work from SOPs.
+
+        On main, ``_head_own_files`` passed the department SLUG to
+        ``write_head_files``, which takes the table ROW. The AttributeError was
+        swallowed by a bare ``except``, so add printed ``STATUS=added`` while
+        every head folder held no IDENTITY.md, SOUL.md or MEMORY.md -- heads
+        that exist but are never told to use the procedures, skills and
+        personas. This asserts the files exist and name the department's
+        procedure and persona duties.
+        """
+        root = self.copy_tree("c17")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "add")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=added", proc.stdout, proc.stdout + proc.stderr)
+        receipt = json.loads((root / "workspace" / ".core-company-convert.receipt.json")
+                             .read_text())
+        added = receipt.get("added") or []
+        self.assertGreaterEqual(len(added), 1, "no head recorded")
+        checked = 0
+        for row in added:
+            workspace = Path(str(row.get("entry", {}).get("workspace") or ""))
+            self.assertTrue(workspace.is_dir(), "head %s has no workspace" % row.get("id"))
+            for leaf in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+                self.assertTrue((workspace / leaf).is_file(),
+                                "A11: head %s missing %s" % (row.get("id"), leaf))
+            identity = (workspace / "IDENTITY.md").read_text(encoding="utf-8")
+            soul = (workspace / "SOUL.md").read_text(encoding="utf-8")
+            name = str(row.get("entry", {}).get("name") or "")
+            self.assertTrue(identity.startswith("# " + name),
+                            "A11: %s IDENTITY first line: %r"
+                            % (row.get("id"), identity.splitlines()[0] if identity else ""))
+            self.assertIn("procedure", soul.lower(),
+                          "A11: %s SOUL never tells the head to use its procedures"
+                          % row.get("id"))
+            self.assertIn("persona", soul.lower(),
+                          "A11: %s SOUL never tells the head to use its personas"
+                          % row.get("id"))
+            checked += 1
+        self.assertGreaterEqual(checked, 1, "A11: no head folder found to check")
+
     # ── c14 ─────────────────────────────────────────────────────────────────
     def test_c14_kill_between_delete_and_flush_still_rolls_back_that_agent(self):
         """Item 14: undo restores every folded agent, including a crash window.
@@ -614,6 +726,69 @@ class Converter(unittest.TestCase):
                          "the restored entry is not the one recorded")
         self.assertEqual(self.bindings(root), before_bindings)
 
+
+    # ── c16 (A1) ────────────────────────────────────────────────────────────
+    def test_c16_a_client_box_ends_at_about_fifteen_agents(self):
+        """A1: "about 15 agents per box, a core group of agents not 50".
+
+        Two defects stopped this on every real box, both measured on the
+        operator Mac's own OpenClaw 2026.12.5 build on 2026-12-09:
+
+        (1) ``_proof_agents_delete`` read ``openclaw gateway call --help`` for
+            the string ``agents.delete``. The real build prints only
+            ``health/status/system-presence/cron.*`` there, so every box was
+            ``retire-pending reason=unsupported`` forever and no agent moved.
+        (2) ``gateway_delete`` sent ``{"id": ...}``; the real gateway schema is
+            ``{agentId: NonEmptyString, deleteFiles?: boolean}``, so every
+            delete call was invalid params.
+
+        The stub now mirrors both facts (no ``agents.delete`` in
+        ``gateway call --help``; ``agentId`` required; ``openclaw agents
+        delete`` exists), so the test goes RED on main and GREEN on the branch.
+        """
+        root = self.copy_tree("c16")
+        self.set_jobs([])
+        # A client-shaped box: no operator desk, no client-only dept- agents,
+        # only shipped specialties — 16 agents plus 3 kept by name.
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        entries = cfg["agents"]["entries"]
+        for drop in ("buzz", "dept-rescue-rangers", "dept-zebra"):
+            entries.pop(drop, None)
+        keep = set(roster_kept()) | {"main", "dept-general-task"}
+        sys.path.insert(0, str(HERE))
+        import core_roster
+        shipped = core_roster.shipped_agent_ids()
+        for agent_id in list(entries):
+            if agent_id.startswith("dept-") and agent_id not in shipped and agent_id not in keep:
+                entries.pop(agent_id)
+        cfg["bindings"] = [b for b in cfg.get("bindings") or []
+                           if b.get("agentId") in entries]
+        write_json(cfg_path, cfg)
+        start = len(entries)
+        self.assertGreater(start, 15, "the fixture starts bigger than a core company")
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        line = self.last_status(proc)
+        self.assertIn("STATUS=consolidated", line, proc.stdout)
+        after = self.entries(root)
+        self.assertEqual(len(after), 15,
+                         "A1: a client box must end at about 15 agents, got %d: %s"
+                         % (len(after), sorted(after)))
+        for agent_id in sorted(after):
+            self.assertTrue(
+                agent_id == "main" or agent_id == "dept-general-task"
+                or agent_id in roster_kept()
+                or agent_id in {h["id"] for h in core_roster.roster(
+                    json.loads((root / "workspace" / ".workforce-build-state.json")
+                               .read_text()), config=cfg)["heads"]},
+                "A1: leftover agent %s is not a head, the CEO or a kept agent" % agent_id)
+        # The two defects, directly: the delete happened through a path the
+        # real build offers, and the gateway call carried agentId.
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        self.assertTrue(receipt.get("retired"))
+        self.assertTrue(all(r.get("done") for r in receipt["retired"]))
 
     # ── c4 ──────────────────────────────────────────────────────────────────
     def grow_to(self, root, target):
@@ -691,6 +866,70 @@ class Converter(unittest.TestCase):
         proc = self.run_conv(root)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("STATUS=consolidated", self.last_status(proc))
+
+
+class HeadMemoryPaths(unittest.TestCase):
+    """ROW A21 (check E4): a head can search EVERY specialty memory under it.
+
+    The order is "each head can search its specialties' memory". Check E4's
+    pass line is "every path covered" -- every ``MEMORY.md`` and ``memory/``
+    folder under the department folder, at any depth: on a real box a
+    specialty keeps its roles two or three folders down
+    (``creative-media/video/02-video-editor/MEMORY.md``). A direct-children
+    scan covers 112 of the 989 memory objects on the operator Mac, so the
+    deep rows below are the rows that separate main from the fix.
+    """
+
+    def test_a21_head_covers_nested_specialty_memory(self):
+        tmp = Path(tempfile.mkdtemp(prefix="core-a21-"))
+        stub = tmp / "bin"
+        stub.mkdir()
+        root = build_tree(tmp / "box" / ".openclaw", stub)
+        depts = root / "workspace" / "departments"
+        # Two-and-three-deep specialty roles, the shape a real box carries.
+        nested = depts / "creative-media" / "video" / "02-video-editor"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "MEMORY.md").write_text("# video editor memory\n", encoding="utf-8")
+        (nested / "memory").mkdir(exist_ok=True)
+        (nested / "memory" / "note.md").write_text("editor note\n", encoding="utf-8")
+        deeper = depts / "marketing-growth" / "anthology" / "director-of-anthology"
+        deeper.mkdir(parents=True, exist_ok=True)
+        (deeper / "MEMORY.md").write_text("# anthology memory\n", encoding="utf-8")
+        # The head's own root memory is the head's, never one of its specialties'.
+        (depts / "creative-media" / "MEMORY.md").write_text("# head memory\n",
+                                                            encoding="utf-8")
+        # An old-layout link inside the department must not double-list a file.
+        legacy = depts / "creative-media" / "legacy-video"
+        try:
+            legacy.symlink_to(depts / "creative-media" / "video", target_is_directory=True)
+        except OSError:
+            legacy = None
+        env = dict(os.environ)
+        env["HOME"] = str(tmp / "box")
+        env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+        env["STUB_BOX"] = str(root)
+        env["STUB_JOBS"] = str(stub / "jobs.json")
+        write_json(stub / "jobs.json", [])
+        proc = subprocess.run(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root),
+             "--apply", "--phase", "convert"],
+            capture_output=True, text=True, timeout=180, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries = json.loads((root / "openclaw.json").read_text())["agents"]["entries"]
+        paths = (((entries.get("dept-creative-media") or {}).get("memory") or {})
+                 .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(nested / "MEMORY.md"), paths, paths)
+        self.assertIn(str(nested / "memory"), paths, paths)
+        anthology = (((entries.get("dept-marketing-growth") or {}).get("memory") or {})
+                     .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(deeper / "MEMORY.md"), anthology, anthology)
+        self.assertNotIn(str(depts / "creative-media" / "MEMORY.md"), paths,
+                         "the head's own memory must not be listed as a specialty's")
+        self.assertEqual(len(paths), len(set(paths)), "a symlink double-listed a path")
+        if legacy is not None:
+            self.assertFalse([p for p in paths if "/legacy-video/" in p],
+                             "a symbolic link was followed into the extra paths")
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class StatusLine(unittest.TestCase):

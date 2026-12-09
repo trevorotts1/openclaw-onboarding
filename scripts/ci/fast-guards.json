@@ -818,7 +818,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    },
    "pull_request": {
@@ -832,7 +833,8 @@
      "61-loop-protection-system/config/thresholds.json",
      "61-loop-protection-system/config/signatures.json",
      "tests/unit/fail-closed-doctrine-gate.test.sh",
-     ".github/workflows/fail-closed-doctrine-gate.yml"
+     ".github/workflows/fail-closed-doctrine-gate.yml",
+     "tests/unit/loop-silence-detector.test.py"
     ]
    }
   }
@@ -1362,6 +1364,36 @@
    "pull_request": {
     "branches": null,
     "paths": null
+   }
+  }
+ },
+ {
+  "name": "no-home-delete-guard",
+  "was": "(new, R21)",
+  "script": "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+     "tests/unit/no-home-delete.test.sh",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "77-council-of-wise-elders/scripts/tests/ensure-cc-access-bypass.test.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+     "tests/unit/no-home-delete.test.sh",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "77-council-of-wise-elders/scripts/tests/ensure-cc-access-bypass.test.sh"
+    ]
    }
   }
  },
@@ -3899,6 +3931,8 @@
      "update-skills.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
      "32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh",
+     "32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh",
+     "32-command-center-setup/scripts/test_materialize_client_name_kept.py",
      "23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh",
      "tests/unit/test_ceo_*.py",
      ".github/workflows/ceo-fallback-execution-guard.yml"
@@ -4960,7 +4994,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    },
    "pull_request": {
@@ -4980,7 +5015,8 @@
      "scripts/oc-schema-migrate.py",
      "tests/unit/burn-guard.test.sh",
      "tests/unit/workshop-mode-compat.test.sh",
-     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml"
+     ".github/workflows/hardening-and-fleet-standards-exec-guard.yml",
+     "tests/unit/row-g8-plain-stop-message-stamped.test.sh"
     ]
    }
   }
@@ -5109,6 +5145,38 @@
      "scripts/bump-version.sh",
      "scripts/check-doc-currency-guards.sh",
      ".github/workflows/launch-family-seams.yml"
+    ]
+   }
+  }
+ },
+ {
+  "name": "later-list-guard",
+  "was": "later-list-guard.yml",
+  "script": "scripts/ci/fast-guards.d/later-list-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "LATER.md",
+     "tests/unit/later-list-industry-pack.test.py",
+     "23-ai-workforce-blueprint/scripts/answers_to_config.py",
+     "23-ai-workforce-blueprint/scripts/update-interview-state.sh",
+     "scripts/ci/fast-guards.d/later-list-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "LATER.md",
+     "tests/unit/later-list-industry-pack.test.py",
+     "23-ai-workforce-blueprint/scripts/answers_to_config.py",
+     "23-ai-workforce-blueprint/scripts/update-interview-state.sh",
+     "scripts/ci/fast-guards.d/later-list-guard.sh"
     ]
    }
   }
@@ -6471,6 +6539,131 @@
      "37-zhc-closeout/scripts/send-telegram-celebration.sh",
      "37-zhc-closeout/scripts/upload-ghl-media.sh",
      "37-zhc-closeout/scripts/test-celebration-audio-loudness.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "sop-files-home",
+  "was": "(new, WS12 2026-12-08)",
+  "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups.d/**",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "23-ai-workforce-blueprint/department-groups/**",
+     "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+     "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/42-personal-assistant-library/**",
+     "23-ai-workforce-blueprint/department-groups/*/universal-sops/**",
+     "23-ai-workforce-blueprint/scripts/sop_files_home.py",
+     "23-ai-workforce-blueprint/scripts/sop_inventory.py",
+     "23-ai-workforce-blueprint/scripts/sop_path_alias.py",
+     "23-ai-workforce-blueprint/scripts/sop_zero_loss.py",
+     "23-ai-workforce-blueprint/scripts/test_sop_files_home.py",
+     "23-ai-workforce-blueprint/templates/role-library/**",
+     "42-personal-assistant-library/**",
+     "scripts/ci/fast-guards.d/sop-files-home.sh",
+     "scripts/ci/fast-guards.json",
+     "universal-sops/**"
+    ]
+   }
+  }
+ },
+ {
+  "name": "dec9-n6-retired-shared-utils-guard",
+  "was": "(new, order N6 2026-12-09)",
+  "script": "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/reconcile-orphan-shared-utils.py",
+     "shared-utils/_retired-shared-utils.json",
+     "shared-utils/gen-retired-shared-utils-ledger.py",
+     "shared-utils/test_reconcile_orphan_shared_utils.py",
+     "tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh",
+     "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+     "update-skills.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/reconcile-orphan-shared-utils.py",
+     "shared-utils/_retired-shared-utils.json",
+     "shared-utils/gen-retired-shared-utils-ledger.py",
+     "shared-utils/test_reconcile_orphan_shared_utils.py",
+     "tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh",
+     "scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh",
+     "update-skills.sh"
+    ]
+   }
+  }
+ }
+,
+ {
+  "name": "cc-paths-single-resolver",
+  "was": "cc-paths-single-resolver-guard.yml",
+  "script": "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/cc_paths.py",
+     "tests/unit/cc-paths.test.py",
+     "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+     "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/cc_paths.py",
+     "tests/unit/cc-paths.test.py",
+     "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+     "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
     ]
    }
   }

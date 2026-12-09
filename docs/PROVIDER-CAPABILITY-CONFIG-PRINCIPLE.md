@@ -113,8 +113,11 @@ Runs ON the client's box with the client's own API credentials. Fails loud on:
 - (S4) Memory search throws (multimodal adapter throw or embedding provider failure)
 
 On any failure:
-- Sets `closeoutStatus = blocked-provider-mismatch` in `.workforce-build-state.json`
-- Sends a Telegram alert to the operator
+- Records the mismatch as a WARNING in the log and the operator summary. It does
+  NOT write `closeoutStatus`: a probe result is never a stage-one stop (FIN-5,
+  DEC8 WS17). Before this, a finished box's record could read `failed` on a check
+  finalization does not need.
+- Sends a Telegram alert to the operator when an operator chat is configured
 
 Wired as Gate B7 in `37-zhc-closeout/scripts/run-closeout.sh` (runs before any
 generation begins).

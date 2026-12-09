@@ -9,7 +9,12 @@
 #   (c) Capability mismatch: an agent enables a feature (multimodal embeddings)
 #       that the configured embedding provider cannot actually support.
 #
-# On failure: sets closeoutStatus=blocked-provider-mismatch + alerts operator.
+# On failure: warns the operator and names the mismatch in the log. It does NOT
+# write closeoutStatus (DEC8 WS17 / FIN-5): this probe is a per-message health
+# check and a per-build preflight, and a probe result is a warning, never a stage
+# one stop. Writing blocked-provider-mismatch here is what made a finished box's
+# record read `failed` on a check finalization does not need, and it left the
+# stale block reason in place after the real failure moved on.
 #
 # Usage:
 #   bash smoke-test-provider-capabilities.sh
@@ -22,12 +27,13 @@
 #
 # Exit codes:
 #   0  — all checks pass
-#   1  — one or more checks FAILED (FATAL: do not proceed with closeout)
+#   1  — one or more checks FAILED (the operator is warned; nothing is blocked:
+#        FIN-5, a probe result is never a stage-one stop)
 #
 # Environment (read from openclaw.json; override via env vars for testing):
 #   SMOKE_OC_CONFIG         — override path to openclaw.json
 #   SMOKE_OPERATOR_CHAT_ID  — override operator Telegram chat ID
-#   SMOKE_STATE_FILE        — override path to .workforce-build-state.json
+#   SMOKE_STATE_FILE        — accepted for old callers; unused (this check writes no state)
 #
 # PROVIDER CAPABILITY MAP (TEXT_ONLY providers: multimodal.enabled MUST be false)
 #
@@ -112,49 +118,15 @@ fi
 
 _info "config: $OC_CONFIG"
 
-# ─── State file (for blocked-provider-mismatch writes) ───────────────────────
-
-STATE_FILE="${SMOKE_STATE_FILE:-}"
-if [ -z "$STATE_FILE" ]; then
-  OC_ROOT="$(dirname "$(dirname "$OC_CONFIG")")"
-  # Try the standard locations
-  for _cand in \
-    "${OC_ROOT}/.openclaw/workspace/.workforce-build-state.json" \
-    "${OC_ROOT}/workspace/.workforce-build-state.json" \
-    "$HOME/.openclaw/workspace/.workforce-build-state.json" \
-    "/data/.openclaw/workspace/.workforce-build-state.json"; do
-    [ -f "$_cand" ] && STATE_FILE="$_cand" && break
-  done
-fi
-
-# ─── State writer: the ONE state protocol (lib-workforce-state.sh) ────────────
-# closeoutStatus/closeoutBlockReason are written through workforce_state_set
-# (jq mode holds the lock across read/filter/replace), never a bare jq + mv here.
-_SMOKE_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_SMOKE_STATE_LIB="$_SMOKE_SCRIPT_DIR/../23-ai-workforce-blueprint/scripts/lib-workforce-state.sh"
-_SMOKE_STATE_LIB_OK=0
-if [ -f "$_SMOKE_STATE_LIB" ]; then
-  # shellcheck source=/dev/null
-  if . "$_SMOKE_STATE_LIB" 2>/dev/null && declare -F workforce_state_set >/dev/null 2>&1; then
-    _SMOKE_STATE_LIB_OK=1
-  fi
-fi
-
+# ─── Probe result is a warning (never a state write) ─────────────────────────
 _state_set_blocked() {
+  # FIN-5 (DEC8 WS17): a probe result is a WARNING, never a stage-one stop. The
+  # one thing this keeps is the reason, recorded where the operator summary reads
+  # it, so the mismatch is still named on the box. closeoutStatus is never
+  # written: a health probe must not be able to mark a finished client failed.
   local reason="$1"
-  if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-    _warn "state not written: no build-state file to update (closeoutStatus=blocked-provider-mismatch not set)"
-    return 0
-  fi
-  if [ "$_SMOKE_STATE_LIB_OK" != "1" ]; then
-    _warn "state not written: lib-workforce-state.sh could not be sourced from $_SMOKE_STATE_LIB"
-    return 0
-  fi
-  if ! workforce_state_set "$STATE_FILE" \
-      '.closeoutStatus = "blocked-provider-mismatch" | .closeoutBlockReason = $reason' \
-      --arg reason "$reason" >/dev/null 2>&1; then
-    _warn "state not written: workforce_state_set failed for $STATE_FILE"
-  fi
+  _warn "provider capability: $reason"
+  _warn "this check changes no setting; fix memorySearch config in openclaw.json and re-run it"
 }
 
 _operator_alert() {
