@@ -1,4 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - celebration video audio at phone loudness (ORDER 4, decision C)
+
+- New `scripts/normalize-celebration-audio.sh`: two-pass ffmpeg loudnorm brings a celebration video's audio to about -16 LUFS (true peak -1.5 dBTP) before it is sent. Picture is never re-encoded (`-c:v copy`); idempotent (already within 2 LU -> byte-identical no-op, so `--redeliver` never re-encodes); fail-open (no audio / silent / missing file / missing ffmpeg / failed re-encode all leave the original intact and report `STATUS=`).
+- Wired on all three paths into a send: `generate-celebration-video.sh` normalizes right after the MP4 is placed and BEFORE `celebrationVideoUrl`/`celebrationVideoLocalPath` are written; `send-telegram-celebration.sh` msg 4 normalizes `VIDEO_LOCAL` before `send_video`; `run-closeout.sh` `_zhc_stage_send` normalizes before every send (covers `--redeliver` and the stage-two video message).
+- New `scripts/test-normalize-celebration-audio.sh` (real ffmpeg, offline): call sites + ordering, a -40 dBFS clip lands within -16 +/- 2.5 LUFS by loudnorm's own measurement, video stream untouched, second run byte-identical, no-audio/missing fail open. Runs in the QC static workflow.
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
