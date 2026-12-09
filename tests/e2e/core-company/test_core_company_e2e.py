@@ -357,11 +357,13 @@ class PeakSampler(threading.Thread):
         super().__init__(daemon=True)
         self.config_path = Path(config_path)
         self.peak = 0
-        self._stop = threading.Event()
+        # Not `_stop`: that name is Thread._stop(), which join() calls on
+        # Python 3.12 and earlier; an Event there crashes every stop().
+        self._halt = threading.Event()
         self._started_at = time.time()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 count = len(entries_of(read_json(self.config_path)))
                 self.peak = max(self.peak, count)
@@ -375,7 +377,7 @@ class PeakSampler(threading.Thread):
             pass
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
         self.join(timeout=5)
 
 
