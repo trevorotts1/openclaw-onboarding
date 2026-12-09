@@ -216,6 +216,12 @@ class Canary(unittest.TestCase):
         conv = _load(CONVERTER, "row_a19_converter")
         self.assertTrue(hasattr(conv, "_canary_gate"),
                         "the converter carries no canary gate: red on main")
+        # Every mutating phase must consult the gate, not only convert:
+        # --phase add and --phase retire are separate dispatch paths.
+        self.assertEqual(
+            CONVERTER.read_text(encoding="utf-8").count(
+                "canary_refusal = _canary_gate(box)"), 3,
+            "do_convert, do_add and do_retire must each consult the gate")
         client = _box(self.tmp / "t7cl", operator=False)
         box = conv.Box(client)
         mod = os.environ.get("OC_CORE_CANARY")

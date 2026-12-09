@@ -1150,6 +1150,9 @@ def _before_copy(box, receipt):
 
 
 def do_add(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -1709,6 +1712,9 @@ def do_convert(box):
 
 
 def do_retire(box, only=None):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     if state.get(MARKER_KEY) != MARKER:
         print("%s retire-pending: add phase has not run (%s != %s)"
