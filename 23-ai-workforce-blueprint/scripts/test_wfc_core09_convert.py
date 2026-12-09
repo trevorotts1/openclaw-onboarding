@@ -480,7 +480,7 @@ class Converter(unittest.TestCase):
         empty params (that is the measured OpenClaw 2026.12.5 answer), and the
         real delete must send agentId, not id.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c15a")
         sys.path.insert(0, str(HERE))
         import importlib.util
         spec = importlib.util.spec_from_file_location("cc15", str(CONVERTER))
