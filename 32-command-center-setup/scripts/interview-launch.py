@@ -400,7 +400,10 @@ def invite(path, root):
     if not all(expected.values()) or origin.get('verified') is not True or origin.get('protocol')!='interview-launch.v1' or any(origin.get(k)!=v for k,v in expected.items()):
         raise ValueError('invitation requires the exact authenticated public-origin receipt')
     verification=state.get('commandCenterTenantVerification') or {}
-    if verification.get('ready') is not True or any(verification.get(k)!=v for k,v in expected.items()):
+    # LINK-E: the FORM's answer, not the runtime's. A box whose persona catalog
+    # or interviewer model is not provisioned yet still hands the client the
+    # interview link; `formAdmits` carries that answer forward from the probe.
+    if (verification.get('formAdmits') if 'formAdmits' in verification else verification.get('ready')) is not True or any(verification.get(k)!=v for k,v in expected.items()):
         raise ValueError('invitation requires current tenant/interview prerequisites')
     receipt_path=Path(path).parent/'company-discovery/.interview-link-sends.log.receipt.json'
     def accepted():
