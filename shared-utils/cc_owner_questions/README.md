@@ -18,6 +18,11 @@ python3 cc_owner_questions.py answer --ref Q-ABC123 --text "<client reply, verba
 `--chat-id` and a bare message id are joined into `<channel>:<chat id>:<message id>`, the form the Command Center
 requires. A reference already in that form (`telegram:<chat id>:<message id>`) is passed through.
 
+`reply` is the one door for a client reply. A `Q-XXXXXX` item posts a question answer; an approval item posts an
+approval decision; a paused card (code `T-XXXXXX`, the fan-out's own code) posts to the card's own resume door,
+`POST /api/tasks/<id>/resume` — the Command Center's one blocked-owner answer path. A `T-` item never approves
+money or publishing: those carry their own approval kinds and only travel the approval door.
+
 `match` prints the `Q-XXXXXX` code when the message contains one; otherwise, when exactly one question is
 open, prints `single-open <ref> <question>` so the agent can confirm; otherwise `none` or `ambiguous N open`
 (exit 1).

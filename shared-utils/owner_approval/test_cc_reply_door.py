@@ -47,7 +47,20 @@ QUESTIONS = [{"id": "uuid-0001-aaaa", "task_id": "t1", "task_title": "Landing pa
               "short_code": "Q-ABC123", "question": "Is this for new clients?",
               "recommendation": "Yes, target new clients.", "asked_at": SINCE}]
 
-STATE = {"attention": None, "questions": QUESTIONS, "posts": [], "attention_missing": False}
+STATE = {"attention": None, "questions": QUESTIONS, "posts": [], "attention_missing": False,
+         "resume_conflict": False}
+
+# ROW-G3: a card paused waiting on the owner, with no question to answer. The
+# code is the fan-out's own `T-<id>` code (attention.ts source 6, trust-engine.ts).
+BLOCKED_ITEM = {
+    "key": "blocked:task-b-1", "source": "blocked", "code": "T-ABC123",
+    "title": "Owner blocked card",
+    "text": ("One card is paused waiting on you.\n"
+             "Best next step: open the card and resume it.\nCode: T-ABC123"),
+    "plain_ok": True, "plain_problems": [],
+    "actions": [{"label": "Open the card", "href": "/tasks/all?task=task-b-1"}],
+    "link": "/tasks/all?task=task-b-1", "since": SINCE,
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -80,6 +93,15 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("decision") == "approve":
                 return self._send(200, {"status": "approved", "approval_id": "apr_test12345"})
             return self._send(200, {"status": "changes_requested"})
+        if self.path.endswith("/resume"):
+            if STATE.get("resume_cas_conflict"):
+                # The route's other 409: CAS_CONFLICT while the card is STILL
+                # blocked. This answer did not land; it is not success.
+                return self._send(409, {"error": "concurrent write", "code": "CAS_CONFLICT"})
+            if STATE["resume_conflict"]:
+                # The route's own answer when the card already left blocked.
+                return self._send(409, {"error": "Only blocked tasks can be resumed"})
+            return self._send(200, {"success": True, "task": {"id": "task-b-1", "status": "backlog"}})
         self._send(404, raw=b"<html>not found</html>")
 
 
@@ -98,7 +120,8 @@ class Base(unittest.TestCase):
         os.environ.update(HOME=self.home, MC_API_TOKEN="tok_test",
                           CC_OWNER_QUESTIONS_URL="http://127.0.0.1:%d" % self.srv.server_port)
         STATE.update(attention={"count": 2, "items": [QUESTION_ITEM, APPROVAL_ITEM]},
-                     questions=QUESTIONS, posts=[], attention_missing=False)
+                     questions=QUESTIONS, posts=[], attention_missing=False,
+                     resume_conflict=False, resume_cas_conflict=False)
 
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
@@ -216,6 +239,85 @@ class Reply(Base):
         self.assertEqual(code, 9)
         self.assertEqual(STATE["posts"], [])
         self.assertIn("/campaigns/c1", err)
+
+
+class BlockedCard(Base):
+    """ROW-G3 — a reply of "YES T-XXXX" answers a card paused waiting on the owner.
+
+    On main the wait list never carries the card, so `reply` answers "Nothing is
+    waiting on the client, so there is no reply door for this message." On the
+    branch the card is on the list under the fan-out's own T- code and the reply
+    reaches the card's own resume door (the Command Center's one blocked-owner
+    answer path) with the owner's exact words.
+    """
+
+    def test_yes_t_code_finds_the_card_and_reaches_its_resume_door(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        code, out, _ = self.reply("YES T-ABC123")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(STATE["posts"]), 1)
+        path, body, auth = STATE["posts"][0]
+        self.assertEqual(path, "/api/tasks/task-b-1/resume")
+        self.assertEqual(body["answer"], "YES T-ABC123")
+        self.assertEqual(body["source"], "owner_chat")
+        self.assertTrue(auth.startswith("Bearer "))
+        self.assertIn("T-ABC123", out)
+        self.assertIn("back in the queue", out)
+
+    def test_the_card_id_comes_from_the_link_when_the_key_is_absent(self):
+        item = dict(BLOCKED_ITEM, key="")
+        STATE["attention"] = {"count": 1, "items": [item]}
+        code, _, _ = self.reply("YES T-ABC123")
+        self.assertEqual(code, 0)
+        self.assertEqual(STATE["posts"][0][0], "/api/tasks/task-b-1/resume")
+
+    def test_an_item_with_no_usable_card_id_is_refused_not_guessed(self):
+        item = dict(BLOCKED_ITEM, key="blocked:", link="/tasks/all")
+        STATE["attention"] = {"count": 1, "items": [item]}
+        code, _, err = self.reply("YES T-ABC123")
+        self.assertEqual(code, 9)
+        self.assertEqual(STATE["posts"], [])
+        self.assertIn("/tasks/all", err)
+
+    def test_a_blocked_card_never_decides_an_approval(self):
+        # A paused card and a pending approval on one list: the approval is chosen
+        # by its own code and travels the approval door; the card's code travels
+        # the resume door. Neither path can stand in for the other.
+        STATE["attention"] = {"count": 2, "items": [BLOCKED_ITEM, APPROVAL_ITEM]}
+        code, _, _ = self.reply("YES T-ABC123")
+        self.assertEqual(code, 0)
+        self.assertEqual([p[0] for p in STATE["posts"]], ["/api/tasks/task-b-1/resume"])
+        self.assertNotIn("decision", STATE["posts"][0][1])
+
+    def test_a_card_already_moving_is_success_not_an_error(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        STATE["resume_conflict"] = True
+        code, out, _ = self.reply("YES T-ABC123")
+        self.assertEqual(code, 0)
+        self.assertIn("already moving", out)
+
+    def test_a_cas_conflict_while_still_blocked_is_not_success(self):
+        # The route's second 409: code CAS_CONFLICT, card still blocked, this
+        # answer did not land. Reporting it as success would lose the answer.
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        STATE["resume_cas_conflict"] = True
+        code, _, err = self.reply("YES T-ABC123")
+        self.assertEqual(code, 6)
+        self.assertIn("still paused", err)
+        self.assertIn("did not land", err)
+
+    def test_an_explicit_no_leaves_the_card_paused(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        code, _, err = self.reply("NO T-ABC123")
+        self.assertEqual(code, 9)
+        self.assertEqual(STATE["posts"], [])
+        self.assertIn("paused", err)
+
+    def test_a_not_yet_reply_leaves_the_card_paused(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        code, _, _ = self.reply("not yet T-ABC123")
+        self.assertEqual(code, 9)
+        self.assertEqual(STATE["posts"], [])
 
 
 class Contract(Base):
