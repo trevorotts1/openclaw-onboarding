@@ -798,6 +798,70 @@ class Converter(unittest.TestCase):
         self.assertIn("STATUS=consolidated", self.last_status(proc))
 
 
+class HeadMemoryPaths(unittest.TestCase):
+    """ROW A21 (check E4): a head can search EVERY specialty memory under it.
+
+    The order is "each head can search its specialties' memory". Check E4's
+    pass line is "every path covered" -- every ``MEMORY.md`` and ``memory/``
+    folder under the department folder, at any depth: on a real box a
+    specialty keeps its roles two or three folders down
+    (``creative-media/video/02-video-editor/MEMORY.md``). A direct-children
+    scan covers 112 of the 989 memory objects on the operator Mac, so the
+    deep rows below are the rows that separate main from the fix.
+    """
+
+    def test_a21_head_covers_nested_specialty_memory(self):
+        tmp = Path(tempfile.mkdtemp(prefix="core-a21-"))
+        stub = tmp / "bin"
+        stub.mkdir()
+        root = build_tree(tmp / "box" / ".openclaw", stub)
+        depts = root / "workspace" / "departments"
+        # Two-and-three-deep specialty roles, the shape a real box carries.
+        nested = depts / "creative-media" / "video" / "02-video-editor"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "MEMORY.md").write_text("# video editor memory\n", encoding="utf-8")
+        (nested / "memory").mkdir(exist_ok=True)
+        (nested / "memory" / "note.md").write_text("editor note\n", encoding="utf-8")
+        deeper = depts / "marketing-growth" / "anthology" / "director-of-anthology"
+        deeper.mkdir(parents=True, exist_ok=True)
+        (deeper / "MEMORY.md").write_text("# anthology memory\n", encoding="utf-8")
+        # The head's own root memory is the head's, never one of its specialties'.
+        (depts / "creative-media" / "MEMORY.md").write_text("# head memory\n",
+                                                            encoding="utf-8")
+        # An old-layout link inside the department must not double-list a file.
+        legacy = depts / "creative-media" / "legacy-video"
+        try:
+            legacy.symlink_to(depts / "creative-media" / "video", target_is_directory=True)
+        except OSError:
+            legacy = None
+        env = dict(os.environ)
+        env["HOME"] = str(tmp / "box")
+        env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+        env["STUB_BOX"] = str(root)
+        env["STUB_JOBS"] = str(stub / "jobs.json")
+        write_json(stub / "jobs.json", [])
+        proc = subprocess.run(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root),
+             "--apply", "--phase", "convert"],
+            capture_output=True, text=True, timeout=180, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries = json.loads((root / "openclaw.json").read_text())["agents"]["entries"]
+        paths = (((entries.get("dept-creative-media") or {}).get("memory") or {})
+                 .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(nested / "MEMORY.md"), paths, paths)
+        self.assertIn(str(nested / "memory"), paths, paths)
+        anthology = (((entries.get("dept-marketing-growth") or {}).get("memory") or {})
+                     .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(deeper / "MEMORY.md"), anthology, anthology)
+        self.assertNotIn(str(depts / "creative-media" / "MEMORY.md"), paths,
+                         "the head's own memory must not be listed as a specialty's")
+        self.assertEqual(len(paths), len(set(paths)), "a symlink double-listed a path")
+        if legacy is not None:
+            self.assertFalse([p for p in paths if "/legacy-video/" in p],
+                             "a symbolic link was followed into the extra paths")
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 class StatusLine(unittest.TestCase):
     """Every mode ends with exactly one STATUS= line that parses (c5's contract)."""
 
