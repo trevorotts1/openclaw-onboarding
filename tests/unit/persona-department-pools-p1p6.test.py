@@ -170,6 +170,17 @@ class T(unittest.TestCase):
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    @staticmethod
+    def physical_home() -> dict:
+        """identity -> the department whose folder holds it (General Task under
+        operations-delivery), read from the ONE loader that defines it."""
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import department_groups  # noqa: PLC0415
+            return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
+        finally:
+            sys.path.pop(0)
+
     # ── p1 ────────────────────────────────────────────────────────────────────
     def test_p1_every_specialty_pool_identical_to_main(self):
         """p1: `--pool-for` is IDENTICAL at main and at the branch for every shipped
@@ -198,18 +209,35 @@ class T(unittest.TestCase):
 
     # ── p2 (the eleven ids; kept here so one file holds the whole contract) ───
     def test_p2_every_department_is_its_union_and_never_generic(self):
-        """p2: each of the eleven department ids returns the union of its specialties'
-        pools and never the bare generic pool."""
+        """p2 / R3: each of the eleven department ids returns EXACTLY the union of its
+        specialties' pools — not a superset — and never the bare generic pool.
+
+        Equality, not containment: the review proved (2026-12-08) that a containment
+        assert passes a department pool that is WIDER than its specialties' union
+        (e.g. a generator that adds a domain no specialty carries), which is the
+        one direction the no-shrink rule cannot see. Both directions are asserted
+        here: every specialty persona is present AND no persona outside the union
+        is.
+
+        The union is the department's own specialties PLUS every identity whose
+        PHYSICAL_HOME is this department (General Task is owned by `general` but
+        its folder, and so its work, sits under operations-delivery; T7/T8/T12
+        define the union that way and the generator answers it that way)."""
+        physical_home = self.physical_home()
         for dept_id in DEPARTMENTS:
             answer = run_pool_for(SELECTOR, dept_id, self.home)
             pool = answer["pool"]
             self.assertTrue(pool, "%s resolved an empty (generic) pool" % dept_id)
+            identities = list(GROUPS[dept_id].get("specialties") or [])
+            identities += [i for i, home in physical_home.items()
+                           if home == dept_id and i not in identities]
             union = set()
-            for specialty in GROUPS[dept_id].get("specialties") or []:
+            for specialty in identities:
                 union |= set(run_pool_for(SELECTOR, specialty, self.home)["pool"])
-            self.assertTrue(union <= set(pool),
-                            "%s pool %d does not contain its specialties' union %d"
-                            % (dept_id, len(pool), len(union)))
+            self.assertEqual(
+                set(pool), union,
+                "%s pool is not exactly its specialties' union: missing %s, extra %s"
+                % (dept_id, sorted(union - set(pool)), sorted(set(pool) - union)))
             self.assertFalse(set(pool) == {"leadership"} or pool == ["leadership"],
                              "%s fell to the bare generic pool" % dept_id)
 

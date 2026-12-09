@@ -325,22 +325,71 @@ def check_group_walk(DEPT, groups):
     return probs
 
 
-def check_ws13_generated_union(DEPT, groups):
+def _selector_union_answers(repo: Path):
+    """Ask the SHIPPED selector's own `_dept_union_from_groups()` — the exact function
+    `--pool-for` calls at runtime — what it answers, one child process per repository.
+
+    The review (2026-12-08) proved this check was a false green: it recomputed the union
+    from the DEPT_DOMAIN_TAGS literal and never called the generator, so the function
+    that actually ships could answer nonsense while T11 reported clean. It is imported
+    here the way it runs (same file, same cwd-independent path), and a selector that
+    cannot be imported is a problem, never a pass.
+
+    Returns ({dept_id: [tags]}, problems)."""
+    import importlib.util
+    probs = []
+    sel = repo / "23-ai-workforce-blueprint" / "scripts" / "persona-selector-v2.py"
+    if not sel.is_file():
+        return {}, [f"selector missing at {sel}"]
+    try:
+        spec = importlib.util.spec_from_file_location("_mirror_probe_selector", sel)
+        mod = importlib.util.module_from_spec(spec)
+        old = sys.path[:]
+        sys.path.insert(0, str(sel.parent))
+        sys.path.insert(0, str(repo / "shared-utils"))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path[:] = old
+    except Exception as exc:  # noqa: BLE001 - any import failure is a problem, not a pass
+        return {}, [f"could not import the shipped selector to call its generator: {exc}"]
+    gen = getattr(mod, "_dept_union_from_groups", None)
+    if not callable(gen):
+        return {}, ["the selector has no callable _dept_union_from_groups()"]
+    answers = {}
+    for dept_id, g in sorted(((k, v) for k, v in GROUPS.items())):
+        if not isinstance(g, dict):
+            continue
+        try:
+            answers[dept_id] = list(gen(dept_id) or [])
+        except Exception as exc:  # noqa: BLE001
+            probs.append(f"department {dept_id!r}: the generator raised {exc!r}")
+    return answers, probs
+
+
+def check_ws13_generated_union(DEPT, groups, answers=None, problems=None):
     """WS13 (Dec 8, order 5): the five persona maps learn the eleven department ids in ONE
     change, generated from department-groups.json by persona-selector-v2._dept_union_from_groups.
-    This check proves the selector's runtime union (read from the shipped source with ast, the
-    same way every other literal here is read) answers a NON-EMPTY pool for every one of the
-    eleven department ids, that the union equals the union computed independently here from
-    the same DEPT_DOMAIN_TAGS literal and the same groups file, and that `general` is not left
-    out. A department id that resolves to nothing, or to the bare generic pool, or that is
-    missing from the generated answer, fails.
+    This check proves THE GENERATOR ITSELF — the function `--pool-for` calls at runtime, not
+    a recomputation of its input table — answers, for every one of the eleven department ids,
+    exactly the union of that department's specialties' pools (plus the PHYSICAL_HOME join,
+    which T8 also proves), and never the bare generic pool.
+
+    A department id that resolves to nothing, or to the bare generic pool, or to anything
+    other than its specialties' union, fails. The union is computed INDEPENDENTLY here from
+    the same DEPT_DOMAIN_TAGS literal and the same groups file, so a generator that reads a
+    narrower or wider table than the shipped one is caught.
     """
-    probs = []
+    probs = list(problems or [])
     src = SELECTOR.read_text(encoding="utf-8")
     if "_dept_union_from_groups" not in src or "department-groups.json" not in src:
-        return ["the selector has no _dept_union_from_groups(): the departments cannot be generated from one place"]
+        return probs + ["the selector has no _dept_union_from_groups(): the departments cannot be generated from one place"]
     if "--pool-for" not in src:
         probs.append("the selector has no --pool-for CLI (checks R2/R3 cannot run)")
+    if answers is None:
+        # No caller-supplied probe: run it against THIS repository's selector.
+        answers, more = _selector_union_answers(REPO)
+        probs.extend(more)
     for dept_id, g in sorted(groups.items()):
         if not isinstance(g, dict):
             probs.append(f"department {dept_id!r} is not a group object")
@@ -356,15 +405,18 @@ def check_ws13_generated_union(DEPT, groups):
                 union |= normset(DEPT.get(canonical_dept_slug(identity) or identity, []))
         if not union:
             probs.append(f"department {dept_id!r}: its specialties resolve to no domain tag at all")
-        # A department id resolves through canonical_dept_slug() first (main() does that before
-        # Stage B), so `general` is looked up as `general-task`, which carries its own entry.
-        # That entry is the specialty's, unchanged; the check proves the answer is non-empty
-        # and equals the union of the department's specialties' pools.
-        own = normset(DEPT.get(_dept_slug(dept_id), []))
+        if answers is None or dept_id not in answers:
+            probs.append(f"department {dept_id!r}: the generator gave no answer")
+            continue
+        own = normset(answers[dept_id])
         if not own:
-            probs.append(f"department {dept_id!r} resolves to no pool at all (canonical {canonical_dept_slug(dept_id)!r})")
+            probs.append(f"department {dept_id!r} resolves to no pool at all (the generator answered [])")
+        elif own == {"leadership"}:
+            probs.append(f"department {dept_id!r} fell to the bare generic pool ['leadership']")
         elif own != union:
-            probs.append(f"department {dept_id!r} pool {sorted(own)} != union of its specialties {sorted(union)}")
+            probs.append(f"department {dept_id!r} generator answer {sorted(own)} != union of its "
+                         f"specialties {sorted(union)} (missing {sorted(union - own)}, "
+                         f"extra {sorted(own - union)})")
     return probs
 
 
@@ -681,6 +733,30 @@ _n_name, _n_tbl = narrowed[2]                     # DEPT_DOMAIN_HINTS
 if _n_tbl:
     _n_tbl["marketing-growth"] = ["marketing"]    # was the five-tag union
 expect_catches("FIVE-MAPS(a department row NARROWED)", check_five_maps(GROUPS, maps=narrowed))
+
+# 11) WS13-UNION must judge THE GENERATOR, not a copy of its input table. This is
+#     the exact false green the 2026-12-08 review proved: mutate the generator so
+#     one department answers a narrower set while DEPT_DOMAIN_TAGS is untouched.
+#     The check must fire. A "probe" that ignores its answers is what made the old
+#     check blind, so the answers are supplied exactly as the real function's would be.
+_good_answers, _ = _selector_union_answers(REPO)
+if _good_answers:
+    _bad_answers = dict(_good_answers)
+    _bad_answers["operations-delivery"] = ["operations"]      # generator lies; table is fine
+    expect_catches("WS13-UNION(generator answers narrower than its table)",
+                   check_ws13_generated_union(DEPT, GROUPS, answers=_bad_answers, problems=[]))
+    _wide = dict(_good_answers)
+    _wide["creative-media"] = list(_good_answers["creative-media"]) + ["mindset"]
+    expect_catches("WS13-UNION(generator answers WIDER than its specialties' union)",
+                   check_ws13_generated_union(DEPT, GROUPS, answers=_wide, problems=[]))
+    expect_catches("WS13-UNION(generator falls to the bare generic pool)",
+                   check_ws13_generated_union(
+                       DEPT, GROUPS,
+                       answers=dict(_good_answers, **{"finance-legal": ["leadership"]}),
+                       problems=[]))
+else:
+    bad("WS13-UNION: the shipped selector's generator could not be probed — the mutation "
+        "cases cannot be built and the check may be a false green")
 
 print("=" * 70)
 print(f"RESULTS: {PASS} passed, {FAIL} failed")

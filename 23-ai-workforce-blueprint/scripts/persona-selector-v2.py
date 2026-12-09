@@ -638,13 +638,31 @@ def _dept_home_index() -> dict:
     return index
 
 
+def _dept_physical_home() -> dict:
+    """identity -> the department whose FOLDER holds it, when that is not its owning
+    department (General Task: owned by `general`, folder under `operations-delivery`).
+
+    Read from department_groups.PHYSICAL_HOME when that loader is importable beside this
+    file, so there is ONE definition; an absent loader returns {} (the answer is then
+    exactly the specialties' own union, which is what a partial install can know)."""
+    try:
+        import department_groups  # type: ignore  # local module, same folder
+        return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
+    except Exception:
+        return {}
+
 def _dept_union_from_groups(department: str) -> list:
-    """WS13 (Dec 8): the ordered UNION of a department's specialties' pools, generated from
+    """WS13 (Dec 8): the ordered UNION of everything a department SERVES, generated from
     department-groups.json by this one function so the five persona maps cannot drift.
 
+    "Serves" is its own specialties, plus every identity whose PHYSICAL_HOME is this
+    department (General Task is owned by `general` but its folder, and so its work, sits
+    under operations-delivery — T7/T8/T12 define the union that way and T11 reads THIS
+    function's answer, so the two cannot disagree).
+
     Returns [] when the id is not one of the eleven department ids, when the file cannot be
-    read, or when no specialty of the department has a pool. An empty answer means 'this is
-    not a department id' (the caller keeps its current behaviour); it is never narrowed to
+    read, or when nothing it serves has a pool. An empty answer means 'this is not a
+    department id' (the caller keeps its current behaviour); it is never narrowed to
     ['leadership'] and never replaces a specialty's own entry.
     """
     if not department:
@@ -652,14 +670,19 @@ def _dept_union_from_groups(department: str) -> list:
     try:
         groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
         data = json.loads(groups_path.read_text(encoding="utf-8"))
-        group = (data.get("departments") or {}).get(department)
+        groups = data.get("departments") or {}
     except Exception:
         return []
+    group = groups.get(department)
     if not isinstance(group, dict):
         return []
+    identities = [s for s in (group.get("specialties") or []) if isinstance(s, str)]
+    for identity, home in _dept_physical_home().items():
+        if home == department and identity not in identities:
+            identities.append(identity)
     tags = []
-    for specialty in (group.get("specialties") or []):
-        pool = DEPT_DOMAIN_TAGS.get(specialty) if isinstance(specialty, str) else None
+    for identity in identities:
+        pool = DEPT_DOMAIN_TAGS.get(identity)
         for t in (pool or []):
             n = _norm_tag(t)
             if n and n not in tags:
