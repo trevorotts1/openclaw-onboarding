@@ -1,4 +1,9 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.90 - 2026-12-08 - the interview bypass covers what the interview page itself loads, and a bypass app from an earlier release is extended, not reported as drift
+
+- The interview page's own script fetches `/api/logo` and the page links `/favicon.svg`. Both sat behind the Cloudflare login: measured 2026-12-09 from outside with a phone identity, `https://trevor.zerohumanworkforce.com/api/logo` and `/favicon.svg` answered 302 to the Access login while `/interview` answered 200. The path list now matches the Command Center's own `setup-access-app.sh` (`/interview /onboarding /owner-login /api/interview /api/auth /_next /api/logo /favicon.svg`).
+- A host converted by 1.0.85-1.0.89 already holds an "Interview bypass - <slug>" app built from the six-path list. That app covered some interview paths, so the script reported DRIFT and could never add the rest. It is now EXTENDED: the missing public destinations are appended, every existing destination stays in order, the bypass policy and the whole-address login app are untouched, and a read-back proves the additive change before EXTENDED is printed. A bypass app this script did not create is still DRIFT and is never edited.
+- New `CC_BYPASS` word `EXTENDED`; the bypass counts line and the run receipt gain `bypass_extended`. No credential, provider or box setting is touched.
 ## v1.0.89 - 2026-12-07 - the installer no longer fails on Docker boxes or Macs with a removed Node
 
 - Docker client boxes put an npm-global `unzip` shim first on PATH. It ignores `-Z1` and `-p`, so the selected-tree gate saw an archive with no runtime entry and the installer exited 1 on every roll. The gate now reads the archive with python3 zipfile (real `unzip` only if python3 is absent).
