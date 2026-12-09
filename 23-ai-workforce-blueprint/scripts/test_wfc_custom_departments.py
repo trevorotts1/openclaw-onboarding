@@ -114,9 +114,10 @@ class TestCustomDepartmentsStay(unittest.TestCase):
                          "apply failed rc=%s\n%s\n%s" % (result.returncode,
                                                          result.stdout, result.stderr))
 
-        # the 30 standard specialties now live inside the ten departments
+        # the 30 standard specialties now live inside the ten departments;
+        # WS4 Part B item 1 (Dec 8 orders) homes General Task in `general`
         for specialty in STANDARD:
-            dept = department_groups.department_of(specialty)
+            dept = "general" if specialty == "general-task" else department_groups.department_of(specialty)
             self.assertTrue((self.root / dept / specialty / "01-role" / "SOP.md").is_file(),
                             "%s did not move under %s" % (specialty, dept))
 
