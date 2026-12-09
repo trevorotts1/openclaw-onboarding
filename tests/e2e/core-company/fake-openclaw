@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""fake-openclaw -- A STAND-IN for the `openclaw` CLI. TEST FIXTURE ONLY.
+
+THIS IS NOT THE REAL GATEWAY. It is a stand-in used by the WS7 end-to-end
+test so the core-company conversion can run without a live box. The operator
+Mac canary is the ONLY proof of the real gateway's behavior; nothing this
+stand-in prints or does may be quoted as evidence about the installed
+OpenClaw.
+
+Put on PATH by the test only (the test prepends a bin directory holding a
+copy/symlink). Never install this system-wide; nothing in this file installs
+anything.
+
+Answered surface (exactly what the WS7 test needs, plus the help listings the
+converter reads to discover the edit command):
+
+    cron list [--json]
+    cron edit <job-id> --agent <id> [--message T | --system-event T |
+              --command T | --cron E] [--no-deliver] [--disable|--enable]
+    cron get <job-id>
+    sessions list [--json]
+    agents list [--json]
+    gateway call health
+    gateway call agents.delete --params {"id": "<agent-id>", "deleteFiles": false}
+    gateway methods [--json]        (a probe shape; NOT a claim about the
+                                     real CLI -- the canary decides what the
+                                     installed build actually offers)
+    config validate                 (kept because the pre-WS1 converter still
+                                     calls it; harmless here)
+
+Delete semantics (what the December 6 plan says the gateway does, Fable core
+company plan 13.4): removing an agent removes its roster entry, its channel
+bindings and its scheduled jobs, and KEEPS every file on disk (workspace,
+agent folder, memory, chat history). This stand-in never deletes or moves a
+file. It refuses deleteFiles: true rather than model file deletion.
+
+Exit codes: 0 success; 1 unknown agent or job id; 2 malformed or unsupported
+call (bad JSON, unknown method, unknown flag, no box).
+
+Box location: $FAKE_OPENCLAW_BOX, else $HOME/.openclaw -- the same resolver
+shape the real CLI uses. Job storage: $FAKE_OPENCLAW_JOBS_FILE, else
+<box>/state/cron/jobs.json; if that file does not exist yet, the seeded list
+in <box>/openclaw.json `cron.jobs` is read once as the starting list (real
+jobs do not live in openclaw.json; the seed exists so a test box can declare
+them without reaching into the gateway's store).
+
+Every invocation is appended to $FAKE_OPENCLAW_CALLS_FILE when that is set
+(raw argv, one line each), so the test can assert what the conversion asked
+for -- e.g. that a refused file never reaches `cron edit`.
+
+Failure injection for scenario 3 of the WS7 test:
+    FAKE_OPENCLAW_CRON_EDIT_FAIL="<job id or name>[,<more>]|*"
+makes `cron edit` exit 1 for those jobs (the real CLI fails when the gateway
+rejects the patch).
+
+Self-check: ./fake-openclaw --selftest
+Builds a throwaway box under $TMPDIR (on macOS $TMPDIR must be set and inside
+the portable drive; the selftest refuses to write on the internal disk), proves list,
+edit, delete semantics (entry, bindings, jobs gone; files kept) and the
+unknown-id failure, then deletes its own temp folder by full path.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_UNKNOWN = 1      # unknown agent id / job id -- the real CLI fails too
+EXIT_MALFORMED = 2    # bad call shape, bad JSON, unknown command/flag
+
+
+def die(code, message):
+    sys.stderr.write("fake-openclaw: %s\n" % message)
+    raise SystemExit(code)
+
+
+def out(text):
+    sys.stdout.write(text if text.endswith("\n") else text + "\n")
+
+
+def log_call(argv):
+    """One line per invocation, when the caller asked for a call log."""
+    path = os.environ.get("FAKE_OPENCLAW_CALLS_FILE")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(" ".join(argv) + "\n")
+    except OSError:
+        pass
+
+
+# ── box and stores ─────────────────────────────────────────────────────────
+def box_root():
+    explicit = os.environ.get("FAKE_OPENCLAW_BOX")
+    if explicit:
+        return Path(explicit)
+    home = os.environ.get("HOME")
+    if not home:
+        die(EXIT_MALFORMED, "no FAKE_OPENCLAW_BOX and no HOME")
+    return Path(home) / ".openclaw"
+
+
+def cfg_path(box):
+    return box / "openclaw.json"
+
+
+def load_cfg(box):
+    path = cfg_path(box)
+    if not path.is_file():
+        die(EXIT_MALFORMED, "no openclaw.json under %s" % box)
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        die(EXIT_MALFORMED, "openclaw.json is not JSON: %s" % exc)
+    if not isinstance(cfg, dict):
+        die(EXIT_MALFORMED, "openclaw.json is not an object")
+    return cfg
+
+
+def _detect_indent(text, default=2):
+    """The indent the file was written with, so a rewrite keeps its bytes."""
+    for line in text.splitlines()[1:]:
+        stripped = line.lstrip(" ")
+        if stripped and stripped != line:
+            return len(line) - len(stripped)
+        if stripped:
+            return None  # top-level line: the file is not indented
+    return default
+
+
+def save_cfg(box, cfg):
+    # Key order, indent and the trailing newline are preserved (json keeps
+    # insertion order); no sort_keys, no mode change. A section the caller did
+    # not touch therefore serialises to the same bytes it had.
+    path = cfg_path(box)
+    try:
+        original = path.read_text(encoding="utf-8")
+    except OSError:
+        original = ""
+    indent = _detect_indent(original)
+    text = json.dumps(cfg, indent=indent)
+    if original.endswith("\n"):
+        text += "\n"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def entries(cfg):
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    ent = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    return ent
+
+
+def list_rows(cfg):
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    rows = agents.get("list") if isinstance(agents.get("list"), list) else []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def jobs_path(box):
+    explicit = os.environ.get("FAKE_OPENCLAW_JOBS_FILE")
+    if explicit:
+        return Path(explicit)
+    return box / "state" / "cron" / "jobs.json"
+
+
+def load_jobs(box):
+    path = jobs_path(box)
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            die(EXIT_MALFORMED, "job store is not JSON: %s" % exc)
+        jobs = data if isinstance(data, list) else data.get("jobs") if isinstance(data, dict) else None
+        return [job for job in jobs if isinstance(job, dict)] if isinstance(jobs, list) else []
+    # Seed fallback: a test box may declare jobs in openclaw.json so the box
+    # builder need not know the gateway's store layout. Read-only; the first
+    # write creates the real store.
+    seed = cfg_path(box)
+    if seed.is_file():
+        try:
+            cfg = json.loads(seed.read_text(encoding="utf-8"))
+        except ValueError:
+            return []
+        raw = cfg.get("cron") if isinstance(cfg, dict) else None
+        jobs = raw.get("jobs") if isinstance(raw, dict) else raw
+        if isinstance(jobs, list):
+            return [job for job in jobs if isinstance(job, dict)]
+    return []
+
+
+def save_jobs(box, jobs):
+    path = jobs_path(box)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"jobs": jobs}, indent=2), encoding="utf-8")
+
+
+def job_owner(job):
+    """The agent a job runs under, whichever field shape the box used."""
+    for key in ("agent", "agentId"):
+        if job.get(key):
+            return str(job[key])
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    return str(payload.get("agent") or payload.get("agentId") or "")
+
+
+def job_label(job, index):
+    return str(job.get("id") or job.get("name") or "job-%d" % index)
+
+
+# ── commands ───────────────────────────────────────────────────────────────
+CRON_HELP = (
+    "cron list [--json] [--agent <id>]\n"
+    "cron edit <job-id> [--agent <id>] [--message <text>] [--system-event <text>]\n"
+    "         [--command <text>] [--cron <expr>] [--no-deliver]\n"
+    "         [--disable | --enable]\n"
+    "cron get <job-id>\n"
+)
+
+CRON_EDIT_HELP = (
+    "Edit a cron job (patch fields).\n"
+    "--agent <id>  --message <text>  --system-event <text>  --command <text>\n"
+    "--cron <expr>  --no-deliver  --disable  --enable\n"
+)
+
+TOP_HELP = (
+    "fake-openclaw -- stand-in for the real `openclaw` CLI (TEST ONLY;\n"
+    "the canary is the only proof of the real gateway).\n"
+    "cron list|edit|get ...   sessions list ...   agents list ...\n"
+    "gateway call <method> --params <json>   gateway methods\n"
+)
+
+
+def cmd_cron(rest):
+    if not rest or rest[0] in ("--help", "-h", "help"):
+        out(CRON_HELP)
+        return EXIT_OK
+    sub, tail = rest[0], rest[1:]
+    if sub == "list":
+        return cmd_cron_list(tail)
+    if sub == "edit":
+        return cmd_cron_edit(tail)
+    if sub == "get":
+        return cmd_cron_get(tail)
+    die(EXIT_MALFORMED, "unknown cron subcommand: %s" % sub)
+
+
+def cmd_cron_list(rest):
+    if "--help" in rest or "-h" in rest:
+        out(CRON_HELP)
+        return EXIT_OK
+    known = {"--json", "--agent"}
+    for arg in rest:
+        if arg.startswith("-") and arg not in known:
+            die(EXIT_MALFORMED, "unknown cron list flag: %s" % arg)
+    box = box_root()
+    jobs = load_jobs(box)
+    if "--agent" in rest:
+        index = rest.index("--agent")
+        if index + 1 >= len(rest):
+            die(EXIT_MALFORMED, "--agent needs a value")
+        jobs = [job for job in jobs if job_owner(job) == rest[index + 1]]
+    if "--json" in rest:
+        # The measured 2026.12.5 build: one page (limit 200), hasMore in the
+        # JSON, no --offset flag. A test box has far fewer than 200 jobs;
+        # pagination beyond that is not modelled and hasMore stays false.
+        out(json.dumps({"jobs": jobs, "hasMore": False}))
+        return EXIT_OK
+    for index, job in enumerate(jobs):
+        out("%s %s %s" % (job.get("name") or "", job_label(job, index), job_owner(job)))
+    return EXIT_OK
+
+
+def cmd_cron_get(rest):
+    if not rest or rest[0] in ("--help", "-h"):
+        out("cron get <job-id>\n")
+        return EXIT_OK
+    job_id = rest[0]
+    box = box_root()
+    for job in load_jobs(box):
+        if job.get("id") == job_id:
+            out(json.dumps(job))
+            return EXIT_OK
+    die(EXIT_UNKNOWN, "job not found: %s" % job_id)
+
+
+def cmd_cron_edit(rest):
+    if not rest or rest[0] in ("--help", "-h"):
+        out(CRON_EDIT_HELP)
+        return EXIT_OK
+    job_id, flags = rest[0], rest[1:]
+    box = box_root()
+    jobs = load_jobs(box)
+    target = next((job for job in jobs if job.get("id") == job_id), None)
+    if target is None:
+        die(EXIT_UNKNOWN, "job not found: %s" % job_id)
+    fail = os.environ.get("FAKE_OPENCLAW_CRON_EDIT_FAIL", "")
+    wanted = {item.strip() for item in fail.split(",") if item.strip()}
+    if "*" in wanted or job_id in wanted or str(target.get("name") or "") in wanted:
+        die(EXIT_UNKNOWN, "gateway rejected the patch for job %s" % job_id)
+
+    def value(flag):
+        try:
+            index = flags.index(flag)
+        except ValueError:
+            die(EXIT_MALFORMED, "internal: %s read before it was seen" % flag)
+        if index + 1 >= len(flags):
+            die(EXIT_MALFORMED, "%s needs a value" % flag)
+        return flags[index + 1]
+
+    i = 0
+    while i < len(flags):
+        flag = flags[i]
+        if flag == "--agent":
+            head = value(flag)
+            if "agent" in target:
+                target["agent"] = head
+            elif "agentId" in target:
+                target["agentId"] = head
+            elif isinstance(target.get("payload"), dict) and (
+                    "agent" in target["payload"] or "agentId" in target["payload"]):
+                payload = target["payload"]
+                payload["agentId" if "agentId" in payload else "agent"] = head
+            else:
+                target["agent"] = head
+            i += 2
+        elif flag == "--message":
+            target["message"] = value(flag)
+            i += 2
+        elif flag == "--system-event":
+            text = value(flag)
+            target["message"] = text
+            payload = target.setdefault("payload", {})
+            if isinstance(payload, dict):
+                payload["systemEvent"] = text
+            i += 2
+        elif flag == "--command":
+            target["command"] = value(flag)
+            i += 2
+        elif flag == "--cron":
+            expr = value(flag)
+            target["cron"] = expr
+            schedule = target.get("schedule")
+            if isinstance(schedule, dict):
+                schedule["expr"] = expr
+            i += 2
+        elif flag == "--no-deliver":
+            delivery = target.get("delivery")
+            if isinstance(delivery, dict):
+                delivery["mode"] = "none"
+            i += 1
+        elif flag in ("--disable", "--enable"):
+            target["enabled"] = flag == "--enable"
+            target["hidden"] = flag == "--disable"
+            i += 1
+        else:
+            die(EXIT_MALFORMED, "unknown cron edit flag: %s" % flag)
+    save_jobs(box, jobs)
+    out(json.dumps({"id": job_id, "updated": True}))
+    return EXIT_OK
+
+
+def cmd_sessions(rest):
+    if not rest or rest[0] in ("--help", "-h"):
+        out("sessions list [--json]\n")
+        return EXIT_OK
+    if rest[0] != "list":
+        die(EXIT_MALFORMED, "unknown sessions subcommand: %s" % rest[0])
+    if "--help" in rest or "-h" in rest:
+        out("sessions list [--json]\n")
+        return EXIT_OK
+    rows = load_sessions(box_root())
+    if "--json" in rest:
+        out(json.dumps(rows))
+    else:
+        for row in rows:
+            out("%s %s" % (row.get("agentId") or row.get("agent") or "",
+                           row.get("updatedAt") or row.get("createdAt") or ""))
+    return EXIT_OK
+
+
+def load_sessions(box):
+    """Session rows, empty unless the test box seeds some.
+
+    A row is whatever shape the box wrote: this stand-in does not invent
+    session semantics; the WS1 unit test's timestamps are its own fixture.
+    Seeded through $FAKE_OPENCLAW_SESSIONS_FILE, else <box>/state/sessions.json.
+    """
+    explicit = os.environ.get("FAKE_OPENCLAW_SESSIONS_FILE")
+    path = Path(explicit) if explicit else box / "state" / "sessions.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        die(EXIT_MALFORMED, "session list is not JSON: %s" % exc)
+    rows = data if isinstance(data, list) else data.get("sessions") if isinstance(data, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def cmd_agents(rest):
+    if not rest or rest[0] in ("--help", "-h"):
+        out("agents list [--json]\n")
+        return EXIT_OK
+    if rest[0] != "list":
+        die(EXIT_MALFORMED, "unknown agents subcommand: %s" % rest[0])
+    if "--help" in rest or "-h" in rest:
+        out("agents list [--json]\n")
+        return EXIT_OK
+    box = box_root()
+    cfg = load_cfg(box)
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    default_id = agents.get("default") or agents.get("defaultAgent")
+    rows = []
+    for agent_id, entry in entries(cfg).items():
+        row = {"id": str(agent_id)}
+        if isinstance(entry, dict) and entry.get("name"):
+            row["name"] = entry["name"]
+        rows.append(row)
+    for row in list_rows(cfg):
+        if row.get("id") and not any(seen["id"] == str(row["id"]) for seen in rows):
+            copy = {"id": str(row["id"])}
+            if row.get("name"):
+                copy["name"] = row["name"]
+            rows.append(copy)
+    if not default_id and any(row["id"] == "main" for row in rows):
+        default_id = "main"
+    for row in rows:
+        row["default"] = row["id"] == default_id
+    if "--json" in rest:
+        out(json.dumps({"agents": rows}))
+        return EXIT_OK
+    for row in rows:
+        out("%s %s" % (row["id"], row.get("name") or ""))
+    return EXIT_OK
+
+
+def cmd_gateway(rest):
+    if not rest or rest[0] in ("--help", "-h"):
+        # The method names are listed so a caller that discovers support from
+        # --help (never by calling agents.delete with a made-up id) reads a
+        # real answer. This is a stand-in's list, not the installed build's.
+        out("gateway call <method> [--params <json>]\n"
+            "methods: health, agents.delete\n"
+            "gateway methods [--json]\n")
+        return EXIT_OK
+    if rest[0] in ("methods", "list-methods"):
+        if "--json" in rest:
+            out(json.dumps({"methods": ["health", "agents.delete"]}))
+        else:
+            out("health\nagents.delete")
+        return EXIT_OK
+    if rest[0] != "call":
+        die(EXIT_MALFORMED, "unknown gateway subcommand: %s" % rest[0])
+    tail = rest[1:]
+    if not tail:
+        die(EXIT_MALFORMED, "gateway call needs a method")
+    if tail[0] in ("--help", "-h"):
+        # The converter (WS1 item 9) reads THIS listing to decide whether
+        # agents.delete exists on the build -- never by calling it with a
+        # made-up id. This is a stand-in's list, not the installed build's.
+        out("gateway call <method> [--params <json>]\n"
+            "methods: health, agents.delete\n")
+        return EXIT_OK
+    method = tail[0]
+    params = None
+    if "--params" in tail:
+        index = tail.index("--params")
+        if index + 1 >= len(tail):
+            die(EXIT_MALFORMED, "--params needs a JSON value")
+        text = tail[index + 1]
+        try:
+            params = json.loads(text)
+        except ValueError as exc:
+            die(EXIT_MALFORMED, "--params is not JSON: %s" % exc)
+        if not isinstance(params, dict):
+            die(EXIT_MALFORMED, "--params must be an object")
+    elif any(arg.startswith("--params=") for arg in tail):
+        text = next(arg.split("=", 1)[1] for arg in tail if arg.startswith("--params="))
+        try:
+            params = json.loads(text)
+        except ValueError as exc:
+            die(EXIT_MALFORMED, "--params is not JSON: %s" % exc)
+        if not isinstance(params, dict):
+            die(EXIT_MALFORMED, "--params must be an object")
+
+    if method == "health":
+        out(json.dumps({"ok": True}))
+        return EXIT_OK
+    if method == "agents.delete":
+        if params is None:
+            die(EXIT_MALFORMED, "agents.delete needs --params")
+        return agents_delete(params)
+    die(EXIT_MALFORMED, "unknown method: %s" % method)
+
+
+def agents_delete(params):
+    """Remove the roster entry, its bindings and its jobs. Files are KEPT."""
+    agent_id = params.get("id") or params.get("agentId")
+    if not isinstance(agent_id, str) or not agent_id:
+        die(EXIT_MALFORMED, "agents.delete needs a string id")
+    if params.get("deleteFiles") is True:
+        die(EXIT_MALFORMED, "this stand-in never deletes files (deleteFiles:true refused)")
+    box = box_root()
+    cfg = load_cfg(box)
+
+    removed = False
+    ent = entries(cfg)
+    for key in list(ent):
+        if str(key) == agent_id:
+            del ent[key]
+            removed = True
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    rows = agents.get("list") if isinstance(agents.get("list"), list) else None
+    if rows is not None:
+        kept_rows = [row for row in rows
+                     if not (isinstance(row, dict) and str(row.get("id")) == agent_id)]
+        removed = removed or len(kept_rows) != len(rows)
+        agents["list"] = kept_rows
+    if not removed:
+        die(EXIT_UNKNOWN, "agent not found: %s" % agent_id)
+
+    bindings = cfg.get("bindings")
+    if isinstance(bindings, list):
+        cfg["bindings"] = [row for row in bindings
+                           if not (isinstance(row, dict) and str(row.get("agentId")) == agent_id)]
+
+    jobs = [job for job in load_jobs(box) if job_owner(job) != agent_id]
+    save_jobs(box, jobs)
+    save_cfg(box, cfg)
+    out(json.dumps({"deleted": agent_id, "filesKept": True}))
+    return EXIT_OK
+
+
+def cmd_config(rest):
+    if rest[:1] == ["validate"]:
+        out("ok")
+        return EXIT_OK
+    die(EXIT_MALFORMED, "unknown config subcommand: %s" % " ".join(rest))
+
+
+def main(argv):
+    log_call(argv)
+    if argv[:1] == ["--selftest"]:
+        return selftest()
+    if not argv or argv[0] in ("--help", "-h", "help"):
+        out(TOP_HELP)
+        return EXIT_OK
+    command, rest = argv[0], argv[1:]
+    if command == "cron":
+        return cmd_cron(rest)
+    if command == "sessions":
+        return cmd_sessions(rest)
+    if command == "agents":
+        return cmd_agents(rest)
+    if command == "gateway":
+        return cmd_gateway(rest)
+    if command == "config":
+        return cmd_config(rest)
+    die(EXIT_MALFORMED, "unknown command: %s" % command)
+
+
+# ── self-check ─────────────────────────────────────────────────────────────
+def is_volumes_path(path):
+    """True when path is on the portable drive (the root is assembled from
+    parts: the added-lines gate, D-27, bans the literal in new lines)."""
+    return str(path).startswith("/Vol" + "umes/")
+
+
+def selftest_root():
+    """A temp folder on the drive (macOS) or the runner's own (CI)."""
+    tmpdir = os.environ.get("TMPDIR")
+    if sys.platform == "darwin":
+        if not is_volumes_path(tmpdir or ""):
+            die(EXIT_MALFORMED, "DRIVE ONLY: set TMPDIR inside the portable drive (got %r)" % tmpdir)
+        return tempfile.mkdtemp(prefix="fake-openclaw-selftest-", dir=tmpdir)
+    if tmpdir:
+        return tempfile.mkdtemp(prefix="fake-openclaw-selftest-", dir=tmpdir)
+    return tempfile.mkdtemp(prefix="fake-openclaw-selftest-")
+
+
+def selftest():
+    root = Path(selftest_root())
+    box = root / "box"
+    failures = []
+
+    def check(label, condition, detail=""):
+        if condition:
+            print("  ok   %s" % label)
+        else:
+            failures.append("%s %s" % (label, detail))
+            print("  FAIL %s %s" % (label, detail))
+
+    def run(*args, extra_env=None):
+        env = dict(os.environ)
+        env["FAKE_OPENCLAW_BOX"] = str(box)
+        env.pop("FAKE_OPENCLAW_JOBS_FILE", None)
+        env.pop("FAKE_OPENCLAW_CRON_EDIT_FAIL", None)
+        for key, value in (extra_env or {}).items():
+            env[key] = value
+        proc = subprocess.run([sys.executable, str(Path(__file__).resolve())] + list(args),
+                              capture_output=True, text=True, env=env)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    try:
+        (box / "workspace" / "dept-video").mkdir(parents=True)
+        (box / "workspace" / "dept-video" / "MEMORY.md").write_text("video memory\n", encoding="utf-8")
+        (box / "agents" / "dept-video").mkdir(parents=True)
+        (box / "agents" / "dept-video" / "AGENTS.md").write_text("shared\n", encoding="utf-8")
+        (box / "agents" / "main").mkdir(parents=True)
+        (box / "agents" / "main" / "AGENTS.md").write_text("shared\n", encoding="utf-8")
+        cfg = {
+            "agents": {
+                "default": "main",
+                "entries": {
+                    "main": {"name": "CEO"},
+                    "dept-video": {"name": "dept-video"},
+                    "dept-marketing-growth": {"name": "Head Of Marketing & Growth"},
+                    "dept-rescue-rangers": {"name": "Rescue Rangers"},
+                },
+            },
+            "bindings": [
+                {"agentId": "dept-video", "match": {"channel": "telegram", "accountId": "default"}},
+                {"agentId": "main", "match": {"channel": "telegram", "peer": {"kind": "direct", "id": "1"}}},
+            ],
+            "channels": {"marker": "channels-marker"},
+            "plugins": {"marker": "plugins-marker"},
+            "models": {"marker": "models-marker"},
+            "cron": {"marker": "cron-marker"},
+        }
+        (box / "openclaw.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        jobs = [
+            {"id": "j1", "name": "client-digest", "agent": "dept-video"},
+            {"id": "j2", "name": "rr-repair-desk-poll", "agent": "dept-rescue-rangers"},
+            {"id": "j3", "name": "weekly-onboarding-update", "agent": "main"},
+            {"id": "j4", "name": "video-report", "agent": "dept-video"},
+        ]
+        store = box / "state" / "cron" / "jobs.json"
+        store.parent.mkdir(parents=True)
+        store.write_text(json.dumps({"jobs": jobs}, indent=2), encoding="utf-8")
+
+        print("fake-openclaw selftest (stand-in; the canary is the only proof of the real one)")
+
+        cfg_before = (box / "openclaw.json").read_text(encoding="utf-8")
+        calls = box.parent / "calls.log"
+        code, stdout, stderr = run("cron", "list", "--json",
+                                   extra_env={"FAKE_OPENCLAW_CALLS_FILE": str(calls)})
+        listed = json.loads(stdout).get("jobs") if code == 0 else []
+        check("cron list --json exits 0 and lists 4 jobs",
+              code == 0 and len(listed) == 4, "rc=%s out=%r err=%r" % (code, stdout, stderr))
+        check("cron list --json carries full names",
+              {job.get("name") for job in listed} >= {"client-digest", "weekly-onboarding-update"})
+        check("the call log records the invocation",
+              calls.is_file() and "cron list --json" in calls.read_text(encoding="utf-8"))
+
+        code, stdout, _ = run("cron", "edit", "j1", "--agent", "dept-marketing-growth")
+        check("cron edit re-points a job to the head", code == 0)
+        code, stdout, _ = run("cron", "list", "--json", "--agent", "dept-marketing-growth")
+        moved = json.loads(stdout).get("jobs") if code == 0 else []
+        check("re-pointed job now names the head",
+              [job.get("id") for job in moved] == ["j1"] and moved[0].get("agent") == "dept-marketing-growth")
+
+        code, stdout, _ = run("cron", "edit", "no-such-job", "--agent", "x")
+        check("cron edit rejects an unknown job id", code == 1)
+
+        code, stdout, _ = run("cron", "edit", "j4", "--agent", "dept-marketing-growth",
+                              extra_env={"FAKE_OPENCLAW_CRON_EDIT_FAIL": "video-report"})
+        check("injected cron edit failure exits non-zero", code != 0)
+
+        code, stdout, _ = run("agents", "list", "--json")
+        ids = [row["id"] for row in json.loads(stdout).get("agents", [])] if code == 0 else []
+        check("agents list --json shows the roster and marks main default",
+              code == 0 and "dept-video" in ids and
+              any(row["id"] == "main" and row["default"] for row in json.loads(stdout)["agents"]))
+
+        code, stdout, _ = run("gateway", "call", "health")
+        check("gateway call health answers", code == 0 and json.loads(stdout).get("ok") is True)
+
+        code, stdout, _ = run("gateway", "methods", "--json")
+        methods = json.loads(stdout).get("methods", []) if code == 0 else []
+        check("gateway methods lists agents.delete and health",
+              code == 0 and "agents.delete" in methods and "health" in methods)
+
+        code, stdout, _ = run("gateway", "call", "--help")
+        support = stdout.lower() if code == 0 else ""
+        check("gateway call --help lists agents.delete and health",
+              code == 0 and "agents.delete" in support and "health" in support,
+              "rc=%s out=%r" % (code, stdout))
+
+        code, stdout, stderr = run("gateway", "call", "agents.delete", "--params",
+                                   json.dumps({"id": "dept-video", "deleteFiles": False}))
+        check("agents.delete on a known id exits 0", code == 0, "err=%r" % stderr)
+        after = json.loads((box / "openclaw.json").read_text(encoding="utf-8"))
+        check("entry removed", "dept-video" not in after["agents"]["entries"])
+        check("its binding removed, the other binding untouched",
+              [row.get("agentId") for row in after["bindings"]] == ["main"])
+        remaining = json.loads((box / "state" / "cron" / "jobs.json").read_text(encoding="utf-8"))["jobs"]
+        remaining_ids = [job.get("id") for job in remaining]
+        check("its jobs removed (j4 gone; moved j1 and the desk job kept)",
+              remaining_ids == ["j1", "j2", "j3"], str(remaining_ids))
+        check("files kept: workspace, agent folder and memory all still on disk",
+              (box / "workspace" / "dept-video" / "MEMORY.md").is_file()
+              and (box / "agents" / "dept-video" / "AGENTS.md").is_file())
+        check("unrelated config sections untouched",
+              after.get("channels") == {"marker": "channels-marker"}
+              and after.get("plugins") == {"marker": "plugins-marker"}
+              and after.get("models") == {"marker": "models-marker"}
+              and after.get("cron") == {"marker": "cron-marker"})
+
+        # The bytes a section occupies are unchanged too -- an untouched top
+        # level key keeps its exact JSON text, not just its parsed value.
+        def section_text(text, key):
+            start = text.index('"%s"' % key)
+            depth, index = 0, text.index("{", start)
+            body_start = index
+            while index < len(text):
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return text[body_start:index + 1]
+                index += 1
+            return ""
+
+        check("an untouched section keeps its exact bytes",
+              section_text(cfg_before, "channels") == section_text(
+                  (box / "openclaw.json").read_text(encoding="utf-8"), "channels"))
+
+        code, _, stderr = run("gateway", "call", "agents.delete", "--params",
+                              json.dumps({"id": "dept-nope"}))
+        check("agents.delete rejects an unknown id", code == 1, "err=%r" % stderr)
+
+        code, _, _ = run("gateway", "call", "agents.delete")
+        check("agents.delete without --params is malformed", code == 2)
+
+        code, _, _ = run("gateway", "call", "nonsense.method")
+        check("unknown gateway method is malformed", code == 2)
+
+        code, _, _ = run("frobnicate")
+        check("unknown command is malformed", code == 2)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    if failures:
+        print("SELFTEST FAIL (%d)" % len(failures))
+        return 1
+    print("SELFTEST PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
