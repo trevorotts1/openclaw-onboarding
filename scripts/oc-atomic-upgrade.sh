@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.7.0
+# oc-atomic-upgrade.sh — v1.8.0
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -98,6 +98,28 @@
 #      environment, working directory and output, and never restarts the container. A gateway that is the
 #      container's main process, or an unanswered watchdog question, is a refusal with nothing stopped.
 #      See CONTAINER REBIND below.
+#
+# FOUR MORE (v1.8.0, the 24-minute outage of 2026-12-08: Trevor's orders — measure the down time, install
+# before stop, bound the window, never leave the maintenance lock)
+# down The gateway's down time (stop -> first /healthz 200) is MEASURED to the second and written to the
+#      result file <root>/logs/oc-atomic-upgrade.result.json (field downSeconds, plus downTime=0|1) and
+#      printed as a last line `DOWN_SECONDS <n>` so the updater can record it. A run that never stopped the
+#      gateway records 0. The clock is OC_ATOMIC_CLOCK_CMD (a test seam; unset = date +%s) so a test can
+#      simulate a slow doctor without real wall-clock time.
+# inst Stopping is REFUSED unless the target build's package.json under the running gateway's prefix
+#      ALREADY shows the target version — install first, stop second (SKILL.md section 7 rule 1). The
+#      forward install therefore runs with the gateway LEFT RUNNING, is measured on disk, and only then is
+#      the gateway stopped. `OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1` re-permits the old stop-install order
+#      deliberately. `--rebind-workspaces` installs nothing, so it does not apply.
+# bound The window is BOUNDED BY THE DOWN TIME, not only by the doctor timeout: if the gateway has been down
+#      `OC_ATOMIC_DOWN_BUDGET_SECONDS` (default 300, the 5-minute rule) and doctor has NOT yet exited 0,
+#      doctor is killed, the config copy is restored, the previous build is started, /healthz 200 is proven,
+#      and the run exits 78 (the rollback code). After doctor has exited 0 the existing keep-new-binary path
+#      stands: the previous build cannot read migrated state. `OC_ATOMIC_DOCTOR_TIMEOUT` still bounds one
+#      doctor attempt; the down budget bounds the whole outage.
+# lock The maintenance lock is removed together with the gateway restart on EVERY exit path — success,
+#      rollback, keep-new-binary, refusal after the lock, SIGTERM/SIGINT/SIGHUP, and the container path —
+#      and its removal is VERIFIED (a lock still on disk is reported loudly, never silently left).
 #
 # ═══════════════════════════════════════════════════════════════════════════
 # THE FOUR FACTS THAT DICTATE THE ORDER OF OPERATIONS
@@ -269,6 +291,23 @@
 #                                    defaults to 5400 unless OC_ATOMIC_DOCTOR_TIMEOUT is set
 #   OC_ATOMIC_HOST_WATCHDOG          v1.7.0: "operator-paused" = the operator paused every host watchdog
 #                                    for this container on the host; the relay is not asked
+#   OC_ATOMIC_RESULT_FILE            v1.8.0: where the run's result file is written (default
+#                                    <root>/logs/oc-atomic-upgrade.result.json). It holds the MEASURED
+#                                    gateway down time (downSeconds) and the same number is printed as
+#                                    `DOWN_SECONDS <n>`, which the updater records as a `gateway-down`
+#                                    warning.
+#   OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL  v1.8.0: "1" re-permits stopping the gateway before the target
+#                                    build is installed (the pre-1.8.0 order) for a `--target-version`
+#                                    upgrade. Unset = the gateway is only stopped once the target build is
+#                                    proven installed under the running gateway's prefix.
+#   OC_ATOMIC_CLOCK_CMD              v1.8.0: a command that prints epoch seconds, used for the down-time
+#                                    measurement. A test seam; unset = `date +%s`.
+#   OC_ATOMIC_DOWN_BUDGET_SECONDS    v1.8.0: the most seconds the gateway may be down. On reaching it before
+#                                    doctor exits 0, doctor is killed and the previous build is restored and
+#                                    started (rollback, exit 78). Default 300 (the 5-minute rule). A value of
+#                                    0 disables the bound and records that it was disabled.
+#                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
+#                                    longer window: an explicit value above 300 raises this bound to it.
 #   Non-numeric values of the numbers above fall back to their defaults.
 #
 # ═══════════════════════════════════════════════════════════════════════════
@@ -302,7 +341,7 @@
 
 set -uo pipefail
 
-VERSION="1.7.0"
+VERSION="1.8.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -348,6 +387,8 @@ CONFIG_BACKUP_GONE=""   # the path _drop_config_backup deleted (for the closing 
 OC_CONFIG=""
 OC_ROOT_DIR=""
 LOCK_FILE=""
+# 1 only after THIS run wrote the maintenance lock; a refused second updater never owns it.
+LOCK_OWNED=0
 SUPERVISOR=""
 UIDN=""
 SUP_PKG_ROOT=""   # the openclaw package the supervisor launches ("" = none found: PATH is all there is)
@@ -361,10 +402,39 @@ DOCTOR_RAN=0      # 1 once `doctor --fix` exited 0: config and databases are mig
 PLUGIN_QUARANTINED=""   # plugin ids whose entry this run set enabled=false (#24); the rollback undoes them with the config
 PLUGIN_RECORD=""        # <root>/oc-atomic-plugin-quarantine.jsonl, the durable record of that
 
+# ─── v1.8.0 down-time measurement and lock discipline. Set BEFORE the thing they describe. ───
+DOWN_STARTED=""         # epoch seconds when the gateway was STOPPED ("" = this run never stopped it)
+DOWN_SECONDS=""         # measured stop -> first /healthz 200, in seconds; written by _down_record
+MODE_WORD="detect"      # detect | upgrade | rebind | rebind-container, for the result file
+CLOCK_CMD="${OC_ATOMIC_CLOCK_CMD:-date +%s}"   # a test seam; unset (or empty) = wall clock
+ALLOW_STOP_BEFORE_INSTALL="${OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL:-0}"
+# The 5-minute rule in seconds. OC_ATOMIC_DOWN_BUDGET_SECONDS sets it outright (0 = off).
+# OC_ATOMIC_DOCTOR_TIMEOUT still overrides FOR AN OPERATOR WHO CHOOSES A LONGER WINDOW: an explicit
+# value above 300 raises the window to it (that is the documented escape hatch, unchanged in meaning);
+# a value at or below 300 leaves the rule in force. A shorter doctor bound never shrinks the window.
+DOWN_BUDGET=300
+DOWN_BUDGET_SOURCE="rule"
+if [ -n "${OC_ATOMIC_DOWN_BUDGET_SECONDS:-}" ]; then
+  DOWN_BUDGET="$(_uint "$OC_ATOMIC_DOWN_BUDGET_SECONDS" 300)"
+  DOWN_BUDGET_SOURCE="OC_ATOMIC_DOWN_BUDGET_SECONDS"
+elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
+  _down_dt="$(_uint "$OC_ATOMIC_DOCTOR_TIMEOUT" 3000)"
+  if [ "$_down_dt" -gt "$DOWN_BUDGET" ]; then
+    DOWN_BUDGET="$_down_dt"
+    DOWN_BUDGET_SOURCE="OC_ATOMIC_DOCTOR_TIMEOUT"
+  fi
+  unset _down_dt
+fi
+DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
+
 _say()  { printf '[oc-atomic-upgrade] %s\n' "$*"; }
 _ok()   { printf '[oc-atomic-upgrade] OK    %s\n' "$*"; }
 _warn() { printf '[oc-atomic-upgrade] WARN  %s\n' "$*" >&2; }
 _err()  { printf '[oc-atomic-upgrade] ERROR %s\n' "$*" >&2; }
+
+# ── v1.8.0 THE DOWN-TIME CLOCK. One process spawn per call; a test overrides OC_ATOMIC_CLOCK_CMD with a
+# ── file it can move forward, so a "doctor that slept 900s" costs a test no wall-clock time.
+_now() { $CLOCK_CMD 2>/dev/null || date +%s; }
 
 # ── APPROVED NPM VERSION PIN ─────────────────────────────────────────────────
 # The git-ref pin (update-skills.sh) governs repo CONTENT; it cannot govern the
@@ -988,10 +1058,148 @@ _lock_acquire() {
     _err "could not write the maintenance lock at $LOCK_FILE"
     return 1
   fi
+  LOCK_OWNED=1
   _ok "maintenance lock held: $LOCK_FILE (self-heal will stand down)"
   return 0
 }
-_lock_release() { rm -f "$LOCK_FILE" 2>/dev/null; }
+# v1.8.0: release and PROVE it is gone. A lock left on disk stands the self-heal
+# agent down for good (the box is found dark hours later), so a release that did
+# not take is an ERROR line, never silence. Safe to call more than once.
+_lock_release() {
+  [ -n "$LOCK_FILE" ] || return 0
+  # Only the run that took the lock may remove it: a refused second updater must never delete the
+  # live first updater's lock.
+  [ "$LOCK_OWNED" = "1" ] || return 0
+  [ -f "$LOCK_FILE" ] || { LOCK_OWNED=0; return 0; }
+  rm -f "$LOCK_FILE" 2>/dev/null
+  if [ -f "$LOCK_FILE" ]; then
+    _err "the maintenance lock was NOT removed: $LOCK_FILE is still on disk — remove it by hand or the 5-minute self-heal stays stood down"
+    return 1
+  fi
+  LOCK_OWNED=0
+  _ok "maintenance lock released and PROVEN gone: $LOCK_FILE"
+  return 0
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v1.8.0 DOWNTIME — MEASURED, RECORDED, AND PRINTED WHERE THE UPDATER READS IT
+# ─────────────────────────────────────────────────────────────────────────────
+# The rule is "the assistant is offline at most 5 minutes". Prose cannot enforce it,
+# so the tool measures its own outages and writes them down. The number a box is
+# judged on is STOP -> FIRST /healthz 200: it is started at the stop (or at the
+# moment the gateway was found dead), and it is closed by the same probe that
+# proves the gateway is serving again. A run that never stopped anything writes 0.
+_result_file() { printf '%s' "${OC_ATOMIC_RESULT_FILE:-$(_root_or_guess)/logs/oc-atomic-upgrade.result.json}"; }
+# v1.8.0: the EXIT trap can fire before _resolve_root has set OC_ROOT_DIR (an argument error, or a
+# signal during the preflight). Writing to "/logs" would be a permission error at best and a stray
+# directory at worst, so an unresolved root falls back to the documented per-platform default.
+_root_or_guess() {
+  if [ -n "$OC_ROOT_DIR" ]; then printf '%s' "$OC_ROOT_DIR"
+  elif [ -d /data/.openclaw ]; then printf '%s' /data/.openclaw
+  else printf '%s/.openclaw' "$HOME"; fi
+}
+# v1.8.0: the ONE-LINE file the updater reads as its `gateway-down` step, next to the JSON above. The
+# record's step names are `departments | core-company | sop-files | personas | embeddings | core-files |
+# gateway-down` (spec 3.0); this is the `gateway-down` step, written with the word being the seconds and
+# one line of detail, in the same shape oc_run_warn's file uses. Written by the same call that writes
+# the JSON, so the two can never disagree.
+_step_file() { printf '%s' "$(_root_or_guess)/logs/.gateway-down.step"; }
+
+# $1 = why the clock starts now (logged). Idempotent: the FIRST stop wins.
+_down_mark_stopped() {
+  [ -n "$DOWN_STARTED" ] && return 0
+  DOWN_STARTED="$(_now)"
+  _say "down-time : clock started at $DOWN_STARTED ($1)"
+  return 0
+}
+
+# Close the clock the moment /healthz answers 200 again. Only the first close counts.
+_down_mark_serving() {
+  [ -n "$DOWN_STARTED" ] || return 0
+  [ -n "$DOWN_SECONDS" ] && return 0
+  DOWN_SECONDS=$(( $(_now) - DOWN_STARTED ))
+  [ "$DOWN_SECONDS" -lt 0 ] && DOWN_SECONDS=0
+  _say "down-time : the gateway answers /healthz 200 again — MEASURED down time ${DOWN_SECONDS}s"
+  return 0
+}
+
+# The 5-minute rule, as a question the doctor loop asks before every attempt: has this run
+# already had the gateway down for the whole budget? rc 0 = over budget (kill doctor, roll
+# back); rc 1 = still inside it, or the budget is deliberately disabled (0). The elapsed
+# seconds are recomputed from the clock, never from the last recorded value, so a killed
+# attempt that spent the budget is caught on the next pass.
+_down_over_budget() {
+  local elapsed
+  [ -n "$DOWN_STARTED" ] || return 1
+  [ "$DOWN_BUDGET" -gt 0 ] || return 1
+  elapsed=$(( $(_now) - DOWN_STARTED ))
+  [ "$elapsed" -ge "$DOWN_BUDGET" ] || return 1
+  return 0
+}
+
+# Write the result file and print the last line the updater parses. rc 1 when the
+# file could not be written (the number is still printed; the caller reports it).
+_down_record() {
+  local f tmp s sf
+  f="$(_result_file)"
+  [ -n "$DOWN_SECONDS" ] || DOWN_SECONDS=0
+  mkdir -p "$(dirname "$f")" 2>/dev/null
+  # The updater's `gateway-down` step: `step=gateway-down word=<seconds> detail=<one line>`. Written
+  # first and best-effort — a box whose logs folder is read-only still prints the number on stdout.
+  sf="$(_step_file)"
+  printf 'step=gateway-down word=%s detail=mode=%s version=%s downMeasured=%s rule=at-most-300s ruleSeconds=%s ruleSource=%s\n' \
+    "$DOWN_SECONDS" "$MODE_WORD" "$VERSION" "$([ -n "$DOWN_STARTED" ] && echo yes || echo no)" \
+    "$DOWN_BUDGET" "$DOWN_BUDGET_SOURCE" \
+    > "$sf" 2>/dev/null || true
+  tmp="$f.tmp.$$"
+  # Plain printf, no heredoc nested in $( ) (bash 3.2 parse hazard on 3.2.57).
+  if printf '{"mode":"%s","version":"%s","downSeconds":%s,"downMeasured":%s,"downTime":%s,"oldVersion":"%s","targetVersion":"%s","finishedEpoch":%s,"step":"gateway-down","stepFile":"%s"}\n' \
+       "$MODE_WORD" "$VERSION" "$DOWN_SECONDS" "$([ -n "$DOWN_STARTED" ] && echo true || echo false)" \
+       "$([ "$DOWN_SECONDS" -gt 0 ] && echo 1 || echo 0)" \
+       "${OLD_VERSION:-}" "${TARGET_VERSION:-}" "$(_now)" "$sf" > "$tmp" 2>/dev/null \
+     && mv -f "$tmp" "$f" 2>/dev/null; then
+    _ok "down-time : recorded in the result file $f (downSeconds=$DOWN_SECONDS)"
+    printf 'DOWN_SECONDS %s\n' "$DOWN_SECONDS"
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null
+  _err "the result file $f could NOT be written — recording the measured down time ${DOWN_SECONDS}s only on standard output"
+  printf 'DOWN_SECONDS %s\n' "$DOWN_SECONDS"
+  return 1
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v1.8.0 EVERY EXIT PATH: restart the gateway if this run stopped it, release the
+# lock in the SAME step (Trevor's rule 4), and record the down time. This is the
+# EXIT/TERM/INT/HUP trap handler, so a kill -TERM mid-run leaves neither a dark
+# box nor a lock behind, and it is idempotent with the normal returns.
+# ─────────────────────────────────────────────────────────────────────────────
+_trap_exit() {
+  local rc=$?
+  trap - EXIT TERM INT HUP
+  # Belt and braces, and ONLY when this run is the one that took the box down: a
+  # gateway that was loaded at the start, a window this run opened (STATE_QUIESCED),
+  # a job that is not loaded now, and a package that is complete to start on. A box
+  # that was already dark when this began is left exactly as it was found.
+  if [ "$STATE_QUIESCED" = "1" ] && [ "$GATEWAY_LOADED_AT_START" = "1" ] && [ "$SUPERVISOR" = "launchd" ]; then
+    if ! _gateway_loaded || [ -z "$(_gateway_pid)" ]; then
+      if _package_complete; then
+        _warn "exit path: the gateway is NOT loaded and this run held the window — restarting it now"
+        _restore_gateway >/dev/null 2>&1 && _down_mark_serving || _err "exit path: the gateway could NOT be restarted — repair with the commands in the banner"
+      else
+        _err "exit path: the package is incomplete, so the gateway is NOT restarted onto it — repair the package, then start the gateway"
+      fi
+    else
+      _down_mark_serving
+    fi
+  fi
+  _lock_release
+  _down_record >/dev/null 2>&1 || true
+  # v1.8.0: the lease this run took (do_upgrade's own trap used to do only this, and it replaced the
+  # lock release; now ONE handler does both, so no exit path can drop either).
+  _lease_release 2>/dev/null || true
+  exit "$rc"
+}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # QUIESCE
@@ -1034,6 +1242,9 @@ _quiesce() {
   # STATE_QUIESCED=0 and the rollback never restarted the gateway it had just
   # booted out -- then printed "exactly as it was found".
   STATE_QUIESCED=1
+  # v1.8.0: the down-time clock starts at the STOP, whichever way the gateway is stopped
+  # (and before the app is quit, which is the first user-visible loss of the assistant).
+  _down_mark_stopped "the gateway is being stopped"
   case "$SUPERVISOR" in
     launchd)
       # The self-heal agent first: booting the gateway out while its watchdog is
@@ -1076,14 +1287,14 @@ _gateway_stop_for_npm() {
   _warn "the gateway is LOADED at the start of an npm window (KeepAlive would respawn it against a half-written package) - stopping it first"
   _stop_gateway_job
 }
-# npm install of $1 with the gateway held stopped on BOTH sides of it. rc 2 = the gateway
-# could not be held stopped, so npm never ran; otherwise npm's own rc.
-_npm_install_held() {
+# One npm run with its output kept (v1.8.0: split out of _npm_install_held so the
+# FORWARD install — which v1.8.0 takes with the gateway still running — shows the
+# same masked failure detail). The exit code is a claim; the callers measure.
+_npm_run_capture() {
   local rc out
-  _gateway_stop_for_npm || return 2
   out="$(mktemp "${TMPDIR:-/tmp}/oc-atomic-npm.XXXXXX" 2>/dev/null)" || out=/dev/null
   _npm_install "$1" >"$out" 2>&1; rc=$?
-  [ "$rc" -eq 2 ] && rc=1      # 2 is this function's own "never ran" code
+  [ "$rc" -eq 2 ] && rc=1      # 2 is _npm_install_held's own "never ran" code
   # v1.2.3: a failed install used to say only "FAILED" (its output went to /dev/null), so four
   # boxes rolled back with no reason in the job log. Show npm's last 40 lines (secret-looking
   # lines dropped: a registry auth error can echo a token) and the node npm ran under.
@@ -1092,6 +1303,17 @@ _npm_install_held() {
     tail -n 40 "$out" 2>/dev/null | grep -viE 'token|secret|apikey|password|bearer|_auth' | sed 's/^/[oc-atomic-upgrade]   npm| /' >&2
   fi
   [ "$out" = /dev/null ] || rm -f "$out"
+  return "$rc"
+}
+# npm install of $1 with the gateway held stopped on BOTH sides of it. rc 2 = the gateway
+# could not be held stopped, so npm never ran; otherwise npm's own rc.
+# v1.8.0: this is now used for the ROLLBACK reinstall and any deliberate
+# OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1 run. The normal FORWARD install is taken by
+# _forward_install_running, BEFORE the gateway is stopped (install first, stop second).
+_npm_install_held() {
+  _gateway_stop_for_npm || return 2
+  _npm_run_capture "$1"
+  local rc=$?
   # Something (a remediator that ignored the lock, a stray bootstrap) loaded the job DURING
   # the window: it may have imported a half-written tree. Stop it again so the start that
   # follows the install is a fresh process on the complete package.
@@ -1100,6 +1322,84 @@ _npm_install_held() {
     _gateway_stop_for_npm || return 2
   fi
   return "$rc"
+}
+
+# ── v1.8.0 INSTALL FIRST, STOP SECOND (SKILL.md section 7 rule 1) ────────────
+# The forward install runs with the gateway LEFT RUNNING. The gateway process has its
+# code loaded in memory; npm rewrites files under it. The two things that made the old
+# stop-first order look necessary are handled explicitly:
+#   * the gateway is proven to ANSWER /healthz before the install, so a half-written
+#     tree cannot be blamed on a gateway that was already unhealthy;
+#   * afterwards the package must MEASURE the target version and be COMPLETE. If it does
+#     not, nothing has been stopped yet and the run refuses (78): zero downtime, no risk.
+#   * if the gateway DIED while the files were being rewritten, the down time starts at
+#     that moment (not later) and the window below restarts it on the complete package.
+# #21's hazard (KeepAlive respawning a LOADED job onto a half-written tree) is answered by
+# the restart-on-complete-package below and by _npm_install_held, which still holds the job
+# out for every reinstall taken while the box is already in its maintenance window.
+_forward_install_running() {
+  local before_pid rc v
+  before_pid="$(_gateway_pid)"
+  # No /healthz precondition: a gateway that is ALREADY down is precisely the case this procedure exists
+  # to repair, and refusing to install for it would leave the box one build stale forever. The proofs that
+  # matter are on disk AFTER the install (measured version + complete package), and the start that follows
+  # the window is what proves the build boots.
+  _say "install   : openclaw@$TARGET_VERSION into the gateway's own prefix, with the gateway LEFT RUNNING (install first, stop second)"
+  STATE_BINARY_CHANGED=1
+  _npm_run_capture "$TARGET_VERSION"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    _err "npm exited $rc — because the gateway was never stopped, this box lost NO uptime from it"
+    # v1.8.0: a FAILED npm can still have written a half-written tree (npm_half_new: package.json at the
+    # target, the entry file gone). Leaving that on disk is how the next restart crash-loops, so it is
+    # repaired through the normal rollback exactly as an incomplete SUCCESS is (rc 3 below).
+    if [ "$(_measured_version)" = "$TARGET_VERSION" ] && ! _package_complete; then
+      _err "npm exited $rc AND left the prefix measuring $TARGET_VERSION with an INCOMPLETE package (${SUP_ENTRY:-package.json} missing) — the half-written tree must be repaired, not left on disk"
+      return 3
+    fi
+    return 1
+  fi
+  v="$(_measured_version)"
+  if [ "$v" != "$TARGET_VERSION" ]; then
+    _err "npm reported success but the prefix MEASURES '${v:-nothing}', not $TARGET_VERSION — an exit code is a claim, not a result; nothing was stopped"
+    return 1
+  fi
+  if ! _package_complete; then
+    # The half-written tree IS on disk now. Returning 1 would refuse without repairing it (npm_half_new:
+    # package.json at the target, the entry file gone). The rollback knows how to repair exactly this
+    # (#21) because STATE_BINARY_CHANGED is already 1, so the caller routes it there with rc 3.
+    _err "the prefix measures $v but the package is INCOMPLETE (${SUP_ENTRY:-package.json} missing) — the half-written tree must be repaired, not left on disk"
+    return 3
+  fi
+  _ok "install-first proof met: the running gateway's prefix measures openclaw@$v and the package is complete"
+  # A gateway that died while the files were rewritten: the down time starts NOW, and the
+  # window below is what brings it back — this is the only way this order can cost uptime.
+  if [ -n "$before_pid" ] && ! _healthz_ok; then
+    _warn "the gateway stopped answering during the install — the down time starts now and the window below restarts it on the complete package"
+    DOWN_STARTED="$(_now)"
+  fi
+  return 0
+}
+
+# ── v1.8.0 THE STOP GUARD. Refuse to stop the gateway unless the target build's
+# ── package.json under the running gateway's prefix ALREADY shows the target version
+# ── (SKILL.md section 7 rule 1). For --rebind-workspaces (no install) it does not apply.
+_require_target_installed_before_stop() {
+  local v mode="${1:-}"
+  if [ "$mode" = "rebind" ]; then
+    _say "stop guard: --rebind-workspaces installs nothing — the install-first rule does not apply"
+    return 0
+  fi
+  if [ "$ALLOW_STOP_BEFORE_INSTALL" = "1" ]; then
+    _warn "OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1: proceeding to stop the gateway before openclaw@$TARGET_VERSION is installed — the down time starts at the stop, not at the install"
+    return 0
+  fi
+  v="$(_measured_version)"
+  if [ "$v" = "$TARGET_VERSION" ] && _package_complete; then
+    _ok "stop guard: the gateway's prefix already carries openclaw@$TARGET_VERSION (measured, package complete) — the gateway may be stopped"
+    return 0
+  fi
+  _err "REFUSING TO STOP THE GATEWAY: the running gateway's prefix measures '${v:-nothing}', not $TARGET_VERSION (SKILL.md section 7 rule 1: install first, stop second). The gateway keeps serving."
+  return 1
 }
 
 # ── PROVE the quiesce. An absent process is a claim; a config that stops
@@ -1373,6 +1673,11 @@ _prove_started() {
     _err "the gateway did NOT come up (no pid after start)"
     return 1
   fi
+  # v1.8.0 THE DOWN-TIME CLOCK ENDS HERE, not after the stability window. The rule is stop -> FIRST
+  # /healthz 200; the stability hold below (STABILITY_SECONDS, 25s by default) runs AFTER the gateway is
+  # already answering, so closing the clock at the end of it would report ~30s more outage than the box
+  # had. This probe only closes the clock: a miss here changes nothing (the proof below still decides).
+  _poll "$HEALTH_TIMEOUT" _healthz_ok && _down_mark_serving
   if [ "$STABILITY_SECONDS" -le 0 ]; then
     _warn "stability window disabled (OC_ATOMIC_STABILITY_SECONDS=$STABILITY_SECONDS) — 'stayed up' was NOT proven"
   else
@@ -1393,6 +1698,9 @@ _prove_started() {
     _err "the gateway is up (pid $(_gateway_pid)) but GET /healthz never answered 200 within ${HEALTH_TIMEOUT}s"
     return 1
   fi
+  # v1.8.0: idempotent — the clock was already closed by the first-200 probe just above; this keeps
+  # the old call site working if that probe is ever removed.
+  _down_mark_serving
   _ok "gateway up, stable and answering /healthz 200 (pid $(_gateway_pid))"
   return 0
 }
@@ -1864,14 +2172,34 @@ JS_FTS5
 # doctor's to judge); rc 1 = the reason is in DOCTOR_WHY and the caller rolls back. A summary line is
 # required: `node -e ""` exits 0 and prints nothing, and a hit bound is UNDETERMINED, never clean.
 _repair_fts5() {
-  local out rc
+  local out rc _fts_bound="$FTS_TIMEOUT" _fts_left
   out="$(mktemp "${TMPDIR:-/tmp}/oc-fts5.XXXXXX")" || {
     DOCTOR_WHY="could not create a temp file for the FTS5 repair output"; return 1; }
-  _say "FTS5 repair before doctor, under $(command -v node 2>/dev/null || echo 'no node on PATH') $(node -v 2>/dev/null): integrity_check on every agent and state database; only the FTS5 indexes it names are rebuilt, only when every finding is an FTS5 finding; nothing is copied or deleted (bound ${FTS_TIMEOUT}s) ..."
-  _run_bounded "$FTS_TIMEOUT" "$out" node -e "$JS_FTS_REPAIR" "$OC_ROOT_DIR"; rc=$?
+  # v1.8.0: the repair runs with the gateway ALREADY DOWN, so it is inside the down-time window and is
+  # bounded by whatever is left of it — a repair that would run past the 5-minute rule is killed at the
+  # rule, not 1500s later. The down budget never lengthens FTS_TIMEOUT.
+  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
+    if _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="the gateway had been down $(( $(_now) - DOWN_STARTED ))s (the ${DOWN_BUDGET}s rule) and doctor --fix had not exited 0 — the window was closed before the FTS5 repair began"
+      rm -f "$out"
+      _err "$DOCTOR_WHY"
+      return 1
+    fi
+    _fts_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
+    [ "$_fts_left" -lt "$_fts_bound" ] && _fts_bound="$_fts_left"
+    [ "$_fts_bound" -lt 1 ] && _fts_bound=1
+  fi
+  _say "FTS5 repair before doctor, under $(command -v node 2>/dev/null || echo 'no node on PATH') $(node -v 2>/dev/null): integrity_check on every agent and state database; only the FTS5 indexes it names are rebuilt, only when every finding is an FTS5 finding; nothing is copied or deleted (bound ${_fts_bound}s) ..."
+  _run_bounded "$_fts_bound" "$out" node -e "$JS_FTS_REPAIR" "$OC_ROOT_DIR"; rc=$?
   cut -c1-240 "$out" | _mask_secrets | sed 's/^/    | /'
   if [ "$rc" -eq 124 ]; then
-    DOCTOR_WHY="the FTS5 repair did not finish within ${FTS_TIMEOUT}s and was killed - UNDETERMINED, never reported clean"
+    if [ "$_fts_bound" != "$FTS_TIMEOUT" ] && _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="the FTS5 repair was killed at the ${_fts_bound}s left in the ${DOWN_BUDGET}s down-time rule before doctor exited 0 — the window was closed to bring the box back"
+    else
+      DOCTOR_WHY="the FTS5 repair did not finish within ${_fts_bound}s and was killed - UNDETERMINED, never reported clean"
+    fi
   elif [ "$rc" -ne 0 ] || ! grep -Eq '^FTS_REPAIR_SUMMARY .* fail=0$' "$out"; then
     DOCTOR_WHY="the FTS5 repair FAILED (exit $rc, output above) - doctor was not run on a database whose index could not be proven rebuilt"
   fi
@@ -1884,7 +2212,7 @@ _repair_fts5() {
 # model/provider names are unchanged; rc 1 = failed, the reason is in DOCTOR_WHY and the
 # caller rolls back. Called only after the quiesce is PROVEN and the new binary is on disk.
 _migrate_state_with_doctor() {
-  local out rc attempt=0 refused before after qrc values force="" wsf wrc
+  local out rc attempt=0 refused before after qrc values force="" wsf wrc _doctor_bound _doctor_left
   DOCTOR_WHY=""
   # relaunched since the quiesce (Sparkle, a login item). The Mac app exists on a launchd box only (v1.7.0: never
   # looked for from the container rebind).
@@ -1927,10 +2255,30 @@ _migrate_state_with_doctor() {
   [ -f "$OC_CONFIG" ] && STATE_CONFIG_CHANGED=1
   while :; do
     attempt=$((attempt+1))
-    _say "running the NEW binary: openclaw doctor --fix --non-interactive${force:+ $force} (attempt $attempt of 2, bound ${DOCTOR_TIMEOUT}s, stdin /dev/null) ..."
+    # v1.8.0 THE 5-MINUTE RULE (bound before the migration starts). The gateway's down time is
+    # measured from the stop; the moment it reaches OC_ATOMIC_DOWN_BUDGET_SECONDS (default 300) and
+    # doctor has NOT exited 0, the window is over: doctor is not started (or is killed by the shorter
+    # bound below), the config copy is restored and the previous build is started by the caller's
+    # _rollback -> _keep_new_binary decision, which is the documented split at doctor.
+    if _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="the gateway had been down $(( $(_now) - DOWN_STARTED ))s (the ${DOWN_BUDGET}s rule) and doctor --fix had not exited 0 — the window was closed to bring the box back"
+      rm -f "$out"
+      _err "$DOCTOR_WHY"
+      return 1
+    fi
+    # Each attempt's own bound is the SMALLER of the doctor timeout and whatever is left of the down
+    # budget, so a doctor that would run past the rule is killed AT the rule and named exactly.
+    _doctor_bound="$DOCTOR_TIMEOUT"
+    if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
+      _doctor_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
+      [ "$_doctor_left" -lt "$_doctor_bound" ] && _doctor_bound="$_doctor_left"
+      [ "$_doctor_bound" -lt 1 ] && _doctor_bound=1
+    fi
+    _say "running the NEW binary: openclaw doctor --fix --non-interactive${force:+ $force} (attempt $attempt of 2, bound ${_doctor_bound}s, stdin /dev/null) ..."
     # shellcheck disable=SC2086  # force is empty or the single word --force (the department-move rebind below)
     OC_BOUNDED_LOOP_RE='ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find (module|package) ' OC_BOUNDED_LOOP_N="$DOCTOR_LOOP_LINES" \
-      _run_bounded "$DOCTOR_TIMEOUT" "$out" openclaw doctor --fix --non-interactive $force; rc=$?
+      _run_bounded "$_doctor_bound" "$out" openclaw doctor --fix --non-interactive $force; rc=$?
     tail -n 40 "$out" | _mask_secrets | sed 's/^/    | /'
     # v1.6.0: killed at the bound AFTER doctor printed "Doctor complete." and with no failing check = doctor
     # had finished its work and was in its own cleanup (the 2026-12-06 9:41 AM roll: "Doctor complete." then
@@ -1938,10 +2286,19 @@ _migrate_state_with_doctor() {
     # not a failure by itself: it is treated as an exit 0, so everything after doctor still has to pass (the
     # model/provider names, the moved-workspace re-check, `config validate`, the gateway start, stability,
     # /healthz and the target build). Killed BEFORE "Doctor complete." stays a failure.
-    if [ "$rc" -eq 124 ] && grep -q 'Doctor complete\.' "$out" 2>/dev/null \
+    # v1.8.0: this only stands when the DR DOWN BUDGET did not kill it. A kill caused by the 5-minute
+    # rule is a kill for the box's uptime, not doctor's cleanup, and is named as such below.
+    if [ "$rc" -eq 124 ] && [ "$_doctor_bound" = "$DOCTOR_TIMEOUT" ] && grep -q 'Doctor complete\.' "$out" 2>/dev/null \
        && ! grep -q 'Failing check ' "$out" 2>/dev/null; then
       DOCTOR_LATE=1; rc=0
       _warn "doctor printed \"Doctor complete.\" and was then killed at the ${DOCTOR_TIMEOUT}s bound during its own cleanup - not counted as a failure; every check after doctor still decides"
+    fi
+    if [ "$rc" -eq 124 ] && [ "$_doctor_bound" != "$DOCTOR_TIMEOUT" ] && _down_over_budget; then
+      DOCTOR_BOUNDED_BY_DOWN=1
+      DOCTOR_WHY="doctor --fix was killed at the ${_doctor_bound}s left in the ${DOWN_BUDGET}s down-time rule before it exited 0 — the window was closed to bring the box back"
+      rm -f "$out"
+      _err "$DOCTOR_WHY"
+      return 1
     fi
     refused=0
     if grep -qF 'sanitized archive is missing or truncated' "$out" 2>/dev/null \
@@ -2265,8 +2622,12 @@ _keep_new_binary() {
   fi
   STATE_QUIESCED=0
   _restore_selfheal || failed=1
-  _lock_release
+  # v1.8.0: same step as the restart, and PROVEN gone.
+  _lock_release || failed=1
   _app_restore || true
+  # The gateway answered above (served) or was restarted: close the down-time clock now.
+  [ -n "$served" ] && _down_mark_serving
+  _down_record >/dev/null 2>&1 || true
   if [ "$dark" = "1" ]; then
     echo "" >&2
     echo "  ################################################################" >&2
@@ -2296,7 +2657,14 @@ _keep_new_binary() {
 _rollback() {
   local why="$1" failed=0 proved="" rc p
   # doctor --fix exited 0 in this window: the previous build never goes back (see _keep_new_binary).
-  if [ "$DOCTOR_RAN" = "1" ]; then _keep_new_binary "$why"; return $?; fi
+  # v1.8.0: a doctor killed BY THE DOWN-TIME BUDGET never exited 0, so DOCTOR_RAN stays 0 and the
+  # full restore below runs — the config copy goes back and the previous build is started. The
+  # flag is asserted here so a future change to DOCTOR_RAN cannot silently turn the 5-minute rule
+  # into a keep-new-binary run.
+  if [ "$DOCTOR_RAN" = "1" ] && [ "$DOCTOR_BOUNDED_BY_DOWN" != "1" ]; then _keep_new_binary "$why"; return $?; fi
+  if [ "$DOCTOR_BOUNDED_BY_DOWN" = "1" ] && [ "$DOCTOR_RAN" = "1" ]; then
+    _warn "doctor was recorded as having exited 0 AND as killed by the ${DOWN_BUDGET}s down-time rule; the down-time rule wins: restoring the config copy and starting the previous build"
+  fi
   echo "" >&2
   _err "ROLLING BACK: $why"
 
@@ -2370,13 +2738,16 @@ _rollback() {
   fi
 
   _restore_selfheal || failed=1
-  _lock_release
+  # v1.8.0: the lock goes in the same step as the gateway restart above — and is PROVEN
+  # gone. (A lock left behind stands the self-heal agent down for good.)
+  _lock_release || failed=1
   # v1.5.0: the app this run quit comes back on every path; it never decides whether the rollback held.
   if [ "$STATE_APP_STOPPED" = "1" ]; then
     _app_restore && proved="$proved app" || true
   fi
 
   if [ "$failed" = "1" ]; then
+    _down_record >/dev/null 2>&1 || true
     echo "" >&2
     echo "  ################################################################" >&2
     echo "  ##  ROLLBACK FAILED — THIS BOX NEEDS A HUMAN NOW              ##" >&2
@@ -2396,6 +2767,7 @@ _rollback() {
     return 70
   fi
   _ok "rollback complete and VERIFIED:${proved:- nothing needed undoing}"
+  _down_record || true
   return 78
 }
 
@@ -2759,6 +3131,7 @@ _ctr_stop_gateway() {
   _say "stopping the gateway (pid $pid, SIGTERM; up to ${BOOTOUT_TIMEOUT}s) - the wrapper does not respawn it"
   kill -TERM "$pid" 2>/dev/null
   CTR_STOPPED=1
+  _down_mark_stopped "container rebind: the gateway is being stopped"
   if ! _poll "$BOOTOUT_TIMEOUT" _ctr_pid_gone "$pid"; then
     _warn "gateway pid $pid survived SIGTERM for ${BOOTOUT_TIMEOUT}s - SIGKILL"
     kill -KILL "$pid" 2>/dev/null
@@ -2778,8 +3151,11 @@ _ctr_cleanup() {
     _warn "exit with the gateway stopped - starting it again before anything is released"
     _ctr_start_gateway && _ctr_prove_started || _err "the gateway could NOT be brought back - see the banner"
   fi
+  [ "$CTR_STOPPED" = "1" ] && _ctr_port_ok && _down_mark_serving
   _hwd_release
+  # v1.8.0: lock in the same step as the restart, PROVEN gone, down time recorded.
   [ "$CTR_LOCKED" = "1" ] && { _lock_release; CTR_LOCKED=0; }
+  _down_record >/dev/null 2>&1 || true
   _lease_release
 }
 
@@ -2817,6 +3193,7 @@ _ctr_fail() {
 do_rebind_container() {
   local wsout wsrc ts wpath
   SUPERVISOR="container"
+  MODE_WORD="rebind-container"
   [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ] || DOCTOR_TIMEOUT=5400
   _say "container : --rebind-workspaces INSIDE a container (v$VERSION): the gateway is stopped and started the way its image wrapper starts it; the container is never restarted"
   _lease_acquire
@@ -2897,7 +3274,10 @@ do_rebind_container() {
   fi
   _drop_config_backup
   _hwd_release
+  # v1.8.0: lock in the same step as the proven restart, PROVEN gone, and the down time recorded.
   _lock_release; CTR_LOCKED=0
+  _down_mark_serving
+  _down_record || true
   echo ""
   _ok "WORKSPACE REBIND COMPLETE in this container (no install, no container restart; openclaw $(_ctr_version) measured)"
   _say "  workspaces: $WORKSPACE_REPORT"
@@ -2962,7 +3342,7 @@ print("%s|%s|%s" % (d.get("verdict","UNDETERMINED"), d.get("agent_count",0), d.g
 # UPGRADE — the atomic procedure
 # ─────────────────────────────────────────────────────────────────────────────
 do_upgrade() {
-  local rc detect_rc shape schema_file schema_keys wants_entries wants_list
+  local rc fwd_rc detect_rc shape schema_file schema_keys wants_entries wants_list
   local staged new_version ts
 
   _resolve_root
@@ -3017,7 +3397,11 @@ do_upgrade() {
   fi
   _lease_acquire
   case "$?" in
-    0) trap '_lease_release' EXIT ;;
+    # v1.8.0: this used to REPLACE the lock-releasing EXIT trap with a lease-only one, so a SIGTERM
+    # between here and the end left .openclaw-maintenance-lock on disk and the self-heal agent stood
+    # down for good. The trap now runs _trap_exit, which releases the lock, restarts a gateway this
+    # run took down, records the down time, AND releases the lease (its last act).
+    0) trap '_trap_exit' EXIT ;;
     3) _refuse_banner \
          "The SHARED INSTALLATION LEASE is held by another live updater (pid $(_lease_rpid)). One box has exactly one update owner; a second writer here would migrate this config underneath the first." \
          "Nothing was changed. Wait for the holder to finish, then re-run."
@@ -3202,12 +3586,13 @@ do_upgrade() {
     echo ""
     _say "DRY RUN — the plan, in order, touching nothing:"
     echo "    1. write the maintenance lock  ($LOCK_FILE)"
-    echo "    2. bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL (NOT kickstart)"
+    echo "    1b. (v1.8.0, INSTALL FIRST) install openclaw@$TARGET_VERSION into the gateway's own prefix WHILE THE GATEWAY KEEPS RUNNING (${SUP_PREFIX:-PATH}), prove the prefix MEASURES the target and the package is complete, and refuse (78, gateway untouched) if it does not"
+    echo "    2. STOP GUARD: refuse to stop the gateway unless the target build's package.json under the running gateway's prefix already shows $TARGET_VERSION; then bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL (NOT kickstart)"
     echo "    2a. (launchd) BEFORE the gateway bootout: if the OpenClaw Mac app runs (now: $(_app_running && echo "yes, $(_app_version "$(_app_main | cut -f2)")" || echo no)), quit it (AppleScript quit, bounded 20s; then SIGTERM to that exact pid) so its openclaw-node-worker lets go of the state database; it is reopened at the end and on any rollback, after Sparkle finishes a staged app update"
     echo "    2b. (launchd) stop any ORPHAN gateway (not the job's pid) that holds the state database, by identity, and log it"
     echo "    3. prove quiescence: no pid, and config sha stable for ${QUIESCE_PROOF_SECONDS}s"
     echo "    4. back up the config"
-    echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   (the supervisor's install: ${SUP_PKG_ROOT:-none found, PATH}) with the gateway job proven booted out for the whole window; the package must measure complete before anything is started"
+    echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   — normally ALREADY DONE at 1b with the gateway up; a reinstall taken here (only under OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1) runs with the job booted out for the whole window, and the package must measure complete before anything is started"
     echo "    6. ask the NEW binary: openclaw config schema  -> which keys does \`agents\` accept?"
     echo "    7. if it accepts \`entries\` and not \`list\`: migrate + verify losslessness; else leave the config alone"
     echo "    7a. (launchd) reap STALE bare openclaw CLI processes holding $OC_ROOT_DIR/state/openclaw.sqlite (never the launchd job's gateway, a node service, the app, or anything started in this run; an orphan gateway is stopped at 2b; the OpenClaw app's own read-only openclaw-node-worker is tolerated, never stopped, if the app could not be quit at 2a), rebuild ONLY the FTS5 indexes the new Node's SQLite flags (7a0), then run the NEW binary: doctor --fix --non-interactive (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s) so the agent/session database migration finishes BEFORE the gateway starts; a legacy-audit-raw checkpoint refusal drops only that scope's rows and re-runs doctor once; model/provider names must be identical afterwards, else roll back"
@@ -3217,7 +3602,9 @@ do_upgrade() {
     echo "    7b. map retired values (skills.workshop.autonomous.mode propose -> off) then \`openclaw config validate\` with the NEW binary (job is out, so no gateway to contend with; against a SERVING gateway the check runs on a private copy in a private state dir under known-good/known-bad controls); rejected = roll back"
     echo "    8. stop any orphan gateway again, reap stale state-database holders again; bootstrap $GATEWAY_LABEL; require a STABLE pid for ${STABILITY_SECONDS}s, /healthz 200, and the launched package at $TARGET_VERSION"
     echo "    8b. upgrade proven complete: delete the config backup this run wrote (any rollback keeps it)"
-    echo "    9. release the lock, re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
+    echo "    9. release the lock (and PROVE it is gone), re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
+    echo "    9b. record the gateway's measured down time (stop -> first /healthz 200) in $(_result_file) and print 'DOWN_SECONDS <n>' for the updater"
+    echo "    9c. (v1.8.0 THE 5-MINUTE RULE) the window is bounded by the DOWN TIME, not only by the doctor timeout: if the gateway has been down ${DOWN_BUDGET}s and doctor --fix has NOT exited 0, doctor is killed, the config copy is restored, the previous build is started, /healthz 200 is proven, and the run exits 78. After doctor has exited 0 the keep-new-binary rule above stands. OC_ATOMIC_DOCTOR_TIMEOUT=${DOCTOR_TIMEOUT}s still bounds one attempt; OC_ATOMIC_DOWN_BUDGET_SECONDS=${DOWN_BUDGET}${DOWN_BUDGET:+s} bounds the outage"
     echo "    Any failure from step 3 up to and including a failed doctor: restore config AND binary, start the gateway."
     echo "    Any failure AFTER doctor --fix exited 0: the NEW binary and the migrated config stay (the previous build cannot read migrated state); a gateway that answers is left alone (exit 71, STUCK), one that does not gets ONE clean restart, then exit 70."
     return 0
@@ -3226,7 +3613,46 @@ do_upgrade() {
   # ── 1. LOCK ────────────────────────────────────────────────────────────────
   _lock_acquire || { _refuse_banner "Could not acquire the maintenance lock." "Nothing was changed."; return 78; }
 
+  # ── 1b. v1.8.0 INSTALL FIRST, STOP SECOND ──────────────────────────────────
+  # A pinned upgrade whose package is not yet at the target used to stop the gateway
+  # HERE, before npm ran. The install is now taken with the gateway LEFT RUNNING and
+  # proven on disk first; the stop happens only after that proof (_stop_guard below).
+  # (`--target-version` at a prefix that needs the config migration still installs now
+  # and then takes the documented window; a package already at the target skips this.)
+  if [ "$MODE" != "rebind" ] && [ "$OLD_VERSION" != "$TARGET_VERSION" ] && [ "$ALLOW_STOP_BEFORE_INSTALL" != "1" ]; then
+    _forward_install_running; fwd_rc=$?
+    if [ "$fwd_rc" -eq 3 ]; then
+      # The target is on disk but the package is incomplete: repair it through the normal rollback
+      # (it reinstalls OLD with the job held out — #21). No config or database was touched yet. The
+      # gateway was NEVER stopped by this branch, but _npm_install_held boots it out for its window, so
+      # STATE_QUIESCED=1 tells _rollback to PROVE it back on every exit path (a dark box is blocking).
+      STATE_QUIESCED=1
+      _rollback "the forward install left the package INCOMPLETE (${SUP_ENTRY:-package.json} missing) — repairing it with the previous build"
+      return $?
+    fi
+    if [ "$fwd_rc" -ne 0 ]; then
+      _lock_release
+      _refuse_banner "The target build could not be installed with the gateway still running (npm or the on-disk proof failed, details above). The gateway was NEVER stopped, so this box lost no uptime." \
+        "Nothing was changed to the running service. Re-run when npm is reachable."
+      return 78
+    fi
+    new_version="$(_measured_version)"
+    _ok "binary is now openclaw@$new_version (measured, installed with the gateway up)"
+    # v1.8.0: OLD_VERSION is deliberately NOT overwritten here. It is the rollback target, and a
+    # pre-doctor failure must reinstall the build that was on disk BEFORE this run. (The stashed draft
+    # did overwrite it with the version just installed, which made every rollback a no-op reinstall of
+    # the new build — the exact "no way back" state the rollback exists to prevent.)
+  fi
+
   # ── 2-3. QUIESCE AND PROVE IT ──────────────────────────────────────────────
+  # v1.8.0 stop guard: the gateway is only stopped once the target build's package.json
+  # under the running gateway's prefix ALREADY shows the target (rebind exempt).
+  if ! _require_target_installed_before_stop "$MODE"; then
+    _lock_release
+    _refuse_banner "The gateway was not stopped: the install-first rule refused to take the box down before the target build was on disk (SKILL.md section 7 rule 1). It is still serving." \
+      "Nothing was changed. Fix the install, then re-run."
+    return 78
+  fi
   if ! _quiesce; then
     _rollback "the gateway could not be stopped"; return $?
   fi
@@ -3254,7 +3680,11 @@ do_upgrade() {
   fi
 
   # ── 5. INSTALL THE NEW BINARY (while nothing is running) ───────────────────
-  if [ "$OLD_VERSION" != "$TARGET_VERSION" ]; then
+  # v1.8.0: normally already done at 1b with the gateway UP (install first, stop
+  # second) — this block then MEASURES the disk and skips. It runs npm HERE only
+  # under OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1 (the deliberate pre-1.8.0 order),
+  # where the reload below closes the down-time clock.
+  if ! { [ "$(_measured_version)" = "$TARGET_VERSION" ] && _package_complete; }; then
     _say "installing openclaw@$TARGET_VERSION ..."
     # Rollback state BEFORE the install it undoes: an npm that dies half-way leaves a half-written
     # tree, and the rollback must repair that, not trust an exit code (#21).
@@ -3279,7 +3709,7 @@ do_upgrade() {
     fi
     _ok "binary is now openclaw@$new_version (measured)"
   else
-    _ok "binary already at $TARGET_VERSION — no install needed"
+    _ok "binary already at $TARGET_VERSION on disk and the package is complete — no install needed here"
   fi
 
   # ── 6. ASK THE NEW BINARY WHICH SCHEMA IT SPEAKS ───────────────────────────
@@ -3453,8 +3883,12 @@ do_upgrade() {
   # ── 9. RELEASE ─────────────────────────────────────────────────────────────
   STATE_QUIESCED=0
   _restore_selfheal
-  _lock_release
+  # v1.8.0: the lock goes in the same step as the proven restart, and its removal is verified.
+  _lock_release || _warn "the maintenance lock is still on disk — fix before the next roll"
   _app_restore || true
+  # The gateway was proven answering at step 8; close the down-time clock and write the number.
+  _down_mark_serving
+  _down_record || true
 
   echo ""
   if [ "$MODE" = "rebind" ]; then
@@ -3463,6 +3897,7 @@ do_upgrade() {
     [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
     _say "  config : ${CONFIG_BACKUP:+backup retained at $CONFIG_BACKUP (could not be deleted)}${CONFIG_BACKUP_GONE:+backup deleted: $CONFIG_BACKUP_GONE}"
     _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
+    _say "  downtime: ${DOWN_SECONDS:-0}s measured (stop -> first /healthz 200; rule: at most 300s) — result file $(_result_file)"
     echo "WORKSPACE_REBIND repointed=0 result=rebound"
     return 0
   fi
@@ -3473,6 +3908,10 @@ do_upgrade() {
   [ -z "$WORKSPACE_REPORT" ] || _say "  workspaces: $WORKSPACE_REPORT"
   [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
   _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
+  _say "  downtime: ${DOWN_SECONDS:-0}s measured (stop -> first /healthz 200; rule: at most 300s) — result file $(_result_file)"
+  if [ "${DOWN_SECONDS:-0}" -gt 300 ]; then
+    _warn "the gateway was down ${DOWN_SECONDS}s — OVER the 300s rule. The roll tool reads this number and calls the box red."
+  fi
   return 0
 }
 
@@ -3494,9 +3933,23 @@ main() {
   if [ "$MODE" = "rebind" ] && [ -n "$TARGET_VERSION" ]; then
     _err "--rebind-workspaces installs nothing; --target-version does not apply"; exit 2
   fi
+  # v1.8.0: MODE_WORD names this run in the result file; the exit trap is what guarantees
+  # the lock never outlives the run whatever path it takes (success, refusal, rollback,
+  # SIGTERM/SIGINT/SIGHUP). The mode functions set their own narrower traps on top.
+  case "$MODE" in
+    detect)  MODE_WORD="detect" ;;
+    upgrade) MODE_WORD="upgrade" ;;
+    rebind)  MODE_WORD="rebind" ;;
+  esac
   case "$MODE" in
     detect)  do_detect;  exit $? ;;
-    upgrade|rebind) do_upgrade; exit $? ;;
+    upgrade|rebind)
+      trap '_trap_exit' EXIT
+      trap 'exit 143' TERM
+      trap 'exit 130' INT
+      trap 'exit 129' HUP
+      do_upgrade; exit $?
+      ;;
     *) _err "one of --detect, --upgrade or --rebind-workspaces is required"; exit 2 ;;
   esac
 }

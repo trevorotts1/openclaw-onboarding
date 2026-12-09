@@ -1,0 +1,24 @@
+{
+  "generated_from": "e38a6bf9601e5e180e357fc655a21d775e0ec7d2",
+  "note": "Paths under shared-utils/ that canonical once shipped and no longer does, with every content sha each path carried. reconcile-orphan-shared-utils.py quarantines only a file whose relative path AND bytes both match.",
+  "retired": {
+    "ghl/contact_membership.py": [
+      "86c97545ea1c354ef7ac3f30922b45c5c536c21037ec846fe456aad97428db61"
+    ],
+    "reminders/CHANGELOG.md": [
+      "65a7c7efe7e5472f6ce9be3a8ee3632b5e977d25c5695b191a7ca4fad2b9a161"
+    ],
+    "reminders/skill-version.txt": [
+      "86f0555bccd069ac54e4c54a19a0f1aed9d328e13aa34aa090f3f3d43aaad441"
+    ],
+    "rescue-supervise.py": [
+      "10b1adcff89d8f9b49bcacdfbe5f9ce95833f0d94712f06eaa88ea04ed28c78c",
+      "c27de8f2b643d39c3b681e204d14a8161b123af2e682dc6c376d5e7fd310d141"
+    ],
+    "shared_core_copy.py": [
+      "9ed80d049ebbdbc8d0bc730c235cc86f672e442b22d172c9b05f6582c0191604"
+    ]
+  },
+  "schema": "openclaw/retired-shared-utils@1",
+  "tool": "gen-retired-shared-utils-ledger.py"
+}
