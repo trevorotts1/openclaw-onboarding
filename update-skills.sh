@@ -5961,6 +5961,24 @@ oc_migrate_departments_to_ten() {
 # A tool that is missing, or a box with no python3, is a silent no-op exactly
 # as before. Never stops the roll. OC_CORE_COMPANY = full (default) | add |
 # check | off.
+# The contract line, and only it: spec 3.0 freezes the shape as
+#   core-convert: STATUS=<word> live=<n> expected=<n> ...
+# EVERY field is read anchored to that prefix and position, never by scanning
+# the whole line. reason= is free text and carries a client-chosen job name
+# ("scheduled job not moved: <name>"), so a job called `STATUS=consolidated`
+# would otherwise BE the status word and the record would claim a box is
+# consolidated while the converter said retire-pending. A line that does not
+# match the frozen shape yields nothing, and nothing is `failed` -- never a pass.
+_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
+  local _line
+  _line="$(printf '%s\n' "$1" | sed -n '/^core-convert: STATUS=/p' | tail -1)"
+  [ -n "$_line" ] || return 0
+  case "$2" in
+    word)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=\([A-Za-z-]*\).*/\1/p' ;;
+    live)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=\([0-9][0-9]*\).*/\1/p' ;;
+    expected) printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9][0-9]* expected=\([0-9][0-9]*\).*/\1/p' ;;
+  esac
+}
 oc_convert_core_company() {
   local step="${1:-convert}" mode py cand out rc=0 word phase
   mode="${OC_CORE_COMPANY:-full}"
@@ -5974,17 +5992,17 @@ oc_convert_core_company() {
   done
   [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
 
-  # The plan: no flag. Read the LAST line's STATUS= word; a line the tool does
-  # not print is "failed" (a missing word is never a pass).
+  # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
+  # a line the tool does not print is "failed" (a missing word is never a pass).
   out="$(python3 "$py" 2>&1)" || rc=$?
-  word="$(printf '%s\n' "$out" | sed -n 's/.*STATUS=\([A-Za-z-]*\).*/\1/p' | tail -1)"
+  word="$(_oc_cc_field "$out" word)"
   # A word the tool does not print is `failed` (spec 3.0: never a pass). The
   # pre-contract tool (WS1 not merged yet) prints none, so every box is
   # correctly `failed` for a missing word rather than silently "already".
   [ -n "$word" ] || word="failed"
   _OC_CC_STATUS="$word"
-  _OC_CC_LIVE="$(printf '%s\n' "$out" | sed -n 's/.*[[:space:]]live=\([0-9][0-9]*\).*/\1/p' | tail -1)"
-  _OC_CC_EXPECTED="$(printf '%s\n' "$out" | sed -n 's/.*[[:space:]]expected=\([0-9][0-9]*\).*/\1/p' | tail -1)"
+  _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+  _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
 
   if [ "$mode" = "check" ]; then
     echo "  [core-company] plan (check mode, nothing changed):"
@@ -6027,11 +6045,11 @@ oc_convert_core_company() {
   if [ "$mode" = "add" ]; then phase="add"; else phase="convert"; fi
   rc=0
   out="$(python3 "$py" --apply --phase "$phase" 2>&1)" || rc=$?
-  word="$(printf '%s\n' "$out" | sed -n 's/.*STATUS=\([A-Za-z-]*\).*/\1/p' | tail -1)"
+  word="$(_oc_cc_field "$out" word)"
   [ -n "$word" ] || word="failed"
   _OC_CC_STATUS="$word"
-  _OC_CC_LIVE="$(printf '%s\n' "$out" | sed -n 's/.*[[:space:]]live=\([0-9][0-9]*\).*/\1/p' | tail -1)"
-  _OC_CC_EXPECTED="$(printf '%s\n' "$out" | sed -n 's/.*[[:space:]]expected=\([0-9][0-9]*\).*/\1/p' | tail -1)"
+  _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+  _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
   printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
   case "$word" in
     consolidated)

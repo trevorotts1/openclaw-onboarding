@@ -56,6 +56,9 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(" ".join(args) + "\n")
 word = os.environ.get("FAKE_WORD", "")
 rc = int(os.environ.get("FAKE_RC", "0"))
+extra = os.environ.get("FAKE_EXTRA_LINE", "")
+if extra:
+    print(extra)
 if "--apply" in args:
     aword = os.environ.get("FAKE_APPLY_WORD", word or "consolidated")
     arc = int(os.environ.get("FAKE_APPLY_RC", "0"))
@@ -74,6 +77,7 @@ run_updater() {  # $1 = mode (full|add|check|off); rest = KEY=VAL env for the ru
   { echo 'set -u'
     echo '_OC_RUN_RECORD_STARTED_AT=""; _OC_RUN_RECORD_ARMED=1'
     extract_block '#=== BEGIN ONB-RUNRECORD ===' '#=== END ONB-RUNRECORD ==='
+    extract_fn _oc_cc_field
     extract_fn oc_convert_core_company
     echo 'oc_convert_core_company convert'
     echo 'oc_run_record_write running ""'
@@ -184,6 +188,45 @@ PY
 [ "$applied" = "0" ] && { [ -n "$warned" ] || [ -n "$recorded" ]; } \
   && ok "consolidated with exit 4: no apply, surfaced (warning='${warned:-none}' record='${recorded:-none}')" \
   || bad "consolidated with exit 4 was swallowed (applied=$applied warning='${warned:-none}' record='${recorded:-none}')"
+
+# ---- a `STATUS=` inside reason= is NOT the status word ---------------------
+# reason= is free text and carries a client-chosen job name
+# ("scheduled job not moved: <name>"). A job called `STATUS=consolidated` must
+# never make the record claim the box is consolidated while the converter said
+# retire-pending. The reader anchors on the frozen `core-convert: STATUS=` prefix.
+LINE='core-convert: retire-pending: scheduled job not moved: STATUS=consolidated'
+: > "$T/fake.log"
+OUT="$(run_updater full FAKE_WORD=retire-pending FAKE_RC=3 FAKE_EXTRA_LINE="$LINE")"
+warned="$(warnings | grep '^core-company|' | head -1 | cut -d'|' -f2)"
+recorded="$(python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    rec = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    raise SystemExit(0)
+print((rec.get("coreCompany") or {}).get("status") or "")
+PY
+)"
+if [ "$warned" = "consolidated" ] || [ "$recorded" = "consolidated" ]; then
+  bad "a client job named STATUS=consolidated became the status (warning='$warned' record='$recorded')"
+else
+  [ "$warned" = "retire-pending" ] && [ "$recorded" = "retire-pending" ] \
+    && ok "a STATUS= inside reason= is not the status word (warning/record retire-pending)" \
+    || bad "retire-pending with a STATUS= in reason= recorded warning='${warned:-none}' record='${recorded:-none}'"
+fi
+# the same line with a number inside reason= must not corrupt live/expected:
+# the contract puts those two at fixed positions, so `expected=1` inside
+# reason= must never be read as the count (a greedy scan takes the LAST match).
+LINE2='core-convert: STATUS=consolidated live=17 expected=17 added=0 retired=0 kept=17 reason=retired 999 agents, expected=1'
+: > "$T/fake.log"
+OUT="$(run_updater full FAKE_WORD= FAKE_RC=0 FAKE_EXTRA_LINE="$LINE2")"
+python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY' \
+  && ok "live/expected are read from the contract positions, not from reason=" \
+  || bad "live/expected were read out of reason= (counts corrupted)"
+import json, sys
+cc = (json.load(open(sys.argv[1])).get("coreCompany") or {})
+sys.exit(0 if cc.get("live") == 17 and cc.get("expected") == 17 else 1)
+PY
 
 # ---- off: nothing at all ---------------------------------------------------
 : > "$T/fake.log"; OUT="$(run_updater off FAKE_WORD=work FAKE_RC=1)"

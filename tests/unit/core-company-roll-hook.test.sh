@@ -149,6 +149,7 @@ run_step() {  # $1 = box dir ; $2 = shell line to run ; $3.. = KEY=VAL env
     extract_fn oc_departments_status
     extract_fn oc_departments_progress_running
     extract_fn oc_migrate_departments_to_ten
+    extract_fn _oc_cc_field
     extract_fn oc_convert_core_company
     printf '%s\n' "$call"
   } > "$T/step.sh"
@@ -521,5 +522,57 @@ PY
       bad "u8 with $TREE_COUNT trees the record has no departments warning naming the second tree (got='${SEC_WARN:-none}'; first-word='$(warn_word departments)')" ;;
   esac
 fi
+
+# ===========================================================================
+# u9: a client-chosen job name that contains `STATUS=consolidated` must never
+# become the status. reason= is free text; the converter builds
+# `retire-pending reason=scheduled job not moved: <name>` from the job's own
+# name, so a job called `STATUS=consolidated` is a real, client-controlled
+# input. On a reader that scans the whole line this records CONSOLIDATED for a
+# box the converter called retire-pending -- a false green. The reader must
+# anchor on the frozen `core-convert: STATUS=` prefix.
+# ===========================================================================
+B="$T/box9"; make_box "$B" true; make_ten_tree "$B/workspace/departments"
+# This case needs a converter of ITS OWN. The tests above point
+# $T/skills/23-ai-workforce-blueprint/scripts at the real checkout with a
+# symlink; writing a stub through that link would overwrite the checkout's own
+# core-company-convert.py. Remove the LINK (never the target) and use a real
+# directory from here on.
+rm -f "$T/skills/23-ai-workforce-blueprint/scripts"
+mkdir -p "$T/skills/23-ai-workforce-blueprint/scripts"
+cat > "$T/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py" <<'EOF'
+#!/usr/bin/env python3
+import sys
+print("core-convert: retire-pending: scheduled job not moved: STATUS=consolidated")
+print("core-convert: STATUS=retire-pending live=18 expected=17 added=11 retired=0 kept=4 reason=scheduled job not moved: STATUS=consolidated")
+raise SystemExit(3)
+EOF
+chmod +x "$T/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py"
+rm -f "$T/skills/.onboarding-last-run.json"
+OUT="$(run_step "$B" "$CALL; oc_run_record_write running \"\"; oc_run_record_write finished 0" OC_CORE_COMPANY=full)"
+REC_WORD="$(record_status)"
+WARN_WORD="$(warn_word core-company)"
+counts="$(python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    cc = (json.load(open(sys.argv[1])).get("coreCompany") or {})
+except (OSError, ValueError):
+    cc = {}
+print("%s|%s|%s" % (cc.get("status"), cc.get("live"), cc.get("expected")))
+PY
+)"
+case "$REC_WORD" in
+  consolidated)
+    bad "u9 a job named STATUS=consolidated became the status (record='$REC_WORD' warning='$WARN_WORD') -- false green" ;;
+  retire-pending)
+    [ "$WARN_WORD" = "retire-pending" ] && [ "$counts" = "retire-pending|18|17" ] \
+      && ok "u9 a STATUS= inside reason= never becomes the status (record/warning retire-pending, live=18 expected=17)" \
+      || bad "u9 status is right but warning/counts are wrong (warning='$WARN_WORD' coreCompany='$counts')" ;;
+  *)
+    bad "u9 unexpected record status '$REC_WORD' (warning='$WARN_WORD' coreCompany='$counts')" ;;
+esac
+# u9 replaced the symlink with its own directory; nothing after it reads the
+# checkout's scripts, so there is nothing to restore. The checkout is untouched
+# either way: u9 never writes through a link.
 
 exit $fail
