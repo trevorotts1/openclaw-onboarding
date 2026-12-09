@@ -28,6 +28,12 @@ set -e
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards rescue-rangers-rr031-gates: step \"Pick-up retirement (RR-E15d)\" failed (exit $fg_rc)"' EXIT
 bash tests/unit/rr-e15d-pickup-retired.test.sh
 )
+( # step: DEC8 N5 — §5j finds the marker pair of the template it renders
+echo "--- step: DEC8 N5 — §5j finds the marker pair of the template it renders"
+set -e
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards rescue-rangers-rr031-gates: step \"DEC8 N5 — §5j marker\" failed (exit $fg_rc)"' EXIT
+bash tests/unit/dec8-n5-apply-fleet-standards-marker.test.sh
+)
 ( # step: Anti-vacuity — mutation drills (each mutant MUST turn the gate red)
 echo "--- step: Anti-vacuity — mutation drills (each mutant MUST turn the gate red)"
 set -e
