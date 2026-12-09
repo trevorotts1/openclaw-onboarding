@@ -1,4 +1,8 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.29 - 2026-12-09 - one missing key skips only that item (DEC8 row L8)
+
+- `scripts/test-closeout-fin-a-delivery.sh`: new C9a (kie.ai key missing ONLY, Notion token present -> Notion still delivers), C9b (Notion token missing ONLY, kie.ai key present -> picture two and the video still deliver), and C9 MUT (mutating run-closeout back to "one missing key fails the whole closeout" IS caught). C1 only covered both keys missing at once, which the old fail-everything behaviour also passed. `run-closeout.sh` itself is unchanged: measured, it already skips only the affected legs (`:397-408`).
+
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 
 - The H3 celebration video came back with sound but far too quiet on a phone (mean about -40 dB). New `scripts/normalize-celebration-audio.sh` masters the audio to **-16 LUFS integrated** (peak -1.5 dBTP) with a two-pass EBU R128 `loudnorm`, re-measures the result with `ebur128`, and **refuses to replace the original** when the result lands outside -17.5..-14.5 LUFS. The video stream is copied (`-c:v copy`), never re-encoded. Idempotent by measurement, so an already-loud file is left alone.
