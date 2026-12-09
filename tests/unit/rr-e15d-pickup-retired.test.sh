@@ -20,8 +20,12 @@
 set -uo pipefail
 REPO="${REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$REPO" || { echo "FATAL: cannot cd to $REPO"; exit 2; }
-export HOME="$(mktemp -d)"
-trap 'rm -rf "$HOME"' EXIT
+# Hermetic HOME: delete only the folder mktemp just made, and only when it is
+# non-empty and under the temp root. `trap 'rm -rf "$HOME"'` deleted the REAL
+# home on 2026-12-07 whenever mktemp failed and HOME was never replaced.
+TEST_HOME="$(mktemp -d)" || { echo "FATAL: cannot mktemp"; exit 2; }
+export HOME="$TEST_HOME"
+trap 'case "$TEST_HOME" in ""|/) ;; *) [ -d "$TEST_HOME" ] && rm -rf "$TEST_HOME" ;; esac' EXIT
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok $*"; }
