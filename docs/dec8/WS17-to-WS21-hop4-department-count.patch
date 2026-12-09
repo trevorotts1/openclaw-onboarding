@@ -1,0 +1,38 @@
+--- a/23-ai-workforce-blueprint/scripts/resume-workforce-build.sh
++++ b/23-ai-workforce-blueprint/scripts/resume-workforce-build.sh
+@@ -1122,6 +1122,35 @@
+ build_type=$(jq -r '.buildType // empty' "$STATE_FILE" 2>/dev/null || echo "")
+ done_count_now=$(jq -r '[.departments[] | select(.status == "done")] | length' "$STATE_FILE")
+ total_count_now=$(jq -r '.departments | length' "$STATE_FILE")
++# DEC8 WS21 (handed over by WS17-a(3)): on a converted box the build record still
++# counts the old fine-grained departments (the operator Mac: 37 of 64, parked since
++# August 19) while the tree on disk holds the ten heads, General and the custom
++# departments. "Build complete" must be counted the way the one lister counts the
++# tree. When the lister is present and answers, count real department folders it
++# prints; a folder is done when the build record has a done department with that
++# id. When the lister is absent or prints nothing, nothing changes (the two lines
++# above stand). Read-only; never edits the tree or the record.
++_mig_lister=""
++for _c in "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/migrate-departments-to-ten.py" \
++          "$OC_ROOT/skills/23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py"; do
++  [[ -f "$_c" ]] && _mig_lister="$_c" && break
++done
++if [[ -n "$_mig_lister" ]]; then
++  _dept_tree="$(jq -r '.companyRoot // empty' "$STATE_FILE" 2>/dev/null)"
++  [[ -n "$_dept_tree" ]] && _dept_tree="$_dept_tree/departments" || _dept_tree="$OC_ROOT/workspace/departments"
++  _listed_json="$("$WORKFORCE_PYTHON" "$_mig_lister" --list-departments "$_dept_tree" --json 2>/dev/null || true)"
++  _listed_total="$(printf '%s' "$_listed_json" | jq -r 'if type == "array" then length else ((.departments // []) | length) end' 2>/dev/null || echo 0)"
++  if [[ "$_listed_total" =~ ^[0-9]+$ ]] && (( _listed_total > 0 )); then
++    _listed_done="$(jq -r --argjson l "$_listed_json" '
++      ( [ ($l | if type == "array" then . else (.departments // []) end)[]
++          | (if type == "object" then (.id // .name // .slug // "") else . end) | tostring ] ) as $ids
++      | [ .departments[] | select(.status == "done") | (.id // .slug // .name // "") | tostring ] as $done
++      | [ $ids[] | select(. as $i | $done | index($i)) ] | length' "$STATE_FILE" 2>/dev/null || echo 0)"
++    [[ "$_listed_done" =~ ^[0-9]+$ ]] || _listed_done=0
++    total_count_now="$_listed_total"
++    done_count_now="$_listed_done"
++  fi
++fi
+ # Standard-first completion helper: every non-prebuilt department done AND
+ # every prebuilt department confirmed-or-declined. On legacy boxes the right
+ # conjunct is trivially true (prebuilt_count is 0), so callers stay
