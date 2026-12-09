@@ -59,7 +59,8 @@ USAGE
 
 EXIT CODES
     0  unchanged, applied (and healthy), or applied with the restart deferred to the host
-    2  REFUSED (unknown version / pattern counts differ / partial patch): nothing was changed
+    2  REFUSED (zero cap sites of all four kinds / an unaccountable form / a site already
+       above 64 but below the budget): nothing was changed
     3  applied, the gateway did not answer /healthz 200 in time, files were put back
     4  nothing to patch: OpenClaw not found
     10 --check only: the cap is below the needed budget
@@ -163,31 +164,6 @@ VERSION_SITE_COUNTS = {
     "2026.12.5": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
 }
 FLEET_VERSIONS = tuple(VERSION_SITE_COUNTS)
-# Kept for the 2026.12.5 file inventory the tests pin (the shape the 4203 fixer verified).
-KNOWN_VERSIONS = {
-    "2026.12.5": {
-        "files": [
-            "config-doctor/sqlite-worker-store-BgG679Z5.js",
-            "config/sessions/disk-budget.worker-openclaw-state-worker-store-D45SkYNQ.mjs",
-            "config/sessions/session-transcript-reconcile.worker.js",
-            "cron/store/read-only.worker-openclaw-state-worker-store-BW1rxJTt.mjs",
-            "infra/fs-safe-copy.worker-openclaw-state-worker-store-B1MVIxS1.mjs",
-            "infra/git-operation.worker-openclaw-state-worker-store-DHUXaNma.mjs",
-            "infra/shared-worker-host-sqlite-worker-store-DeQitX4s.mjs",
-            "infra/sqlite-readonly-openclaw-state-worker-store-DehR3ljy.mjs",
-            "managed-handoff-runtime.mjs",
-            "native-hook-relay/sqlite-worker-store-BeUdDsQY.mjs",
-            "package-update-activation-recovery.mjs",
-            "plugins/plugin-preparation-openclaw-state-worker-store-D4OPCOoq.mjs",
-            "process/supervisor/service-child-group-anchor-openclaw-state-worker-store-ci7Mrl0C.mjs",
-            "sqlite-worker-store-CdtkVVeH.mjs",
-            "state/openclaw-state-lease-heartbeat.worker-openclaw-state-worker-store-CuMPJBQf.mjs",
-        ],
-        "const_files": 5,
-        "literal_files": 10,
-        "sites": {"const": 5, "max_stores": 10, "reserve": 20, "pending": 10},
-    },
-}
 
 
 class Refused(Exception):
