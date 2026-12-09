@@ -1366,6 +1366,36 @@
   }
  },
  {
+  "name": "no-home-delete-guard",
+  "was": "(new, R21)",
+  "script": "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+     "tests/unit/no-home-delete.test.sh",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "77-council-of-wise-elders/scripts/tests/ensure-cc-access-bypass.test.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/ci/fast-guards.d/no-home-delete-guard.sh",
+     "tests/unit/no-home-delete.test.sh",
+     "tests/unit/rr-e15d-pickup-retired.test.sh",
+     "77-council-of-wise-elders/scripts/tests/ensure-cc-access-bypass.test.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "no-backup-copies-guard",
   "was": "no-backup-copies-guard.yml",
   "script": "scripts/ci/fast-guards.d/no-backup-copies-guard.sh",
