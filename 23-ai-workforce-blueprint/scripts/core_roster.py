@@ -36,10 +36,12 @@ Operator rescue desk (D15): the agent ``dept-rescue-rangers`` and the jobs
 CLI::
 
     core_roster.py --json [--state PATH] [--config PATH] [--jobs PATH] [--bindings PATH]
+                     [--departments DIR]
     core_roster.py --expected
     core_roster.py --name-set <department> <name> [--state PATH]
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -70,6 +72,138 @@ KEPT_REASONS = (KEPT_BY_NAME, DESK_REASON)
 
 _NAME_CLEAN = re.compile(r"[^A-Za-z0-9 '\-]")
 SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
+
+# WS1-a: the three shipped lists whose match alone is "shipped name, client files
+# inside" when the box's folder holds a file the repository never shipped.
+REVIEW_LISTS = ("industry", "library_only", "compatibility")
+MATCH_WORDS = ("ten-id", "specialty") + REVIEW_LISTS + ("alias", "client")
+ROLE_LIBRARY = SKILL / "templates" / "role-library"
+PROVENANCE_RE = re.compile(r"content_sha=(sha256:[0-9a-f]{64})")
+REVIEW_PREFIX = "REVIEW "
+_DEPT_NORM_RE = re.compile(r"^dept[-_]|[-_]dept$")
+_SHIPPED_CACHE = None
+
+
+def _normalise_department(name):
+    """Same normalisation ``create_role_workspaces.norm_dept`` uses."""
+    value = _DEPT_NORM_RE.sub("", str(name or "").strip().lower())
+    value = value.replace("_", "-")
+    return re.sub(r"-{2,}", "-", value).strip("-")
+
+
+def match_word(department, table=None):
+    """How one build-record department name matched the shipped table (WS1-a).
+
+    ``ten-id`` -> a department id; ``specialty``/``industry``/``library_only``/
+    ``compatibility`` -> which shipped list named it; ``alias`` -> either side
+    of ``aliases``; ``client`` -> none of them. Never returns anything else.
+    """
+    table = table if table is not None else department_table()
+    name = _normalise_department(department)
+    if not name:
+        return "client"
+    aliases = {str(k).strip().lower(): str(v).strip().lower()
+               for k, v in (table.get("aliases") or {}).items()}
+    if name in {str(k).strip().lower() for k in (table.get("departments") or {})}:
+        return "ten-id"
+    for dept_id, dept in (table.get("departments") or {}).items():
+        for key in SHIPPED_LISTS:
+            for candidate in dept.get(key) or ():
+                if str(candidate).strip().lower() == name:
+                    return "specialty" if key == "specialties" else key
+        if str(dept_id).strip().lower() == name:
+            return "ten-id"
+    if name in aliases or name in set(aliases.values()):
+        return "alias"
+    return "client"
+
+
+def _shipped_hashes():
+    """Every hash the repository itself ships: manifest shas plus raw bytes.
+
+    Read from the role-library manifest (``content_sha``/``hash``) and from a
+    flat hash of every file shipped under ``templates/role-library``. Missing
+    files mean an empty set, and every built file then reads as not shipped.
+    Memoised: the library is read once per process.
+    """
+    global _SHIPPED_CACHE
+    if _SHIPPED_CACHE is not None:
+        return _SHIPPED_CACHE
+    out = set()
+    index = ROLE_LIBRARY / "_index.json"
+    try:
+        manifest = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    for key in ("roles", "sops", "personas", "templates"):
+        for row in manifest.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            for field in ("content_sha", "hash"):
+                if row.get(field):
+                    out.add(str(row[field]))
+    for dept in (manifest.get("departments") or {}).values():
+        if isinstance(dept, dict) and dept.get("content_sha"):
+            out.add(str(dept["content_sha"]))
+    for path in ROLE_LIBRARY.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            try:
+                out.add("sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                continue
+    _SHIPPED_CACHE = out
+    return out
+
+
+def _is_shipped_file(path, shipped):
+    """True when one built file's bytes are something the repository shipped."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    match = PROVENANCE_RE.search(raw[:400].decode("utf-8", "replace"))
+    if match and match.group(1) in shipped:
+        return True
+    return "sha256:" + hashlib.sha256(raw).hexdigest() in shipped
+
+
+def _department_has_client_files(folder, shipped):
+    """True when ``folder`` holds at least one file whose hash was never shipped."""
+    folder = Path(folder) if folder else None
+    if folder is None or not folder.is_dir():
+        return False
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        if not _is_shipped_file(path, shipped):
+            return True
+    return False
+
+
+def _department_folder(departments_dir, slug):
+    """The build record's folder on the box, both layouts, or None."""
+    if not departments_dir:
+        return None
+    root = Path(departments_dir)
+    if not root.is_dir():
+        return None
+    name = _normalise_department(slug)
+    for candidate in (root / str(slug), root / name, root / ("%s-dept" % name)):
+        if candidate.is_dir():
+            return candidate
+    for container in sorted(root.iterdir()):
+        try:
+            nested = container / str(slug)
+            if container.is_dir() and nested.is_dir():
+                return nested
+            nested = container / name
+            if container.is_dir() and nested.is_dir():
+                return nested
+        except OSError:
+            continue
+    return None
+
+
 
 
 def department_table():
@@ -281,14 +415,47 @@ def _effective_name(computed, live_name, agent_id):
     return live_name
 
 
-def roster(state, live=None, config=None, table=None, jobs=None, bindings=None):
+def reviewed_departments(state, table=None, departments_dir=None):
+    """WS1-a: every build-record department with its ``matched`` word (in order).
+
+    A row whose name matches only through ``industry``/``library_only``/
+    ``compatibility`` AND whose folder on the box holds at least one file whose
+    hash is not a shipped hash gains ``review: "REVIEW <name>: shipped name,
+    client files inside"``. Rows carrying ``review`` are sorted first.
+    """
+    table = table if table is not None else department_table()
+    rows = []
+    shipped = None
+    for row in (state.get("departments") or []) if isinstance(state, dict) else []:
+        if not isinstance(row, dict):
+            continue
+        slug = str(row.get("slug") or row.get("id") or "").strip()
+        if not slug:
+            continue
+        word = match_word(slug, table)
+        entry = {"name": slug, "matched": word}
+        if word in REVIEW_LISTS:
+            if shipped is None:
+                shipped = _shipped_hashes()
+            folder = _department_folder(departments_dir, slug)
+            if _department_has_client_files(folder, shipped):
+                entry["review"] = "%s%s: shipped name, client files inside" % (REVIEW_PREFIX, slug)
+        rows.append(entry)
+    rows.sort(key=lambda r: (0 if r.get("review") else 1, r["name"]))
+    return rows
+
+
+def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
+           departments_dir=None):
     """The box's roster, its fold list and the moves that precede every fold.
 
     ``live`` is ``read_live_roster``'s output; ``config`` is the parsed
     ``openclaw.json`` (used for live, bindings and jobs when not given);
     ``jobs`` is the list from ``openclaw cron list --json`` and ``None`` means
     "could not be read" — then nobody is folded (item 6); ``bindings`` is the
-    settings file's ``bindings`` list.
+    settings file's ``bindings`` list; ``departments_dir`` is the box's
+    departments tree, read for WS1-a's REVIEW rows only (``None`` skips
+    the folder check and no row is reviewed).
     """
     state = state if isinstance(state, dict) else {}
     table = table if table is not None else department_table()
@@ -433,6 +600,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None):
         "move_jobs": move_jobs,
         "removed_departments": sorted(removed),
         "unshipped": unshipped,
+        "departments": reviewed_departments(state, table, departments_dir),
     }
 
 
@@ -511,6 +679,17 @@ def _read_jobs_file(path):
         return None
 
 
+def _departments_path(explicit):
+    """The box's departments tree: ``--departments``, else beside the state file."""
+    if explicit:
+        return Path(explicit)
+    for candidate in STATE_CANDIDATES:
+        path = Path(candidate.replace("~", str(Path.home())))
+        if path.is_file():
+            return path.parent / "departments"
+    return Path.home() / ".openclaw" / "workspace" / "departments"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="The one roster and name function (CORE-04).")
     parser.add_argument("--json", action="store_true", help="print the roster as JSON")
@@ -519,6 +698,7 @@ def main(argv=None):
     parser.add_argument("--state", help="build-state path")
     parser.add_argument("--config", help="openclaw.json path")
     parser.add_argument("--jobs", help="a saved `openclaw cron list --json` document")
+    parser.add_argument("--departments", help="the box's departments tree (WS1-a REVIEW rows)")
     parser.add_argument("--name-set", nargs=2, metavar=("DEPARTMENT", "NAME"),
                         help="record a given name for one department's head")
     args = parser.parse_args(argv)
@@ -543,7 +723,8 @@ def main(argv=None):
         if jobs is None:
             jobs = read_jobs_from_document(config.get("jobs"))
     result = roster(state, config=config, jobs=jobs,
-                    bindings=config.get("bindings") if isinstance(config.get("bindings"), list) else [])
+                    bindings=config.get("bindings") if isinstance(config.get("bindings"), list) else [],
+                    departments_dir=_departments_path(args.departments))
     if args.expected:
         for agent_id in result["expected_agents"]:
             print(agent_id)
@@ -551,6 +732,9 @@ def main(argv=None):
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
+    for __row in result["departments"]:
+        if __row.get("review"):
+            print(__row["review"])
     print(result["ceo"]["name"])
     for head in result["heads"] + result["custom_heads"]:
         print("%-28s %s" % (head["id"], head["name"]))
