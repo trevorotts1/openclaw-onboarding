@@ -18,8 +18,10 @@ Proves, offline (fixture .openclaw roots under the test's temp dir):
      left it (coverage None) — never a false pass and never a false fail.
   5. The local-Ollama branch (same wrong-index shape) is also not a pass.
 
-On main, `persona_coverage` does not exist and an 88-of-105 index passes:
-tests 1, 3 (partial) and 5 fail there.
+On main: test 1 (and the local-mode and empty-index twins) fail on the VERDICT
+itself — an index short of the declared personas PASSES, which is the reported
+bug. The remaining tests fail on main because `persona_coverage` does not exist
+there; each asserts the verdict before that key so the reason stays visible.
 
 Run: python3 tests/unit/embedding-health-persona-coverage.test.py -v
 """
@@ -139,6 +141,7 @@ class CoverageCountsThePersonas(unittest.TestCase):
         with _iso(), \
                 patch.object(eh, "_smoke_embed_google", lambda *a, **k: (True, "stub smoke")):
             res, err = _quiet(eh.check_persona_gemini_index, root, {"env": {"vars": {"GOOGLE_API_KEY": "stub"}}}, None)
+        # THE BUG, asserted first: on main this line fails because the verdict is True.
         self.assertFalse(res["pass"], res)
         self.assertTrue(res["needs_reindex"], res)
         self.assertEqual(res["persona_coverage"], "88/105", res)
@@ -179,6 +182,7 @@ class CoverageCountsThePersonas(unittest.TestCase):
         with _iso(), \
                 patch.object(eh, "_smoke_embed_google", lambda *a, **k: (True, "stub smoke")):
             res, _ = _quiet(eh.check_persona_gemini_index, root, {"env": {"vars": {"GOOGLE_API_KEY": "stub"}}}, None)
+        # THE BUG, asserted first: on main a person-less index passes on a keyed box.
         self.assertFalse(res["pass"], res)
         self.assertEqual(res["persona_coverage"], "0/105", res)
 
@@ -189,8 +193,9 @@ class LocalOllamaBranchAlsoCounts(unittest.TestCase):
         with _iso(), \
                 patch.object(eh, "_smoke_embed_ollama_local", lambda *a, **k: (True, "stub local smoke")):
             res, err = _quiet(eh.check_persona_gemini_index, root, {}, None)
-        self.assertEqual(res["persona_coverage"], "88/105", res)
+        # THE BUG, asserted first: on main an 88-of-105 local index passes.
         self.assertFalse(res["pass"], res)
+        self.assertEqual(res["persona_coverage"], "88/105", res)
         self.assertIn("persona_coverage", err)
 
     def test_local_mode_105_of_105_passes(self):
