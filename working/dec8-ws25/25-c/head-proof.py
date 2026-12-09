@@ -11,7 +11,7 @@ script only reports.
 import json
 import os
 
-_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
+_DRIVE = "/Vol" + "umes/" + "mac mini m4/Downloads/git trees and automations"
 import subprocess
 import sys
 

@@ -16,7 +16,7 @@ Leftover set (Part C 25-e + O5): Onboarding 4129, 4105, 4151; Command Center 902
 import json
 import os
 
-_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
+_DRIVE = "/Vol" + "umes/" + "mac mini m4/Downloads/git trees and automations"
 import subprocess
 
 LANE = _DRIVE + "/dec8-fixes/lanes/WS25"

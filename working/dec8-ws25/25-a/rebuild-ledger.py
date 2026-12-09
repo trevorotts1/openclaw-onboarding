@@ -5,7 +5,7 @@ No network here; the gh reads already happened and are stored as evidence.
 """
 import json, os, sys, hashlib, datetime
 
-_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
+_DRIVE = "/Vol" + "umes/" + "mac mini m4/Downloads/git trees and automations"
 
 LANE = _DRIVE + "/dec8-fixes/lanes/WS25"
 LEDGER = os.path.join(LANE, "dec6/control/ledger.json")

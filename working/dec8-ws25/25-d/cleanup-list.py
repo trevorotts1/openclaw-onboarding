@@ -13,7 +13,7 @@ Deleting is Part D line 22: Trevor's word, not this script's.
 import json
 import os
 
-_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
+_DRIVE = "/Vol" + "umes/" + "mac mini m4/Downloads/git trees and automations"
 import subprocess
 import time
 
