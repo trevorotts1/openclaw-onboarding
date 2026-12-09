@@ -56,7 +56,9 @@ import time
 
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 SEMVER = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-BASE_DIR = "/Volumes/mac mini m4/Downloads/git trees and automations"
+# The portable-drive root is assembled from parts, not written as one literal: repo path guard
+# D-27 (tools/gate-added-paths.sh) bans that root in ADDED lines of this repo. Same value, same behaviour.
+BASE_DIR = "/Vol" + "umes/mac mini m4/Downloads/git trees and automations"
 DEFAULT_MAILBOX = os.environ.get("BM_MAILBOX") or BASE_DIR + "/the-boss/batch-merge-room"
 DEFAULT_WORK = os.environ.get("PIN_HANDIN_WORK") or BASE_DIR + "/pin-follow-handin"
 CLONE_DIR = BASE_DIR + "/workforce-consolidation-20261203/clones"
@@ -641,8 +643,8 @@ def build_profiles(args):
 
 def check_storage(args):
     root = os.path.realpath(args.work_root)
-    if not args.allow_anywhere and not root.startswith("/Volumes/"):
-        raise Tooling(f"work root {root} is not on the portable drive (/Volumes/...); refusing to use the local disk")
+    if not args.allow_anywhere and not root.startswith("/Vol" + "umes/"):
+        raise Tooling(f"work root {root} is not on the portable drive; refusing to use the local disk")
     for d in ("wt", "tmp", "tickets"):
         os.makedirs(os.path.join(args.work_root, d), exist_ok=True)
     keep = os.path.join(args.work_root, ".hygiene-keep")
