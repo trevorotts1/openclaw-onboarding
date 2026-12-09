@@ -1,5 +1,12 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.94 - 2026-12-09 - fix(32): Head Of titles on unconverted boxes, client names never overwritten (orders A6+A16)
+
+- `materialize-dept-agents.sh` non-converted path now ships "Head Of <Department>" (capital O) for the ten departments, General, and shipped specialty folders (mapped to their ten-department home), and "Head Of <own words>" for client-custom folders. The old C-suite titles ("Chief Marketing Officer", "Head of Web Development", ...) are kept only as shipped defaults the name guard may refresh forward.
+- The name guard is unconditional: a set name is never overwritten on any box; only an absent/empty name is created, and a shipped default title may move to today's title. A client name ("Tom", "Head Of Sales & Partnerships - Ana") always survives. Before/after proof: second run leaves config and scaffolded IDENTITY.md byte-identical (scaffolder writes IDENTITY.md only when missing; update-skills link-shared dedups PRESERVED blocks by hash).
+- Test: `test_materialize_head_of_name_kept.py` (fails on main: "Tom" -> "Chief Marketing Officer"), wired into ceo-fallback-execution-guard.
+
+
 ## v13.1.93 - 2026-12-08 - fix(32): the parity guard actually finds the build state from --config (spec WS3)
 
 - v13.1.91's `read_build_state` built its `<dirname(config)>` candidate as the `workspace` DIRECTORY and never appended the file name, so `os.path.isfile` was always false and the guard silently fell through to the platform defaults. On the operator Mac (real `~/.openclaw/workspace/.workforce-build-state.json`, no marker) the core-v1 pass was therefore dead even on a box whose own `--config` sat beside a marked state file -- the very call shape `run-full-install.sh` Phase 6e2 and `update-skills.sh` use, neither of which passes `--state`.

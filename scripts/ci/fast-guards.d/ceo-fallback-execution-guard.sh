@@ -19,6 +19,7 @@ trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards ceo-fallback-ex
 export STANDARD_FIRST_ONBOARDING=1
 bash 32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh
 bash 32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh
+python3 -B 32-command-center-setup/scripts/test_materialize_head_of_name_kept.py
 ONB_TEST_REGISTRY=list bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
 ONB_TEST_REGISTRY=entries bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
 )

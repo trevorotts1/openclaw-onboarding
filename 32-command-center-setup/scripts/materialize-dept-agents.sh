@@ -378,27 +378,66 @@ def _strip_dept_affix(raw):
         t = t[:-5]
     return t.strip("-") or (raw or "")
 
-# Pretty-name map: dept slug → friendly C-suite-style role title.
-# For any slug not listed, we titlecase the slug ('-' → ' ').
-PRETTY_NAMES = {
-    "marketing":            "Chief Marketing Officer",
-    "sales":                "Chief Revenue Officer",
-    "billing-finance":      "Chief Financial Officer",
-    "customer-support":     "Director of Customer Success",
-    "web-development":      "Head of Web Development",
-    "app-development":      "Head of App Development",
-    "graphics":             "Creative Director — Graphics",
-    "video":                "Creative Director — Video",
-    "audio":                "Creative Director — Audio",
-    "research":             "Director of Research",
-    "communications":       "Director of Communications",
-    "crm":                  "Head of CRM",
-    "openclaw-maintenance": "OpenClaw Maintenance Lead",
-    "legal-compliance":     "General Counsel",
-    "social-media":         "Head of Social Media",
-    "paid-advertisement":   "Head of Paid Advertising",
-    "master-orchestrator":  "Master Orchestrator (CEO Agent)",
-    "engineering":          "Head of Software Development / Engineering",
+# FIX-A6 (order A6): every department head is "Head Of <Department>" (capital
+# O) on EVERY box. The core-v1 path already gets that name from core_roster;
+# the non-converted path below now ships the same spelling instead of the old
+# C-suite titles, so an unconverted box never sits on "Chief Marketing
+# Officer" / "Head of Web Development" while a converted one says "Head Of".
+# TEN_LABELS is the ten-department table (department-groups.json labels);
+# SPECIALTY_HOME maps each shipped specialty slug to its ten id, so a folder
+# still named for a specialty gets its head's title. A slug in neither map is
+# a client-custom department: "Head Of <Titlecase>" -- its own name as the
+# label, never a shipped department's.
+TEN_LABELS = {
+    "creative-media":       "Creative & Media",
+    "customer-success":     "Customer Success",
+    "finance-legal":        "Finance & Legal",
+    "general":              "General",
+    "leadership-planning":  "Leadership & Planning",
+    "marketing-growth":     "Marketing & Growth",
+    "operations-delivery":  "Operations & Delivery",
+    "personal-assistance":  "Personal Assistance",
+    "quality-reliability":  "Quality & Reliability",
+    "sales-partnerships":   "Sales & Partnerships",
+    "technology-automation": "Technology & Automation",
+}
+SPECIALTY_HOME = {
+    "graphics": "creative-media", "video": "creative-media",
+    "audio": "creative-media", "presentations": "creative-media",
+    "podcast": "creative-media",
+    "customer-support": "customer-success",
+    "account-management": "customer-success",
+    "billing-finance": "finance-legal", "billing": "finance-legal",
+    "legal": "finance-legal", "legal-compliance": "finance-legal",
+    "general-task": "general",
+    "research": "leadership-planning",
+    "project-architecture-office": "leadership-planning",
+    "master-orchestrator": "leadership-planning",
+    "marketing": "marketing-growth", "communications": "marketing-growth",
+    "social-media": "marketing-growth", "paid-advertisement": "marketing-growth",
+    "scheduling-dispatch": "operations-delivery",
+    "logistics-fulfillment": "operations-delivery",
+    "personal-assistant": "personal-assistance",
+    "openclaw-maintenance": "quality-reliability", "bugs": "quality-reliability",
+    "healer": "quality-reliability", "quality-control": "quality-reliability",
+    "sales": "sales-partnerships",
+    "web-development": "technology-automation", "funnels": "technology-automation",
+    "app-development": "technology-automation", "crm": "technology-automation",
+    "engineering": "technology-automation",
+}
+# The titles earlier releases of THIS script wrote for these folders. A name
+# in this set is still a shipped default (ours), so the A16 guard below may
+# refresh it to today's "Head Of ..." title. Anything else is the client's.
+SHIPPED_TITLES = {
+    "Chief Marketing Officer", "Chief Revenue Officer",
+    "Chief Financial Officer", "Director of Customer Success",
+    "Head of Web Development", "Head of App Development",
+    "Creative Director — Graphics", "Creative Director — Video",
+    "Creative Director — Audio", "Director of Research",
+    "Director of Communications", "Head of CRM",
+    "OpenClaw Maintenance Lead", "General Counsel",
+    "Head of Social Media", "Head of Paid Advertising",
+    "Head of Software Development / Engineering",
 }
 
 # Slugs we deliberately skip — these aren't agent-worthy folders.
@@ -408,10 +447,28 @@ SKIP_SLUGS = {
 }
 
 def pretty_name(slug: str) -> str:
-    if slug in PRETTY_NAMES:
-        return PRETTY_NAMES[slug]
-    # Default: title-case the slug (e.g. "vertical-pack" → "Vertical Pack")
-    return slug.replace("-", " ").title()
+    # FIX-A6: "Head Of <Department>" for the ten departments, General, and
+    # any shipped specialty folder (its head's department). Client-custom
+    # folders keep their own words as the label.
+    home = SPECIALTY_HOME.get(slug, slug)
+    if home in TEN_LABELS:
+        return "Head Of " + TEN_LABELS[home]
+    return "Head Of " + slug.replace("-", " ").title()
+
+
+def name_is_ours(slug: str, current) -> bool:
+    """True only when <current> is empty/absent or a title THIS script shipped.
+
+    FIX-A16: the guard runs on every box. A name the client set (the audit
+    found "Tom") is never overwritten; only an absent name is created and a
+    shipped default (today's title, an old C-suite title, or the old
+    titlecase) may move forward to today's title.
+    """
+    cur = ("" if current is None else str(current)).strip()
+    if not cur:
+        return True
+    return (cur == pretty_name(slug) or cur in SHIPPED_TITLES
+            or cur == slug.replace("-", " ").title())
 
 def is_valid_dept_dir(p: Path) -> bool:
     if not p.is_dir():
@@ -940,15 +997,19 @@ for slug, workspace_path in sorted(discovered.items()):
         # don't override (e.g. custom memorySearch.extraPaths, telegram bot
         # binding). Only update fields where we're authoritative.
         changed = False
-        # CORE-06: a name is never overwritten on a core-v1 box -- the client's
-        # own name (e.g. "Head Of Sales & Partnerships - Ana") always survives.
-        if existing.get("name") != name and CORE_HEADS is None:
-            existing["name"] = name
-            changed = True
-        elif CORE_HEADS is not None and "name" not in existing and name:
-            # A head that has no name at all gets one; only create, never change.
-            existing["name"] = name
-            changed = True
+        # FIX-A16: the name guard is UNCONDITIONAL -- on converted and
+        # unconverted boxes alike, a name already set is never overwritten
+        # and only an absent/empty name is created. The one exception is a
+        # shipped default title of ours (name_is_ours: today's title, an old
+        # C-suite title, or the old titlecase), which may move forward to
+        # today's "Head Of ..." title. A client-set name such as "Tom" or
+        # "Head Of Sales & Partnerships - Ana" always survives.
+        if name and existing.get("name") != name:
+            if name_is_ours(slug, existing.get("name")):
+                existing["name"] = name
+                changed = True
+            elif existing.get("name"):
+                print(f"  = kept name {roster_key:40s} ({existing['name']!r} is the client's; not rewritten)")
         if existing.get("workspace") != workspace_path:
             existing["workspace"] = workspace_path
             changed = True
