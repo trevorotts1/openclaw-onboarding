@@ -394,17 +394,6 @@ def pretty_name(slug: str) -> str:
     # Default: title-case the slug (e.g. "vertical-pack" → "Vertical Pack")
     return slug.replace("-", " ").title()
 
-# WS3-a (A16): the shipped default TITLES, ONE list generated from the shipped
-# table (PRETTY_NAMES) and the shipped titlecase rule (pretty_name) -- never a
-# second hand-written copy beside the condition that reads it. A name in this
-# list is ours and may be refreshed to the current shipped title. Anything else
-# was set by the client (the audit found "Tom" on an unconverted box) and is
-# never overwritten on ANY box, converted or not.
-#
-# The forms include the ones earlier releases of THIS script wrote for the same
-# folder ("Branding Dept" from a `branding-dept` folder, before the affix
-# strip), so a box still sitting on an old shipped default moves forward to
-# today's title instead of being frozen as if the client had chosen it.
 # WS3-a (A16): the shipped default TITLE, ONE list generated from the shipped
 # table -- never a second hand-written copy beside the condition that reads it.
 # pretty_name() IS the shipped rule (PRETTY_NAMES for the slugs it lists,
