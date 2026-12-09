@@ -20,8 +20,12 @@
 set -uo pipefail
 REPO="${REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$REPO" || { echo "FATAL: cannot cd to $REPO"; exit 2; }
-export HOME="$(mktemp -d)"
-trap 'rm -rf "$HOME"' EXIT
+# Hermetic HOME: delete only the folder mktemp just made, and only when it is
+# non-empty and under the temp root. `trap 'rm -rf "$HOME"'` deleted the REAL
+# home on 2026-12-07 whenever mktemp failed and HOME was never replaced.
+TEST_HOME="$(mktemp -d)" || { echo "FATAL: cannot mktemp"; exit 2; }
+export HOME="$TEST_HOME"
+trap 'case "$TEST_HOME" in ""|/) ;; *) [ -d "$TEST_HOME" ] && rm -rf "$TEST_HOME" ;; esac' EXIT
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok $*"; }
@@ -46,12 +50,18 @@ done
 echo "--- B. nothing kept refers to the pick-up half"
 # The poll's own name may still appear where RR-E15a owns the line (wire.sh,
 # the readiness engine, its tests and the history files); everywhere else it
-# must be gone.
+# must be gone. N6 exception: the retired shared-utils ledger, its reconciler
+# tests and the N6 guard name rescue-supervise.py only to prove the removed
+# file is quarantined from boxes — the file itself stays deleted (section A).
 REF_RE='rescue-poll|rescue-notification|rr_owner_message|rr_journal_check|rr_e2e_canary|rescue-supervise'
 hits="$(git grep -n -I -E "$REF_RE" -- . \
         ':!evidence/' ':!run/' ':!*CHANGELOG.md' \
         ':!65-rescue-receiver/wire.sh' ':!65-rescue-receiver/rr-readiness.sh' \
         ':!shared-utils/rr-readiness.sh' ':!shared-utils/rescue-env.sh' \
+        ':!shared-utils/_retired-shared-utils.json' \
+        ':!shared-utils/test_reconcile_orphan_shared_utils.py' \
+        ':!tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh' \
+        ':!scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh' \
         ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
 [ -z "$hits" ] && ok "no kept file refers to a removed script" || { bad "kept files still refer to removed scripts"; echo "$hits" | head -10; }
 # the retired intake route the pick-up client polled

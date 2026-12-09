@@ -288,13 +288,16 @@ battery() {
   [ -f "$WS/departments/sales/TOOLS.md" ] || cr=1
   emit "$OUT" "$cr" "S2 registered workspaces missing a core file were given the master copy"
 
-  # S3 unique blocks preserved in the department's OWN IDENTITY.md
+  # S3 unique blocks preserved once. WS20-f: the UPDATER writes them to
+  # <workspace>/identity-archive/ (never into IDENTITY.md); install.sh keeps the
+  # old target. Read the workspace's own IDENTITY.md plus its archive.
   local pr=0
-  grep -qF 'SALES-ONLY RULE: always cc the closer' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'PRESERVED FROM sales AGENTS.md' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'SUPPORT-ONLY RULE: tag every ticket' "$OCR/workspaces/command-center/support/IDENTITY.md" || pr=1
-  grep -qF 'LEGACY-ONLY RULE: page the owner' "$D/outside/legacy/IDENTITY.md" || pr=1
-  grep -qF 'OPS-ONLY RULE: close the loop' "$ZHC0/departments/ops/IDENTITY.md" || pr=1
+  pres() { { cat "$1" "$2"/identity-archive/PRESERVED.*.md 2>/dev/null || true; } ; }
+  pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'SALES-ONLY RULE: always cc the closer' || pr=1
+  pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'PRESERVED FROM sales AGENTS.md' || pr=1
+  pres "$OCR/workspaces/command-center/support/IDENTITY.md" "$OCR/workspaces/command-center/support" | grep -qF 'SUPPORT-ONLY RULE: tag every ticket' || pr=1
+  pres "$D/outside/legacy/IDENTITY.md" "$D/outside/legacy" | grep -qF 'LEGACY-ONLY RULE: page the owner' || pr=1
+  pres "$ZHC0/departments/ops/IDENTITY.md" "$ZHC0/departments/ops" | grep -qF 'OPS-ONLY RULE: close the loop' || pr=1
   grep -qF '# sales identity' "$WS/departments/sales/IDENTITY.md" || pr=1
   emit "$OUT" "$pr" "S3 department-specific content preserved in that department's IDENTITY.md"
 
@@ -387,12 +390,14 @@ drift_check() {
   run_fn "$FN" "$D"
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  # WS20-f: preserved content lands in identity-archive/ (updater), so read both.
+  pres() { { cat "$1/IDENTITY.md" "$1"/identity-archive/PRESERVED.*.md 2>/dev/null || true; } ; }
+  [ "$(pres "$S" | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
+  [ "$(pres "$S" | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  [ "$(pres "$S" | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
+  [ "$(pres "$S" | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   cmp -s "$WS/AGENTS.md" "$S/AGENTS.md" || r=1
   emit "$OUT" "$r" "S11 a later different unique block is appended to IDENTITY.md; a repeated block is not duplicated"
 }
@@ -486,10 +491,17 @@ for DEPT in presentations rescue-rangers; do
   R=0
   cmp -s "$WS/TOOLS.md" "$WS/departments/$DEPT/TOOLS.md" || { R=1; echo "   $DEPT TOOLS.md not master" >&2; }
   # every blank-line-delimited block of the template that the master lacks must be in IDENTITY.md
-  MISSING="$(TPL="$TPL" CANON="$WS/TOOLS.md" IDF="$WS/departments/$DEPT/IDENTITY.md" python3 - <<'PYEOF'
+  MISSING="$(TPL="$TPL" CANON="$WS/TOOLS.md" IDF="$WS/departments/$DEPT/IDENTITY.md" AR="$WS/departments/$DEPT/identity-archive" python3 - <<'PYEOF'
 import os
 canon = open(os.environ["CANON"], encoding="utf-8", errors="replace").read()
 idt = open(os.environ["IDF"], encoding="utf-8", errors="replace").read()
+import glob
+ar = os.environ.get("AR", "")
+for p in glob.glob(os.path.join(ar, "PRESERVED.*.md")) if ar else []:
+    try:
+        idt += "\n\n" + open(p, encoding="utf-8", errors="replace").read()
+    except OSError:
+        pass
 blocks, cur = [], []
 for line in open(os.environ["TPL"], encoding="utf-8", errors="replace").read().splitlines():
     if line.strip() == "":
@@ -610,7 +622,7 @@ mutate name-filters-registered 's/reg.append(os.path.expanduser(ws.strip()))/(re
 mutate no-company-root0 's/if isinstance(croot, str) and os.path.isabs(croot)/if False and isinstance(croot, str)/' battery "S10"
 mutate no-company-root1 's/^    if slug:$/    if False:/'                                           battery "S10"
 mutate all-companies   's/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' battery "S4"
-mutate old-preserve-guard 's/    if h in done or b in id_text:/    if h in done or b in id_text or "PRESERVED FROM" in id_text:/' drift_check "S11"
+mutate old-preserve-guard 's/    if h in done or b.strip() in existing_arch:/    if True:/' drift_check "S11"
 mutate create-fail-blocks 's/CREATE_FAILED=\$((CREATE_FAILED + 1))/FAILED=$((FAILED + 1))/'           create_fail_check "S12"
 mutate slug-glob-fallback 's/^    if slug:$/    if True:/; s/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' scope_check "S16"
 

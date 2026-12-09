@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """FLEETFIX ONB-SQLITECAP: tests for scripts/oc-sqlite-store-cap.py.
 
-Fixtures are byte-for-byte copies (gzip, base64 text) of the 15 real OpenClaw 2026.12.5 broker files
-(tests/fixtures/onb-sqlitecap/2026.12.5, sha256 manifest checked below). Every test builds a
-throw-away fake npm prefix under a temp folder; nothing outside it is touched.
+Fixtures are byte-for-byte copies (gzip, base64 text) of real OpenClaw broker files taken from
+each version family's npm dist (tests/fixtures/onb-sqlitecap/<version>, sha256 manifest checked
+below). Every test builds a throw-away fake npm prefix under a temp folder; nothing outside it
+is touched.
+
+The v1 tests (2026.12.5) assert the 4203 behaviour is not regressed. The t1..t8 tests cover the
+fleet fix: every version family recognised and patched from the box's own dist, all-or-nothing,
+never touching a site already above 64.
 
 Run:  python3 -I tests/unit/oc-sqlite-store-cap.test.py
 """
@@ -22,11 +27,11 @@ import sys
 import tempfile
 import threading
 import unittest
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(REPO, "scripts", "oc-sqlite-store-cap.py")
-FIX = os.path.join(REPO, "tests", "fixtures", "onb-sqlitecap", "2026.12.5")
+FIXROOT = os.path.join(REPO, "tests", "fixtures", "onb-sqlitecap")
+FIX = os.path.join(FIXROOT, "2026.12.5")
 
 spec = importlib.util.spec_from_file_location("cap", SCRIPT)
 cap = importlib.util.module_from_spec(spec)
@@ -35,11 +40,41 @@ spec.loader.exec_module(cap)
 MANIFEST = json.load(open(os.path.join(FIX, "manifest.json")))
 RELS = sorted(MANIFEST["files"])
 
+# Every version family in the fleet, with the files the fixture holds for it.
+FAMILIES = ["2026.11.3", "2026.11.4", "2026.11.5", "2026.11.8", "2026.11.10",
+            "2026.11.13", "2026.12.1", "2026.12.2", "2026.12.4", "2026.12.5"]
 
-def read_fixture(rel):
+
+def read_fixture(rel, version="2026.12.5"):
     """Fixtures are text (base64 of gzip of the real file) so every repo guard can read them."""
-    with open(os.path.join(FIX, rel + ".gz.b64")) as fh:
+    with open(os.path.join(FIXROOT, version, rel + ".gz.b64")) as fh:
         return gzip.decompress(base64.b64decode(fh.read()))
+
+
+def family_manifest(version):
+    return json.load(open(os.path.join(FIXROOT, version, "manifest.json")))
+
+
+def build_family(tmp, version, agents=84):
+    """A fake npm prefix + state root holding a version family's real broker files."""
+    prefix = os.path.join(tmp, "prefix")
+    pkg = os.path.join(prefix, "lib", "node_modules", "openclaw")
+    dist = os.path.join(pkg, "dist")
+    manifest = family_manifest(version)
+    for rel in sorted(manifest["files"]):
+        dst = os.path.join(dist, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as out:
+            out.write(read_fixture(rel, version))
+        os.chmod(dst, 0o644)
+    with open(os.path.join(dist, "unrelated.mjs"), "w") as fh:
+        fh.write("export const x = 64; const MAX_OTHER = 64;\n")
+    with open(os.path.join(pkg, "package.json"), "w") as fh:
+        json.dump({"name": "openclaw", "version": version}, fh)
+    root = os.path.join(tmp, "oc-root")
+    for i in range(agents):
+        os.makedirs(os.path.join(root, "agents", "a%03d" % i, "agent"))
+    return prefix, dist, root
 
 
 def build_prefix(tmp, version="2026.12.5", agents=70):
@@ -125,7 +160,7 @@ class Base(unittest.TestCase):
 
     def sites(self):
         scan = cap.scan_dist(self.dist)
-        return scan, {k: sum(i["counts"][k] for i in scan.values()) for k in cap.SITE_PATTERNS}
+        return scan, cap.scan_totals(scan)
 
 
 class FixtureTruth(Base):
@@ -139,8 +174,7 @@ class FixtureTruth(Base):
     def test_stock_files_carry_exactly_the_known_pattern_counts(self):
         scan, tot = self.sites()
         self.assertEqual(len(scan), 15)
-        self.assertEqual(tot, {"const": 5, "max_stores": 10, "reserve": 20, "pending": 10})
-        self.assertEqual(sum(1 for i in scan.values() if i["shape"] == "const"), 5)
+        self.assertEqual(tot, {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10})
         self.assertEqual(sum(1 for i in scan.values() if i["shape"] == "literal"), 10)
         self.assertEqual(cap.uniform_value(scan), 64)
         # the two unminified bundles carry "MAX_STORES = 64;" with spaces, three minified "MAX_STORES=64;"
@@ -183,7 +217,7 @@ class ApplyPatch(Base):
         rc, out = run(self.args("--no-restart"))
         self.assertEqual(rc, 0, out)
         scan, tot = self.sites()
-        self.assertEqual(tot, {"const": 5, "max_stores": 10, "reserve": 20, "pending": 10})
+        self.assertEqual(tot, {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10})
         self.assertEqual(cap.uniform_value(scan), 200)
         self.assertEqual(sum(tot.values()), 45)
         after = tree_hash(self.dist, skip=(cap.MARKER_NAME,))
@@ -192,7 +226,7 @@ class ApplyPatch(Base):
         # byte-level: undoing only the number restores the original exactly
         for rel in RELS:
             text = open(os.path.join(self.dist, rel), encoding="utf-8", errors="surrogateescape").read()
-            restored, n = cap.patch_text(text, 64)
+            restored, _n, _left = cap.patch_text(text, 64, only_below=200)
             self.assertEqual(hashlib.sha256(restored.encode("utf-8", "surrogateescape")).hexdigest(),
                              MANIFEST["files"][rel]["sha256"], rel)
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dist, rel)).st_mode), modes[rel])
@@ -276,39 +310,87 @@ class Refusals(Base):
         rc2, out2 = run(self.args("--check"))
         self.assertEqual(rc2, 2, out2)
 
-    def test_unknown_version(self):
+    def test_unknown_version_is_still_patched_from_its_own_dist(self):
+        # Trevor's order: the version string never causes a refusal. A dist with real cap sites
+        # is patched from the scan, and a version NOT in VERSION_SITE_COUNTS gets the same.
         with open(os.path.join(os.path.dirname(self.dist), "package.json"), "w") as fh:
             json.dump({"name": "openclaw", "version": "2026.12.6"}, fh)
-        self.refuse_and_unchanged("unknown version")
+        before = tree_hash(self.dist)
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
+        self.assertNotEqual(tree_hash(self.dist), before)
 
-    def test_one_site_missing(self):
+    def test_zero_sites_of_all_four_kinds_is_refused_and_unchanged(self):
+        # t4: a genuinely unknown layout (no cap site anywhere) is a named refusal.
+        for rel in RELS:
+            os.unlink(os.path.join(self.dist, rel))
+        with open(os.path.join(self.dist, "something-else.mjs"), "w") as fh:
+            fh.write("export const nothing = 1;\n")
+        before = tree_hash(self.dist)
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 2, out)
+        self.assertIn("ZERO store-cap sites", out)
+        self.assertIn("REFUSED", out)
+        self.assertEqual(tree_hash(self.dist), before)
+        rc2, out2 = run(self.args("--check"))
+        self.assertEqual(rc2, 2, out2)
+
+    def test_one_site_missing_is_fully_accounted_not_refused(self):
+        # The fleet rule: a dist that simply lacks a site (an older version, a partial copy) is
+        # patched from what it has, not refused for a version-table mismatch. Here the whole
+        # maxPendingOpens form is renamed away, which removes the site rather than mangling it.
         p = os.path.join(self.dist, "sqlite-worker-store-CdtkVVeH.mjs")
-        t = open(p).read().replace("maxStores:MAX_STORES", "maxStores:MAX_STORES_X", 1)
+        t = open(p, encoding="utf-8").read().replace("maxPendingOpens:MAX_STORES", "maxPendingOpens2:0", 1)
         open(p, "w").write(t)
-        self.refuse_and_unchanged("one maxStores site lost")
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        # the removed form is not a cap site and MUST be left byte-identical
+        self.assertIn("maxPendingOpens2:0", open(p, encoding="utf-8").read())
 
-    def test_extra_broker_copy(self):
+    def test_extra_broker_copy_is_patched_too(self):
         src = os.path.join(self.dist, "sqlite-worker-store-CdtkVVeH.mjs")
-        shutil.copy(src, os.path.join(self.dist, "another-broker-copy.mjs"))
-        self.refuse_and_unchanged("an extra broker copy")
+        copy = os.path.join(self.dist, "another-broker-copy.mjs")
+        shutil.copy(src, copy)
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
+        self.assertEqual(open(copy, "rb").read(), open(src, "rb").read())
 
-    def test_missing_broker_file(self):
+    def test_missing_broker_file_is_patched_too(self):
         os.unlink(os.path.join(self.dist, "native-hook-relay", "sqlite-worker-store-BeUdDsQY.mjs"))
-        self.refuse_and_unchanged("a broker file gone")
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(cap.uniform_value(cap.scan_dist(self.dist)), 200)
+
+    def test_someone_elses_number_below_the_budget_is_refused(self):
+        # A site already above 64 but below 200 is a foreign change: never overwritten, never
+        # built around.
+        for rel in RELS:
+            p = os.path.join(self.dist, rel)
+            t = open(p, encoding="utf-8", errors="surrogateescape").read()
+            t, _n, _l = cap.patch_text(t, 100, only_below=64)
+            open(p, "w", encoding="utf-8", errors="surrogateescape").write(t)
+        self.refuse_and_unchanged("foreign value below the budget")
+
+    def test_someone_elses_number_at_or_above_the_budget_is_left_byte_identical(self):
+        # t6: a site already at 200 (an earlier run) stays byte-identical; the others patch.
+        p = os.path.join(self.dist, "sqlite-worker-store-CdtkVVeH.mjs")
+        orig = open(p, "rb").read()
+        t, _n, _l = cap.patch_text(orig.decode("utf-8", "surrogateescape"), 200, only_below=64)
+        open(p, "wb").write(t.encode("utf-8", "surrogateescape"))
+        at200 = t.encode("utf-8", "surrogateescape")
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(open(p, "rb").read(), at200)
+        scan = cap.scan_dist(self.dist)
+        self.assertEqual(sorted({n[2] for i in scan.values() for n in i["numeric"]}), [200])
 
     def test_partially_patched_sites(self):
         p = os.path.join(self.dist, "infra", "git-operation.worker-openclaw-state-worker-store-DHUXaNma.mjs")
         t = open(p).read().replace("maxStores:64}", "maxStores:99}", 1)
         open(p, "w").write(t)
         self.refuse_and_unchanged("mixed numbers")
-
-    def test_someone_elses_uniform_number_is_not_overwritten(self):
-        for rel in RELS:
-            p = os.path.join(self.dist, rel)
-            t = open(p, encoding="utf-8", errors="surrogateescape").read()
-            t, _ = cap.patch_text(t, 100)
-            open(p, "w", encoding="utf-8", errors="surrogateescape").write(t)
-        self.refuse_and_unchanged("foreign uniform value")
 
     def test_no_openclaw(self):
         rc, out = run(["--prefix", os.path.join(self.tmp, "nowhere"), "--root", self.root])
@@ -400,6 +482,158 @@ class Restart(Base):
 
 
 NODE = shutil.which("node")
+
+
+class Family(Base):
+    """t1-t8: every OpenClaw version family in the fleet, against its real broker files."""
+
+    VERSION = "2026.12.1"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="sqlitecap-fam-")
+        self.prefix, self.dist, self.root = build_family(self.tmp, self.VERSION)
+
+    def sites(self):
+        scan = cap.scan_dist(self.dist)
+        return scan, cap.scan_totals(scan)
+
+    def numbers(self):
+        scan = cap.scan_dist(self.dist)
+        return sorted({n[2] for i in scan.values() for n in i["numeric"]})
+
+
+class T1_LeAnneDolce(Family):
+    """t1: 2026.12.1 with 84 agents -- the box that crash-looped 639 times on the 64 cap."""
+
+    VERSION = "2026.12.1"
+
+    def test_real_12_1_carries_trevors_measured_counts(self):
+        # Trevor measured: 3 MAX_STORES=64, 10 maxStores:64, 20 stores.values(),64, 10 maxPendingOpens:64.
+        scan, tot = self.sites()
+        self.assertEqual(tot, {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10})
+        self.assertEqual(len(scan), 15)
+        self.assertEqual(sum(1 for i in scan.values() if i["shape"] == "const"), 5)
+        self.assertEqual(sum(1 for i in scan.values() if i["shape"] == "literal"), 10)
+        # the 5 const sites: 3 minified `MAX_STORES=64;` and 2 spaced `MAX_STORES = 64;`
+        minified = spaced = 0
+        for rel in scan:
+            text = open(os.path.join(self.dist, rel), encoding="utf-8", errors="surrogateescape").read()
+            minified += len(re.findall(r"(?<![\w$])MAX_STORES=64\s*;", text))
+            spaced += len(re.findall(r"(?<![\w$])MAX_STORES = 64\s*;", text))
+        self.assertEqual((minified, spaced), (3, 2))
+
+    def test_84_agent_box_is_recognised_and_patched_fully(self):
+        rc, out = run(self.args("--no-restart", "--agents", "84"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.numbers(), [200])
+        # 2*84+32 == 200 exactly, so this box sits on the budget boundary and needs no warning.
+        self.assertNotIn("above the fixed 200", out)
+
+    def test_all_or_nothing_single_site_unpatchable_is_refused(self):
+        # t5: one site whose value cannot be rewritten as a site (64 replaced by a non-number in
+        # one of the 10 literal copies) -> the whole dist is refused, every byte identical.
+        p = os.path.join(self.dist, "config/sessions/disk-budget.worker-openclaw-state-worker-store-CvFqvMcX.mjs")
+        t = open(p, encoding="utf-8").read().replace("maxPendingOpens:64", "maxPendingOpens:LIMIT", 1)
+        open(p, "w").write(t)
+        before = tree_hash(self.dist)
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 2, out)
+        self.assertIn("REFUSED", out)
+        self.assertEqual(tree_hash(self.dist), before)
+        # and the other 14 files were not touched either
+        self.assertIn("MAX_STORES=64", open(os.path.join(self.dist, "sqlite-worker-store-Dd7_iHJ0.mjs")).read())
+
+    def test_second_run_changes_nothing(self):
+        # t7.
+        run(self.args("--no-restart"))
+        snap = tree_hash(self.dist)
+        mt = {rel: os.stat(os.path.join(self.dist, rel)).st_mtime_ns
+              for rel in family_manifest(self.VERSION)["files"]}
+        rc, out = run(self.args("--no-restart"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("nothing changed", out)
+        self.assertEqual(tree_hash(self.dist), snap)
+        self.assertEqual({rel: os.stat(os.path.join(self.dist, rel)).st_mtime_ns for rel in mt}, mt)
+
+    def test_check_reports_and_writes_nothing(self):
+        # t8: --check and --json keep their shape for 12.5's sibling 12.1.
+        before = tree_hash(self.dist)
+        rc, out = run(self.args("--check"))
+        self.assertEqual(rc, 10, out)
+        self.assertIn("status=needs-patch", out)
+        self.assertIn("openclaw=2026.12.1", out)
+        self.assertIn("cap=64", out)
+        self.assertEqual(tree_hash(self.dist), before)
+        rc, out = run(self.args("--check", "--json"))
+        j = json.loads(out)
+        for key in ("status", "mode", "version", "cap", "needed", "agents", "broker_files", "sites"):
+            self.assertIn(key, j)
+        self.assertEqual((j["cap"], j["needed"], j["status"], j["agents"]), (64, 200, "needs-patch", 84))
+        self.assertEqual(j["sites"], {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10})
+        self.assertEqual(j["broker_files"], 15)
+
+
+class T2_TwentyTwoBoxes(Family):
+    """t2: 2026.11.3 -- the 22-box family."""
+
+    VERSION = "2026.11.3"
+
+    def test_11_3_guard_shape_is_recognised_and_patched(self):
+        scan, tot = self.sites()
+        self.assertEqual(tot["const"], 2)
+        self.assertEqual(tot["reserve"], 0)     # 11.3 has no reserve call; guard only
+        self.assertEqual({i["shape"] for i in scan.values()}, {"guard"})
+        rc, out = run(self.args("--no-restart", "--agents", "54"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.numbers(), [200])
+        for rel in family_manifest(self.VERSION)["files"]:
+            text = open(os.path.join(self.dist, rel), encoding="utf-8").read()
+            self.assertIn("MAX_STORES = 200;", text)
+
+
+class T3_EveryFamily(Base):
+    """t3: table-driven -- fails if any of the nine fleet families is missing or unrecognised."""
+
+    def test_every_fleet_version_is_recognised_and_patched_fully(self):
+        self.assertEqual(sorted(cap.FLEET_VERSIONS), sorted(FAMILIES))
+        for version in FAMILIES:
+            with self.subTest(version=version):
+                tmp = tempfile.mkdtemp(prefix="sqlitecap-all-")
+                try:
+                    prefix, dist, root = build_family(tmp, version, agents=54)
+                    args = ["--prefix", prefix, "--root", root, "--no-restart"]
+                    rc, out = run(args)
+                    self.assertEqual(rc, 0, "%s: %s" % (version, out))
+                    scan = cap.scan_dist(dist)
+                    self.assertTrue(scan, "%s scanned zero files" % version)
+                    for rel, info in scan.items():
+                        self.assertFalse(info["unaccounted"], "%s %s: %s" % (version, rel, info["unaccounted"]))
+                    values = {n[2] for i in scan.values() for n in i["numeric"]}
+                    self.assertEqual(values, {200}, version)
+                    rc2, out2 = run(["--prefix", prefix, "--root", root, "--check"])
+                    self.assertEqual(rc2, 0, "%s check: %s" % (version, out2))
+                    self.assertIn("openclaw=%s" % version, out2)
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_version_table_names_every_family(self):
+        for version in FAMILIES:
+            self.assertIn(version, cap.VERSION_SITE_COUNTS, version)
+
+    def test_11_5_and_11_8_alias_anchor_is_a_site(self):
+        for version in ("2026.11.5", "2026.11.8"):
+            tmp = tempfile.mkdtemp(prefix="sqlitecap-alias-")
+            try:
+                prefix, dist, root = build_family(tmp, version, agents=54)
+                scan = cap.scan_dist(dist)
+                self.assertEqual(sum(i["counts"]["alias"] for i in scan.values()), 1, version)
+                rc, out = run(["--prefix", prefix, "--root", root, "--no-restart"])
+                self.assertEqual(rc, 0, "%s: %s" % (version, out))
+                anchor = os.path.join(dist, "process/supervisor/service-child-group-anchor.js")
+                text = open(anchor, encoding="utf-8").read()
+                self.assertRegex(text, r"hI=200|yF=200")
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
 
 
 class FunctionalBroker(Base):
