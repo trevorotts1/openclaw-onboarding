@@ -1,5 +1,9 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.94 - 2026-12-09 - fix(32): interview readiness reads the shared invitation state (order row H11)
+
+- `interview-launch.py` and `verify-tenant-readiness.py` now share the interview-invitation helper in `shared-utils/interview_invitation.py`; covered by `tests/unit/test_interview_invitation.py`.
+
 ## v13.1.93 - 2026-12-08 - fix(32): the parity guard actually finds the build state from --config (spec WS3)
 
 - v13.1.91's `read_build_state` built its `<dirname(config)>` candidate as the `workspace` DIRECTORY and never appended the file name, so `os.path.isfile` was always false and the guard silently fell through to the platform defaults. On the operator Mac (real `~/.openclaw/workspace/.workforce-build-state.json`, no marker) the core-v1 pass was therefore dead even on a box whose own `--config` sat beside a marked state file -- the very call shape `run-full-install.sh` Phase 6e2 and `update-skills.sh` use, neither of which passes `--state`.
