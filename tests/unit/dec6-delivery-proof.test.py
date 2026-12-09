@@ -322,5 +322,60 @@ class ProveOnlyTests(unittest.TestCase):
         self.assertIn("prove-interview-link.sh missing", result.stderr)
 
 
+class ProofScriptExitCodeTests(unittest.TestCase):
+    """The LINK-F proof's own exit code: a step that never ran is never a PASS."""
+
+    PROOF = REPO / "23-ai-workforce-blueprint/scripts/prove-interview-link.sh"
+
+    def run_proof(self, *extra, env_extra=None):
+        tmp = tempfile.TemporaryDirectory(prefix="dec6-proof-exit-")
+        self.addCleanup(tmp.cleanup)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("MC_", "CF_ACCESS_", "INTERVIEW_PROOF"))}
+        env["HOME"] = str(Path(tmp.name) / "home")
+        Path(env["HOME"]).mkdir()
+        env["TMPDIR"] = str(Path(tmp.name) / "tmp")
+        os.makedirs(env["TMPDIR"], exist_ok=True)
+        env.update(env_extra or {})
+        return subprocess.run(["bash", str(self.PROOF), *extra],
+                              capture_output=True, text=True, timeout=120, env=env)
+
+    def test_step_zero_is_a_failure_exit_not_success(self):
+        # DEC8 WS17: with no public origin the proof cannot start at all. That
+        # used to print "FAILED step 0" and exit 0, which every reader takes as
+        # a PASS. It must be non-zero, and it must match this file's own header
+        # ("8 no start").
+        result = self.run_proof()
+        self.assertEqual(result.returncode, 8, result.stdout + result.stderr)
+        self.assertIn("FAILED step 0", result.stdout)
+
+    def test_step_numbers_one_to_four_keep_their_own_exit_code(self):
+        # A stub that answers the page but no script: step 2's own number is the
+        # exit code, so a caller can still name the step it stopped at.
+        import http.server
+        import socketserver
+        import threading
+
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", "https://fixture.cloudflareaccess.com/cdn-cgi/access/login")
+                self.end_headers()
+
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), Redirect)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        origin = "http://127.0.0.1:%d" % httpd.server_address[1]
+        result = self.run_proof("--origin", origin, env_extra={
+            "MC_API_TOKEN": "fixture-secret", "MC_TENANT_ID": "tenant-a",
+            "MC_COMPANY_ID": "client-a", "MC_INSTALLATION_ID": "install-a"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

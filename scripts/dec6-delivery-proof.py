@@ -136,13 +136,13 @@ def link_c(env, box=False):
     state = _state_file(box)
     if not state.is_file():
         return [("--prove-only", "UNREAD", "no build-state file on this machine (%s)" % state)]
-    # A box with no verified public origin cannot traverse the proof: the
-    # script's own exit 8 "no start" is UNREAD (nothing to read), never a red
-    # against the unit, which is why the row keeps the exit code.
+    # A box with no verified public origin cannot traverse the proof: exit 8 is
+    # the script's own "no start" (nothing could be read), never a red against
+    # the unit. Any other non-zero is the unit's own answer (steps 1..4).
     run = Run(["bash", sender, "--prove-only"], timeout=180, env=env if box else _box_env())
-    if run.rc == 8 and re.search(r"public origin|no start|not configured|identity", run.text or "", re.I):
+    if run.rc == 8:
         return [("--prove-only", "UNREAD",
-                 "no verified public origin on this box: " + (run.tail or "the proof could not start")[:200])]
+                 "the proof could not start on this box: " + (run.tail or "no start")[:200])]
     return [("--prove-only", run)]
 
 
