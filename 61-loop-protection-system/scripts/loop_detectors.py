@@ -176,19 +176,24 @@ def d3_identical_signature(runs, thresholds):
 # D4 - timer re-fire storm / wedge probe
 # --------------------------------------------------------------------------- #
 def d4_timer_refire(crons, wedge, thresholds):
-    """`crons` = list of {name, declared_schedule, actual_fires_per_day}. `wedge` =
-    {gateway_healthy_no_progress_ticks, orphan_listener_pid, supervisor_pid,
-    handoff_age_hours}. Returns findings (LP-A4/B3/B5, LP-C1/C2). A cron firing > 2x
-    its declared cadence, a healthy-probe-but-no-progress wedge, and an orphan
-    listener on :18789 are each P1."""
+    """`crons` = list of {name, declared_schedule, actual_fires_per_day,
+    last_fire_age_hours}. `wedge` = {gateway_healthy_no_progress_ticks,
+    orphan_listener_pid, supervisor_pid, handoff_age_hours}. Returns findings
+    (LP-A4/B3/B5, LP-C1/C2, LP-D4). A cron firing > 2x its declared cadence, a
+    healthy-probe-but-no-progress wedge, and an orphan listener on :18789 are each
+    P1. A recurring cron that has gone SILENT (last fire older than 2x its own
+    period) is P2, alert-only - see the LP-D4 block."""
     t = thresholds["d4_timer_refire"]
     out = []
     for c in crons:
         name = c.get("name") or "<cron>"
-        declared = C.fires_per_day_bound(c.get("declared_schedule"))
+        raw = C.fires_per_day_bound(c.get("declared_schedule"))
+        declared = raw
         # FLOOR the expected bound at 1 fire/day BEFORE comparing: a 24h window always holds
         # one fire of any cadence >= once/day, so a weekly job (bound 0.14/day) firing once
-        # is normal, not a 7x over-fire (73 false LP-A4 escalations in Sept).
+        # is normal, not a 7x over-fire (73 false LP-A4 escalations in Sept). The floor is
+        # for OVER-fire only; the silence test below uses the RAW bound, because flooring a
+        # weekly job to 1/day would call every normal week "silent" after 48h.
         if declared:
             declared = max(declared, 1.0)
         actual = c.get("actual_fires_per_day")
@@ -196,6 +201,23 @@ def d4_timer_refire(crons, wedge, thresholds):
             out.append(_finding("LP-C2" if c.get("announce") else "LP-A4", P1, name,
                        "cron fired %.0f/day vs declared bound %.0f/day (> %dx)"
                        % (actual, declared, t["cron_overfire_multiple"]), "D4", tier=1))
+        # UNDER-FIRE, the face D4 never had. Over-fire was the only thing measured, so
+        # nine governing loops stopped at 12:29 PM Dec 7 and NOTHING alarmed for about
+        # 40 hours while the job everyone believed was running was dead (order R4, "the
+        # process never stops"). A recurring job whose last observed fire is older than
+        # max(2x its own period, a 2h floor) is SILENT. An unknown age is never a
+        # finding (this module's never-guess law), and P2 + tier 2 keeps it an alert:
+        # restarting a dead loop is an owner/agent decision, not an auto-fix.
+        age = c.get("last_fire_age_hours")
+        if raw and age is not None:
+            period_h = 24.0 / raw
+            due_after = max(period_h * t["silence_multiple"], t["silence_min_hours"])
+            if age >= due_after:
+                out.append(_finding("LP-D4", P2, name,
+                           "cron SILENT: last fire %.1fh ago vs its own %.2fh period "
+                           "(alarm at %.1fh = %gx period, %gh floor) - the loop is not running"
+                           % (age, period_h, due_after, t["silence_multiple"],
+                              t["silence_min_hours"]), "D4", tier=2))
     wedge = wedge or {}
     if int(wedge.get("gateway_healthy_no_progress_ticks", 0) or 0) >= t["wedge_no_progress_ticks"]:
         out.append(_finding("LP-B5", P1, "gateway",

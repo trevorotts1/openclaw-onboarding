@@ -333,7 +333,12 @@ except Exception as e: print('READ_ERROR:'+str(e))
       [[ "$_APPLY" -eq 1 ]] && _migrate_build_state_v2 "$wf" ;;
     INVALID:*) _finding "F6" "CORRUPT" "invalid schemaVersion: ${f6_result#INVALID:}" ;;
     FUTURE:*) _finding "F6" "WARN" "future schemaVersion ${f6_result#FUTURE:}" ;;
-    OK:*) _finding "F6" "OK" "valid JSON v${f6_result#OK:}" ;;
+    OK:*) _finding "F6" "OK" "valid JSON v${f6_result#OK:}"
+      # DEC6 DONE-E / order I4: a VALID file whose flag was rewritten to false
+      # is repaired from the create-only receipt too. The corrupt path above
+      # already does this; without it here, a rewrite that kept the JSON valid
+      # left every reader saying "not finished".
+      [[ "$_APPLY" -eq 1 ]] && _heal_flag_from_receipt "$wf" ;;
     *) _finding "F6" "SKIP" "python3 unavailable" ;;
   esac
 }
@@ -400,6 +405,67 @@ PY
 EOF
     _finding "F6" "FIXED" "quarantined + seeded recovery stub"
   else _finding "F6" "FAILED" "could not quarantine ${wf}"; fi
+}
+
+# _heal_flag_from_receipt — order I4 (DEC6 DONE-E, finding DONE-4). A VALID
+# build-state whose interviewComplete was rewritten to false is repaired from
+# the create-only receipt, exactly as a quarantine is. Writes only that flag and
+# the receipt path; every other field is carried over untouched (temp-file then
+# rename, so an interrupted repair cannot truncate the file). No receipt and no
+# false flag: nothing is written and today's "OK" line stands.
+_heal_flag_from_receipt() {
+  local wf="$1"
+  local outcome
+  outcome=$(python3 - "$wf" "$_SCRIPT_DIR" <<'PY' 2>/dev/null || echo "SKIP"
+import json, os, sys, tempfile
+state_path, here = sys.argv[1], sys.argv[2]
+for directory in (here,
+                  os.path.join(here, os.pardir, os.pardir, "scripts"),
+                  os.path.join(here, os.pardir, os.pardir, os.pardir, "scripts")):
+    if os.path.isfile(os.path.join(directory, "interview_receipt.py")):
+        sys.path.insert(0, os.path.normpath(directory))
+        break
+else:
+    print("SKIP"); sys.exit(0)
+try:
+    from interview_receipt import read as read_receipt
+    receipt = read_receipt(state_path=state_path)
+except Exception:
+    print("SKIP"); sys.exit(0)
+if not isinstance(receipt, dict):
+    print("SKIP"); sys.exit(0)
+try:
+    with open(state_path, encoding="utf-8") as handle:
+        state = json.load(handle)
+except Exception:
+    print("SKIP"); sys.exit(0)          # an unreadable file is the corrupt path's job
+if not isinstance(state, dict) or state.get("interviewComplete") is True:
+    print("SKIP"); sys.exit(0)
+root = (os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_CONFIG")
+        or os.path.expanduser("~/.openclaw"))
+canonical = os.path.join(os.path.dirname(os.path.abspath(state_path)),
+                         "company-discovery", "interview-completion-receipt.json")
+receipt_path = next((p for p in (canonical, os.path.join(root, ".interview-completion-receipt.json"))
+                     if os.path.isfile(p)), canonical)
+state["interviewComplete"] = True
+state["interviewCompletionReceipt"] = receipt_path
+try:
+    directory = os.path.dirname(os.path.abspath(state_path))
+    handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8")
+    with handle:
+        json.dump(state, handle, indent=2)
+        handle.write("\n")
+    os.replace(handle.name, state_path)
+except Exception:
+    print("FAILED"); sys.exit(0)
+print("HEALED")
+PY
+)
+  case "$outcome" in
+    HEALED) _finding "F6" "FIXED" "interviewComplete repaired from the completion receipt" ;;
+    FAILED) _finding "F6" "FAILED" "could not rewrite ${wf} from the receipt" ;;
+    *) : ;;                            # no receipt / already true: the OK line stands
+  esac
 }
 
 _migrate_build_state_v2() {
