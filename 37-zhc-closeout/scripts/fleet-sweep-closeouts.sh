@@ -10,6 +10,11 @@
 #
 # In --apply mode: for each client whose closeout is incomplete, SSH into the box
 # and invoke run-closeout.sh (idempotent). Each box's outcome is isolated.
+# With --redeliver the invoked run-closeout.sh is given --redeliver too, so a
+# client who never got their celebration is SENT it from what is already in
+# state (no artifact is regenerated). Per client: --box <name>, or the whole
+# manifest. Without --apply (dry run) --redeliver prints which boxes would be
+# sent; nothing leaves the machine.
 #
 # BOX MANIFEST (--boxes-file): same format as fleet-refresh.sh.
 # If no manifest is given, reads FLEET_BOXES_FILE env or defaults to
@@ -18,6 +23,9 @@
 # USAGE:
 #   fleet-sweep-closeouts.sh                      # dry-run report (safe)
 #   fleet-sweep-closeouts.sh --apply              # re-run missing closeout legs
+#   fleet-sweep-closeouts.sh --apply --redeliver  # SEND the celebration to clients
+#                                                 # who never got it (no regen)
+#   fleet-sweep-closeouts.sh --apply --redeliver --box <name>   # one client
 #   fleet-sweep-closeouts.sh --boxes-file <path>  # custom box manifest
 #   fleet-sweep-closeouts.sh --box <name>         # restrict to one box
 #   fleet-sweep-closeouts.sh --report-json <path> # write JSON report to file
@@ -45,6 +53,7 @@ SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # ---- flags ----
 APPLY=0
 LOCAL_MODE=0
+REDELIVER=0
 BOX_FILTER=""
 BOXES_FILE=""
 REPORT_JSON_FILE=""
@@ -54,6 +63,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply)        APPLY=1; shift ;;
     --local)        LOCAL_MODE=1; shift ;;
+    --redeliver)    REDELIVER=1; shift ;;
     --box)          BOX_FILTER="$2"; shift 2 ;;
     --boxes-file)   BOXES_FILE="$2"; shift 2 ;;
     --report-json)  REPORT_JSON_FILE="$2"; shift 2 ;;
@@ -244,13 +254,18 @@ if [[ "$LOCAL_MODE" -eq 1 ]]; then
   log "WARN" "LOCAL BOX: closeout INCOMPLETE -- missing: $missing"
 
   if [[ "$APPLY" -eq 1 ]]; then
-    log "INFO" "applying: invoking run-closeout.sh"
+    _rd_flag=""
+    [[ "$REDELIVER" -eq 1 ]] && _rd_flag="--redeliver"
+    log "INFO" "applying: invoking run-closeout.sh $_rd_flag"
     if [[ -x "$SCRIPT_DIR/run-closeout.sh" ]]; then
-      bash "$SCRIPT_DIR/run-closeout.sh"
+      # shellcheck disable=SC2086
+      bash "$SCRIPT_DIR/run-closeout.sh" $_rd_flag
     else
       log "ERROR" "run-closeout.sh not found at $SCRIPT_DIR/run-closeout.sh"
       exit 1
     fi
+  elif [[ "$REDELIVER" -eq 1 ]]; then
+    log "INFO" "redeliver (dry-run): --apply --redeliver would SEND this client's celebration from existing state; nothing sent"
   else
     log "INFO" "dry-run -- pass --apply to re-run missing legs"
   fi
@@ -385,7 +400,9 @@ while IFS= read -r box_json; do
 
   # ---- apply: re-run missing legs via SSH ----
   if [[ "$APPLY" -eq 1 && ( "$overall" == "incomplete" || "$overall" == "ghost-complete" ) ]]; then
-    log "INFO" "[$box_name] APPLYING: invoking run-closeout.sh via SSH"
+    _rd_flag=""
+    [[ "$REDELIVER" -eq 1 ]] && _rd_flag=" --redeliver"
+    log "INFO" "[$box_name] APPLYING: invoking run-closeout.sh via SSH$_rd_flag"
 
     if [[ "$platform" == "mac" ]]; then
       remote_skill_path='$HOME/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh'
@@ -395,15 +412,19 @@ while IFS= read -r box_json; do
 
     apply_rc=0
     eval "$SSH_CMD" "${SSH_OPTS[@]}" "$ssh_target" \
-      "bash $remote_skill_path >> ${remote_state_path%/*}/.zhc-closeout.log 2>&1" \
+      "bash $remote_skill_path$_rd_flag >> ${remote_state_path%/*}/.zhc-closeout.log 2>&1" \
       >>"$LOG_FILE" 2>&1 || apply_rc=$?
-
     if [[ "$apply_rc" -eq 0 ]]; then
-      log "INFO" "[$box_name] run-closeout.sh completed (rc=0)"
+      log "INFO" "[$box_name] run-closeout.sh completed (rc=0)$_rd_flag"
     else
       log "WARN" "[$box_name] run-closeout.sh returned rc=$apply_rc (may still be in progress -- cron will pick up)"
     fi
     result=$(printf '%s' "$result" | jq --argjson rc "$apply_rc" '. + {"applyRc": $rc}')
+    [[ -n "$_rd_flag" ]] && result=$(printf '%s' "$result" | jq '. + {"redeliver": true}')
+    report_json=$(printf '%s' "$report_json" | jq ".[length-1] = $result")
+  elif [[ "$REDELIVER" -eq 1 && ( "$overall" == "incomplete" || "$overall" == "ghost-complete" ) ]]; then
+    log "INFO" "[$box_name] redeliver (dry-run): --apply --redeliver would SEND this client's celebration from existing state; nothing sent"
+    result=$(printf '%s' "$result" | jq '. + {"redeliverWouldSend": true}')
     report_json=$(printf '%s' "$report_json" | jq ".[length-1] = $result")
   fi
 
