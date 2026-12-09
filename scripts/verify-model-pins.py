@@ -99,11 +99,11 @@ def effective_allow(defaults, entry, agent_id='agent'):
     box's providers serve is selectable.
     """
     policy = entry.get('modelPolicy') if isinstance(entry, dict) else None
-    if isinstance(policy, dict) and policy.get('allow'):
-        return list(policy['allow']), 'agents.entries.%s.modelPolicy.allow' % agent_id
+    if isinstance(policy, dict) and 'allow' in policy:
+        return list(policy['allow'] or []), 'agents.entries.%s.modelPolicy.allow' % agent_id
     dpolicy = (defaults or {}).get('modelPolicy')
-    if isinstance(dpolicy, dict) and dpolicy.get('allow'):
-        return list(dpolicy['allow']), 'agents.defaults.modelPolicy.allow'
+    if isinstance(dpolicy, dict) and 'allow' in dpolicy:
+        return list(dpolicy['allow'] or []), 'agents.defaults.modelPolicy.allow'
     models = (defaults or {}).get('models')
     if isinstance(models, dict) and models:
         return list(models.keys()), 'agents.defaults.models'
@@ -257,7 +257,7 @@ def main():
 
     if fatal or unreachable:
         return 1
-    if args.strict and (warn or no_fallback or all_ollama):
+    if args.strict and (warn or no_fallback or all_ollama or shadowed_all):
         return 1
     return 0
 
