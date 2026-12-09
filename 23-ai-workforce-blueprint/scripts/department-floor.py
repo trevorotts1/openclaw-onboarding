@@ -746,25 +746,72 @@ def read_core_answers(build_state, departments_dir):
     return ca
 
 
+def _openclaw_config_path():
+    for candidate in ("/data/.openclaw/openclaw.json",
+                      os.path.join(os.path.expanduser("~"), ".openclaw", "openclaw.json")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _cron_jobs():
+    """`openclaw cron list --json` as a list, or None when unreadable (WS1 item 6).
+
+    Only ever called once a real settings file was found, so a hermetic test
+    HOME never reaches the CLI.
+    """
+    import shutil
+    import subprocess
+    exe = shutil.which("openclaw")
+    if not exe:
+        return None
+    try:
+        proc = subprocess.run([exe, "cron", "list", "--json"], capture_output=True,
+                              timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        document = json.loads((proc.stdout or b"").decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    jobs = document.get("jobs") if isinstance(document, dict) else document
+    if not isinstance(jobs, list):
+        return None
+    return [job for job in jobs if isinstance(job, dict)]
+
+
 def core_roster_expected(build_state):
     """CORE-06: the agent ids a core-v1 box expects, or None with no marker.
 
     Read from CORE-04's ``core_roster.py`` (imported, never copied). The
     library floor (``expected_floor_count``) is unchanged; this is the agent
     roster the count check compares against when the state says core-v1.
+
+    WS1 item 15: the planner gets the box's own config, bindings and jobs, so
+    ``expected_agent_count`` IS ``len(expected_agents)``. With an empty config
+    every shipped specialty looked live and the count check could not see a
+    fold that never happened.
     """
     if not isinstance(build_state, dict) or build_state.get("rosterModel") != "core-v1":
         return None
     import core_roster  # sibling module; the marker is written by the build that ships it
-    result = core_roster.roster(build_state, config={})
-    ids = [result["ceo"]["id"]]
-    ids += [h["id"] for h in result["heads"] + result["custom_heads"]]
-    ids += [k["id"] for k in result["kept"] if k.get("kind") == "agent"]
-    out = []
-    for agent_id in ids:
-        if agent_id not in out:
-            out.append(agent_id)
-    return out
+    config_path = _openclaw_config_path()
+    if not config_path:
+        # No settings file, no box: never run the CLI against a fixture HOME.
+        return list(core_roster.roster(build_state, config={}, jobs=[],
+                                       bindings=[])["expected_agents"])
+    try:
+        config = json.loads(open(config_path, encoding="utf-8").read())
+    except (OSError, ValueError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    bindings = config.get("bindings") if isinstance(config.get("bindings"), list) else []
+    result = core_roster.roster(build_state, config=config, jobs=_cron_jobs(),
+                                bindings=bindings)
+    return list(result["expected_agents"])
 
 
 def load_build_state():
