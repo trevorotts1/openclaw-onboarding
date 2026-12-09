@@ -63,3 +63,8 @@ tests/unit/s75-t35-qc-receipt-adapter.test.py
 tests/unit/skill35-per-post-receipts.test.sh
 tests/unit/stage-receipts.test.ts
 tests/unit/test_nudge_interview_link.py
+37-zhc-closeout/scripts/test-closeout-unbuilt-notice.sh
+tests/unit/dec6-delivery-proof.test.py
+tests/unit/dec8-row-i4-receipt-respected.test.sh
+tests/unit/dec8-ws24-c-mem-guard.test.py
+tests/unit/dec8-ws25-a-ledger-truth.test.py
