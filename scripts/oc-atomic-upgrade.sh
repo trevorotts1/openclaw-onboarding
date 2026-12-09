@@ -2643,6 +2643,7 @@ _keep_new_binary() {
   # v1.8.0: same step as the restart, and PROVEN gone.
   _lock_release || failed=1
   _app_restore || true
+  _mac_app_check || true
   # The gateway answered above (served) or was restarted: close the down-time clock now.
   [ -n "$served" ] && _down_mark_serving
   _down_record >/dev/null 2>&1 || true
@@ -2763,6 +2764,7 @@ _rollback() {
   if [ "$STATE_APP_STOPPED" = "1" ]; then
     _app_restore && proved="$proved app" || true
   fi
+  _mac_app_check || true
 
   if [ "$failed" = "1" ]; then
     _down_record >/dev/null 2>&1 || true

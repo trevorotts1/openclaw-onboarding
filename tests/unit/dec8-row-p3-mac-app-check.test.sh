@@ -17,7 +17,8 @@
 #      [MAC-APP] line, and is fail-soft (never changes the update result).
 #   S3 STATIC: update-skills.sh stages the check beside the watchdog, so the
 #      restart path still has it after the temp clone is removed.
-#   S4 STATIC: oc-atomic-upgrade.sh calls the check after a successful upgrade.
+#   S4 STATIC: oc-atomic-upgrade.sh calls the check after a successful upgrade AND on the
+#      rollback / keep-new-binary paths (every path that restarts the gateway).
 #   S5 STATIC: install-service-remediate.sh installs it into service-env.
 #   B1 BEHAVIOURAL: 4008 with no good dashboard connect after it -> APP STUCK.
 #   B2 BEHAVIOURAL: 4008 followed by a real ui/operator dashboard connect -> APP OK.
@@ -96,6 +97,15 @@ if grep -q '_mac_app_check' <<<"$_RELEASE_BLOCK"; then
   ok "S4: the call sits in the RELEASE section, after _app_restore"
 else
   bad "S4: the call is not in the RELEASE section"
+fi
+# Every restart path: _keep_new_binary (new build kept, maybe restarted) and _rollback
+# (previous build reloaded) both restore the app and restart the gateway, so both must
+# check it too. Count call sites, not the definition.
+_CALLS="$(grep -c '_mac_app_check || true' "$ATOMIC")"
+if [ "$_CALLS" -ge 3 ]; then
+  ok "S4: _mac_app_check is called on all three restart paths (upgrade, keep-new-binary, rollback)"
+else
+  bad "S4: only $_CALLS '_mac_app_check || true' call site(s) - a rollback restart would leave a stuck app unseen"
 fi
 
 # ---------------------------------------------------------------------------
