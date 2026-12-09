@@ -56,6 +56,7 @@ on:
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
+      - tests/unit/embedding-health-persona-coverage.test.py
       - tests/unit/semantic-task-fit-local-mode.test.py
       - shared-utils/provision-persona-index.sh
       - tests/unit/pipeline-provider-routing.test.sh
@@ -108,6 +109,7 @@ on:
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
+      - tests/unit/embedding-health-persona-coverage.test.py
       - tests/unit/semantic-task-fit-local-mode.test.py
       - shared-utils/provision-persona-index.sh
       - tests/unit/pipeline-provider-routing.test.sh
@@ -168,6 +170,12 @@ jobs:
           python3 -m pip install --quiet numpy
           python3 tests/unit/embedding-ollama-local-mode.test.py -v
           python3 tests/unit/semantic-task-fit-local-mode.test.py -v
+
+      # DEC 8 WS14-a (audit row 8): a persona index holding 88 of 105 personas
+      # reported `overall: pass` because the persona leg read only the stamp.
+      # This gate proves the gap is counted, named and never a pass.
+      - name: Persona coverage — an index short of the declared personas is not a pass (WS14-a)
+        run: python3 tests/unit/embedding-health-persona-coverage.test.py -v
 
       - name: Section-tagger / indexer agreement (existing invariant)
         run: |
