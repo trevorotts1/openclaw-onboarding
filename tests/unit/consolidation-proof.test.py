@@ -146,7 +146,8 @@ def build_box(root: Path, *, custom=("daily-briefings",), moves=0,
               persona_folders=4, persona_categories=4, persona_manifest=4,
               ingest_dry=True, loose_file=False, broken_link=False,
               extra_real_folder=None, missing_general=False,
-              command_center=True, tree_rename=None):
+              command_center=True, tree_rename=None,
+              drop_own_file=None, extra_agents=(), agents_md="heading"):
     """A complete, clean fixture box. Every keyword is ONE mutation."""
     root.mkdir(parents=True, exist_ok=True)
     work = root / "work"
@@ -205,8 +206,40 @@ def build_box(root: Path, *, custom=("daily-briefings",), moves=0,
     (root_oc / "workspace").mkdir(exist_ok=True)
     (root_oc / "workspace" / ".workforce-build-state.json").write_text(
         json.dumps(state), encoding="utf-8")
+
+    # every registered agent's OWN workspace with its three own files (F3), and
+    # the shared AGENTS.md the main agent reads (K2)
+    entries = {"main": {"name": "CEO", "workspace": str(work / "ws-main")}}
+    for aid in extra_agents:
+        entries[aid] = {"name": aid, "workspace": str(work / ("ws-" + aid))}
+    for aid, row in entries.items():
+        home = Path(row["workspace"])
+        home.mkdir(parents=True, exist_ok=True)
+        for name in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+            if drop_own_file == (aid, name) or drop_own_file == name:
+                continue
+            (home / name).write_text("# %s for %s\n" % (name, aid), encoding="utf-8")
+    if agents_md == "heading":
+        agents_text = ("# Shared rules\n\n"
+                       "Prose that names PLAIN_STOP_MESSAGE_V1 in passing.\n\n"
+                       "## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule\n"
+                       "Say it plainly, once.\n")
+    elif agents_md == "mention":
+        agents_text = ("# Shared rules\n\n"
+                       "Prose that names PLAIN_STOP_MESSAGE_V1 in passing only.\n")
+    elif agents_md == "inline_code":
+        agents_text = ("# Shared rules\n\n"
+                       "`PLAIN_STOP_MESSAGE_V1` is named in code style only.\n")
+    elif agents_md == "two_headings":
+        agents_text = ("## PLAIN_STOP_MESSAGE_V1 — one\n\n"
+                       "## PLAIN_STOP_MESSAGE_V1 — two\n")
+    else:
+        agents_text = None
+    if agents_text is not None:
+        (work / "ws-main" / "AGENTS.md").write_text(agents_text, encoding="utf-8")
+
     (root_oc / "openclaw.json").write_text(json.dumps({
-        "agents": {"entries": {"main": {"name": "CEO"}}},
+        "agents": {"entries": entries},
         "bindings": [],
     }), encoding="utf-8")
 
@@ -699,6 +732,92 @@ class TestOneFixturePerCheck(Base):
         self.assertNotIn("R1", failed, out)
 
 
+class TestOwnFilesOneFixturePerCheck(Base):
+    """F3 and K2: one fixture per check, each flipping ONLY that check."""
+
+    def assert_only(self, expected, rc, out, err):
+        failed = failing_reasons(out)
+        self.assertEqual(failed, {expected},
+                         "expected only %s to fail, got %s\n%s" % (expected, failed, out))
+        self.assertEqual(rc, 1, "a failing check must exit 1\n%s" % out)
+        self.assertIn("NOT CONSOLIDATED", last_line(out))
+
+    def test_clean_box_passes_both(self):
+        # `--only own-files` proves the group EXISTS and both checks run: on
+        # main the group is unknown and the tool answers UNREAD (exit 2), so
+        # this control fails there too.
+        built = self.box(extra_agents=("alpha", "beta"))
+        snap = self.tmp / "snap.json"
+        rc, out, err = run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "own-files"])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("CONSOLIDATED", last_line(out))
+        self.assertNotIn("REASON F3", out)
+        self.assertNotIn("REASON K2", out)
+
+    def test_an_agent_with_no_workspace_folder_is_short_all_three(self):
+        rc, out, err, _ = self.verify()
+        self.assertEqual(rc, 0, out + err)
+        # remove an agent's workspace entirely: the three files cannot exist
+        snap = self.tmp / "snap.json"
+        config = json.loads((self.tmp / ".openclaw" / "openclaw.json").read_text())
+        config["agents"]["entries"]["ghost"] = {"name": "ghost"}
+        (self.tmp / ".openclaw" / "openclaw.json").write_text(json.dumps(config))
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "own-files"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("ghost", out)
+        self.assertIn("no workspace folder", out)
+        self.assertIn("1 of 2 agent(s) short", out)
+
+    def test_f3_a_missing_memory_file_fails_only_f3(self):
+        self.assert_only("F3", *self.verify(
+            extra_agents=("alpha", "beta"), drop_own_file=("beta", "MEMORY.md"))[:3])
+
+    def test_f3_a_missing_soul_file_fails_only_f3(self):
+        rc, out, err, _ = self.verify(
+            extra_agents=("alpha", "beta"), drop_own_file=("alpha", "SOUL.md"))
+        self.assert_only("F3", rc, out, err)
+        self.assertIn("alpha", out, "the missing file is listed BY AGENT ID")
+
+    def test_f3_lists_every_short_agent_by_id(self):
+        rc, out, err, _ = self.verify(extra_agents=("alpha", "beta", "gamma"),
+                                      drop_own_file=("beta", "IDENTITY.md"))
+        f3 = [l for l in out.splitlines() if l.startswith("REASON F3:")][0]
+        self.assertIn("beta", f3)
+        self.assertIn("IDENTITY.md", f3)
+        # 4 registered agents (main, alpha, beta, gamma); exactly one is short
+        self.assertIn("1 of 4 agent(s) short", f3)
+        self.assertIn("1 without IDENTITY.md", f3)
+        self.assertNotIn("without SOUL.md", f3)
+        self.assertNotIn("without MEMORY.md", f3)
+
+    def test_k2_a_mere_mention_fails_only_k2(self):
+        self.assert_only("K2", *self.verify(agents_md="mention")[:3])
+
+    def test_k2_the_marker_in_code_style_is_not_a_heading(self):
+        self.assert_only("K2", *self.verify(agents_md="inline_code")[:3])
+
+    def test_k2_two_headings_fails(self):
+        rc, out, err, _ = self.verify(agents_md="two_headings")
+        self.assert_only("K2", rc, out, err)
+
+    def test_k2_no_agents_md_at_all_is_unread_not_a_pass(self):
+        rc, out, err, _ = self.verify(agents_md=None)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("REASON K2: UNREAD", out)
+
+    def test_f3_and_k2_run_together_and_are_independent(self):
+        rc, out, err, _ = self.verify(extra_agents=("alpha",),
+                                      drop_own_file=("alpha", "MEMORY.md"),
+                                      agents_md="mention")
+        self.assertEqual(failing_reasons(out), {"F3", "K2"}, out)
+        self.assertEqual(rc, 1)
+
+
 class TestUnreadIsNeverAPass(Base):
     def test_no_command_center_is_listed_not_failed_not_passed(self):
         rc, out, err, _ = self.verify(command_center=False)
@@ -739,6 +858,10 @@ class TestUnreadIsNeverAPass(Base):
         self.assertIn("REASON A1: UNREAD (owner:", out2)
         self.assertIn("REASON E1: UNREAD (owner:", out2)
         self.assertIn("REASON F1: UNREAD (owner:", out2)
+        # F3 and K2 are THIS build's: they run, and they never hide behind an
+        # owner label
+        self.assertNotIn("REASON F3: UNREAD (owner:", out2)
+        self.assertNotIn("REASON K2: UNREAD (owner:", out2)
 
     def test_a_snapshot_from_another_box_is_refused(self):
         built = self.box()

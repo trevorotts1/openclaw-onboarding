@@ -35,10 +35,11 @@ neither pass nor fail.
 Every read is bounded and read-only. Never prints a setting value, a token, a
 chat id or a name: ids, counts, hashes and reason words only.
 
-Groups: agents, departments, procedures, personas, embeddings (see --only).
-This build owns the department, procedure and persona checks D1-D5, P1-P4 and
-R1-R4; a check outside this build's ownership is reported UNREAD naming the
-unit that owns it, so it can never be counted as a pass.
+Groups: agents, departments, procedures, personas, own-files, embeddings (see
+--only). This build owns the department, procedure, persona and own-file checks
+D1-D5, P1-P4, R1-R4, F3 and K2; a check outside this build's ownership is
+reported UNREAD naming the unit that owns it, so it can never be counted as a
+pass.
 """
 from __future__ import annotations
 
@@ -63,12 +64,16 @@ GROUPS = {
     "departments": {"checks": ("D1", "D2", "D3", "D4", "D5"), "owner": "WS8"},
     "procedures": {"checks": ("P1", "P2", "P3", "P4"), "owner": "WS8"},
     "personas": {"checks": ("R1", "R2", "R3", "R4"), "owner": "WS8"},
+    # F3 (own files) and K2 (the fifth-grade rule heading) live in their own
+    # group because `stability` is another unit's: a check must be able to run
+    # and fail on its own rather than hide behind an UNREAD owner label.
+    "own-files": {"checks": ("F3", "K2"), "owner": "WS8"},
     "agents": {"checks": ("A1", "A2", "A3", "A4", "A5", "A6", "A7"), "owner": "WS8-not-this-build"},
     "embeddings": {"checks": ("E1", "E2", "E3", "E4"), "owner": "WS8-not-this-build"},
     "stability": {"checks": ("S1", "S2", "S3", "S4", "C1", "K1", "F1", "F2"),
                   "owner": "WS8-not-this-build"},
 }
-THIS_BUILD_GROUPS = ("departments", "procedures", "personas")
+THIS_BUILD_GROUPS = ("departments", "procedures", "personas", "own-files")
 
 # The ten department ids, then general. `custom` is the client's own.
 DEPARTMENT_IDS = (
@@ -552,6 +557,124 @@ def cc_heading_check(db):
         return "fail", "%d group(s) outside the eleven plus custom: %s" % (
             len(unknown), ", ".join(unknown[:8]))
     return "pass", "%d live workspace row(s), %d group(s)" % (total, len(rows))
+
+
+# ------------------------------------------------ own files (F3, K2) ---
+
+OWN_FILES = ("IDENTITY.md", "SOUL.md", "MEMORY.md")
+
+# A section HEADING, not a mention: the line must BEGIN with a markdown
+# heading whose text is exactly the marker word (a trailing em dash and title
+# are allowed). A prose sentence that merely names the marker does not count --
+# that is the whole difference K2 exists to catch.
+PLAIN_STOP_HEADING = re.compile(r"^#{1,6}[ \t]*PLAIN_STOP_MESSAGE_V1(?![A-Za-z0-9_])")
+
+
+def live_agent_entries():
+    """{id: entry} from the box's settings file. Empty when unread."""
+    try:
+        config = load_config_strict(openclaw_root() / "openclaw.json")
+    except (OSError, ValueError):
+        return {}
+    agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+    entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    live = {str(k): (v if isinstance(v, dict) else {}) for k, v in entries.items()}
+    for row in (agents.get("list") if isinstance(agents.get("list"), list) else ()):
+        if isinstance(row, dict) and row.get("id"):
+            live.setdefault(str(row["id"]), row)
+    return live
+
+
+def agent_home(row):
+    """The agent's OWN workspace folder, or None. Never the agentDir: the own
+    files are workspace files (that is the layout the audit counted)."""
+    raw = (row or {}).get("workspace")
+    if not raw:
+        return None
+    return Path(os.path.expanduser(str(raw)))
+
+
+def shared_agents_file(live):
+    """The shared AGENTS.md: the main agent's workspace, else <root>/workspace."""
+    home = agent_home(live.get("main") or {})
+    candidates = []
+    if home:
+        candidates.append(home / "AGENTS.md")
+    candidates.append(openclaw_root() / "workspace" / "AGENTS.md")
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def check_own_files(results):
+    """F3 and K2. Both read the box now; neither trusts the snapshot."""
+    live = live_agent_entries()
+
+    # F3 -- every registered agent has its own IDENTITY.md, SOUL.md, MEMORY.md
+    if not live:
+        results.append(Result("F3", "own-files", "unread",
+                              "openclaw.json unread (no registered agents)"))
+    else:
+        missing = {name: [] for name in OWN_FILES}
+        no_home = []
+        for agent_id in sorted(live):
+            home = agent_home(live[agent_id])
+            if home is None or not home.is_dir():
+                # no workspace folder means the three files cannot exist at all:
+                # that agent is short every one of them, never a pass
+                no_home.append(agent_id)
+                for name in OWN_FILES:
+                    missing[name].append(agent_id)
+                continue
+            for name in OWN_FILES:
+                if not (home / name).is_file():
+                    missing[name].append(agent_id)
+        parts = ["%d without %s" % (len(missing[name]), name)
+                 for name in OWN_FILES if missing[name]]
+        detail = ["%s: %s" % (name, ", ".join(missing[name][:20]))
+                  for name in OWN_FILES if missing[name]]
+        if no_home:
+            detail.append("no workspace folder: %s" % ", ".join(no_home[:20]))
+        if parts:
+            short = set()
+            for name in OWN_FILES:
+                short.update(missing[name])
+            results.append(Result("F3", "own-files", "fail",
+                                  "%d of %d agent(s) short: %s | %s"
+                                  % (len(short), len(live), "; ".join(parts),
+                                     " | ".join(detail))))
+        else:
+            results.append(Result("F3", "own-files", "pass",
+                                  "%d agent(s) each have their own %s"
+                                  % (len(live), ", ".join(OWN_FILES))))
+
+    # K2 -- the shared AGENTS.md holds the section HEADING, not only a mention
+    path = shared_agents_file(live)
+    if path is None:
+        results.append(Result("K2", "own-files", "unread",
+                              "no shared AGENTS.md on this box"))
+    else:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            results.append(Result("K2", "own-files", "unread",
+                                  "AGENTS.md unread (%s)" % type(exc).__name__))
+            return
+        mentions = text.count("PLAIN_STOP_MESSAGE_V1")
+        headings = sum(1 for line in text.splitlines()
+                       if PLAIN_STOP_HEADING.match(line))
+        if headings == 1:
+            results.append(Result("K2", "own-files", "pass",
+                                  "the section heading is present"))
+        elif headings == 0:
+            results.append(Result("K2", "own-files", "fail",
+                                  "no PLAIN_STOP_MESSAGE_V1 section heading "
+                                  "(%d mention(s) only)" % mentions))
+        else:
+            results.append(Result("K2", "own-files", "fail",
+                                  "%d PLAIN_STOP_MESSAGE_V1 section headings "
+                                  "(exactly one expected)" % headings))
 
 
 # ---------------------------------------------------- procedures (P1..P4) ---
@@ -1465,6 +1588,8 @@ def do_verify(args):
             check_procedures(before, results)
         elif group == "personas":
             check_personas(before, results)
+        elif group == "own-files":
+            check_own_files(results)
 
     # Verdict. A definite failure beats UNREAD: the box is provably not
     # consolidated whatever else could not be read, and the unread checks are
