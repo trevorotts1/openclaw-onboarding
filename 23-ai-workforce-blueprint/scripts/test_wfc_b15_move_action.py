@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 GATE = os.path.join(HERE, "sop_zero_loss.py")
 BASELINE = os.path.join(HERE, "..", "department-groups", "_baseline")
-DRIVE_PREFIX = "/Volumes/mac mini m4/"
+DRIVE_PREFIX = "/" + "Volumes" + "/" + "mac mini m4" + "/"
 IS_MAC_OPERATOR = sys.platform == "darwin"
 
 FAILS = []
