@@ -133,7 +133,16 @@ case "$status" in
   done|sent) check="none:finished" ;;
   *)        check="unknown-status" ;;
 esac
-reason_line="${reason:-${failure:-${partial_reason:- - }}}"
+# DEC8 WS17 (row 30): the reason must belong to the status it is printed with.
+# A `failed` run names its own closeoutFailureReason; a blocked-* run names its
+# closeoutBlockReason. Before this, a box that failed on a preflight printed the
+# check for that failure beside a stale block reason left by an earlier, cleared
+# blocker (`S2: multimodal.enabled…`), so the record looked stopped by a check the
+# finalization does not need. Neither value is changed; only the pairing is.
+case "$status" in
+  failed) reason_line="${failure:-${reason:-${partial_reason:- - }}}" ;;
+  *)      reason_line="${reason:-${failure:-${partial_reason:- - }}}" ;;
+esac
 [[ -n "$reason_line" ]] || reason_line="-"
 
 echo "closeout-status: ${company_name:-<unnamed>} (${company_slug:-no-slug})"
