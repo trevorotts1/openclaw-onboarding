@@ -561,8 +561,12 @@ def chain_scan(config, state, plan, custom):
     """Per own file: generated and own chain hits, and whether --apply may touch it.
 
     Only the CEO, a standard department's head and a kept shipped agent are
-    writable; a custom head and any agent outside the roster are reported.
+    writable; a custom head and any agent outside the roster are reported. The
+    operator rescue desk (``dept-rescue-rangers``, its ``rr-*`` jobs and its own
+    folder) is the operator's and is NEVER written by any workstream, whatever
+    the roster says about it.
     """
+    roster = _roster()
     ceo_names = _chain_ceo_names(state, plan)
     plan_rows, heads, custom_heads, table, live = load_roster(config, state)
     writable = {"main"}
@@ -575,6 +579,8 @@ def chain_scan(config, state, plan, custom):
         if ws is None:
             continue
         allowed = str(real_id) in writable
+        if roster.is_operator_desk(real_id) or is_desk_folder(ws):
+            allowed = False
         for name in OWN_FILES:
             path = ws / name
             if not path.is_file():
