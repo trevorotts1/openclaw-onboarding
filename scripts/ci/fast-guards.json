@@ -6442,5 +6442,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "qc-cost-gate-guard",
+  "was": "qc-cost-gate-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_cost_gate.py",
+     "tests/unit/qc-cost-gate.test.py",
+     "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_cost_gate.py",
+     "tests/unit/qc-cost-gate.test.py",
+     "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh"
+    ]
+   }
+  }
  }
 ]
