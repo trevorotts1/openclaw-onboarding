@@ -156,6 +156,20 @@ COMPANY_NAME="$(state_get '.companyName')"; [[ -z "$COMPANY_NAME" ]] && COMPANY_
 [[ -z "$COMPANY_NAME" ]] && COMPANY_NAME="ZHC"
 [[ -n "$INF1_PATH"  && -s "$INF1_PATH"  ]] && TO_UPLOAD+=("infographic1|Workforce Structure|$INF1_PATH")
 [[ -n "$INF2_PATH"  && -s "$INF2_PATH"  ]] && TO_UPLOAD+=("infographic2|How Work Flows|$INF2_PATH")
+
+# ORDER 4 (2026-12-09): the GHL upload mints the DURABLE public video link, so the
+# audio must be at normal phone loudness BEFORE these bytes leave the box. Same
+# normalizer as the generator and the Telegram sender, so an already-normalized
+# file is measured and left alone. A failure is logged and the original file is
+# uploaded; it never blocks the closeout.
+_norm_video="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+if [[ -n "$VIDEO_PATH" && -s "$VIDEO_PATH" && -f "$_norm_video" ]]; then
+  if bash "$_norm_video" "$VIDEO_PATH" >>"$LOG_FILE" 2>&1; then
+    log "INFO" "ghl-media: celebration audio at -16 LUFS before upload"
+  else
+    log "ERROR" "ORDER 4: celebration audio NOT normalized (see log) -- uploading the original file"
+  fi
+fi
 [[ -n "$VIDEO_PATH" && -s "$VIDEO_PATH" ]] && TO_UPLOAD+=("celebrationVideo|Celebration Video|$VIDEO_PATH")
 
 if [[ ${#TO_UPLOAD[@]} -eq 0 ]]; then
