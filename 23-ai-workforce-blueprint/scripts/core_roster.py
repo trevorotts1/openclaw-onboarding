@@ -124,7 +124,7 @@ def match_word(department, table=None):
     return "client"
 
 
-def _shipped_hashes(table=None):
+def _shipped_hashes():
     """Every hash the repository itself ships: manifest shas plus raw bytes.
 
     Read from the role-library manifest (``content_sha``/``hash``) and from a
@@ -135,7 +135,6 @@ def _shipped_hashes(table=None):
     global _SHIPPED_CACHE
     if _SHIPPED_CACHE is not None:
         return _SHIPPED_CACHE
-    table = table if table is not None else department_table()  # shape check only
     out = set()
     index = ROLE_LIBRARY / "_index.json"
     try:
@@ -341,7 +340,7 @@ def _custom_departments(state, table):
     return out
 
 
-def reviewed_departments(state, table=None, departments_dir=None, shipped=None):
+def reviewed_departments(state, table=None, departments_dir=None):
     """WS1-a: every build-record department with its ``matched`` word (in order).
 
     A row whose name matches only through ``industry``/``library_only``/
@@ -362,7 +361,7 @@ def reviewed_departments(state, table=None, departments_dir=None, shipped=None):
         entry = {"name": slug, "matched": word}
         if word in REVIEW_LISTS:
             if shipped is None:
-                shipped = _shipped_hashes(table)
+                shipped = _shipped_hashes()
             folder = _department_folder(departments_dir, slug)
             if _department_has_client_files(folder, shipped):
                 entry["review"] = "%s%s: shipped name, client files inside" % (REVIEW_PREFIX, slug)
