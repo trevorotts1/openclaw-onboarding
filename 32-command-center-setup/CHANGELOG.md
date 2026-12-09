@@ -1,5 +1,9 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.94 - 2026-12-08 - fix(32): the embedding heartbeat probe reads the live database (DEC8 WS14)
+
+- `heartbeat-embedding-probe.py` resolves the Command Center database the way the box itself states it: `dir=` in `<openclaw root>/skills/.command-center-state` first, then the app's own `DASHBOARD_DB_PATH`/`DATABASE_PATH`, then `resolve_db`, then the fixed layouts. A database whose highest migration id is below that checkout's is refused with exit 3 and both levels printed before anything is counted, so a stale sibling can no longer be reported healthy.
+
 ## v13.1.93 - 2026-12-08 - fix(32): the parity guard actually finds the build state from --config (spec WS3)
 
 - v13.1.91's `read_build_state` built its `<dirname(config)>` candidate as the `workspace` DIRECTORY and never appended the file name, so `os.path.isfile` was always false and the guard silently fell through to the platform defaults. On the operator Mac (real `~/.openclaw/workspace/.workforce-build-state.json`, no marker) the core-v1 pass was therefore dead even on a box whose own `--config` sat beside a marked state file -- the very call shape `run-full-install.sh` Phase 6e2 and `update-skills.sh` use, neither of which passes `--state`.
