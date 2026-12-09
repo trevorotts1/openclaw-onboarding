@@ -689,6 +689,13 @@ def _dept_tags(department: str) -> list:
         inherited = DEPT_DOMAIN_TAGS.get(home)
         if inherited:
             return list(inherited)
+    # WS13 item 2: a TRULY unknown id still falls back ([] = no department filter),
+    # and it is LOGGED with the id so a routing fault is visible instead of silent.
+    # A known department is never logged: its own row or its home answers above.
+    if department not in _dept_home_index():
+        print(f"[persona-selector] WARN: unknown department id {department!r} — "
+              f"no department filter (Stage B keys off the task category alone)",
+              file=sys.stderr)
     return []
 
 

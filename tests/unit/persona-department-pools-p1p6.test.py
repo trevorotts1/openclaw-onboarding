@@ -213,6 +213,27 @@ class T(unittest.TestCase):
             self.assertFalse(set(pool) == {"leadership"} or pool == ["leadership"],
                              "%s fell to the bare generic pool" % dept_id)
 
+    def test_item2_unknown_id_falls_back_and_is_logged_with_the_id(self):
+        """item 2: a TRULY unknown id still falls back (an empty department filter) and
+        is LOGGED with the id; a known department id is never logged."""
+        unknown = "zzz-not-a-department"
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SELECTOR), "--task",
+             "review the campaign results and note what changed",
+             "--department", unknown, "--format", "json", "--no-variety"],
+            capture_output=True, text=True, env=_env(self.home), timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        self.assertIn(unknown, proc.stderr,
+                      "an unknown department id was not logged with its id")
+        for dept_id in DEPARTMENTS:
+            known = subprocess.run(
+                [sys.executable, "-B", str(SELECTOR), "--task",
+                 "review the campaign results and note what changed",
+                 "--department", dept_id, "--format", "json", "--no-variety"],
+                capture_output=True, text=True, env=_env(self.home), timeout=300)
+            self.assertNotIn("unknown department id", known.stderr,
+                             "a known department %r was logged as unknown" % dept_id)
+
     # ── p4 ────────────────────────────────────────────────────────────────────
     def test_p4_sticky_marketing_row_still_chosen_through_a_head(self):
         """p4: a sticky row for `marketing` is still chosen for a marketing task
