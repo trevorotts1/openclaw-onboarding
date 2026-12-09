@@ -5873,10 +5873,14 @@ oc_migrate_departments_to_ten() {
     esac
 
     echo "  [departments] applying the ten-department layout to $tree"
-    mkdir -p "${OC_CONFIG:-$HOME/.openclaw}/logs" 2>/dev/null || true
     rc=0
-    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" \
-          --receipt "${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt" 2>&1)" || rc=$?
+    # B7 (WS20-d): pass NO --receipt, so the migration keeps its own per-tree
+    # receipt at <tree>/.migrate-departments-to-ten.receipt (WS4-a) -- the same
+    # file the --check above reads. Two trees on one box then keep two
+    # receipts, and one tree's rollback is never overwritten by the next
+    # tree's run (the old shared logs/ receipt was overwritten 9 seconds later
+    # by the second tree).
+    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
@@ -5884,7 +5888,7 @@ oc_migrate_departments_to_ten() {
       6) oc_departments_status "workspace-rebind-pending" "$tree"
          echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
          printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
-         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2
+         echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipts: ${tree}/.migrate-departments-to-ten.receipt*). Roll continues." >&2
          # v1.7.0: inside a Docker/VPS container the rebind needs the host watchdog paused by the roll's
          # host relay (bfr-roll.py) or by the operator (OC_ATOMIC_HOST_WATCHDOG=operator-paused).
          if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
