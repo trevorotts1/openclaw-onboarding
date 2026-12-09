@@ -410,6 +410,18 @@ elif [[ ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$VIDEO_LOCAL" || ! -s "$V
   failed_messages+=("msg-4-no-url")
 else
   log "INFO" "msg 4: sending celebration video"
+  # ORDER 4 (2026-12-09): normal phone loudness BEFORE anything is sent. Every
+  # path through this sender (live closeout and --redeliver of an old render)
+  # masters the local file to -16 LUFS first. A failure keeps the original bytes
+  # and is logged loudly; it never blocks the send or fakes success.
+  _norm="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+  if [[ -n "$VIDEO_LOCAL" && -s "$VIDEO_LOCAL" && -f "$_norm" ]]; then
+    if bash "$_norm" "$VIDEO_LOCAL" >>"$LOG_FILE" 2>&1; then
+      log "INFO" "msg 4: celebration audio at -16 LUFS"
+    else
+      log "ERROR" "ORDER 4: celebration audio NOT normalized (see log) -- sending the original file"
+    fi
+  fi
   if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
     log "INFO" "msg 4: delivered"
     sleep 8
