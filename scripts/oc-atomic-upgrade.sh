@@ -2686,22 +2686,8 @@ _rollback() {
       # The install's exit code is a claim; the MEASURED version and a complete package are the result.
       _npm_install_held "$OLD_VERSION"; rc=$?
       if [ "$rc" -eq 2 ]; then
-        # v1.8.0: the job could not be held out. install-first already proved that npm may rewrite the
-        # package under a RUNNING gateway (the running process keeps its loaded code; a restart only ever
-        # happens onto a COMPLETE package, which the proof below checks). Writing the old build back under
-        # the live job is therefore the same, already-validated operation in the opposite direction, and it
-        # is strictly better than leaving a half-written tree the next restart would load. If even that
-        # fails, the loud exit 70 below stands.
-        _warn "the gateway could not be held stopped for the restore - reinstalling openclaw@$OLD_VERSION into the live prefix (install-first already proved this is safe), and the start proof stays gated on a COMPLETE package"
-        _npm_run_capture "$OLD_VERSION"; rc=$?
-        if [ "$rc" -ne 0 ] || ! { [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; }; then
-          _err "BINARY RESTORE NOT ATTEMPTED — the gateway could not be held stopped AND the live-prefix restore did not prove a complete $OLD_VERSION; npm into a package a respawning gateway is importing is how a box goes dark"
-          failed=1
-        else
-          _ok "binary restored to openclaw@$OLD_VERSION with the gateway left running (measured, package complete)"
-          proved="$proved binary=$OLD_VERSION"
-          STATE_BINARY_CHANGED=0
-        fi
+        _err "BINARY RESTORE NOT ATTEMPTED — the gateway could not be held stopped, and npm into a package a respawning gateway is importing is how a box goes dark"
+        failed=1
       elif [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; then
         _ok "binary restored to openclaw@$OLD_VERSION (measured, package complete)"
         proved="$proved binary=$OLD_VERSION"
@@ -3623,8 +3609,11 @@ do_upgrade() {
     _forward_install_running; fwd_rc=$?
     if [ "$fwd_rc" -eq 3 ]; then
       # The target is on disk but the package is incomplete: repair it through the normal rollback
-      # (it reinstalls OLD with the job held out — #21). No config or database was touched yet.
-      _rollback "the forward install left the package INCOMPLETE (${SUP_ENTRY:-package.json} missing) — repairing it with the previous build, the gateway was never stopped"
+      # (it reinstalls OLD with the job held out — #21). No config or database was touched yet. The
+      # gateway was NEVER stopped by this branch, but _npm_install_held boots it out for its window, so
+      # STATE_QUIESCED=1 tells _rollback to PROVE it back on every exit path (a dark box is blocking).
+      STATE_QUIESCED=1
+      _rollback "the forward install left the package INCOMPLETE (${SUP_ENTRY:-package.json} missing) — repairing it with the previous build"
       return $?
     fi
     if [ "$fwd_rc" -ne 0 ]; then

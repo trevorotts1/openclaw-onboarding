@@ -1661,7 +1661,7 @@ L_ORPHAN="$(grep -n "ORPHAN GATEWAY pid $OP33" <<<"$OUT33" | head -1 | cut -d: -
 if [ -n "$L_ORPHAN" ] && [ -n "$L_DOCTOR" ] && [ "$L_ORPHAN" -lt "$L_DOCTOR" ] && grep -q 'after the quiesce' <<<"$OUT33"; then
   pass "B33b: it was reaped right after the quiesce, BEFORE doctor touches the state database"
 else
-  fail "B33b: orphan line $L_ORPHAN, install line $L_INSTALL. Output: $OUT33"
+  fail "B33b: orphan line $L_ORPHAN, doctor line $L_DOCTOR. Output: $OUT33"
 fi
 if ! grep -q 'SECRET-ORPHAN-TOKEN' <<<"$OUT33"; then
   pass "B33c: the gateway's command line (it carried a token) never reached the log - only the entry path was named"
@@ -3304,6 +3304,9 @@ ws10_result() { printf '%s' "$KH/.openclaw/logs/oc-atomic-upgrade.result.json"; 
 ws10_signal_run() {
   local script="$1" out="$2" i=0 p
   echo hang > "$KST/doctor_mode"
+  # the gateway starts out RUNNING (run_atomic does the same): without this marker the trap correctly
+  # treats the box as "already dark when this began" and does not restart it, which is not this case.
+  touch "$KST/loaded_ai.openclaw.gateway"
   ( HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" OC_ATOMIC_QUIESCE_PROOF_SECONDS=1 OC_ATOMIC_STABILITY_SECONDS=1 \
     OC_ATOMIC_BOOTOUT_TIMEOUT=6 OC_ATOMIC_HEALTH_TIMEOUT=4 OC_ATOMIC_SETTLE_SECONDS=1 OC_ATOMIC_DOCTOR_TIMEOUT=60 \
     bash "$script" --upgrade > "$out" 2>&1 ) &
@@ -3382,16 +3385,12 @@ if [ ! -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
 else
   fail "WS10-d2a: the maintenance lock SURVIVED the kill at $KH/.openclaw/openclaw-maintenance-lock. Output: $(tail -5 "$SANDBOX/ws10d2.out" 2>/dev/null)"
 fi
-# d2b is the spec's own sentence for item 3 ("removed in the same step that restarts the gateway"):
-# the release must be PROVEN, and the trap must have TRIED the start in that same handler. The trap's
-# start is best-effort by design (a package that is incomplete is never started), so what is asserted
-# here is the proof line and that the handler reached the start step — the gateway's final loaded state
-# is asserted by the normal upgrade cases (1e, 3d, 6d, 11b), not by a kill test.
-if grep -q 'maintenance lock released and PROVEN gone' "$SANDBOX/ws10d2.out" \
-   && { [ -f "$KST/loaded_ai.openclaw.gateway" ] || grep -q 'exit path: the gateway is NOT loaded' "$SANDBOX/ws10d2.out"; }; then
-  pass "WS10-d2b: the same trap PROVED the lock gone and reached the gateway-restart step of that same handler (gateway loaded=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo yes || echo no))"
+# d2b is the spec's own sentence for item 3: the lock is removed "in the same step that restarts the
+# gateway". This run DID stop it, so the same handler must leave it loaded again.
+if [ -f "$KST/loaded_ai.openclaw.gateway" ] && grep -q 'maintenance lock released and PROVEN gone' "$SANDBOX/ws10d2.out"; then
+  pass "WS10-d2b: the same trap restarted the gateway it had stopped and PROVED the lock gone"
 else
-  fail "WS10-d2b: gateway=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo loaded || echo DARK) proven=$(grep -c 'PROVEN gone' "$SANDBOX/ws10d2.out") handler-start=$(grep -c 'exit path' "$SANDBOX/ws10d2.out"). Output: $(tail -8 "$SANDBOX/ws10d2.out" 2>/dev/null)"
+  fail "WS10-d2b: gateway=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo loaded || echo DARK) proven=$(grep -c 'PROVEN gone' "$SANDBOX/ws10d2.out"). Output: $(tail -8 "$SANDBOX/ws10d2.out" 2>/dev/null)"
 fi
 MUTD2="$(mutate_copy ws10-no-lock-release '_lock_release() {
   [ -n "$LOCK_FILE" ] || return 0' '_lock_release() {
@@ -3400,10 +3399,14 @@ MUTD2="$(mutate_copy ws10-no-lock-release '_lock_release() {
 if [ -n "$MUTD2" ]; then
   ws10_box ws10d2m
   RCD2M="$(ws10_signal_run "$MUTD2" "$SANDBOX/ws10d2m.out")"
-  if [ -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
+  # The mutant must be OBSERVED to have reached the lock (its own output says so) and to have left it behind;
+  # otherwise "no lock" only means the mutant never got that far and d2a would be measuring a broken sandbox.
+  if grep -q 'maintenance lock held' "$SANDBOX/ws10d2m.out" 2>/dev/null && [ -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
     pass "WS10-d2c: MUTATION PROOF — with only the lock release neutered the lock DOES survive the same kill (rc=$RCD2M), so d2a really measures the release"
+  elif ! grep -q 'maintenance lock held' "$SANDBOX/ws10d2m.out" 2>/dev/null; then
+    fail "WS10-d2c: the MUTANT never reached the lock (output below), so this proof is a broken sandbox, not a measurement. Output: $(tail -6 "$SANDBOX/ws10d2m.out" 2>/dev/null)"
   else
-    fail "WS10-d2c: the mutant's lock did not survive, so d2a measures something else"
+    fail "WS10-d2c: the mutant held the lock but it did not survive, so d2a measures something else. Output: $(tail -6 "$SANDBOX/ws10d2m.out" 2>/dev/null)"
   fi
 else
   fail "WS10-d2c: the mutation did not apply"
