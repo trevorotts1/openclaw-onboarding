@@ -143,6 +143,7 @@ class FloorRoster(unittest.TestCase):
             departments = home / "departments"
             _full_ten_tree(departments)
             entries = {"main": {"workspace": str(oc / "workspace")},
+                       "buzz": {"workspace": str(oc / "workspace")},
                        "dept-marketing-growth": {"workspace": str(departments)},
                        "dept-marketing": {"workspace": str(departments / "marketing-growth")}}
             cfg = {"agents": {"entries": entries},
@@ -173,6 +174,10 @@ class FloorRoster(unittest.TestCase):
             # fold into `dept-marketing-growth` and are NOT expected agents.
             self.assertIn("dept-marketing-growth", verdict["expected_agents"])
             self.assertNotIn("dept-marketing", verdict["expected_agents"])
+            # A live non-department agent is part of the box's end state. With
+            # `{}` as the config (main's behaviour) it is invisible, so this is
+            # the assertion that separates item 15 from today's code.
+            self.assertIn("buzz", verdict["expected_agents"])
 
 
 def _roster_entries(oc, names):
