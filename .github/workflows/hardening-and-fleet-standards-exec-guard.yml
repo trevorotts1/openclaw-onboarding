@@ -118,6 +118,15 @@ jobs:
       - name: CAN014 workshop mode follows the installed build's schema (propose -> off on 2026.10.5+)
         run: bash tests/unit/workshop-mode-compat.test.sh
 
+      - name: ROW G8 -- the fifth-grade rule (PLAIN_STOP_MESSAGE_V1) reaches every AGENTS.md on every box
+        run: |
+          # G8 (Trevor 2026-12-06): the rule was in the repo AGENTS.md at :1515 but
+          # no install/update step stamped it onto a box. This leg runs the REAL
+          # apply-fleet-standards.sh on a temp box and asserts the section lands,
+          # idempotently, without touching an existing one.
+          chmod +x tests/unit/row-g8-plain-stop-message-stamped.test.sh
+          bash tests/unit/row-g8-plain-stop-message-stamped.test.sh
+
       - name: Both scripts parse
         run: |
           bash -n scripts/install-hardening.sh
