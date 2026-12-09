@@ -622,7 +622,12 @@ def _rename_ceo(cfg, state):
     old = str(entry.get("name") or "")
     if not shipped(old, CEO_ID):
         return ""
-    new = roster.ceo_display_name(roster._agent_names(state).get("ceo"))
+    # The same two keys core_roster._agent_names reads, without the private call.
+    names = state.get("company", {}).get("agentNames") if isinstance(
+        state.get("company"), dict) else None
+    if not isinstance(names, dict):
+        names = state.get("agentNames")
+    new = roster.ceo_display_name((names or {}).get("ceo") if isinstance(names, dict) else None)
     if not new or old == new:
         return ""
     entry["name"] = new
