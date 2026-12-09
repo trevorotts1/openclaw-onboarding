@@ -6474,5 +6474,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "dec6-closeout-r24-guard",
+  "was": "dec6-closeout-r24-guard.yml",
+  "script": "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/dec6_closeout.py",
+     "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+     "tests/unit/dec6-closeout-r24.test.py"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/dec6_closeout.py",
+     "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+     "tests/unit/dec6-closeout-r24.test.py"
+    ]
+   }
+  }
  }
 ]
