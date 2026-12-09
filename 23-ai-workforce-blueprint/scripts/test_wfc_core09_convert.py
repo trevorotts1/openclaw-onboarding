@@ -629,7 +629,7 @@ class Converter(unittest.TestCase):
         personas. This asserts the files exist and name the department's
         procedure and persona duties.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c15-add")
         self.set_jobs(self.jobs())
         proc = self.run_conv(root, "--apply", "--phase", "add")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
