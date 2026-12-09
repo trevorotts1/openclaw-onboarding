@@ -78,7 +78,11 @@ fi
 
 # ---------------------------------------------------------------------------
 hdr "S3 - the check is staged beside the watchdog (survives the temp clone)"
-if grep -q 'mac-app-check.sh' "$UPDATER" && awk '/BEGIN gateway-watchdog converge/,/END gateway-watchdog converge/' "$UPDATER" | grep -q 'mac-app-check.sh'; then
+# ponytail: capture first, then grep the capture. `awk ... | grep -q` under
+# pipefail flakes on Linux CI: grep exits on first match, awk takes SIGPIPE
+# (141) and the pipeline reads as absent. Seen live on PR 4294 run 48304814447.
+_CONVERGE_BLOCK="$(awk '/BEGIN gateway-watchdog converge/,/END gateway-watchdog converge/' "$UPDATER")"
+if grep -q 'mac-app-check.sh' "$UPDATER" && grep -q 'mac-app-check.sh' <<<"$_CONVERGE_BLOCK"; then
   ok "S3: mac-app-check.sh is staged by the converge block"
 else
   bad "S3: the converge block does not stage mac-app-check.sh"
@@ -87,7 +91,8 @@ fi
 # ---------------------------------------------------------------------------
 hdr "S4 - oc-atomic-upgrade.sh checks the app after the upgrade"
 if grep -q '_mac_app_check' "$ATOMIC"; then ok "S4: oc-atomic-upgrade.sh calls _mac_app_check"; else bad "S4: oc-atomic-upgrade.sh never checks the app"; fi
-if awk '/9\. RELEASE/,/WORKSPACE_REBIND|ATOMIC UPGRADE COMPLETE/' "$ATOMIC" | grep -q '_mac_app_check'; then
+_RELEASE_BLOCK="$(awk '/9\. RELEASE/,/WORKSPACE_REBIND|ATOMIC UPGRADE COMPLETE/' "$ATOMIC")"
+if grep -q '_mac_app_check' <<<"$_RELEASE_BLOCK"; then
   ok "S4: the call sits in the RELEASE section, after _app_restore"
 else
   bad "S4: the call is not in the RELEASE section"
