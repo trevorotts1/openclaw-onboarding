@@ -125,6 +125,60 @@ class FloorRoster(unittest.TestCase):
         self.assertNotIn("expected_agents", verdict)
         self.assertNotIn("expected_agent_count", verdict)
 
+    def test_G_core_v1_with_a_settings_file_reads_it_and_survives_a_stub_cli(self):
+        """WS1 item 15: the roster is read with the box's own config and jobs.
+
+        A settings file exists and a stub `openclaw` is first on PATH, exactly
+        like a real box: the count must come from the planner and the stub's
+        job list (one job owned by `dept-marketing`), and the call must not
+        crash. With `{}` as the config every shipped specialty looked live, so
+        `dept-marketing` could never fold and the count never saw it.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            home, oc = _home(td)
+            state = _state(oc, "core-v1")
+            state["companySlug"] = "acme-fixture"
+            (oc / "workspace" / ".workforce-build-state.json").write_text(
+                json.dumps(state, indent=2), encoding="utf-8")
+            departments = home / "departments"
+            _full_ten_tree(departments)
+            entries = {"main": {"workspace": str(oc / "workspace")},
+                       "buzz": {"workspace": str(oc / "workspace")},
+                       "dept-marketing-growth": {"workspace": str(departments)},
+                       "dept-marketing": {"workspace": str(departments / "marketing-growth")}}
+            cfg = {"agents": {"entries": entries},
+                   "bindings": [{"agentId": "dept-marketing",
+                                 "match": {"channel": "buzz"}}]}
+            (oc / "openclaw.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            stub_dir = home / "bin"
+            stub_dir.mkdir()
+            stub = stub_dir / "openclaw"
+            stub.write_text(
+                "#!%s\nimport json,sys\n"
+                "if sys.argv[1:4] == ['cron','list','--json']:\n"
+                "    print(json.dumps({'jobs':[{'id':'j1','name':'digest',"
+                "'agent':'dept-marketing'}]}))\n"
+                "    raise SystemExit(0)\n"
+                "raise SystemExit(2)\n" % sys.executable, encoding="utf-8")
+            stub.chmod(0o755)
+            env = _env(home)
+            env["PATH"] = str(stub_dir) + os.pathsep + env.get("PATH", "")
+            r = subprocess.run([sys.executable, "-B", str(FLOOR), "--json",
+                                "--departments-dir", str(departments)],
+                               capture_output=True, text=True, timeout=120, env=env)
+            self.assertIn(r.returncode, (0, 3), r.stderr)
+            verdict = json.loads(r.stdout)
+            self.assertEqual(verdict["expected_agent_count"],
+                             len(verdict["expected_agents"]))
+            # The planner ran with the real config: the two live specialties
+            # fold into `dept-marketing-growth` and are NOT expected agents.
+            self.assertIn("dept-marketing-growth", verdict["expected_agents"])
+            self.assertNotIn("dept-marketing", verdict["expected_agents"])
+            # A live non-department agent is part of the box's end state. With
+            # `{}` as the config (main's behaviour) it is invisible, so this is
+            # the assertion that separates item 15 from today's code.
+            self.assertIn("buzz", verdict["expected_agents"])
+
 
 def _roster_entries(oc, names):
     """A core-v1 roster already registered: every department head present."""
