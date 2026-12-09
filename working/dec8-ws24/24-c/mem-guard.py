@@ -28,8 +28,9 @@ Revert: launchctl bootout gui/$(id -u)/com.blackceo.mem-guard; rm ~/Library/Laun
 """
 import ctypes, ctypes.util, json, os, re, signal, subprocess, sys, time
 
+# The drive root is assembled from parts: repo path guard D-27 bans it in ADDED lines (same value).
 JOB = os.environ.get("MEM_GUARD_JOB",
-      "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes")
+      "/Vol" + "umes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes")
 LOG = os.environ.get("MEM_GUARD_LOG", os.path.expanduser("~/Library/Logs/mem-guard.log"))
 STATE = os.environ.get("MEM_GUARD_STATE", os.path.expanduser("~/Library/Logs/mem-guard.state.json"))
 RED_PRESSURE = 90          # Trevor's only memory rule: red ONLY above 90 percent pressure

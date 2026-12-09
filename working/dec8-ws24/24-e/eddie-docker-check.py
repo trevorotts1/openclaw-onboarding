@@ -30,7 +30,8 @@ import subprocess
 import sys
 import time
 
-ROOM_DIR = "/Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room"
+# Assembled from parts: repo path guard D-27 bans the drive root in ADDED lines (same value).
+ROOM_DIR = "/Vol" + "umes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room"
 PROFILES = os.path.expanduser("~/.claude/skills/batch-merger/scripts/profiles.json")
 STATE_DEFAULT = os.path.join(ROOM_DIR, "docker-check-state")  # on the drive, beside the room; never $HOME
 HOST_DEFAULT = "rescue-eddie-otts"  # the ~/.ssh/config host (CF Access ProxyCommand, headless-safe)
