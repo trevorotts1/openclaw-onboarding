@@ -1,0 +1,129 @@
+name: presentation-engine-pin-parity
+
+# DEC8 WS13-a (SPEC-DEC8-ADDENDUM Part B, D4): the Command Center's
+# presentation_job/ is GENERATED from this repository and pinned by
+# presentation_job/PARITY-MANIFEST.json. The audit proved that pin still read
+# `generated_at 2026-11-16` / canonical_commit 5263f7967 while Onboarding main
+# had moved: the Command Center's persona-selector-v2.py held 163,897 bytes and
+# 999's vendored copy held 184,996, and nothing failed, because the Command
+# Center's own gate compares the copy against its pin and the pin had stopped
+# moving. This job runs the check that compares BOTH ways: the copy against the
+# manifest, and the manifest's pin against this repository's main. It checks a
+# fresh Command Center checkout and a fresh 999-setup checkout against the
+# manifest the Command Center main carries.
+#
+# The fix for a red run is to re-run the existing sync from current Onboarding
+# main (scripts/sync-presentation-engine.sh sync --source <onboarding> --commit
+# <main>), commit the regenerated tree and manifest, and let the batch merger
+# land it. Never hand-edit presentation_job/.
+#
+# The same check runs in 999 and the Command Center once this file's checker
+# is delivered there (the ticket names what each side needs); this job catches
+# the drift from the canonical side in the meantime.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/check-presentation-engine-pin-parity.py'
+      - 'tests/unit/presentation-engine-pin-parity.test.py'
+      - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/**'
+      - '23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/**'
+      - '.github/workflows/presentation-engine-pin-parity.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'scripts/check-presentation-engine-pin-parity.py'
+      - 'tests/unit/presentation-engine-pin-parity.test.py'
+      - '.github/workflows/presentation-engine-pin-parity.yml'
+  # On a pull request this job runs the checker's own tests and NOT the
+  # cross-repo verdict. The verdict is red until the Command Center re-runs its
+  # sync, and that is a Command Center change no PR here can make; gating this
+  # repository's pull requests on another repository's state would block work
+  # that has nothing to do with the defect. A PR therefore proves the checker
+  # discriminates; the verdict runs on main and daily, where its owner can act.
+  # The Command Center and 999 move without a commit here, so the pin can go
+  # stale (or the copies drift) on a clock: run once a day.
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  pin-parity:
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: pin parity (checker tests always; the cross-repo verdict on main and daily)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout openclaw-onboarding (canonical, this repository)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: onboarding-checkout
+          fetch-depth: 0
+
+      # The checker's own tests run in EVERY event, the pull request included:
+      # they are the proof the check discriminates (a stale pin fails, a moving
+      # one passes) and they depend on nothing outside this checkout.
+      - name: The check's own tests (fail on the stale pin, pass on a moving one)
+        working-directory: onboarding-checkout
+        run: python3 -I -B tests/unit/presentation-engine-pin-parity.test.py
+
+      - name: Checkout trevorotts1/blackceo-command-center (the generated copy)
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: trevorotts1/blackceo-command-center
+          ref: main
+          path: cc-checkout
+
+      - name: Checkout trevorotts1/999-setup (the vendored copy)
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: trevorotts1/999-setup
+          ref: main
+          path: nine-checkout
+
+      # The verdict is composed of the other two repositories' state, so it runs
+      # where its owner can act on it: after a merge to main, daily, and on
+      # demand. A pull request runs it only when labelled `cross-repo-verdict`
+      # (use that after the Command Center's sync lands, to prove the PASS).
+      - name: Pin parity -- CC copy, 999 copy, and the pin against this main
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cross-repo-verdict')
+        working-directory: onboarding-checkout
+        run: |
+          python3 -I -B scripts/check-presentation-engine-pin-parity.py \
+            --command-center ../cc-checkout \
+            --onboarding . \
+            --nine ../nine-checkout \
+            --json "$RUNNER_TEMP/presentation-engine-pin-parity.json"
+
+      - name: Summarize the verdict in the job log
+        if: always()
+        working-directory: onboarding-checkout
+        run: |
+          python3 - "$RUNNER_TEMP/presentation-engine-pin-parity.json" <<'EOF'
+          import json, sys
+          try:
+              d = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              print("no report was written (the check did not run)"); raise SystemExit(0)
+          print(f"verdict: {d['verdict']}  pin: {d['canonical_commit']}  generated_at: {d['generated_at']}")
+          print(f"selector manifest {d['selector_sha256_manifest']}")
+          print(f"selector main     {d['selector_sha256_onboarding_main']}")
+          print(f"problems: {len(d['problems'])}")
+          EOF
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: presentation-engine-pin-parity
+          path: ${{ runner.temp }}/presentation-engine-pin-parity.json
+          if-no-files-found: ignore

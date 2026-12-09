@@ -1575,6 +1575,17 @@ jobs:
           bash tests/unit/cc-done-degraded-retry-gate.test.sh
           echo "✓ cc-done-degraded-retry-gate.test.sh (Issue #12) all pass"
 
+      - name: "Order L7: a client who never got their celebration can be sent it"
+        shell: bash
+        run: |
+          set -uo pipefail
+          # run-closeout.sh --redeliver existed but nothing ever passed it:
+          # fleet-sweep-closeouts.sh --apply invoked run-closeout.sh bare, so
+          # per-client redelivery was hand-SSH only. This locks the passthrough
+          # (local + fleet/SSH) so the order stays reachable.
+          bash tests/unit/closeout-redeliver-reachable.test.sh
+          echo "✓ closeout-redeliver-reachable.test.sh (Order L7) all pass"
+
       - name: "CC currency gate: untracked files are not dirt (v25.1.63)"
         shell: bash
         run: |
@@ -4153,6 +4164,17 @@ jobs:
           fi
           python3 -I "$t" -v || { echo "✗ failed: $t"; exit 1; }
           echo "✓ tests/unit/heartbeat-retired-readers.test.py"
+
+      - name: "Order Q2 — a shared model is selectable by every agent: tests/unit/q2-ergo-allow-list-every-agent.test.py"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="tests/unit/q2-ergo-allow-list-every-agent.test.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ suite is absent from this checkout: $t"; exit 1
+          fi
+          python3 -I "$t" -v || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ tests/unit/q2-ergo-allow-list-every-agent.test.py"
 
       - name: "Never-run suite: 75-drama-song-ad-factory/shared-bridge/checks/test_agnes_progress.py"
         shell: bash

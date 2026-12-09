@@ -152,9 +152,10 @@ except Exception:  # noqa: BLE001
 # siblings may land after this branch (CORE-04/CORE-05): absent, the build takes
 # today's path line for line and registers nothing from core_roster.
 try:
-    from core_roster import roster as _core_roster  # noqa: E402
+    from core_roster import roster as _core_roster, head_display_name as _head_display_name  # noqa: E402
 except Exception:  # noqa: BLE001
     _core_roster = None
+    _head_display_name = None
 try:
     import core_agent_files as _core_agent_files  # noqa: E402
 except Exception:  # noqa: BLE001
@@ -1740,12 +1741,20 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] '{name}' is new but add-department.sh is not on this "
                   f"box ({add_script}); the team was not created.", file=sys.stderr)
             continue
+        # CORE-15: the head is named by add-department.sh's own head_display_name
+        # ("Head Of <Name>", or "Head Of <Name> - <given>" when the owner named
+        # them). Passing --head-name here overrode that function and dropped the
+        # owner's name (row A28 / P1#40), so it is never passed.
+        given = ""
+        _names = config.get("agentNames") if isinstance(config.get("agentNames"), dict) else {}
+        given = str(_names.get("custom:%s" % slug) or _names.get(slug) or "").strip()
+        cmd = ["bash", add_script, "--slug", slug, "--name", name,
+               "--description", f"{name} department (net-new from the interview)"]
+        if given:
+            cmd += ["--given-name", given]
         try:
             created = subprocess.run(
-                ["bash", add_script, "--slug", slug, "--name", name,
-                 "--head-name", f"Head of {name}",
-                 "--description", f"{name} department (net-new from the interview)"],
-                capture_output=True, text=True, timeout=180)
+                cmd, capture_output=True, text=True, timeout=180)
         except (subprocess.TimeoutExpired, OSError) as exc:
             created = type("R", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
         if created.returncode != 0:
@@ -1754,8 +1763,18 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] add-department.sh exited {created.returncode} for "
                   f"'{name}': {tail}", file=sys.stderr)
             continue
+        # The build's own record must carry the same CORE-15 title
+        # add-department.sh just created: this dict feeds SOUL/IDENTITY,
+        # departments.json headTitle and the legacy-lane factory for any
+        # agent add-department did not already register. Never "Head of".
+        # globals().get: AST-exec'd test surfaces may not carry the import.
+        _hdn = globals().get("_head_display_name")
+        if _hdn is not None:
+            _head_title = _hdn(name, given or None)
+        else:
+            _head_title = "Head Of %s - %s" % (name, given) if given else "Head Of %s" % name
         selected_departments[slug] = {"name": name, "emoji": "\U0001f4c1",
-                                      "head": f"Head of {name}", "description": sentence}
+                                      "head": _head_title, "description": sentence}
         departments_config[slug] = {"enabled": True, "name": name, "activities": sentence,
                                     "kpis": "", "tools": "", "challenges": ""}
         records.append({"name": name, "outcome": "created", "department": slug})
@@ -8044,6 +8063,9 @@ def create_governing_personas_md(dept_id, dept_info, categories_data):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.
@@ -8770,6 +8792,9 @@ def generate_persona_matrix(departments, persona_categories, company_name):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.

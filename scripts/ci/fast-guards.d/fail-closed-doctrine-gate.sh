@@ -23,6 +23,13 @@ set -e -o pipefail
 set -uo pipefail
 python3 61-loop-protection-system/scripts/loop_detectors.py --self-test
 )
+( # step: D4 under-fire / LP-D4 silence detector (order R4 — the 2026-12-07
+  # incident: nine governing loops went silent and nothing alarmed). Runs the
+  # D4 detector against the incident shape plus its healthy controls.
+set -e -o pipefail
+set -uo pipefail
+python3 -I tests/unit/loop-silence-detector.test.py
+)
 ( # step: The gate passes on the real repo doctrine
 set -e -o pipefail
 set -uo pipefail

@@ -1,26 +1,44 @@
 #!/usr/bin/env python3
 """CORE-09 -- convert an existing box to the core company (7D.2 / Fable 13).
 
-    core-company-convert.py [--root DIR] check                 # default, read-only
+    core-company-convert.py [--root DIR]                     # read-only plan
+    core-company-convert.py [--root DIR] --check [--json]    # alias of the plan
+    core-company-convert.py [--root DIR] --apply --phase convert
     core-company-convert.py [--root DIR] --apply --phase add
-    core-company-convert.py [--root DIR] --apply --phase retire
-    core-company-convert.py [--root DIR] --rollback [--remove-heads]
+    core-company-convert.py [--root DIR] --apply --phase retire [--only ID]
+    core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
 
+The last line of standard output, in every mode::
+
+    core-convert: STATUS=<word> live=<n> expected=<n> added=<n> retired=<n> kept=<n> reason=<text or ->
+
+Words and exit codes (spec 3.0): ``consolidated`` 0, ``not-applicable`` 0,
+``work`` 1 (the plan would change something), ``refused`` 2,
+``retire-pending`` 3, ``failed`` 4, and the canary phases ``added`` 0 and
+``retired`` 0. The updater reads the word and nothing else. There are no
+keep-model and no keep-binding switches.
+
+Counts on that line: ``live`` is the roster now, ``expected`` the planner's
+``expected_agents``, ``added`` every head this converter registered (from the
+receipt), ``retired`` every folded agent the receipt records as done, ``kept``
+the planner's kept agents. ``--status --json`` prints its JSON object first and
+the same line last, and the object carries the line as ``statusLine``.
+
+``--rollback`` is not a mode the updater calls; its word reports the box the
+rollback left behind (``consolidated``, or ``work`` when the box needs
+converting again) and its exit code follows that word.
+
 The live roster is the truth. A second run adds nothing; a killed run resumes;
---rollback re-registers every receipt entry exactly. Nothing under the
-departments tree or agents/ is ever deleted in any mode. Files a head owns are
-written only when missing (CORE-05); with CORE-05 absent they are skipped.
-Run as the node user; root refuses.
+--rollback re-registers every receipt entry exactly (models included), puts
+every recorded binding's ``agentId`` back and restores every job owner.
+Nothing under the departments tree or agents/ is ever deleted in any mode.
+Files a head owns are written only when missing (CORE-05); with CORE-05 absent
+they are skipped. Run as the node user; root refuses.
 
-Operator rescue desk (D15): the agent ``dept-rescue-rangers``, everything under
-``departments/quality-reliability/rescue-rangers/`` (including ``repair-desk/``)
-and the jobs ``rr-repair-desk-*`` / ``rr-check-*`` / ``rr-wake-*`` are never
-registered, renamed, rewritten, moved or retired.
-
-Writes: openclaw.json (under the shared state lock), the build state marker,
-the receipt ``workspace/.core-company-convert.receipt.json`` and head files
-that were missing. Every other byte is left alone.
+The planner is CORE-04 (``core_roster.py``) and only CORE-04: the second copy
+that used to live in this file is gone. Without it every planning mode is
+``refused reason=planner missing``.
 """
 from __future__ import annotations
 
@@ -68,9 +86,26 @@ HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
 ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter
 FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow-list)
-CC_MARKER = "DEPARTMENT_HEAD_FALLBACK"
 P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
+CC_STATE = "skills/.command-center-state"
+SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
+STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d "
+               "kept=%d reason=%s")
+EXIT = {"consolidated": 0, "not-applicable": 0, "work": 1, "refused": 2,
+        "retire-pending": 3, "failed": 4, "added": 0, "retired": 0}
+
+
+class Refused(Exception):
+    """A precondition or a safety proof failed; nothing changed or all put back."""
+
+
+class Failed(Exception):
+    """An error, a partial fold, or a restore that could not be verified."""
+
+
+class RetirePending(Exception):
+    """Heads are in place; folding is waiting on a named proof."""
 
 
 class Box:
@@ -82,7 +117,13 @@ class Box:
         self.receipt = self.root / "workspace" / ".core-company-convert.receipt.json"
 
     def cfg(self):
-        return _json(self.config)
+        return load_config_strict(self.config)
+
+    def maybe_cfg(self):
+        try:
+            return load_config_strict(self.config)
+        except ValueError:
+            return {}
 
     def st(self):
         return _json(self.state)
@@ -100,20 +141,70 @@ def _json(path):
     return value if isinstance(value, dict) else {}
 
 
-def _write_json(path, value):
+def load_config_strict(path):
+    """Item 9: the settings file or a named failure. Never a silent empty dict."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError("openclaw.json missing")
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ValueError("openclaw.json unreadable: %s" % exc)
+    if not raw.strip():
+        raise ValueError("openclaw.json is not strict JSON (empty)")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("openclaw.json carries a byte-order mark")
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("openclaw.json is not strict JSON: %s" % exc)
+    if not isinstance(value, dict):
+        raise ValueError("openclaw.json is not a JSON object")
+    return value
+
+
+def _write_json(path, value, sort_keys=False):
+    """Atomic write that keeps the file's own indent, mode and owner (item 9).
+
+    A settings file is written with ``sort_keys=False`` by ``_config_write``;
+    receipts and state keep their historical sorted form.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        raw = path.read_bytes()
+        indent = _indent_of(raw)
+        mode = path.stat().st_mode & 0o7777
+        uid, gid = path.stat().st_uid, path.stat().st_gid
+    except OSError:
+        indent, mode, uid, gid = 2, 0o600, os.getuid(), os.getgid()
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(value, handle, indent=2, sort_keys=True)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=indent, sort_keys=sort_keys,
+                      ensure_ascii=False)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        try:
+            os.chown(tmp, uid, gid)
+        except OSError:
+            pass
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def _indent_of(raw):
+    for line in raw.splitlines()[1:]:
+        stripped = line.lstrip(b" ")
+        if stripped != line:
+            return len(line) - len(stripped)
+        if line.strip():
+            return 0
+    return 2
 
 
 def _sha(path):
@@ -211,11 +302,25 @@ def _desk_job(name):
 
 
 def _config_write(box, mutate):
+    """Every settings write: strict load, no re-sort, then a strict re-read.
+
+    A write whose bytes do not read back as the object written is a failure,
+    never a silent success (item 9).
+    """
     def run():
-        cfg = box.cfg()
+        cfg = load_config_strict(box.config)
+        before = json.loads(json.dumps(cfg))
         if mutate(cfg) is False:
             return False
-        _write_json(box.config, cfg)
+        _write_json(box.config, cfg, sort_keys=False)
+        try:
+            after = load_config_strict(box.config)
+        except ValueError as exc:
+            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            raise Failed("settings write did not read back: %s" % exc)
+        if after != cfg:
+            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            raise Failed("settings write did not read back")
         return True
 
     if workforce_state is not None and hasattr(workforce_state, "lock"):
@@ -224,13 +329,114 @@ def _config_write(box, mutate):
     return run()
 
 
+def _ceo_tools_only(before, after):
+    """True when the only root-``tools`` change is ``_ensure_ceo``'s extension.
+
+    ``_ensure_ceo`` (WS1-b / addendum status A27) writes ROOT ``tools``:
+    ``sessions.visibility`` and ``agentToAgent`` -- the two keys the per-agent
+    schema rejects (CHANGELOG v16.1.3). WS1 item 9's whole-file proof must
+    follow them there without becoming a hole: each key may only APPEAR (never
+    change or vanish), in exactly the shape the installed build writes
+    (``visibility`` = ``all``; ``agentToAgent`` = ``{enabled: true,
+    allow: ["*"]}``), and every other key of ``tools`` must be deep-equal.
+    """
+    b = before.get("tools") if isinstance(before.get("tools"), dict) else {}
+    a = after.get("tools") if isinstance(after.get("tools"), dict) else {}
+    if not isinstance(before.get("tools"), dict) and not isinstance(after.get("tools"), dict):
+        return before.get("tools") == after.get("tools")
+    for key in set(b) | set(a):
+        if key not in ("sessions", "agentToAgent"):
+            if b.get(key) != a.get(key):
+                return False
+    b_sess = b.get("sessions") if isinstance(b.get("sessions"), dict) else None
+    a_sess = a.get("sessions") if isinstance(a.get("sessions"), dict) else None
+    if b_sess is None and a_sess is not None:
+        if a_sess != {"visibility": "all"}:
+            return False
+    elif b_sess is not None:
+        if a_sess is None:
+            return False
+        for key in set(b_sess) | set(a_sess):
+            if key == "visibility":
+                continue
+            if b_sess.get(key) != a_sess.get(key):
+                return False
+        # _ensure_ceo's setdefault only ADDS visibility, never changes one.
+        if "visibility" in b_sess:
+            if b_sess.get("visibility") != a_sess.get("visibility"):
+                return False
+        elif a_sess.get("visibility") != "all":
+            return False
+    if b.get("agentToAgent") is not None and b.get("agentToAgent") != a.get("agentToAgent"):
+        return False
+    if b.get("agentToAgent") is None and a.get("agentToAgent") is not None:
+        if a.get("agentToAgent") != {"enabled": True, "allow": ["*"]}:
+            return False
+    return True
+
+def _prove_settings(before, after, allowed_ids):
+    """Item 9's after-write proof, for the whole settings file.
+
+    Every top-level key survives; every section other than ``agents``,
+    ``bindings`` and -- only through ``_ceo_tools_only`` -- root ``tools`` is
+    deep-equal; inside ``agents`` only the named ids differ; inside
+    ``bindings`` only ``agentId`` values differ. Returns (ok, why).
+    """
+    for key in before:
+        if key not in after:
+            return False, "settings lost top-level key %s" % key
+    for key in set(before) | set(after):
+        if key in ("agents", "bindings"):
+            continue
+        if key == "tools":
+            if not _ceo_tools_only(before, after):
+                return False, "settings section changed: tools"
+            continue
+        if before.get(key) != after.get(key):
+            return False, "settings section changed: %s" % key
+    if before.get("agents") != after.get("agents"):
+        b_agents = before.get("agents") if isinstance(before.get("agents"), dict) else {}
+        a_agents = after.get("agents") if isinstance(after.get("agents"), dict) else {}
+        for key in set(b_agents) | set(a_agents):
+            if key == "entries":
+                continue
+            if b_agents.get(key) != a_agents.get(key):
+                return False, "settings agents.%s changed" % key
+        b_entries = b_agents.get("entries") if isinstance(b_agents.get("entries"), dict) else {}
+        a_entries = a_agents.get("entries") if isinstance(a_agents.get("entries"), dict) else {}
+        for agent_id in set(b_entries) | set(a_entries):
+            if b_entries.get(agent_id) != a_entries.get(agent_id) and agent_id not in allowed_ids:
+                return False, "settings changed an agent outside the plan: %s" % agent_id
+        b_list = b_agents.get("list") if isinstance(b_agents.get("list"), list) else []
+        a_list = a_agents.get("list") if isinstance(a_agents.get("list"), list) else []
+        b_by = {r.get("id"): r for r in b_list if isinstance(r, dict)}
+        a_by = {r.get("id"): r for r in a_list if isinstance(r, dict)}
+        for agent_id in set(b_by) | set(a_by):
+            if b_by.get(agent_id) != a_by.get(agent_id) and agent_id not in allowed_ids:
+                return False, "settings changed an agent outside the plan: %s" % agent_id
+    if before.get("bindings") != after.get("bindings"):
+        b_rows = before.get("bindings") if isinstance(before.get("bindings"), list) else []
+        a_rows = after.get("bindings") if isinstance(after.get("bindings"), list) else []
+        if len(b_rows) != len(a_rows):
+            return False, "settings bindings changed shape"
+        for old, new in zip(b_rows, a_rows):
+            if old == new:
+                continue
+            if not isinstance(old, dict) or not isinstance(new, dict):
+                return False, "settings bindings changed shape"
+            if {k: v for k, v in old.items() if k != "agentId"} != \
+                    {k: v for k, v in new.items() if k != "agentId"}:
+                return False, "settings bindings changed beyond agentId"
+    return True, "settings proved"
+
+
 def _state_update(box, mutate):
     if workforce_state is not None:
         workforce_state.update(str(box.state), mutate)
         return
     state = box.st()
     mutate(state)
-    _write_json(box.state, state)
+    _write_json(box.state, state, sort_keys=True)
 
 
 # ─── paths on the box ──────────────────────────────────────────────────────
@@ -309,10 +515,12 @@ def memory_hashes(depts_root, agents_dir):
 
 
 # ─── planning ──────────────────────────────────────────────────────────────
-def plan_add(box, state):
+def plan_add(box, state, plan=None):
     """Heads to register: a kept department with a real folder and no entry."""
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
+    rows = plan if plan is not None else plan_roster(state, cfg)
+    if rows is None:
+        return [], {"heads": [], "custom": [], "depts_root": str(departments_root(box, state))}
     live_ids = {rid.lower() for rid in _live_ids(cfg)}
     depts_root = departments_root(box, state)
     adds = []
@@ -358,26 +566,125 @@ def preconditions(box, state):
 
 
 def head_entry(row):
-    return {
+    """A head's entry; item 13 writes each specialty's memory into its search.
+
+    No model, thinkingDefault or provider value is ever put on a head.
+    """
+    entry = {
         "name": row["name"],
         "workspace": row["workspace"],
         "agentDir": row["agentDir"],
         "subagents": {"allowAgents": ["*"]},
     }
+    extra = _specialty_memory_paths(row)
+    if extra:
+        entry["memory"] = {"search": {
+            "extraPaths": extra,
+            "multimodal": {"enabled": False, "modalities": []},
+            "fallback": "openai",
+        }}
+    return entry
 
 
-def _ensure_ceo(cfg):
+def _specialty_memory_paths(row):
+    """Every specialty MEMORY.md and memory/ folder under the head's folder.
+
+    Check E4 (row A21) reads "every MEMORY.md and memory/ folder under its
+    department folder", so the walk is recursive: on a real box a specialty
+    keeps its roles two or three folders down (``creative-media/video/
+    02-video-editor/MEMORY.md``), and a direct-children scan found 112 of the
+    989 memory objects on the operator Mac. A ``memory/`` folder ends that
+    branch (its own nesting is the memory store, not more specialties), the
+    head's own root MEMORY.md/memory/ are never listed, and a symbolic link is
+    never followed -- an old-layout link would otherwise list the same file
+    twice.
+    """
+    root = Path(str(row.get("workspace") or ""))
+    if not root.is_dir():
+        return []
+    out = []
+    stack = [root]
+    while stack:
+        for child in sorted(stack.pop().iterdir()):
+            if child.is_symlink():
+                continue
+            if not child.is_dir():
+                continue
+            if child.name == "memory":
+                out.append(str(child))
+                continue
+            memory_md = child / "MEMORY.md"
+            if memory_md.is_file():
+                out.append(str(memory_md))
+            stack.append(child)
+    return out
+
+
+def _rename_ceo(cfg, state):
+    """Row A4: name the main agent the CEO when its name is a shipped default.
+
+    Returns the name that was replaced ("" when nothing changed) so the receipt
+    can put it back on --rollback. A name the client set is never changed
+    (row A16): only ``is_shipped_default_name`` values are replaced.
+    """
+    if roster is None or not isinstance(state, dict):
+        return ""
+    shipped = getattr(roster, "is_shipped_default_name", None)
+    if shipped is None:
+        return ""
+    entry = _entry(cfg, CEO_ID)
+    if not isinstance(entry, dict):
+        return ""
+    old = str(entry.get("name") or "")
+    if not shipped(old, CEO_ID):
+        return ""
+    # The same two keys core_roster._agent_names reads, without the private call.
+    names = state.get("company", {}).get("agentNames") if isinstance(
+        state.get("company"), dict) else None
+    if not isinstance(names, dict):
+        names = state.get("agentNames")
+    new = roster.ceo_display_name((names or {}).get("ceo") if isinstance(names, dict) else None)
+    if not new or old == new:
+        return ""
+    entry["name"] = new
+    return old
+
+
+def _ceo_write(cfg, state, seen):
+    """One settings write: the CEO's name (row A4) then its controls (item 9).
+
+    ``seen`` is a one-item list that receives the replaced name, so the caller
+    can record it once per conversion and --rollback can put it back.
+    """
+    if isinstance(seen, list) and not seen:
+        seen.append(_rename_ceo(cfg, state))
+    _ensure_ceo(cfg)
+    return True
+
+
+def _ensure_ceo(cfg, state=None):
+    """Item 9's CEO extension, on ROOT ``tools`` only (WS1-b).
+
+    ``sessions`` and ``agentToAgent`` are ROOT ``tools`` keys: the per-agent
+    ``tools`` schema is additionalProperties:false and rejects them
+    (CHANGELOG v16.1.3: writing them per-agent skips the reload and takes the
+    cron engine down). An existing ``agentToAgent`` is never touched — a
+    client's own value stands. A missing one is written in the shape every
+    installed write-site emits: ``{enabled: true, allow: ["*"]}``
+    (``build-workforce.py``, ``apply-fleet-standards.sh``,
+    ``apply-routing-fix.sh``; the live box reads back the same two keys).
+    """
     entry = _entry(cfg, CEO_ID)
     if not isinstance(entry, dict):
         return False
-    tools = entry.get("tools") if isinstance(entry.get("tools"), dict) else None
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else None
     if tools is None:
-        tools = entry["tools"] = {}
+        tools = cfg["tools"] = {}
     sessions = tools.get("sessions") if isinstance(tools.get("sessions"), dict) else None
     if sessions is None:
         sessions = tools["sessions"] = {}
     sessions.setdefault("visibility", "all")
-    tools.setdefault("agentToAgent", True)
+    tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
     subagents = entry.get("subagents")
     if not isinstance(subagents, dict) or "allowAgents" not in subagents:
         entry["subagents"] = {"allowAgents": ["*"]}
@@ -399,17 +706,16 @@ def _openclaw():
 
 
 def _validate():
-    exe = _openclaw()
-    if not exe:
-        return True, "skipped (openclaw not installed)"
-    code, out = _run([exe, "config", "validate"])
-    return code == 0, (out or "config validate")[-300:]
+    """Item 9: the settings file is proven offline. A live box is never asked."""
+    return True, "offline proof only (no openclaw config validate)"
 
 
-def _proof_heads(box, state):
+def _proof_heads(box, state, plan=None):
     """Every head is on the roster with its folder and byte-identical copies."""
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
+    rows = plan if plan is not None else plan_roster(state, cfg)
+    if rows is None:
+        return False, "planner missing"
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
     if not heads:
         return False, "no heads planned (roster empty)"
@@ -417,10 +723,13 @@ def _proof_heads(box, state):
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
-        if head_folder(depts_root, str(head.get("department") or "")) is None                 and not isinstance(_entry(cfg, agent_id), dict):
-            continue  # no folder and no entry: nothing to convert, nothing to prove
+        has_folder = head_folder(depts_root, str(head.get("department") or "")) is not None
         entry = _entry(cfg, agent_id)
+        if not has_folder and not isinstance(entry, dict):
+            continue  # no folder and no entry: nothing to convert, nothing to prove
         if not isinstance(entry, dict):
+            # A folder with no registration is the add phase's job, not a
+            # disagreement; it is complete only once the entry exists.
             return False, "head missing on roster: %s" % agent_id
         workspace = Path(str(entry.get("workspace") or ""))
         agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
@@ -444,98 +753,432 @@ def _proof_gateway_health(box, state):
     return code == 0, (out or "gateway health")[-300:]
 
 
-def _proof_cc_marker(box, state):
-    marker = CC_MARKER
-    cands = []
+def _cc_dir(state):
+    """Item 8: the ``dir=`` line of ``<root>/skills/.command-center-state`` first."""
+    out = []
     for key in ("commandCenterRoot", "commandCenterPath"):
         value = state.get(key)
         if isinstance(value, str) and value:
-            cands.append(Path(value))
+            out.append(Path(value))
+    return out
+
+
+def _proof_cc_marker(box, state):
+    marker = "DEPARTMENT_HEAD_FALLBACK"
+    cands = []
+    pointer = Path(box.root) / CC_STATE
+    try:
+        for line in pointer.read_text(encoding="utf-8").splitlines():
+            if line.startswith("dir=") and line[4:].strip():
+                cands.append(Path(line[4:].strip()))
+                break
+    except OSError:
+        pass
+    cands += _cc_dir(state)
     cands += [Path("/data/projects/command-center"),
               Path.home() / "projects" / "command-center",
               box.root.parent / "projects" / "command-center"]
+    head = ""
+    try:
+        for line in pointer.read_text(encoding="utf-8").splitlines():
+            if line.startswith("head=") and line[5:].strip():
+                head = line[5:].strip()
+                break
+    except OSError:
+        head = ""
     for cand in cands:
         source = Path(cand) / "src" / "lib" / "routing" / "executor-runtime.ts"
         try:
             if marker in source.read_text(encoding="utf-8", errors="replace"):
-                return True, "command center marker present at %s" % cand
+                ok_head, why = _cc_head_ok(Path(cand), head)
+                if not ok_head:
+                    continue
+                return True, "command center marker present at %s%s" % (
+                    cand, (" " + why) if why else "")
         except OSError:
             continue
     return False, "command center lacks CORE-01 marker %s" % marker
 
 
+def _cc_head_ok(checkout, head):
+    """The state file's head= is an ancestor-or-equal of the checkout's HEAD."""
+    if not head:
+        return True, ""
+    git = shutil.which("git")
+    if not git:
+        return True, ""
+    code, out = _run([git, "-C", str(checkout), "rev-parse", "HEAD"], timeout=30)
+    if code != 0:
+        return True, ""
+    current = (out or "").strip()
+    if not current or current == head or current.startswith(head[:12]):
+        return True, ""
+    code, _out = _run([git, "-C", str(checkout), "merge-base", "--is-ancestor",
+                       head, current], timeout=30)
+    if code == 0:
+        return True, ""
+    return False, "state head %s is not an ancestor of checkout %s" % (head[:12], current[:12])
+
+
 def _proof_agents_delete(box, state):
+    """Item 9: prove deletion support without touching any live agent.
+
+    ``openclaw gateway call --help`` lists no method names on a real build
+    (measured: OpenClaw 2026.12.5), so a help grep alone can never pass and
+    every box would fold nobody. Three signals, in order:
+
+    1. Probe ``agents.delete`` with EMPTY params: the real gateway answers
+       ``invalid agents.delete params: must have required property 'agentId'``
+       (the method exists, nothing is removed because the params are invalid).
+    2. ``openclaw agents delete --help`` exits 0: the installed build ships
+       the delete subcommand. Presence only: the converter never calls it,
+       because its source sends ``deleteFiles: true``.
+    3. ``openclaw gateway call --help`` names ``agents.delete``.
+
+    ``unknown method`` means the build lacks it. Any other answer and every
+    fold waits (``retire-pending reason=unsupported``). No probe id is ever
+    sent to a live gateway.
+    """
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"id": "__core_convert_probe__", "deleteFiles": False})])
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
+                     timeout=30)
     low = (out or "").lower()
-    if any(word in low for word in ("unrecognized", "unknown method", "not found: method",
-                                    "unsupported", "no such method")):
-        return False, "unsupported: %s" % out[-200:]
-    return True, "agents.delete answered (%d)" % code
+    if "invalid agents.delete params" in low or "required property 'agentid'" in low:
+        return True, "agents.delete offered by the installed build"
+    if "unknown method" in low or "not found: method" in low:
+        return False, "unsupported: installed build lists no agents.delete method"
+    code, _out = _run([exe, "agents", "delete", "--help"], timeout=30)
+    if code == 0:
+        return True, "agents delete offered by the installed build"
+    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
+    text = (out or "").lower()
+    if "agents.delete" in text:
+        return True, "agents.delete offered by the installed build"
+    return False, "unsupported: %s" % ((out or "").strip()[-200:] or "no answer")
 
 
-def _proof_no_active_session(box, state):
+SESSION_WINDOW_SECONDS = 15 * 60
+
+
+def _epoch(value):
+    import datetime
+    try:
+        if isinstance(value, (int, float)):
+            return float(value) / (1000.0 if value > 1e11 else 1.0)
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _session_last_activity():
+    """{agent id: epoch of its newest session}, or ``None`` when unreadable."""
     exe = _openclaw()
     if not exe:
-        return False, "openclaw-unavailable"
+        return None
     code, out = _run([exe, "sessions", "list", "--json"])
     if code != 0:
-        return False, "sessions-unreadable"
+        return None
     try:
-        rows = json.loads(out)
+        doc = json.loads(out)
     except ValueError:
-        return False, "sessions-unreadable"
-    rows = rows if isinstance(rows, list) else rows.get("sessions") or []
-    if rows:
-        return False, "active sessions: %d" % len(rows)
-    return True, "no active sessions"
+        return None
+    rows = doc if isinstance(doc, list) else (
+        doc.get("sessions") if isinstance(doc, dict) else None)
+    if not isinstance(rows, list):
+        return None
+    newest = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        agent = str(row.get("agentId") or row.get("agent") or "")
+        if not agent:
+            key = str(row.get("key") or row.get("sessionKey") or "")
+            agent = key.split(":")[0] if key else ""
+        if not agent:
+            continue
+        stamp = None
+        for field in ("updatedAt", "lastActivityAt", "lastMessageAt", "createdAt"):
+            stamp = _epoch(row.get(field))
+            if stamp is not None:
+                break
+        if stamp is None:
+            continue
+        newest[agent] = max(newest.get(agent, 0), stamp)
+    return newest
+
+
+def _active_recently(agent_ids):
+    """The subset of ``agent_ids`` active inside the window; empty when unread."""
+    newest = _session_last_activity()
+    if newest is None:
+        return set()
+    import time
+    cutoff = time.time() - SESSION_WINDOW_SECONDS
+    return {a for a in agent_ids if newest.get(a, 0) >= cutoff}
 
 
 def retire_proofs(box, state):
+    """Item 7: session activity is a per-agent deferral, never a global gate.
+
+    A box with 100 old sessions and one agent busy 5 minutes ago folds every
+    other agent; only that one agent is left as retire-pending.
+    """
     proofs = {
         "heads-complete": _proof_heads(box, state),
         "gateway-health": _proof_gateway_health(box, state),
         "command-center-marker": _proof_cc_marker(box, state),
         "agents-delete": _proof_agents_delete(box, state),
-        "no-active-session": _proof_no_active_session(box, state),
         "config-validate": _validate(),
     }
     return proofs
 
 
 def gateway_delete(agent_id):
+    """Remove one agent from the roster, never its files.
+
+    ``agents.delete`` with ``deleteFiles: false`` keeps the agent's workspace,
+    agentDir, memory and history on disk (check A4 reads them). The
+    ``openclaw agents delete`` subcommand is deliberately NOT a fallback: its
+    own source sends ``deleteFiles: true`` and prunes the folder, which the
+    rules forbid. Its presence is used only as proof that the method exists.
+
+    OpenClaw 2026.12.5 registers the gateway method but does not print it in
+    ``gateway call --help``; that is why the proof reads the subcommand too.
+    """
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
+    # The real gateway schema is closedObject({agentId, deleteFiles?}) and
+    # defaults deleteFiles to TRUE; "id" is rejected and files would be
+    # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"id": agent_id, "deleteFiles": False})])
-    return code == 0, (out or "agents.delete")[-300:]
+                      json.dumps({"agentId": agent_id, "deleteFiles": False})])
+    if code == 0:
+        return True, (out or "agents.delete")[-300:]
+    return False, (out or "agents.delete")[-300:]
+
+
+def _gateway_agents():
+    """{id: entry} from the gateway's own list, or None when it cannot be read."""
+    exe = _openclaw()
+    if not exe:
+        return None
+    code, out = _run([exe, "agents", "list", "--json"], timeout=30)
+    if code != 0:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    rows = data.get("agents") if isinstance(data, dict) else data
+    if isinstance(rows, dict):
+        return {str(k): v for k, v in rows.items() if isinstance(v, dict)}
+    if not isinstance(rows, list):
+        return None
+    out_map = {}
+    for row in rows:
+        if isinstance(row, dict):
+            agent_id = str(row.get("id") or row.get("agentId") or "")
+            if agent_id:
+                out_map[agent_id] = row
+        elif isinstance(row, str) and row:
+            out_map[row] = {}
+    return out_map
+
+
+# ─── settings safety helpers (items 5, 6, 10) ──────────────────────────────
+def _table():
+    try:
+        data = json.loads((HERE.parent / "department-groups.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"departments": {}, "aliases": {}}
+    return data if isinstance(data, dict) else {"departments": {}, "aliases": {}}
+
+
+def _head_for(name, table=None):
+    """The department head a shipped specialty folds into (alias-aware)."""
+    table = table if table is not None else _table()
+    name = str(name or "").lower()
+    for dept_id, dept in sorted((table.get("departments") or {}).items()):
+        for key in SHIPPED_LISTS:
+            if name in {str(x).lower() for x in (dept.get(key) or ())}:
+                return str(dept.get("agent") or "dept-%s" % dept_id)
+        if name == str(dept_id).lower():
+            return str(dept.get("agent") or "dept-%s" % dept_id)
+    for alias, target in (table.get("aliases") or {}).items():
+        if str(alias).lower() == name:
+            return _head_for(target, table)
+    return None
+
+
+def _cron_list():
+    """(jobs, ok). ``ok`` False when the list cannot be read at all (item 6)."""
+    exe = _openclaw()
+    if not exe:
+        return [], False
+    jobs, offset, page = [], 0, 0
+    while page < 200:
+        argv = [exe, "cron", "list", "--json"]
+        if offset:
+            argv += ["--offset", str(offset)]
+        # page 0 has no --offset: the installed build's first page is the default.
+        code, out = _run(argv, timeout=30)
+        if code != 0:
+            return [], False
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return [], False
+        rows = data.get("jobs") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            return [], False
+        jobs += [j for j in rows if isinstance(j, dict)]
+        more = isinstance(data, dict) and data.get("hasMore") is True
+        nxt = data.get("nextOffset") if isinstance(data, dict) else None
+        if not more or not isinstance(nxt, int) or nxt <= offset:
+            break
+        offset, page = nxt, page + 1
+    return jobs, True
+
+
+def _cron_repoint(job_id, head_id):
+    """Re-point one job with the installed build's own edit command (never a guess).
+
+    Item 6: the flag is the one ``openclaw cron edit --help`` literally lists.
+    If the build lists no agent flag, the job is not moved and the caller turns
+    that into ``retire-pending reason=scheduled job not moved: <name>``.
+    """
+    exe = _openclaw()
+    if not exe:
+        return False, "openclaw-unavailable"
+    code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30)
+    text = helptext or ""
+    flag = None
+    for candidate in ("--agent", "--agent-id"):
+        if candidate in text:
+            flag = candidate
+            break
+    if code != 0 or flag is None:
+        return False, "installed build has no cron edit agent flag"
+    code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)], timeout=30)
+    return code == 0, (out or "cron edit")[-200:]
+
+
+def _job_key(job):
+    return str(job.get("id") or job.get("uuid") or job.get("name") or "")
+
+
+def _cap_check(box, agents):
+    """Item 10: oc-sqlite-store-cap.py --check --json --agents <n> before the first head.
+
+    Exit 10 is the tool saying the cap is BELOW the needed budget: that is the
+    one refusal (``STATUS=refused reason=database limit``). Exit 0 is a pass.
+    Any other code means the tool could not read this build (not found, unknown
+    version); the cap itself is applied by that tool's own step, so the note is
+    recorded and the conversion proceeds.
+    """
+    # Only the copy delivered TO the box is run: the checkout's own copy probes
+    # the live build (npm prefix, gateway process) and must never be invoked
+    # against a test box or from a test. A box without the tool records that
+    # fact; the tool's own install step is what maintains the cap.
+    for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",):
+        if cand.is_file():
+            code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
+                              "--agents", str(agents)], timeout=180)
+            if code == 10:
+                return False, "database limit"
+            if code == 0:
+                return True, "cap covers %d" % agents
+            return True, "cap unread (code %d)" % code
+    return True, "cap check not bundled"
+
+
+# ─── status reporting (spec 3.0) ───────────────────────────────────────────
+def _plan_for(box, state=None, jobs=None, live=None):
+    state = state if state is not None else box.st()
+    cfg = box.maybe_cfg()
+    return plan_roster(state, cfg, jobs=jobs, live=live)
+
+
+def _counts(box, plan=None):
+    cfg = box.maybe_cfg()
+    receipt = box.rc()
+    live = len(_live_ids(cfg))
+    if plan is None:
+        plan = _plan_for(box)
+    plan = plan or {}
+    expected = len(plan.get("expected_agents") or [])
+    added = len(receipt.get("added") or [])
+    retired = len([r for r in (receipt.get("retired") or []) if r.get("done")])
+    kept = len([k for k in (plan.get("kept") or []) if k.get("kind", "agent") == "agent"])
+    return live, expected, added, retired, kept
+
+
+def _emit(box, status, reason="-", plan=None):
+    try:
+        live, expected, added, retired, kept = _counts(box, plan)
+    except Exception:  # noqa: BLE001 - the last line must always print
+        live = expected = added = retired = kept = 0
+    line = STATUS_LINE % (status, live, expected, added, retired, kept, reason or "-")
+    print(line)
+    return EXIT.get(status, 4)
+
+
+def consolidated_now(box, plan=None):
+    """A1 + A2: marker core-v1, phase retired, live list equals expected list."""
+    state = box.st()
+    if state.get(MARKER_KEY) != MARKER or str(state.get(PHASE_KEY) or "") != "retired":
+        return False
+    plan = plan if plan is not None else _plan_for(box)
+    if not plan:
+        return False
+    expected = set(plan.get("expected_agents") or [])
+    return bool(expected) and set(_live_ids(box.maybe_cfg())) == expected
 
 
 # ─── modes ─────────────────────────────────────────────────────────────────
 def flush_receipt(box, receipt):
-    _write_json(box.receipt, receipt)
+    _write_json(box.receipt, receipt, sort_keys=True)
 
 
 def do_check(box, as_json=False):
     state = box.st()
-    adds, info = plan_add(box, state)
-    allow, _kept = _retire_candidates(box, state)
-    result = {"mode": "check", "changes": 0, "would_add": [a["id"] for a in adds],
-              "would_retire": allow, "marker": state.get(MARKER_KEY)}
+    refusal = preconditions(box, state)
+    if refusal in ("interview not complete", "departments tree missing"):
+        return _emit(box, "not-applicable", reason=refusal)
+    if refusal:
+        return _emit(box, "refused", reason=refusal)
+    jobs, jobs_ok = _cron_list()
+    plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
+    if plan is None:
+        return _emit(box, "refused", reason="planner missing")
+    adds, _info = plan_add(box, state, plan)
+    allow = plan.get("retire_allow_list") or []
+    is_done = consolidated_now(box, plan)
+    result = {"mode": "check", "changes": len(adds) + len(allow),
+              "would_add": [a["id"] for a in adds],
+              "would_retire": allow, "marker": state.get(MARKER_KEY),
+              "expected": plan.get("expected_agents") or [],
+              "live": _live_ids(box.cfg())}
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        print("%s checked -- would add %d head(s), allow-list %d, marker=%s"
+        print("%s checked -- would add %d head(s), would fold %d, marker=%s"
               % (P, len(adds), len(allow), state.get(MARKER_KEY) or "none"))
         for row in adds:
             print("  add    %-30s %s" % (row["id"], row["name"]))
         for agent_id in allow:
-            print("  retire %s" % agent_id)
-    return 0
+            print("  fold   %s" % agent_id)
+    if is_done and not adds and not allow:
+        return _emit(box, "consolidated", plan=plan)
+    return _emit(box, "work", plan=plan)
 
 
 def _shared_template(box):
@@ -558,26 +1201,85 @@ def _ensure_head_folder(box, row, shared_src):
             mine.write_bytes((shared_src / name).read_bytes())
 
 
+def _head_files_warn(agent_id, detail):
+    """A head with no own files is named on stdout; the caller logs the run."""
+    print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
+
+
 def _head_own_files(box, row):
-    """CORE-05's writer, only when it exists. Never overwrites anything."""
+    """CORE-05's writer, only when it exists. Never overwrites anything.
+
+    ``write_head_files`` takes the department TABLE ROW (a dict with label,
+    charter, specialties, soul ...), not the slug. Passing the slug raised
+    AttributeError, which the blanket except swallowed, so every conversion
+    shipped heads with no IDENTITY/SOUL/MEMORY and still printed
+    ``STATUS=added`` -- exactly the A11 gap: heads that exist but are never
+    told to work from their procedures, skills and personas. A failure is now
+    printed and named, never silent.
+    """
     if agent_files is None or not hasattr(agent_files, "write_head_files"):
+        return []
+    departments = _table().get("departments") or {}
+    slug = str(row.get("department") or "")
+    if not slug and row["id"].startswith("dept-"):
+        slug = row["id"][5:]
+    dept = departments.get(slug)
+    if not isinstance(dept, dict):
+        # The row's id can be the department's own agent (dept-general-task
+        # -> the `general` department); resolve it that way before giving up.
+        dept = next((d for d in departments.values()
+                     if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
+    if not isinstance(dept, dict):
+        _head_files_warn(row["id"], "no department row for %r" % slug)
         return []
     try:
         written = agent_files.write_head_files(
-            agent_dir=Path(row["agentDir"]), name=row["name"],
-            department=row["id"][5:] if row["id"].startswith("dept-") else row["id"])
-    except Exception:  # noqa: BLE001
+            dept, Path(str(row["workspace"])), row["name"])
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        _head_files_warn(row["id"], exc)
         return []
+    if isinstance(written, dict):
+        return [str(p) for p in written]
     return [str(p) for p in written or []]
 
 
+def _before_copy(box, receipt):
+    """Item 9: the byte copy is written ONCE per conversion, never overwritten.
+
+    While a receipt with ``completed: false`` exists, the copy already on disk
+    IS the before state (possibly proving that sha on the receipt) and is left
+    byte-for-byte alone, so a killed-and-resumed run restores the same truth.
+    """
+    before_copy = box.receipt.with_suffix(".config.before.json")
+    sha = receipt.get("config_sha256_before") or ""
+    if before_copy.is_file():
+        if sha and receipt.get("completed") is False and _sha(before_copy) != sha:
+            raise Failed("before copy does not match the receipt; refusing to overwrite")
+        if not sha:
+            receipt["config_sha256_before"] = _sha(before_copy)
+        return before_copy
+    if box.config.is_file():
+        before_copy.write_bytes(box.config.read_bytes())
+        if not sha:
+            receipt["config_sha256_before"] = _sha(box.config)
+    return before_copy
+
+
 def do_add(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
+    if refusal in ("interview not complete", "departments tree missing"):
+        return _emit(box, "not-applicable", reason=refusal)
     if refusal:
-        print("%s refused: %s" % (P, refusal))
-        return 0
-    adds, info = plan_add(box, state)
+        return _emit(box, "refused", reason=refusal)
+    jobs, jobs_ok = _cron_list()
+    plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
+    if plan is None:
+        return _emit(box, "refused", reason="planner missing")
+    adds, info = plan_add(box, state, plan)
     receipt = box.rc()
     recorded_ids = {row.get("id") for row in receipt.get("added") or []}
     # A killed run may have registered a head it never recorded: recover it.
@@ -594,19 +1296,17 @@ def do_add(box):
         flush_receipt(box, receipt)
     if not pending and state.get(MARKER_KEY) == MARKER:
         print("%s already" % P)
-        return 0
+        return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
     mem_before = memory_hashes(depts_root, box.agents)
     config_sha = _sha(box.config) if box.config.is_file() else ""
-    before_copy = box.receipt.with_suffix(".config.before.json")
-    if box.config.is_file():
-        before_copy.write_bytes(box.config.read_bytes())
+    _before_copy(box, receipt)
     receipt.update({
         "version": 1, "phase": "add", "completed": False,
         "verdict_before": before_verdict,
         "memory_hashes_before": mem_before,
-        "config_sha256_before": config_sha,
+        "config_sha256_before": receipt.get("config_sha256_before") or config_sha,
         "added": receipt.get("added") or [],
     })
     flush_receipt(box, receipt)
@@ -628,7 +1328,26 @@ def do_add(box):
     for row in adds:
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
-    _config_write(box, _ensure_ceo)
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    before_copy = box.receipt.with_suffix(".config.before.json")
+    if before_copy.is_file():
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
+        ok_settings, why = _prove_settings(load_config_strict(before_copy),
+                                           load_config_strict(box.config), allowed)
+        if not ok_settings:
+            Path(box.config).write_bytes(before_copy.read_bytes())
+            _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
+            receipt["completed"] = False
+            receipt["refused"] = why
+            flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, why))
+            return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
     mem_after = memory_hashes(depts_root, box.agents)
     ok_validate, detail = _validate()
@@ -638,20 +1357,18 @@ def do_add(box):
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _restore_config(box, receipt)
-        if not before_copy.is_file():
-            print("%s warn: no config copy before add" % P)
         _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
         receipt["completed"] = False
         receipt["refused"] = detail if not ok_validate else (
             "completion verdict changed" if not ok_verdict else "memory hash changed")
         flush_receipt(box, receipt)
         print("%s refused: %s" % (P, receipt["refused"]))
-        return 0
+        return _emit(box, "refused", reason=receipt["refused"], plan=plan)
     receipt["completed"] = True
     receipt["finished_phase"] = "add"
     flush_receipt(box, receipt)
     print("%s added %d head(s)" % (P, len(receipt["added"])))
-    return 0
+    return _emit(box, "added", plan=plan)
 
 
 def _restore_config(box, receipt):
@@ -670,171 +1387,469 @@ def _restore_config(box, receipt):
     _config_write(box, strip)
 
 
-# ─── the planner: CORE-04 when present, the same rules inline when not ─────
+# ─── the planner: CORE-04 and only CORE-04 (WS1 item 2) ────────────────────
 GROUPS = HERE.parent / "department-groups.json"
-SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
-BUILD_WRITTEN = frozenset({"workspace", "agentDir", "name", "subagents", "memory",
-                           "companyId", "company_id", "skills"})
-CLIENT_KEYS = ("model", "heartbeat", "identity", "tools", "skills", "prompt")
 
 
-def _table():
+def planner_missing():
+    return roster is None or not hasattr(roster, "roster")
+
+
+def plan_roster(state, cfg, jobs=None, live=None):
+    """CORE-04's roster, or ``None`` with no planner. The second copy is gone."""
+    if planner_missing():
+        return None
     try:
-        data = json.loads(GROUPS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"departments": {}, "aliases": {}}
-    return data if isinstance(data, dict) else {"departments": {}, "aliases": {}}
-
-
-def _names(state):
-    company = state.get("company") if isinstance(state.get("company"), dict) else {}
-    names = company.get("agentNames")
-    if not isinstance(names, dict):
-        names = state.get("agentNames")
-    return names if isinstance(names, dict) else {}
-
-
-def _removed(state):
-    out = set()
-    for key in ("removedDepartments", "declinedDepartments"):
-        for item in state.get(key) or ():
-            out.add(str(item).strip())
-    recon = state.get("canonicalReconciliation")
-    for dept_id, verdict in ((recon or {}).get("decisions") or {}).items():
-        if str(verdict).lower() in ("no", "removed", "declined"):
-            out.add(str(dept_id).strip())
-    for row in state.get("departments") or ():
-        if isinstance(row, dict) and str(row.get("status", "")).lower() == "removed":
-            out.add(str(row.get("slug") or row.get("id") or "").strip())
-    out.discard("")
-    return out
-
-
-def _custom(state, table):
-    known = set((table.get("departments") or {}))
-    out = {}
-    for key in ("customDepartments", "customKeeps"):
-        for item in state.get(key) or ():
-            if isinstance(item, dict):
-                slug = item.get("slug") or item.get("id")
-                label = item.get("name") or item.get("label")
-            else:
-                slug, label = item, None
-            slug = str(slug or "").strip()
-            if slug and slug not in known:
-                out[slug] = str(label).strip() if label else slug.replace("-", " ").title()
-    for row in state.get("departments") or ():
-        if not isinstance(row, dict):
-            continue
-        slug = str(row.get("slug") or row.get("id") or "").strip()
-        if slug and slug not in known:
-            out.setdefault(slug, str(row.get("name") or slug.replace("-", " ").title()))
-    return out
-
-
-def _display(label, given):
-    label = str(label or "").strip()
-    clean = "".join(ch for ch in str(given or "") if ch.isalnum() or ch in " '-").strip()[:24].strip()
-    return "Head Of %s - %s" % (label, clean) if clean else "Head Of %s" % label
-
-
-def builtin_plan(state, cfg):
-    """7D.2's roster from the department table, when CORE-04 is not installed."""
-    table = _table()
-    names, removed, custom = _names(state), _removed(state), _custom(state, table)
-    live = [(str(rid), row) for rid, row in _entries(cfg).items()] if _entries(cfg) else []
-    live += [(str(row.get("id")), row) for row in (cfg.get("agents", {}).get("list") or [])
-             if isinstance(row, dict) and row.get("id")]
-    live_ids = {rid.lower() for rid, _row in live}
-    heads, custom_heads = [], []
-    for dept_id, dept in sorted((table.get("departments") or {}).items()):
-        agent_id = str(dept.get("agent") or "dept-%s" % dept_id)
-        if dept_id in removed or agent_id in removed:
-            continue
-        label = str(dept.get("label") or dept_id)
-        heads.append({"id": agent_id, "department": dept_id, "label": label,
-                      "name": _display(label, names.get(dept_id)), "origin": "standard"})
-    for slug, label in sorted(custom.items()):
-        if slug in removed:
-            continue
-        custom_heads.append({"id": "dept-%s" % slug, "department": slug, "label": label,
-                             "name": _display(label, names.get("custom:%s" % slug) or names.get(slug)),
-                             "origin": "client"})
-    head_ids = {h["id"] for h in heads} | {h["id"] for h in custom_heads}
-    shipped = {str(dept.get("agent") or "dept-%s" % dept_id)
-               for dept_id, dept in (table.get("departments") or {}).items()}
-    for dept in (table.get("departments") or {}).values():
-        for key in SHIPPED_LISTS:
-            for name in dept.get(key) or ():
-                shipped.add("dept-%s" % name)
-    for alias in (table.get("aliases") or {}):
-        shipped.add("dept-%s" % alias)
-    shipped.add(GENERAL_ID)
-    allow, kept = [], []
-    for rid, entry in live:
-        if rid in FORBIDDEN or rid in head_ids:
-            continue
-        if rid not in shipped:
-            kept.append({"id": rid, "reason": "not shipped by the repository"})
-            continue
-        reason = next((("client-chosen %s" % key) for key in CLIENT_KEYS if key in entry), None)
-        extra = sorted(set(entry) - BUILD_WRITTEN - set(CLIENT_KEYS) - {"id"})
-        reason = reason or ("client-customized (%s)" % ", ".join(extra) if extra else None)
-        if reason:
-            kept.append({"id": rid, "reason": reason})
-        else:
-            allow.append(rid)
-    return {"heads": heads, "custom_heads": custom_heads, "retire_allow_list": sorted(allow),
-            "kept": kept, "live_ids": live_ids}
-
-
-def plan_roster(state, cfg):
-    if roster is not None and hasattr(roster, "roster"):
-        rows = roster.roster(state, roster.read_live_roster(cfg), cfg)
-        return {"heads": rows.get("heads", []), "custom_heads": rows.get("custom_heads", []),
-                "retire_allow_list": rows.get("retire_allow_list", []),
-                "kept": rows.get("kept", [])}
-    return builtin_plan(state, cfg)
+        rows = roster.roster(state, live if live is not None else roster.read_live_roster(cfg),
+                             cfg, jobs=jobs)
+    except TypeError:
+        # CORE-04 without the jobs parameter: the plan still binds, folding waits.
+        rows = roster.roster(state, live if live is not None else roster.read_live_roster(cfg),
+                             cfg)
+        if jobs is None:
+            rows = dict(rows)
+            rows["retire_allow_list"] = []
+    return {"heads": rows.get("heads", []), "custom_heads": rows.get("custom_heads", []),
+            "retire_allow_list": rows.get("retire_allow_list", []),
+            "kept": rows.get("kept", []),
+            "expected_agents": rows.get("expected_agents", []),
+            "fold": rows.get("fold", []),
+            "move_bindings": rows.get("move_bindings", []),
+            "move_jobs": rows.get("move_jobs", [])}
 
 
 def planner_name():
-    return "core_roster" if roster is not None and hasattr(roster, "roster") else "builtin"
+    return "core_roster" if not planner_missing() else "missing"
 
 
-def _retire_candidates(box, state):
-    """(allow, kept) -- 7D.2's retire allow-list, every line enforced here.
-
-    CORE-04 supplies shipped ids and client-customized detection; job and desk
-    ownership are enforced in this file so the conversion never depends on a
-    reader that might change.
-    """
+def _retire_candidates(box, state, plan=None):
+    """(allow, kept) -- the fold list, every line enforced here as well."""
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
-    job_owners = {_job_agent(job) for job in _jobs(cfg) if _job_agent(job)}
-    job_names = [str(job.get("name") or job.get("id") or "") for job in _jobs(cfg)]
+    rows = plan if plan is not None else plan_roster(state, cfg)
+    if rows is None:
+        return [], [{"id": "", "reason": "planner missing"}]
+    # Item 6: a job owner is NOT kept for owning a job — its job moves to the
+    # head first and then the agent folds. The only reasons a shipped agent is
+    # kept are the two fixed ones (check A3).
     allow, kept = [], []
     for agent_id in rows.get("retire_allow_list", []):
         if agent_id in FORBIDDEN:
-            kept.append({"id": agent_id, "reason": DESK_REASON
-                         if agent_id == DESK_AGENT else "protected id"})
-            continue
-        if agent_id in job_owners:
-            kept.append({"id": agent_id, "reason": "scheduled job belongs to it"})
-            continue
-        if any(_desk_job(name) and _job_agent(job) == agent_id
-               for job, name in zip(_jobs(cfg), job_names)):
-            kept.append({"id": agent_id, "reason": DESK_REASON})
+            kept.append({"id": agent_id, "kind": "agent", "reason": (
+                DESK_REASON if agent_id == DESK_AGENT else "kept by name")})
             continue
         allow.append(agent_id)
+    kept += [row for row in (rows.get("kept") or []) if row.get("id")]
     return allow, kept
 
 
-def do_retire(box):
+# ─── convert: one phase, per department in id order (WS1 item 10) ──────────
+def _depth(cfg):
+    return len(_live_ids(cfg))
+
+
+def _move_bindings(box, agent_id, head_id):
+    """Item 5: each binding names the head, written, then re-read and proven."""
+    cfg = box.cfg()
+    rows = []
+    for i, b in enumerate(cfg.get("bindings") or []):
+        if isinstance(b, dict) and str(b.get("agentId") or "") == agent_id:
+            rows.append({"index": i, "match": json.loads(json.dumps(b.get("match"))),
+                         "binding": json.loads(json.dumps(b)), "to": head_id})
+    if not rows:
+        return True, "", []
+
+    def mutate(c):
+        for r in rows:
+            c["bindings"][r["index"]]["agentId"] = head_id
+        return True
+
+    _config_write(box, mutate)
+    try:
+        fresh = load_config_strict(box.config)
+    except ValueError as exc:
+        return False, "settings unreadable after the binding move: %s" % exc, rows
+    bindings = fresh.get("bindings") or []
+    for r in rows:
+        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
+        if str(row.get("agentId") or "") != head_id:
+            return False, "binding %d does not name %s" % (r["index"], head_id), rows
+    return True, "", rows
+
+
+def _bindings_prove(box, head_id, moved):
+    try:
+        fresh = load_config_strict(box.config)
+    except ValueError as exc:
+        return False, str(exc)
+    bindings = fresh.get("bindings") or []
+    for r in moved:
+        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
+        if str(row.get("agentId") or "") != head_id:
+            return False, "binding lost"
+    return True, ""
+
+
+def _move_jobs(box, agent_id, head_id):
+    """Item 6: re-point each job with the installed build's own command, then prove it."""
+    jobs, ok = _cron_list()
+    if not ok:
+        return False, "scheduled jobs unread", []
+    owned = [j for j in jobs if _job_agent(j) == agent_id]
+    moved = []
+    for job in owned:
+        key = _job_key(job)
+        name = str(job.get("name") or key)
+        good, detail = _cron_repoint(key, head_id)
+        if not good:
+            return False, "scheduled job not moved: %s" % name, moved
+        moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
+    if moved:
+        jobs2, ok2 = _cron_list()
+        if not ok2:
+            return False, "scheduled jobs unread after the move", moved
+        by_key = {_job_key(j): j for j in jobs2}
+        for m in moved:
+            now = by_key.get(m["id"])
+            if now is None or _job_agent(now) != head_id:
+                return False, "scheduled job not proven: %s" % m["name"], moved
+    return True, "", moved
+
+
+def _fold_one(box, receipt, agent_id, head_id):
+    """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
+    if agent_id in _active_recently({agent_id}):
+        return "retire-pending", "agent active in the last 15 minutes: %s" % agent_id
+    cfg = box.cfg()
+    entry = _entry(cfg, agent_id)
+    if not isinstance(entry, dict):
+        return "ok", "already gone"
+    row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
+    if row is None:
+        row = {"id": agent_id, "done": False}
+        receipt["retired"].append(row)
+    row["entry"] = json.loads(json.dumps(entry))
+    row["old_model"] = entry.get("model")
+    row["head"] = head_id
+    ok, detail, moved_b = _move_bindings(box, agent_id, head_id)
+    row["bindings_moved"] = moved_b
+    flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
+    if not ok:
+        return "failed", detail
+    ok, detail, moved_j = _move_jobs(box, agent_id, head_id)
+    row["jobs_moved"] = moved_j
+    if not ok and moved_b:
+        def back(c):
+            bindings = c.get("bindings") or []
+            for r in moved_b:
+                if r["index"] < len(bindings):
+                    bindings[r["index"]]["agentId"] = agent_id
+            return True
+        _config_write(box, back)
+        row["bindings_moved"] = []
+        flush_receipt(box, receipt)
+    else:
+        flush_receipt(box, receipt)
+    if not ok:
+        row["done"] = False
+        return "retire-pending", detail
+    good, detail = gateway_delete(agent_id)
+    if not good:
+        return "failed", "%s: %s" % (agent_id, detail)
+    if isinstance(_entry(box.cfg(), agent_id), dict):
+        return "failed", "%s still on the roster" % agent_id
+    good, detail = _bindings_prove(box, head_id, moved_b)
+    if not good:
+        # Item 5: a binding lost after the delete is restored and reported
+        # failed — the agent's entry comes back, its bindings come back.
+        _restore_fold(box, row, agent_id, moved_b, moved_j)
+        return "failed", "%s %s (restored)" % (agent_id, detail)
+    row["done"] = True
+    flush_receipt(box, receipt)
+    return "ok", ""
+
+
+def _restore_fold(box, row, agent_id, moved_b, moved_j):
+    """Put a folded agent back: its entry, its bindings and its jobs."""
+    entry = row.get("entry") or {}
+
+    def back(cfg):
+        if entry:
+            _put_entry(cfg, agent_id, entry)
+        bindings = cfg.get("bindings") or []
+        for record in moved_b:
+            if record["index"] < len(bindings):
+                bindings[record["index"]]["agentId"] = agent_id
+        return True
+
+    try:
+        _config_write(box, back)
+    except (Failed, ValueError):
+        return
+    for moved in moved_j or []:
+        key = moved.get("id") if isinstance(moved, dict) else None
+        if key:
+            _cron_repoint(key, agent_id)
+    row["done"] = False
+    row["restored"] = True
+
+
+def _add_head(box, receipt, row):
+    shared_src = _shared_template(box)
+    _ensure_head_folder(box, row, shared_src)
+    _head_own_files(box, row)
+    entry = head_entry(row)
+    _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
+    receipt.setdefault("added", []).append({"id": row["id"], "entry": entry})
+    flush_receipt(box, receipt)
+
+
+def _canary_gate(box):
+    """ROW A19: no client box converts before the operator box's five proofs.
+
+    Off unless the roll sets OC_CORE_CANARY=require (WS9 installs it after the
+    canary), so every existing fixture and every un-updated box is unchanged.
+    With it on, only the operator box itself, or a release that ships a valid
+    ``canary-approval.json``, may convert. Returns None or a refusal reason.
+    """
+    if str(os.environ.get("OC_CORE_CANARY") or "") != "require":
+        return None
+    canary = _opt("core_canary")
+    if canary is None:
+        return "canary module missing"
+    decision, why = canary.release_gate(box.root)
+    if decision in ("operator", "approved"):
+        return None
+    return "canary not proven: %s" % why
+
+
+def do_convert(box):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
+    state = box.st()
+    refusal = preconditions(box, state)
+    if refusal in ("interview not complete", "departments tree missing"):
+        return _emit(box, "not-applicable", reason=refusal)
+    if refusal:
+        return _emit(box, "refused", reason=refusal)
+    cfg = box.cfg()
+    jobs, jobs_ok = _cron_list()
+    plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
+    if plan is None:
+        return _emit(box, "refused", reason="planner missing")
+    if not jobs_ok:
+        # Item 6: an unreadable job list folds NOBODY; heads may still go in.
+        print("%s retire-pending: scheduled jobs unread" % P)
+    ok_delete, why_delete = _proof_agents_delete(box, state)
+    fold_supported = ok_delete
+    if not ok_delete:
+        print("%s retire-pending: %s" % (P, why_delete))
+    expected = plan.get("expected_agents") or []
+    if not expected:
+        return _emit(box, "refused", reason="planner has no expected_agents", plan=plan)
+    if _openclaw() is None:
+        return _emit(box, "refused", reason="openclaw-unavailable", plan=plan)
+    live_start = _depth(cfg)
+    limit = max(live_start, len(expected)) + 1
+    ok, detail = _cap_check(box, live_start + 1)
+    if not ok:
+        return _emit(box, "refused", reason=detail, plan=plan)
+
+    depts_root = Path(departments_root(box, state))
+    receipt = box.rc()
+    receipt.setdefault("version", 1)
+    receipt.setdefault("added", [])
+    receipt.setdefault("retired", [])
+    receipt["phase"] = "convert"
+    receipt["completed"] = False
+    if not receipt.get("verdict_before"):
+        receipt["verdict_before"] = verdict(state)
+    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
+    receipt["memory_hashes_before"] = mem_before
+    before_verdict = receipt["verdict_before"]
+    _before_copy(box, receipt)
+    # A killed run removes an agent AFTER flushing its receipt row, so a row
+    # whose entry is gone from the roster but still says done: false was folded.
+    # Prove it here, or --rollback skips it (item 14) and the client's agent
+    # never comes back. Any other not-done row is left exactly as it was.
+    live_now_ids = set(_live_ids(box.cfg()))
+    for row in receipt["retired"]:
+        if (not row.get("done") and isinstance(row.get("entry"), dict)
+                and row.get("id") not in live_now_ids):
+            row["done"] = True
+    flush_receipt(box, receipt)
+
+    table = _table()
+    heads_by_dept = {}
+    for head in plan.get("heads", []) + plan.get("custom_heads", []):
+        heads_by_dept[str(head.get("department") or "")] = head
+    folds_by_dept = {}
+    for agent_id in (plan.get("retire_allow_list") or []) if fold_supported else []:
+        name = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
+        head_id = _head_for(name, table)
+        if not head_id or head_id in FORBIDDEN:
+            continue  # no head to fold into: the agent stays, never folded blind
+        for dept_id, head in heads_by_dept.items():
+            if str(head.get("id")) == head_id:
+                folds_by_dept.setdefault(dept_id, []).append(agent_id)
+                break
+    order = sorted(set(heads_by_dept) | set(folds_by_dept))
+    peak = live_start
+    added = 0
+    folded = 0
+    pending = None
+    failure = None
+    deferred_heads = []
+    pending_detail = []
+
+    def add_head_now(dept_id, head):
+        """Register one head when the budget allows; defer it otherwise (item 10)."""
+        nonlocal peak, added
+        head_id = str(head.get("id") or "")
+        folder = head_folder(depts_root, dept_id)
+        if isinstance(_entry(box.cfg(), head_id), dict):
+            return "exists"  # the client's own entry: never rewritten, never re-recorded
+        if folder is None:
+            return "folder missing"
+        if _depth(box.cfg()) + 1 > limit:
+            return "no budget"
+        row = {"id": head_id, "name": str(head.get("name") or head_id),
+               "workspace": str(folder), "agentDir": str(box.agents / head_id)}
+        if isinstance(_entry(box.cfg(), head_id), dict):
+            # Already registered (a repeated or resumed run): never rewrite a
+            # live head's entry and never record it twice. A rerun that rebuilt
+            # the entry erased whatever had been set on the head since the first
+            # conversion (heartbeat, description) and doubled `added`.
+            return "ok"
+        _add_head(box, receipt, row)
+        added += 1
+        peak = max(peak, _depth(box.cfg()))
+        return "ok"
+
+    def fold_dept(dept_id):
+        """Fold this department's specialties one at a time, in the given order."""
+        nonlocal folded, pending, failure
+        head_id = str(heads_by_dept[dept_id].get("id"))
+        for agent_id in folds_by_dept.get(dept_id, []):
+            if not isinstance(_entry(box.cfg(), head_id), dict):
+                break
+            word, why = _fold_one(box, receipt, agent_id, head_id)
+            if word == "ok":
+                folded += 1
+            elif word == "retire-pending":
+                pending = pending or why
+                pending_detail.append((agent_id, why))
+            else:
+                failure = failure or why
+                pending_detail.append((agent_id, why))
+                break
+
+    # Pass 1, id order: departments that fold agents, each head registered then
+    # its specialties folded one at a time, so the count never rises past
+    # max(start, expected) + 1. A head-only department needs a free slot and has
+    # no fold to free it, so all of them wait for pass 2.
+    deferred_heads = [d for d in order if not folds_by_dept.get(d)]
+    for dept_id in [d for d in order if folds_by_dept.get(d)]:
+        head = heads_by_dept.get(dept_id)
+        head_id = str(head.get("id")) if head else ""
+        if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
+            word = add_head_now(dept_id, head)
+            if word == "folder missing":
+                pending = pending or "department folder missing: %s" % dept_id
+                continue
+            if word == "no budget":
+                deferred_heads.append(dept_id)
+                continue
+        fold_dept(dept_id)
+        if failure:
+            break
+    # Pass 2: the head-only departments, in id order, after the folds freed room.
+    if not failure:
+        for dept_id in sorted(deferred_heads):
+            if add_head_now(dept_id, heads_by_dept[dept_id]) not in ("ok", "exists"):
+                pending = pending or "count would rise past %d: %s" % (limit, dept_id)
+                continue
+            fold_dept(dept_id)
+            if failure:
+                break
+
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
+        if box.receipt.with_suffix(".config.before.json").is_file() else None
+    if proof_before is not None:
+        touched = {r.get("id") for r in receipt.get("added") or []} | \
+            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID}
+        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
+        if not ok_settings:
+            Path(box.config).write_bytes(
+                box.receipt.with_suffix(".config.before.json").read_bytes())
+            receipt["completed"] = False
+            receipt["refused"] = why
+            flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, why))
+            return _emit(box, "failed", reason=why, plan=plan)
+    receipt["peak_live"] = peak
+    mem_after = memory_hashes(depts_root, box.agents)
+    receipt["memory_hashes_after_convert"] = mem_after
+    ok_memory = all(mem_after.get(k) == v for k, v in mem_before.items())
+    ok_verdict = verdict(box.st()) == before_verdict
+    ok_heads, why_heads = _proof_heads(box, box.st())
+    if not ok_heads:
+        print("%s heads proof: %s" % (P, why_heads))
+    plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
+    live_now = _live_ids(box.cfg())
+    expected_now = set((plan2 or {}).get("expected_agents") or [])
+    done = (not failure and ok_memory and ok_verdict and jobs_ok and fold_supported
+            and ok_heads and bool(expected_now) and set(live_now) == expected_now)
+    if done:
+        _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        receipt["completed"] = True
+        receipt["finished_phase"] = "convert"
+        flush_receipt(box, receipt)
+        print("%s converted: added %d head(s), folded %d, peak_live=%d"
+              % (P, added, folded, peak))
+        return _emit(box, "consolidated", plan=plan2)
+    receipt["completed"] = False
+    if failure or not ok_memory or not ok_verdict:
+        if not ok_memory:
+            receipt["refused"] = "memory hash changed during convert"
+        elif not ok_verdict:
+            receipt["refused"] = "completion verdict changed"
+        flush_receipt(box, receipt)
+        reason = receipt.get("refused") or failure
+        print("%s failed: %s" % (P, reason))
+        return _emit(box, "failed", reason=reason, plan=plan2)
+    if not fold_supported:
+        reason = why_delete
+    elif not jobs_ok:
+        reason = "scheduled jobs unread"
+    else:
+        reason = pending or "%d live, %d expected" % (len(live_now), len(expected_now))
+    pending_rows = {}
+    for agent_id, why in pending_detail:
+        if agent_id:
+            pending_rows[agent_id] = why
+    receipt["pending"] = pending_rows or {"left": reason}
+    flush_receipt(box, receipt)
+    print("%s retire-pending: %s" % (P, reason))
+    return _emit(box, "retire-pending", reason=reason, plan=plan2)
+
+
+def do_retire(box, only=None):
+    canary_refusal = _canary_gate(box)
+    if canary_refusal:
+        return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     if state.get(MARKER_KEY) != MARKER:
         print("%s retire-pending: add phase has not run (%s != %s)"
               % (P, MARKER_KEY, MARKER))
-        return 0
+        return _emit(box, "retire-pending", reason="add phase has not run")
     proofs = retire_proofs(box, state)
     failed = {key: detail for key, (ok, detail) in proofs.items() if not ok}
     receipt = box.rc()
@@ -848,11 +1863,13 @@ def do_retire(box):
         flush_receipt(box, receipt)
         unsupported = any(str(detail).startswith("unsupported")
                           for detail in failed.values())
-        print("%s retire-pending: %s" % (P, "unsupported" if unsupported
-                                         else ", ".join(sorted(failed))))
+        word = "retire-pending"
+        print("%s %s: %s" % (P, word, "unsupported" if unsupported
+                             else ", ".join(sorted(failed))))
         for key in sorted(failed):
             print("  proof %-24s %s" % (key, failed[key]))
-        return 0
+        return _emit(box, word, reason="unsupported" if unsupported
+                     else ", ".join(sorted(failed)))
     cfg = box.cfg()
     depts_root = departments_root(box, state)
     mem_before = memory_hashes(depts_root, box.agents)
@@ -861,6 +1878,11 @@ def do_retire(box):
                     "pending": {}})
     flush_receipt(box, receipt)
     allow, kept = _retire_candidates(box, state)
+    if only:
+        allow = [a for a in allow if a == only]
+        if not allow:
+            print("%s refused: %s is not on the fold list" % (P, only))
+            return _emit(box, "refused", reason="not on the fold list: %s" % only)
     receipt["kept"] = kept
     flush_receipt(box, receipt)
     done = {row.get("id") for row in receipt["retired"] if row.get("done")}
@@ -868,35 +1890,39 @@ def do_retire(box):
     for agent_id in allow:
         if agent_id in done:
             continue
-        fresh = box.cfg()
-        entry = _entry(fresh, agent_id)
+        row = next((r for r in receipt["retired"] if r.get("id") == agent_id), None)
+        if row is None:
+            row = {"id": agent_id, "done": False}
+            receipt["retired"].append(row)
+        entry = _entry(box.cfg(), agent_id)
         if not isinstance(entry, dict):
             continue
-        jobs = [job for job in _jobs(fresh) if _job_agent(job) == agent_id]
-        if not any(row.get("id") == agent_id for row in receipt["retired"]):
-            receipt["retired"].append({"id": agent_id, "entry": entry, "jobs": jobs,
-                                       "done": False})
-        else:
-            for row in receipt["retired"]:
-                if row.get("id") == agent_id:
-                    row["entry"], row["jobs"], row["done"] = entry, jobs, False
+        row["entry"] = json.loads(json.dumps(entry))
+        row["old_model"] = entry.get("model")
+        head_id = _head_for(agent_id[5:] if agent_id.startswith("dept-") else agent_id)
+        if not head_id:
+            receipt.setdefault("pending", {})[agent_id] = "fold target unresolved: %s" % agent_id
+            flush_receipt(box, receipt)
+            continue
+        row["head"] = head_id
         flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
-        ok, detail = gateway_delete(agent_id)
-        if not ok:
-            receipt["retirePartial"] = "%s: %s" % (agent_id, detail)
+        word, why = _fold_one(box, receipt, agent_id, head_id)
+        if word == "retire-pending":
+            receipt.setdefault("pending", {})[agent_id] = why
             flush_receipt(box, receipt)
-            print("%s retire-partial: %s %s" % (P, agent_id, detail))
-            return 0
-        if isinstance(_entry(box.cfg(), agent_id), dict):
-            receipt["retirePartial"] = "%s: still on the roster" % agent_id
+            print("%s retire-pending: %s" % (P, why))
+            continue
+        if word != "ok":
+            receipt["retirePartial"] = "%s: %s" % (agent_id, why)
             flush_receipt(box, receipt)
-            print("%s retire-partial: %s still on the roster" % (P, agent_id))
-            return 0
-        for row in receipt["retired"]:
-            if row.get("id") == agent_id:
-                row["done"] = True
-        flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, why))
+            return _emit(box, "failed", reason=why)
         retired += 1
+    if receipt.get("pending"):
+        receipt["completed"] = False
+        flush_receipt(box, receipt)
+        reason = "; ".join(sorted(receipt["pending"].values()))[:200]
+        return _emit(box, "retire-pending", reason=reason)
     _state_update(box, lambda st: st.update({PHASE_KEY: "retired"}))
     receipt["completed"] = True
     receipt["finished_phase"] = "retire"
@@ -906,75 +1932,168 @@ def do_retire(box):
         receipt["refused"] = "memory hash changed during retire"
         flush_receipt(box, receipt)
         print("%s refused: memory hash changed during retire" % P)
-        return 0
+        return _emit(box, "refused", reason="memory hash changed during retire")
     flush_receipt(box, receipt)
     print("%s retired %d agent(s)" % (P, retired))
-    return 0
+    return _emit(box, "retired")
 
 
-def do_rollback(box, remove_heads=False):
+def do_rollback(box, remove_heads=False, only=None):
     receipt = box.rc()
     restored = removed = 0
     for row in reversed(receipt.get("retired") or []):
         if not row.get("done"):
             continue
         agent_id = row.get("id")
+        if only and agent_id != only:
+            continue
         entry = row.get("entry") or {}
+        moved = row.get("bindings_moved") or []
 
-        def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or []):
+        def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
+                moved=moved):
             _put_entry(cfg, agent_id, entry)
-            known = {str(job.get("name") or job.get("id") or "") for job in _jobs(cfg)}
+            bindings = cfg.get("bindings") or []
+            for m in moved:
+                if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
+                    bindings[m["index"]]["agentId"] = agent_id
+            known = {_job_key(job) for job in _jobs(cfg)}
             for job in jobs:
-                name = str(job.get("name") or job.get("id") or "")
-                if name and name not in known and not _desk_job(name):
+                if _job_key(job) and _job_key(job) not in known and not _desk_job(
+                        str(job.get("name") or "")):
                     cfg.setdefault("cron", {}).setdefault("jobs", []).append(job)
             return True
 
         _config_write(box, put)
+        for moved in row.get("jobs_moved") or []:
+            key = moved.get("id") if isinstance(moved, dict) else None
+            if key and _openclaw() is not None:
+                _cron_repoint(key, agent_id)  # proven by _prove_rollback below
         restored += 1
     if remove_heads:
         for row in receipt.get("added") or []:
             agent_id = row.get("id")
             if not agent_id:
                 continue
+            if only and agent_id != only:
+                continue
             _config_write(box, lambda cfg, agent_id=agent_id: _del_entry(cfg, agent_id))
             removed += 1
+        # The converter also widened the CEO entry (_ensure_ceo); put it back as it was.
+        before_copy = box.receipt.with_suffix(".config.before.json")
+        if before_copy.is_file() and (not only or only == CEO_ID):
+            try:
+                ceo_before = _entry(load_config_strict(before_copy), CEO_ID)
+            except (Failed, ValueError):
+                ceo_before = None
+            if isinstance(ceo_before, dict):
+                _config_write(box, lambda cfg, e=ceo_before: _put_entry(cfg, CEO_ID, e))
 
         def clear(st):
             st.pop(MARKER_KEY, None)
             st.pop(PHASE_KEY, None)
 
         _state_update(box, clear)
+    # Row A4: put the CEO's old name back when this conversion replaced it.
+    old_name = str(receipt.get("ceo_name_before") or "")
+    if old_name:
+        def unname(cfg, old_name=old_name):
+            entry = _entry(cfg, CEO_ID)
+            if isinstance(entry, dict):
+                entry["name"] = old_name
+            return True
+
+        _config_write(box, unname)
     receipt["rolledBackAt"] = True
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
-    return 0
+    ok_gw, why = _prove_rollback(box, receipt, only)
+    if not ok_gw:
+        print("%s failed: %s" % (P, why))
+        return _emit(box, "failed", reason=why)
+    plan = _plan_for(box)
+    if consolidated_now(box, plan):
+        return _emit(box, "consolidated", plan=plan)
+    return _emit(box, "work", reason="rolled-back", plan=plan)
+
+
+def _prove_rollback(box, receipt, only=None):
+    """Item 14: the gateway's own list shows every restored id, binding and job."""
+    agents = _gateway_agents()
+    if agents is None:
+        return False, "gateway does not show restored agents (list unreadable)"
+    ids = list(agents)
+    cfg = box.maybe_cfg()
+    gateway_jobs, ok_jobs = _cron_list()
+    job_source = gateway_jobs if ok_jobs else _jobs(cfg)
+    owners = {_job_key(job): _job_agent(job) for job in job_source}
+    for row in receipt.get("retired") or []:
+        if not row.get("done"):
+            continue
+        agent_id = row.get("id")
+        if only and agent_id != only:
+            continue
+        if agent_id not in ids:
+            return False, "gateway does not show restored agents: %s" % agent_id
+        live_entry = agents.get(agent_id) or {}
+        old_entry = row.get("entry") or {}
+        for key in ("name", "workspace", "agentDir"):
+            if key in old_entry and key in live_entry and old_entry[key] != live_entry[key]:
+                return False, "gateway entry differs for %s: %s" % (agent_id, key)
+        bindings = cfg.get("bindings") or []
+        for moved in row.get("bindings_moved") or []:
+            index = moved.get("index") if isinstance(moved, dict) else None
+            if isinstance(index, int) and index < len(bindings):
+                if str(bindings[index].get("agentId") or "") != agent_id:
+                    return False, "binding not restored: %s" % agent_id
+        for moved in row.get("jobs_moved") or []:
+            key = moved.get("id") if isinstance(moved, dict) else None
+            if key and owners.get(key) != agent_id:
+                return False, "job not restored: %s" % (moved.get("name") or key)
+    return True, "gateway shows every restored agent"
 
 
 def do_status(box, as_json=False):
     state = box.st()
     receipt = box.rc()
-    adds, _info = plan_add(box, state)
-    live = _live_ids(box.cfg())
+    jobs, jobs_ok = _cron_list()
+    plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
+    adds, _info = plan_add(box, state, plan)
+    live = _live_ids(box.maybe_cfg())
+    expected = (plan or {}).get("expected_agents") or []
+    word = "consolidated" if consolidated_now(box, plan) else (
+        "not-applicable" if preconditions(box, state) in
+        ("interview not complete", "departments tree missing") else
+        ("refused" if plan is None else "work"))
+    line = STATUS_LINE % (word, len(live), len(expected), len(receipt.get("added") or []),
+                          len([r for r in (receipt.get("retired") or []) if r.get("done")]),
+                          len([k for k in (plan or {}).get("kept") or []
+                               if k.get("kind", "agent") == "agent"]), "-")
     result = {
         "root": str(box.root),
         "marker": state.get(MARKER_KEY),
         "phase": state.get(PHASE_KEY),
         "live_agents": len(live),
         "planner": planner_name(),
+        "expected_agents": expected,
         "would_add": [row["id"] for row in (adds or [])],
+        "would_fold": (plan or {}).get("retire_allow_list") or [],
         "receipt_phase": receipt.get("phase"),
         "receipt_completed": receipt.get("completed"),
         "added": [row.get("id") for row in receipt.get("added") or []],
         "retired": [row.get("id") for row in receipt.get("retired") or [] if row.get("done")],
         "retire_partial": receipt.get("retirePartial"),
         "pending": receipt.get("pending") or {},
+        "peak_live": receipt.get("peak_live"),
+        "status": word,
+        "statusLine": line,
     }
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        print("%s status marker=%s phase=%s live=%d"
-              % (P, result["marker"] or "none", result["phase"] or "none", result["live_agents"]))
+        print("%s status marker=%s phase=%s live=%d expected=%d"
+              % (P, result["marker"] or "none", result["phase"] or "none",
+                 len(live), len(expected)))
         for key in ("added", "retired"):
             if result[key]:
                 print("  %s: %s" % (key, ", ".join(result[key])))
@@ -982,14 +2101,17 @@ def do_status(box, as_json=False):
             print("  pending: %s" % ", ".join(sorted(result["pending"])))
         if result["retire_partial"]:
             print("  retire-partial: %s" % result["retire_partial"])
-    return 0
+    print(line)
+    return EXIT.get(word, 0)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="CORE-09 core company converter")
     parser.add_argument("--root", help="OpenClaw root (default: /data/.openclaw or ~/.openclaw)")
-    parser.add_argument("--apply", action="store_true", help="write; without it, check only")
-    parser.add_argument("--phase", choices=("add", "retire"), default="add")
+    parser.add_argument("--apply", action="store_true", help="write; without it, plan only")
+    parser.add_argument("--check", action="store_true", help="alias of the read-only plan")
+    parser.add_argument("--phase", choices=("convert", "add", "retire"), default="convert")
+    parser.add_argument("--only", help="with --phase retire or --rollback: one agent id")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
@@ -997,21 +2119,38 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     box = Box(resolve_root(args.root))
-    if not box.config.is_file() and not args.status:
+    if not box.config.is_file():
         print("%s refused: no openclaw.json at %s" % (P, box.config))
-        return 0
+        return _emit(box, "refused", reason="no openclaw.json")
     if (args.apply or args.rollback) and is_root():
         print("%s refused: running as root" % P)
-        return 0
-    if args.rollback:
-        return do_rollback(box, args.remove_heads)
-    if args.status:
-        return do_status(box, args.json)
-    if not args.apply:
-        return do_check(box, args.json)
-    if args.phase == "add":
-        return do_add(box)
-    return do_retire(box)
+        return _emit(box, "refused", reason="running as root")
+    try:
+        load_config_strict(box.config)
+    except ValueError as exc:
+        print("%s refused: %s" % (P, exc))
+        return _emit(box, "refused", reason="openclaw.json is not strict JSON")
+    try:
+        if args.rollback:
+            return do_rollback(box, args.remove_heads, args.only)
+        if args.status:
+            return do_status(box, args.json)
+        if not args.apply:
+            return do_check(box, args.json)
+        if args.phase == "add":
+            return do_add(box)
+        if args.phase == "retire":
+            return do_retire(box, args.only)
+        return do_convert(box)
+    except Refused as exc:
+        print("%s refused: %s" % (P, exc))
+        return _emit(box, "refused", reason=str(exc))
+    except RetirePending as exc:
+        print("%s retire-pending: %s" % (P, exc))
+        return _emit(box, "retire-pending", reason=str(exc))
+    except Failed as exc:
+        print("%s failed: %s" % (P, exc))
+        return _emit(box, "failed", reason=str(exc))
 
 
 if __name__ == "__main__":
