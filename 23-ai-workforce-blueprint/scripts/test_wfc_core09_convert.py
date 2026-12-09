@@ -323,6 +323,7 @@ class Converter(unittest.TestCase):
 
     def copy_tree(self, name):
         dst = self.tmp / name / ".openclaw"
+        shutil.rmtree(dst.parent, ignore_errors=True)  # two tests share a name
         shutil.copytree(self.base, dst)
         return dst
 
