@@ -144,7 +144,11 @@ if args[:2] == ["cron", "list"]:
     print(json.dumps({"jobs": JOBS, "hasMore": False, "nextOffset": None}))
     sys.exit(0)
 if args[:2] == ["gateway", "call"]:
-    print(json.dumps({"agents": [{"id": "main"}]}))
+    # the gateway's own roster is the fixture's own settings file
+    import os
+    cfg = json.load(open(os.environ["OC_CONFIG"] + "/openclaw.json"))
+    ids = sorted((cfg.get("agents") or {}).get("entries") or {})
+    print(json.dumps({"agents": [{"id": i} for i in ids]}))
     sys.exit(0)
 sys.stderr.write("stub openclaw supports only channels status, cron list and gateway call\\n")
 sys.exit(2)
@@ -171,8 +175,17 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
               channels_connected=True, embedding_missing=0, record_warning=None,
               agent_name=None, head_name_override=None, memory_uncovered=False,
               drop_binding=False, entry_changed=None, missing_vector_live=False,
-              receipt_missing=False, receipt_entry_changed=None):
-    """A complete, converted fixture box. Every keyword is ONE mutation."""
+              receipt_missing=False, receipt_entry_changed=None,
+              before_unconverted=False):
+    """A complete fixture box.
+
+    `before_unconverted=True` writes the box AS IT WAS BEFORE the update: the
+    shipped specialty agents live and no heads. The test then runs the real
+    access-controlled pair the spec names -- snapshot on the before box, then
+    the box is replaced by the converted one -- so folded ids are non-empty and
+    A4's receipt proof is a real assertion, not a vacuous pass. Every other
+    keyword is ONE mutation applied to the converted box.
+    """
     root.mkdir(parents=True, exist_ok=True)
     work = root / "work"
     work.mkdir(exist_ok=True)
@@ -191,7 +204,9 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
         folder = tree / extra
         folder.mkdir(exist_ok=True)
         (folder / "how-to.md").write_text("### SOP custom\n", encoding="utf-8")
-    (tree / "old-specialty-link").symlink_to(tree / names[0] / names[0])
+    link = tree / "old-specialty-link"
+    if not link.exists() and not link.is_symlink():
+        link.symlink_to(tree / names[0] / names[0])
 
     table = {"aliases": {"billing": "billing-finance"}, "departments": {}}
     specialties = {}
@@ -259,10 +274,24 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
                        ("dept-podcast", "Podcast"),
                        ("dept-master-orchestrator", "Orchestrator"),
                        ("dept-rescue-rangers", "Rescue Rangers")):
-        entries[kept] = {"name": name}
+        workspace = root_oc / "agents" / kept
+        workspace.mkdir(parents=True, exist_ok=True)
+        for shared in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            (workspace / shared).write_text("shared\n", encoding="utf-8")
+        entries[kept] = {"name": name, "workspace": str(workspace)}
     for c in custom:
-        entries["dept-%s" % c] = {"name": "Head Of %s" % c.replace("-", " ").title()}
-    entries["client-helper"] = {"name": "Client Helper", "model": "client/own"}
+        workspace = root_oc / "agents" / ("dept-%s" % c)
+        workspace.mkdir(parents=True, exist_ok=True)
+        for shared in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            (workspace / shared).write_text("shared\n", encoding="utf-8")
+        entries["dept-%s" % c] = {"name": "Head Of %s" % c.replace("-", " ").title(),
+                                  "workspace": str(workspace)}
+    client_ws = root_oc / "agents" / "client-helper"
+    client_ws.mkdir(parents=True, exist_ok=True)
+    for shared in ("AGENTS.md", "TOOLS.md", "USER.md"):
+        (client_ws / shared).write_text("shared\n", encoding="utf-8")
+    entries["client-helper"] = {"name": "Client Helper", "model": "client/own",
+                                "workspace": str(client_ws)}
     if entry_changed:
         entries[entry_changed]["clientKey"] = "changed after the snapshot"
     if extra_agent:
@@ -313,6 +342,32 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
         (root_oc / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps(receipt), encoding="utf-8")
 
+    if before_unconverted:
+        # the box AS IT WAS BEFORE the update: the shipped specialty agents are
+        # live, no head is; the receipt records what the conversion will fold.
+        live = {}
+        for agent_id, entry in entries.items():
+            dept_id = None
+            for name, dept in table["departments"].items():
+                if dept["agent"] == agent_id:
+                    dept_id = name
+            if dept_id is not None and dept_id != "general":
+                continue  # a head does not exist before the conversion
+            live[agent_id] = entry
+        for agent_id, entry in folded.items():
+            live[agent_id] = entry
+        (root_oc / "openclaw.json").write_text(json.dumps({
+            "agents": {"entries": live},
+            "bindings": [{"agentId": "main", "channel": "telegram", "chatId": "2"},
+                         {"agentId": "dept-marketing-growth-specialty",
+                          "channel": "buzz", "chatId": "1"}],
+            "channels": {"marker": "channels-value"},
+            "plugins": {"marker": "plugins-value"},
+            "cron": {"jobs": []},
+            "memory": {"search": {"fallback": fallback}},
+            "gateway": {"port": 1},
+        }), encoding="utf-8")
+
     # Command Center (one small database)
     cc = root / "command-center"
     cc.mkdir(exist_ok=True)
@@ -320,6 +375,8 @@ def build_box(root: Path, *, converted=True, moves=0, custom=("daily-briefings",
     (cc / "src" / "app" / "api" / "tasks" / "ingest" / "route.ts").write_text(
         INGEST_ROUTE, encoding="utf-8")
     db_path = cc / "mission-control.db"
+    if db_path.exists():
+        db_path.unlink()  # a re-build of the same root starts from a clean DB
     conn = sqlite3.connect(str(db_path))
     conn.execute("create table sops (id TEXT PRIMARY KEY, name TEXT, slug TEXT, "
                  "description TEXT, steps TEXT, success_criteria TEXT, task_keywords TEXT, "
@@ -577,10 +634,27 @@ class TestOneFixturePerAgentCheck(Base):
                                       {"name": "Specialty", "model": "box/own"}))[:3])
 
     def test_a4_a_receipt_that_changed_the_old_model(self):
-        self.assert_only(
-            "agents", "A4",
-            *self.verify("agents", receipt_entry_changed={
-                "id": "dept-marketing-growth-specialty"})[:3])
+        # the spec's own sequence: snapshot the BEFORE box, then verify the
+        # converted one. Only then is a folded id in the snapshot's agent set.
+        built = self.box(before_unconverted=True)
+        snap = self.snapshot()
+        build_box(self.tmp, receipt_entry_changed={
+            "id": "dept-marketing-growth-specialty"})
+        built = {"bin": self.tmp / "bin"}
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
+        self.assert_only("agents", "A4", rc, out, err)
+
+    def test_a4_a_clean_conversion_passes_and_reports_the_fold(self):
+        built = self.box(before_unconverted=True)
+        snap = self.snapshot()
+        build_box(self.tmp)
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "agents"],
+                                self.tmp / "bin", health_url=self.health_url)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("CONSOLIDATED", last_line(out))
 
     def test_a4_a_missing_receipt_is_unread_never_a_pass(self):
         rc, out, err, _ = self.verify("agents", receipt_missing=True)
@@ -778,6 +852,30 @@ class TestOneFixturePerEmbeddingCheck(Base):
 
 
 class TestContract(Base):
+    def test_run_as_root_is_unread_and_exit_2(self):
+        # The refusal is the first thing main() does, before any file is read.
+        # Patch os.geteuid inside an imported copy so this can be tested on a
+        # machine where the tests run as the box user.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cp_root", str(TOOL))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        real = getattr(os, "geteuid", None)
+        if real is None:
+            self.skipTest("no geteuid on this platform")
+        os.geteuid = lambda: 0
+        try:
+            import contextlib
+            import io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = module.main(["verify", "--before", "/nonexistent"])
+        finally:
+            os.geteuid = real
+        self.assertEqual(rc, 2)
+        self.assertEqual(buf.getvalue().strip(),
+                         "CONSOLIDATION-PROOF: UNREAD (run as the box user, not root)")
+
     def test_not_applicable_when_the_interview_is_not_complete(self):
         built = self.box()
         state_path = self.tmp / "work" / ".workforce-build-state.json"
