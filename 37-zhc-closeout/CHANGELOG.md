@@ -1,3 +1,14 @@
+## v13.2.28 - 2026-12-08 - closeout-status names the stop that actually stopped it (DEC8 WS17 row 30)
+
+- `closeout-status.sh` paired a `failed` status with whatever lay in
+  `closeoutBlockReason`, which can be a blocker an earlier run cleared. A failed
+  run now prints its own `closeoutFailureReason`, so the record names the check
+  that stopped it (the operator Mac read `preflight:Telegram` beside a stale
+  `S2: multimodal.enabled…` block reason). Reads only; nothing is written.
+- `scripts/smoke-test-provider-capabilities.sh` no longer writes
+  `closeoutStatus=blocked-provider-mismatch`: FIN-5 makes a probe result a
+  warning, never a stage-one stop. No setting is touched.
+
 # Changelog - Skill 37: ZHC Closeout
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
