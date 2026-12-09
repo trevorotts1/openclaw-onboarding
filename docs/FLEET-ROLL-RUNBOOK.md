@@ -364,7 +364,10 @@ private Node runtime, the npm cache; an estimate, not a measurement), plus 1 GiB
 skills snapshot keeps its own, separate check in `take_snapshot` (twice the skills tree plus 512 MB).
 
 **Memory pressure.** Heavy when any one holds. Mac: `memory_pressure` system-wide free percentage below
-10, or `kern.memorystatus_vm_pressure_level` 2 (warn) or 4 (critical). Linux and Docker: `/proc/meminfo`
+10, or `kern.memorystatus_vm_pressure_level` 4 (critical). Level 2 (warn) does not pause: it sits lit on an
+idle Mac Mini (measured on the operator Mac Dec 9 2026: level 2 with 44 to 57 percent free), so pausing on it
+switched the update's own safety check off (status row P12). Trevor's only memory rule is red above 90 percent
+pressure (free below 10 percent), which the free-percentage check already enforces. Linux and Docker: `/proc/meminfo`
 `MemAvailable` below 10 percent of `MemTotal`, or `/proc/pressure/memory` `some avg60` above 25, or `full avg60`
 above 5.
 

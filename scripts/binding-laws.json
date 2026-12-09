@@ -143,7 +143,13 @@
       "text": "QC by Opus-Chain (non-DeepSeek), never the builder lane.",
       "kind": "evidence",
       "check": "qc_not_builder",
-      "evidence_fields": { "qc_lane_id": "", "builder_lane_id": "", "qc_model": "" }
+      "evidence_fields": {
+        "qc_lane_id": "",
+        "builder_lane_id": "",
+        "qc_model": "",
+        "builder_requested_route": "",
+        "builder_served_route": ""
+      }
     },
     {
       "id": "L16",

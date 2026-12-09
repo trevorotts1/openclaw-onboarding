@@ -213,6 +213,48 @@ else
   fail "jq fallback: $(head -2 "$WORK/jqless.out" | tr '\n' ' ')"
 fi
 
+echo "--- DEC8 WS17-a(1): a status older than the newest run-closeout.sh reads STALE ---"
+# A fake "installed run-closeout.sh" with a pinned mtime. The status is the
+# operator Mac's shape: failed on preflight:Telegram on Nov 14, build never done.
+FAKE_RC="$WORK/fake-run-closeout.sh"; : > "$FAKE_RC"; touch -t 202612080900 "$FAKE_RC"
+OLD='"companyName":"Fixture Co","companySlug":"fixture-co","closeoutStatus":"failed","closeoutFailureReason":"preflight: Telegram gateway down","closeoutStartedAt":"2026-11-14T12:00:00Z","interviewComplete":true'
+SBOX="$(make_box stale-old "{$OLD}")"
+SB_BEFORE="$(shasum -a 256 "$SBOX/home/.openclaw/workspace/.workforce-build-state.json" | awk '{print $1}')"
+SOUT="$(ZHC_RUN_CLOSEOUT_PATHS="$FAKE_RC" run_status "$SBOX")"
+SB_AFTER="$(shasum -a 256 "$SBOX/home/.openclaw/workspace/.workforce-build-state.json" | awk '{print $1}')"
+printf '%s' "$SOUT" | grep -q '^STATUS: failed .*| STALE (from 2026-11-14)$' \
+  && pass "stale: STATUS line carries STALE (from 2026-11-14)" || fail "stale: no STALE label; got: $(printf '%s' "$SOUT" | grep '^STATUS')"
+printf '%s' "$SOUT" | grep -q 'check=preflight:Telegram' \
+  && pass "stale: the old check is still printed (nothing hidden)" || fail "stale: check token lost"
+printf '%s' "$SOUT" | grep -q "^NOTE: STALE (from 2026-11-14).*NOT today's stop" \
+  && pass "stale: a note says it is not today's stop" || fail "stale: no note"
+printf '%s' "$SOUT" | grep -q '^TODAY: the build has not finished' \
+  && pass "stale: unset build named as today's real stop" || fail "stale: no TODAY line for an unset build"
+[[ "$SB_BEFORE" == "$SB_AFTER" ]] && pass "stale: state file byte-identical (read-only)" || fail "stale: state file changed"
+
+# Fresh: status written AFTER the script's mtime must NOT be labelled.
+FRESH='"companyName":"Fixture Co","companySlug":"fixture-co","closeoutStatus":"failed","closeoutFailureReason":"preflight: Telegram gateway down","closeoutStartedAt":"2999-01-01T00:00:00Z"'
+FBOX="$(make_box stale-fresh "{$FRESH}")"
+FOUT="$(ZHC_RUN_CLOSEOUT_PATHS="$FAKE_RC" run_status "$FBOX")"
+printf '%s' "$FOUT" | grep -q 'STALE' && fail "fresh: a current status was labelled STALE" || pass "fresh: a current status is not labelled"
+
+# No timestamp on record: age cannot be told, no label (and no crash).
+NBOX="$(make_box stale-nots '{"companyName":"Fixture Co","companySlug":"fixture-co","closeoutStatus":"failed","closeoutFailureReason":"preflight: x"}')"
+NOUT="$(ZHC_RUN_CLOSEOUT_PATHS="$FAKE_RC" run_status "$NBOX")"
+printf '%s' "$NOUT" | grep -q '^STATUS: failed' && ! printf '%s' "$NOUT" | grep -q STALE \
+  && pass "no timestamp: printed, not labelled" || fail "no timestamp: wrong output"
+
+# Mutation: the same old status beside an OLDER run-closeout.sh is NOT stale
+# (proves the label comes from the comparison, not from the date alone). The
+# script is copied next to an old stand-in so no newer checkout copy is a candidate.
+MUTDIR="$WORK/mutscripts"; mkdir -p "$MUTDIR"
+cp "$SUT" "$MUTDIR/closeout-status.sh"; : > "$MUTDIR/run-closeout.sh"; touch -t 200001010000 "$MUTDIR/run-closeout.sh"
+MBOX="$(make_box stale-mut "{$OLD}")"
+MOUT="$(env -i PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin" HOME="$MBOX/home" TMPDIR="${TMPDIR:-/tmp}" \
+  timeout 30 bash "$MUTDIR/closeout-status.sh" 2>&1)"
+printf '%s' "$MOUT" | grep -q '^STATUS: failed' && ! printf '%s' "$MOUT" | grep -q STALE \
+  && pass "mutation: not stale when no newer script exists" || fail "mutation: wrong; got: $(printf '%s' "$MOUT" | head -4 | tr '\n' ' ')"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1
