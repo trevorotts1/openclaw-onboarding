@@ -4204,7 +4204,7 @@ fi
 # strictly required for THIS change to propagate -- it is done anyway so the
 # faster "replace" path (rather than the heading-regex "upgrade" fallback)
 # stays the steady-state path on every future roll, not a permanent detour.
-RESCUE_ESC_MARKER="<!-- RESCUE_ESCALATION_BOXNAME_V3 -->"
+# ponytail: marker version read from template in ESCPY below; no shell copy.
 RESCUE_ESC_TPL="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/rescue-escalation-section.md.tpl"
 
 if [ ! -f "$AGENTS_FILE" ]; then
