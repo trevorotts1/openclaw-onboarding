@@ -205,6 +205,58 @@ def input_digest(state,version=INPUT_DIGEST_VERSION):
         payload={k:state.get(k) for k in INPUT_DIGEST_V1_KEYS}
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
+def chain_digest_stamp(artifact_root):
+    """(root, stamp) for a WS19 own-file rewrite, or (None, {}).
+
+    WS19's ``core_files.py --apply`` edits a department's own files in place.
+    Its receipt proves every edit, but the settled verification digest still
+    hashes (the receipt is outside the departments tree, and the generated
+    chain line inside an IDENTITY.md is). One stamp here lets the apply hold
+    the same verification it held before the rewrite (PR 4218 F1), the same
+    contract every other same-build tool keeps.
+    """
+    root = (Path(artifact_root) if artifact_root else None)
+    if root is None or not root.is_dir():
+        return None, {}
+    try:
+        stamp = artifact_digest(str(root))
+    except OSError:
+        return None, {}
+    if not stamp:
+        return None, {}
+    return str(root), {'root': str(root), 'digest': stamp, 'digestVersion': DIGEST_VERSION}
+
+def verify_receipt_row(state):
+    """The WS19 same-build receipt row, if it is usable: ``{'root', 'artifactDigest', 'digestVersion'}``.
+
+    The row may live either on the tool's own receipt file (beside the
+    workspace root) or, once stamped, inside the settled verification
+    receipt's ``coreFiles`` slot -- one row, two places: the apply writes
+    the file, and finalize stamps the settled one from the file (never the
+    other way). Fail-closed: an unreadable or mismatched row reads as no row.
+    """
+    if not isinstance(state, dict):
+        return None
+    recorded = (state.get('completionVerification') or {}).get('coreFiles')
+    root = (state.get('buildArtifactVerification') or {}).get('root')
+    if not isinstance(recorded, dict) or not recorded.get('artifactDigest'):
+        recorded = None
+        if root:
+            try:
+                data = json.loads((Path(root).parent / '.core-files.receipt.json')
+                                  .read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                data = None
+            row = data.get('coreFiles') if isinstance(data, dict) else None
+            if (isinstance(row, dict) and row.get('artifactDigest')
+                    and row.get('root') == root):
+                recorded = row
+    if not isinstance(recorded, dict) or not recorded.get('artifactDigest'):
+        return None
+    return {'root': recorded.get('root'),
+            'artifactDigest': recorded.get('artifactDigest'),
+            'digestVersion': recorded.get('digestVersion') or DIGEST_VERSION}
+
 def evaluate(state):
     missing=[];checks=state.get('buildChecks') or {};build_id=state.get('buildId')
     for check in REQUIRED_CHECKS:
@@ -263,6 +315,29 @@ def finalize(path,check_results=None,artifact_root=None,presentation_deps=None):
                                  'detail':'presentation runtime tools are missing (qc-completeness.sh --deps-only exited 6); closeout cannot render the presentation artifacts until they are installed'})
             if blockers:state['closeoutBlockers']=blockers
             else:state.pop('closeoutBlockers',None)
+        # WS21-f / PR 4218 F1: a WS19 own-file rewrite (core_files.py --apply)
+        # edits exactly the files this digest hashes and must read the same
+        # verification as before the rewrite: the box's settled verification
+        # receipt and the closeout both judge by buildArtifactVerification.
+        # The tool re-derives the digest of the rewrite (see its
+        # chain_digest_stamp entry point) and records it in its receipt;
+        # finalize re-stamps evidence with a row that names this artifact root
+        # and holds the fresh digest. Fail-closed: no row -> verification
+        # keeps its old bytes and any pending verdict stays pending; a row
+        # whose digest has no matching recorded digest is ignored. The
+        # inputDigest is untouched: the rewrite changes no owner input.
+        prior_evidence = state.get('buildArtifactVerification') or {}
+        prior_digest = prior_evidence.get('digest')
+        receipt_row = verify_receipt_row(state)
+        if receipt_row is not None:
+            if (prior_digest and prior_digest != receipt_row['artifactDigest']
+                    and prior_evidence.get('root') == receipt_row['root']):
+                state['buildArtifactVerification'] = {
+                    'root': receipt_row['root'],
+                    'digest': receipt_row['artifactDigest'],
+                    'digestVersion': receipt_row['digestVersion'],
+                    'inputDigest': prior_evidence.get('inputDigest'),
+                    'inputDigestVersion': prior_evidence.get('inputDigestVersion')}
         missing=evaluate(state)
         verification={'version':1,'buildId':state['buildId'],'companyId':state.get('companyId'),
                       'status':'verified' if not missing else 'pending','checkedAt':now,'unmetRequirements':missing,'inputDigest':input_digest(state),'artifactDigest':(state.get('buildArtifactVerification') or {}).get('digest')}

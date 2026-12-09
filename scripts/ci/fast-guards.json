@@ -6444,6 +6444,38 @@
   }
  },
  {
+  "name": "celebration-audio-loudness-guard",
+  "was": "celebration-audio-loudness-guard.yml",
+  "script": "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "37-zhc-closeout/scripts/test-celebration-audio-loudness.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "37-zhc-closeout/scripts/test-celebration-audio-loudness.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "row-a26-general-head-home-guard",
   "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
   "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",

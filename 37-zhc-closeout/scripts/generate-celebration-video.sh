@@ -109,6 +109,28 @@ if ! source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-closeout-state.sh
   state_set() { local tmp; tmp=$(mktemp); jq "$1" "$STATE_FILE" > "$tmp" && mv "$tmp" "$STATE_FILE"; }
 fi
 
+# ORDER 4 (2026-12-09): one normalizer, used by every path that produces or
+# sends a celebration video. -16 LUFS integrated, peak -1.5 dBTP. Returns 0 when
+# the file is at target (or has no audio / ffmpeg is missing, which is reported
+# but not fatal), 1 when a measurable render could NOT be brought to target.
+_normalize_celebration_audio() {
+  local f="$1" norm rc
+  norm="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+  if [[ ! -x "$norm" && ! -f "$norm" ]]; then
+    log "WARN" "ORDER 4: normalize-celebration-audio.sh not found next to this script -- audio NOT normalized"
+    return 1
+  fi
+  # Capture the normalizer's rc IMMEDIATELY: the `while` and the `case` below both
+  # reset pipestatus, so reading it later would read the wrong command's status.
+  bash "$norm" "$f" 2>&1 | while IFS= read -r _line; do log "INFO" "$_line"; done
+  rc=${PIPESTATUS[0]}
+  case "$rc" in
+    0) log "INFO" "ORDER 4: celebration audio at target loudness ($f)"; return 0 ;;
+    3) log "WARN" "ORDER 4: ffmpeg/ffprobe missing -- celebration audio NOT normalized; shipping as rendered"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # One KIE path: Skill 74 (upload, createTask, poll, download). See lib-kie74.sh.
 # shellcheck source=lib-kie74.sh disable=SC1090,SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-kie74.sh"
@@ -193,6 +215,10 @@ ensure_public_url() {
 _existing_video_url=$(state_get '.celebrationVideoUrl')
 if [[ -n "$_existing_video_url" && "$_existing_video_url" != "null" && -s "$LOCAL_MP4" ]]; then
   log "INFO" "celebration video already produced (url set + $LOCAL_MP4 present) -- skipping regeneration (idempotent; no paid re-spend)"
+  # ORDER 4 backfill: a video produced BEFORE the loudness step existed (the H3
+  # render at about -40 dB) sits on disk already-labelled done. Normalize it here
+  # at zero cost, not by re-spending. Already-loud files are left untouched.
+  _normalize_celebration_audio "$LOCAL_MP4" || log "WARN" "ORDER 4 backfill: existing celebration video could not be normalized; it stays at $LOCAL_MP4"
   exit 0
 fi
 
@@ -569,6 +595,14 @@ if [[ ! -s "$LOCAL_MP4" ]]; then
   log "ERROR" "downloaded video file is empty at $LOCAL_MP4"
   exit 1
 fi
+
+# ORDER 4 (2026-12-09): the H3 render came back with sound that was far too quiet
+# (mean about -40 dB). Master the audio to -16 LUFS BEFORE the file can be sent.
+# A missing ffmpeg/ffprobe, or a file with no audio, is not fatal here -- the
+# normalizer exits 3/0 and we ship the original with a recorded note; a render
+# whose audio could be measured but NOT verified leaves this step FAILING (the
+# file is untouched, the operator is told, and the gate decides). Never silent.
+_normalize_celebration_audio "$LOCAL_MP4" || log "ERROR" "ORDER 4: celebration audio could not be normalized to -16 LUFS; the un-normalized file is left at $LOCAL_MP4 -- do not report this video as phone-loud"
 
 # Soft-verify it's actually MP4 / ISO Media. We don't fail hard on this
 # because `file` may not be installed on every container - but we log it.
