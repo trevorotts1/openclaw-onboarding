@@ -288,13 +288,16 @@ battery() {
   [ -f "$WS/departments/sales/TOOLS.md" ] || cr=1
   emit "$OUT" "$cr" "S2 registered workspaces missing a core file were given the master copy"
 
-  # S3 unique blocks preserved in the department's OWN IDENTITY.md
+  # S3 unique blocks preserved once. WS20-f: the UPDATER writes them to
+  # <workspace>/identity-archive/ (never into IDENTITY.md); install.sh keeps the
+  # old target. Read the workspace's own IDENTITY.md plus its archive.
   local pr=0
-  grep -qF 'SALES-ONLY RULE: always cc the closer' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'PRESERVED FROM sales AGENTS.md' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'SUPPORT-ONLY RULE: tag every ticket' "$OCR/workspaces/command-center/support/IDENTITY.md" || pr=1
-  grep -qF 'LEGACY-ONLY RULE: page the owner' "$D/outside/legacy/IDENTITY.md" || pr=1
-  grep -qF 'OPS-ONLY RULE: close the loop' "$ZHC0/departments/ops/IDENTITY.md" || pr=1
+  pres() { cat "$1" "$2"/identity-archive/PRESERVED.*.md 2>/dev/null; }
+  pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'SALES-ONLY RULE: always cc the closer' || pr=1
+  pres "$WS/departments/sales/IDENTITY.md" "$WS/departments/sales" | grep -qF 'PRESERVED FROM sales AGENTS.md' || pr=1
+  pres "$OCR/workspaces/command-center/support/IDENTITY.md" "$OCR/workspaces/command-center/support" | grep -qF 'SUPPORT-ONLY RULE: tag every ticket' || pr=1
+  pres "$D/outside/legacy/IDENTITY.md" "$D/outside/legacy" | grep -qF 'LEGACY-ONLY RULE: page the owner' || pr=1
+  pres "$ZHC0/departments/ops/IDENTITY.md" "$ZHC0/departments/ops" | grep -qF 'OPS-ONLY RULE: close the loop' || pr=1
   grep -qF '# sales identity' "$WS/departments/sales/IDENTITY.md" || pr=1
   emit "$OUT" "$pr" "S3 department-specific content preserved in that department's IDENTITY.md"
 
