@@ -94,6 +94,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"status": "approved", "approval_id": "apr_test12345"})
             return self._send(200, {"status": "changes_requested"})
         if self.path.endswith("/resume"):
+            if STATE.get("resume_cas_conflict"):
+                # The route's other 409: CAS_CONFLICT while the card is STILL
+                # blocked. This answer did not land; it is not success.
+                return self._send(409, {"error": "concurrent write", "code": "CAS_CONFLICT"})
             if STATE["resume_conflict"]:
                 # The route's own answer when the card already left blocked.
                 return self._send(409, {"error": "Only blocked tasks can be resumed"})
@@ -117,7 +121,7 @@ class Base(unittest.TestCase):
                           CC_OWNER_QUESTIONS_URL="http://127.0.0.1:%d" % self.srv.server_port)
         STATE.update(attention={"count": 2, "items": [QUESTION_ITEM, APPROVAL_ITEM]},
                      questions=QUESTIONS, posts=[], attention_missing=False,
-                     resume_conflict=False)
+                     resume_conflict=False, resume_cas_conflict=False)
 
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
@@ -291,6 +295,29 @@ class BlockedCard(Base):
         code, out, _ = self.reply("YES T-ABC123")
         self.assertEqual(code, 0)
         self.assertIn("already moving", out)
+
+    def test_a_cas_conflict_while_still_blocked_is_not_success(self):
+        # The route's second 409: code CAS_CONFLICT, card still blocked, this
+        # answer did not land. Reporting it as success would lose the answer.
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        STATE["resume_cas_conflict"] = True
+        code, _, err = self.reply("YES T-ABC123")
+        self.assertEqual(code, 6)
+        self.assertIn("still paused", err)
+        self.assertIn("did not land", err)
+
+    def test_an_explicit_no_leaves_the_card_paused(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        code, _, err = self.reply("NO T-ABC123")
+        self.assertEqual(code, 9)
+        self.assertEqual(STATE["posts"], [])
+        self.assertIn("paused", err)
+
+    def test_a_not_yet_reply_leaves_the_card_paused(self):
+        STATE["attention"] = {"count": 1, "items": [BLOCKED_ITEM]}
+        code, _, _ = self.reply("not yet T-ABC123")
+        self.assertEqual(code, 9)
+        self.assertEqual(STATE["posts"], [])
 
 
 class Contract(Base):
