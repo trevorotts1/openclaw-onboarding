@@ -319,8 +319,9 @@ def main():
         receipt=startability(before,env,args)
         print(json.dumps(receipt));return 0 if receipt.get('ready') else 1
     resolved=None
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'shared-utils'))
+    from interview_invitation import form_admits
     if args.interview:
-        sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'shared-utils'))
         from interview_invitation import resolve_public_origin,Pending
         try:
             resolved=resolve_public_origin(before,env)
@@ -331,11 +332,18 @@ def main():
         if any(state.get(k)!=before.get(k) for k in ('companyId','tenantId','installationId','buildId')):
             receipt.update(ready=False,missing=['build identity changed during probe'])
         checked=datetime.now(timezone.utc).isoformat()
+        # LINK-E: the FORM's answer decides whether a link can be delivered.
+        # `ready` and `commandCenterTenantReady` keep their exact old contract
+        # for every consumer that gates a BUILD on the runtime; the launch
+        # stages ask `formReady` through this record instead, so a box whose
+        # persona catalog or interviewer model is not provisioned yet can still
+        # hand the client the interview link.
+        admits = form_admits(receipt)
         state['commandCenterTenantReady']=receipt['ready']
-        state['commandCenterTenantVerification']=dict(receipt,buildId=state.get('buildId'),checkedAt=checked)
+        state['commandCenterTenantVerification']=dict(receipt,buildId=state.get('buildId'),checkedAt=checked,formAdmits=admits)
         if args.interview:
-            state.setdefault('interviewLaunch',{}).update(status='prerequisites-verified' if receipt['ready'] else 'readiness-pending',providerLiveness='unverified',checkedAt=checked)
-            if receipt['ready']:
+            state.setdefault('interviewLaunch',{}).update(status='prerequisites-verified' if admits else 'readiness-pending',providerLiveness='unverified',checkedAt=checked)
+            if admits:
                 state['commandCenterPublicOrigin']={**{k:resolved[k] for k in ('origin','tenantId','companyId','installationId','protocol')},'verified':True,'checkedAt':checked}
                 state['commandCenterUrl']=resolved['origin']
                 state['commandCenterPhase6hStatus']='verified'
@@ -343,5 +351,5 @@ def main():
                 state.pop('commandCenterPublicOrigin',None)
     update(path,record)
     print(json.dumps(receipt))
-    return 0 if receipt['ready'] else 1
+    return 0 if form_admits(receipt) else 1
 if __name__=='__main__':raise SystemExit(main())

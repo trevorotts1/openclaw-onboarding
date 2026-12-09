@@ -72,6 +72,16 @@ def expected_identity(state, env):
         expected[key] = value
     return expected
 
+def form_admits(receipt):
+    """LINK-E: whether the issuer says the FORM can deliver a ticket.
+
+    One predicate for every caller that must ask the form's question and not the
+    runtime's. When the issuer states `formReady`, that is the answer; an older
+    issuer states only `ready`/`missing`, and there the old rule stands."""
+    if not isinstance(receipt,dict): return False
+    if 'formReady' in receipt: return receipt.get('formReady') is True
+    return receipt.get('ready') is True and receipt.get('missing') == []
+
 def validate_receipt(receipt, expected, host):
     if not isinstance(receipt,dict): raise Pending('readiness receipt must be an object')
     for key,value in dict(expected, host=host, protocol=PROTOCOL, stage='interview').items():
@@ -79,13 +89,17 @@ def validate_receipt(receipt, expected, host):
     # LINK-E: the issuer states what the FORM needs while `ready` keeps
     # reporting the whole runtime. When stated, formReady is the gate; when
     # absent, today's ready/missing rule stands unchanged.
-    if 'formReady' in receipt:
-        if receipt.get('formReady') is not True: raise Pending('interview form not ready')
-    elif receipt.get('ready') is not True or receipt.get('missing') != []:
-        raise Pending('interview prerequisites pending')
+    if not form_admits(receipt): raise Pending('interview form not ready')
     if type(receipt.get('interviewComplete')) is not bool: raise Pending('explicit interview completion required')
     capabilities = receipt.get('capabilities')
-    if not isinstance(capabilities,dict) or any(capabilities.get(key) is not True for key in ['state','localInterviewPrerequisites','enrollment']):
+    # LINK-E: `localInterviewPrerequisites` bundles RUNTIME setup (the
+    # interviewer model, the gateway URL). The issuer states it separately from
+    # the form's own prerequisites, so when it states `formReady` that key can
+    # no longer veto a ticket the form can deliver. `state` (readable and
+    # writable state file) and `enrollment` (signing secret plus a registry the
+    # issuer can verify) stay hard: they are the form's, not the runtime's.
+    required = ['state','enrollment'] if 'formReady' in receipt else ['state','localInterviewPrerequisites','enrollment']
+    if not isinstance(capabilities,dict) or any(capabilities.get(key) is not True for key in required):
         raise Pending('interview capability or enrollment pending')
     return receipt
 
@@ -183,9 +197,17 @@ def resolve_public_origin(state, env, fetch=None, allow_declared=False):
         if result.returncode: raise Pending('authenticated readiness transport failed')
         body, _, status = result.stdout.rstrip('\r\n').rpartition('\n')
         reject_public_redirect(status)
-        if status != '200' or len(body)>65536: raise Pending('authenticated readiness HTTP failure')
+        if len(body)>65536: raise Pending('authenticated readiness HTTP failure')
+        # LINK-E: the issuer answers HTTP 503 whenever ANY runtime prerequisite
+        # is missing — including when `formReady` is true and the invitation
+        # route would issue a ticket. Refusing the status before reading the
+        # body is what stopped a real box delivering a link its own form could
+        # deliver, while both sides' tests passed. A 503 that STATES formReady
+        # is read and judged on it; every other non-200 still refuses.
+        if status not in ('200','503'): raise Pending('authenticated readiness HTTP failure')
         try: receipt=json.loads(body)
         except ValueError: raise Pending('malformed readiness receipt') from None
+        if status=='503' and 'formReady' not in receipt: raise Pending('authenticated readiness HTTP failure')
     validate_receipt(receipt,expected,host)
     if receipt['interviewComplete']: raise Pending('interview already complete')
     if state.get('buildType') == 'standard-first' and (not isinstance(receipt.get('foundation'),dict) or receipt['foundation'].get('ready') is not True):

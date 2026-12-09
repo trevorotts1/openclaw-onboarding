@@ -153,7 +153,8 @@ class TestRosterCarriesIt(unittest.TestCase):
         state["departments"].append({"id": "quality-reliability", "name": "Quality & Reliability"})
         live = [("main", {"name": "CEO"}),
                 ("dept-quality-reliability", {"name": "Head Of Quality & Reliability"}),
-                ("dept-bugs", {"name": "Bugs"})]
+                ("dept-bugs", {"name": "Bugs"}),
+                ("dept-billing-finance", {"name": "Billing Finance"})]
         out = roster_mod.roster(state, live=live, config={}, table=TABLE,
                                 jobs=[], departments_dir=tmp)
         words = {row["name"]: row["matched"] for row in out["departments"]}
@@ -162,7 +163,13 @@ class TestRosterCarriesIt(unittest.TestCase):
         self.assertEqual(words["listings"], "industry")
         self.assertTrue(any(row.get("review") for row in out["departments"]))
         # Rule 1 stands: the reviewed row changes nothing about the plan.
-        self.assertIn("dept-bugs", out["retire_allow_list"])
+        # The folder argument is read-only: with and without it, the heads,
+        # the retire allow-list and the kept rows are identical.
+        plain = roster_mod.roster(state, live=live, config={}, table=TABLE)
+        for key in ("heads", "custom_heads", "retire_allow_list", "kept"):
+            self.assertEqual(out[key], plain[key], key)
+        # A shipped specialty agent still folds; a head never does.
+        self.assertIn("dept-billing-finance", out["retire_allow_list"])
         self.assertNotIn("dept-quality-reliability", out["retire_allow_list"])
         # JSON survives a round trip with the new field.
         blob = json.loads(json.dumps(out))
