@@ -25,8 +25,11 @@ A procedure file is a ``.md`` or ``.json`` whose bytes carry a ``^### SOP``
 heading or whose name contains ``SOP``. A file reached through a link is listed
 once, at its real path.
 
-The department folders are the eleven naming-map ids plus every real top-level
-folder that is not a shipped specialty -- a client's own custom department.
+The department folders are the ten physical department ids plus every real
+top-level folder that is neither a shipped specialty (in any client spelling)
+nor ``general`` -- a client's own custom department. A real ``general/`` folder
+is not a department: its files are judged one by one. A file of another
+department's specialty inside a department folder is a straggler too.
 ``in_home`` counts a file inside either. Owner procedures
 (``owner-procedures.md``) and anything inside a custom department are never
 moved. A file whose home cannot be decided from the shipped map is reported
@@ -34,7 +37,7 @@ moved. A file whose home cannot be decided from the shipped map is reported
 
 Exit codes: 0 nothing to do / every move proved, 1 stragglers or unknown homes
 remain, 2 refused (a precondition or a proof failed; every move of this run was
-put back), 3 usage. Python 3 standard library only. Never deletes a file.
+put back), 3 usage. Python 3 standard library only. Never deletes a file; a refused run restores the pre-run bytes and keeps any file a client wrote at an old path.
 """
 
 import argparse
@@ -113,6 +116,7 @@ class ShippedMap(object):
 
     def __init__(self):
         self.department_ids = []
+        self.groups = None
         self.specialty_home = {}
         self.by_hash = {}
         self.by_path = {}
@@ -121,25 +125,34 @@ class ShippedMap(object):
         self._load_sop_map()
 
     def _load_groups(self):
-        try:
-            spec = importlib.util.spec_from_file_location(
-                "sop_files_home_groups", str(SCRIPT_DIR / "department_groups.py"))
-            groups = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(groups)
-        except Exception:  # noqa: BLE001 - a missing map must never crash a checker
-            return
-        try:
-            self.department_ids = list(groups.department_ids())
-        except Exception:  # noqa: BLE001
-            self.department_ids = []
-        try:
-            data = groups._groups_data().get("departments") or {}
-        except Exception:  # noqa: BLE001
-            return
+        # The shared WS4 readers own the department list and the naming map. A
+        # checker that cannot read them would call every folder custom and
+        # report a clean tree (a false green), so a load failure is raised,
+        # never swallowed: main() refuses with exit 2.
+        import department_groups
+        import department_layout
+        self.groups = department_groups
+        self.department_ids = list(department_layout.physical_container_ids())
+        if not self.department_ids:
+            raise RuntimeError("department_layout returned no department ids")
+        data = department_groups._groups_data().get("departments") or {}
         for dept_id, dept in data.items():
-            for key in groups.LISTS:
+            for key in department_groups.LISTS:
                 for name in (dept.get(key) or []):
                     self.specialty_home.setdefault(str(name), dept_id)
+
+    def specialty_of(self, name):
+        """The physical department a folder/file name (any client spelling) is a
+        specialty of, or None. A department id itself is not a specialty."""
+        if not isinstance(name, str) or not name:
+            return None
+        ident = self.groups.normalise_identity(name)
+        if ident in self.department_ids or ident == "custom":
+            return None
+        home = self.groups.department_of(ident)
+        if home == "custom":
+            home = self.specialty_home.get(ident)
+        return home if home in self.department_ids else None
 
     def _load_sop_map(self):
         if not SOP_MAP_GZ.is_file():
@@ -212,9 +225,13 @@ def real_children(tree):
 def department_folders(tree):
     """(standard, custom) real top-level folders that ARE a department.
 
-    Standard: the eleven naming-map ids. A real top-level folder that is not a
-    shipped specialty (and not ``custom``) is a client's own department; its
-    files are already home and are never moved.
+    Standard: a folder named exactly one of the ten department ids.
+    Custom: ``custom``, or a real folder that is neither a ten-id folder nor a
+    shipped specialty in any client spelling (``Presentations``, ``sales-dept``,
+    ``social_media``): a client's own department, never moved. A folder whose
+    name is a shipped specialty is neither: it is the home of straggler files.
+    ``general`` has no folder of its own, so a real ``general/`` is neither
+    either: whatever is inside it is judged file by file.
 
     Never cached across a mutation: the caller reads this before and after it
     moves a file into a new department folder.
@@ -226,8 +243,10 @@ def department_folders(tree):
         name = child.name
         if name in ids:
             standard.add(name)
-        elif name != "custom" and smap.home_of(name) is not None:
-            continue  # a shipped specialty folder: the home of straggler files
+        elif name == "custom":
+            custom.add(name)
+        elif name == "general" or smap.specialty_of(name) is not None:
+            continue
         else:
             custom.add(name)
     return standard, custom
@@ -256,38 +275,65 @@ def walk_files(tree):
     return sorted((str(real), rel) for real, rel in seen.items())
 
 
+def _name_home(smap, filename):
+    """The shipped specialty's department named by a file name, or None.
+
+    The first hyphen token that is a shipped specialty decides
+    (``presentations-deck.md``); the ``sop`` prefix is never a specialty.
+    """
+    stem = filename.rsplit(".", 1)[0].lower().replace("_", "-")
+    for token in stem.split("-"):
+        if token and token != "sop":
+            home = smap.specialty_of(token)
+            if home:
+                return home
+    return None
+
+
 def classify(tree, real, rel):
-    """('in_home'|'custom'|'to_move'|'unknown', home department or None)."""
+    """('in_home'|'custom'|'to_move'|'unknown', home department or None).
+
+    ``in_home`` means the file's home IS its container: inside a department
+    folder whose own specialty the file is. A file of another department's
+    specialty inside this folder, or anything inside a real ``general/``, is a
+    straggler like any other.
+    """
     parts = rel.split("/")
     standard, custom = department_folders(tree)
-    if len(parts) > 1:
-        if parts[0] in standard:
-            return "in_home", parts[0]
-        if parts[0] in custom:
-            return "custom", parts[0]
+    smap = shipped_map()
+    if len(parts) > 1 and parts[0] in custom:
+        return "custom", parts[0]
     if parts[-1] == OWNER_PROCEDURE:
         return "custom", None  # owner procedures are never moved
-    smap = shipped_map()
-    # 1. a shipped specialty folder on the way down
+    if len(parts) > 1 and parts[0] in standard:
+        for segment in reversed(parts[1:-1]):
+            home = smap.specialty_of(segment)
+            if home and home != parts[0]:
+                return "to_move", home
+        home = _name_home(smap, parts[-1])
+        if home and home != parts[0]:
+            return "to_move", home
+        return "in_home", parts[0]
+    # 1. a shipped specialty folder on the way down (any client spelling)
     for segment in reversed(parts[:-1]):
-        home = smap.home_of(segment)
+        home = smap.specialty_of(segment)
         if home:
             return "to_move", home
     # 2. a loose file named after a shipped specialty
     if len(parts) == 1:
-        home = smap.home_of(parts[0].rsplit(".", 1)[0])
+        home = smap.specialty_of(parts[0].rsplit(".", 1)[0])
         if home:
             return "to_move", home
     # 3. a shipped map row planned at exactly this path
     home = smap.home_of_path(rel)
-    if home:
+    if home in smap.department_ids:
         return "to_move", home
     # 4. a shipped map row holding exactly these bytes
     try:
         home = smap.home_of_hash(sha256_file(real))
     except OSError:
         home = None
-    if home:
+    if home in smap.department_ids:
         return "to_move", home
     return "unknown", None
 
@@ -304,8 +350,19 @@ def plan(tree):
 
 
 def target_rel(rel, home):
-    """Where a straggler belongs: <department>/<its own tree-relative path>."""
+    """Where a straggler belongs: <department>/<its own tree-relative path>.
+
+    A file already inside the wrong department folder keeps its path below that
+    folder, so ``sales-partnerships/x/y.md`` becomes ``creative-media/x/y.md``.
+    """
+    parts = rel.split("/")
+    if len(parts) > 1 and parts[0] in _ten_ids():
+        rel = "/".join(parts[1:])
     return home + "/" + rel
+
+
+def _ten_ids():
+    return set(shipped_map().department_ids)
 
 
 # --------------------------------------------------------------------------
@@ -380,7 +437,8 @@ def manifest_rows(tree):
 
 
 def stamp():
-    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    # Millisecond part: two runs inside one second never share a manifest name.
+    return time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "%03dZ" % (int(time.time() * 1000) % 1000)
 
 
 def write_manifest(tree, out_path=None):
@@ -434,19 +492,76 @@ def _move_with_link(src, dst):
     os.replace(pending, src)
 
 
-def _undo(tree, done):
-    """Put every move of this run back, newest first. Never raises."""
+def _snapshot(path):
+    """The exact bytes and stat of a file, read before it is moved."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    st = os.stat(path)
+    return {"bytes": data, "mode": st.st_mode & 0o7777, "mtime": (st.st_atime, st.st_mtime)}
+
+
+def _missing_dirs(tree, rel):
+    """Directories above tree/rel that do not exist yet, shallowest first."""
+    out = []
+    cur = os.path.dirname(os.path.join(tree, rel))
+    while cur and cur != tree and not os.path.isdir(cur):
+        out.append(cur)
+        cur = os.path.dirname(cur)
+    return list(reversed(out))
+
+
+def _discard(path):
+    """Remove this run's own before-manifest after a refusal (its proof is spent)."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _undo(tree, done, originals, new_dirs=()):
+    """Put every move of this run back, newest first. Never raises.
+
+    Restores the PRE-RUN bytes (taken before any move) onto the old path, so a
+    byte that changed during the run is not carried back. It never overwrites
+    anything that is at the old path now: a real file there is client work, and
+    the pre-run bytes go beside it as ``<name>.sop-files-restored`` instead.
+    """
     for row in reversed(done):
         src = os.path.join(tree, row["path_before"])
         dst = os.path.join(tree, row["path_after"])
+        snap = originals.get(row["path_before"])
         try:
             if os.path.islink(src):
                 os.unlink(src)
-            if os.path.isfile(dst):
-                os.makedirs(os.path.dirname(src), exist_ok=True)
-                shutil.move(dst, src)
+            target = src
+            if os.path.lexists(src):
+                target = src + ".sop-files-restored"
+                n = 1
+                while os.path.lexists(target):
+                    n += 1
+                    target = "%s.sop-files-restored.%d" % (src, n)
+                print("UNDO KEPT %s: a real file is at the old path (client work); "
+                      "the pre-run bytes are at %s" % (row["path_before"],
+                                                       os.path.relpath(target, tree)),
+                      file=sys.stderr)
+            if snap is not None:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "xb") as fh:
+                    fh.write(snap["bytes"])
+                os.chmod(target, snap["mode"])
+                os.utime(target, snap["mtime"])
+                if os.path.isfile(dst) and not os.path.islink(dst):
+                    os.unlink(dst)
+            elif os.path.isfile(dst) and not os.path.islink(dst):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.move(dst, target)
         except OSError as exc:
             print("UNDO FAILED %s: %s" % (row["path_before"], exc), file=sys.stderr)
+    for path in reversed(list(new_dirs)):
+        try:
+            os.rmdir(path)  # only the directories this run created, only if empty
+        except OSError:
+            pass
 
 
 # --------------------------------------------------------------------------
@@ -532,6 +647,18 @@ def do_apply(tree):
         return 1 if unknown else 0
 
     manifest_before, _ = write_manifest(tree)
+    originals, new_dirs = {}, []
+    try:
+        for rel, target in moves:
+            originals[rel] = _snapshot(os.path.join(tree, rel))
+            for d in _missing_dirs(tree, target):
+                if d not in new_dirs:
+                    new_dirs.append(d)
+    except OSError as exc:
+        _discard(manifest_before)
+        print("SOP-FILES-APPLY: refused, cannot read a file before the move: %s" % exc,
+              file=sys.stderr)
+        return 2
     done = []
     try:
         for rel, target in moves:
@@ -539,8 +666,9 @@ def do_apply(tree):
             done.append({"path_before": rel, "path_after": target,
                          "sha256": before[rel]["sha256"],
                          "sop_headings": before[rel]["sop_headings"]})
-    except OSError as exc:
-        _undo(tree, done)
+    except (OSError, shutil.Error) as exc:
+        _undo(tree, done, originals, new_dirs)
+        _discard(manifest_before)
         print("SOP-FILES-APPLY: refused moved=%d put back: %s" % (len(done), exc), file=sys.stderr)
         return 2
 
@@ -572,21 +700,58 @@ def do_apply(tree):
             problems.append("LOST %s (its bytes are gone from the tree)" % rel)
 
     if problems:
-        _undo(tree, done)
+        _undo(tree, done, originals, new_dirs)
+        _discard(manifest_before)
         print("SOP-FILES-APPLY: refused moved=%d put back" % len(done), file=sys.stderr)
         for line in problems:
             print("MISMATCH " + line, file=sys.stderr)
         return 2
 
+    receipt_path = os.path.join(tree, RECEIPT_NAME)
+    spare_manifests = set()
     receipt = {
         "tool": "sop_files_home.py",
         "tree": tree,
         "applied_at": stamp(),
         "manifest_before": manifest_before,
-        "moved": done,
+        "moved": list(done),
         "unknown_home": unknown,
+        "runs": 1,
     }
-    write_json(os.path.join(tree, RECEIPT_NAME), receipt)
+    # A later run must never erase what an earlier run moved: every move of the
+    # previous receipt that still stands stays in front, and the FIRST run's
+    # before-manifest stays the proof the rollback checks against.
+    if os.path.lexists(receipt_path):
+        try:
+            with open(receipt_path, encoding="utf-8") as fh:
+                previous = json.load(fh)
+            this_run = {row["path_before"] for row in done}
+            carried = []
+            for row in previous.get("moved") or []:
+                src = os.path.join(tree, row["path_before"])
+                dst = os.path.join(tree, row["path_after"])
+                if row["path_before"] in this_run:
+                    continue
+                if os.path.islink(src) and os.path.isfile(dst) and not os.path.islink(dst):
+                    carried.append(row)
+            if previous.get("manifest_before"):
+                if carried:
+                    receipt["manifest_before"] = previous["manifest_before"]
+                else:
+                    spare_manifests.add(previous["manifest_before"])
+            receipt["moved"] = carried + list(done)
+            receipt["runs"] = (previous.get("runs") or 1) + 1
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            # Never overwrite a receipt we cannot read: its moves could be lost.
+            _undo(tree, done, originals, new_dirs)
+            _discard(manifest_before)
+            print("SOP-FILES-APPLY: refused, the existing receipt is unreadable (%s); "
+                  "moves put back" % exc, file=sys.stderr)
+            return 2
+    write_json(receipt_path, receipt)
+    spare_manifests.add(manifest_before)
+    for path in spare_manifests - {receipt["manifest_before"]}:
+        _discard(path)
     print("SOP-FILES-APPLY: moved=%d unknown_home=%d receipt=%s"
           % (len(done), len(unknown), os.path.join(tree, RECEIPT_NAME)))
     for row in done:
@@ -636,6 +801,14 @@ def do_rollback(tree):
                 problems.append("MANIFEST MISSING %s" % row["path"])
             elif row.get("sha256") and sha256_file(path) != row["sha256"]:
                 problems.append("MANIFEST BYTES %s" % row["path"])
+    else:
+        # A rollback that cannot prove the before state proves nothing: refuse,
+        # never skip the proof and exit 0.
+        problems.append("MANIFEST UNREADABLE (the before manifest %s is not there)" % manifest)
+    for row in rows:
+        if os.path.islink(os.path.join(tree, row["path_before"])):
+            problems.append("STILL MOVED %s (this move of the receipt still stands)"
+                            % row["path_before"])
     if problems:
         print("ROLLBACK refused restored=%d" % len(restored), file=sys.stderr)
         for line in problems:
@@ -680,6 +853,14 @@ def main(argv=None):
     if not trees:
         print("sop_files_home: no departments tree found", file=sys.stderr)
         return 3
+
+    try:
+        if not (args.manifest or args.rollback):
+            shipped_map()
+    except Exception as exc:  # noqa: BLE001 - a checker that cannot see departments must not report clean
+        print("sop_files_home: refused, cannot read the department naming map: %s" % exc,
+              file=sys.stderr)
+        return 2
 
     rc = 0
     for tree in trees:

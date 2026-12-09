@@ -148,6 +148,8 @@ class TestByteChangeCaught(Base):
             self.assertFalse((self.root / rel).is_symlink(), "%s must be real again" % rel)
         self.assertFalse((self.root / sop.RECEIPT_NAME).exists(),
                          "a refused run writes no receipt")
+        self.assertEqual(sorted(p.name for p in self.root.rglob(".sop-files-*")),
+                         [], "a refused run leaves no tool artifacts (h2.1)")
 
 
 class TestCustomDepartment(Base):
@@ -241,8 +243,166 @@ class TestRollback(Base):
         self.assertIn("BYTES", out)
 
 
+class TestShippedSpellings(Base):
+    """F1+F2: the checker sees the ten departments, their alias spellings, a
+    general tree, and files whose container is not their home. These fail on
+    the shipped build (its department_ids is always []), pass after the fix."""
+
+    def test_f1_alias_spellings_of_specialty_folders_move(self):
+        for name in ("Presentations/deck.md", "Sales/pitch.md", "social_media/post.md",
+                     "dept-sales/rep.md", "misc-docs/notes.md", "creative-media/ok.md"):
+            self.write(name, "### SOP 1\nbody of %s\n" % name)
+        rc, out = self.check()
+        self.assertIn("WOULD MOVE Presentations/deck.md -> creative-media/Presentations/deck.md", out)
+        self.assertIn("WOULD MOVE Sales/pitch.md -> sales-partnerships/Sales/pitch.md", out)
+        self.assertIn("WOULD MOVE social_media/post.md -> marketing-growth/social_media/post.md", out)
+        self.assertIn("WOULD MOVE dept-sales/rep.md -> sales-partnerships/dept-sales/rep.md", out)
+        self.assertNotIn("misc-docs", out, "a client's own folder is custom: never moved, never flagged")
+        self.assertIn("in_home=2", out)
+
+    def test_f2_general_tree_files_are_seen(self):
+        self.write("general/billing-runbook.md", "### SOP 1\nrunbook\n")
+        self.write("creative-media/ok.md", "### SOP 1\nfine\n")
+        rc, out = self.check()
+        self.assertIn("UNKNOWN-HOME general/billing-runbook.md", out)
+        self.assertIn("unknown_home=1", out)
+        self.assertEqual(rc, 1)
+
+    def test_f2_general_file_of_another_specialty_moves(self):
+        self.write("general/graphics/one.md", "### SOP 1\nbody\n")
+        rc, out = self.check()
+        self.assertIn("WOULD MOVE general/graphics/one.md", out,
+                      "the general tree is real, but the file inside it is a straggler")
+
+    def test_f2_file_in_wrong_department_moves(self):
+        self.write("quality-reliability/bugs/sop-uptime-graphics.md", "### SOP 1\nbody\n")
+        rc, out = self.check()
+        self.assertIn("WOULD MOVE quality-reliability/bugs/sop-uptime-graphics.md", out)
+
+
+class TestUndoKeepsClientWrites(Base):
+    """F3+F4: the undo destroys nothing and restores pre-run bytes on disk.
+
+    h2's mock cannot see a real mid-run write; these tests make the real one
+    on the real disk (through the very move the tool performs)."""
+
+    def _apply_with(self, after_move, hook_real):
+        real_move = sop._move_with_link
+
+        def hooked(src, dst):
+            real_move(src, dst)
+            after_move(src, dst)
+
+        sop._move_with_link = hooked
+        try:
+            return self.apply()
+        finally:
+            sop._move_with_link = real_move
+
+    def test_f3_a_real_file_written_mid_run_is_kept(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        before = tree_files(self.root)
+        moved = {"n": 0}
+        real = sop._move_with_link
+
+        def client_write(src, dst):
+            moved["n"] += 1
+            if moved["n"] == 1:
+                pathlib.Path(src).unlink()
+                pathlib.Path(src).write_text("### SOP 1\nCLIENT WORK\n", encoding="utf-8")
+
+        rc, out = self._apply_with(client_write, real)
+        self.assertEqual(rc, 2, "the proof must refuse; got %d\n%s" % (rc, out))
+        new_file = self.root / "graphics/one.md"
+        self.assertTrue(new_file.is_file(), "the client's file must survive")
+        self.assertIn("CLIENT WORK", new_file.read_text(encoding="utf-8"))
+        self.assertTrue((self.root / "graphics/one.md.sop-files-restored").is_file(),
+                        "the moved file comes back beside it")
+        self.assertEqual(tree_files(self.root)["video/two.md"], before["video/two.md"])
+        rc, out = self.check()
+        self.assertEqual(rc, 1, "the stragglers are still stragglers after a refusal")
+
+    def test_f4_a_real_byte_change_is_caught_and_the_pre_run_bytes_come_back(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        self.write("podcast/three.md", "### SOP 1\nbody of podcast/three.md\n")
+        before = tree_files(self.root)
+        moved = {"n": 0}
+
+        def corrupt(src, dst):
+            moved["n"] += 1
+            if moved["n"] == 2:
+                data = bytearray(pathlib.Path(dst).read_bytes())
+                for i, b in enumerate(data):
+                    if b == ord("b"):
+                        data[i] = ord("B")
+                        break
+                pathlib.Path(dst).write_bytes(bytes(data))
+
+        rc, out = self._apply_with(corrupt, sop._move_with_link)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("MISMATCH", out)
+        self.assertEqual(tree_files(self.root), before,
+                         "every byte is back, the changed new-path file is gone")
+        for rel in before:
+            self.assertFalse((self.root / rel).is_symlink())
+
+    def test_refused_run_leaves_no_tool_artifacts(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+
+        def corrupt(src, dst):
+            pathlib.Path(dst).write_text("### SOP 1\nCHANGED\n", encoding="utf-8")
+
+        rc, out = self._apply_with(corrupt, sop._move_with_link)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(sorted(p.name for p in self.root.rglob(".sop-files-*")),
+                         [], "a refused run leaves nothing of the tool in the tree")
+
+
+class TestReceiptMerge(Base):
+    """F5: a second run carries every still-standing move of the first; the
+    rollback of the receipt refuses to exit 0 while any of them stands."""
+
+    def test_f5_second_run_receipt_holds_both_runs(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.apply()
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        self.apply()
+        receipt = json.loads((self.root / sop.RECEIPT_NAME).read_text(encoding="utf-8"))
+        rows = [r["path_before"] for r in receipt["moved"]]
+        self.assertIn("graphics/one.md", rows, "run 1's move is still in the receipt")
+        self.assertIn("video/two.md", rows)
+        self.assertEqual(receipt.get("runs"), 2)
+
+    def test_f5_rollback_refuses_a_tampered_second_run(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.apply()
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        self.apply()
+        receipt = json.loads((self.root / sop.RECEIPT_NAME).read_text(encoding="utf-8"))
+        tampered = [r["path_after"] for r in receipt["moved"]
+                    if r["path_before"] == "video/two.md"][0]
+        (self.root / tampered).write_text("### SOP 1\nTAMPERED\n", encoding="utf-8")
+        rc, out = self.run_mode("--rollback")
+        self.assertEqual(rc, 2, out)
+
+    def test_f5_stale_moves_are_not_carried_after_a_real_rollback(self):
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.apply()
+        rc, out = self.run_mode("--rollback")
+        self.assertEqual(rc, 0, out)
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        self.apply()
+        receipt = json.loads((self.root / sop.RECEIPT_NAME).read_text(encoding="utf-8"))
+        rows = [r["path_before"] for r in receipt["moved"]]
+        self.assertEqual(sorted(rows), ["graphics/one.md", "video/two.md"],
+                         "each standing move is in the receipt exactly once")
+
+
 class TestPlacement(unittest.TestCase):
     """h7: a shipped procedure outside department-groups/ is named and fails."""
+
 
     SHIPPED = "23-ai-workforce-blueprint/department-groups/creative-media/one.md"
     LOOSE = "23-ai-workforce-blueprint/templates/role-library/creative-media/one.md"
