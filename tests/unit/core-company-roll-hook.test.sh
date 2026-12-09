@@ -58,13 +58,18 @@ case "${1:-} ${2:-}" in
 import json, os, sys
 box = os.environ["OC_FAKE_BOX"]
 params = json.loads(sys.argv[1])
+if not isinstance(params, dict) or "agentId" not in params:
+    # the real gateway answers exactly this, and removes nothing
+    print("Gateway call failed: invalid agents.delete params: must have required property 'agentId'")
+    raise SystemExit(1)
 path = os.path.join(box, "openclaw.json")
 cfg = json.load(open(path))
 entries = (cfg.get("agents") or {}).get("entries") or {}
-if params.get("id") in entries:
-    del entries[params["id"]]
+if params.get("agentId") in entries:
+    del entries[params["agentId"]]
     json.dump(cfg, open(path, "w"), indent=2)
-    print("deleted"); raise SystemExit(0)
+    print("{\"ok\": true, \"agentId\": \"%s\"}" % params["agentId"])
+    raise SystemExit(0)
 print("no such agent"); raise SystemExit(1)
 ' "${5:-{\}}" ; exit $? ;;
       *) echo "unknown method: $method" >&2; exit 2 ;;

@@ -66,6 +66,7 @@ on:
       - tests/unit/orchestrator-phase5-deferred-receipt.test.py
       - tests/unit/persona-fleet-index-verify.test.py
       - tests/unit/persona-embedding-drift-probe.test.py
+      - tests/unit/persona-index-missing-fill.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
@@ -118,6 +119,7 @@ on:
       - tests/unit/orchestrator-phase5-deferred-receipt.test.py
       - tests/unit/persona-fleet-index-verify.test.py
       - tests/unit/persona-embedding-drift-probe.test.py
+      - tests/unit/persona-index-missing-fill.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
@@ -237,6 +239,15 @@ jobs:
 
       - name: persona_embedding_drift_probe (one operator card per run, fleet_refresh_runner wiring)
         run: python3 tests/unit/persona-embedding-drift-probe.test.py -v
+
+      # D5: a local-Ollama index could never gain a missing persona (the
+      # section indexer was Gemini-only and --reembed-local only rewrites
+      # existing rows), so 17 of 105 personas had no search data on the Mac.
+      # --missing-only indexes exactly the gap and touches nothing else.
+      - name: "Persona index --missing-only fill (D5: every persona findable)"
+        run: |
+          python3 -m pip install --quiet numpy
+          python3 tests/unit/persona-index-missing-fill.test.py -v
 
       - name: publish-personas-to-fleet.sh end-to-end (triad + index-verify gate + rollback)
         run: |
