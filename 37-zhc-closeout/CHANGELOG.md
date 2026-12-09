@@ -1,4 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - Celebration video loudness (DEC9 order 4)
+
+- The celebration video had sound but was far too quiet (mean -40 dB). New `scripts/lib-celebration-loudness.sh` measures program loudness and, when outside -18..-14 LUFS, re-encodes to EBU R128 -16 LUFS / -1.5 dBTP (two-pass loudnorm, single-pass fallback) with the video stream copied, so picture bytes never change. Idempotent (in-band files are not re-encoded); silent tracks are never amplified; no audio, no ffmpeg, or an encode failure is a warning and never blocks the closeout.
+- Wired at every point a video reaches the owner: `generate-celebration-video.sh` (fresh render), `upload-ghl-media.sh` (durable public GHL copy), `send-telegram-celebration.sh` slot 4 (pre-fix renders and `--redeliver`).
+- `scripts/test-celebration-loudness.sh`: L1 lift into band, L2 video stream md5 identical, L3 idempotent second call, L4 silence untouched, L5 no-audio untouched, L6 all three entry points wired. Wired into `.github/workflows/qc-static.yml` with `ZHC_LOUDNESS_TEST_REQUIRE_FFMPEG=1` so a missing ffmpeg is a red, never a silent skip.
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
