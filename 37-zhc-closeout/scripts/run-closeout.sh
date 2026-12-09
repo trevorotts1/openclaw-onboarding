@@ -263,6 +263,24 @@ _zhc_stage_send() {
   export ZHC_GHL_MEDIA_URL="$(state_get '.ghlMediaLibraryUrl')"
   _s=$(state_get '.closeoutStatus')
   _r=$(state_get '.closeoutFailureReason')
+  # DEC9 order L6 ("Supplied sound if H3 is silent", decision 4). The H3 text and
+  # image routes declare native_audio:false and the supplied clip is empty by
+  # default, so a film rendered on those routes has no sound track. MEASURE the
+  # local file before every send and, only when it is SILENT, mux the bundled
+  # celebration clip under the picture (video copied, picture never re-encoded).
+  # An audible film is left byte-untouched. This is the one funnel every send
+  # goes through (stage one, stage two, --redeliver), so it covers old renders.
+  # A silent film that cannot be given sound is named; it is never sent as if it
+  # had sound.
+  local _vl; _vl=$(state_get '.celebrationVideoLocalPath')
+  if [[ -n "$_vl" && "$_vl" != "null" && -s "$_vl" ]]; then
+    local _snd_out _snd_rc=0
+    _snd_out="$(bash "$SKILL_DIR/scripts/ensure-celebration-sound.sh" "$_vl" 2>&1)" || _snd_rc=$?
+    log "$( [[ "$_snd_rc" == 0 ]] && echo INFO || echo ERROR )" "delivery[$_why]: celebration sound: $_snd_out"
+    if [[ "$_snd_out" == STATUS=silent* ]]; then
+      log "ERROR" "delivery[$_why]: the celebration video has no audible sound and could not be given any; it must not be reported as having sound"
+    fi
+  fi
   # The sender must read the SAME state file this process resolved from the env.
   export ZHC_STATE_FILE="$STATE_FILE"
   log "INFO" "delivery[$_why]: running slot-idempotent sender"

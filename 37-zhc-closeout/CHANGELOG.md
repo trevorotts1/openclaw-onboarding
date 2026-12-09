@@ -1,4 +1,11 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
+
+- The registry records `native_audio: false` for `minimax-h3/text-to-video` and `minimax-h3/image-to-video`, and the supplied clip (`ZHC_CELEBRATION_AUDIO_URL`) is empty by default — so a film rendered on those routes lands with no sound track at all. New `scripts/ensure-celebration-sound.sh` MEASURES the produced MP4 with ffmpeg (no audio stream, or peak at/below -50 dB = silent) and, **only when it is silent**, muxes the bundled `assets/celebration-clip.mp3` under the existing picture. The video stream is copied (`-c:v copy`), never re-encoded and never regenerated; the supplied clip is 8 s, inside the H3 15 s reference-audio limit.
+- `run-closeout.sh` `_zhc_stage_send`: measures and supplies sound before every send. That one funnel covers stage one, stage two and `--redeliver`, so a film produced before this step existed is fixed at zero cost on the next send.
+- An **audible** film is left byte-identical (measured, not assumed). A silent film that cannot be given sound is logged as an ERROR and named — it is never sent or reported as if it had sound.
+- `scripts/test-celebration-supplied-sound.sh`: 22 checks on real ffmpeg fixtures — no-audio film gets sound, the -91 dB "H3 silent" shape gets sound, the picture codec is unchanged, an audible film is byte-identical, `--check` never writes, a missing clip exits 1 with the original byte-identical, the funnel orders the sound step before the sender, and the bundled clip is audible and inside the 15 s limit. On `main`'s tree 8 of these fail (tool, clip and call site absent) — the test discriminates.
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
