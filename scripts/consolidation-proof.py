@@ -2595,10 +2595,11 @@ def do_verify(args):
         print("NOTE %s: %s" % (row.id, row.detail))
 
     if failed:
-        extra = len(unread)
-        print("CONSOLIDATION-PROOF: NOT CONSOLIDATED (%d reasons%s)"
-              % (len(failed) + extra,
-                 (", %d unread listed above" % extra) if extra else ""))
+        # The spec freezes this line: reasons, nothing appended. Unread checks
+        # are already listed above by id and are counted as reasons, so a box
+        # with both still reports one honest count.
+        print("CONSOLIDATION-PROOF: NOT CONSOLIDATED (%d reasons)"
+              % (len(failed) + len(unread)))
         return 1
 
     if unread:
