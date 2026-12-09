@@ -77,7 +77,8 @@ def save(path, value):
 
 args = sys.argv[1:]
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
-    # The real build (OpenClaw 2026.12.5) prints usage only: no method names.
+    # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
+    # while still offering `openclaw agents delete` (handled below).
     print("Usage: openclaw gateway call [options] <method>")
     raise SystemExit(0)
 if args[:2] == ["gateway", "call"] and len(args) >= 3:
@@ -92,7 +93,13 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
             raise SystemExit(1)
         cfg = load(CFG)
         entries = (cfg.get("agents") or {}).get("entries") or {}
+        # The real schema is {agentId: NonEmptyString, deleteFiles?: bool}.
+        # A caller sending {"id": ...} gets invalid params, exactly like the
+        # live gateway. Never fall back to "id": that masked a real defect.
         agent = params.get("agentId")
+        if not agent:
+            print("invalid params: agentId required")
+            raise SystemExit(1)
         if agent not in entries:
             print("not found")
             raise SystemExit(1)
@@ -106,6 +113,26 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
             save(JOBS, jobs)
         print("deleted")
         raise SystemExit(0)
+if args[:2] == ["agents", "delete"] and "--help" in args:
+    print("usage: openclaw agents delete [options] <id>\\n  --force  --json")
+    raise SystemExit(0)
+if args[:2] == ["agents", "delete"] and len(args) >= 3:
+    agent = args[2]
+    cfg = load(CFG)
+    entries = (cfg.get("agents") or {}).get("entries") or {}
+    if agent not in entries:
+        print("no such agent")
+        raise SystemExit(1)
+    del entries[agent]
+    cfg["bindings"] = [b for b in (cfg.get("bindings") or [])
+                       if str(b.get("agentId") or "") != agent]
+    save(CFG, cfg)
+    if JOBS and os.path.isfile(JOBS):
+        jobs = load(JOBS)
+        jobs = [j for j in jobs if str(j.get("agent") or j.get("agentId") or "") != agent]
+        save(JOBS, jobs)
+    print(json.dumps({"ok": True, "agentId": agent}))
+    raise SystemExit(0)
 if args[:2] == ["agents", "list"]:
     cfg = load(CFG)
     rows = [dict(v, id=k) for k, v in ((cfg.get("agents") or {}).get("entries") or {}).items()]
@@ -169,6 +196,11 @@ def key_order(path):
     raw = Path(path).read_text(encoding="utf-8")
     value = json.loads(raw)
     return list(value.keys())
+
+
+def roster_kept():
+    """The ids kept by name for one release (A1: they survive every fold)."""
+    return ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
 
 
 def build_tree(root, stub_dir):
@@ -631,7 +663,7 @@ class Converter(unittest.TestCase):
         personas. This asserts the files exist and name the department's
         procedure and persona duties.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c17")
         self.set_jobs(self.jobs())
         proc = self.run_conv(root, "--apply", "--phase", "add")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -695,6 +727,69 @@ class Converter(unittest.TestCase):
                          "the restored entry is not the one recorded")
         self.assertEqual(self.bindings(root), before_bindings)
 
+
+    # ── c16 (A1) ────────────────────────────────────────────────────────────
+    def test_c16_a_client_box_ends_at_about_fifteen_agents(self):
+        """A1: "about 15 agents per box, a core group of agents not 50".
+
+        Two defects stopped this on every real box, both measured on the
+        operator Mac's own OpenClaw 2026.12.5 build on 2026-12-09:
+
+        (1) ``_proof_agents_delete`` read ``openclaw gateway call --help`` for
+            the string ``agents.delete``. The real build prints only
+            ``health/status/system-presence/cron.*`` there, so every box was
+            ``retire-pending reason=unsupported`` forever and no agent moved.
+        (2) ``gateway_delete`` sent ``{"id": ...}``; the real gateway schema is
+            ``{agentId: NonEmptyString, deleteFiles?: boolean}``, so every
+            delete call was invalid params.
+
+        The stub now mirrors both facts (no ``agents.delete`` in
+        ``gateway call --help``; ``agentId`` required; ``openclaw agents
+        delete`` exists), so the test goes RED on main and GREEN on the branch.
+        """
+        root = self.copy_tree("c16")
+        self.set_jobs([])
+        # A client-shaped box: no operator desk, no client-only dept- agents,
+        # only shipped specialties — 16 agents plus 3 kept by name.
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        entries = cfg["agents"]["entries"]
+        for drop in ("buzz", "dept-rescue-rangers", "dept-zebra"):
+            entries.pop(drop, None)
+        keep = set(roster_kept()) | {"main", "dept-general-task"}
+        sys.path.insert(0, str(HERE))
+        import core_roster
+        shipped = core_roster.shipped_agent_ids()
+        for agent_id in list(entries):
+            if agent_id.startswith("dept-") and agent_id not in shipped and agent_id not in keep:
+                entries.pop(agent_id)
+        cfg["bindings"] = [b for b in cfg.get("bindings") or []
+                           if b.get("agentId") in entries]
+        write_json(cfg_path, cfg)
+        start = len(entries)
+        self.assertGreater(start, 15, "the fixture starts bigger than a core company")
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        line = self.last_status(proc)
+        self.assertIn("STATUS=consolidated", line, proc.stdout)
+        after = self.entries(root)
+        self.assertEqual(len(after), 15,
+                         "A1: a client box must end at about 15 agents, got %d: %s"
+                         % (len(after), sorted(after)))
+        for agent_id in sorted(after):
+            self.assertTrue(
+                agent_id == "main" or agent_id == "dept-general-task"
+                or agent_id in roster_kept()
+                or agent_id in {h["id"] for h in core_roster.roster(
+                    json.loads((root / "workspace" / ".workforce-build-state.json")
+                               .read_text()), config=cfg)["heads"]},
+                "A1: leftover agent %s is not a head, the CEO or a kept agent" % agent_id)
+        # The two defects, directly: the delete happened through a path the
+        # real build offers, and the gateway call carried agentId.
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        self.assertTrue(receipt.get("retired"))
+        self.assertTrue(all(r.get("done") for r in receipt["retired"]))
 
     # ── c4 ──────────────────────────────────────────────────────────────────
     def grow_to(self, root, target):
