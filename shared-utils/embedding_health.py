@@ -656,6 +656,111 @@ def _read_memory_stamp(openclaw_root: Path) -> Optional[dict]:
     return None
 
 
+# DEC 8 WS14-a (audit row 8): the persona leg used to read only the index STAMP,
+# so an index holding 88 of 105 personas still reported `overall: pass`. These
+# helpers count which personas are actually IN the index against the keys of
+# persona-categories.json; any gap makes leg-b fail and names the missing ids.
+PERSONA_CATEGORIES_RELATIVE_CANDIDATES = (
+    ("workspace", "data", "coaching-personas", "persona-categories.json"),
+    ("workspace", "coaching-personas", "persona-categories.json"),
+)
+
+def _read_persona_categories_keys(openclaw_root: Path) -> list[str]:
+    """Return the persona slugs (keys of .personas) persona-categories.json declares
+    for THIS box, or [] when no copy is readable. Resolution mirrors
+    shared-utils/resolve_persona_categories_path.py; PERSONA_CATEGORIES overrides.
+    Deliberately box-local only: the repository's shipped seed is not this box's
+    declaration, so it is never used as the denominator."""
+    candidates: list[Path] = []
+    env_override = os.environ.get("PERSONA_CATEGORIES", "").strip()
+    if env_override:
+        candidates.append(Path(env_override))
+    for parts in PERSONA_CATEGORIES_RELATIVE_CANDIDATES:
+        candidates.append(openclaw_root.joinpath(*parts))
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            data = json.loads(path.read_text())
+            personas = data.get("personas") if isinstance(data, dict) else None
+            if isinstance(personas, dict) and personas:
+                return sorted(personas.keys())
+        except Exception:
+            continue
+    return []
+
+def _persona_index_db_candidates(openclaw_root: Path) -> list[Path]:
+    """The persona index files embedding_engine.search() reads, in order."""
+    return [
+        openclaw_root / "workspace" / "data" / "coaching-personas" / "gemini-index.sqlite",
+        Path("/data/.openclaw/workspace/data/coaching-personas/gemini-index.sqlite"),
+    ]
+
+def _persona_ids_in_index(db: Path) -> Optional[set[str]]:
+    """Distinct persona slugs present in one index DB, or None when it cannot be read.
+
+    Two id shapes share the table: section rows carry persona_id (= folder slug,
+    gemini-section-indexer.py) and legacy chunk rows carry only file_path
+    (.../coaching-personas/personas/<slug>/persona-blueprint.md). A persona is
+    covered when it is found by either, never by count of rows. Opened mode=ro:
+    a health check never writes (WAL sidecars included) on a client box."""
+    from urllib.parse import quote
+    try:
+        con = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return None
+    try:
+        cur = con.cursor()
+        cols = {r[1] for r in cur.execute("PRAGMA table_info(embeddings)")}
+        found: set[str] = set()
+        if "persona_id" in cols:
+            for (pid,) in cur.execute(
+                "SELECT DISTINCT persona_id FROM embeddings "
+                "WHERE persona_id IS NOT NULL AND persona_id != ''"
+            ):
+                found.add(str(pid))
+        for (fp,) in cur.execute(
+            "SELECT DISTINCT file_path FROM embeddings "
+            "WHERE file_path LIKE '%coaching-personas/personas/%' AND file_path IS NOT NULL"
+        ):
+            try:
+                name = Path(str(fp)).parent.name
+            except Exception:
+                continue
+            if name and name != "personas":
+                found.add(name)
+        return found
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+def _persona_coverage(openclaw_root: Path) -> Optional[dict]:
+    """persona_coverage for THIS box: {have, want, missing, source}.
+
+    Returns None when the question cannot be answered honestly (no readable
+    persona-categories.json, or no readable index) — callers must then leave the
+    verdict exactly as the legacy legs left it, never turn a silence into a pass."""
+    want_ids = _read_persona_categories_keys(openclaw_root)
+    if not want_ids:
+        return None
+    for db in _persona_index_db_candidates(openclaw_root):
+        if not db.is_file():
+            continue
+        have_ids = _persona_ids_in_index(db)
+        if have_ids is None:
+            continue
+        missing = sorted(set(want_ids) - have_ids)
+        return {
+            "have": len(set(want_ids) & have_ids),
+            "want": len(want_ids),
+            "missing": missing,
+            "indexed_distinct": len(have_ids),
+            "source": str(db),
+        }
+    return None
+
+
 def _read_gemini_index_stamp(openclaw_root: Path) -> Optional[dict]:
     """
     Read the persona embedding index's provider/model/dim stamp.
@@ -1341,6 +1446,34 @@ def check_memory_search_index(
     return res
 
 
+def _apply_persona_coverage(res: dict, openclaw_root: Path, lbl: str) -> None:
+    """Leg (b) coverage: every persona declared in persona-categories.json must be
+    IN the index (WS14-a). A gap is `persona_coverage: <have>/<want>` with the
+    missing ids named, sets needs_reindex, and makes the index's verdict not pass."""
+    cov = _persona_coverage(openclaw_root)
+    if cov is None:
+        res["persona_coverage"] = None
+        return
+    res["persona_coverage"] = f"{cov['have']}/{cov['want']}"
+    res["persona_coverage_detail"] = cov
+    if cov["missing"]:
+        res["needs_reindex"] = True
+        res["persona_coverage_ok"] = False
+        shown = ", ".join(cov["missing"][:25])
+        if len(cov["missing"]) > 25:
+            shown += f", and {len(cov['missing']) - 25} more"
+        msg = (
+            f"{lbl} leg-b persona_coverage: {cov['have']}/{cov['want']} — "
+            f"{len(cov['missing'])} persona(s) declared in persona-categories.json have "
+            f"no vector in {cov['source']}: {shown}"
+        )
+        res["errors"].append(msg)
+        _err(msg)
+    else:
+        res["persona_coverage_ok"] = True
+        _ok(f"{lbl} leg-b persona_coverage: {cov['have']}/{cov['want']} — every declared persona is indexed")
+
+
 def check_persona_gemini_index(
     openclaw_root: Path,
     openclaw_json: dict,
@@ -1380,6 +1513,8 @@ def check_persona_gemini_index(
               f"{'present' if fb_present else 'ABSENT'}; own Google key "
               f"{'present' if fb_key else 'ABSENT'} -> persona selection with "
               f"Ollama down uses {'Gemini' if fb_present and fb_key else 'keyword'}")
+        # DEC 8 WS14-a: a stamp is not coverage — 88 of 105 personas is not a pass.
+        _apply_persona_coverage(res, openclaw_root, LBL)
         res["pass"] = (res["leg_a_provider_capable"] and res["leg_a_smoke"] is True
                        and res["leg_b_stamp_match"] and res["leg_c_generative_not_embedding"]
                        and not res["needs_reindex"])
@@ -1492,6 +1627,9 @@ def check_persona_gemini_index(
             _ok(f"{LBL} leg-c: no Ollama stamp on gemini-index — correct")
     else:
         _ok(f"{LBL} leg-c: generative provider not confused with embedding provider")
+
+    # ── Leg (b) coverage: every declared persona must be in the index (WS14-a) ──
+    _apply_persona_coverage(res, openclaw_root, LBL)
 
     # ── Overall ────────────────────────────────────────────────────────────────
     res["pass"] = (
