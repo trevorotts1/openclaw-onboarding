@@ -19,3 +19,9 @@ set -e
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards celebration-audio-loudness-guard: step \"celebration audio loudness (ORDER 4)\" failed (exit $fg_rc)"' EXIT
 bash tests/unit/test-celebration-audio-loudness.sh
 )
+( # step: the send path refuses a quiet video through the GHL link too (ORDER 4)
+echo "--- step: celebration wording + loudness refusal (ORDER 4)"
+set -e
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards celebration-audio-loudness-guard: step \"celebration wording\" failed (exit $fg_rc)"' EXIT
+bash 37-zhc-closeout/scripts/test-telegram-wording.sh
+)
