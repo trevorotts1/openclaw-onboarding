@@ -581,6 +581,49 @@ class Converter(unittest.TestCase):
         ids = [row.get("id") for row in receipt.get("added") or []]
         self.assertEqual(len(ids), len(set(ids)), "added recorded a head twice: %r" % (ids,))
 
+    # ── c15 ─────────────────────────────────────────────────────────────────
+    def test_c15_add_gives_each_head_its_own_files(self):
+        """A11: a head must get the files that tell it to work from SOPs.
+
+        On main, ``_head_own_files`` passed the department SLUG to
+        ``write_head_files``, which takes the table ROW. The AttributeError was
+        swallowed by a bare ``except``, so add printed ``STATUS=added`` while
+        every head folder held no IDENTITY.md, SOUL.md or MEMORY.md -- heads
+        that exist but are never told to use the procedures, skills and
+        personas. This asserts the files exist and name the department's
+        procedure and persona duties.
+        """
+        root = self.copy_tree("c15")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "add")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=added", proc.stdout, proc.stdout + proc.stderr)
+        receipt = json.loads((root / "workspace" / ".core-company-convert.receipt.json")
+                             .read_text())
+        added = receipt.get("added") or []
+        self.assertGreaterEqual(len(added), 1, "no head recorded")
+        checked = 0
+        for row in added:
+            workspace = Path(str(row.get("entry", {}).get("workspace") or ""))
+            self.assertTrue(workspace.is_dir(), "head %s has no workspace" % row.get("id"))
+            for leaf in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+                self.assertTrue((workspace / leaf).is_file(),
+                                "A11: head %s missing %s" % (row.get("id"), leaf))
+            identity = (workspace / "IDENTITY.md").read_text(encoding="utf-8")
+            soul = (workspace / "SOUL.md").read_text(encoding="utf-8")
+            name = str(row.get("entry", {}).get("name") or "")
+            self.assertTrue(identity.startswith("# " + name),
+                            "A11: %s IDENTITY first line: %r"
+                            % (row.get("id"), identity.splitlines()[0] if identity else ""))
+            self.assertIn("procedure", soul.lower(),
+                          "A11: %s SOUL never tells the head to use its procedures"
+                          % row.get("id"))
+            self.assertIn("persona", soul.lower(),
+                          "A11: %s SOUL never tells the head to use its personas"
+                          % row.get("id"))
+            checked += 1
+        self.assertGreaterEqual(checked, 1, "A11: no head folder found to check")
+
     # ── c14 ─────────────────────────────────────────────────────────────────
     def test_c14_kill_between_delete_and_flush_still_rolls_back_that_agent(self):
         """Item 14: undo restores every folded agent, including a crash window.
