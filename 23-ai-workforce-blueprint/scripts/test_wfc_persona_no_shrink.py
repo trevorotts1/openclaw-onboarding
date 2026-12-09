@@ -133,6 +133,17 @@ def main() -> int:
     categories = ["general"] + sorted(getattr(new, "_CATEGORY_DOMAINS", {}))
     rows = []
     smaller = 0
+    # ROW D3 (Trevor 2026-12-09, order D3): a DEPARTMENT HEAD picks from its
+    # department's personas, never the generic pool. The ten department-group ids
+    # did not exist when this rule was frozen, so their historical pool was the
+    # unfiltered one only because Stage B did not know them. They are not teams
+    # whose history must be preserved — they are the department level itself, and
+    # Trevor's later order governs them. Specialty keys keep the full rule.
+    # The selector's own constant, so the two can never drift. General is not in it:
+    # its head's identifier is the existing "general-task" specialty key, and the bare
+    # "general" group id is not something a head is ever dispatched with.
+    dept_ids = set(getattr(new, "_DEPARTMENT_GROUP_IDS", frozenset()))
+
     for team in keys:
         worst = None
         sizes = {}
@@ -142,6 +153,13 @@ def main() -> int:
                 o = pool(om, team, cat, cats, allp)
                 if cat == "general":
                     sizes[lbl] = len(o)
+                # The department level is filtered by order, not by history.
+                if team in dept_ids:
+                    check(len(n) < len(allp) and len(n) > 0,
+                          "department head %s [%s] must keep its department pool, "
+                          "never the generic one (pool=%d of %d)"
+                          % (team, cat, len(n), len(allp)))
+                    continue
                 if not o <= n:
                     check(False, "%s [%s]: pool is narrower than %s (lost %d, e.g. %s)"
                           % (team, cat, lbl, len(o - n), sorted(o - n)[:3]))
