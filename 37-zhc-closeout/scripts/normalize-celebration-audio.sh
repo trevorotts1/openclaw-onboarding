@@ -80,11 +80,17 @@ before="$(measure_i "$FILE")" || { echo "AUDIO_NORMALIZE_FAILED could not measur
 
 # Digital silence / unmeasurable: nothing to lift, and loudnorm's second pass
 # divides by the measured threshold. Leave the file byte-for-byte unchanged.
+# -70 LUFS is far below any real speech or music; an AAC-encoded silent track
+# measures near -70..-90 rather than a literal -inf, so the floor covers both.
 case "$before" in
   ""|-inf|inf)
     echo "AUDIO_SILENT ${before:-unmeasured} lufs"
     exit 0 ;;
 esac
+if awk -v v="$before" 'BEGIN{exit !(v+0 < -70)}'; then
+  echo "AUDIO_SILENT ${before} lufs"
+  exit 0
+fi
 
 if in_band "$before"; then
   if [[ "$MODE" == "check" ]]; then echo "AUDIO_LOUDNESS_OK ${before} lufs"; exit 0; fi
