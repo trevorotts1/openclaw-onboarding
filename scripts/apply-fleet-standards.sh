@@ -3814,6 +3814,68 @@ for _eaw_candidate in "${ONBOARDING_DIR:-}/shared-utils/agents-doctrine-blocks.s
 done
 unset _eaw_candidate
 
+# PLAIN_STOP_MESSAGE_V1 (G8, Trevor 2026-12-06): the fifth-grade rule — every
+# client-visible stop is ONE four-part message in plain words; never a reason
+# code, an error line or a file name. The rule lives in the repo's AGENTS.md at
+# :1515, but NOTHING copied it onto a box: the canonical stamper
+# (stamp_plain_stop_message in shared-utils/agents-doctrine-blocks.sh) had no
+# caller in any install or update step. apply-fleet-standards.sh is the one
+# AGENTS.md writer run from BOTH install.sh and update-skills.sh, so the stamp
+# belongs here. Same sourced-from-canonical, inline-fallback-when-absent pattern
+# as FULL_CONTEXT_HANDOFF_V1 above, so an older bundle is never left unstamped.
+PLAIN_STOP_MESSAGE_MARKER="<!-- PLAIN_STOP_MESSAGE_V1 -->"
+
+if grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE"; then
+  echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 already present in $AGENTS_FILE — no-op"
+else
+  _psm_stamped=0
+  for _psm_candidate in "${ONBOARDING_DIR:-}/shared-utils/agents-doctrine-blocks.sh" \
+                        "${_FS_SCRIPT_DIR:-}/../shared-utils/agents-doctrine-blocks.sh" \
+                        "$OC_ROOT/skills/shared-utils/agents-doctrine-blocks.sh"; do
+    if [ -f "$_psm_candidate" ]; then
+      if ( . "$_psm_candidate"; declare -F stamp_plain_stop_message >/dev/null 2>&1 && stamp_plain_stop_message "$AGENTS_FILE" ) && grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE"; then
+        _psm_stamped=1
+      fi
+      break
+    fi
+  done
+  if [ "$_psm_stamped" -eq 0 ]; then
+    # Canonical stamper absent (older bundle) — append the same body inline.
+    if [ -s "$AGENTS_FILE" ] && [ -n "$(tail -c 1 "$AGENTS_FILE" 2>/dev/null)" ]; then
+      printf '\n' >> "$AGENTS_FILE"
+    fi
+    cat >> "$AGENTS_FILE" <<'PSMEOF'
+<!-- PLAIN_STOP_MESSAGE_V1 -->
+## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule for every skill (operator directive, Trevor Otts, 2026-12-06)
+When a rule or a problem stops work, the client is never left with a reason code, an error line or a file name. Every skill that tells a client it stopped sends ONE four-part message, in fifth-grade words:
+
+1. **What happened** — the fact, with the real numbers when there are any.
+2. **Why it matters** — whose side it is on: what it saves the client, or what it protects them from.
+3. **Best next step:** — the exact reply or button the client gives.
+4. **One or two other choices** — each with its exact reply.
+
+The message always ends with something the client can do ("Tell support" counts). When the agent fixes it alone the message ends "Nothing for you to do." — the client is told once and asked nothing.
+
+**Checker limits (all four must hold):** sentences of 15 words or fewer; reading grade 6 or lower (Flesch-Kincaid); never a reason code, a file path, a web request or a command; never the words SOP, gateway, runtime, schema, migration, token, dispatch, lease, sovereign, triad, persona, QC, PATCH, npm, backlog.
+
+Rules:
+- Codes, paths and raw details stay in operator logs, receipts, `--json` and `client_explanations` fields. They NEVER reach the client.
+- A stop a client cannot act on (content-band repair, contract schema, a retry the agent makes) still gets a message — plain, once, ending "Nothing for you to do."
+- A skill keeps one row per code it can emit in a client-message table beside its references, and a test proving every client-facing code has a row that passes the checker.
+- The format and the checker live in `shared-utils/plain_stop.py` (`format_stop`, `check`, `load_table`, `message_for`); `python3 shared-utils/plain_stop.py check "<text>"` checks any message.
+- Skill 75's four-part rule is this rule, now fleet-wide. Skill 83's `launcher_core/stop_explain.py` obeys the same four parts and limits.
+
+---
+
+PSMEOF
+    echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 injected into $AGENTS_FILE (inline body; canonical stamper not in this bundle)"
+  else
+    echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 stamped from canonical agents-doctrine-blocks.sh"
+  fi
+  unset _psm_stamped
+fi
+unset _psm_candidate
+
 if [ "$OC_ROOT" = "/data/.openclaw" ]; then
   chown "$OC_USER:$OC_USER" "$AGENTS_FILE" 2>/dev/null || true
 fi

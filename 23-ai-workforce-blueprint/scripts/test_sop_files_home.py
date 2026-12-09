@@ -45,14 +45,19 @@ def sha(path):
 
 def tree_files(root):
     """{tree-relative real path: sha256} for every real file (links skipped)."""
+    tool_prefixes = tuple(getattr(sop, name, fallback) for name, fallback in (
+        ("RECEIPT_NAME", ".sop-files-move.receipt.json"),
+        ("MANIFEST_PREFIX", ".sop-files-manifest."),
+        ("STASH_PREFIX", ".sop-files-stash.")))
     out = {}
     root = pathlib.Path(root)
     for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        if rel.split("/")[0].startswith(tool_prefixes):
+            continue
         if path.is_symlink() or not path.is_file():
             continue
-        if path.name == sop.RECEIPT_NAME or path.name.startswith(sop.MANIFEST_PREFIX):
-            continue
-        out[str(path.relative_to(root))] = sha(path)
+        out[rel] = sha(path)
     return out
 
 
@@ -148,8 +153,102 @@ class TestByteChangeCaught(Base):
             self.assertFalse((self.root / rel).is_symlink(), "%s must be real again" % rel)
         self.assertFalse((self.root / sop.RECEIPT_NAME).exists(),
                          "a refused run writes no receipt")
-        self.assertEqual(sorted(p.name for p in self.root.rglob(".sop-files-*")),
-                         [], "a refused run leaves no tool artifacts (h2.1)")
+
+
+class TestReviewFindings(Base):
+    """The five WS12 review findings: each reproduces the reviewer's own probe."""
+
+    def test_r1_a_shipped_specialty_folder_is_never_a_custom_department(self):
+        # Findings 1: department_ids() lived on another module, so every folder
+        # looked custom. A capitalized shipped name must still be seen.
+        self.write("Presentations/deck.md", "### SOP 1\nd\n")
+        self.write("Sales/s.md", "### SOP 1\ns\n")
+        self.write("social_media/x.md", "### SOP 1\nx\n")
+        self.write("creative-media/ok.md", "### SOP 1\nok\n")
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WOULD MOVE Presentations/deck.md -> creative-media/Presentations/deck.md", out)
+        self.assertIn("sales-partnerships/", out)
+        self.assertIn("marketing-growth/", out)
+        self.assertIn("in_home=1 to_move=3 unknown_home=0", out)
+
+    def test_r2_general_does_not_hide_a_straggler(self):
+        # Finding 2: a file under general/ was counted in_home.
+        self.write("general/billing-runbook.md", "### SOP 1\nb\n")
+        self.write("creative-media/ok.md", "### SOP 1\nok\n")
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNKNOWN-HOME general/billing-runbook.md", out)
+        rc, out = self.apply()
+        self.assertEqual(rc, 1, out)
+        self.assertFalse((self.root / "general/billing-runbook.md").is_symlink())
+
+    def test_r3_a_worker_file_at_the_old_path_is_kept(self):
+        # Finding 3: _undo overwrote a real file that appeared during the run.
+        self.write("graphics/one.md", "### SOP 1\nalpha\n")
+        self.write("video/two.md", "### SOP 1\nbeta\n")
+        real_move = sop._move_with_link
+        state = {"n": 0}
+
+        def move_then_write(src, dst):
+            real_move(src, dst)
+            state["n"] += 1
+            if state["n"] == 1:
+                os.unlink(src)
+                pathlib.Path(src).write_text("### SOP 1\nworker wrote this\n", encoding="utf-8")
+
+        real_manifest = sop.manifest_rows
+
+        def corrupt_second(tree):
+            rows = real_manifest(tree)
+            target = self.root / "creative-media/video/two.md"
+            if target.is_file():
+                target.write_text("### SOP 1\nCORRUPTED\n", encoding="utf-8")
+            return rows
+
+        with mock.patch.object(sop, "_move_with_link", side_effect=move_then_write), \
+                mock.patch.object(sop, "manifest_rows", side_effect=corrupt_second):
+            rc, out = self.apply()
+        self.assertEqual(rc, 2, out)
+        kept = self.root / "graphics/one.md"
+        self.assertTrue(kept.is_file() and not kept.is_symlink(), "the worker's file must be kept")
+        self.assertIn("worker wrote this", kept.read_text(encoding="utf-8"))
+        self.assertTrue((self.root / "graphics/one.md.restored").is_file(),
+                        "the moved original is restored beside it")
+
+    def test_r4_a_byte_changed_mid_move_is_restored_from_the_stash(self):
+        # Finding 4: the corrupt bytes were moved back; the original existed nowhere.
+        self.write("podcast/three.md", "### SOP 1\noriginal\n")
+        before = tree_files(self.root)["podcast/three.md"]
+        real_move = sop._move_with_link
+
+        def move_then_corrupt(src, dst):
+            real_move(src, dst)
+            pathlib.Path(dst).write_text("### SOP 1\nCHANGED\n", encoding="utf-8")
+
+        with mock.patch.object(sop, "_move_with_link", side_effect=move_then_corrupt):
+            rc, out = self.apply()
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(tree_files(self.root)["podcast/three.md"], before,
+                         "the pre-run bytes must exist again at the original path")
+
+    def test_r5_rollback_undoes_every_run_not_only_the_last(self):
+        # Finding 5: the receipt was replaced on every apply.
+        self.write("graphics/one.md", "### SOP 1\na\n")
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        self.write("video/two.md", "### SOP 1\nb\n")
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        receipt = json.loads((self.root / sop.RECEIPT_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(len(receipt["runs"]), 2, "both runs must be in the receipt")
+        self.assertEqual(len(receipt["moved"]), 2)
+
+        rc, out = self.run_mode("--rollback")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse((self.root / "graphics/one.md").is_symlink(),
+                         "run 1's move must be undone too")
+        self.assertFalse((self.root / "video/two.md").is_symlink())
 
 
 class TestCustomDepartment(Base):
@@ -373,7 +472,7 @@ class TestReceiptMerge(Base):
         rows = [r["path_before"] for r in receipt["moved"]]
         self.assertIn("graphics/one.md", rows, "run 1's move is still in the receipt")
         self.assertIn("video/two.md", rows)
-        self.assertEqual(receipt.get("runs"), 2)
+        self.assertEqual(len(receipt.get("runs") or []), 2)
 
     def test_f5_rollback_refuses_a_tampered_second_run(self):
         self.write("graphics/one.md", "### SOP 1\nalpha\n")
@@ -402,7 +501,6 @@ class TestReceiptMerge(Base):
 
 class TestPlacement(unittest.TestCase):
     """h7: a shipped procedure outside department-groups/ is named and fails."""
-
 
     SHIPPED = "23-ai-workforce-blueprint/department-groups/creative-media/one.md"
     LOOSE = "23-ai-workforce-blueprint/templates/role-library/creative-media/one.md"

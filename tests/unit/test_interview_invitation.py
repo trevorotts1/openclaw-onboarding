@@ -76,6 +76,93 @@ else:
 print("200")
 '''
 
+# The sender proves every link through the public interview page before any
+# send (DEC8 row H8). This child program stands in for the public site so a
+# fixture box's real sender can finish its four proof steps offline. It speaks
+# both curl shapes the sender uses: the helper's (body on stdout, then the code
+# from -w) and the proof's (-o body / -D headers files, code on stdout).
+# A mint from the proof (called with -o) is never logged: MINT_LOG counts the
+# delivered invitation only, which is what the send tests assert against.
+PROOF_SITE = """#!PYBIN
+import json, os, sys, time
+
+argv = sys.argv[1:]
+url = argv[-1]
+RECEIPT = FIXTURE_RECEIPT
+DENY_SCRIPT = %(deny_script)s
+DENY_PAGE = %(deny_page)s
+PROOF_CALL = os.environ.get('INTERVIEW_LINK_PROOF_FOR_SEND') == '1'
+
+def arg(name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+def minted():
+    receipt = {"protocol": "interview-invitation.v1", "tenantId": "tenant-a",
+               "companyId": "client-a", "installationId": "install-a",
+               "host": "client.example.com",
+               "expiresAt": int(time.time()) + int(os.environ.get("FIXTURE_TTL", "86400")),
+               "oneUse": True,
+               "url": "https://client.example.com/interview?enroll=fixture.signature"}
+    if os.environ.get("FIXTURE_VALID_UNTIL"):
+        receipt["validUntil"] = os.environ["FIXTURE_VALID_UNTIL"]
+    if os.environ.get("FIXTURE_REDEEMABLE"):
+        receipt["redeemable"] = os.environ["FIXTURE_REDEEMABLE"]
+    if os.environ.get("FIXTURE_COMPLETION_GRACE"):
+        receipt["completionGraceSeconds"] = json.loads(os.environ["FIXTURE_COMPLETION_GRACE"])
+    if not PROOF_CALL and os.environ.get("MINT_LOG"):
+        with open(os.environ["MINT_LOG"], "a") as out:
+            out.write("issued" + chr(10))
+    return receipt
+
+def answer():
+    if url.endswith("/api/auth/interview-invitation"):
+        return 200, json.dumps(minted()), {}
+    if url.endswith("/api/auth/interview-session"):
+        return 200, "{}", {"Set-Cookie": "mc_tenant_session=fixture; Path=/; HttpOnly"}
+    if url.endswith("/api/interview/state"):
+        return 200, json.dumps({"ok": True, "companyId": "client-a"}), {}
+    if url.endswith("/api/auth/interview-ready"):
+        return 200, json.dumps(RECEIPT), {}
+    if url.rsplit("/", 1)[-1].split("?")[0].endswith(".js"):
+        if DENY_SCRIPT:
+            return 404, "<html>Not found</html>", {}
+        return 200, 'console.log("fixture");', {}
+    if url.endswith("/interview"):
+        if DENY_PAGE:
+            return 302, "", {"Location": "https://fixture.cloudflareaccess.com/cdn-cgi/access/login"}
+        return 200, ('<!doctype html><html><head><title>Your AI Workforce Interview</title>'
+                     '<script src="/_next/static/chunks/main.js"></script></head>'
+                     '<body><div id="__next"></div></body></html>'), {}
+    return 200, "{}", {}
+
+code, body, headers = answer()
+out = arg("-o")
+if out:
+    with open(out, "w") as handle:
+        handle.write(body)
+    heads = arg("-D")
+    if heads:
+        with open(heads, "w") as handle:
+            for name, value in headers.items():
+                handle.write(name + ": " + value + chr(13) + chr(10))
+    sys.stdout.write(str(code))
+else:
+    for name, value in headers.items():
+        sys.stdout.write(name + ": " + value + chr(10))
+    sys.stdout.write(body + chr(10) + str(code) + chr(10))
+"""
+
+def proof_site(deny_script=False, deny_page=False):
+    """The public-site stand-in (see PROOF_SITE).
+
+    deny_script=True serves the page but 404s its script (proof must name step 2);
+    deny_page=True answers /interview with the Cloudflare Access redirect that
+    row H1 measured (proof must name step 1). Both are the mutations that show
+    the proof really runs against the public site.
+    """
+    return PROOF_SITE % {"deny_script": "True" if deny_script else "False",
+                         "deny_page": "True" if deny_page else "False"}
+
 class InvitationTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
@@ -318,7 +405,7 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
     def test_actual_shell_uses_authenticated_origin_and_owner_resolver(self):
         service=self.root/'service.env';service.write_text('MC_API_TOKEN=fixture-secret\nMC_COMPANY_ID=client-a\nMC_TENANT_ID=tenant-a\nMC_INSTALLATION_ID=install-a\n')
         self.root.joinpath('.workforce-build-state.json').write_text(json.dumps(dict(self.state,launchBootstrap={'serviceEnvPath':str(service)})))
-        fake=self.bin/'curl';fake.write_text('#!'+sys.executable+'\nimport sys,json,time\nconfig=sys.stdin.read()\nassert "Authorization: Bearer fixture-secret" in config\nassert "--location" not in sys.argv\n'+'data=json.loads('+repr(json.dumps(self.receipt))+')\n'+'if sys.argv[-1].endswith("/api/auth/interview-invitation"):\n data={"protocol":"interview-invitation.v1","tenantId":"tenant-a","companyId":"client-a","installationId":"install-a","host":"client.example.com","expiresAt":int(time.time())+900,"oneUse":True,"url":"https://client.example.com/interview?enroll=fixture.signature"}\nelse: assert sys.argv[-1]=="https://client.example.com/api/auth/interview-ready"\nprint(json.dumps(data))\nprint("200")\n');fake.chmod(0o755)
+        fake=self.bin/'curl';fake.write_text(proof_site().replace('PYBIN',sys.executable).replace('FIXTURE_RECEIPT',repr(self.receipt)));fake.chmod(0o755)
         env=dict(os.environ,HOME=str(self.root),OPENCLAW_WORKSPACE_ROOT=str(self.root),OPENCLAW_OWNER_CHAT_ID='123456789',MC_API_TOKEN='fixture-secret')
         env.pop('MC_API_TOKEN',None)  # fresh installer writes a service token, not ambient shell export
         run=subprocess.run(['/bin/bash',str(ROOT/'23-ai-workforce-blueprint/scripts/send-interview-link.sh'),'--dry-run'],env=env,text=True,capture_output=True)
@@ -527,8 +614,7 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         foreign_state.write_text(json.dumps(dict(self.state,companyId='foreign-company')))
         mint_log=self.root/'issued.log'
         fake=self.bin/'curl'
-        fake.write_text('#!'+sys.executable+'\nimport sys,json,time,os\nconfig=sys.stdin.read()\nassert "Authorization: Bearer fixture-secret" in config\n'+'data=json.loads('+repr(json.dumps(self.receipt))+')\n'+
-            'if sys.argv[-1].endswith("/api/auth/interview-invitation"):\n with open(os.environ["MINT_LOG"],"a") as out: out.write("issued\\n")\n data={"protocol":"interview-invitation.v1","tenantId":"tenant-a","companyId":"client-a","installationId":"install-a","host":"client.example.com","expiresAt":int(time.time())+int(os.environ["FIXTURE_TTL"]),"oneUse":True,"url":"https://client.example.com/interview?enroll=fixture.signature"}\n if os.environ.get("FIXTURE_VALID_UNTIL"): data["validUntil"]=os.environ["FIXTURE_VALID_UNTIL"]\n if os.environ.get("FIXTURE_REDEEMABLE"): data["redeemable"]=os.environ["FIXTURE_REDEEMABLE"]\n if os.environ.get("FIXTURE_COMPLETION_GRACE"): data["completionGraceSeconds"]=json.loads(os.environ["FIXTURE_COMPLETION_GRACE"])\nelse: assert sys.argv[-1]=="https://client.example.com/api/auth/interview-ready"\nprint(json.dumps(data))\nprint("200")\n')
+        fake.write_text(proof_site().replace('PYBIN',sys.executable).replace('FIXTURE_RECEIPT',repr(self.receipt)))
         fake.chmod(0o755)
         env={key:value for key,value in os.environ.items() if not key.startswith(('OPENCLAW_','OC_','MC_')) and key not in ('FORCE','INTERVIEW_INVITATION_AUTOMATIC')}
         env.update(HOME=str(self.root),OPENCLAW_ROOT=str(runtime),OPENCLAW_OWNER_CHAT_ID='123456789',MINT_LOG=str(mint_log),FIXTURE_TTL=str(ttl))
@@ -797,6 +883,52 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         self.assertNotIn('no fresh link needed',message)
         self.assertNotIn('{{INVITATION_RECOVERY}}',message)
         self.assertIn('expired or was already used',message)
+
+    # ── DEC8 row H8: every link is proven from the public internet first ──────
+    def test_sender_proves_every_link_even_when_no_verified_origin_record_exists(self):
+        """The order names every send, not just the installer's verified receipt.
+
+        A box whose origin comes from commandCenterUrl/CC_PUBLIC_URL used to
+        skip the public proof entirely and send a link no outsider had opened.
+        Here the public page answers with the Cloudflare Access redirect row H1
+        measured: the link must be refused at step 1, nothing minted, nothing
+        sent. On main this fixture sends anyway (no verified record -> no proof).
+        """
+        state,_,mints,env=self.prepare_shell_resume_fixture()
+        data=json.loads(state.read_text());data.pop('commandCenterPublicOrigin',None);state.write_text(json.dumps(data))
+        fake=self.bin/'curl'
+        fake.write_text(proof_site(deny_page=True).replace('PYBIN',sys.executable).replace('FIXTURE_RECEIPT',repr(self.receipt)))
+        fake.chmod(0o755)
+        sent=self.invoke_sender(env)
+        self.assertEqual(sent.returncode,8,sent.stdout+sent.stderr)
+        self.assertIn('step 1',sent.stdout+sent.stderr)
+        self.assertIn('nothing was sent',sent.stdout+sent.stderr)
+        self.assertFalse(self.capture.exists())
+        self.assertFalse(mints.exists())
+
+    def test_sender_sends_nothing_when_the_public_proof_fails(self):
+        """A page that serves but whose script will not load is not a working link."""
+        state,_,mints,env=self.prepare_shell_resume_fixture()
+        fake=self.bin/'curl'
+        fake.write_text(proof_site(deny_script=True).replace('PYBIN',sys.executable).replace('FIXTURE_RECEIPT',repr(self.receipt)))
+        fake.chmod(0o755)
+        result=self.invoke_sender(env)
+        self.assertEqual(result.returncode,8,result.stdout+result.stderr)
+        self.assertIn('step 2',result.stdout+result.stderr)
+        self.assertFalse(self.capture.exists())
+        self.assertFalse((state.parent/'company-discovery/.interview-link-sends.log.receipt.json').exists())
+        self.assertFalse(mints.exists())
+
+    def test_proof_no_start_is_a_failure_exit_never_a_silent_pass(self):
+        """A "FAILED step 0" used to exit 0: a proof that never ran read as PASS."""
+        proof=ROOT/'23-ai-workforce-blueprint/scripts/prove-interview-link.sh'
+        empty=self.root/'no-origin-state.json'
+        empty.write_text(json.dumps({'companyId':'client-a','tenantId':'tenant-a','installationId':'install-a','interviewComplete':False}))
+        no_origin={key:value for key,value in os.environ.items() if not key.startswith(('INTERVIEW_PROOF','OPENCLAW_','OC_','MC_','CC_PUBLIC')) and key != 'INTERVIEW_GATE_URL'}
+        no_origin['HOME']=str(self.root)
+        result=subprocess.run(['bash',str(proof),'--state',str(empty)],env=no_origin,capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,8,result.stdout+result.stderr)
+        self.assertIn('FAILED step 0',result.stdout)
 
     def test_origin_must_be_a_hostname_never_an_ip_address(self):
         """A public IP literal is not a weaker origin, it is a different tenant.
