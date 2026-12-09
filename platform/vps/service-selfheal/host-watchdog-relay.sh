@@ -89,8 +89,8 @@ say() { echo "[$(ts)] relay: $*" >&2; }
 # The installer records every instance it arms in
 #   <host watchdog dir>/instances/<container>.dir
 # exactly one absolute state dir per line. That file is the authority: cron
-# lines are shell text, and a state dir under a path with a space ("/Volumes/
-# mac mini m4/...") cannot be read back out of them. A host that was armed by an
+# lines are shell text, and a state dir under a path with a space (an external
+# volume mount with spaces in its name) cannot be read back out of them. A host that was armed by an
 # older installer has no file: then, and only then, the cron line is read, and
 # any line whose dir cannot be extracted is `undetermined` (never `none`).
 container_watchdog_dirs() {

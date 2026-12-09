@@ -266,7 +266,8 @@ mkdir -p "$WATCHDOG_INSTANCE_DIR" "$WATCHDOG_DIR/instances" 2>/dev/null || \
 # The relay (host-watchdog-relay.sh) pauses an instance by writing
 # <state dir>/paused. It finds the state dirs from this file, not from the cron
 # line: cron lines are shell text, and a state dir under a path with a space
-# ("/Volumes/mac mini m4/...") cannot be read back out of one. One absolute dir
+# (an external volume mount whose name contains spaces) cannot be
+# read back out of one. One absolute dir
 # per line, rewritten on every arm so it can never go stale.
 printf '%s\n' "$WATCHDOG_INSTANCE_DIR" > "$WATCHDOG_DIR/instances/${CONTAINER}.dir" 2>/dev/null || \
   { echo "ERROR: cannot write $WATCHDOG_DIR/instances/${CONTAINER}.dir" >&2; exit 1; }
