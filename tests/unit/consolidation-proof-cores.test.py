@@ -631,11 +631,21 @@ class TestOneFixturePerAgentCheck(Base):
                          *self.verify("agents", missing_head="dept-podcast")[:3])
 
     def test_a3_a_shipped_specialty_live_without_a_reason(self):
-        self.assert_only(
-            "agents", "A3",
-            *self.verify("agents",
-                         extra_agent=("dept-creative-media-specialty",
-                                      {"name": "Specialty", "model": "box/own"}))[:3])
+        # A2 must stay green for A3's case to be A3's: the expected list names
+        # the specialty too, so the id set is equal and only the fixed-reason
+        # rule is broken. `extra_agent` alone would fail A2 first.
+        built = self.box(extra_agent=("dept-creative-media-specialty",
+                                      {"name": "Specialty", "model": "box/own"}))
+        snap = self.snapshot()
+        roster = (self.tmp / "work" / "23-ai-workforce-blueprint" / "scripts"
+                  / "core_roster.py")
+        config = json.loads((self.tmp / ".openclaw" / "openclaw.json").read_text())
+        roster.write_text(ROSTER_STUB.replace(
+            "FIXTURE_EXPECTED", repr(sorted(config["agents"]["entries"]))))
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "agents"], built["bin"],
+                                health_url=self.health_url)
+        self.assert_only("agents", "A3", rc, out, err)
 
     def test_a4_a_receipt_that_changed_the_old_model(self):
         # the spec's own sequence: snapshot the BEFORE box, then verify the
