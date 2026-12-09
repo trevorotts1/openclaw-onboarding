@@ -6484,6 +6484,7 @@
    "push": {
     "branches": null,
     "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/workforce_completion.py",
      "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
      "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
@@ -6497,6 +6498,7 @@
    "pull_request": {
     "branches": null,
     "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/workforce_completion.py",
      "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
      "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
