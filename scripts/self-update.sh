@@ -1794,6 +1794,18 @@ else
       UPG_RC=$EX_UPGRADE
     else
       chmod 700 "$WORK/oc-atomic-upgrade.sh" 2>/dev/null || true
+      # ROW-P7 (Trevor's 200 limit, permanently for everybody): step 7c of
+      # oc-atomic-upgrade.sh re-applies the SQLite store cap from
+      # "$SCRIPT_DIR/oc-sqlite-store-cap.py" - and SCRIPT_DIR here is $WORK,
+      # where nothing used to fetch it. The step then skipped on every
+      # self-update, so an upgraded box silently went back to stock 64.
+      # Best-effort fetch (an older release may not carry the fixer): a
+      # failure is logged and the upgrade still runs, as before.
+      # >>> ROWP7-CAP-FETCH-BEGIN (extracted verbatim by tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh)
+      if ! fetch "$REPO_RAW/scripts/oc-sqlite-store-cap.py" "$WORK/oc-sqlite-store-cap.py"; then
+        log "WARN upgrade: could not fetch oc-sqlite-store-cap.py from main — the 200 SQLite store cap will NOT be re-applied by this upgrade (oc-atomic-upgrade.sh step 7c skips when the fixer is absent)"
+      fi
+      # <<< ROWP7-CAP-FETCH-END
       [ -z "$NF_NPM" ] || { OC_ATOMIC_NPM="$NF_NPM"; export OC_ATOMIC_NPM; }
       bash "$WORK/oc-atomic-upgrade.sh" --upgrade --target-version "$TARGET_VERSION" >>"$LOG" 2>&1 </dev/null
       UPG_RC=$?

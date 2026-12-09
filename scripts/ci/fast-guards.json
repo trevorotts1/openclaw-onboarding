@@ -6474,5 +6474,37 @@
     ]
    }
   }
+ },
+ {
+  "name": "rowp7-sqlite-cap-on-upgrade",
+  "was": "(new, rowp7-sqlite-cap-on-upgrade)",
+  "script": "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py"
+    ]
+   }
+  }
  }
 ]
