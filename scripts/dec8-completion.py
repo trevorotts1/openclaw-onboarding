@@ -136,18 +136,16 @@ def pin_report(repo_root: Path, cc_repo: Path | None, cc_prs: list[int],
     report["pinnedTag"] = pinned
 
     cohort = repo_root / "release-cohort.json"
-    if cohort.exists():
-        try:
-            cc_version = json.loads(cohort.read_text(encoding="utf-8")).get("cc_version")
-        except json.JSONDecodeError as exc:
-            report["unread"] += 1
-            report["blockers"].append({"what": "release-cohort.json", "detail": str(exc)})
-            cc_version = None
-        if cc_version is not None:
-            report["cc_version"] = cc_version
-            if cc_version != pinned:
-                report["blockers"].append(
-                    {"what": "the pin pair disagrees", "detail": f"cc-compat={pinned} release-cohort={cc_version}"})
+    try:
+        cc_version = json.loads(cohort.read_text(encoding="utf-8"))["cc_version"]
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        report["unread"] += 1
+        report["blockers"].append({"what": "release-cohort.json", "detail": f"{type(exc).__name__}: {exc}"})
+    else:
+        report["cc_version"] = cc_version
+        if cc_version != pinned:
+            report["blockers"].append(
+                {"what": "the pin pair disagrees", "detail": f"cc-compat={pinned} release-cohort={cc_version}"})
 
     if cc_repo is None:
         report["unread"] += 1

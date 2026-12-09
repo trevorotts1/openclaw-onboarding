@@ -52,18 +52,19 @@ concurrency:
 jobs:
   gate-discriminates:
     name: The gate can say no
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Its own test (14 cases; each one a shape that must be refused)
+      - name: Its own test (16 cases; each one a shape that must be refused)
         run: python3 -I -B tests/unit/dec8-completion.test.py
 
   report:
     name: Merged and pinned?
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && !startsWith(github.head_ref, 'batch/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

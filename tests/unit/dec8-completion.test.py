@@ -12,6 +12,7 @@ gate one concrete shape and asserts the answer it must give:
   c4  a leftover is UNREAD but every other answer says done      -> NOT COMPLETE (1)
   c5  the pin tag does not exist in the CC repo                  -> NOT COMPLETE (1)
   c6  the pin pair disagrees (cc-compat vs release-cohort)       -> NOT COMPLETE (1)
+  c6b/c6c cohort file missing, or cc_version key missing           -> NOT COMPLETE (1), UNREAD
   c7  one Command Center unit's merge commit is NOT in the tag   -> NOT COMPLETE (1)
   c8  one Command Center unit has no merge commit (UNREAD)       -> NOT COMPLETE (1)
   c9  no --cc-repo given: the tag cannot be read                 -> NOT COMPLETE (1), UNREAD
@@ -180,6 +181,29 @@ class PinCheck(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertEqual(r["unread"], 1)
         self.assertEqual(r["unit"][-1]["state"], "UNREAD")
+
+    def test_c6b_cohort_missing_is_unread_never_pass(self):
+        (self.root / "release-cohort.json").unlink()
+        git = fake_git({
+            ("rev-parse", "v8.0.18^{commit}"): (0, "aaaa111\n"),
+            ("--is-ancestor", "bbbb222", "aaaa111"): (0, ""),
+        })
+        r = dc.pin_report(self.root, self.cc, [961], git=git,
+                          merge_of=self.merges({961: ("MERGED", "bbbb222")}))
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["unread"], 1)
+
+    def test_c6c_cohort_without_cc_version_is_unread(self):
+        (self.root / "release-cohort.json").write_text(
+            json.dumps({"onb_version": "v28.0.1"}), encoding="utf-8")
+        git = fake_git({
+            ("rev-parse", "v8.0.18^{commit}"): (0, "aaaa111\n"),
+            ("--is-ancestor", "bbbb222", "aaaa111"): (0, ""),
+        })
+        r = dc.pin_report(self.root, self.cc, [961], git=git,
+                          merge_of=self.merges({961: ("MERGED", "bbbb222")}))
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["unread"], 1)
 
     def test_c9_no_cc_repo_is_unread_never_pass(self):
         r = dc.pin_report(self.root, None, [961])
