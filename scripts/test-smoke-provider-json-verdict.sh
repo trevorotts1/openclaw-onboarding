@@ -93,11 +93,20 @@ else
 fi
 
 if command -v jq >/dev/null 2>&1; then
+  # FIN-5 (DEC8 WS17): the probe is a warning and writes NO state. It used to
+  # stamp closeoutStatus=blocked-provider-mismatch, which is what made a finished
+  # box's record read `failed` on a check finalization does not need.
   blocked_status="$(jq -r '.closeoutStatus // "absent"' "$SSTATE" 2>/dev/null)"
-  if [[ "$blocked_status" == "blocked-provider-mismatch" ]]; then
-    pass "the failure wrote closeoutStatus=blocked-provider-mismatch through workforce_state_set"
+  if [[ "$blocked_status" == "pending" ]]; then
+    pass "the probe failure wrote NO closeoutStatus (still pending): a probe result never blocks"
   else
-    fail "closeoutStatus=$blocked_status after a provider failure (expected blocked-provider-mismatch)"
+    fail "closeoutStatus=$blocked_status after a provider failure (expected the untouched 'pending')"
+  fi
+  blocked_reason="$(jq -r '.closeoutBlockReason // "absent"' "$SSTATE" 2>/dev/null)"
+  if [[ "$blocked_reason" == "absent" ]]; then
+    pass "the probe failure wrote no closeoutBlockReason"
+  else
+    fail "closeoutBlockReason=$blocked_reason after a provider failure (expected absent)"
   fi
 else
   echo "    SKIP: jq is not installed here; the state-write assertion cannot run"
