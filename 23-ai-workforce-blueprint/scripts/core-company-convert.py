@@ -763,21 +763,28 @@ def _cc_head_ok(checkout, head):
 
 
 def _proof_agents_delete(box, state):
-    """Item 9: read the installed build's method list; NEVER call a made-up id.
+    """Item 9: prove ``agents.delete`` exists WITHOUT deleting anything.
 
-    ``openclaw gateway call --help`` names every callable method on this build.
-    ``agents.delete`` present: supported. Absent or unreadable: unsupported, and
-    every fold waits (``retire-pending reason=unsupported``). No probe id is
-    ever sent to a live gateway.
+    ``openclaw gateway call --help`` lists no method names on a real build
+    (measured: OpenClaw 2026.12.5), so a help grep can never pass and every
+    box would fold nobody. The probe calls the method with EMPTY params: the
+    real gateway answers ``invalid agents.delete params: must have required
+    property 'agentId'`` (the method exists, nothing is removed because the
+    params are invalid). ``unknown method`` means the build lacks it. Any
+    other answer is unsupported, and every fold waits
+    (``retire-pending reason=unsupported``). No probe id is ever sent.
     """
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
-    text = (out or "").lower()
-    if "agents.delete" in text:
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
+                     timeout=30)
+    low = (out or "").lower()
+    if "invalid agents.delete params" in low or "required property 'agentid'" in low:
         return True, "agents.delete offered by the installed build"
-    return False, "unsupported: installed build lists no agents.delete method"
+    if "unknown method" in low or "not found: method" in low:
+        return False, "unsupported: installed build lists no agents.delete method"
+    return False, "unsupported: %s" % ((out or "").strip()[-200:] or "no answer")
 
 
 SESSION_WINDOW_SECONDS = 15 * 60
@@ -865,8 +872,11 @@ def gateway_delete(agent_id):
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
+    # The real gateway schema is closedObject({agentId, deleteFiles?}) and
+    # defaults deleteFiles to TRUE; "id" is rejected and files would be
+    # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"id": agent_id, "deleteFiles": False})])
+                      json.dumps({"agentId": agent_id, "deleteFiles": False})])
     return code == 0, (out or "agents.delete")[-300:]
 
 
