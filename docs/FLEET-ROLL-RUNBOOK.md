@@ -153,8 +153,29 @@ For **every** box, in this order, before applying any payload:
    two receipt calls around its payload, after
    `preflight-credential-guard.sh snapshot` and before the payload, and before
    the tool writes its JSON receipt. Until `bfr-roll.py` does that, run the two
-   commands above by hand on the box; the receipt is not a stop condition until
-   it is wired. Never edit a client box to add this.
+   commands above by hand on the box. Never edit a client box to add this.
+
+   **The stop condition (ROW P2).** The receipt above compares a box to itself;
+   it does not by itself say the box is consolidated. That verdict is one call:
+
+   ```bash
+   scripts/fleet-consolidation-receipt.sh --done <box-root> --slug <name>
+   # BOX-DONE <name>: DONE                 exit 0
+   # BOX-DONE <name>: NOT DONE (<reasons>) exit 1
+   # BOX-DONE <name>: UNREAD (<what>)      exit 2
+   ```
+
+   It runs `scripts/box-done.py`, which asks the repository's own converter
+   (`core-company-convert.py --status --json`) for the box's word and accepts
+   `DONE` only when the box is `consolidated` with marker `core-v1`, phase
+   `retired`, and a live roster equal to the planner's expected roster - or when
+   its interview never completed. `work`, `refused`, `retire-pending`, `failed`,
+   a missing `STATUS=` line, a missing converter and a not-applicable answer on a
+   box whose interview IS complete are all NOT DONE or UNREAD. **A box job that
+   would end `updated` or `already-current` ends `needs-fix` instead whenever
+   this call is not exit 0.** Today's failure - "the update finished" reported as
+   "the box is done" on a 70-agent box - cannot recur while this call is the done
+   gate. It writes nothing and prints no setting value.
 
 ---
 
