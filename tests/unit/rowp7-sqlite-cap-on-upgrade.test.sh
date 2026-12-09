@@ -46,7 +46,8 @@ echo "=== ROW-P7: the 200 SQLite store cap is re-applied by every binary-swap pa
 
 case "${TMPDIR:-}" in
   "/Volumes/mac mini m4/"*) ;;
-  *) echo "FATAL: TMPDIR is '${TMPDIR:-unset}' -- set it to a lane tmp folder under /Volumes/mac mini m4 (Part 0A)"; exit 1 ;;
+  "${RUNNER_TEMP:-/nonexistent-runner-temp}/"*) ;;
+  *) echo "FATAL: TMPDIR is '${TMPDIR:-unset}' -- set it to a lane tmp folder under /Volumes/mac mini m4 (Part 0A), or run via the fast-guards CI wrapper"; exit 1 ;;
 esac
 [ -f "$SELF" ]   || { echo "FATAL: $SELF not found"; exit 1; }
 [ -f "$ATOMIC" ] || { echo "FATAL: $ATOMIC not found"; exit 1; }
