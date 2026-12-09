@@ -555,17 +555,28 @@ def _specialty_memory_paths(row):
 
 
 def _ensure_ceo(cfg):
+    """Item 9's CEO extension, on ROOT ``tools`` only (WS1-b).
+
+    ``sessions`` and ``agentToAgent`` are ROOT ``tools`` keys: the per-agent
+    ``tools`` schema is additionalProperties:false and rejects them
+    (CHANGELOG v16.1.3: writing them per-agent skips the reload and takes the
+    cron engine down). An existing ``agentToAgent`` is never touched — a
+    client's own value stands. A missing one is written in the shape every
+    installed write-site emits: ``{enabled: true, allow: ["*"]}``
+    (``build-workforce.py``, ``apply-fleet-standards.sh``,
+    ``apply-routing-fix.sh``; the live box reads back the same two keys).
+    """
     entry = _entry(cfg, CEO_ID)
     if not isinstance(entry, dict):
         return False
-    tools = entry.get("tools") if isinstance(entry.get("tools"), dict) else None
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else None
     if tools is None:
-        tools = entry["tools"] = {}
+        tools = cfg["tools"] = {}
     sessions = tools.get("sessions") if isinstance(tools.get("sessions"), dict) else None
     if sessions is None:
         sessions = tools["sessions"] = {}
     sessions.setdefault("visibility", "all")
-    tools.setdefault("agentToAgent", True)
+    tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
     subagents = entry.get("subagents")
     if not isinstance(subagents, dict) or "allowAgents" not in subagents:
         entry["subagents"] = {"allowAgents": ["*"]}
