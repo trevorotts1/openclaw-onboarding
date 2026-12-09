@@ -584,11 +584,15 @@ class TestCleanConvertedBox(Base):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("CONSOLIDATED", last_line(out))
 
-    def test_the_whole_default_run_is_clean(self):
+    def test_the_groups_this_fixture_can_answer_are_all_clean(self):
+        # D5 posts to a live Command Center; the fixture has none, so D5 is
+        # UNREAD here by design (proven separately in the first test file).
         built = self.box()
         snap = self.snapshot()
-        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap)], built["bin"],
-                                health_url=self.health_url)
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only",
+                                           "agents,procedures,personas,stability,embeddings"],
+                                built["bin"], health_url=self.health_url)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("CONSOLIDATED", last_line(out))
 
