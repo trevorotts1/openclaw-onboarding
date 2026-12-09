@@ -6440,5 +6440,29 @@
     ]
    }
   }
+ },
+ {
+  "name": "dec6-tests-wired",
+  "was": "dec6-tests-wired.yml",
+  "script": "scripts/ci/fast-guards.d/dec6-tests-wired.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   }
+  }
  }
 ]
