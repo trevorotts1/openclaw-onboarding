@@ -71,7 +71,7 @@ check "the app's own native client (build=legacy) is not recovery: STUCK" test "
 check "a later CLI connection is not recovery: STUCK" test "$(verdict --since 2026-12-08T17:12:00 --log "$T/cli-only.log")" = "APP STUCK"
 { printf '%s\n' "$START" "$GOOD_UI" "$BAD"; } > "$T/good-then-bad.log"
 check "a good connect BEFORE the refusal does not count: STUCK" test "$(verdict --since 2026-12-08T17:12:00 --log "$T/good-then-bad.log")" = "APP STUCK"
-{ printf '%s\n' "2026-12-08T17:00:00.000-05:00 [gateway] starting..." "$BAD" "$START"; } > "$T/before-restart.log"
+{ printf '%s\n' "$(printf '%s' "$BAD" | sed 's/2026-12-08T17:12:30.803-05:00/2026-12-08T17:00:00.000-05:00/')" "$START"; } > "$T/before-restart.log"
 check "a 4008 before --since is not this window's: OK" test "$(verdict --since 2026-12-08T17:12:00 --log "$T/before-restart.log")" = "APP OK"
 
 echo "== D. UNREAD is never a pass"
@@ -90,7 +90,7 @@ OUT="$(MAC_APP_CHECK_OWNER="NoSuchApp-24b-$$" TMPDIR="$T" "$CAND" --since 2026-1
 FIRST="$(printf '%s\n' "$OUT" | head -1)"
 check "a clean log with no window seen is UNREAD" test "$FIRST" = "APP UNREAD"
 check "and it says the window was not seen" grep -q "window was not seen" <<<"$OUT"
-OUT2="$(MAC_APP_CHECK_OWNER="NoSuchApp-24b-$$" TMPDIR="$T" "$CAND" --since 2026-12-08T17:12:00 --log "$T/good-after.log" --capture-dir "$T/cap" 2>&1)"
+OUT2="$(MAC_APP_CHECK_OWNER="NoSuchApp-24b-$$" TMPDIR="$T" "$CAND" --since 2026-12-08T17:12:00 --log "$T/legacy-only.log" --capture-dir "$T/cap" 2>&1)"
 check "a STUCK verdict does not depend on the window being seen" test "$(printf '%s\n' "$OUT2" | head -1)" = "APP STUCK"
 
 echo "== F. the fix's presence is read, never assumed"
