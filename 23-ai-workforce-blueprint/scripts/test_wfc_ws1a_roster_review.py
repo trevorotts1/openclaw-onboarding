@@ -155,7 +155,7 @@ class TestRosterCarriesIt(unittest.TestCase):
                 ("dept-quality-reliability", {"name": "Head Of Quality & Reliability"}),
                 ("dept-bugs", {"name": "Bugs"})]
         out = roster_mod.roster(state, live=live, config={}, table=TABLE,
-                                departments_dir=tmp)
+                                jobs=[], departments_dir=tmp)
         words = {row["name"]: row["matched"] for row in out["departments"]}
         self.assertEqual(words["bugs"], "specialty")
         self.assertEqual(words["trevors-books"], "client")

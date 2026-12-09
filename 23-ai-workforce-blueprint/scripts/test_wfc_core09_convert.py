@@ -348,9 +348,35 @@ class Converter(unittest.TestCase):
         proc = self.run_conv(root, "--apply", "--phase", "convert")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         cfg_after = json.loads((root / "openclaw.json").read_text())
-        self.assertEqual(key_order(root / "openclaw.json"), order_before)
+        # WS1 item 9: key order preserved as loaded. A top-level section
+        # _ensure_ceo CREATES (WS1-b: root `tools`) is appended and nothing
+        # else moves; no before-key is reordered or lost.
+        order_after = key_order(root / "openclaw.json")
+        self.assertEqual([k for k in order_after if k in order_before], order_before,
+                         "top-level key order changed")
+        self.assertEqual(sorted(set(order_after) - set(order_before)), ["tools"],
+                         "a top-level section other than tools was created")
         for key in cfg_before:
             if key in ("agents", "bindings"):
+                continue
+            if key == "tools":
+                # WS1-b / addendum A27: _ensure_ceo extends ROOT tools with
+                # sessions.visibility and agentToAgent {enabled, allow}. The
+                # proof of what may change there is _ceo_tools_only, asserted
+                # on its own below; every other tools key is unchanged.
+                before_tools = dict(cfg_before.get("tools") or {})
+                after_tools = dict(cfg_after.get("tools") or {})
+                for tool_key in set(before_tools) | set(after_tools):
+                    if tool_key in ("sessions", "agentToAgent"):
+                        continue
+                    self.assertEqual(after_tools.get(tool_key), before_tools.get(tool_key),
+                                     "tools.%s" % tool_key)
+                import importlib.util as _ilu
+                _spec = _ilu.spec_from_file_location("cc_c2", str(CONVERTER))
+                _cc = _ilu.module_from_spec(_spec)
+                _spec.loader.exec_module(_cc)
+                self.assertTrue(_cc._ceo_tools_only(cfg_before, cfg_after),
+                                "tools changed beyond the CEO extension")
                 continue
             self.assertEqual(cfg_after.get(key), cfg_before[key], key)
 

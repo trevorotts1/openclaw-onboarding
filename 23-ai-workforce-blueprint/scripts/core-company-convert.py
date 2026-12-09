@@ -329,18 +329,61 @@ def _config_write(box, mutate):
     return run()
 
 
+def _ceo_tools_only(before, after):
+    """True when the only root-``tools`` change is ``_ensure_ceo``'s extension.
+
+    ``_ensure_ceo`` (WS1-b / addendum status A27) writes ROOT ``tools``:
+    ``sessions.visibility`` and ``agentToAgent`` -- the two keys the per-agent
+    schema rejects (CHANGELOG v16.1.3). WS1 item 9's whole-file proof must
+    follow them there without becoming a hole: each key may only APPEAR (never
+    change or vanish), in exactly the shape the installed build writes
+    (``visibility`` = ``all``; ``agentToAgent`` = ``{enabled: true,
+    allow: ["*"]}``), and every other key of ``tools`` must be deep-equal.
+    """
+    b = before.get("tools") if isinstance(before.get("tools"), dict) else {}
+    a = after.get("tools") if isinstance(after.get("tools"), dict) else {}
+    if not isinstance(before.get("tools"), dict) and not isinstance(after.get("tools"), dict):
+        return before.get("tools") == after.get("tools")
+    for key in set(b) | set(a):
+        if key not in ("sessions", "agentToAgent"):
+            if b.get(key) != a.get(key):
+                return False
+    b_sess = b.get("sessions") if isinstance(b.get("sessions"), dict) else None
+    a_sess = a.get("sessions") if isinstance(a.get("sessions"), dict) else None
+    if b_sess is not None and b_sess != a_sess:
+        return False
+    if a_sess is not None:
+        for key in set(b_sess or {}) | set(a_sess):
+            if key != "visibility" and (b_sess or {}).get(key) != a_sess.get(key):
+                return False
+        if b_sess is None and a_sess != {"visibility": "all"}:
+            return False
+        if b_sess is not None and "visibility" not in b_sess and a_sess.get("visibility") != "all":
+            return False
+    if b.get("agentToAgent") is not None and b.get("agentToAgent") != a.get("agentToAgent"):
+        return False
+    if b.get("agentToAgent") is None and a.get("agentToAgent") is not None:
+        if a.get("agentToAgent") != {"enabled": True, "allow": ["*"]}:
+            return False
+    return True
+
 def _prove_settings(before, after, allowed_ids):
     """Item 9's after-write proof, for the whole settings file.
 
-    Every top-level key survives; every section other than ``agents`` and
-    ``bindings`` is deep-equal; inside ``agents`` only the named ids differ;
-    inside ``bindings`` only ``agentId`` values differ. Returns (ok, why).
+    Every top-level key survives; every section other than ``agents``,
+    ``bindings`` and -- only through ``_ceo_tools_only`` -- root ``tools`` is
+    deep-equal; inside ``agents`` only the named ids differ; inside
+    ``bindings`` only ``agentId`` values differ. Returns (ok, why).
     """
     for key in before:
         if key not in after:
             return False, "settings lost top-level key %s" % key
     for key in set(before) | set(after):
         if key in ("agents", "bindings"):
+            continue
+        if key == "tools":
+            if not _ceo_tools_only(before, after):
+                return False, "settings section changed: tools"
             continue
         if before.get(key) != after.get(key):
             return False, "settings section changed: %s" % key
