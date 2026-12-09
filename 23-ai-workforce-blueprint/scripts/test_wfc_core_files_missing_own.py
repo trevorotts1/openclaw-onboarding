@@ -7,11 +7,13 @@ are reported, never split.
 
 Proof (the card, A14):
 
-  fixture: 17 registered agents, each with its own workspace;
-           14 have no MEMORY.md, 3 have no SOUL.md (two of them the same agents
-           as the missing MEMORY.md, so the totals are 14 + 3);
+  fixture: registered agents, each with its own workspace except one pair that
+           shares one on purpose; 14 have no MEMORY.md, 3 have no SOUL.md (all
+           three are also among the 14, so the totals are 14 + 3 = 17);
            one SOUL.md that already exists says "CLIENT TEXT" and must be
-           byte-identical afterwards; one agent is the operator rescue desk.
+           byte-identical afterwards; one agent is the operator rescue desk and
+           one shares another agent's workspace -- both are reported, neither is
+           given files.
 
   a. ``--apply`` creates exactly 17 files: 14 MEMORY.md and 3 SOUL.md.
   b. A second ``--apply`` creates none (0 new files).
