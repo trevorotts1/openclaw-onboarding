@@ -29,7 +29,8 @@ Cases:
   U6. The generated role card says "I report to the CEO." and names no other
       top agent.
   U7. The CEO's stamped block names the two owner tools (add-department.sh,
-      core_roster.py --name-set).
+      core_roster.py --name-set), and --check says whether that block is on the
+      live CEO SOUL (CEO-BLOCK-ON-BOX) -- ROW A8's own measurement.
 """
 import contextlib
 import importlib.util
@@ -236,6 +237,25 @@ class TestChainOfCommand(unittest.TestCase):
     def test_u7_ceo_block_names_the_two_tools(self):
         ok, missing = files.ceo_block_status()
         self.assertTrue(ok, "missing from CEO block: %s" % missing)
+
+    def test_u7b_check_says_whether_the_block_is_on_the_ceo_soul(self):
+        """ROW A8: "the CEO block was never written" is measurable on any box."""
+        with TempDir() as root:
+            workspace = _box(root, "dept-marketing-growth", LEGACY_IDENTITY)
+            ceo_ws = root / "ceo"
+            ceo_ws.mkdir()
+            for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+                _write(ceo_ws / name, SHARED)
+            _write(ceo_ws / "SOUL.md", "# CEO\n\nMy own words.\n")
+            config = json.loads((root / "openclaw.json").read_text())
+            config["agents"]["entries"]["main"] = {"workspace": str(ceo_ws)}
+            _write(root / "openclaw.json", json.dumps(config))
+            code, out = _run(root, "--check")
+            self.assertIn("CEO-BLOCK-ON-BOX not-written", out)
+            block = files._templates().render_ceo_soul_block("Grow.", "7:30 AM Eastern")
+            _write(ceo_ws / "SOUL.md", "# CEO\n\n" + block)
+            code, out = _run(root, "--check")
+            self.assertIn("CEO-BLOCK-ON-BOX written", out)
 
 
 if __name__ == "__main__":
