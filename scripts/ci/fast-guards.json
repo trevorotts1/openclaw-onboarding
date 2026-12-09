@@ -5120,6 +5120,38 @@
   }
  },
  {
+  "name": "later-list-guard",
+  "was": "later-list-guard.yml",
+  "script": "scripts/ci/fast-guards.d/later-list-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "LATER.md",
+     "tests/unit/later-list-industry-pack.test.py",
+     "23-ai-workforce-blueprint/scripts/answers_to_config.py",
+     "23-ai-workforce-blueprint/scripts/update-interview-state.sh",
+     "scripts/ci/fast-guards.d/later-list-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "LATER.md",
+     "tests/unit/later-list-industry-pack.test.py",
+     "23-ai-workforce-blueprint/scripts/answers_to_config.py",
+     "23-ai-workforce-blueprint/scripts/update-interview-state.sh",
+     "scripts/ci/fast-guards.d/later-list-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "lean-bootstrap-guard",
   "was": "lean-bootstrap-guard.yml",
   "script": "scripts/ci/fast-guards.d/lean-bootstrap-guard.sh",
