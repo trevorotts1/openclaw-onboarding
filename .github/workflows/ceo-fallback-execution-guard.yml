@@ -14,6 +14,8 @@ on:
       - 'update-skills.sh'
       - '32-command-center-setup/scripts/materialize-dept-agents.sh'
       - '32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh'
+      - '32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh'
+      - '32-command-center-setup/scripts/test_materialize_client_name_kept.py'
       - '23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh'
       - 'tests/unit/test_ceo_*.py'
       - '.github/workflows/ceo-fallback-execution-guard.yml'

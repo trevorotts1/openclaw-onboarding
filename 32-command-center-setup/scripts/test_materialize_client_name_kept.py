@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""WS3-a (audit row A16): a name the client set is never overwritten.
+
+`materialize-dept-agents.sh` used to write its own title over ANY existing
+`name` on a box that is not converted (main, `:807`:
+
+    if existing.get("name") != name and CORE_HEADS is None:
+
+). The audit found a box where a client had renamed an agent "Tom" and the
+update put the shipped title back.
+
+The rule now: write the name only when the current one is empty or absent, or
+when it equals the shipped default title for that agent -- ONE list generated
+from the shipped table (PRETTY_NAMES plus pretty_name's titlecase rule), never
+a second hand-written copy beside the condition that reads it.
+
+Runs the REAL script against temp boxes built under TMPDIR (Part 0A: nothing is
+written outside the lane; HOME points at the temp box).
+
+Discriminator vs main: on main the first fixture's "Tom" becomes "Chief
+Marketing Officer" and the check fails. On this branch it stays "Tom".
+
+Run: python3 32-command-center-setup/scripts/test_materialize_client_name_kept.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "materialize-dept-agents.sh")
+
+TITLE_MARKETING = "Chief Marketing Officer"   # PRETTY_NAMES["marketing"]
+TITLE_BRANDING = "Branding"                   # titlecase default (not in the table)
+
+failures = []
+
+
+def check(label, got, want):
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + "%s: %r" % (label, got) + ("" if ok else " (want %r)" % (want,)))
+    if not ok:
+        failures.append(label)
+
+
+def build_box(root, entries, slugs):
+    box = os.path.join(root, "box")
+    ws = os.path.join(box, ".openclaw", "workspace")
+    os.makedirs(os.path.join(ws, "departments"), exist_ok=True)
+    for slug in slugs:
+        os.makedirs(os.path.join(ws, "departments", slug), exist_ok=True)
+        with open(os.path.join(ws, "departments", slug, "role-definition.md"), "w") as f:
+            f.write("role-definition\n")
+    with open(os.path.join(box, ".openclaw", "openclaw.json"), "w") as f:
+        json.dump({"agents": {"ownership": "explicit", "entries": entries}}, f)
+    with open(os.path.join(ws, ".workforce-build-state.json"), "w") as f:
+        # Deliberately NO rosterModel: this is the "unconverted box" of row A16,
+        # the one whose :807 branch fired and renamed the client's agent.
+        json.dump({"interviewComplete": True, "companySlug": "name-fixture"}, f)
+    return box
+
+
+def run(box, cron_json):
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+        "HOME": box,
+        "LANG": os.environ.get("LANG", "C"),
+        "TMPDIR": os.environ.get("TMPDIR", tempfile.gettempdir()),
+        "OC_CRON_JSON": cron_json,
+    }
+    p = subprocess.run(["bash", SCRIPT], env=env, capture_output=True, text=True)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def names(box):
+    with open(os.path.join(box, ".openclaw", "openclaw.json")) as f:
+        cfg = json.load(f)
+    return {k: (v or {}).get("name") for k, v in (cfg["agents"].get("entries") or {}).items()}
+
+
+def main():
+    lane_tmp = os.environ.get("TMPDIR", "")
+    if not lane_tmp or "/Volumes/mac mini m4/" not in lane_tmp:
+        print("TMPDIR must be inside /Volumes/mac mini m4/ (Part 0A); got %r" % lane_tmp)
+        return 2
+    root = tempfile.mkdtemp(prefix="ws3a-name-", dir=lane_tmp)
+    try:
+        cron = os.path.join(root, "cron.json")
+        with open(cron, "w") as f:
+            f.write("[]")
+
+        # ── Fixture 1: the audit's own case ─────────────────────────────────
+        box = build_box(root, {
+            "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
+            # the client's own name -- must survive
+            "dept-marketing": {"name": "Tom", "workspace": "~/.openclaw/workspace"},
+            # no name at all -- must get one
+            "dept-branding": {"workspace": "~/.openclaw/workspace"},
+        }, ["marketing", "branding"])
+        rc, out = run(box, cron)
+        check("script exits 0", rc, 0)
+        got = names(box)
+        check("client name 'Tom' survives", got.get("dept-marketing"), "Tom")
+        check("missing name created", got.get("dept-branding"), TITLE_BRANDING)
+        check("unrelated agent untouched", got.get("main"), "Main")
+
+        cfg_path = os.path.join(box, ".openclaw", "openclaw.json")
+        before = open(cfg_path, "rb").read()
+        rc2, _ = run(box, cron)
+        check("second run exits 0", rc2, 0)
+        check("second run is byte-identical", open(cfg_path, "rb").read(), before)
+
+        # ── Fixture 2: still on the shipped title, a second field changes ───
+        # An agent on its shipped title keeps that title (and is not rewritten
+        # to something else); a stale workspace still moves. Proves the name
+        # rule does not block the other repairs.
+        stale = os.path.join(root, "gone-workspace")
+        box2 = build_box(os.path.join(root, "b2"), {
+            "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
+            "dept-marketing": {"name": TITLE_MARKETING, "workspace": stale},
+        }, ["marketing"])
+        rc3, _ = run(box2, cron)
+        check("second box exits 0", rc3, 0)
+        got2 = names(box2)
+        check("shipped title is stable", got2.get("dept-marketing"), TITLE_MARKETING)
+        ws2 = json.load(open(os.path.join(box2, ".openclaw", "openclaw.json")))[
+            "agents"]["entries"]["dept-marketing"]["workspace"]
+        check("stale workspace was still repaired", "gone-workspace" in ws2, False)
+
+        # ── Fixture 3: a name that only LOOKS like ours ─────────────────────
+        # "Sales" is not the shipped title for the sales slug (the table says
+        # "Chief Revenue Officer"), so it is not provably ours -- keep it.
+        box3 = build_box(os.path.join(root, "b3"), {
+            "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
+            "dept-sales": {"name": "Sales", "workspace": "~/.openclaw/workspace"},
+        }, ["sales"])
+        rc4, _ = run(box3, cron)
+        check("third box exits 0", rc4, 0)
+        check("a non-default name is kept", names(box3).get("dept-sales"), "Sales")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    print("")
+    if failures:
+        print("%d FAILED: %s" % (len(failures), ", ".join(failures)))
+        return 1
+    print("All WS3-a client-name tests passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

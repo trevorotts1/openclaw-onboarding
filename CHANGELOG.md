@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-08  -  WS3-a: a name the client set is never overwritten (audit row A16)
+
+- `32-command-center-setup/scripts/materialize-dept-agents.sh:807` wrote the script's own title over ANY existing `name` on an unconverted box (`if existing.get("name") != name and CORE_HEADS is None:`); the audit found an agent a client had named "Tom" being renamed by an update. The name is now written only when it is empty/absent or still the shipped default title for that agent (`name_is_ours`), a list generated from the shipped table already in the file (`pretty_name`) rather than a second hand-written copy. Any other name is kept and the run says so. Converted (core-v1) boxes behave exactly as before. No model/provider/credential/budget setting is written.
+- Test: `32-command-center-setup/scripts/test_materialize_client_name_kept.py` runs the real script against temp boxes under the lane `TMPDIR`; it fails on main and passes on this branch. Wired into the `ceo-fallback-execution-guard` fast guard and its path filters.
 ## [Unreleased]  -  2026-12-08  -  ONB-TENANTIDS: the update fills the empty tenant identity settings from the one public registry entry
 
 - Seen on the operator Mac Mini: the Command Center's `.env.local` had a complete `kind: "self"` entry for its public host in `MC_TENANT_REGISTRY_JSON`, but `MC_TENANT_ID`, `MC_COMPANY_ID`, `MC_INSTALLATION_ID` and `MC_TENANT_PUBLIC_URL` were empty, so the update's tenantReadiness phase reported "tenantId, companyId, installationId missing".

@@ -1,5 +1,13 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.91 - 2026-12-08 - fix(32): a name the client set is never overwritten (spec WS3-a, audit row A16)
+
+- `materialize-dept-agents.sh:807` wrote this script's own title over ANY existing `name` on a box that is not converted (`if existing.get("name") != name and CORE_HEADS is None:`), so every update renamed an agent the client had named. The audit found the live case: an agent renamed "Tom" on an unconverted box. The client's order is that a name they set is never changed on any box.
+- The condition now writes the name only when the current one is empty or absent, or equals the shipped default title for that agent (`name_is_ours`). That list is ONE list generated from the shipped table this file already carries -- `pretty_name` (PRETTY_NAMES for the slugs it lists, titlecase for the rest) -- never a second hand-written copy beside the condition. Any other name is kept, and the run prints `= kept name <id> (<name> is the client's; not rewritten)`.
+- Converted (core-v1) boxes are unchanged: they already kept the client's name and only created one when absent.
+- No model, `thinkingDefault`, provider or budget setting is touched; `workspace`, `agentDir` and the memory-search migrations are unchanged (a stale workspace is still repaired).
+- Test: `32-command-center-setup/scripts/test_materialize_client_name_kept.py`, run against the real script and temp boxes under the lane's `TMPDIR`. It fails on main (`'Tom'` becomes `'Chief Marketing Officer'`; `'Sales'` becomes `'Chief Revenue Officer'`) and passes on this branch. Wired into the `ceo-fallback-execution-guard` fast guard and its path filters.
+
 ## v13.1.90 - 2026-12-08 - fix(32): Command Center update leftovers (ONB-CCLEFTOVERS)
 
 - A client-edited file that upstream deleted is kept under `.client-preserved/`, and an interrupted earlier update (unmerged index, merge/rebase/cherry-pick/revert in progress) is saved on a `cc-rescue/<stamp>` branch plus plain copies, then cleared. A failed recovery makes the update-skills.sh gate skip the refresh; a client rename hit by an upstream deletion is refused; ignored or untracked client files are never overwritten; paths are read NUL-separated; the operator note lists only the client's own paths.
