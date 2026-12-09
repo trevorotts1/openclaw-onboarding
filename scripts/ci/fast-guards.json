@@ -6607,4 +6607,35 @@
    }
   }
  }
+,
+ {
+  "name": "cc-paths-single-resolver",
+  "was": "cc-paths-single-resolver-guard.yml",
+  "script": "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/cc_paths.py",
+     "tests/unit/cc-paths.test.py",
+     "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+     "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/cc_paths.py",
+     "tests/unit/cc-paths.test.py",
+     "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
+     "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
+    ]
+   }
+  }
+ }
 ]
