@@ -5696,14 +5696,28 @@ oc_install_signal_traps() {
 #=== BEGIN ONB-RUNRECORD ===
 _OC_RUN_RECORD_STARTED_AT=""
 _OC_RUN_RECORD_ARMED=""
-# WS20: the conversion's last-line STATUS= word and counts (WS2 contract field,
-# kept here because WS2 is not merged yet; remove this copy when WS2 lands).
+# CORE-10 / WS2: the conversion's last-line STATUS= word and its live/expected
+# counts, kept only for the end-of-run record. Empty = the conversion never
+# reported one, which the record states as "not-run", never as a pass.
 _OC_CC_STATUS=""
 _OC_CC_LIVE=""
 _OC_CC_EXPECTED=""
 oc_run_record_path() {
   [ -n "${SKILLS_DIR:-}" ] || return 1
   printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
+}
+# WS2: every "the roll continues" warning becomes one line in the run record,
+# so a refused departments tree or a refused conversion is never hidden behind
+# exit 0. Appends step<TAB>word<TAB>detail; never prints a value; never fails.
+oc_run_warn() {
+  # $1 = step (departments | core-company) ; $2 = status word ; $3 = detail
+  local _d
+  _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
+  mkdir -p "$_d" 2>/dev/null || return 0
+  printf '%s\t%s\t%s\n' "${1:-}" "${2:-}" \
+    "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
+    >> "$_d/.update-warnings-$$" 2>/dev/null || true
+  return 0
 }
 oc_run_record_write() {
   # $1 = running | finished ; $2 = exit code (finished only)
@@ -5754,6 +5768,12 @@ d={"state":e["OC_RR_STATE"],"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("
 json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
     && { mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null; } \
     || rm -f "$_tmp" 2>/dev/null || true
+  if [ "$_state" = "finished" ]; then
+    rm -f "${OC_CONFIG:-$HOME/.openclaw}/logs/.update-warnings-$$" 2>/dev/null || true
+  fi
+  if [ "$_state" = "finished" ]; then
+    rm -f "${OC_CONFIG:-$HOME/.openclaw}/logs/.dec8-steps-$$" 2>/dev/null || true
+  fi
   return 0
 }
 #=== END ONB-RUNRECORD ===
@@ -5773,17 +5793,6 @@ json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
 # order log and runs the parts WS20 adds (WS20-a..f).
 _OC_DEC8_STEP_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.dec8-steps-$$"
 _OC_DEC8_CC_SENTINEL=".core-company-client-notice.sent"
-oc_run_warn() {
-  # WS20 (WS2 contract): one "the roll continues" line into the run record.
-  # $1 = step (order name) ; $2 = status word ; $3 = detail (never a value)
-  local _d
-  _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
-  mkdir -p "$_d" 2>/dev/null || return 0
-  printf '%s\t%s\t%s\n' "${1:-}" "${2:-}" \
-    "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
-    >> "$_d/.update-warnings-$$" 2>/dev/null || true
-  return 0
-}
 oc_dec8_order_num() {
   # The ten-step order (spec WS20). Numbering is by NAME, so the record states
   # the order even where main() physically runs a step in another section.
@@ -5980,6 +5989,22 @@ print("consolidated" if (d.get("marker")=="core-v1" and d.get("phase")=="retired
   [ -n "$_expected" ] && _OC_CC_EXPECTED="$_expected"
   oc_dec8_step core-company "$_word" "apply rc=$_rc"
   [ "$_word" = "consolidated" ] && oc_dec8_core_company_notice_once
+  return 0
+}
+oc_dec8_record_cc_from_call() {
+  # Step 6 record after the single `oc_convert_core_company convert` call: the
+  # converter already wrote its own warning for any non-success word, so this
+  # only appends the order-log line (no second warning) and, on a success
+  # word, carries the one-time client sentence. Empty word = never ran.
+  local _w="${_OC_CC_STATUS:-not-run}" _d
+  _d="${OC_CONFIG:-$HOME/.openclaw}/logs"
+  mkdir -p "$_d" 2>/dev/null || return 0
+  printf '%s\t%s\t%s\t%s\n' "$(oc_dec8_order_num core-company)" core-company "$_w" \
+    "single convert call (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" \
+    >> "$_OC_DEC8_STEP_FILE" 2>/dev/null || true
+  case "$_w" in
+    consolidated|not-applicable) oc_dec8_core_company_notice_once ;;
+  esac
   return 0
 }
 oc_dec8_core_company_notice_once() {
@@ -6188,23 +6213,12 @@ oc_dec8_retired_files_step() {
 
 # -- step 10: the count check and the parity guard (WS2/WS3), WS20's record line
 oc_dec8_count_check_step() {
-  local _floor _out _expected="" _live="" _rc=0
-  _floor="$(oc_dec8_script 23-ai-workforce-blueprint/scripts/department-floor.py)"
-  if [ -n "$_floor" ] && command -v python3 >/dev/null 2>&1; then
-    _out="$(python3 "$_floor" --json 2>/dev/null)" || true
-    _expected="$(printf '%s' "$_out" | python3 -I -c 'import json,sys
-try: n=json.load(sys.stdin).get("expected_agent_count")
-except Exception: n=None
-print(n if isinstance(n,int) and n>0 else "")' 2>/dev/null || echo "")"
-  fi
-  if [ -f "${OC_JSON:-$HOME/.openclaw/openclaw.json}" ] && command -v python3 >/dev/null 2>&1; then
-    _live="$(python3 -c "import json,sys
-d=json.load(open('${OC_JSON:-$HOME/.openclaw/openclaw.json}'))
-a=(d.get('agents') or {})
-e=a.get('entries')
-r=[v for v in e.values() if isinstance(v,dict)] if isinstance(e,dict) and e else [x for x in (a.get('list') or []) if isinstance(x,dict)]
-print(len(r))" 2>/dev/null || echo "")"
-  fi
+  # Step 10 RECORDS the verdict the two wiring-assert count checks (D5 and the
+  # post-materialize check, both WS2) already computed from department-floor.py;
+  # it does not read the floor a third time. Empty = those checks did not run.
+  local _expected="" _live=""
+  _expected="${_D5_EXPECTED_COUNT:-${_AGENT_MIN:-}}"
+  _live="${_D5_AGENT_COUNT:-${_AGENT_COUNT:-}}"
   if [ -z "$_expected" ]; then
     oc_dec8_step count-check skipped "no expected count from department-floor.py (not a pass)"
   elif [ -n "$_live" ] && [ "$_live" -gt "$_expected" ] 2>/dev/null; then
@@ -6405,6 +6419,7 @@ oc_migrate_departments_to_ten() {
       0) oc_departments_status "already" "$tree"; continue ;;
       1|4|6) : ;;  # moves pending, a re-index left pending, or OpenClaw workspace records left repointed
       *) oc_departments_status "failed" "$tree"
+         oc_run_warn departments "failed" "check rc=$rc $tree"
          printf '%s\n' "$out" | sed 's/^/    /' >&2
          continue ;;
     esac
@@ -6420,8 +6435,10 @@ oc_migrate_departments_to_ten() {
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
-      4) oc_departments_status "reindex-pending" "$tree" ;;
+      4) oc_departments_status "reindex-pending" "$tree"
+         oc_run_warn departments "reindex-pending" "apply rc=4 $tree" ;;
       6) oc_departments_status "workspace-rebind-pending" "$tree"
+         oc_run_warn departments "workspace-rebind-pending" "apply rc=6 $tree"
          echo "  ✗ [departments] the folders moved, but OpenClaw's workspace records were NOT rebound: the moved department agents refuse messages until they are." >&2
          printf '%s\n' "$out" | grep -E 'workspace still repointed|rebind' | sed 's/^/    /' >&2 || true
          echo "    Fix: bash ${atomic:-<oc-root>/scripts/oc-atomic-upgrade.sh} --rebind-workspaces   (receipt: ${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt). Roll continues." >&2
@@ -6430,25 +6447,53 @@ oc_migrate_departments_to_ten() {
          if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
            echo "    In this container: run it from the Big Fleet Roll (its host relay pauses the host gateway watchdog), or pause that watchdog on the host and add OC_ATOMIC_HOST_WATCHDOG=operator-paused." >&2
          fi ;;
-      2) oc_departments_status "refused" "$tree" ;;
+      2) oc_departments_status "refused" "$tree"
+         oc_run_warn departments "refused" "apply rc=2 $tree" ;;
       *) oc_departments_status "failed" "$tree"
+         oc_run_warn departments "failed" "apply rc=$rc $tree"
          echo "  ⚠ [departments] migration returned rc=$rc (see receipt). Roll continues." >&2 ;;
     esac
   done <<< "$trees"
   return 0
 }
 
-# CORE-10 (2026-12-06): the roll runs the core-company conversion. Two call
-# sites in the plan's 7D.2 order -- add before the shared-file refresh and the
-# count check, retire after the Command Center refresh. Calls
-# core-company-convert.py (CORE-09) through its documented surface; a box
-# without that file (or with no marker) behaves exactly as today.
-# OC_CORE_COMPANY = full (default) | add | check | off. Never stops the roll.
+# CORE-10 (2026-12-06), WS2 (2026-12-08): the roll runs the core-company
+# conversion ONCE, at the single call site in main() AFTER the Command Center
+# refresh (add and retire in one phase, so the live agent count never rises
+# between them -- defect 10).
+#
+# The contract is the tool's own last-line STATUS= word, never its exit code
+# (the tool returns 0 on a refusal). Words (DEC8 spec 3.0):
+#   consolidated | not-applicable  -> nothing to do; return
+#   work                          -> --apply --phase convert (mode full)
+#                                    --apply --phase add     (mode add)
+#   anything else / no word / an unexplained non-zero exit -> one warning line
+#                                    in the run record, and the roll continues
+# A tool that is missing, or a box with no python3, is a silent no-op exactly
+# as before. Never stops the roll. OC_CORE_COMPANY = full (default) | add |
+# check | off.
+# The contract line, and only it: spec 3.0 freezes the shape as
+#   core-convert: STATUS=<word> live=<n> expected=<n> ...
+# EVERY field is read anchored to that prefix and position, never by scanning
+# the whole line. reason= is free text and carries a client-chosen job name
+# ("scheduled job not moved: <name>"), so a job called `STATUS=consolidated`
+# would otherwise BE the status word and the record would claim a box is
+# consolidated while the converter said retire-pending. A line that does not
+# match the frozen shape yields nothing, and nothing is `failed` -- never a pass.
+_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
+  local _line
+  _line="$(printf '%s\n' "$1" | sed -n '/^core-convert: STATUS=/p' | tail -1)"
+  [ -n "$_line" ] || return 0
+  case "$2" in
+    word)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=\([A-Za-z-]*\).*/\1/p' ;;
+    live)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=\([0-9][0-9]*\).*/\1/p' ;;
+    expected) printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9][0-9]* expected=\([0-9][0-9]*\).*/\1/p' ;;
+  esac
+}
 oc_convert_core_company() {
-  local step="${1:-add}" mode py cand out rc=0
+  local step="${1:-convert}" mode py cand out rc=0 word phase
   mode="${OC_CORE_COMPANY:-full}"
   [ "$mode" = "off" ] && return 0
-  [ "$step" = "retire" ] && [ "$mode" != "full" ] && return 0
   py=""
   for cand in \
     "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
@@ -6457,30 +6502,91 @@ oc_convert_core_company() {
     [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
   done
   [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
-  out="$(python3 "$py" --check 2>&1)" || rc=$?
+
+  # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
+  # a line the tool does not print is "failed" (a missing word is never a pass).
+  out="$(python3 "$py" 2>&1)" || rc=$?
+  word="$(_oc_cc_field "$out" word)"
+  # A word the tool does not print is `failed` (spec 3.0: never a pass). The
+  # pre-contract tool (WS1 not merged yet) prints none, so every box is
+  # correctly `failed` for a missing word rather than silently "already".
+  [ -n "$word" ] || word="failed"
+  _OC_CC_STATUS="$word"
+  _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+  _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
+
   if [ "$mode" = "check" ]; then
     echo "  [core-company] plan (check mode, nothing changed):"
     printf '%s\n' "$out" | sed 's/^/    /'
     return 0
   fi
-  if [ "$rc" -eq 0 ]; then
-    echo "  [core-company] ${step}: already"
-    return 0
-  elif [ "$rc" -ne 1 ]; then
-    echo "  ⚠ [core-company] check returned rc=$rc -- roll continues" >&2
-    printf '%s\n' "$out" | sed 's/^/    /' >&2
-    return 0
-  fi
+  case "$word" in
+    consolidated|not-applicable|added|retired)
+      # Nothing to do (or a canary phase already did its job). A non-zero exit
+      # that this word does not explain is a warning, never silently accepted.
+      if [ "$rc" -ne 0 ]; then
+        oc_run_warn core-company "$word" "plan exit rc=$rc (word expects 0)"
+        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- roll continues" >&2
+      else
+        echo "  [core-company] ${word}"
+      fi
+      return 0 ;;
+    work)
+      if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+        oc_run_warn core-company "$word" "plan exit rc=$rc (word expects 1)"
+        echo "  ⚠ [core-company] plan rc=$rc with STATUS=work -- nothing applied; roll continues" >&2
+        return 0
+      fi ;;
+    refused|retire-pending|failed)
+      # Contract words that mean "a proof or a precondition did not pass".
+      # Nothing to apply here; one warning line, roll continues.
+      oc_run_warn core-company "$word" "plan $(printf '%s\n' "$out" | tail -1)"
+      echo "  ⚠ [core-company] plan reported STATUS=$word rc=$rc -- nothing applied; roll continues" >&2
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      return 0 ;;
+    *)
+      # Spec 3.0: "A missing or unknown word is failed." The unknown word is
+      # named in the detail; the recorded word is the contract's word.
+      oc_run_warn core-company "failed" "unknown word '$word' rc=$rc: $(printf '%s\n' "$out" | tail -1)"
+      echo "  ⚠ [core-company] plan reported STATUS=$word rc=$rc -- nothing applied; roll continues" >&2
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      return 0 ;;
+  esac
+
+  if [ "$mode" = "add" ]; then phase="add"; else phase="convert"; fi
   rc=0
-  out="$(python3 "$py" --apply --phase "$step" 2>&1)" || rc=$?
+  out="$(python3 "$py" --apply --phase "$phase" 2>&1)" || rc=$?
+  word="$(_oc_cc_field "$out" word)"
+  [ -n "$word" ] || word="failed"
+  _OC_CC_STATUS="$word"
+  _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+  _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
   printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
-  if printf '%s' "$out" | grep -q 'retire-pending'; then
-    echo "  [core-company] ${step}: retire-pending (a proof did not pass; next roll retries)"
-  elif [ "$rc" -eq 0 ]; then
-    echo "  [core-company] ${step}: done"
-  else
-    echo "  ⚠ [core-company] ${step} returned rc=$rc -- roll continues" >&2
-  fi
+  # A success word is only a success when the converter also exited 0. A
+  # non-zero exit with STATUS=consolidated/added/retired is recorded failed
+  # (never a clean-looking record).
+  case "$word" in
+    consolidated|added|retired)
+      if [ "$rc" -ne 0 ]; then
+        oc_run_warn core-company "failed" "apply STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] ${phase} reported STATUS=$word with rc=$rc -- recorded failed; roll continues" >&2
+        printf '%s\n' "$out" | sed 's/^/    /' >&2
+        _OC_CC_STATUS="failed"
+        return 0
+      fi ;;
+  esac
+  case "$word" in
+    consolidated)
+      echo "  [core-company] ${phase}: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
+    added)
+      echo "  [core-company] ${phase}: added heads (live=${_OC_CC_LIVE:-?})" ;;
+    retired)
+      echo "  [core-company] ${phase}: retired (live=${_OC_CC_LIVE:-?})" ;;
+    *)
+      oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
+      echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
+      printf '%s\n' "$out" | sed 's/^/    /' >&2 ;;
+  esac
   return 0
 }
 
@@ -9255,10 +9361,14 @@ X11EOF
   # FR2: undo doctor's TOOLS.md -> AGENTS.md merge in department agents (doctor
   # runs inside the step above, or ran before this roll). Before link_shared_core_files.
   oc_restore_dept_tools_md
-  # WS20 (Part 3.0 order): there is exactly ONE conversion call and it runs at
-  # step 6, after the Command Center refresh. The old early `add` here is
-  # removed: it raised the live count before anything retired and left it up
-  # whenever retire was pending (spec WS2 item 2 / defect 10).
+  # WS2 (2026-12-08): the core-company conversion has exactly ONE call site and
+  # it is NOT here. It runs in the post-stamp section AFTER the Command Center
+  # refresh, as `--apply --phase convert` (heads and retires in one phase), so
+  # the live agent count never rises between an early add and a late retire
+  # (defect 10). An add call here -- the old `oc_convert_core_company add` --
+  # pushed the count up before anything retired and left it up whenever retire
+  # was pending. Do not re-add one. Ordering is asserted by
+  # tests/unit/core-company-updater-contract.test.sh.
   # F-05: zero dangling links in the installed skills tree, or the step fails.
   oc_assert_no_dangling_skill_links || OC_DANGLING_LINKS=1
 
@@ -11739,10 +11849,17 @@ else:
       # imports, so this stays in lockstep with the rest of the completeness
       # contract instead of drifting from it.
       _D5_EXPECTED_COUNT=""
+      _D5_CORE_MARKER=""
+      _D5_EXPECTED_IDS=""
       _D5_FLOOR_SCRIPT="$SKILLS_DIR/23-ai-workforce-blueprint/scripts/department-floor.py"
       if [ -f "$_D5_FLOOR_SCRIPT" ] && command -v python3 >/dev/null 2>&1; then
         _D5_FLOOR_JSON="$(python3 "$_D5_FLOOR_SCRIPT" --json 2>/dev/null || true)"
-        _D5_EXPECTED_COUNT="$(printf '%s' "$_D5_FLOOR_JSON" | python3 -c "
+        # One read gives the count and (on a core-v1 box only) the ids. The
+        # ids key is added ONLY when the build state carries the core-v1
+        # marker (department-floor.py: core_roster_expected -> None without
+        # it), so its presence IS the marker; no marker -> no ids -> this
+        # check keeps today's "too few only" behaviour exactly.
+        _D5_FLOOR_INFO="$(printf '%s' "$_D5_FLOOR_JSON" | python3 -c "
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -11751,9 +11868,17 @@ except Exception:
 n = d.get('expected_agent_count')
 if not isinstance(n, int) or n <= 0:
     n = d.get('expected_floor_count')
+ids = d.get('expected_agents')
+more = '|' + ','.join(str(i) for i in ids) if isinstance(n, int) and n > 0 \
+    and isinstance(ids, list) and ids else ''
 if isinstance(n, int) and n > 0:
-    sys.stdout.write(str(n))
+    sys.stdout.write('%d%s' % (n, more))
 " 2>/dev/null || true)"
+        _D5_EXPECTED_COUNT="${_D5_FLOOR_INFO%%|*}"
+        if [ "$_D5_FLOOR_INFO" != "${_D5_FLOOR_INFO%%|*}" ]; then
+          _D5_CORE_MARKER=1
+          _D5_EXPECTED_IDS="${_D5_FLOOR_INFO#*|}"
+        fi
       fi
       if [ -n "$_D5_EXPECTED_COUNT" ]; then
         # Precise per-box floor available -- gate on THIS box's real expected count.
@@ -11762,6 +11887,29 @@ if isinstance(n, int) and n > 0:
           _D5_DEPT_STATE="fail"
           _D5_NOTLIVE_DETAIL="${_D5_ROSTER_LABEL} holds only ${_D5_AGENT_COUNT:-0} agents after materialize, below this box's computed department floor of ${_D5_EXPECTED_COUNT} (interview complete)"
           echo "  ✗ [D5] WIRING-ASSERT FAIL: ${_D5_ROSTER_LABEL} holds only ${_D5_AGENT_COUNT:-0} agents after materialize, below the computed department floor of ${_D5_EXPECTED_COUNT}"
+        elif [ -n "$_D5_CORE_MARKER" ] && [ "$_D5_AGENT_COUNT" -gt "$_D5_EXPECTED_COUNT" ]; then
+          # WS2: on a core-v1 box the live list must EQUAL the roster. TOO MANY
+          # fails exactly as too few: an extra shipped agent that should have
+          # been folded (retire pending, or re-created by another step) is a box
+          # that is not consolidated, and a ">= floor" pass hid it.
+          _D5_EXTRA_IDS="$(D5_EXPECTED_IDS="$_D5_EXPECTED_IDS" python3 -c "
+import json, os, sys
+try:
+    d = json.load(open('$OC_JSON'))
+except Exception:
+    sys.exit(0)
+a = d.get('agents') or {}
+e = a.get('entries')
+live = [str(k) for k, v in e.items() if isinstance(v, dict)] if isinstance(e, dict) and e \
+    else [str(x.get('id')) for x in (a.get('list') or []) if isinstance(x, dict)]
+exp = os.environ.get('D5_EXPECTED_IDS', '').split(',')
+sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
+" 2>/dev/null || true)"
+          _D5_ACTIVATION_PASS=0
+          _D5_DEPT_STATE="fail"
+          oc_run_warn core-company "too-many" "live=${_D5_AGENT_COUNT} expected=${_D5_EXPECTED_COUNT} extra=${_D5_EXTRA_IDS:--}"
+          _D5_NOTLIVE_DETAIL="${_D5_ROSTER_LABEL} holds ${_D5_AGENT_COUNT} agents, MORE than this core-v1 box's expected roster of ${_D5_EXPECTED_COUNT} (extra: ${_D5_EXTRA_IDS:-unknown})"
+          echo "  ✗ [D5] WIRING-ASSERT FAIL: ${_D5_ROSTER_LABEL} holds ${_D5_AGENT_COUNT} agents, above the core-v1 roster of ${_D5_EXPECTED_COUNT} — extra agent(s): ${_D5_EXTRA_IDS:-unknown}"
         else
           _D5_DEPT_STATE="registered"
           echo "  ✓ [D5] dept agents registered (${_D5_AGENT_COUNT} agents in ${_D5_ROSTER_LABEL}, floor=${_D5_EXPECTED_COUNT})"
@@ -13732,18 +13880,51 @@ PY
       # CORE-10: roster-aware count when department-floor.py supplies one
       # (a core-v1 box only); the prior threshold of 2 otherwise, as today.
       _AGENT_MIN=2
+      _AGENT_CORE_MARKER=""
+      _AGENT_EXPECTED_IDS=""
       _AGENT_FLOOR_PY="$SKILLS_DIR/23-ai-workforce-blueprint/scripts/department-floor.py"
       if [ -f "$_AGENT_FLOOR_PY" ] && command -v python3 >/dev/null 2>&1; then
-        _AGENT_MIN="$(python3 "$_AGENT_FLOOR_PY" --json 2>/dev/null | python3 -c "import json,sys
+        _AGENT_FLOOR_JSON="$(python3 "$_AGENT_FLOOR_PY" --json 2>/dev/null || true)"
+        _AGENT_MIN="$(printf '%s' "$_AGENT_FLOOR_JSON" | python3 -c "import json,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit(0)
 n=d.get('expected_agent_count')
 sys.stdout.write(str(n) if isinstance(n,int) and n>0 else '')" 2>/dev/null || true)"
         [ -n "$_AGENT_MIN" ] || _AGENT_MIN=2
+        # WS2: expected_agents comes back ONLY on a core-v1 box; its presence is
+        # the marker, and the live list must then EQUAL the roster. No marker:
+        # the "too few only" threshold above stands, unchanged.
+        _AGENT_CORE_READ="$(printf '%s' "$_AGENT_FLOOR_JSON" | python3 -c "import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+ids=d.get('expected_agents')
+sys.stdout.write(','.join(str(i) for i in ids) if isinstance(ids,list) and ids else '')" 2>/dev/null || true)"
+        _AGENT_EXPECTED_IDS="$_AGENT_CORE_READ"
+        [ -n "$_AGENT_EXPECTED_IDS" ] && _AGENT_CORE_MARKER=1
       fi
       if [ -z "$_AGENT_COUNT" ] || [ "$_AGENT_COUNT" -lt "$_AGENT_MIN" ]; then
         echo "  ⚠ WIRING-ASSERT FAIL: ${_AGENT_ROSTER_LABEL} holds only ${_AGENT_COUNT:-0} agents after materialize"
         echo "  ⚠ Dept agents NOT live — re-run update after build-workforce.py completes or check Skill 32 path"
+      elif [ -n "$_AGENT_CORE_MARKER" ] && [ "$_AGENT_COUNT" -gt "$_AGENT_MIN" ]; then
+        # WS2: too many fails exactly as too few on a core-v1 box. An extra
+        # shipped specialty agent that should have been folded is a box that is
+        # not consolidated; the 200-store limit and "no false green" both bite.
+        _AGENT_EXTRA_IDS="$(AGENT_EXPECTED_IDS="$_AGENT_EXPECTED_IDS" python3 -c "
+import json, os, sys
+try:
+    d = json.load(open('$OC_JSON'))
+except Exception:
+    sys.exit(0)
+a = d.get('agents') or {}
+e = a.get('entries')
+live = [str(k) for k, v in e.items() if isinstance(v, dict)] if isinstance(e, dict) and e \
+    else [str(x.get('id')) for x in (a.get('list') or []) if isinstance(x, dict)]
+exp = os.environ.get('AGENT_EXPECTED_IDS', '').split(',')
+sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
+" 2>/dev/null || true)"
+        oc_run_warn core-company "too-many" "live=${_AGENT_COUNT} expected=${_AGENT_MIN} extra=${_AGENT_EXTRA_IDS:--}"
+        echo "  ⚠ WIRING-ASSERT FAIL: ${_AGENT_ROSTER_LABEL} holds ${_AGENT_COUNT} agents, above this core-v1 box's expected roster of ${_AGENT_MIN} — extra agent(s): ${_AGENT_EXTRA_IDS:-unknown}"
+        echo "  ⚠ Box is NOT consolidated — re-run the updater once and read the receipt's reasons"
       else
         echo "  ✓ Dept agents registered (${_AGENT_COUNT} agents in ${_AGENT_ROSTER_LABEL})"
       fi
@@ -14413,7 +14594,15 @@ except Exception:
   # refresh above, whose build the retire proofs read. Check first; apply only
   # when the plan says work; one status word into the record; never stops the
   # roll. WS20-a's client sentence rides the first converting run only.
-  oc_dec8_core_company_step
+  # CORE-10: the ONE conversion call, after the Command Center refresh above,
+  # whose build the retire proofs read. Add and retire run in this single
+  # `--phase convert` pass, so the live count never rises (defect 10). The
+  # 200-store limit step near the top of main() runs long before this line
+  # (asserted by tests/unit/core-company-updater-contract.test.sh); the
+  # converter's own pre-check is what refuses when the limit is too low.
+  oc_convert_core_company convert
+  # WS20 step 6 record: the one conversion call above set the status word.
+  oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
   # the script is not on the box yet.
   oc_dec8_core_files_step

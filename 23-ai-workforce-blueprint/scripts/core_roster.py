@@ -2,21 +2,32 @@
 """CORE-04: the one place that works out a box's roster and its names.
 
 Reads the department table (``department-groups.json``), the build state
-(kept departments, removed departments, custom departments, ``company.agentNames``)
-and the live roster (``openclaw.json`` ``agents.entries`` / ``agents.list``)
-and prints:
+(kept departments, removed departments, custom departments, ``company.agentNames``),
+the live roster (``openclaw.json`` ``agents.entries`` / ``agents.list``), the
+gateway's scheduled jobs and the settings file's ``bindings`` and prints:
 
   * the CEO,
   * one head per kept department,
   * the three kept agents (presentations, podcast, the CEO's routing office),
   * custom heads with ``origin: client``,
-  * the retire allow-list (section 13.4) — shipped ids only,
-  * every kept agent with the reason it is kept.
+  * the fold list: every live shipped specialty agent, whatever its model,
+  * ``expected_agents``: the sorted ids the box must end with,
+  * ``move_bindings`` / ``move_jobs``: what has to move to a head before a fold,
+  * every kept agent with a reason from the fixed list: ``kept by name`` or
+    ``operator rescue desk`` (check A3).
+
+Dec 8 2026 orders (SPEC Part 3 WS1): a shipped specialty agent is folded into
+its department head REGARDLESS of anything set on its entry — model, thinking
+level, tools, skills, heartbeat, identity, prompt, params, description. Only
+true custom departments, custom agents and agents whose id does not start
+``dept-`` are never touched.
 
 The name rule (plan section 4.3), one function::
 
     head_display_name("Marketing & Growth", None)  -> "Head Of Marketing & Growth"
     head_display_name("Marketing & Growth", "Tom") -> "Head Of Marketing & Growth - Tom"
+
+A name the client set is never changed.
 
 Operator rescue desk (D15): the agent ``dept-rescue-rangers`` and the jobs
 ``rr-repair-desk-*``, ``rr-check-*``, ``rr-wake-*`` are kept with the reason
@@ -24,10 +35,13 @@ Operator rescue desk (D15): the agent ``dept-rescue-rangers`` and the jobs
 
 CLI::
 
-    core_roster.py --json [--state PATH] [--config PATH]
+    core_roster.py --json [--state PATH] [--config PATH] [--jobs PATH] [--bindings PATH]
+                     [--departments DIR]
+    core_roster.py --expected
     core_roster.py --name-set <department> <name> [--state PATH]
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -53,17 +67,143 @@ GENERAL_ID = "dept-general-task"
 DESK_AGENT = "dept-rescue-rangers"
 DESK_JOB_PREFIXES = ("rr-repair-desk-", "rr-check-", "rr-wake-")
 DESK_REASON = "operator rescue desk"
-
-# Roster rows the build itself writes; anything else on an entry is the client's
-# (plan 13.4 line 5). A shipped agent carrying any of these is kept.
-BUILD_WRITTEN_KEYS = frozenset({
-    "workspace", "agentDir", "name", "subagents", "memory", "companyId",
-    "company_id", "skills",
-})
-CLIENT_KEYS = ("model", "heartbeat", "identity", "tools", "skills", "prompt")
+KEPT_BY_NAME = "kept by name"
+KEPT_REASONS = (KEPT_BY_NAME, DESK_REASON)
 
 _NAME_CLEAN = re.compile(r"[^A-Za-z0-9 '\-]")
 SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
+
+# WS1-a: the three shipped lists whose match alone is "shipped name, client files
+# inside" when the box's folder holds a file the repository never shipped.
+REVIEW_LISTS = ("industry", "library_only", "compatibility")
+MATCH_WORDS = ("ten-id", "specialty") + REVIEW_LISTS + ("alias", "client")
+ROLE_LIBRARY = SKILL / "templates" / "role-library"
+PROVENANCE_RE = re.compile(r"content_sha=(sha256:[0-9a-f]{64})")
+REVIEW_PREFIX = "REVIEW "
+_DEPT_NORM_RE = re.compile(r"^dept[-_]|[-_]dept$")
+_SHIPPED_CACHE = None
+
+
+def _normalise_department(name):
+    """Same normalisation ``create_role_workspaces.norm_dept`` uses."""
+    value = _DEPT_NORM_RE.sub("", str(name or "").strip().lower())
+    value = value.replace("_", "-")
+    return re.sub(r"-{2,}", "-", value).strip("-")
+
+
+def match_word(department, table=None):
+    """How one build-record department name matched the shipped table (WS1-a).
+
+    ``ten-id`` -> a department id; ``specialty``/``industry``/``library_only``/
+    ``compatibility`` -> which shipped list named it; ``alias`` -> either side
+    of ``aliases``; ``client`` -> none of them. Never returns anything else.
+    """
+    table = table if table is not None else department_table()
+    name = _normalise_department(department)
+    if not name:
+        return "client"
+    aliases = {str(k).strip().lower(): str(v).strip().lower()
+               for k, v in (table.get("aliases") or {}).items()}
+    if name in {str(k).strip().lower() for k in (table.get("departments") or {})}:
+        return "ten-id"
+    for dept_id, dept in (table.get("departments") or {}).items():
+        for key in SHIPPED_LISTS:
+            for candidate in dept.get(key) or ():
+                if str(candidate).strip().lower() == name:
+                    return "specialty" if key == "specialties" else key
+        if str(dept_id).strip().lower() == name:
+            return "ten-id"
+    if name in aliases or name in set(aliases.values()):
+        return "alias"
+    return "client"
+
+
+def _shipped_hashes():
+    """Every hash the repository itself ships: manifest shas plus raw bytes.
+
+    Read from the role-library manifest (``content_sha``/``hash``) and from a
+    flat hash of every file shipped under ``templates/role-library``. Missing
+    files mean an empty set, and every built file then reads as not shipped.
+    Memoised: the library is read once per process.
+    """
+    global _SHIPPED_CACHE
+    if _SHIPPED_CACHE is not None:
+        return _SHIPPED_CACHE
+    out = set()
+    index = ROLE_LIBRARY / "_index.json"
+    try:
+        manifest = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    for key in ("roles", "sops", "personas", "templates"):
+        for row in manifest.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            for field in ("content_sha", "hash"):
+                if row.get(field):
+                    out.add(str(row[field]))
+    for dept in (manifest.get("departments") or {}).values():
+        if isinstance(dept, dict) and dept.get("content_sha"):
+            out.add(str(dept["content_sha"]))
+    for path in ROLE_LIBRARY.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            try:
+                out.add("sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                continue
+    _SHIPPED_CACHE = out
+    return out
+
+
+def _is_shipped_file(path, shipped):
+    """True when one built file's bytes are something the repository shipped."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    match = PROVENANCE_RE.search(raw[:400].decode("utf-8", "replace"))
+    if match and match.group(1) in shipped:
+        return True
+    return "sha256:" + hashlib.sha256(raw).hexdigest() in shipped
+
+
+def _department_has_client_files(folder, shipped):
+    """True when ``folder`` holds at least one file whose hash was never shipped."""
+    folder = Path(folder) if folder else None
+    if folder is None or not folder.is_dir():
+        return False
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        if not _is_shipped_file(path, shipped):
+            return True
+    return False
+
+
+def _department_folder(departments_dir, slug):
+    """The build record's folder on the box, both layouts, or None."""
+    if not departments_dir:
+        return None
+    root = Path(departments_dir)
+    if not root.is_dir():
+        return None
+    name = _normalise_department(slug)
+    for candidate in (root / str(slug), root / name, root / ("%s-dept" % name)):
+        if candidate.is_dir():
+            return candidate
+    for container in sorted(root.iterdir()):
+        try:
+            nested = container / str(slug)
+            if container.is_dir() and nested.is_dir():
+                return nested
+            nested = container / name
+            if container.is_dir() and nested.is_dir():
+                return nested
+        except OSError:
+            continue
+    return None
+
+
 
 
 def department_table():
@@ -87,6 +227,42 @@ def head_display_name(label, given_name=None):
 def ceo_display_name(given_name=None):
     given = _normalise_given_name(given_name)
     return "CEO - %s" % given if given else "CEO"
+
+
+def is_shipped_default_name(name, agent_id=""):
+    """True when a live name is empty or one the build itself would write.
+
+    A client-set name is anything else, and is never changed (order 12).
+    """
+    value = str(name or "").strip()
+    if not value:
+        return True
+    if agent_id and value.lower() == str(agent_id).strip().lower():
+        return True
+    if value.startswith("Head Of "):
+        return True
+    if value.lower() in ("ceo", "main", "main agent", "general", "general task",
+                         "dept-general-task"):
+        return True
+    return False
+
+
+def shipped_slugs(table=None):
+    """Every shipped specialty name, department id and alias, lower-cased.
+
+    One list, used by the custom rule (item 1) and by ``shipped_agent_ids``.
+    """
+    table = table if table is not None else department_table()
+    out = set()
+    for dept_id, dept in (table.get("departments") or {}).items():
+        out.add(str(dept_id).strip().lower())
+        for key in SHIPPED_LISTS:
+            for name in dept.get(key) or ():
+                out.add(str(name).strip().lower())
+    for key, value in (table.get("aliases") or {}).items():
+        out.add(str(key).strip().lower())
+        out.add(str(value).strip().lower())
+    return out
 
 
 def shipped_agent_ids(table=None):
@@ -138,15 +314,36 @@ def read_live_roster(config):
     return out
 
 
-def read_jobs(config):
-    """The gateway's scheduled jobs from either config shape."""
-    if not isinstance(config, dict):
-        return []
-    raw = config.get("cron")
-    jobs = raw.get("jobs") if isinstance(raw, dict) else raw
-    if not isinstance(jobs, list):
-        jobs = config.get("jobs") if isinstance(config.get("jobs"), list) else []
-    return [j for j in jobs if isinstance(j, dict)]
+def read_jobs_from_document(value):
+    """Jobs from a ``cron list --json`` document (array, or {jobs: [...]}), or None.
+
+    None means "could not be read": the planner then folds nobody (item 6).
+    """
+    if isinstance(value, list):
+        return [j for j in value if isinstance(j, dict)]
+    if isinstance(value, dict):
+        jobs = value.get("jobs")
+        if isinstance(jobs, list):
+            return [j for j in jobs if isinstance(j, dict)]
+    return None
+
+
+def job_agent(job):
+    """The agent a job runs as, whichever key this build uses."""
+    if not isinstance(job, dict):
+        return ""
+    for key in ("agent", "agentId"):
+        if job.get(key):
+            return str(job[key])
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    for key in ("agent", "agentId"):
+        if payload.get(key):
+            return str(payload[key])
+    return ""
+
+
+def job_name(job):
+    return str(job.get("name") or job.get("id") or "") if isinstance(job, dict) else ""
 
 
 def _agent_names(state):
@@ -174,8 +371,15 @@ def _removed_departments(state):
 
 
 def _custom_departments(state, table):
-    """Client departments: recorded ones plus any state department outside the table."""
-    known = set(table.get("departments", {}))
+    """Client departments (item 1): outside every shipped name, id and alias.
+
+    A build-record department is custom ONLY when its slug, lower-cased, is not
+    in the eleven department ids, any specialty/industry/library-only/
+    compatibility name, or either side of an alias. Explicit
+    ``customDepartments`` / ``customKeeps`` entries stay custom unless their
+    slug is a shipped name.
+    """
+    known = shipped_slugs(table)
     out = {}
     for key in ("customDepartments", "customKeeps"):
         for item in state.get(key) or ():
@@ -185,38 +389,82 @@ def _custom_departments(state, table):
             else:
                 slug, label = item, None
             slug = str(slug or "").strip()
-            if slug and slug not in known:
+            if slug and slug.lower() not in known:
                 out[slug] = str(label).strip() if label else slug.replace("-", " ").title()
     for row in state.get("departments") or ():
         if not isinstance(row, dict):
             continue
         slug = str(row.get("slug") or row.get("id") or "").strip()
-        if slug and slug not in known:
+        if slug and slug.lower() not in known:
             out.setdefault(slug, str(row.get("name") or slug.replace("-", " ").title()))
     return out
 
 
-def _entry_reason(entry):
-    """Why a live shipped entry is kept rather than retired (13.4 line 5)."""
-    for key in CLIENT_KEYS:
-        if key in entry:
-            return "client-chosen %s" % key
-    extra = sorted(set(entry) - BUILD_WRITTEN_KEYS - set(CLIENT_KEYS))
-    if extra:
-        return "client-customized (%s)" % ", ".join(extra)
-    return None
+def _live_name(live_by_id, agent_id):
+    row = live_by_id.get(str(agent_id).lower())
+    if not row:
+        return ""
+    entry = row[1]
+    return str(entry.get("name") or "") if isinstance(entry, dict) else ""
 
 
-def roster(state, live=None, config=None, table=None):
-    """The box's roster: CEO, heads, kept three, custom heads, retire list, kept.
+def _effective_name(computed, live_name, agent_id):
+    """The client's own name wins; a shipped default is replaced."""
+    if is_shipped_default_name(live_name, agent_id):
+        return computed
+    return live_name
 
-    ``live`` is ``read_live_roster``'s output; ``config`` is the parsed
-    ``openclaw.json`` (used for jobs when ``live`` is not given).
+
+def reviewed_departments(state, table=None, departments_dir=None):
+    """WS1-a: every build-record department with its ``matched`` word (in order).
+
+    A row whose name matches only through ``industry``/``library_only``/
+    ``compatibility`` AND whose folder on the box holds at least one file whose
+    hash is not a shipped hash gains ``review: "REVIEW <name>: shipped name,
+    client files inside"``. Rows carrying ``review`` are sorted first.
     """
     table = table if table is not None else department_table()
+    rows = []
+    shipped = None
+    for row in (state.get("departments") or []) if isinstance(state, dict) else []:
+        if not isinstance(row, dict):
+            continue
+        slug = str(row.get("slug") or row.get("id") or "").strip()
+        if not slug:
+            continue
+        word = match_word(slug, table)
+        entry = {"name": slug, "matched": word}
+        if word in REVIEW_LISTS:
+            if shipped is None:
+                shipped = _shipped_hashes()
+            folder = _department_folder(departments_dir, slug)
+            if _department_has_client_files(folder, shipped):
+                entry["review"] = "%s%s: shipped name, client files inside" % (REVIEW_PREFIX, slug)
+        rows.append(entry)
+    rows.sort(key=lambda r: (0 if r.get("review") else 1, r["name"]))
+    return rows
+
+
+def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
+           departments_dir=None):
+    """The box's roster, its fold list and the moves that precede every fold.
+
+    ``live`` is ``read_live_roster``'s output; ``config`` is the parsed
+    ``openclaw.json`` (used for live, bindings and jobs when not given);
+    ``jobs`` is the list from ``openclaw cron list --json`` and ``None`` means
+    "could not be read" — then nobody is folded (item 6); ``bindings`` is the
+    settings file's ``bindings`` list; ``departments_dir`` is the box's
+    departments tree, read for WS1-a's REVIEW rows only (``None`` skips
+    the folder check and no row is reviewed).
+    """
+    state = state if isinstance(state, dict) else {}
+    table = table if table is not None else department_table()
+    config = config if isinstance(config, dict) else {}
     if live is None:
-        live = read_live_roster(config or {})
-    jobs = read_jobs(config or {})
+        live = read_live_roster(config)
+    if bindings is None:
+        bindings = config.get("bindings") if isinstance(config.get("bindings"), list) else []
+    bindings = [b for b in (bindings or []) if isinstance(b, dict)]
     names = _agent_names(state)
     removed = _removed_departments(state)
     custom = _custom_departments(state, table)
@@ -230,67 +478,159 @@ def roster(state, live=None, config=None, table=None):
             continue
         agent_id = str(dept.get("agent") or "dept-%s" % dept_id)
         label = str(dept.get("label") or dept_id)
+        computed = head_display_name(label, names.get(dept_id))
         heads.append({
             "id": agent_id,
             "department": dept_id,
             "label": label,
-            "name": head_display_name(label, names.get(dept_id)),
+            "name": _effective_name(computed, _live_name(live_by_id, agent_id), agent_id),
             "origin": "standard",
         })
     for slug, label in sorted(custom.items()):
         if slug in removed:
             continue
+        agent_id = "dept-%s" % slug
+        computed = head_display_name(label, names.get("custom:%s" % slug) or names.get(slug))
         custom_heads.append({
-            "id": "dept-%s" % slug,
+            "id": agent_id,
             "department": slug,
             "label": label,
-            "name": head_display_name(label, names.get("custom:%s" % slug) or names.get(slug)),
+            "name": _effective_name(computed, _live_name(live_by_id, agent_id), agent_id),
             "origin": "client",
         })
 
-    head_ids = {h["id"] for h in heads} | {h["id"] for h in custom_heads}
+    head_ids = {h["id"] for h in heads + custom_heads}
+    custom_agent_ids = {h["id"] for h in custom_heads}
     kept, kept_ids = [], set()
     for agent_id in KEPT_THREE:
-        kept.append({"id": agent_id, "kind": "agent",
-                     "reason": "kept for one release: code calls it by name"})
+        kept.append({"id": agent_id, "kind": "agent", "reason": KEPT_BY_NAME})
         kept_ids.add(agent_id)
-    if DESK_AGENT in live_ids and is_operator_desk(DESK_AGENT):
+    # D15 is operator-only: the desk is kept where it lives, never added. The
+    # build registers every agent on `kept_agents`, so a desk listed on a client
+    # box would create one there (check A2/A3).
+    if DESK_AGENT.lower() in live_ids and is_operator_desk(DESK_AGENT):
         kept.append({"id": DESK_AGENT, "kind": "agent", "reason": DESK_REASON})
         kept_ids.add(DESK_AGENT)
-    for job in jobs:
-        name = job.get("name") or job.get("id") or ""
-        if is_operator_desk(None, name):
+    for job in (jobs or []):
+        name = job_name(job)
+        if name and is_operator_desk(None, name):
             kept.append({"id": name, "kind": "job", "reason": DESK_REASON})
 
-    retire, blocked = [], []
+    # The fold list (item 3): every live shipped dept- agent that is not a head,
+    # not one of the kept agents and not a client's own; its settings, model and
+    # connections are recorded, never a reason to keep it.
+    fold_rows, unshipped = [], []
     for agent_id in sorted(live_ids):
         real_id, entry = live_by_id[agent_id]
         if real_id in (CEO_ID, GENERAL_ID) or real_id in head_ids or real_id in kept_ids:
             continue
         if is_operator_desk(real_id):
             continue
+        if not real_id.startswith("dept-"):
+            continue  # every non-dept- agent is the client's, never touched
+        if real_id in custom_agent_ids:
+            continue
         if real_id not in shipped:
-            blocked.append({"id": real_id, "reason": "not shipped by the repository"})
+            unshipped.append({"id": real_id, "reason": "not shipped by the repository"})
             continue
-        reason = _entry_reason(entry)
-        if reason:
-            blocked.append({"id": real_id, "reason": reason})
+        if jobs is None:
+            unshipped.append({"id": real_id, "reason": "scheduled jobs unread"})
             continue
-        retire.append(real_id)
-    # A shipped id that is not live is not retired either; the allow-list is
-    # what MAY be retired, so only live shipped entries appear above.
-    for row in blocked:
-        kept.append(dict(row, kind="agent"))
+        owner_jobs = [job for job in (jobs or []) if job_agent(job) == real_id]
+        fold_rows.append({
+            "id": real_id,
+            "head": _head_for(table, custom, real_id, head_ids),
+            "entry": entry,
+            "old_model": (entry or {}).get("model") if isinstance(entry, dict) else None,
+            "jobs": owner_jobs,
+        })
+
+    fold_ids = {row["id"] for row in fold_rows}
+    move_bindings = []
+    for row in fold_rows:
+        head = row["head"]
+        if not head:
+            continue
+        for index, binding in enumerate(bindings):
+            if str(binding.get("agentId") or "") != row["id"]:
+                continue
+            move_bindings.append({
+                "agent": row["id"],
+                "head": head,
+                "index": index,
+                "match": binding.get("match"),
+            })
+    move_jobs = []
+    for row in fold_rows:
+        if not row["head"]:
+            continue
+        for job in row["jobs"]:
+            move_jobs.append({"agent": row["id"], "head": row["head"],
+                              "name": job_name(job), "job": job})
+
+    # expected_agents is exactly what the box must END with: every live id that
+    # is not folded, every standard head, the CEO, and a kept agent only when it
+    # is live (a kept-by-name id that was never registered is not expected).
+    # A custom head joins only once it is live: it is the client's, "exactly as
+    # it is" (rule 4), so a build-record row whose department has no agent yet
+    # never inflates the count (operator Mac: 34, not 35).
+    expected = {CEO_ID}
+    for agent_id in live_ids:
+        real_id = live_by_id[agent_id][0]
+        if real_id not in fold_ids:
+            expected.add(real_id)
+    expected |= {h["id"] for h in heads}
+    # The three kept-by-name ids are part of the roster the box must end with
+    # (spec: "a normal client box ends at 15"), whether or not an older build
+    # still has them registered; CORE-06's floor test pins that count at 15.
+    expected |= {row["id"] for row in kept if row.get("kind") == "agent"}
 
     return {
-        "ceo": {"id": CEO_ID, "name": ceo_display_name(names.get("ceo"))},
+        "ceo": {"id": CEO_ID,
+                "name": _effective_name(ceo_display_name(names.get("ceo")),
+                                        _live_name(live_by_id, CEO_ID), CEO_ID)},
         "heads": heads,
         "kept": kept,
         "custom_heads": custom_heads,
-        "retire_allow_list": sorted(retire),
+        "retire_allow_list": sorted(fold_ids),
+        "fold": fold_rows,
         "kept_agents": kept,
+        "expected_agents": sorted(expected),
+        "move_bindings": move_bindings,
+        "move_jobs": move_jobs,
         "removed_departments": sorted(removed),
+        "unshipped": unshipped,
+        "departments": reviewed_departments(state, table, departments_dir),
     }
+
+
+def _head_for(table, custom, agent_id, head_ids=None):
+    """The department head a shipped specialty agent folds into."""
+    specialty = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    detail = department_for_specialty(specialty, table)
+    if detail:
+        dept_id, dept = detail
+        return str(dept.get("agent") or "dept-%s" % dept_id)
+    for slug in custom:
+        if agent_id == "dept-%s" % slug:
+            return agent_id
+    return ""
+
+
+def department_for_specialty(specialty, table=None):
+    """(department id, fragment) for a specialty name, aliases applied, or None."""
+    table = table if table is not None else department_table()
+    name = str(specialty or "").strip().lower()
+    aliases = {str(k).lower(): str(v).lower() for k, v in (table.get("aliases") or {}).items()}
+    name = aliases.get(name, name)
+    for dept_id, dept in (table.get("departments") or {}).items():
+        for key in SHIPPED_LISTS:
+            for candidate in dept.get(key) or ():
+                if str(candidate).lower() == name:
+                    return dept_id, dept
+        if str(dept_id).lower() == name:
+            return dept_id, dept
+    return None
 
 
 def _state_path(explicit):
@@ -332,11 +672,33 @@ def name_set(department, given_name, state_path):
     return head_display_name(label, given_name)
 
 
+def _read_jobs_file(path):
+    try:
+        return read_jobs_from_document(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def _departments_path(explicit):
+    """The box's departments tree: ``--departments``, else beside the state file."""
+    if explicit:
+        return Path(explicit)
+    for candidate in STATE_CANDIDATES:
+        path = Path(candidate.replace("~", str(Path.home())))
+        if path.is_file():
+            return path.parent / "departments"
+    return Path.home() / ".openclaw" / "workspace" / "departments"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="The one roster and name function (CORE-04).")
     parser.add_argument("--json", action="store_true", help="print the roster as JSON")
+    parser.add_argument("--expected", action="store_true",
+                        help="print expected_agents, one id per line")
     parser.add_argument("--state", help="build-state path")
     parser.add_argument("--config", help="openclaw.json path")
+    parser.add_argument("--jobs", help="a saved `openclaw cron list --json` document")
+    parser.add_argument("--departments", help="the box's departments tree (WS1-a REVIEW rows)")
     parser.add_argument("--name-set", nargs=2, metavar=("DEPARTMENT", "NAME"),
                         help="record a given name for one department's head")
     args = parser.parse_args(argv)
@@ -352,17 +714,36 @@ def main(argv=None):
     config_path = _config_path(args.config)
     if config_path.is_file():
         config = json.loads(config_path.read_text(encoding="utf-8"))
-    result = roster(state, config=config)
+    if args.jobs:
+        jobs = _read_jobs_file(args.jobs)
+    else:
+        jobs = read_jobs_from_document(config.get("cron")) if isinstance(config.get("cron"), list) else None
+        if jobs is None:
+            jobs = read_jobs_from_document(config.get("cron"))
+        if jobs is None:
+            jobs = read_jobs_from_document(config.get("jobs"))
+    result = roster(state, config=config, jobs=jobs,
+                    bindings=config.get("bindings") if isinstance(config.get("bindings"), list) else [],
+                    departments_dir=_departments_path(args.departments))
+    if args.expected:
+        for agent_id in result["expected_agents"]:
+            print(agent_id)
+        return 0
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
+    for __row in result["departments"]:
+        if __row.get("review"):
+            print(__row["review"])
     print(result["ceo"]["name"])
     for head in result["heads"] + result["custom_heads"]:
         print("%-28s %s" % (head["id"], head["name"]))
     for row in result["kept"]:
         print("kept  %-28s %s" % (row["id"], row["reason"]))
-    for agent_id in result["retire_allow_list"]:
-        print("retire %s" % agent_id)
+    for row in result["fold"]:
+        print("fold  %-28s -> %s" % (row["id"], row["head"]))
+    for row in result["unshipped"]:
+        print("kept  %-28s %s" % (row["id"], row["reason"]))
     return 0
 
 
