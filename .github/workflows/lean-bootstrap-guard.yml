@@ -33,6 +33,7 @@ on:
     paths:
       - scripts/compact-bootstrap.py
       - scripts/bootstrap-pointerize.py
+      - scripts/bootstrap-payload.py
       - scripts/lib-bootstrap-pointer.sh
       - scripts/validate-core-references.py
       - scripts/bootstrap-validate-daily.sh
@@ -45,6 +46,7 @@ on:
       - tests/unit/compact-bootstrap.test.sh
       - tests/unit/bootstrap-pointerize.test.sh
       - tests/unit/test_bootstrap_marker_pairs.py
+      - tests/unit/test_bootstrap_payload.py
       - 38-conversational-ai-system/scripts/05-update-agents-md.sh
       - .github/workflows/lean-bootstrap-guard.yml
   pull_request:
@@ -52,6 +54,7 @@ on:
     paths:
       - scripts/compact-bootstrap.py
       - scripts/bootstrap-pointerize.py
+      - scripts/bootstrap-payload.py
       - scripts/lib-bootstrap-pointer.sh
       - scripts/validate-core-references.py
       - scripts/bootstrap-validate-daily.sh
@@ -64,6 +67,7 @@ on:
       - tests/unit/compact-bootstrap.test.sh
       - tests/unit/bootstrap-pointerize.test.sh
       - tests/unit/test_bootstrap_marker_pairs.py
+      - tests/unit/test_bootstrap_payload.py
       - 38-conversational-ai-system/scripts/05-update-agents-md.sh
       - .github/workflows/lean-bootstrap-guard.yml
   workflow_dispatch:
@@ -104,6 +108,13 @@ jobs:
 
       - name: BEGIN/END marker pairs match; Skill 38 heals orphaned END-only stanzas
         run: python3 tests/unit/test_bootstrap_marker_pairs.py
+
+      - name: Start-up payload measured per agent; unread is never a pass
+        # A29 (audit P9#R49): Trevor's "responds faster" was unmeasurable because
+        # nothing counted what every agent loads before its first turn. This runs
+        # the tool's nine cases, including the 389,496-character IDENTITY.md the
+        # audit found and the caps read from a box's own config.
+        run: python3 tests/unit/test_bootstrap_payload.py
 
       - name: Scheduled jobs are COMMAND kind and name no model
         # Both crons must stay zero-token. An agent-kind maintenance cron burns

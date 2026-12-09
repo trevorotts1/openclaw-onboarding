@@ -1131,21 +1131,42 @@ def _ensure_head_folder(box, row, shared_src):
             mine.write_bytes((shared_src / name).read_bytes())
 
 
+def _head_files_warn(agent_id, detail):
+    """A head with no own files is named on stdout; the caller logs the run."""
+    print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
+
+
 def _head_own_files(box, row):
-    """CORE-05's writer, only when it exists. Never overwrites anything."""
+    """CORE-05's writer, only when it exists. Never overwrites anything.
+
+    ``write_head_files`` takes the department TABLE ROW (a dict with label,
+    charter, specialties, soul ...), not the slug. Passing the slug raised
+    AttributeError, which the blanket except swallowed, so every conversion
+    shipped heads with no IDENTITY/SOUL/MEMORY and still printed
+    ``STATUS=added`` -- exactly the A11 gap: heads that exist but are never
+    told to work from their procedures, skills and personas. A failure is now
+    printed and named, never silent.
+    """
     if agent_files is None or not hasattr(agent_files, "write_head_files"):
         return []
-    dept = row["id"][5:] if row["id"].startswith("dept-") else row["id"]
+    departments = _table().get("departments") or {}
+    slug = str(row.get("department") or "")
+    if not slug and row["id"].startswith("dept-"):
+        slug = row["id"][5:]
+    dept = departments.get(slug)
+    if not isinstance(dept, dict):
+        # The row's id can be the department's own agent (dept-general-task
+        # -> the `general` department); resolve it that way before giving up.
+        dept = next((d for d in departments.values()
+                     if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
+    if not isinstance(dept, dict):
+        _head_files_warn(row["id"], "no department row for %r" % slug)
+        return []
     try:
         written = agent_files.write_head_files(
             dept, Path(str(row["workspace"])), row["name"])
-    except TypeError:
-        try:
-            written = agent_files.write_head_files(
-                agent_dir=Path(row["agentDir"]), name=row["name"], department=dept)
-        except Exception:  # noqa: BLE001
-            return []
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        _head_files_warn(row["id"], exc)
         return []
     if isinstance(written, dict):
         return [str(p) for p in written]
