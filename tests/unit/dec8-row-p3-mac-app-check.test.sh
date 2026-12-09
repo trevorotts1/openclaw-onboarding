@@ -68,6 +68,13 @@ if grep -n '\[MAC-APP\]' "$UPDATER" | grep -qE 'return 1|exit 1'; then
 else
   ok "S2: every [MAC-APP] line is fail-soft (plain echo)"
 fi
+# set -e: the check EXITS 1 on APP STUCK. A plain "V=$(check)" assignment would abort the updater over a
+# stuck window (measured: bash -c 'set -euo pipefail; V="$(false)"; echo reached' never prints reached).
+if grep -nE '_MAC_APP_VERDICT=.*mac-app-check|_MAC_APP_VERDICT="\$\(sh "\$_MAC_APP_CHECK"' "$UPDATER" | grep -q '|| true'; then
+  ok "S2: the verdict assignment carries '|| true' (APP STUCK cannot abort the updater under set -e)"
+else
+  bad "S2: the verdict assignment has no '|| true' - APP STUCK (exit 1) would abort update-skills.sh under set -e"
+fi
 
 # ---------------------------------------------------------------------------
 hdr "S3 - the check is staged beside the watchdog (survives the temp clone)"

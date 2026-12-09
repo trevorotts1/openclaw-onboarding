@@ -14174,7 +14174,9 @@ except Exception:
       if [ -f "$_macf" ]; then _MAC_APP_CHECK="$_macf"; break; fi
     done
     if [ -n "$_MAC_APP_CHECK" ]; then
-      _MAC_APP_VERDICT="$(sh "$_MAC_APP_CHECK" 2>/dev/null | head -1)"
+      # || true: the check EXITS 1 on APP STUCK, and under set -e a failing
+      # assignment would abort the updater over a stuck window. Fail-soft.
+      _MAC_APP_VERDICT="$(sh "$_MAC_APP_CHECK" 2>/dev/null | head -1 || true)"
       case "$_MAC_APP_VERDICT" in
         "APP STUCK") echo "  [MAC-APP] state=stuck — the OpenClaw Mac app is on the public login page; click \"Log in\" on it (no password needed). Run: sh $_MAC_APP_CHECK" ;;
         "APP OK")    echo "  [MAC-APP] state=ok — no refused dashboard connection since the last gateway start" ;;
