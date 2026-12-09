@@ -235,6 +235,7 @@ def main() -> int:
     # finished is the record that a fresh stub must not contradict. Read once,
     # before the stub is built, and seeded as complete when it exists.
     receipt, receipt_path = _completion_receipt(state_path)
+    receipt_healed = False
 
     # Load or create state
     if state_path.exists():
@@ -249,6 +250,7 @@ def main() -> int:
             # create-only.
             state["interviewComplete"] = True
             state["interviewCompletionReceipt"] = receipt_path
+            receipt_healed = True
             print(f"[backfill-build-state] interviewComplete was not true; the completion "
                   f"receipt {receipt_path} says it finished — keeping it complete")
     elif receipt is not None:
@@ -270,8 +272,7 @@ def main() -> int:
                      if _cas_dispatch is not None else 0)
 
     now = datetime.now(timezone.utc).isoformat()
-    changed = False
-
+    changed = receipt_healed
     # --- sopLibraryStatus ---
     if args.force or not state.get("sopLibraryStatus"):
         val = detect_sop_library_status(departments_dir)

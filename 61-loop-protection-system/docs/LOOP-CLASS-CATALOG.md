@@ -45,6 +45,7 @@ department SOPs and this skill share one vocabulary. The machine-readable form i
 | LP-D1 | F10 | empty-prompt no-op cron: fires ok forever, does nothing | D4 | escalate with the exact cron id (directive is client-specific; escalate-not-guess) |
 | LP-D2 | F3 | build cron re-running because an outdated QC script can never pass | D3 | pull updated gate scripts via the sanctioned skill-update path, re-run |
 | LP-D3 | F10/F11 | delivery retried against a completed/failed id; two crons trigger one function | D4 | LF-4 mark the ledger, disable the duplicate (comment out, never delete) |
+| LP-D4 | F3 | a recurring cron STOPPED firing. D4 measured only over-fire, so a dead loop raised nothing (2026-12-07: nine governing loops silent from 12:29 PM, no alarm for about 40 hours) | D4 (under-fire face) | Escalate with the exact cron id and its measured last-fire age; restarting a dead loop is an owner/agent decision, never an auto-fix (tier 2/P2) |
 
 ## A note on LP-A8: it is the only class whose fault lives in the CONTEXT
 

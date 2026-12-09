@@ -54,6 +54,13 @@ set -e
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards hardening-and-fleet-standards-exec-guard--structural: step \"CAN014 workshop mode follows the installed builds schema (propose -> off on 2026.10.5+)\" failed (exit $fg_rc)"' EXIT
 bash tests/unit/workshop-mode-compat.test.sh
 )
+( # step: ROW G8 -- the fifth-grade rule reaches every AGENTS.md on every box
+echo "--- step: ROW G8 -- the fifth-grade rule reaches every AGENTS.md on every box"
+set -e
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards hardening-and-fleet-standards-exec-guard--structural: step \"ROW G8 -- the fifth-grade rule reaches every AGENTS.md on every box\" failed (exit $fg_rc)"' EXIT
+chmod +x tests/unit/row-g8-plain-stop-message-stamped.test.sh
+bash tests/unit/row-g8-plain-stop-message-stamped.test.sh
+)
 ( # step: Both scripts parse
 echo "--- step: Both scripts parse"
 set -e
