@@ -1342,6 +1342,13 @@ _forward_install_running() {
   _npm_run_capture "$TARGET_VERSION"; rc=$?
   if [ "$rc" -ne 0 ]; then
     _err "npm exited $rc — because the gateway was never stopped, this box lost NO uptime from it"
+    # v1.8.0: a FAILED npm can still have written a half-written tree (npm_half_new: package.json at the
+    # target, the entry file gone). Leaving that on disk is how the next restart crash-loops, so it is
+    # repaired through the normal rollback exactly as an incomplete SUCCESS is (rc 3 below).
+    if [ "$(_measured_version)" = "$TARGET_VERSION" ] && ! _package_complete; then
+      _err "npm exited $rc AND left the prefix measuring $TARGET_VERSION with an INCOMPLETE package (${SUP_ENTRY:-package.json} missing) — the half-written tree must be repaired, not left on disk"
+      return 3
+    fi
     return 1
   fi
   v="$(_measured_version)"

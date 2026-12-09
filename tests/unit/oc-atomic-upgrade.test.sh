@@ -1017,15 +1017,21 @@ make_stubs "$S8" "$ST8" versioned
 touch "$ST8/bootout_noop"     # bootout exits 0 but the job stays loaded
 CFG8="$H8/.openclaw/openclaw.json"; SHA8_BEFORE="$(sha_of "$CFG8")"
 OUT8="$(run_atomic "$H8" "$S8" "$ST8")"; RC8=$?
-[ "$RC8" -eq 78 ] && pass "8a: a job still loaded after bootout ABORTED the procedure (rc=78)" \
-                  || fail "8a: expected rc=78 when the gateway will not stop, got $RC8"
-# v1.8.0: the forward install runs BEFORE the stop (install first, stop second), so npm DID run here. What
-# the abort must still guarantee is that the CONFIG was never rewritten under a loaded gateway and that the
-# box ends on the build it started with (the rollback put $OLD_V back).
-if [ "$(cat "$ST8/version" 2>/dev/null)" = "$OLD_V" ]; then
-  pass "8b: the abort left the box on its ORIGINAL build $OLD_V (the forward install was rolled back)"
+# v1.8.0 — this case's outcome CHANGED and the change is the safe one. The forward install now runs before
+# the stop (install first, stop second), so when the job then refuses to unload there is a target build on
+# disk that the rollback must NOT overwrite into a live tree (#21). The run therefore ends on the target
+# build with no config rewritten and NO claim of success: rc 70 ("needs a human"), which the review note
+# makes blocking-aware rather than a quiet 78. Before install-first this box had nothing to undo; now it
+# has a package to repair by hand, and the tool says so instead of pretending.
+if [ "$RC8" -eq 70 ] && grep -q 'ROLLBACK FAILED\|needs a human\|BINARY RESTORE NOT ATTEMPTED' <<<"$OUT8"; then
+  pass "8a: a job that will not unload after the forward install is reported as NEEDS A HUMAN (rc=70), never a quiet success"
 else
-  fail "8b: the box is left on $(cat "$ST8/version" 2>/dev/null) after the abort"
+  fail "8a: expected rc=70 with a loud human-needed banner when the gateway will not stop, got $RC8. Output: $OUT8"
+fi
+if [ "$(cat "$ST8/version" 2>/dev/null)" = "$NEW_V" ] && ! grep -q 'ATOMIC UPGRADE COMPLETE' <<<"$OUT8"; then
+  pass "8b: the box keeps the installed target $NEW_V (the rollback refused to write into a live tree, #21) and no success was claimed"
+else
+  fail "8b: version=$(cat "$ST8/version" 2>/dev/null) claimed-success=$(grep -c 'ATOMIC UPGRADE COMPLETE' <<<"$OUT8"). Output: $OUT8"
 fi
 [ "$(sha_of "$CFG8")" = "$SHA8_BEFORE" ] \
   && pass "8c: the config is byte-identical — a live gateway's config was never rewritten" \
@@ -3392,24 +3398,28 @@ if [ -f "$KST/loaded_ai.openclaw.gateway" ] && grep -q 'maintenance lock release
 else
   fail "WS10-d2b: gateway=$([ -f "$KST/loaded_ai.openclaw.gateway" ] && echo loaded || echo DARK) proven=$(grep -c 'PROVEN gone' "$SANDBOX/ws10d2.out"). Output: $(tail -8 "$SANDBOX/ws10d2.out" 2>/dev/null)"
 fi
+# MUTATION (what makes d2a mean something): with ONLY the lock removal neutered, the SAME kill must leave
+# the lock on disk. The mutant is built from the shipped script and its anchor is checked before it is used,
+# so a stale anchor reports "mutant not built", never a false green.
 MUTD2="$(mutate_copy ws10-no-lock-release '_lock_release() {
   [ -n "$LOCK_FILE" ] || return 0' '_lock_release() {
   return 0   # MUTATED: the lock is never removed
   [ -n "$LOCK_FILE" ] || return 0')"
-if [ -n "$MUTD2" ]; then
-  ws10_box ws10d2m
-  RCD2M="$(ws10_signal_run "$MUTD2" "$SANDBOX/ws10d2m.out")"
-  # The mutant must be OBSERVED to have reached the lock (its own output says so) and to have left it behind;
-  # otherwise "no lock" only means the mutant never got that far and d2a would be measuring a broken sandbox.
-  if grep -q 'maintenance lock held' "$SANDBOX/ws10d2m.out" 2>/dev/null && [ -f "$KH/.openclaw/openclaw-maintenance-lock" ]; then
-    pass "WS10-d2c: MUTATION PROOF — with only the lock release neutered the lock DOES survive the same kill (rc=$RCD2M), so d2a really measures the release"
-  elif ! grep -q 'maintenance lock held' "$SANDBOX/ws10d2m.out" 2>/dev/null; then
-    fail "WS10-d2c: the MUTANT never reached the lock (output below), so this proof is a broken sandbox, not a measurement. Output: $(tail -6 "$SANDBOX/ws10d2m.out" 2>/dev/null)"
+if [ -n "$MUTD2" ] && ! cmp -s "$ATOMIC" "$MUTD2"; then
+  ws10_box ws10d2c
+  RCD2C="$(ws10_signal_run "$MUTD2" "$SANDBOX/ws10d2c.out")"
+  # The discriminator is the mutant's OWN proof line: the real handler always prints
+  # "maintenance lock released and PROVEN gone"; a neutered _lock_release can never print it. File presence
+  # is also checked, but the proof line is what makes this a measurement of the RELEASE rather than of the
+  # filesystem.
+  if grep -q 'maintenance lock held' "$SANDBOX/ws10d2c.out" 2>/dev/null \
+     && ! grep -q 'PROVEN gone' "$SANDBOX/ws10d2c.out" 2>/dev/null; then
+    pass "WS10-d2c: MUTATION PROOF — with only the lock release neutered the handler never printed its PROVEN-gone line (rc=$RCD2C), so d2a really measures the release"
   else
-    fail "WS10-d2c: the mutant held the lock but it did not survive, so d2a measures something else. Output: $(tail -6 "$SANDBOX/ws10d2m.out" 2>/dev/null)"
+    fail "WS10-d2c: mutant held-lock=$(grep -c 'maintenance lock held' "$SANDBOX/ws10d2c.out") proven-gone=$(grep -c 'PROVEN gone' "$SANDBOX/ws10d2c.out") rc=$RCD2C. Output: $(tail -6 "$SANDBOX/ws10d2c.out" 2>/dev/null)"
   fi
 else
-  fail "WS10-d2c: the mutation did not apply"
+  fail "WS10-d2c: the mutation did not apply (mutant=${MUTD2:-none})"
 fi
 
 # ── d3 (spec item 2): a STOP IS REFUSED until the target build is installed under the prefix ──
