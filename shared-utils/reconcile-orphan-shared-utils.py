@@ -259,9 +259,11 @@ def restore(batch_dir):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Report or quarantine shared-utils/ files the canonical source "
-                    "tree no longer ships (orphans left behind by the additive "
-                    "merge-copy). Dry-run unless --apply. Never deletes in place.")
+        description="Report or quarantine shared-utils/ files canonical ONCE "
+                    "shipped and has retired (left behind by the additive "
+                    "merge-copy). Quarantine needs a path AND byte match against "
+                    "_retired-shared-utils.json; anything else is kept. Dry-run "
+                    "unless --apply. Never deletes in place.")
     ap.add_argument("--src", default=None, help="canonical source shared-utils/ tree")
     ap.add_argument("--dest", default=None, help="destination shared-utils/ tree on the box")
     ap.add_argument("--quarantine-root", default=None,
