@@ -57,7 +57,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-A-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-A-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -80,7 +80,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-B-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-B-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -104,7 +104,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-C-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-C-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -149,7 +149,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-A-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-A-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -173,7 +173,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-B-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-B-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -197,7 +197,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-C-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-C-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -240,7 +240,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-E-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-E-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -288,8 +288,8 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "blocked",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/tickets/E10-937-qc2.json",
-   "note": " | BUILT 4957a09b3f0a PR 932 | 9:28 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E10-1796648051.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/tickets/E10-937-qc2.json",
+   "note": " | BUILT 4957a09b3f0a PR 932 | 9:28 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E10-1796648051.json",
    "qc_sha": "21741899187f4fd949af1d702b4cf0fb6339d762",
    "hand_file": "dec6-ai-workforce-cc-932-rehand-1796661582.json",
    "blocked_reason": "red check at 21741899187f: Real paired onboarding invitation acceptance; cure is onb chain (#4156 -> #4151)"
@@ -311,7 +311,7 @@
    "repo": "cc",
    "state": "handed",
    "ticket": "tickets/E11-937.json",
-   "note": " | 1:02 PM re-handed with sha-ticket /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E11-sha-1796646036.json",
+   "note": " | 1:02 PM re-handed with sha-ticket <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E11-sha-1796646036.json",
    "qc": "PASS (E11-937)",
    "qc_sha": "b48be9d3623e8e4202c043136a82f85810703fe2",
    "hand_at": "11:19",
@@ -349,7 +349,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E2-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E2-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -371,7 +371,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E3-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E3-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -410,7 +410,7 @@
    "commit": "ec428c852d8dea313acc4195f6995696f499179c",
    "fix_rounds": 0,
    "join": null,
-   "note": "decision D1 default yes | 8:07 AM re-handed r2 ejection repair /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E5-r2-1796644453.json",
+   "note": "decision D1 default yes | 8:07 AM re-handed r2 ejection repair <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E5-r2-1796644453.json",
    "owner": null,
    "parents": [
     "E1",
@@ -447,7 +447,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E6-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E6-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -470,7 +470,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E7-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E7-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -535,7 +535,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F1-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F1-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -558,7 +558,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F10-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F10-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -652,7 +652,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F3-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F3-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -841,7 +841,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-A-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/FIN-A-onb/check/VERDICT.json"
   },
   "FIN-C": {
    "branch": "dec6/FIN-C",
@@ -856,7 +856,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-C-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/FIN-C-onb/check/VERDICT.json"
   },
   "FIN-D": {
    "branch": null,
@@ -893,7 +893,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-A-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-A-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -915,7 +915,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-B-onb/check/VERDICT-bump.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-B-onb/check/VERDICT-bump.json"
   },
   "LINK-C": {
    "branch": null,
@@ -923,7 +923,7 @@
    "commit": "b4a1200bff68d0cc5e798028a868388732de74d3",
    "fix_rounds": 0,
    "join": "cc-1",
-   "note": "checker PASS 11:32 AM (wf_f6195aaf-fbf); VERDICT.json in lane | 12:45 PM re-handed r3 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-LINK-C-r3-1796645988.json",
+   "note": "checker PASS 11:32 AM (wf_f6195aaf-fbf); VERDICT.json in lane | 12:45 PM re-handed r3 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-LINK-C-r3-1796645988.json",
    "owner": null,
    "parents": [],
    "pr": 894,
@@ -956,7 +956,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-D-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-D-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -1000,7 +1000,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-F-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-F-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -1022,7 +1022,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-G-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-G-onb/check/VERDICT.json"
   },
   "LINK-H": {
    "branch": null,
@@ -1081,7 +1081,7 @@
    "qcfix_min": 0,
    "repo": "onb",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/RV-02-onb/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/RV-02-onb/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -1096,7 +1096,7 @@
    "commit": "32365006fd4f",
    "fix_rounds": 0,
    "join": null,
-   "note": "DOCKER BAN (supervisor 4:0x AM): RV-03 debug/proof is host-only from now \u2014 no container of any kind; E1 893 ejected false by container CPU starvation (see CC-893-THINPROBE) | 12:52 PM handed r2 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RV-03-r2-1796646013.json",
+   "note": "DOCKER BAN (supervisor 4:0x AM): RV-03 debug/proof is host-only from now \u2014 no container of any kind; E1 893 ejected false by container CPU starvation (see CC-893-THINPROBE) | 12:52 PM handed r2 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RV-03-r2-1796646013.json",
    "owner": null,
    "parents": [],
    "pr": 904,
@@ -1118,7 +1118,7 @@
    "qcfix_min": 0,
    "repo": "cc",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/UX-A-cc/check/VERDICT.json",
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/UX-A-cc/check/VERDICT.json",
    "handin": {
     "at": "7:40 PM Eastern, December 6 2026",
     "prs": [
@@ -1209,7 +1209,7 @@
     "CORE-02"
    ],
    "track": "core",
-   "note": "7D; new core_roster.py; conversion path | 8:30 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-04-1796649430.json"
+   "note": "7D; new core_roster.py; conversion path | 8:30 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-04-1796649430.json"
   },
   "CORE-05": {
    "state": "handed",
@@ -1228,7 +1228,7 @@
     "CORE-04"
    ],
    "track": "core",
-   "note": "7D; new core_agent_files.py; conversion path | BUILT 9ae737b0589a PR 4137 | 8:26 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-05-1796649414.json"
+   "note": "7D; new core_agent_files.py; conversion path | BUILT 9ae737b0589a PR 4137 | 8:26 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-05-1796649414.json"
   },
   "CORE-06": {
    "state": "handed",
@@ -1291,7 +1291,7 @@
     "CORE-07"
    ],
    "track": "core",
-   "note": "7D; build-workforce.py after DONE-A, CUST-C; hand-in after CORE-06 merged | BUILT 86bd000e3aef PR 4146 | 5:36 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-08-1796649098.json"
+   "note": "7D; build-workforce.py after DONE-A, CUST-C; hand-in after CORE-06 merged | BUILT 86bd000e3aef PR 4146 | 5:36 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-08-1796649098.json"
   },
   "CORE-09": {
    "state": "handed",
@@ -1312,7 +1312,7 @@
     "CORE-07"
    ],
    "track": "core",
-   "note": "7D; new core-company-convert.py; hand-in after CORE-01 and CORE-07 merged; conversion path | BUILT 9ab60ec496de PR 4143 | 8:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-09-1796649403.json"
+   "note": "7D; new core-company-convert.py; hand-in after CORE-01 and CORE-07 merged; conversion path | BUILT 9ab60ec496de PR 4143 | 8:22 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-09-1796649403.json"
   },
   "CORE-10": {
    "state": "handed",
@@ -1331,7 +1331,7 @@
     "CORE-09"
    ],
    "track": "core",
-   "note": "7D; update-skills.sh, sole CORE editor, under 80 lines; hand-in after CORE-06 merged; conversion path | BUILT 009ce3186d1c PR 4142 | 3:08 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-10-1796648818.json"
+   "note": "7D; update-skills.sh, sole CORE editor, under 80 lines; hand-in after CORE-06 merged; conversion path | BUILT 009ce3186d1c PR 4142 | 3:08 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-10-1796648818.json"
   },
   "CORE-11": {
    "state": "merged",
@@ -1419,7 +1419,7 @@
     "E8"
    ],
    "track": "core",
-   "note": "7D; AGENTS.md after E9, E8; agents-doctrine-blocks.sh after E8 | BUILT d2b0e11ad963 PR 4138 (7:12 AM) | 2:34 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-14-1796648741.json"
+   "note": "7D; AGENTS.md after E9, E8; agents-doctrine-blocks.sh after E8 | BUILT d2b0e11ad963 PR 4138 (7:12 AM) | 2:34 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-14-1796648741.json"
   },
   "CORE-15": {
    "state": "handed",
@@ -1504,7 +1504,7 @@
     "CORE-16"
    ],
    "track": "core",
-   "note": "7D; new owner-morning-report.ts; scheduler.ts one entry; decision C7 | BUILT 8a356a7130b8 PR 933 | 11:00 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-18-1796648320.json"
+   "note": "7D; new owner-morning-report.ts; scheduler.ts one entry; decision C7 | BUILT 8a356a7130b8 PR 933 | 11:00 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-18-1796648320.json"
   },
   "CORE-19": {
    "state": "handed",
@@ -1523,7 +1523,7 @@
     "CORE-13"
    ],
    "track": "core",
-   "note": "7D; owner-morning-report.ts after CORE-18 | BUILT 53c591325412 PR 928 | 9:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-19-1796648033.json",
+   "note": "7D; owner-morning-report.ts after CORE-18 | BUILT 53c591325412 PR 928 | 9:22 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-19-1796648033.json",
    "qc": "PASS (CORE-19-937)",
    "qc_sha": "53c5913254129bd0618a0bcc68e9b59a9aecf8ff",
    "hand_at": "11:19",
@@ -1546,7 +1546,7 @@
     "CORE-18"
    ],
    "track": "core",
-   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
+   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
    "eject": "FIXED 20261207-docker",
    "qc": "PASS (CORE-20-937)",
    "qc_sha": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",
@@ -1629,7 +1629,7 @@
    "waits_merged": [
     "onb#4107 (FR2)"
    ],
-   "note": "7E; AGENTS.md fourth holder after E9, E8, CORE-14; Rescue Rangers block only; the shared paragraph byte for byte | 6:36 AM ORDER-BUILD-CAP-8: build stopped cleanly (worktree/branch kept); relaunch one a time under cap 8 | BUILT 74e2b7c087a0 PR 4147 (1:42 PM) | 10:40 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RR-E15e-1796648268.json",
+   "note": "7E; AGENTS.md fourth holder after E9, E8, CORE-14; Rescue Rangers block only; the shared paragraph byte for byte | 6:36 AM ORDER-BUILD-CAP-8: build stopped cleanly (worktree/branch kept); relaunch one a time under cap 8 | BUILT 74e2b7c087a0 PR 4147 (1:42 PM) | 10:40 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RR-E15e-1796648268.json",
    "branch": null,
    "commit": null,
    "pr": null,

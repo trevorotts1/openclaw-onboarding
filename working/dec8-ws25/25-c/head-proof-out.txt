@@ -1,4 +1,4 @@
-WS25-c head proof  (lane clone: /Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25/repo)
+WS25-c head proof  (lane clone: <drive>/dec8-fixes/lanes/WS25/repo)
 RR-E15a                onb  #4149  merged   head 953acddca696 is-on origin/main-main | merge 3f7be548b433 is-ancestor
 PAIRED-MAIN-4151       onb  #4151  open     head 826646db3668 OPEN (not merged; nothing to prove)
 F8-999                 999  #522   merged   head 16192de6c5f4 is-on refs/remotes/n999/main-main | merge b7d9a001243f is-ancestor

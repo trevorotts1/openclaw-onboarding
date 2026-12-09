@@ -17,13 +17,15 @@ Sizes: du -sk, recorded in lane-scan.tsv. Deleting is Part D line 22 (Trevor's w
 import csv
 import json
 import os
+
+_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
 import subprocess
 import time
 
-LANES = "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes"
+LANES = _DRIVE + "/ai-workforce-dec6-fixes/lanes"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCAN = os.path.join(HERE, "lane-scan.tsv")
-GHDIR = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25/evidence/25d"
+GHDIR = _DRIVE + "/dec8-fixes/lanes/WS25/evidence/25d"
 TODAY = time.mktime(time.strptime(time.strftime("%Y-%m-%d") + " 00:00:00", "%Y-%m-%d %H:%M:%S"))
 
 

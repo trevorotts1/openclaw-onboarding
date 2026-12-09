@@ -299,7 +299,7 @@
    "join": null,
    "merge_commit": "557ef9f431c2823425437aaa286b0e7178a9844d",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; new core_roster.py; conversion path | 8:30 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-04-1796649430.json",
+   "note": "7D; new core_roster.py; conversion path | 8:30 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-04-1796649430.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:dec6-qc-core-03-04",
    "parents": [
     "CORE-02"
@@ -329,7 +329,7 @@
    "join": null,
    "merge_commit": "bed8aa55d834d3bff42c844e0700927d110ab710",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; new core_agent_files.py; conversion path | BUILT 9ae737b0589a PR 4137 | 8:26 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-05-1796649414.json",
+   "note": "7D; new core_agent_files.py; conversion path | BUILT 9ae737b0589a PR 4137 | 8:26 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-05-1796649414.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_b119cea7",
    "parents": [
     "CORE-02",
@@ -425,7 +425,7 @@
    "join": null,
    "merge_commit": "85d0aeeb9166c4820107a3427cde2d1ee672ce3f",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; build-workforce.py after DONE-A, CUST-C; hand-in after CORE-06 merged | BUILT 86bd000e3aef PR 4146 | 5:36 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-08-1796649098.json",
+   "note": "7D; build-workforce.py after DONE-A, CUST-C; hand-in after CORE-06 merged | BUILT 86bd000e3aef PR 4146 | 5:36 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-08-1796649098.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7b22e2b1",
    "parents": [
     "CUST-C",
@@ -459,7 +459,7 @@
    "join": null,
    "merge_commit": "743f836cc6e64d885da0ac87f2f9bcd0da929f3b",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; new core-company-convert.py; hand-in after CORE-01 and CORE-07 merged; conversion path | BUILT 9ab60ec496de PR 4143 | 8:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-09-1796649403.json",
+   "note": "7D; new core-company-convert.py; hand-in after CORE-01 and CORE-07 merged; conversion path | BUILT 9ab60ec496de PR 4143 | 8:22 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-09-1796649403.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_934fbb72",
    "parents": [
     "CORE-04",
@@ -492,7 +492,7 @@
    "join": null,
    "merge_commit": "dad7f4cd8ce1c20332feaeea27b4672bdabd8265",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; update-skills.sh, sole CORE editor, under 80 lines; hand-in after CORE-06 merged; conversion path | BUILT 009ce3186d1c PR 4142 | 3:08 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-10-1796648818.json",
+   "note": "7D; update-skills.sh, sole CORE editor, under 80 lines; hand-in after CORE-06 merged; conversion path | BUILT 009ce3186d1c PR 4142 | 3:08 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-10-1796648818.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_934fbb72",
    "parents": [
     "CORE-06",
@@ -628,7 +628,7 @@
    "join": null,
    "merge_commit": "ffcad9cd231a82505a7d2cc86bf9331cf5660151",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7D; AGENTS.md after E9, E8; agents-doctrine-blocks.sh after E8 | BUILT d2b0e11ad963 PR 4138 (7:12 AM) | 2:34 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-14-1796648741.json",
+   "note": "7D; AGENTS.md after E9, E8; agents-doctrine-blocks.sh after E8 | BUILT d2b0e11ad963 PR 4138 (7:12 AM) | 2:34 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-14-1796648741.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_7b22e2b1",
    "parents": [
     "E9",
@@ -759,7 +759,7 @@
    "join": null,
    "merge_commit": "87e12d1059b86f09931cc8fcb6abc0d1d9f6aed2",
    "merged_at": "2026-12-07T21:55:08Z",
-   "note": "7D; new owner-morning-report.ts; scheduler.ts one entry; decision C7 | BUILT 8a356a7130b8 PR 933 | 11:00 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-18-1796648320.json",
+   "note": "7D; new owner-morning-report.ts; scheduler.ts one entry; decision C7 | BUILT 8a356a7130b8 PR 933 | 11:00 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-18-1796648320.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
    "parents": [
     "E1",
@@ -794,7 +794,7 @@
    "join": null,
    "merge_commit": "938664cca357ae20b4aa37463a6297259c77ed1f",
    "merged_at": "2026-12-07T19:21:57Z",
-   "note": "7D; owner-morning-report.ts after CORE-18 | BUILT 53c591325412 PR 928 | 9:22 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-19-1796648033.json",
+   "note": "7D; owner-morning-report.ts after CORE-18 | BUILT 53c591325412 PR 928 | 9:22 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-19-1796648033.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
    "parents": [
     "CORE-18",
@@ -830,7 +830,7 @@
    "join": null,
    "merge_commit": "35702951f99588099b9276857c285c6e81cd9fb6",
    "merged_at": "2026-12-07T19:21:57Z",
-   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
+   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_038eb2ff (eject fixer: non-route exports out of route.ts/page.tsx)",
    "parents": [
     "CORE-01",
@@ -887,7 +887,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4097 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-A-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-A-onb/check/VERDICT.json"
   },
   "CUST-B": {
    "branch": null,
@@ -922,7 +922,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#911 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-B-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-B-cc/check/VERDICT.json"
   },
   "CUST-C": {
    "branch": null,
@@ -958,7 +958,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4117 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/CUST-C-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/CUST-C-onb/check/VERDICT.json"
   },
   "CUST-D": {
    "branch": "dec6/CUST-D",
@@ -1027,7 +1027,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4096 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-A-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-A-onb/check/VERDICT.json"
   },
   "DONE-B": {
    "branch": null,
@@ -1063,7 +1063,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#906 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-B-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-B-cc/check/VERDICT.json"
   },
   "DONE-C": {
    "branch": null,
@@ -1099,7 +1099,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4111 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-C-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-C-onb/check/VERDICT.json"
   },
   "DONE-D": {
    "branch": null,
@@ -1166,7 +1166,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4116 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/DONE-E-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/DONE-E-onb/check/VERDICT.json"
   },
   "E1": {
    "branch": null,
@@ -1212,7 +1212,7 @@
    "join": null,
    "merge_commit": "e58d21be6a7dc87b761dafebeb34b8cdb0c1772f",
    "merged_at": "2026-12-07T21:55:08Z",
-   "note": " | BUILT 4957a09b3f0a PR 932 | 9:28 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E10-1796648051.json",
+   "note": " | BUILT 4957a09b3f0a PR 932 | 9:28 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E10-1796648051.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_144429f0",
    "parents": [
     "E1",
@@ -1235,7 +1235,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#932 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/tickets/E10-937-qc2.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/tickets/E10-937-qc2.json"
   },
   "E11": {
    "branch": "dec6/E11",
@@ -1247,7 +1247,7 @@
    "join": null,
    "merge_commit": "06b05c6b37fc6cc57c79f5bd04928c955800e2f0",
    "merged_at": "2026-12-07T19:21:57Z",
-   "note": " | 1:02 PM re-handed with sha-ticket /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E11-sha-1796646036.json",
+   "note": " | 1:02 PM re-handed with sha-ticket <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E11-sha-1796646036.json",
    "owner": null,
    "parents": [
     "E3",
@@ -1335,7 +1335,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#908 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E2-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E2-cc/check/VERDICT.json"
   },
   "E3": {
    "branch": "dec6/E3",
@@ -1369,7 +1369,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#900 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E3-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E3-cc/check/VERDICT.json"
   },
   "E4": {
    "branch": null,
@@ -1422,7 +1422,7 @@
    "join": null,
    "merge_commit": "eb319df4034caad90ca87d45da3232f982c843d7",
    "merged_at": "2026-12-07T19:05:51Z",
-   "note": "decision D1 default yes | 8:07 AM re-handed r2 ejection repair /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E5-r2-1796644453.json",
+   "note": "decision D1 default yes | 8:07 AM re-handed r2 ejection repair <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-E5-r2-1796644453.json",
    "owner": null,
    "parents": [
     "E1",
@@ -1481,7 +1481,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#907 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E6-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E6-cc/check/VERDICT.json"
   },
   "E7": {
    "branch": null,
@@ -1516,7 +1516,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#909 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/E7-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/E7-cc/check/VERDICT.json"
   },
   "E8": {
    "branch": null,
@@ -1617,7 +1617,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#903 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F1-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F1-cc/check/VERDICT.json"
   },
   "F10": {
    "branch": null,
@@ -1652,7 +1652,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#910 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F10-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F10-cc/check/VERDICT.json"
   },
   "F11": {
    "branch": null,
@@ -1800,7 +1800,7 @@
    "repo": "onb",
    "source": "gh: onb#4112 MERGED; cc#905 OPEN",
    "state": "handed",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/F3-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/F3-onb/check/VERDICT.json"
   },
   "F4": {
    "branch": null,
@@ -2113,7 +2113,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4100 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-A-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/FIN-A-onb/check/VERDICT.json"
   },
   "FIN-C": {
    "branch": "dec6/FIN-C",
@@ -2140,7 +2140,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4101 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/FIN-C-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/FIN-C-onb/check/VERDICT.json"
   },
   "FIN-D": {
    "branch": null,
@@ -2208,7 +2208,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#899 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-A-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-A-cc/check/VERDICT.json"
   },
   "LINK-B": {
    "branch": "dec6/LINK-B",
@@ -2235,7 +2235,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4099 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-B-onb/check/VERDICT-bump.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-B-onb/check/VERDICT-bump.json"
   },
   "LINK-C": {
    "branch": null,
@@ -2254,7 +2254,7 @@
    "join": "cc-1",
    "merge_commit": "04bdc90ac5f7f30fb35d8bde82c4e3e29ebd1e73",
    "merged_at": "2026-12-07T20:24:43Z",
-   "note": "checker PASS 11:32 AM (wf_f6195aaf-fbf); VERDICT.json in lane | 12:45 PM re-handed r3 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-LINK-C-r3-1796645988.json",
+   "note": "checker PASS 11:32 AM (wf_f6195aaf-fbf); VERDICT.json in lane | 12:45 PM re-handed r3 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-LINK-C-r3-1796645988.json",
    "owner": null,
    "parents": [],
    "pr": 894,
@@ -2307,7 +2307,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#897 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-D-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-D-cc/check/VERDICT.json"
   },
   "LINK-E": {
    "branch": "dec6/LINK-E",
@@ -2375,7 +2375,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4103 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-F-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-F-onb/check/VERDICT.json"
   },
   "LINK-G": {
    "branch": "dec6/LINK-G",
@@ -2402,7 +2402,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4095 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/LINK-G-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/LINK-G-onb/check/VERDICT.json"
   },
   "LINK-H": {
    "branch": null,
@@ -2560,7 +2560,7 @@
    "join": null,
    "merge_commit": "c5d4fbe61405a1da7d9a6a1ad27b7ea8cbbad601",
    "merged_at": "2026-12-07T17:23:25Z",
-   "note": "7E; AGENTS.md fourth holder after E9, E8, CORE-14; Rescue Rangers block only; the shared paragraph byte for byte | 6:36 AM ORDER-BUILD-CAP-8: build stopped cleanly (worktree/branch kept); relaunch one a time under cap 8 | BUILT 74e2b7c087a0 PR 4147 (1:42 PM) | 10:40 AM handed r1 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RR-E15e-1796648268.json",
+   "note": "7E; AGENTS.md fourth holder after E9, E8, CORE-14; Rescue Rangers block only; the shared paragraph byte for byte | 6:36 AM ORDER-BUILD-CAP-8: build stopped cleanly (worktree/branch kept); relaunch one a time under cap 8 | BUILT 74e2b7c087a0 PR 4147 (1:42 PM) | 10:40 AM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RR-E15e-1796648268.json",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_dae7fe2c",
    "parents": [
     "CORE-14"
@@ -2709,7 +2709,7 @@
    "repo": "onb",
    "source": "gh: openclaw-onboarding#4094 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/RV-02-onb/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/RV-02-onb/check/VERDICT.json"
   },
   "RV-03": {
    "branch": "dec6/RV-03",
@@ -2719,7 +2719,7 @@
    "join": null,
    "merge_commit": "60205060a8f0475db4c161d88065c42726706093",
    "merged_at": "2026-12-07T19:21:57Z",
-   "note": "DOCKER BAN (supervisor 4:0x AM): RV-03 debug/proof is host-only from now \u2014 no container of any kind; E1 893 ejected false by container CPU starvation (see CC-893-THINPROBE) | 12:52 PM handed r2 /Volumes/mac mini m4/Downloads/git trees and automations/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RV-03-r2-1796646013.json",
+   "note": "DOCKER BAN (supervisor 4:0x AM): RV-03 debug/proof is host-only from now \u2014 no container of any kind; E1 893 ejected false by container CPU starvation (see CC-893-THINPROBE) | 12:52 PM handed r2 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-RV-03-r2-1796646013.json",
    "owner": null,
    "parents": [],
    "pr": 904,
@@ -2770,7 +2770,7 @@
    "repo": "cc",
    "source": "gh: blackceo-command-center#901 MERGED",
    "state": "merged",
-   "ticket": "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes/UX-A-cc/check/VERDICT.json"
+   "ticket": "<drive>/ai-workforce-dec6-fixes/lanes/UX-A-cc/check/VERDICT.json"
   }
  },
  "watch": {

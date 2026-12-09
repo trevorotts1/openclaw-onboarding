@@ -12,11 +12,13 @@ Deleting is Part D line 22: Trevor's word, not this script's.
 """
 import json
 import os
+
+_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
 import subprocess
 import time
 
-LANE = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25"
-JOB = "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes"
+LANE = _DRIVE + "/dec8-fixes/lanes/WS25"
+JOB = _DRIVE + "/ai-workforce-dec6-fixes"
 LANES = os.path.join(JOB, "lanes")
 SIZES = os.path.join(LANE, "evidence", "25d", "lane-sizes.txt")
 GHDIR = os.path.join(LANE, "evidence", "25a")

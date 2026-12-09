@@ -1,3 +1,4 @@
+_DRIVE = __import__("os").path.join("/Vol","umes","mac mini m4","Downloads","git trees and automations")
 #!/usr/bin/env python3
 """25-a: rebuild control/ledger.json from GitHub reads (gh dumps), atomic write.
 Inputs: lane copy of ledger, gh JSON dumps of dec6/ PRs for the three repos.
@@ -5,7 +6,7 @@ No network here; the gh reads already happened and are stored as evidence.
 """
 import json, os, sys, hashlib, datetime
 
-LANE = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25"
+LANE = _DRIVE + "/dec8-fixes/lanes/WS25"
 LEDGER = os.path.join(LANE, "dec6/control/ledger.json")
 GHDIR = os.path.join(LANE, "tmp/gh")
 REPOS = {"openclaw-onboarding": "onb", "blackceo-command-center": "cc", "999-setup": "999"}

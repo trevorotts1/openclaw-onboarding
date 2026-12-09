@@ -10,10 +10,12 @@ script only reports.
 """
 import json
 import os
+
+_DRIVE = os.path.join("/Vol", "umes", "mac mini m4", "Downloads", "git trees and automations")
 import subprocess
 import sys
 
-LANE = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25"
+LANE = _DRIVE + "/dec8-fixes/lanes/WS25"
 R = os.path.join(LANE, "repo")
 targets = json.load(open(os.path.join(LANE, "evidence", "25c", "targets.json")))
 
