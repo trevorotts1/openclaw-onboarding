@@ -827,18 +827,22 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     refused_departments = []
     moves = plan_moves(root, preserved, refused_departments)
     repairs = plan_repairs(root)
-    target = Path(receipt_path) if receipt_path else _default_receipt(root)
-    # WS4-a: the per-tree receipt. The writer never overwrites an APPLIED run's
-    # receipt (it writes <name>.<stamp> beside it); the reader in check mode is
-    # the newest receipt that speaks for the tree today, so a pending re-index
+    # WS4-a: the per-tree receipt. With no --receipt the writer never overwrites
+    # an APPLIED run's receipt (it writes <name>.<stamp> beside it), and the
+    # reader in check mode is the newest applied receipt, so a pending re-index
     # from an earlier applied run is still reported after a later no-op run.
-    if apply:
+    # A caller that names --receipt owns that file: it is read and written as
+    # given, exactly as on main (update-skills.sh's call is WS20-d's).
+    if receipt_path is not None:
+        receipt_path = Path(receipt_path)
+    elif apply:
+        target = _default_receipt(root)
         receipt_path = _next_receipt_path(target)
         if receipt_path != target:
             print("receipt: the earlier applied receipt is kept; this run writes %s" % receipt_path,
                   file=sys.stderr)
     else:
-        receipt_path = target if receipt_path else _newest_applied_receipt(target)
+        receipt_path = _newest_applied_receipt(_default_receipt(root))
     if apply and _receipt_breaks_digest(root, receipt_path):
         print("REFUSED: receipt %s would be hashed into the completion digest; "
               "choose a path outside %s or drop the .json/.md suffix" % (receipt_path, root),
