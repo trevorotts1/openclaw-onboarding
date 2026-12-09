@@ -1,0 +1,98 @@
+name: dec8 completion gate
+
+# Order O5: "Complete only when everything is merged and pinned."
+#
+# This workflow is the clock for scripts/dec8-completion.py. It answers two
+# questions with one tool and never guesses:
+#   1. is every leftover December 6/8 pull request merged?
+#   2. does the Command Center pin name a tag that really exists and really
+#      contains each Command Center unit's merge commit?
+#
+# WHY IT NEVER BLOCKS A PULL REQUEST. The answer is "not complete" today by
+# design (eight leftovers are open, and closing them is Trevor's call, addendum
+# Part D line 13). A check that is red on every PR until a human acts is a gate
+# that gets switched off. So: the TEST runs on every PR that touches the gate
+# (that part is a hard check — a gate that cannot say no is not a gate), and the
+# REPORT runs on a schedule and by hand and always exits 0 with its answer in
+# the job summary.
+#
+# WHY IT RUNS DAILY RATHER THAN HOURLY. Both inputs move only when someone
+# merges or cuts a tag; GitHub degrades frequent schedules on quiet repos, and
+# the audit already caught an "hourly" job that really ran five times in two
+# days.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - 'scripts/dec8-completion.py'
+      - 'tests/unit/dec8-completion.test.py'
+      - 'cc-compat.json'
+      - 'release-cohort.json'
+      - '.github/workflows/dec8-completion-gate.yml'
+  schedule:
+    - cron: "23 13 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "merged, pin, or empty for both"
+        type: choice
+        choices: ["", "merged", "pin"]
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  gate-discriminates:
+    name: The gate can say no
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Its own test (14 cases; each one a shape that must be refused)
+        run: python3 -I -B tests/unit/dec8-completion.test.py
+
+  report:
+    name: Merged and pinned?
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check out the Command Center (tags included) for the pin check
+        uses: actions/checkout@v4
+        with:
+          repository: trevorotts1/blackceo-command-center
+          path: cc
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Ask the gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -o pipefail
+          args=(--repo-root . --cc-repo cc --cc-pr 961,964,963,962,965)
+          [ -n "$ONLY" ] && args+=(--only "$ONLY")
+          python3 -I -B scripts/dec8-completion.py "${args[@]}" | tee answer.txt
+          # Advisory: the answer is the deliverable, not a red build.
+          echo "ANSWER: $(tail -1 answer.txt)"
+          {
+            echo '### dec8 completion gate'
+            echo '```'
+            cat answer.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
