@@ -33,8 +33,19 @@ if command -v openclaw >/dev/null 2>&1; then
   OC_VER="$(openclaw --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   [[ -z "$OC_VER" ]] && OC_VER="$(openclaw -v 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 fi
-if [[ -z "$OC_VER" && -f "$HOME/.openclaw/version" ]]; then
-  OC_VER="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$HOME/.openclaw/version" | head -1)"
+if [[ -z "$OC_VER" ]]; then
+  # O10: ~/.openclaw/version is written once by a full install and never
+  # restamped (a September copy on a v28 box). The live skills stamp is the
+  # only artifact a completed update certifies, so read it first; the root
+  # version file is a last-resort fallback.
+  for _vf in "$HOME/.openclaw/skills/.onboarding-version" \
+             "/data/.openclaw/skills/.onboarding-version" \
+             "$HOME/.openclaw/version"; do
+    if [[ -f "$_vf" ]]; then
+      OC_VER="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$_vf" | head -1)"
+      [[ -n "$OC_VER" ]] && break
+    fi
+  done
 fi
 if [[ -n "$OC_VER" ]]; then
   echo "[skill 41] OpenClaw version: $OC_VER (authored against >= $AUTHORED_AGAINST)"
