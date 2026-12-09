@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.229 - 2026-12-09 - the proof harness agrees with N-03, and CI now runs it (ROW G20)
+## v2.9.230 - 2026-12-09 - the proof harness agrees with N-03, and CI now runs it (ROW G20)
 
 - `scripts/proof_run/run_proof.py` stage 13 (`receipt-frame-motion`) required a motion score for **every** planned clip. N-03 (`shot_planner/motion_score.py`, `gate_clips`) deliberately exempts lip-sync takes from story-motion scoring, and the harness's own fixture is three lip-sync clips. On main the gate therefore returned `ok`/`CLIPS_MOTION_PASS` with an empty `scores` map, the stage could never pass, and stage 19 (`exit-semantics`) inherited the red: **the harness was RED on main, 17 PASS / 2 RED.** Nothing caught it because no CI job ran the harness. The decision now lives in one helper, `motion_receipt_verdict(evid)`: an all-lip-sync timeline is green (no score is owed), and a NON-lip-sync clip with no score is still red (the count of scores must equal the count of non-lip-sync planned clips), as is a rejected gate or an unknown reason word.
 - `tests/test_proof_run_motion_verdict.py` (new, 7 checks): pins the helper in both directions so the stage can never rot back into a false red or a false green. Red on main (the helper does not exist there), green here.
