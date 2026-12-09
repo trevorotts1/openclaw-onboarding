@@ -570,6 +570,13 @@ if [[ ! -s "$LOCAL_MP4" ]]; then
   exit 1
 fi
 
+# ORDER 4 (C), 2026-12-09: a real H3 render came back with sound but about -40 dB
+# mean -- inaudible on a phone. Normalize every celebration video to about
+# -16 LUFS integrated BEFORE it can be uploaded (STEP 5.5) or sent (slot 4).
+# Never fatal: a failure leaves the render as-is and is logged with its word.
+LOUDNESS_WORD=$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh" "$LOCAL_MP4" 2>&1 | tail -1)
+log "INFO" "loudness: ${LOUDNESS_WORD:-AUDIO_NORMALIZE_FAILED no output}"
+
 # Soft-verify it's actually MP4 / ISO Media. We don't fail hard on this
 # because `file` may not be installed on every container - but we log it.
 if command -v file >/dev/null 2>&1; then

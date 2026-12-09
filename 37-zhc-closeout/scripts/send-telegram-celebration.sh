@@ -410,6 +410,13 @@ elif [[ ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$VIDEO_LOCAL" || ! -s "$V
   failed_messages+=("msg-4-no-url")
 else
   log "INFO" "msg 4: sending celebration video"
+  # ORDER 4 (C), 2026-12-09: normal phone loudness (~-16 LUFS) before it is sent.
+  # Idempotent: an in-band file is left untouched; --redeliver of an old quiet
+  # render is fixed here, since generation (and its own normalize call) is skipped.
+  if [[ -n "$VIDEO_LOCAL" && -s "$VIDEO_LOCAL" ]]; then
+    _loud_word=$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh" "$VIDEO_LOCAL" 2>&1 | tail -1)
+    log "INFO" "msg 4: loudness: ${_loud_word:-AUDIO_NORMALIZE_FAILED no output}"
+  fi
   if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
     log "INFO" "msg 4: delivered"
     sleep 8

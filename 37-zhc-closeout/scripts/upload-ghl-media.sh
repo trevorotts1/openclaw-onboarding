@@ -152,6 +152,12 @@ declare -a TO_UPLOAD=()
 INF1_PATH="$(state_get '.infographic1LocalPath')"
 INF2_PATH="$(state_get '.infographic2LocalPath')"
 VIDEO_PATH="$(state_get '.celebrationVideoLocalPath')"
+# ORDER 4 (C), 2026-12-09: the durable GHL copy must carry normal phone loudness
+# (~-16 LUFS) too, so normalize before upload. Idempotent; never fatal.
+if [[ -n "$VIDEO_PATH" && -s "$VIDEO_PATH" ]]; then
+  _loud_word=$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh" "$VIDEO_PATH" 2>&1 | tail -1)
+  log "INFO" "ghl-media: celebration video loudness: ${_loud_word:-AUDIO_NORMALIZE_FAILED no output}"
+fi
 COMPANY_NAME="$(state_get '.companyName')"; [[ -z "$COMPANY_NAME" ]] && COMPANY_NAME="$(state_get '.companySlug')"
 [[ -z "$COMPANY_NAME" ]] && COMPANY_NAME="ZHC"
 [[ -n "$INF1_PATH"  && -s "$INF1_PATH"  ]] && TO_UPLOAD+=("infographic1|Workforce Structure|$INF1_PATH")

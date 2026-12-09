@@ -1205,6 +1205,21 @@ jobs:
           # resolver, and that the anti-faking messageId gate is still intact.
           bash 37-zhc-closeout/scripts/test-closeout-openable-links.sh
 
+      - name: Skill 37 celebration video plays at normal phone loudness (ORDER 4 C)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # ORDER 4 (C), 2026-12-09: the H3 celebration video came back with sound
+          # but about -40 dB mean -- inaudible on a phone. Every celebration MP4 is
+          # normalized to about -16 LUFS (TP -1.5 dBTP) before it is uploaded or
+          # sent. The test builds real signals with ffmpeg: a quiet video is lifted
+          # into band with the picture stream copied, an in-band file is untouched,
+          # silence and a no-audio track are reported, --check writes nothing, and
+          # the failure path keeps the original byte-for-byte. It also asserts all
+          # three send paths call the normalizer.
+          command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          bash 37-zhc-closeout/scripts/test-celebration-audio-loudness.sh
+
       - name: Skill 23 WS-4 department selection (CEO column + vertical-pack auto-add)
         shell: bash
         run: |
