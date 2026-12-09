@@ -173,7 +173,9 @@ class Backfill(unittest.TestCase):
         state_before = self.box.state.read_text(encoding="utf-8")
 
         kinds, report = self._kinds(self.box.backfill("--dry-run"))
-        self.assertEqual(kinds, ["closeoutStatus"])
+        # The real run's heal wrote interviewComplete=true, so both kinds are
+        # true today; the point of this case is the receipt word, not the kinds.
+        self.assertEqual(kinds, ["interviewComplete", "closeoutStatus"])
         self.assertEqual(report["receipt"], "exists")
         self.assertEqual(receipt_path.read_bytes(), bytes_before,
                          "the dry run changed the receipt")

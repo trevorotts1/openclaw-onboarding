@@ -179,9 +179,12 @@ def write(how, evidence=None, quality_verdict="", company_name="",
         raise ValueError(f"how must be one of {', '.join(HOWS)}: {how!r}")
     pair = receipt_paths(workspace=workspace, state_path=state_path)
     present = [path for path in pair if path.is_file()]
-    if len(present) == 1:
+    if len(present) == 1 and read(workspace=workspace, state_path=state_path) is not None:
         # One receipt, one record: heal the missing copy from the existing bytes
-        # and never compose a second, different receipt beside it.
+        # and never compose a second, different receipt beside it. A file that is
+        # not a valid receipt is left alone and falls through to the normal path,
+        # so a damaged file never becomes two damaged files and never stops a
+        # real receipt from being written (main's behaviour).
         _copy_missing(pair, present[0])
         return read(workspace=workspace, state_path=state_path) or {}
     receipt = {
