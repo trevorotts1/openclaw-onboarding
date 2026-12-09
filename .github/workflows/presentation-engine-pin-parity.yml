@@ -28,6 +28,7 @@ on:
       - 'scripts/check-presentation-engine-pin-parity.py'
       - 'tests/unit/presentation-engine-pin-parity.test.py'
       - '23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/**'
+      - '23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/**'
       - '.github/workflows/presentation-engine-pin-parity.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
