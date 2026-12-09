@@ -17,13 +17,32 @@ WHAT THIS DOES (in this order)
        (database.sqlite.maxStores) it sets THAT with `openclaw config set` and patches nothing.
     2. Otherwise it raises the cap in the installed dist by EXACT pattern match only, to a
        budget of exactly 200 (Trevor's order, Dec 8 2026, 2:15 PM Eastern: "Raise it to 200.").
-       Every site changes or none:
-       when the count of patterns differs from what this OpenClaw version is known to carry
-       (KNOWN_VERSIONS), or any file is partially patched, it REFUSES, changes nothing and
-       prints a plain warning. Writes are atomic (temp file in the same folder, same mode,
-       fsync, rename), idempotent (a second run changes nothing), and confined to the
-       openclaw dist folder. A small marker (.onboarding-sqlite-cap.json) records the
-       version, the budget and the before/after file hashes.
+       It works on EVERY OpenClaw version in the fleet (2026.11.3, .11.4, .11.5, .11.8,
+       .11.10, .11.13, .12.1, .12.2, .12.4, .12.5), not one: what it patches is derived from
+       THAT BOX'S OWN DIST. It finds every store-cap site -- `MAX_STORES = <n>;` (spaced or
+       minified), `maxStores:<n>}`, `reserveSqliteWorkerClient(this.clients,this.stores.values(),<n>,`,
+       `maxPendingOpens:<n>}`, and the minified alias forms (a per-file `yF=64`-style constant used
+       at those three places) -- and rewrites every number that still reads 64. Cross-references
+       (`maxStores:MAX_STORES`, `stores.values(),MAX_STORES`, `maxPendingOpens:MAX_STORES`, the
+       `clients.size>=MAX_STORES` guard) follow their definition and are never rewritten.
+       Every site changes or none: if any site of any kind cannot be accounted for and patched,
+       or a file cannot be written, it REFUSES, restores every file byte-for-byte and prints a
+       plain warning. A site that already reads a value above 64 (a box an earlier run raised to
+       200) is LEFT BYTE-IDENTICAL -- never lowered, never churned. The version string alone
+       never causes a refusal: a refusal happens only when the scan finds ZERO cap sites (a
+       genuinely unknown layout) or when a value makes the rewrite unsafe.
+       Writes are atomic (temp file in the same folder, same mode, fsync, rename), idempotent
+       (a second run changes nothing), and confined to the openclaw dist folder. A small marker
+       (.onboarding-sqlite-cap.json) records the version, the budget and the before/after hashes.
+
+MEASURED SITE COUNTS (read from each version's real npm dist on Dec 9 2026; see
+VERSION_SITE_COUNTS for the per-version totals and the ticket for file:line ranges)
+    2026.11.3  9 files   9 sites (const only; no reserve call -- guard is clients.size>=MAX_STORES)
+    2026.11.4  9 files   9 sites (const only)
+    2026.11.5 11 files  29 sites (4 const + 1 alias + 6 maxStores + 12 reserve + 6 pending)
+    2026.11.8 13 files  31 sites (6 const + 1 alias + 6 maxStores + 12 reserve + 6 pending)
+    2026.11.10/11.13 17 files 50 sites (6 const + 11 maxStores + 22 reserve + 11 pending)
+    2026.12.1/.2/.4/.5 15 files 45 sites (5 const + 10 maxStores + 20 reserve + 10 pending)
     3. A changed cap needs one gateway restart. It restarts ONLY when something changed, the
        box's normal way, and the gateway must answer /healthz 200 within 5 minutes or the
        files are put back and the gateway is restarted again (Big Fleet Roll SKILL section 7).
@@ -85,19 +104,66 @@ REF_PATTERNS = {
     "ref_reserve": re.compile(r"this\.stores\.values\(\),\s*MAX_STORES\b"),
     "ref_pending": re.compile(r"maxPendingOpens:\s*MAX_STORES\b"),
 }
-# A file is a broker copy when it holds the reserve call on this.clients/this.stores.
+# A minified file may hold the budget in a one-letter binding (11.5/11.8: `yF=64`, used at
+# maxStores:, maxPendingOpens: and the reserve call). Each such identifier is resolved to its
+# single numeric definition IN THE SAME FILE and rewritten there.
+ALIAS_DEF = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*(\d+)\b")
+MS_ALIAS = re.compile(r"maxStores:\s*([A-Za-z_$][\w$]*)\s*\}")
+RS_ALIAS = re.compile(
+    r"reserveSqliteWorkerClient\(this\.clients,\s*this\.stores\.values\(\),\s*([A-Za-z_$][\w$]*)\s*,")
+PD_ALIAS = re.compile(r"maxPendingOpens:\s*([A-Za-z_$][\w$]*)\s*\}")
+ALIAS_PATTERNS = {"max_stores": MS_ALIAS, "reserve": RS_ALIAS, "pending": PD_ALIAS}
+# 11.3/11.4 have no reserveSqliteWorkerClient call at all: the cap is applied by
+#   if (this.clients.size >= MAX_STORES) return Promise.reject(... "overloaded")
+# and 11.5/11.8 minified copies apply it through a one-letter binding (clients.size>=yF).
+GUARD_REF = re.compile(r"clients\.size\s*>=\s*MAX_STORES\b")
+GUARD_ALIAS = re.compile(r"clients\.size\s*>=\s*([A-Za-z_$][\w$]*)\b")
+# `var MAX_STORES, MAX_QUEUED_COMMAND_BYTES, ...` -- declared without a value; assigned later.
+BARE_DECL = re.compile(r"\b(?:var|let|const)\s+MAX_STORES\s*[,;]")
+ANY_CONST = re.compile(r"(?<![\w$])MAX_STORES\b")
+# Every form in the file that mentions a cap, used for the closure check. These require the
+# value position to hold a number, MAX_STORES, or an identifier and be brace/comma-closed, so a
+# schema declaration (`maxStores:z.number().optional()`) is not mistaken for a cap site.
+_VAL = r"(?:\d+|MAX_STORES|[A-Za-z_$][\w$]*)"
+FORM_PATTERNS = {
+    "max_stores": re.compile(r"maxStores\s*:\s*" + _VAL + r"\s*[},]"),
+    "reserve": re.compile(r"(?<!function )reserveSqliteWorkerClient\(\s*this\.clients\s*,\s*"
+                          r"this\.stores\.values\(\)\s*,\s*" + _VAL + r"\s*,"),
+    "pending": re.compile(r"maxPendingOpens\s*:\s*" + _VAL + r"\s*[},]"),
+}
 BROKER_MARK = re.compile(r"reserveSqliteWorkerClient\(this\.clients,\s*this\.stores\.values\(\),")
+# Cheap byte prefilter run before any regex: a dist is ~260 MB and only ~15 files carry a site.
+FILE_MARK_BYTES = (b"MAX_STORES", b"maxStores", b"maxPendingOpens")
+# A file belongs to the fixer when it defines the cap or uses it in a guard/known form.
+FILE_MARK = re.compile(r"(?<![\w$])MAX_STORES\b|\bmaxStores\s*:\s*(?:\d+|MAX_STORES|[A-Za-z_$][\w$]*)\s*\}|"
+                       r"\bmaxPendingOpens\s*:\s*(?:\d+|MAX_STORES|[A-Za-z_$][\w$]*)\s*\}|"
+                       r"(?<!function )reserveSqliteWorkerClient\(\s*this\.clients\b")
 
-# Two shapes a broker copy can have. Counts of each site, exactly.
+# Two shapes the 2026.12.x broker copies have. Counts of each site, exactly.
 SHAPE_CONST = {"const": 1, "max_stores": 0, "reserve": 0, "pending": 0,
                "ref_max_stores": 1, "ref_reserve": 2, "ref_pending": 1}
 SHAPE_LITERAL = {"const": 0, "max_stores": 1, "reserve": 2, "pending": 1,
                  "ref_max_stores": 0, "ref_reserve": 0, "ref_pending": 0}
 
-# What each OpenClaw version is KNOWN to carry (verified against the real installed dist).
-# 2026.12.5: 15 broker copies = 5 that define MAX_STORES (3 minified, 2 unminified bundles)
-# and 10 that hard-code the literal. Sites that change: 5 const + 10 maxStores + 20 reserve
-# + 10 pending = 45.
+# What each OpenClaw version's real dist carries, measured from the npm tarball on Dec 9 2026.
+# These are the EXPECTED totals for --check reporting and for the ticket; the patch itself is
+# derived from the box's own dist, so a version absent here is still patched (its counts are
+# simply "measured on this box"), and a version here whose dist has drifted is likewise patched
+# from the scan. A refusal never happens because of the version string alone.
+VERSION_SITE_COUNTS = {
+    "2026.11.3": {"files": 9, "sites": {"const": 9, "alias": 0, "max_stores": 0, "reserve": 0, "pending": 0}},
+    "2026.11.4": {"files": 9, "sites": {"const": 9, "alias": 0, "max_stores": 0, "reserve": 0, "pending": 0}},
+    "2026.11.5": {"files": 11, "sites": {"const": 4, "alias": 1, "max_stores": 6, "reserve": 12, "pending": 6}},
+    "2026.11.8": {"files": 13, "sites": {"const": 6, "alias": 1, "max_stores": 6, "reserve": 12, "pending": 6}},
+    "2026.11.10": {"files": 17, "sites": {"const": 6, "alias": 0, "max_stores": 11, "reserve": 22, "pending": 11}},
+    "2026.11.13": {"files": 17, "sites": {"const": 6, "alias": 0, "max_stores": 11, "reserve": 22, "pending": 11}},
+    "2026.12.1": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
+    "2026.12.2": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
+    "2026.12.4": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
+    "2026.12.5": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
+}
+FLEET_VERSIONS = tuple(VERSION_SITE_COUNTS)
+# Kept for the 2026.12.5 file inventory the tests pin (the shape the 4203 fixer verified).
 KNOWN_VERSIONS = {
     "2026.12.5": {
         "files": [
@@ -264,15 +330,78 @@ def real_need(agents):
 # --------------------------------------------------------------------------- scanning
 
 def count_sites(text):
-    counts = {}
-    values = {}
-    for name, rx in SITE_PATTERNS.items():
-        ms = list(rx.finditer(text))
-        counts[name] = len(ms)
-        values[name] = [int(m.group(1)) for m in ms]
-    for name, rx in REF_PATTERNS.items():
-        counts[name] = len(rx.findall(text))
-    return counts, values
+    """Per-file site counts: numbers this fixer can rewrite, and the references it must not.
+
+    Numeric sites: const defs, minified alias defs, maxStores:<n>}, the reserve call's <n>,
+    maxPendingOpens:<n>}. References (MAX_STORES or an alias identifier) are counted separately
+    and never rewritten. `unaccounted` names any form the patterns did not fully explain, so a
+    file whose shape this fixer does not understand can never be silently half-patched.
+    """
+    counts = {k: 0 for k in ("const", "alias", "max_stores", "reserve", "pending",
+                             "ref_max_stores", "ref_reserve", "ref_pending",
+                             "guard_ref", "bare_decl")}
+    numeric = []  # (start, end, value, kind)
+    unaccounted = []
+
+    for m in SITE_PATTERNS["const"].finditer(text):
+        counts["const"] += 1
+        numeric.append((m.start(1), m.end(1), int(m.group(1)), "const"))
+
+    alias_uses = {}
+    for kind, rx_num, rx_ref, rx_alias in (
+            ("max_stores", SITE_PATTERNS["max_stores"], REF_PATTERNS["ref_max_stores"], MS_ALIAS),
+            ("reserve", SITE_PATTERNS["reserve"], REF_PATTERNS["ref_reserve"], RS_ALIAS),
+            ("pending", SITE_PATTERNS["pending"], REF_PATTERNS["ref_pending"], PD_ALIAS)):
+        nnum = nref = nalias = 0
+        for m in rx_num.finditer(text):
+            nnum += 1
+            numeric.append((m.start(1), m.end(1), int(m.group(1)), kind))
+        nref = len(rx_ref.findall(text))
+        for m in rx_alias.finditer(text):
+            ident = m.group(1)
+            if ident == "MAX_STORES":
+                continue
+            nalias += 1
+            alias_uses.setdefault(ident, 0)
+            alias_uses[ident] += 1
+        counts[kind] = nnum
+        counts[{"max_stores": "ref_max_stores", "reserve": "ref_reserve",
+                "pending": "ref_pending"}[kind]] = nref
+        forms = len(FORM_PATTERNS[kind].findall(text))
+        if forms != nnum + nref + nalias:
+            unaccounted.append("%s: %d forms but %d number + %d MAX_STORES ref + %d alias ref"
+                               % (kind, forms, nnum, nref, nalias))
+
+    # Every alias identifier must be bound to one number in the same file; that binding is a site.
+    for ident, uses in sorted(alias_uses.items()):
+        defs = [m for m in ALIAS_DEF.finditer(text) if m.group(1) == ident]
+        if len(defs) == 1:
+            counts["alias"] += 1
+            numeric.append((defs[0].start(2), defs[0].end(2), int(defs[0].group(2)), "alias"))
+            if uses < 1:
+                unaccounted.append("alias %r is bound but never used" % ident)
+        else:
+            unaccounted.append("alias %r used at %d places has %d numeric bindings"
+                               % (ident, uses, len(defs)))
+
+    counts["guard_ref"] = len(GUARD_REF.findall(text))
+    guard_alias = [m.group(1) for m in GUARD_ALIAS.finditer(text)]
+    for ident in guard_alias:
+        if ident == "MAX_STORES":
+            continue
+        if ident not in alias_uses:
+            unaccounted.append("clients.size guard uses %r, which no known site references" % ident)
+    counts["guard_alias"] = sum(1 for i in guard_alias if i != "MAX_STORES")
+    # `var MAX_STORES, MAX_QUEUED_COMMAND_BYTES, ...` -- a declaration without a value.
+    counts["bare_decl"] = len(BARE_DECL.findall(text))
+
+    refs = sum(len(REF_PATTERNS[k].findall(text)) for k in REF_PATTERNS)
+    total = len(ANY_CONST.findall(text))
+    accounted = counts["const"] + counts["guard_ref"] + refs + counts["bare_decl"]
+    if total != accounted:
+        unaccounted.append("MAX_STORES occurrences %d but %d defs/guards/refs/declarations accounted"
+                           % (total, accounted))
+    return counts, numeric, unaccounted
 
 
 def iter_dist_files(dist):
@@ -283,81 +412,167 @@ def iter_dist_files(dist):
                 yield os.path.join(base, fn)
 
 
+def candidate_files(dist):
+    """Every .mjs/.js file outside node_modules (the byte prefilter runs in the worker)."""
+    return list(iter_dist_files(dist))
+
+
 def scan_dist(dist):
-    """Every broker copy under dist: {relpath: {'counts':..., 'values':..., 'shape':...}}."""
+    """Every file in dist that carries a store-cap site.
+
+    {relpath: {'counts':..., 'numeric':[(start,end,value,kind)], 'values':[...], 'shape':...,
+               'unaccounted':[...], 'sha256':...}}
+    A shape of 'const' or 'literal' marks the two 2026.12.x broker-copy shapes; 'guard' marks
+    2026.11.3/.11.4 (no reserve call, guard only); 'alias' marks the minified 11.5/11.8 anchor.
+    """
     result = {}
-    for path in iter_dist_files(dist):
-        try:
-            with open(path, "rb") as fh:
-                raw = fh.read()
-        except OSError:
-            continue
-        if b"reserveSqliteWorkerClient" not in raw:
+    paths = candidate_files(dist)
+    # Read + prefilter in parallel: a dist is ~11k files and this runs on a slow fleet disk.
+    from concurrent.futures import ThreadPoolExecutor
+    workers = min(16, (os.cpu_count() or 4) * 2)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        raws = list(pool.map(_read_marked, paths))
+    for path, raw in zip(paths, raws):
+        if raw is None:
             continue
         text = raw.decode("utf-8", errors="surrogateescape")
-        if not BROKER_MARK.search(text):
+        if not FILE_MARK.search(text):
             continue
-        counts, values = count_sites(text)
+        counts, numeric, unaccounted = count_sites(text)
+        values = sorted({n[2] for n in numeric})
         shape = None
-        if all(counts[k] == v for k, v in SHAPE_CONST.items()):
-            shape = "const"
-        elif all(counts[k] == v for k, v in SHAPE_LITERAL.items()):
-            shape = "literal"
-        result[os.path.relpath(path, dist)] = {"counts": counts, "values": values, "shape": shape,
-                                               "sha256": sha256_bytes(raw)}
+        if BROKER_MARK.search(text):
+            if all(counts[k] == v for k, v in SHAPE_CONST.items()):
+                shape = "const"
+            elif all(counts[k] == v for k, v in SHAPE_LITERAL.items()):
+                shape = "literal"
+        if shape is None and counts["const"] and counts["guard_ref"] and not counts["max_stores"]:
+            shape = "guard"
+        if shape is None and counts["alias"] and not counts["const"]:
+            shape = "alias"
+        result[os.path.relpath(path, dist)] = {
+            "counts": counts, "numeric": numeric, "values": values, "shape": shape,
+            "unaccounted": unaccounted, "sha256": sha256_bytes(raw),
+        }
     return result
+
+
+def _read_marked(path):
+    """Bytes of one dist file, or None when it carries no cap marker (the cheap prefilter)."""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    return raw if any(mark in raw for mark in FILE_MARK_BYTES) else None
 
 
 def uniform_value(scan):
     """The one number every site carries, or None when sites disagree."""
     vals = set()
     for info in scan.values():
-        for lst in info["values"].values():
-            vals.update(lst)
+        vals.update(info["values"])
     return vals.pop() if len(vals) == 1 else None
 
 
+SITE_KINDS = ("const", "alias", "max_stores", "reserve", "pending")
+
+
+def scan_totals(scan):
+    return {k: sum(i["counts"][k] for i in scan.values()) for k in SITE_KINDS}
+
+
 def check_known(version, scan):
-    """Raise Refused unless the scan matches exactly what this version is known to carry."""
-    spec = KNOWN_VERSIONS.get(version)
-    if spec is None:
-        raise Refused("OpenClaw %s is not a version this fixer knows (known: %s). Nothing was changed. "
-                      "The sites must be verified for the new version and added to KNOWN_VERSIONS."
-                      % (version, ", ".join(sorted(KNOWN_VERSIONS))))
-    got = sorted(scan)
-    if got != sorted(spec["files"]):
-        missing = sorted(set(spec["files"]) - set(got))
-        extra = sorted(set(got) - set(spec["files"]))
-        raise Refused("the broker files differ from what %s carries (expected %d, found %d; missing: %s; "
-                      "unexpected: %s). Nothing was changed." % (version, len(spec["files"]), len(got),
-                                                                 missing or "none", extra or "none"))
-    bad = sorted(rel for rel, info in scan.items() if info["shape"] is None)
+    """Refuse only when the layout itself is unknown, never because of the version string.
+
+    Raises Refused when the scan finds zero cap sites of every kind, when any file's forms are
+    not fully accounted for, or when no site can be rewritten (all are already above the stock
+    cap) yet the box is still below the needed budget. Nothing is changed here.
+    """
+    if not scan:
+        raise Refused("this dist has ZERO store-cap sites of all four kinds (MAX_STORES=, "
+                      "maxStores:, reserveSqliteWorkerClient(this.clients,this.stores.values(),N, "
+                      "maxPendingOpens:); the layout is unknown, so nothing was changed. This is "
+                      "not a version check: %s was scanned on this box." % version)
+    bad = sorted(rel for rel, info in scan.items() if info["unaccounted"])
     if bad:
-        raise Refused("pattern counts differ from what %s carries in: %s. Nothing was changed."
-                      % (version, ", ".join(bad)))
-    tot = {k: sum(i["counts"][k] for i in scan.values()) for k in spec["sites"]}
-    if tot != spec["sites"]:
-        raise Refused("site totals %s differ from what %s carries %s. Nothing was changed."
-                      % (tot, version, spec["sites"]))
-    nconst = sum(1 for i in scan.values() if i["shape"] == "const")
-    if nconst != spec["const_files"] or len(scan) - nconst != spec["literal_files"]:
-        raise Refused("file shapes differ from what %s carries. Nothing was changed." % version)
+        detail = "; ".join("%s: %s" % (rel, ", ".join(scan[rel]["unaccounted"]))
+                           for rel in bad[:4])
+        raise Refused("pattern forms this fixer cannot fully account for in %d file(s) (%s). "
+                      "Nothing was changed." % (len(bad), detail))
+    patchable = sum(1 for i in scan.values() for n in i["numeric"] if n[2] <= STOCK_CAP)
+    tot = scan_totals(scan)
+    if patchable == 0:
+        values = sorted({n[2] for i in scan.values() for n in i["numeric"]})
+        if values and min(values) < TARGET_CAP:
+            raise Refused("every site already reads above the stock %d but below the needed %d "
+                          "(values %s, %d sites in %d files); this fixer never changes a site "
+                          "already above %d. Nothing was changed."
+                          % (STOCK_CAP, TARGET_CAP, values, sum(tot.values()), len(scan), STOCK_CAP))
+        return
+    expected = VERSION_SITE_COUNTS.get(version)
+    if expected is not None:
+        want = sum(expected["sites"].values())
+        got = sum(tot.values())
+        if got != want or len(scan) != expected["files"]:
+            # The dist has drifted from what this version was measured to carry. That is not a
+            # refusal: the plan is derived from the scan. It is recorded so the run is legible.
+            return {"drift": "measured %d sites in %d files; %s was measured at %d sites in %d files"
+                             % (got, len(scan), version, want, expected["files"])}
+    return None
 
 
 # --------------------------------------------------------------------------- patching
 
-def patch_text(text, new_value):
-    """Rewrite only the number in each known site. Returns (new_text, changed_site_count)."""
+def patch_text(text, new_value, only_below=None):
+    """Rewrite the number at every site that is still at or below the stock cap.
+
+    Returns (new_text, changed_site_count, left_site_count). A site that already reads a value
+    above `only_below` (default STOCK_CAP=64) is LEFT BYTE-IDENTICAL -- that is Trevor's rule:
+    never touch a site already above 64. Alias bindings (`yF=64`-style) are rewritten only when
+    the identifier is still used by one of the known forms in this same text.
+    """
+    limit = STOCK_CAP if only_below is None else only_below
     changed = 0
-    for rx in SITE_PATTERNS.values():
-        def repl(m, _v=str(new_value)):
-            nonlocal changed
-            if m.group(1) != _v:
-                changed += 1
+    left = 0
+
+    def sub_exact(rx, text):
+        nonlocal changed, left
+
+        def repl(m):
+            nonlocal changed, left
+            value = int(m.group(1))
+            if value > limit:
+                left += 1
+                return m.group(0)
             s, e = m.span(1)
-            return m.group(0)[: s - m.start()] + _v + m.group(0)[e - m.start():]
-        text = rx.sub(repl, text)
-    return text, changed
+            if m.group(1) != str(new_value):
+                changed += 1
+            return m.group(0)[: s - m.start()] + str(new_value) + m.group(0)[e - m.start():]
+        return rx.sub(repl, text)
+
+    for kind in ("const", "max_stores", "reserve", "pending"):
+        text = sub_exact(SITE_PATTERNS[kind], text)
+
+    # Alias bindings last: only identifiers that a known form in the rewritten text references.
+    idents = set()
+    for kind, rx in ALIAS_PATTERNS.items():
+        for m in rx.finditer(text):
+            if m.group(1) != "MAX_STORES":
+                idents.add(m.group(1))
+    for ident in sorted(idents):
+        defs = [m for m in ALIAS_DEF.finditer(text) if m.group(1) == ident]
+        if len(defs) != 1:
+            continue
+        m = defs[0]
+        value = int(m.group(2))
+        if value > limit:
+            left += 1
+            continue
+        if m.group(2) != str(new_value):
+            changed += 1
+            text = text[: m.start(2)] + str(new_value) + text[m.end(2):]
+    return text, changed, left
 
 
 def atomic_write(path, data):
@@ -382,18 +597,28 @@ def atomic_write(path, data):
         raise
 
 
-def rewrite_all(dist, rels, new_value):
-    """Patch every file to new_value. All-or-none: any failure puts every touched file back."""
+def rewrite_all(dist, rels, new_value, only_below=None):
+    """Patch every file to new_value. All-or-none: any failure puts every touched file back.
+
+    Returns (originals, changed, left). All-or-none is enforced twice: here (any exception puts
+    every touched file back byte-for-byte) and again by the caller's post-write verification,
+    which compares against the values the scan promised.
+    """
+    limit = STOCK_CAP if only_below is None else only_below
     originals = {}
+    changed = 0
+    left = 0
     try:
         for rel in rels:
             path = os.path.join(dist, rel)
             with open(path, "rb") as fh:
                 raw = fh.read()
             text = raw.decode("utf-8", errors="surrogateescape")
-            new_text, changed = patch_text(text, new_value)
-            if changed == 0:
+            new_text, n, nleft = patch_text(text, new_value, limit)
+            left += nleft
+            if n == 0:
                 continue
+            changed += n
             originals[rel] = raw
             atomic_write(path, new_text.encode("utf-8", errors="surrogateescape"))
     except BaseException:
@@ -403,7 +628,7 @@ def rewrite_all(dist, rels, new_value):
             except OSError:
                 pass
         raise
-    return originals
+    return originals, changed, left
 
 
 def read_marker(dist):
@@ -622,7 +847,13 @@ def setting_value(cli, root):
 
 
 def summarize(state):
-    """Fill state['cap'] (current), state['status'] for --check and apply planning."""
+    """Fill state['cap'] (current), state['status'] for --check and apply planning.
+
+    Values above STOCK_CAP are never changed by this fixer. A site carrying a value above 64
+    but below the needed budget is a foreign change this fixer will not overwrite or build
+    around: that is a named refusal. A site at or above the budget (200) is left alone and the
+    rest still patch.
+    """
     if state.get("status"):
         return state
     scan = state["scan"]
@@ -637,43 +868,49 @@ def summarize(state):
         return state
     state["mode"] = "patch"
     try:
-        check_known(state["version"], scan)
+        drift = check_known(state["version"], scan)
     except Refused as exc:
         state["status"] = "refused"
         state["reason"] = str(exc)
         uv = uniform_value(scan) if scan else None
+        state["values"] = sorted({n[2] for i in scan.values() for n in i["numeric"]})
         state["cap"] = uv if uv is not None else "unknown"
         return state
-    uv = uniform_value(scan)
-    if uv is None:
+    if isinstance(drift, dict) and drift.get("drift"):
+        state["drift"] = drift["drift"]
+
+    values = sorted({n[2] for i in scan.values() for n in i["numeric"]})
+    patchable = sum(1 for i in scan.values() for n in i["numeric"] if n[2] <= STOCK_CAP)
+    foreign = [v for v in values if STOCK_CAP < v < need]
+    state["values"] = values
+    state["patchable"] = patchable
+    state["cap"] = min(values) if values else "unknown"
+    if foreign:
         state["status"] = "refused"
-        state["reason"] = ("the store cap is partly patched (the sites do not all carry the same number); "
-                           "refusing to guess. Nothing was changed.")
-        state["cap"] = "mixed"
+        state["reason"] = ("%d site(s) already carry %s: above the stock %d, below the %d budget. "
+                           "This fixer never changes a site already above %d and will not build a "
+                           "half-raised dist around a foreign value. Nothing was changed."
+                           % (sum(1 for i in scan.values() for n in i["numeric"] if n[2] in foreign),
+                              foreign, STOCK_CAP, need, STOCK_CAP))
         return state
-    marker = state["marker"] or {}
-    allowed_prev = {STOCK_CAP, marker.get("budget")}
-    state["cap"] = uv
-    if uv >= need:
+    if patchable == 0:
         state["status"] = "ok"
-    elif uv not in allowed_prev:
-        state["status"] = "refused"
-        state["reason"] = ("every site carries %d, which is neither the stock %d nor the budget this fixer "
-                           "recorded; someone else changed it. Nothing was changed." % (uv, STOCK_CAP))
-    else:
-        state["status"] = "needs-patch"
-    if state["status"] == "ok" and uv != STOCK_CAP and marker.get("budget") != uv:
-        state["note"] = "cap %d is above the need but was not set by this fixer (no matching marker)" % uv
+        if min(values) >= need and state.get("marker", {}) and \
+                (state["marker"] or {}).get("budget") != min(values):
+            state["note"] = "cap %d was not set by this fixer (no matching marker)" % min(values)
+        return state
+    state["status"] = "needs-patch"
     return state
 
 
 def public(state):
     keep = ("status", "mode", "version", "prefix", "prefix_source", "root", "agents", "agents_source", "cap",
-            "needed", "formula", "real_need", "need_over_200", "reason", "note", "setting_supported", "restart_pending", "result")
+            "needed", "formula", "real_need", "need_over_200", "reason", "note", "setting_supported",
+            "restart_pending", "result", "values", "patchable", "drift")
     out = {k: state[k] for k in keep if k in state}
     if state.get("scan"):
         out["broker_files"] = len(state["scan"])
-        out["sites"] = {k: sum(i["counts"][k] for i in state["scan"].values()) for k in SITE_PATTERNS}
+        out["sites"] = scan_totals(state["scan"])
     return out
 
 
@@ -745,22 +982,49 @@ def apply_patch(args, state, need, health_url, window):
     rels = sorted(scan)
     prev = state["cap"]
     before = {rel: scan[rel]["sha256"] for rel in rels}
-    say("patching %d broker files: store cap %s -> %d (%d agents; formula %s)"
-        % (len(rels), prev, need, state["agents"], state["formula"]))
-    rewrite_all(dist, rels, need)
+    say("patching %d files: store cap %s -> %d at every site still at or below %d (%d agents; formula %s)"
+        % (len(rels), prev, need, STOCK_CAP, state["agents"], state["formula"]))
+    if state.get("drift"):
+        say("note: %s; patching the sites this box actually has" % state["drift"])
+    originals, changed, left = rewrite_all(dist, rels, need)
+    if changed == 0:
+        # Nothing to write: every site already covers the budget (or sits above 64 untouched).
+        state["status"] = "ok"
+        state["result"] = "unchanged"
+        say("nothing changed: every site either already reads %d or above, or is already above %d"
+            % (need, STOCK_CAP))
+        _final_json(args, state)
+        return 0
     after = {}
     try:
         post = scan_dist(dist)
-        check_known(state["version"], post)
-        if uniform_value(post) != need:
-            raise Refused("verification after the write did not find every site at %d" % need)
+        # All-or-nothing verification against the exact promise the scan made:
+        # every site <= 64 became `need`; every site above 64 is byte-identical.
+        for rel in rels:
+            raw = open(os.path.join(dist, rel), "rb").read()
+            text = raw.decode("utf-8", errors="surrogateescape")
+            post_counts, post_numeric, post_unacct = count_sites(text)
+            if post_unacct:
+                raise Refused("after the write %s no longer closes: %s" % (rel, "; ".join(post_unacct)))
+            for idx, (start, end, value, kind) in enumerate(post_numeric):
+                orig = scan[rel]["numeric"][idx]
+                if orig[3] != kind or orig[2] > STOCK_CAP:
+                    continue
+                if value != need:
+                    raise Refused("after the write %s %s site still reads %d (wanted %d)"
+                                  % (rel, kind, value, need))
+        # and every file whose original sites were all above 64 must be byte-identical
+        for rel in rels:
+            if all(n[2] > STOCK_CAP for n in scan[rel]["numeric"]):
+                if sha256_bytes(open(os.path.join(dist, rel), "rb").read()) != before[rel]:
+                    raise Refused("%s had no site at or below %d but changed bytes" % (rel, STOCK_CAP))
         for rel in rels:
             with open(os.path.join(dist, rel), "rb") as fh:
                 after[rel] = sha256_bytes(fh.read())
         write_marker(dist, {
             "tool": "oc-sqlite-store-cap.py", "tool_version": TOOL_VERSION, "openclaw_version": state["version"],
             "budget": need, "previous_cap": prev, "agents": state["agents"], "formula": state["formula"],
-            "sites": {k: sum(i["counts"][k] for i in post.values()) for k in SITE_PATTERNS},
+            "sites": scan_totals(post), "sites_changed": changed, "sites_left_above_64": left,
             "patched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "patched_epoch": time.time(),
             "files": {rel: {"sha256_before": before[rel], "sha256_after": after[rel]} for rel in rels},
         })
@@ -770,11 +1034,15 @@ def apply_patch(args, state, need, health_url, window):
         raise
     state["result"] = "patched"
     return finish_restart(args, state, need, prev, health_url, window,
-                          rollback=lambda: rollback_patch(dist, rels, prev, before))
+                          rollback=lambda: rollback_patch(dist, rels, before, originals))
 
 
-def rollback_patch(dist, rels, prev, before):
-    rewrite_all(dist, rels, prev)
+def rollback_patch(dist, rels, before, originals):
+    """Restore every file byte-for-byte from the bytes captured before the write."""
+    for rel in rels:
+        if rel not in originals:
+            continue
+        atomic_write(os.path.join(dist, rel), originals[rel])
     ok = all(sha256_bytes(open(os.path.join(dist, r), "rb").read()) == before[r] for r in rels)
     try:
         os.unlink(os.path.join(dist, MARKER_NAME))
