@@ -3,7 +3,7 @@
 
 Prove line (DEC8 addendum WS1-a, status rows A3 and A11)::
 
-    HOME=$(mktemp -d) python3 -B test_core_roster_review.py
+    HOME=$(mktemp -d) python3 -B test_wfc_ws1a_roster_review.py
 
   * ``matched`` is one of ``ten-id``, ``specialty``, ``industry``,
     ``library_only``, ``compatibility``, ``alias``, ``client`` on every
