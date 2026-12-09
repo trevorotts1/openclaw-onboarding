@@ -668,6 +668,94 @@ def _stamp():
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+# --------------------------------------------------------------------------
+# WS19-a: the own files every registered agent must have (status A14)
+# --------------------------------------------------------------------------
+# CREATE ONLY. An existing file is never changed; every file created here goes
+# into the receipt's ``created`` list, so ``--rollback`` removes exactly those.
+# Agents that share one workspace are reported, never split.
+
+MEMORY_INDEX_NEUTRAL = (
+    "# %s - memory index\n"
+    "Read what you need before you work. Write new lasting notes here.\n"
+    "- no notes yet\n"
+)
+
+SOUL_NEUTRAL = (
+    "# %s\n"
+    "I work for the owner of this box, and I report to the CEO.\n"
+    "I read the card before I work, and I finish what I start.\n"
+)
+
+MISSING_OWN = ("MEMORY.md", "SOUL.md")
+
+
+def department_of_shipped(table, agent_id):
+    """The department whose shipped lists name this id, or None."""
+    bare = str(agent_id)
+    if bare.lower().startswith("dept-"):
+        bare = bare[5:]
+    for _dept_id, dept in sorted((table.get("departments") or {}).items()):
+        if str(dept.get("agent") or "") == str(agent_id):
+            return dept
+        for key in ("specialties", "industry", "library_only", "compatibility"):
+            if bare in [str(row) for row in dept.get(key) or ()]:
+                return dept
+    for alias, target in sorted((table.get("aliases") or {}).items()):
+        if alias == bare:
+            return (table.get("departments") or {}).get(target)
+    return None
+
+
+def display_name_of(agent_id, plan, head, entry=None):
+    """The roster name for an agent, for the first line of a created file."""
+    if isinstance(head, dict) and head.get("name"):
+        return str(head["name"])
+    if isinstance(entry, dict) and entry.get("name"):
+        return str(entry["name"])
+    if agent_id == "main" and isinstance(plan.get("ceo"), dict):
+        return str(plan["ceo"].get("name") or "CEO")
+    return agent_id
+
+
+def created_text_for(agent_id, name, kind, dept, display_name, shipped, templates,
+                     workspace=None):
+    """The text of a file this tool CREATES. Never called for an existing file.
+
+    MEMORY.md is a short index; a head's is built from CORE-05's template (its
+    specialties and their MEMORY.md files), everyone else's is three lines.
+    SOUL.md comes from the role card when the agent is shipped, and is a
+    three-line neutral one when it is not.
+    """
+    if name == "MEMORY.md":
+        if kind == "head" and dept is not None:
+            try:
+                rendered = templates.render_memory_index(dept, workspace or Path("."))
+            except Exception:                       # noqa: BLE001 - never block on a card
+                rendered = None
+            if rendered and len(rendered) <= MEMORY_LIMIT:
+                return rendered
+        return MEMORY_INDEX_NEUTRAL % display_name
+    if kind == "ceo":
+        return role_card("ceo", None, display_name)
+    if agent_id in shipped and dept is not None:
+        try:
+            return templates.render_head_soul(display_name, dept)
+        except Exception:                           # noqa: BLE001 - never block on a card
+            pass
+    return SOUL_NEUTRAL % display_name
+
+
+def shared_workspaces_of(live):
+    """workspace path -> [agent ids] for every workspace more than one agent uses."""
+    owners = {}
+    for agent_id, entry in live:
+        ws = workspace_of(entry)
+        if ws is not None:
+            owners.setdefault(str(ws), []).append(str(agent_id))
+    return {path: sorted(ids) for path, ids in sorted(owners.items()) if len(ids) > 1}
+
+
 def receipt_path(root):
     return Path(root) / RECEIPT_NAME
 
@@ -702,6 +790,19 @@ def run_apply(args):
     stamp = _stamp()
     receipt = {"version": 1, "stamp": stamp, "mode": "apply", "root": str(root),
                "files": {}, "created": [], "settings": [], "completed": False}
+    # WS19-a: a second --apply must not lose what the first created. Carry the
+    # earlier receipt forward for the same root so --rollback still removes
+    # exactly the files this tool made, and nothing else.
+    prior = receipt_path(root)
+    if prior.is_file():
+        try:
+            earlier = json.loads(prior.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            earlier = None
+        if isinstance(earlier, dict) and earlier.get("root") == str(root):
+            receipt["created"] = list(earlier.get("created") or [])
+            receipt["files"] = dict(earlier.get("files") or {})
+            receipt["settings"] = list(earlier.get("settings") or [])
     changes = []
 
     # Own files. Only the CEO, each head and General are ever changed.
@@ -794,6 +895,46 @@ def run_apply(args):
                     changes.append({"agent": agent_id, "file": "SOUL.md",
                                     "action": outcome,
                                     "size_after": len(soul.read_text(encoding="utf-8"))})
+
+    # WS19-a: every registered agent gets its own MEMORY.md and SOUL.md.
+    # CREATE ONLY -- an existing file is never read, written or renamed here,
+    # and every file created goes in the receipt so --rollback removes it.
+    # One workspace shared by several agents is reported, never split.
+    shared_ws = shared_workspaces_of(live)
+    roster = _roster()
+    shipped = roster.shipped_agent_ids(table)
+    reported = []
+    for real_id, entry in live:
+        ws_agent = workspace_of(entry)
+        if ws_agent is None:
+            reported.append({"agent": real_id, "why": "no workspace registered"})
+            continue
+        if str(ws_agent) in shared_ws:
+            if real_id == shared_ws[str(ws_agent)][0]:
+                reported.append({"agent": ", ".join(shared_ws[str(ws_agent)]),
+                                 "why": "agents share one workspace: %s (not split)"
+                                        % ws_agent})
+            continue
+        if roster.is_operator_desk(real_id):
+            reported.append({"agent": real_id, "why": "operator rescue desk (never touched)"})
+            continue
+        kind, head, _entry = kinds.get(real_id, ("other", None, entry))
+        dept = department_row(table, head) or department_of_shipped(table, real_id)
+        display = display_name_of(real_id, plan, head, entry)
+        for name in MISSING_OWN:
+            target = ws_agent / name
+            if target.is_file():
+                continue                       # CREATE ONLY: never changed
+            text = created_text_for(real_id, name, kind, dept, display, shipped, templates,
+                                    workspace=ws_agent)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            if target.read_text(encoding="utf-8") != text:
+                raise Failed("created file could not be verified: %s" % target)
+            receipt["created"].append(str(target))
+            changes.append({"agent": real_id, "file": name, "action": "created",
+                            "size_after": len(text)})
+    receipt["shared_workspaces"] = reported
 
     # CEO control: each setting only when missing (requirement 5).
     raw = Path(args.config_path).read_bytes()
