@@ -638,6 +638,58 @@ def _dept_home_index() -> dict:
     return index
 
 
+def _dept_physical_home() -> dict:
+    """identity -> the department whose FOLDER holds it, when that is not its owning
+    department (General Task: owned by `general`, folder under `operations-delivery`).
+
+    Read from department_groups.PHYSICAL_HOME when that loader is importable beside this
+    file, so there is ONE definition; an absent loader returns {} (the answer is then
+    exactly the specialties' own union, which is what a partial install can know)."""
+    try:
+        import department_groups  # type: ignore  # local module, same folder
+        return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
+    except Exception:
+        return {}
+
+def _dept_union_from_groups(department: str) -> list:
+    """WS13 (Dec 8): the ordered UNION of everything a department SERVES, generated from
+    department-groups.json by this one function so the five persona maps cannot drift.
+
+    "Serves" is its own specialties, plus every identity whose PHYSICAL_HOME is this
+    department (General Task is owned by `general` but its folder, and so its work, sits
+    under operations-delivery — T7/T8/T12 define the union that way and T11 reads THIS
+    function's answer, so the two cannot disagree).
+
+    Returns [] when the id is not one of the eleven department ids, when the file cannot be
+    read, or when nothing it serves has a pool. An empty answer means 'this is not a
+    department id' (the caller keeps its current behaviour); it is never narrowed to
+    ['leadership'] and never replaces a specialty's own entry.
+    """
+    if not department:
+        return []
+    try:
+        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        data = json.loads(groups_path.read_text(encoding="utf-8"))
+        groups = data.get("departments") or {}
+    except Exception:
+        return []
+    group = groups.get(department)
+    if not isinstance(group, dict):
+        return []
+    identities = [s for s in (group.get("specialties") or []) if isinstance(s, str)]
+    for identity, home in _dept_physical_home().items():
+        if home == department and identity not in identities:
+            identities.append(identity)
+    tags = []
+    for identity in identities:
+        pool = DEPT_DOMAIN_TAGS.get(identity)
+        for t in (pool or []):
+            n = _norm_tag(t)
+            if n and n not in tags:
+                tags.append(n)
+    return tags
+
+
 def _dept_tags(department: str) -> list:
     """Domain tags for a department slug (P-01, Fable review R-01/R-05).
 
@@ -660,6 +712,13 @@ def _dept_tags(department: str) -> list:
         inherited = DEPT_DOMAIN_TAGS.get(home)
         if inherited:
             return list(inherited)
+    # WS13 item 2: a TRULY unknown id still falls back ([] = no department filter),
+    # and it is LOGGED with the id so a routing fault is visible instead of silent.
+    # A known department is never logged: its own row or its home answers above.
+    if department not in _dept_home_index():
+        print(f"[persona-selector] WARN: unknown department id {department!r} — "
+              f"no department filter (Stage B keys off the task category alone)",
+              file=sys.stderr)
     return []
 
 
@@ -3162,6 +3221,48 @@ def _strict_exit(strict: bool, degraded: bool) -> int:
     return STRICT_DEGRADED_EXIT if (strict and degraded) else 0
 
 
+def pool_for(identity: str, as_json: bool = True, categories_data=None, candidates=None) -> int:
+    """WS13 check R2/R3 (Dec 8): the ORDERED persona pool for a specialty or department id.
+
+    A department id is resolved FIRST by the generated union (_dept_union_from_groups), so
+    a department never falls to the generic ['leadership'] pool; a specialty id keeps its own
+    entry byte-for-byte (_dept_tags). The answer is the ordered list of persona ids Stage B
+    would keep for that id with no task text, from persona-categories.json. Read-only: no
+    model call, no DB read, no write.
+    """
+    ident = _norm_tag(identity)
+    home = _dept_home_index() or {}
+    is_dept = ident in home and home.get(ident) == ident
+    tags = (_dept_union_from_groups(ident) if is_dept else []) or _dept_tags(ident)
+    if categories_data is None:
+        try:
+            cat_path = Path(__file__).resolve().parent.parent.parent / "22-book-to-persona-coaching-leadership-system" / "persona-categories.json"
+            categories_data = json.loads(cat_path.read_text(encoding="utf-8"))
+        except Exception:
+            categories_data = {}
+    personas_data = categories_data.get("personas", {}) or categories_data
+    if candidates is None:
+        candidates = sorted(personas_data.keys()) if isinstance(personas_data, dict) else []
+    tagset = {_norm_tag(t) for t in (tags or []) if t}
+    pool = []
+    for c in candidates:
+        info = personas_data.get(c, {}) if isinstance(personas_data, dict) else {}
+        raw = (info.get("domain") or info.get("domain_tags") or info.get("tags") or [])
+        if isinstance(raw, str):
+            raw = [raw]
+        ptags = {_norm_tag(t) for t in (raw if isinstance(raw, (list, tuple, set)) else [raw]) if t}
+        if not tagset or (ptags & tagset):
+            pool.append(c)
+    out = {"id": ident, "kind": "department" if is_dept else "specialty", "tags": tags, "pool": pool, "count": len(pool)}
+    if as_json:
+        print(json.dumps(out, indent=2, sort_keys=True))
+    else:
+        print("%s (%s): %d persona(s); tags: %s" % (ident, out["kind"], out["count"], ", ".join(tags) or "none"))
+        for p in pool:
+            print("  " + p)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="v2.1-aware persona selector (stickiness + adaptive weights + behavioral profile)")
     parser.add_argument("--mode", default="select",
@@ -3274,8 +3375,17 @@ def main():
                              "forced. Accepts an inline JSON string or a @path to "
                              "a JSON file.")
     parser.add_argument("--no-llm", action="store_true",
-                        help="(--combined) force deterministic heuristic "
+                             help="(--combined) force deterministic heuristic "
                              "decomposition (no LLM call).")
+    parser.add_argument("--pool-for", default=None, metavar="ID",
+                        help="WS13 (Dec 8) checks R2/R3: print the ORDERED persona pool for a specialty or "
+                             "department id and exit. Read-only: makes no model call, writes nothing.")
+    # The spec spells the check `--pool-for <id> --json`. --json is an alias for
+    # --format json so that exact command line works; it only selects the output
+    # spelling and is inert everywhere else.
+    parser.add_argument("--json", action="store_true",
+                        help="Alias for --format json (WS13 R2/R3 spells the check "
+                             "`--pool-for <id> --json`).")
     parser.add_argument("--no-record", action="store_true",
                         help="Dry-run / no-persist: skip ALL DB + selection-log writes "
                              "(persona_assignment, persona_selection_log, and the "
@@ -3289,6 +3399,8 @@ def main():
     parser.add_argument("--task-output-file", help="(record-completion) path to task output file")
     parser.add_argument("--task-output", help="(record-completion) inline task output")
     args = parser.parse_args()
+    if getattr(args, "json", False):
+        args.format = "json"
 
     # PRD 1.5: normalise --department to the canonical slug form immediately after
     # parsing, before ANY DB write, stickiness key, or dir lookup.  This ensures
@@ -3300,6 +3412,11 @@ def main():
         if not args.department:
             print(json.dumps({"error": f"Invalid --department value {_raw_dept!r}: normalises to empty string"}))
             return 1
+
+    # WS13 checks R2/R3: --pool-for prints the pool and exits. Read-only: no DB, no model call, no write.
+    if args.pool_for:
+        pool_for(args.pool_for, as_json=(args.format == "json"))
+        return 0
 
     paths = get_openclaw_paths()
     _assert_persona_categories_canonical(paths)
