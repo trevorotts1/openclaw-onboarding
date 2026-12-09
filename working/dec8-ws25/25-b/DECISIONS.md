@@ -174,7 +174,7 @@ Order file: control/ORDER-RESTART-RESUME-20261206.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
 ## D27 | 9:17 PM Eastern, December 6 | from: supervisor order, handled by the build room | source: control/ORDER-NOQC-E8-FINC-LINKB-REHAND-20261206.md
-Verbatim: no Trevor line in the file. Its own words: "NO_QC ejection repair — E8 / FIN-C / LINK-B (9:17 PM Eastern, Dec 6)"; "Supervisor order handled: the batch merger ejected PRs #4099 (LINK-B @d82957138), #4101 (FIN-C @3aa6a8ca8), #4124 (E8 @db3b56cab) at 8:54 PM as NO_QC."
+Verbatim: no Trevor line in the file. Its own words, quoted contiguous: "NO_QC ejection repair — E8 / FIN-C / LINK-B (9:17 PM Eastern, Dec 6)"; "Supervisor order handled: the batch merger ejected PRs #4099 (LINK-B @d82957138)". The rest of that sentence (#4101 FIN-C, #4124 E8, "at 8:54 PM as NO_QC") continues on the file's next line and is not quoted here.
 What it changes: the ejections are proven to be ticket-path mechanics and not unit defects; E8's frontmatter drift is repaired on its branch; three new request files hand the three units back at their bumped heads; no polling loop used.
 Order file: control/ORDER-NOQC-E8-FINC-LINKB-REHAND-20261206.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
@@ -198,7 +198,7 @@ Order file: control/ORDER-BUILD-CAP-8-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
 ## D31 | 6:36 AM Eastern, December 7 | from: the build room | source: control/ORDER-BUILD-CAP-8-ACK-20261207.md
-Verbatim: no Trevor line (read-only acknowledgment record) — its own header: "ACKNOWLEDGMENT — ORDER-BUILD-CAP-8-20261207 (6:36 AM Eastern)"; "Executed by the build room at 6:38 AM: Build cap 8 (was up to 20), QC cap 3".
+Verbatim: no Trevor line (read-only acknowledgment record) — its own header: "ACKNOWLEDGMENT — ORDER-BUILD-CAP-8-20261207 (6:36 AM Eastern)". The executed line follows on the file's next lines: "Executed by the build room at 6:38 AM:" then "- Build cap 8 (was up to 20), QC cap 3 — in force until Trevor raises it."
 What it changes: records which 8 builds kept running, which two RR workflows were stopped cleanly with branches untouched, and that no 9Router restart and no Docker start happened. Read-only; changes no rule.
 Order file: control/ORDER-BUILD-CAP-8-ACK-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the acknowledgment file)
@@ -222,7 +222,7 @@ Order file: control/ORDER-DOCKER-OFF-UNTIL-BUILD-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
 ## D35 | 6:50 AM Eastern, December 7 | from: the build room | source: control/ORDER-DOCKER-OFF-ACK-20261207.md
-Verbatim: no Trevor line (read-only acknowledgment record) — its own header: "ACKNOWLEDGMENT — ORDER-DOCKER-OFF-UNTIL-BUILD-20261207 (6:50 AM Eastern)"; "Executed by the build room at 7:20 AM: Docker OFF until build 100%"; "machine-gate.sh now run before every launch: first call printed RED (idle 19.4% | swap 12.8 GB); 4 retries all RED. Launches PAUSED until GREEN".
+Verbatim: no Trevor line (read-only acknowledgment record) — its own header: "ACKNOWLEDGMENT — ORDER-DOCKER-OFF-UNTIL-BUILD-20261207 (6:50 AM Eastern)", and the next line: "Executed by the build room at 7:20 AM:". Bullet 1 is the rule: "Docker OFF until build 100%: this room starts nothing in Docker (already its standing no-Docker rule); merger stays off." Bullet 2 read-back quoted contiguous: "machine-gate.sh now run before every launch: first call printed RED (idle 19.4% | swap 12.8 GB); 4 retries all RED. Launches PAUSED until GREEN".
 What it changes: records the 8 build / 4 QC-fix / 12 agent caps, the machine-gate pause, the standing no-9Router-restart rule, the continued hand-ins and that E5 r2 PASS was held until its ticket file lands. Read-only; changes no rule.
 Order file: control/ORDER-DOCKER-OFF-ACK-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the acknowledgment file)
@@ -276,19 +276,19 @@ Order file: control/ORDER-DOCKER-CAPACITY-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
 ## D44 | 2:30 PM Eastern, December 7 | from: Trevor | source: control/FIX-AGENT-RULES-20261207.md
-Verbatim: "yes" (Trevor, 2:27 PM, to starting fix agents for the last 15 units, after a hard block on deleting his home folder)
+Verbatim: "yes" — the only word of Trevor's that the file records (Trevor, 2:27 PM, to starting fix agents for the last 15 units, after a hard block on deleting his home folder). Shorter than 15 characters on purpose; it is the whole quote the source holds.
 What it changes: the round fix2 fix-agent rules — never merge, never run bm.py, never write in the batch-merge mailbox, never force-push or rebase a pushed branch, never use $HOME or ~ as a work or temp folder, never `rm -rf` outside the lane, never print tokens, never spawn subagents, never run a whole test suite locally and never run `node --test` with no file arguments; the lane lives under the dec6 job; machine-gate before any local test; GitHub CI is the real gate.
 Record: control/FIX-AGENT-RULES-20261207.md (no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the rules file)
 
 ## D45 | about 4:05 PM Eastern, December 7 (written 4:45 PM) | from: Trevor | source: control/LOST-WORK-AUDIT-20261207.md
-Verbatim: "look at the Claude chat logs for the last 72 hours (since December 4, 4:00 PM Eastern) so nothing is lost after the 12:29 PM `rm -rf \"$HOME\"`"
+Verbatim (as the audit states it, these are Trevor's words as the audit recorded them): "look at the Claude chat logs for the last 72 hours (since December 4, 4:00 PM Eastern) so nothing is lost after the 12:29 PM `rm -rf "$HOME"`" — the audit introduces the line with "Trevor's order (about 4:05 PM Eastern):".
 What it changes: a read-only lost-work audit over 72 hours of Claude chat logs; nothing changed, restored or deleted; status counts PRESENT 27, REVERTED 7, LOST 7, UNDETERMINED 5; no chat logs exist for the 23.5 hours between December 6 12:55 PM and December 7 12:29 PM; two launchd jobs (com.blackceo.auto-handin, com.blackceo.bm-docker-watch) are loaded and failing with exit 2 because their scripts are gone.
 Record: control/LOST-WORK-AUDIT-20261207.md (no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the audit's own header)
 
 ## D46 | 4:48 PM Eastern, December 7 | from: the build room, on Trevor's order to merge on this Mac | source: ~/.claude/tools/mainmac-merge-tick.sh, block headed "4:48 PM Dec 7"
-Verbatim: no Trevor quote in that block. The recorded decision is: "command-center + 999 drivers also run HERE (Eddie's SMB flock EIO crashed drivers and lost hand-ins 1796679122 and 1796679453). Same rule as onboarding: drive an OPEN run, else start a pool driver (--repo), which claims the inbox."
+Verbatim: no Trevor quote in that block. The recorded decision, quoted contiguous from the script's comment lines (it wraps at "1796679122"): "command-center + 999 drivers also run HERE (Eddie's SMB flock EIO crashed drivers and lost hand-ins 1796679122" … "and 1796679453). Same rule as onboarding: drive an OPEN run, else start a pool driver (--repo), which claims the inbox."
 What it changes: the blackceo-command-center and 999-setup batch-merge drivers run on this Mac as well as onboarding, each started only when no driver for that repository is alive; undo is deleting the block and unloading com.blackceo.eddie-tick-remote.plist.
 Record: ~/.claude/tools/mainmac-merge-tick.sh (read-only on the operator Mac; no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the script's own header)
@@ -299,14 +299,14 @@ What it changes: every tick, any OPEN follower pin pull request (onboarding cc-p
 Record: ~/.claude/tools/mainmac-merge-tick.sh (read-only on the operator Mac; no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the script's own header)
 
-## D48 | 2:15 PM Eastern, December 8 | from: Trevor | source: tickets/FLEETFIX-ONB-SQLITECAP-4203-qc.json and onb main commit fa324725ef
+## D48 | 2:15 PM Eastern, December 8 | from: Trevor | source: ai-workforce-dec6-fixes/tickets/FLEETFIX-ONB-SQLITECAP-4203-qc.json plus openclaw-onboarding main commit fa324725ef
 Verbatim: no direct quotation of Trevor survives; the order is recorded in the commit message as "ONB-SQLITECAP: the limit is exactly 200 on every box (Trevor's order, Dec 8 2:15 PM Eastern); real need is reported, never applied", and the QC ticket records "raise OpenClaw's hard-coded SQLite worker store limit 64 -> 200 (Trevor's number)".
 What it changes: OpenClaw's hard-coded SQLite worker store limit is raised 64 to 200 on every box, exact-pattern, all-or-nothing, re-applied after OpenClaw installs, with one gateway restart and a 5-minute rollback; the real need is reported, never applied. PR #4203, head fa324725e, QC PASS 3:20 PM December 8.
 Record: dec8-fixes/tickets/FLEETFIX-ONB-SQLITECAP-4203-qc.json (no ORDER- file was written in this job)
 Applied in doc: n/a (recorded here December 8 2026 from the ticket and the commit message)
 
-## D49 | 5:22 PM, 5:40 PM and 5:50 PM Eastern, December 8 | from: Trevor | source: dec8-fixes/ORDER-FOR-DEC8-WINDOW.md
-Verbatim: "ASK FABLE THE EXACT STEP TO FIX THE PROBLEM... WRITE ME A SPEC TO FIX ALL OF THE FUCK UPS NOW. THEN USE the dec8 terminal window to fan out up to 10 workflows with 10 agents per workflow to build all the features in parallel"; "it must use visible workflows and deepseek-chain for all the builds"; 5:50 PM: "ONLY ... THE PORTABLE HARDDRIVE CAN BE USED FOR THE GIT TREES, TMP FILES, SCTACPADS, REPO CLONES, TRANSCIPTION FILES ALL ... WORK"
+## D49 | 5:22 PM, 5:40 PM and 5:50 PM Eastern, December 8 | from: Trevor | source: ORDER-FOR-DEC8-WINDOW.md (dec8-fixes/ORDER-FOR-DEC8-WINDOW.md)
+Verbatim: "ASK FABLE THE EXACT STEP TO FIX THE PROBLEM... WRITE ME A SPEC TO FIX ALL OF THE FUCK UPS NOW. THEN USE the dec8 terminal window to fan out up to 10 workflows with 10 agents per workflow to build all the features in parallel"; "it must use visible workflows and deepseek-chain for all the builds". The 5:50 PM portable-drive order is recorded in the same order file under "TREVOR'S ORDER, 5:50 PM: PORTABLE DRIVE ONLY", whose rule reads "ONLY the portable hard drive may be used for ALL work on this build". The all-caps wording ("ONLY ... THE PORTABLE HARDDRIVE CAN BE USED FOR THE GIT TREES, TMP FILES, SCATCPADS, REPO CLONES, TRANSCIPTION FILES ALL ... WORK") is the 5:37 PM quote in SPEC-DEC8-ALL-FIXES.md part 0 row 4, not the order file — kept separate rather than merged.
 What it changes: the December 8 fix build — SPEC-DEC8-ALL-FIXES.md and SPEC-DEC8-ADDENDUM.md built in parallel as visible workflows; deepseek-chain builds, opus-chain review and fix, DeepSeek never checking its own work; blocking only for client work lost, a box broken or a false green; every passed pull request to the batch merger, never a direct merge; no client box; the portable-drive-only rule for every git tree, temp file, scratchpad, clone, transcription file, log and test output; Trevor's three final decisions (SOPs physically moved, every specialty agent folded into its head regardless of model setting, chat connections moved to the head first; only true custom departments and custom agents untouched); #4204 is superseded and never merged.
 Record: dec8-fixes/ORDER-FOR-DEC8-WINDOW.md (this job's own order file)
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
