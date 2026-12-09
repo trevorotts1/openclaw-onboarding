@@ -1,0 +1,9 @@
+WS25-c head proof  (lane clone: /Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25/repo)
+RR-E15a                onb  #4149  merged   head 953acddca696 is-on origin/main-main | merge 3f7be548b433 is-ancestor
+PAIRED-MAIN-4151       onb  #4151  open     head 826646db3668 OPEN (not merged; nothing to prove)
+F8-999                 999  #522   merged   head 16192de6c5f4 is-on refs/remotes/n999/main-main | merge b7d9a001243f is-ancestor
+CORE-20                cc   #931   merged   head 454fcc24afa3 is-on refs/remotes/cc/main-main | merge 35702951f995 is-ancestor
+DONE-D                 onb  #4113  merged   head 9ed0a1de049a is-on origin/main-main | merge 9da4e4cc8f6b is-ancestor
+main-red-fix2          onb  #4158  merged   head e92299fa2d31 is-on origin/main-main | merge a96b49c1c282 is-ancestor
+
+VERDICT: ALL NAMED MERGED HEADS ARE THE HEADS THAT LANDED
