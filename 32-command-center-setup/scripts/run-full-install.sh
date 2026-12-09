@@ -2554,6 +2554,13 @@ fi
 # See the BLOCK A ordering-invariant comment. Full-install mode FAILS CLOSED when the
 # build-state (the middleware's only lock source) is missing - never start a shell the
 # middleware cannot lock. --update-only refreshes an already-tracked CC, so it is exempt.
+#
+# DONE-D (order I4): the lock is the FIRST place an install reads the flag, so the
+# receipt heal must run before it, not only before the interview gate far below.
+# A finished client whose flag was rewritten is otherwise logged as "will serve
+# LOCKED" and served locked while the shell deploys. Same heal call, same
+# non-fatal contract; only the flag is written, never a setting.
+if [[ -f "$STATE_FILE" ]]; then interview_heal_from_receipt; fi
 if [[ "$UPDATE_ONLY" == "true" ]]; then
   log "INFO" "lock-assert: --update-only - refreshing an already-locked/unlocked CC; skipping fresh-deploy lock gate"
 else

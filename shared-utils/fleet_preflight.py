@@ -80,7 +80,12 @@ STORAGE_MIN_FREE_BYTES = STORAGE_CAPTURES_MAX_BYTES + STORAGE_PACKAGE_INSTALLS_B
 
 # Memory pressure thresholds. Heavy when ANY of these trips.
 MEM_FREE_PCT_MIN = 10            # system-wide free percentage below this (Mac memory_pressure; Linux MemAvailable)
-MAC_PRESSURE_HEAVY_LEVELS = (2, 4)   # kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical
+# Trevor's only memory rule (Dec 6, DEC6:3108-3124, 3686): red ONLY above 90 percent pressure.
+# kern.memorystatus_vm_pressure_level 2 is Apple's "warn": it sits lit on an idle Mac Mini
+# (measured Dec 9 2026 on the operator Mac: level 2, 44-57 percent free, update PAUSED), so
+# pausing on 2 is a false red that switched the update's own safety check off (status P12).
+# Only 4 (critical) is real pressure; free < 10 percent already covers Trevor's 90 percent line.
+MAC_PRESSURE_HEAVY_LEVELS = (4,)
 PSI_SOME_AVG60_MAX = 25.0        # Linux /proc/pressure/memory "some avg60" percent
 PSI_FULL_AVG60_MAX = 5.0         # Linux /proc/pressure/memory "full avg60" percent
 MEMORY_MAX_DEFERRALS = 3         # consecutive pressure-skipped runs; the next run proceeds (bounded retry)
@@ -584,7 +589,7 @@ def check_memory(root: Path, run_id: str, count: bool = True) -> dict:
     if rd.get("free_pct") is not None and rd["free_pct"] < MEM_FREE_PCT_MIN:
         why.append(f"free memory {rd['free_pct']:.0f}% < {MEM_FREE_PCT_MIN}%")
     if rd.get("level") in MAC_PRESSURE_HEAVY_LEVELS:
-        why.append(f"memory pressure level {rd['level']} (warn/critical)")
+        why.append(f"memory pressure level {rd['level']} (critical)")
     if rd.get("psi_some") is not None and rd["psi_some"] > PSI_SOME_AVG60_MAX:
         why.append(f"memory stall some avg60 {rd['psi_some']}% > {PSI_SOME_AVG60_MAX}%")
     if rd.get("psi_full") is not None and rd["psi_full"] > PSI_FULL_AVG60_MAX:
