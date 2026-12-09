@@ -6474,5 +6474,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "dec8-q11-lost-work-guard",
+  "was": "dec8-q11-lost-work-guard.yml",
+  "script": "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "working/dec8-q11/**",
+     "tests/unit/dec8-q11-lost-work.test.py",
+     "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "working/dec8-q11/**",
+     "tests/unit/dec8-q11-lost-work.test.py",
+     "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh"
+    ]
+   }
+  }
  }
 ]
