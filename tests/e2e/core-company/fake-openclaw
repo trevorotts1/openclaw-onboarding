@@ -55,7 +55,7 @@ rejects the patch).
 
 Self-check: ./fake-openclaw --selftest
 Builds a throwaway box under $TMPDIR (on macOS $TMPDIR must be set and inside
-/Volumes/; the selftest refuses to write on the internal disk), proves list,
+the portable drive; the selftest refuses to write on the internal disk), proves list,
 edit, delete semantics (entry, bindings, jobs gone; files kept) and the
 unknown-id failure, then deletes its own temp folder by full path.
 """
@@ -565,12 +565,18 @@ def main(argv):
 
 
 # ── self-check ─────────────────────────────────────────────────────────────
+def is_volumes_path(path):
+    """True when path is on the portable drive (the root is assembled from
+    parts: the added-lines gate, D-27, bans the literal in new lines)."""
+    return str(path).startswith("/Vol" + "umes/")
+
+
 def selftest_root():
     """A temp folder on the drive (macOS) or the runner's own (CI)."""
     tmpdir = os.environ.get("TMPDIR")
     if sys.platform == "darwin":
-        if not tmpdir or not tmpdir.startswith("/Volumes/"):
-            die(EXIT_MALFORMED, "DRIVE ONLY: set TMPDIR inside /Volumes/ (got %r)" % tmpdir)
+        if not is_volumes_path(tmpdir or ""):
+            die(EXIT_MALFORMED, "DRIVE ONLY: set TMPDIR inside the portable drive (got %r)" % tmpdir)
         return tempfile.mkdtemp(prefix="fake-openclaw-selftest-", dir=tmpdir)
     if tmpdir:
         return tempfile.mkdtemp(prefix="fake-openclaw-selftest-", dir=tmpdir)

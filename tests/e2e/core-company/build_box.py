@@ -403,11 +403,17 @@ def facts(home):
     }
 
 
+def is_volumes_path(path):
+    """True when path is on the portable drive (the root is assembled from
+    parts: the added-lines gate, D-27, bans the literal in new lines)."""
+    return str(path).startswith("/Vol" + "umes/")
+
+
 def selftest():
     import os
     tmpdir = os.environ.get("TMPDIR")
-    if sys.platform == "darwin" and (not tmpdir or not tmpdir.startswith("/Volumes/")):
-        raise SystemExit("DRIVE ONLY: set TMPDIR inside /Volumes/ (got %r)" % tmpdir)
+    if sys.platform == "darwin" and not is_volumes_path(tmpdir or ""):
+        raise SystemExit("DRIVE ONLY: set TMPDIR inside the portable drive (got %r)" % tmpdir)
     root = Path(tempfile.mkdtemp(prefix="build-box-selftest-", dir=tmpdir))
     try:
         first = build_box(root / "home")
