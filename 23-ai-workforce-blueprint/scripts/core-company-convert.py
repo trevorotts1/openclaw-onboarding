@@ -805,16 +805,23 @@ def _cc_head_ok(checkout, head):
 
 
 def _proof_agents_delete(box, state):
-    """Item 9: prove ``agents.delete`` exists WITHOUT deleting anything.
+    """Item 9: prove deletion support without touching any live agent.
 
     ``openclaw gateway call --help`` lists no method names on a real build
-    (measured: OpenClaw 2026.12.5), so a help grep can never pass and every
-    box would fold nobody. The probe calls the method with EMPTY params: the
-    real gateway answers ``invalid agents.delete params: must have required
-    property 'agentId'`` (the method exists, nothing is removed because the
-    params are invalid). ``unknown method`` means the build lacks it. Any
-    other answer is unsupported, and every fold waits
-    (``retire-pending reason=unsupported``). No probe id is ever sent.
+    (measured: OpenClaw 2026.12.5), so a help grep alone can never pass and
+    every box would fold nobody. Three signals, in order:
+
+    1. Probe ``agents.delete`` with EMPTY params: the real gateway answers
+       ``invalid agents.delete params: must have required property 'agentId'``
+       (the method exists, nothing is removed because the params are invalid).
+    2. ``openclaw agents delete --help`` exits 0: the installed build ships
+       the delete subcommand. Presence only: the converter never calls it,
+       because its source sends ``deleteFiles: true``.
+    3. ``openclaw gateway call --help`` names ``agents.delete``.
+
+    ``unknown method`` means the build lacks it. Any other answer and every
+    fold waits (``retire-pending reason=unsupported``). No probe id is ever
+    sent to a live gateway.
     """
     exe = _openclaw()
     if not exe:
@@ -826,6 +833,13 @@ def _proof_agents_delete(box, state):
         return True, "agents.delete offered by the installed build"
     if "unknown method" in low or "not found: method" in low:
         return False, "unsupported: installed build lists no agents.delete method"
+    code, _out = _run([exe, "agents", "delete", "--help"], timeout=30)
+    if code == 0:
+        return True, "agents delete offered by the installed build"
+    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
+    text = (out or "").lower()
+    if "agents.delete" in text:
+        return True, "agents.delete offered by the installed build"
     return False, "unsupported: %s" % ((out or "").strip()[-200:] or "no answer")
 
 
@@ -911,6 +925,17 @@ def retire_proofs(box, state):
 
 
 def gateway_delete(agent_id):
+    """Remove one agent from the roster, never its files.
+
+    ``agents.delete`` with ``deleteFiles: false`` keeps the agent's workspace,
+    agentDir, memory and history on disk (check A4 reads them). The
+    ``openclaw agents delete`` subcommand is deliberately NOT a fallback: its
+    own source sends ``deleteFiles: true`` and prunes the folder, which the
+    rules forbid. Its presence is used only as proof that the method exists.
+
+    OpenClaw 2026.12.5 registers the gateway method but does not print it in
+    ``gateway call --help``; that is why the proof reads the subcommand too.
+    """
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
@@ -919,7 +944,9 @@ def gateway_delete(agent_id):
     # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
                       json.dumps({"agentId": agent_id, "deleteFiles": False})])
-    return code == 0, (out or "agents.delete")[-300:]
+    if code == 0:
+        return True, (out or "agents.delete")[-300:]
+    return False, (out or "agents.delete")[-300:]
 
 
 def _gateway_agents():
