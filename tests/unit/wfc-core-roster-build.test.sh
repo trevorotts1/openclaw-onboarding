@@ -276,6 +276,8 @@ check("absent module: register_core_roster is a no-op",
       getattr(bw2, "register_core_roster", lambda c: [])({}) == [])
 check("absent module: core_roster_entries() is None",
       getattr(bw2, "core_roster_entries", lambda: None)() is None)
+check("absent module: _core_head_slug registers unchanged, never skips",
+      getattr(bw2, "_core_head_slug", lambda d: None)("marketing") == "marketing")
 
 print("== a legacy floor slug in the build state is folded, not registered as a client head")
 # A build state records every floor slug it provisioned. core_roster reports the

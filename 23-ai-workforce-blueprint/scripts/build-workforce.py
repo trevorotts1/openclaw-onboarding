@@ -8985,14 +8985,15 @@ def _core_head_slug(dept_id):
       caller skips it: registering it would put the box back to one agent per
       specialty (38 agents instead of 15) and undo the whole order.
 
-    Returns None when ``core_roster`` is absent: the caller then takes today's
-    path unchanged.
+    Returns ``dept_id`` unchanged when ``core_roster`` is absent or yields no
+    rows: the caller then takes today's path unchanged. None is reserved for a
+    specialty the roster folds into its head (caller skips it).
     """
     if _core_roster is None:
-        return None
+        return str(dept_id)
     rows = core_roster_entries()
     if not rows:
-        return None
+        return str(dept_id)
     heads = [r for r in rows if r["kind"] == "head"]
     wanted = "dept-%s" % dept_id
     if any(r["id"] == wanted for r in heads):
