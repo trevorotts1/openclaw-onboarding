@@ -56,6 +56,7 @@ jobs:
           # carry the same line. That guard is what runs in the fast-guards job;
           # this job is not folded (its file is the one other guards reference),
           # so the two copies are kept byte-identical by hand.
+          python3 -B 32-command-center-setup/scripts/test_materialize_head_of_name_kept.py
           python3 -B 32-command-center-setup/scripts/test_materialize_client_name_kept.py
           ONB_TEST_REGISTRY=list bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
           ONB_TEST_REGISTRY=entries bash 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh
