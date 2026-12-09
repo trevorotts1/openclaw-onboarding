@@ -1,3 +1,12 @@
+## [2.0.4] - 2026-12-09 - O10: read the live version stamp, not the stale root copy
+
+- `scripts/00-verify-prerequisites.sh`: when `openclaw` is not on PATH, read
+  `<root>/skills/.onboarding-version` (the only stamp a completed update certifies)
+  before `~/.openclaw/version`. The root file is written once by a full install and
+  never restamped, so on a v28.0.1 box it still read v25.1.89 (September) and the
+  check warned the box was older than the skill's own minimum. The root file stays
+  as a last-resort fallback.
+
 ## [2.0.2] - 2026-10-12 - D05: core-file blocks go to the configured workspace
 
 - `04-update-core-files.sh` resolves the workspace with skill 70 `pr_workspace` (the configured `agents.defaults.workspace`) instead of `$HOME/clawd`, so the AGENTS.md / MEMORY.md / TOOLS.md blocks land in the real workspace and no stray `.skill41.bak` copies are made. `$HOME/clawd` stays only for a box with no `openclaw.json`; an explicit `WORKSPACE_ROOT` wins.
