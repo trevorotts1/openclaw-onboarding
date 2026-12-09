@@ -485,6 +485,17 @@ class TestGeneralFolderAndLister(unittest.TestCase):
                                 {"department": "marketing-growth", "specialties": ["marketing"]},
                                 {"department": "operations-delivery", "specialties": ["general-task", "ops"]}])
 
+    def test_f4b_the_spec_call_form_is_a_positional_tree(self):
+        """--list-departments <tree> [--json], exactly as WS3/WS8/WS11/WS19 call it."""
+        out = subprocess.run([sys.executable, SCRIPT, "--list-departments", str(self.root)],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("marketing-growth\tmarketing", out.stdout)
+        out = subprocess.run([sys.executable, SCRIPT, "--list-departments", str(self.root), "--json"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("marketing-growth", out.stdout)
+
     def test_f5_a_custom_folder_is_listed_and_never_moved(self):
         self.assertEqual(self._run("--apply").returncode, 0)
         self.assertTrue((self.root / "my-own-team" / "whatever" / "notes.md").is_file())

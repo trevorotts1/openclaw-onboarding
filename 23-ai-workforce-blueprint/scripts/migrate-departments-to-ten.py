@@ -1484,8 +1484,11 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--departments", default="departments",
+    parser.add_argument("--departments", default=None,
                         help="the client's departments folder (default: ./departments)")
+    parser.add_argument("tree", nargs="?", default=None,
+                        help="the tree, for the spec's call form --list-departments <tree>; "
+                             "same as --departments when both are absent it is ./departments")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="report pending moves (default)")
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
@@ -1516,6 +1519,9 @@ def main(argv=None):
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
+    if args.tree and args.departments and args.tree != args.departments:
+        parser.error("give the tree once: either --departments <dir> or a positional <tree>")
+    args.departments = args.tree or args.departments or "departments"
 
     if args.resolve:
         trees, searched = resolve_departments_trees()
