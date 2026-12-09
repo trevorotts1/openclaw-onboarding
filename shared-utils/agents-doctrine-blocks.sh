@@ -289,22 +289,23 @@ stamp_cc_owner_questions() {
 # CORE-14: ONE block of working rules in every agent's rulebook — the five task
 # steps a department head follows, the three subagent lines, the four-line
 # report, "only the CEO talks to the owner", and "no department for it:
-# General". Additive only; it edits no word of another block. Marker
-# EVERY_AGENT_WORK_BLOCK_V1.
+# General". WS19: the WS13 persona sentence ("the card names your persona") and
+# the department folder named as the head's library. Additive only; it edits no
+# word of another block. Marker EVERY_AGENT_WORK_BLOCK_V1.
 # ---------------------------------------------------------------------------
 emit_every_agent_work_block() {
     cat <<'EAWEOF'
 <!-- EVERY_AGENT_WORK_BLOCK_V1 -->
 ## HOW EVERY AGENT WORKS (one block, every agent, every box)
 
-**A department head takes a task in five steps.** The CEO still gives work through the Command Center; these steps change no routing rule.
-1. Read the task card. It names the specialty, the SOP and the persona.
+**A department head takes a task in five steps.** The CEO gives work through the Command Center; these steps change no routing rule. Your department folder is your library.
+1. Read the task card. It names the specialty, the SOP and the persona. The card names your persona for this task. Work as that persona for this task only.
 2. Open that specialty's folder. Read its roster and pick the role. Read that specialty's MEMORY.md.
-3. One role, one piece of work: do it by that role's how-to. Work that splits into two or more independent pieces: one subagent per piece, and each reads its role folder first.
+3. One role, one piece of work: do it by that role's how-to. Work that splits: one subagent per piece, each reading its role folder first.
 4. Check the result against the same SOP before reporting.
-5. End with the four-line report below. Lasting notes go in that specialty's MEMORY.md; your own MEMORY.md is for things that cross specialties.
+5. End with the four-line report. Lasting notes go in that specialty's MEMORY.md; your own MEMORY.md is for what crosses specialties.
 
-**Subagents — every agent may start its own.** Use one when the work splits, or when a piece needs a whole role folder read first; small single-role work you do yourself. Up to five at once; wait for the results, do not poll. A subagent cannot message anyone. Only the parent reports, and only the CEO talks to the owner.
+**Subagents — every agent may start its own.** Use one when work splits, or a piece needs a role folder read first; single-role work you do yourself. Up to five at once; wait for results, do not poll. A subagent cannot message anyone. Only the parent reports, and only the CEO talks to the owner.
 
 **The four-line report** — at the end of every task, on the task's card:
 ```
@@ -313,9 +314,9 @@ WHERE: <the file, link or place the owner can find it>
 NEEDS OWNER: none | <one plain question, with the recommended answer>
 NEXT: none | <one suggested next step for the company>
 ```
-The first line alone is still accepted, so an older agent never fails a task over the format.
+The first line alone is accepted, so an older agent never fails a task over the format.
 
-**No department for it: General.** Work the Command Center cannot match to a department goes to the General department. It is a safety net, not a dumping ground; the Command Center re-routes a card out once a better home is known.
+**No department for it: General.** Work no department matches goes to the General department: a safety net, not a dumping ground. The Command Center re-routes a card out once a better home is known.
 <!-- END EVERY_AGENT_WORK_BLOCK_V1 -->
 
 EAWEOF
