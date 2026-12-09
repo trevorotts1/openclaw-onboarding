@@ -587,20 +587,36 @@ def head_entry(row):
 
 
 def _specialty_memory_paths(row):
-    """Every specialty MEMORY.md and memory/ folder under the head's folder."""
+    """Every specialty MEMORY.md and memory/ folder under the head's folder.
+
+    Check E4 (row A21) reads "every MEMORY.md and memory/ folder under its
+    department folder", so the walk is recursive: on a real box a specialty
+    keeps its roles two or three folders down (``creative-media/video/
+    02-video-editor/MEMORY.md``), and a direct-children scan found 112 of the
+    989 memory objects on the operator Mac. A ``memory/`` folder ends that
+    branch (its own nesting is the memory store, not more specialties), the
+    head's own root MEMORY.md/memory/ are never listed, and a symbolic link is
+    never followed -- an old-layout link would otherwise list the same file
+    twice.
+    """
+    root = Path(str(row.get("workspace") or ""))
+    if not root.is_dir():
+        return []
     out = []
-    workspace = Path(str(row.get("workspace") or ""))
-    if not workspace.is_dir():
-        return out
-    for child in sorted(workspace.iterdir()):
-        if not child.is_dir() or child.is_symlink():
-            continue
-        memory_md = child / "MEMORY.md"
-        memory_dir = child / "memory"
-        if memory_md.is_file():
-            out.append(str(memory_md))
-        if memory_dir.is_dir():
-            out.append(str(memory_dir))
+    stack = [root]
+    while stack:
+        for child in sorted(stack.pop().iterdir()):
+            if child.is_symlink():
+                continue
+            if not child.is_dir():
+                continue
+            if child.name == "memory":
+                out.append(str(child))
+                continue
+            memory_md = child / "MEMORY.md"
+            if memory_md.is_file():
+                out.append(str(memory_md))
+            stack.append(child)
     return out
 
 
