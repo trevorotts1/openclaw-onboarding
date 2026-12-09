@@ -31,8 +31,10 @@ import subprocess
 import sys
 
 TARGET = float(os.environ.get("ZHC_AUDIO_TARGET_LUFS", "-16"))
-# Room for codec/decoder differences between the measurement and the listener.
-BAND_TOLERANCE = 1.5
+# ORDER 4 (decision C): the spec's acceptance is within 1 LU of -16, so the band
+# is exactly that. A looser band (1.5) would pass a file the spec calls out of
+# range -- a false green. Codec differences inside 1 LU are already covered.
+BAND_TOLERANCE = 1.0
 LRA = 11
 TRUE_PEAK = -1.5
 _LUFS_RE = re.compile(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS")
