@@ -283,45 +283,50 @@ GENERAL_DEPARTMENT = "general"
 GENERAL_SPECIALTIES = {"general-task": "operations-delivery/general-task"}
 
 
-def plan_general_move(departments_root):
-    """WS4 Part B item 1: General Task at its ten-layout spelling into General.
+def general_links(departments_root):
+    """WS4 Part B item 1: the General folder and its path to General Task.
 
-    ``operations-delivery/general-task`` becomes ``general/general-task`` with the
-    old spelling left as the relative link every other move leaves. (A folder at
-    a top-level spelling is planned by ``plan_moves`` itself, which sends it to
-    the same place.) The General folder carries the container marker so the
-    department segment is stripped from every canonical path exactly as before,
-    which is what keeps a finished build's completion digest unchanged.
+    General is a real department folder. General Task's PHYSICAL folder stays
+    where the committed map puts it (``department_groups.PHYSICAL_HOME`` ->
+    ``operations-delivery/general-task``); moving it would put a department
+    segment in front of every canonical path and change a finished build's
+    completion digest, which this migration must never do. So the General folder
+    holds the link a move would leave: ``general/general-task`` ->
+    ``../operations-delivery/general-task``. Every old path still opens, the
+    folder is idempotent, and ``general`` is a real department like the ten.
     """
     root = Path(departments_root)
-    move = None
+    needed = []
     for specialty, old_relative in GENERAL_SPECIALTIES.items():
-        old = root / old_relative
-        if old.is_symlink():
+        real = root / old_relative
+        link = root / GENERAL_DEPARTMENT / specialty
+        if not real.is_dir() or real.is_symlink():
             continue
-        new = root / GENERAL_DEPARTMENT / specialty
-        if not old.is_dir() and new.is_dir() and not new.is_symlink():
-            # a killed run moved the folder and never left the link
-            move = _general_move(old, old_relative, new, link_only=True)
+        if link.is_symlink() or link.exists():
             continue
-        if not old.is_dir():
-            continue
-        move = _general_move(old, old_relative, new, link_only=False)
-    return move
+        needed.append({"specialty": specialty,
+                       "from": str(real),
+                       "to": str(link),
+                       "relative_target": os.path.relpath(str(real), str(link.parent))})
+    return needed
 
 
-def _general_move(old, old_relative, new, link_only):
-    """One planned General step: the folder into ``new``, the old path a link."""
-    return {
-        "specialty": new.name,
-        "department": GENERAL_DEPARTMENT,
-        "from": str(old),
-        "from_relative": old_relative,
-        "to": str(new),
-        "relative_target": os.path.relpath(str(new), str(old.parent)),
-        "general": True,
-        "link_only": link_only,
-    }
+def apply_general_links(departments_root, links):
+    """Create the General folder (with its marker) and each missing link."""
+    root = Path(departments_root)
+    done = []
+    for link in links:
+        container = root / GENERAL_DEPARTMENT
+        container.mkdir(parents=True, exist_ok=True)
+        marker = container / department_layout.CONTAINER_MARKER
+        if not marker.is_file():
+            marker.write_text("", encoding="utf-8")
+        target = Path(link["to"])
+        if target.is_symlink() or target.exists():
+            continue
+        target.symlink_to(link["relative_target"], target_is_directory=True)
+        done.append(link)
+    return done
 
 
 def _general_container(root):
@@ -501,8 +506,7 @@ def plan_moves(departments_root, preserved=None, refused=None):
                                     "reason": "ten-id folder is not a department container"})
                 continue
             continue
-        department = (GENERAL_DEPARTMENT if entry.name in GENERAL_SPECIALTIES
-                      else department_layout.department_of(entry.name))
+        department = department_layout.department_of(entry.name)
         if department == "custom" or is_preserved_name(entry.name):
             if preserved is not None:
                 preserved.append({"name": entry.name, "path": str(entry),
@@ -623,6 +627,26 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
                         container.rmdir()
             except OSError:
                 pass
+
+    # WS4 Part B item 1: remove the General link and folder this tool made. Only a
+    # link this tool created is removed; a client's own `general` folder stays.
+    for link in reversed(receipt.get("generalLinks") or []):
+        target = Path(link["to"])
+        if target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+    general = root / GENERAL_DEPARTMENT
+    if general.is_dir() and not general.is_symlink():
+        try:
+            marker = general / department_layout.CONTAINER_MARKER
+            if marker.is_file():
+                marker.unlink()
+            if not any(general.iterdir()):
+                general.rmdir()
+        except OSError:
+            pass
 
     after = {str(v): wc.artifact_digest(root, v) for v in versions}
     if before and after != before:
@@ -947,7 +971,7 @@ def digest_map(root, versions=DIGEST_VERSIONS):
     return {str(v): wc.artifact_digest(root, v) for v in versions}
 
 
-def _dry_copy_digests(departments_root, moves, versions, reconciles=()):
+def _dry_copy_digests(departments_root, moves, versions, reconciles=(), general_link_plan=()):
     """(baseline, after) digests of a dry copy.
 
     With reconciles, the baseline is taken after the verified byte-identical old
@@ -962,6 +986,12 @@ def _dry_copy_digests(departments_root, moves, versions, reconciles=()):
         shutil.copytree(root, copy, symlinks=True, copy_function=_link_or_copy)
         for move in reconciles:
             shutil.rmtree(str(copy / move["specialty"]))
+        for link in general_link_plan:
+            apply_general_links(copy, [{
+                "from": str(copy / Path(link["from"]).relative_to(root)),
+                "to": str(copy / Path(link["to"]).relative_to(root)),
+                "relative_target": link["relative_target"],
+                "specialty": link["specialty"]}])
         # A healed link (a killed General move) restores a path the never-killed
         # tree always had: make the baseline copy the same shape the move leaves
         # (the marker included, since a container's leading segment is dropped
@@ -1196,9 +1226,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     preserved = []
     refused_departments = []
     all_moves = plan_moves(root, preserved, refused_departments)
-    general_move = plan_general_move(root)
-    if general_move:
-        all_moves.append(general_move)
+    links = general_links(root)
     moves, reconciles, not_consolidated = split_moves(all_moves)
     repairs = plan_repairs(root)
     recoveries = plan_recoveries(root)
@@ -1218,6 +1246,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                               "recoveries": {"restore": recoveries[0],
                                              "duplicates": recoveries[1],
                                              "notConsolidated": recoveries[2]},
+                              "generalLinks": links,
                               "repairs": repairs,
                               "preservedInPlace": preserved,
                               "refusedDepartments": refused_departments,
@@ -1225,6 +1254,9 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         else:
             pending = check_report(root, moves, reconciles, not_consolidated, repairs,
                                    preserved, refused_departments, recoveries)
+            for link in links:
+                print("WOULD LINK %s -> %s (General folder)" % (link["to"], link["from"]))
+            pending += len(links)
             for path in loose:
                 print("LOOSE FILE %s" % path)
             print("%d move(s) pending; run with --apply" % pending if pending
@@ -1237,7 +1269,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
-        pending_all = (moves or reconciles or not_consolidated or repairs
+        pending_all = (moves or reconciles or not_consolidated or repairs or links
                        or recoveries[0] or recoveries[1] or recoveries[2])
         if not pending_all and _receipt_says_rebind_pending(receipt_path):
             return 6
@@ -1270,6 +1302,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "notConsolidated": not_consolidated,
         "repairs": repairs,
         "recovered": [],
+        "generalLinks": links,
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
         "looseFiles": loose,
@@ -1304,11 +1337,9 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if recoveries[0] or recoveries[1]:
         receipt["recovered"] = apply_recoveries(recoveries[0], recoveries[1])
         preserved, refused_departments = [], []
-        replanned = plan_moves(root, preserved, refused_departments)
-        general_move = plan_general_move(root)
-        if general_move:
-            replanned.append(general_move)
-        moves, reconciles, not_consolidated = split_moves(replanned)
+        moves, reconciles, not_consolidated = split_moves(
+            plan_moves(root, preserved, refused_departments))
+        links = general_links(root)
         repairs = plan_repairs(root)
         loose = loose_top_level_files(root)
         receipt["moves"], receipt["reconciles"] = moves, reconciles
@@ -1328,7 +1359,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                     print("    %s" % item, file=sys.stderr)
             return 2
 
-    before, after = _dry_copy_digests(root, moves, versions, reconciles)
+    before, after = _dry_copy_digests(root, moves, versions, reconciles, links)
     receipt["digests"]["before"] = before
     if before != after:
         receipt["refused"] = True
@@ -1338,6 +1369,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
         return 2
 
+    receipt["generalLinked"] = apply_general_links(root, links)
     _apply_moves(root, moves)
     receipt["reconciled"], late_blocked = _apply_reconciles(root, reconciles)
     if late_blocked:

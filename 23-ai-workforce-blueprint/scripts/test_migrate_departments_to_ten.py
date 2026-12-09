@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -435,13 +436,18 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         out = self._run("--apply")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         general = self.root / "general"
-        self.assertTrue(general.is_dir() and not general.is_symlink())
-        self.assertTrue((general / "general-task" / "sops" / "task.md").is_file())
+        self.assertTrue(general.is_dir() and not general.is_symlink(),
+                        "General must be a real department folder")
         self.assertTrue((general / ".department-container").is_file(),
                         "General must stay recognisable as a department")
-        old = self.root / "operations-delivery" / "general-task"
-        self.assertTrue(old.is_symlink(), "the old spelling must stay a link")
-        self.assertEqual((old / "sops" / "task.md").read_text(), "task\n")
+        link = general / "general-task"
+        self.assertTrue(link.is_symlink(), "General holds the path to General Task")
+        self.assertEqual(str(link.readlink()), "../operations-delivery/general-task")
+        self.assertTrue((link / "sops" / "task.md").is_file())
+        # General Task's PHYSICAL folder never moves (the committed map says so)
+        real = self.root / "operations-delivery" / "general-task"
+        self.assertTrue(real.is_dir() and not real.is_symlink())
+        self.assertEqual((real / "sops" / "task.md").read_text(), "task\n")
         self.assertEqual({v: wc.artifact_digest(self.root, v) for v in (1, 2, 3)}, before,
                          "the completion verdict must be identical before and after")
 
@@ -453,15 +459,15 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         self.assertEqual(sorted((str(p.relative_to(self.root)), p.is_symlink())
                                 for p in self.root.rglob("*")), snapshot)
 
-    def test_f3_rollback_puts_general_task_back_and_removes_the_folder(self):
+    def test_f3_rollback_removes_the_general_link_and_folder(self):
         self.assertEqual(self._run("--apply").returncode, 0)
         out = subprocess.run(
             [sys.executable, SCRIPT, "--departments", str(self.root), "--rollback",
              "--receipt", str(self.receipt)], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertTrue((self.root / "operations-delivery" / "general-task" / "sops" / "task.md").is_file())
-        self.assertFalse((self.root / "operations-delivery" / "general-task").is_symlink())
-        self.assertFalse((self.root / "general").exists(), "the General folder this tool made is gone")
+        self.assertFalse((self.root / "general").exists(),
+                         "the General folder and link this tool made are gone")
 
     def test_f4_list_departments_prints_only_real_departments_never_links(self):
         out = subprocess.run([sys.executable, SCRIPT, "--departments", str(self.root),
@@ -484,29 +490,29 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         self.assertTrue((self.root / "my-own-team" / "whatever" / "notes.md").is_file())
         self.assertFalse((self.root / "my-own-team").is_symlink(), "a custom folder is never moved")
 
-    def test_f6_a_killed_general_move_leaves_the_old_folder_in_place(self):
-        old = self.root / "operations-delivery" / "general-task"
-        new = self.root / "general" / "general-task"
-        original_rename = migrate.os.rename
+    def test_f6_a_kill_while_linking_loses_nothing_and_the_next_run_finishes(self):
+        """A kill between the folder creation and the link loses nothing."""
+        original = migrate.apply_general_links
 
-        def rename_then_die(src, dst):
-            original_rename(src, dst)
-            if pathlib.Path(dst) == new:
-                raise KeyboardInterrupt("simulated kill inside the General move")
+        def die_midway(root, links):
+            (Path(root) / "general").mkdir(parents=True, exist_ok=True)
+            raise KeyboardInterrupt("simulated kill inside the General link step")
 
-        with mock.patch.object(migrate.os, "rename", side_effect=rename_then_die):
+        with mock.patch.object(migrate, "apply_general_links", side_effect=die_midway):
             with self.assertRaises(KeyboardInterrupt):
                 migrate.migrate(self.root, apply=True, reindex_cmd="true {path}",
                                 health_cmd="true", receipt_path=self.receipt)
-        # the old folder is no longer at its spelling; the next run must not
-        # invent a link over a missing folder, and the data is still in the tree
-        self.assertTrue((new / "sops" / "task.md").is_file() or
-                        (old / "sops" / "task.md").is_file(),
-                        "the client's General Task files are never lost")
+        self.assertTrue((self.root / "operations-delivery" / "general-task" / "sops" / "task.md").is_file(),
+                        "the client's General Task files are untouched")
         out = self._run("--apply")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertTrue((old / "sops" / "task.md").is_file())
-        self.assertTrue((new / "sops" / "task.md").is_file())
+        self.assertTrue((self.root / "general" / "general-task").is_symlink())
+        self.assertTrue((self.root / "general" / "general-task" / "sops" / "task.md").is_file())
+        # and a third run changes nothing
+        snapshot = sorted((str(p.relative_to(self.root)), p.is_symlink()) for p in self.root.rglob("*"))
+        self.assertEqual(self._run("--apply").returncode, 0)
+        self.assertEqual(sorted((str(p.relative_to(self.root)), p.is_symlink())
+                                for p in self.root.rglob("*")), snapshot)
 
     def test_check_last_line_is_dept_folders_and_exits_one_when_general_is_missing(self):
         out = self._run()
