@@ -1,0 +1,14 @@
+{
+ "files": {
+  "sqlite-worker-store-BDS9AxPl.mjs": {
+   "bytes": 68382,
+   "sha256": "443358610f5ede893b84d6573556402ae39715f374e99063ff47932ddea3d12b"
+  },
+  "state/openclaw-state-read-sqlite-worker-store-QYDP-WbL.mjs": {
+   "bytes": 69613,
+   "sha256": "d996dcfb7fefa4d38e60d24fca6d81ac7651bde5e7995fb39b72eb4be69efc1d"
+  }
+ },
+ "full_dist": false,
+ "version": "2026.11.4"
+}
