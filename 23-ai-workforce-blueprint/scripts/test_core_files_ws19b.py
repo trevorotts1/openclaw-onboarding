@@ -193,6 +193,28 @@ class TestChainOfCommand(unittest.TestCase):
             self.assertEqual((workspace / "IDENTITY.md").read_bytes(), before,
                              "a custom department's file is never edited by the chain fix")
 
+    def test_u4_the_operator_rescue_desk_is_reported_never_written(self):
+        """The spec's never-touch list names dept-rescue-rangers. The planner
+        KEEPS it, so a roster-only write rule would rewrite it (measured on the
+        operator Mac: mode=APPLY before the fix). The chain rewrite must refuse
+        it by id and by folder, and still report what it found."""
+        with TempDir() as root:
+            desk = root / "departments" / "quality-reliability" / "rescue-rangers"
+            _write(desk / "IDENTITY.md", LEGACY_IDENTITY)
+            for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+                _write(desk / name, SHARED)
+            _write(root / "state.json", json.dumps({"company": {"agentNames": {}},
+                                                    "departments": []}))
+            _write(root / "openclaw.json",
+                   json.dumps(_config({"dept-rescue-rangers": desk})))
+            before = (desk / "IDENTITY.md").read_bytes()
+            _run(root, "--apply")
+            self.assertEqual((desk / "IDENTITY.md").read_bytes(), before,
+                             "the operator rescue desk is never written")
+            code, out = _run(root, "--check")
+            self.assertIn("mode=REPORT", out)
+            self.assertNotIn("mode=APPLY", out)
+
     def test_u5_rollback_restores_byte_for_byte(self):
         with TempDir() as root:
             workspace = _box(root, "dept-marketing-growth", LEGACY_IDENTITY)
