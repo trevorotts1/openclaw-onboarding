@@ -217,6 +217,8 @@ The renderer lives in `templates/workforce-org-chart/`. See its README for detai
 | `scripts/lib-kie74.sh` | The one KIE path: thin wrappers over Skill 74's CLI (image job, upload, re-host, run) used by the three generators |
 | `scripts/generate-infographics.sh` | Infographic #1 local render; Infographic #2 KIE.AI call (sunburst first, `nano-banana-2` fallback) |
 | `scripts/generate-celebration-video.sh` | KIE.AI celebration video (primary `minimax-h3/reference-to-video`; fallbacks `minimax-h3/text-to-video`, then `gemini-omni-video`) |
+| `scripts/normalize-celebration-audio.sh` | Masters a celebration video's soundtrack to about -16 LUFS (normal phone loudness) before it is placed or sent. Idempotent; no kie.ai credit |
+| `scripts/loudness.py` | Whole-program loudness measurement (ebur128) and two-pass loudnorm filter; the normalizer's verifier |
 | `scripts/create-notion-closeout.sh` | Notion API page-tree creation |
 | `scripts/send-telegram-celebration.sh` | 7-message Telegram delivery |
 | `scripts/send-operator-summary.sh` | Success-path operator Telegram summary with LINKS to every delivered artifact (via OpenClaw gateway; opt-in `env.vars.OPERATOR_ESCALATION_CHAT_ID`, back-compat `ZHC_OPERATOR_CHAT_ID` — NO hardcoded default; skips send when unset). Idempotent. |
