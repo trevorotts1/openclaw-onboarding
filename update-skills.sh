@@ -8750,8 +8750,8 @@ X11EOF
     # above only asserts src ⊆ dest and treats dest supersets as fine).
     #
     # DEC9: this step now RUNS THE RECONCILER IN APPLY MODE, because "would
-    # quarantine" was the audit's own finding (N6: "rescue-supervise.py still on
-    # the Mac; the update only prints 'would quarantine'"). The safety that made
+    # quarantine" was the audit's own finding (N6: the removed pick-up helper
+    # still on the Mac). The safety that made
     # apply unsafe before is now in the tool: a file is quarantined ONLY when its
     # relative path AND its bytes both match shared-utils/_retired-shared-utils.json
     # (generated from canonical history). A box-authored file fails the path key;
