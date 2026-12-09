@@ -311,6 +311,22 @@ def general_links(departments_root):
     return needed
 
 
+def _general_link_needed(root, moves):
+    """The General links to create, counting a physical home a move will create."""
+    links = {l["specialty"]: l for l in general_links(root)}
+    for move in moves:
+        name = move["specialty"]
+        if name not in GENERAL_SPECIALTIES:
+            continue
+        link = root / GENERAL_DEPARTMENT / name
+        if link.is_symlink() or link.exists():
+            continue
+        real = Path(move["to"])
+        links[name] = {"specialty": name, "from": str(real), "to": str(link),
+                       "relative_target": os.path.relpath(str(real), str(link.parent))}
+    return [links[k] for k in sorted(links)]
+
+
 def apply_general_links(departments_root, links):
     """Create the General folder (with its marker) and each missing link."""
     root = Path(departments_root)
@@ -1226,8 +1242,8 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     preserved = []
     refused_departments = []
     all_moves = plan_moves(root, preserved, refused_departments)
-    links = general_links(root)
     moves, reconciles, not_consolidated = split_moves(all_moves)
+    links = _general_link_needed(root, moves)
     repairs = plan_repairs(root)
     recoveries = plan_recoveries(root)
     loose = loose_top_level_files(root)
@@ -1302,7 +1318,6 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "notConsolidated": not_consolidated,
         "repairs": repairs,
         "recovered": [],
-        "generalLinks": links,
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
         "looseFiles": loose,
@@ -1339,7 +1354,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         preserved, refused_departments = [], []
         moves, reconciles, not_consolidated = split_moves(
             plan_moves(root, preserved, refused_departments))
-        links = general_links(root)
+        links = _general_link_needed(root, moves)
         repairs = plan_repairs(root)
         loose = loose_top_level_files(root)
         receipt["moves"], receipt["reconciles"] = moves, reconciles
@@ -1359,7 +1374,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                     print("    %s" % item, file=sys.stderr)
             return 2
 
-    before, after = _dry_copy_digests(root, moves, versions, reconciles, links)
+    before, after = _dry_copy_digests(root, moves, versions, reconciles)
     receipt["digests"]["before"] = before
     if before != after:
         receipt["refused"] = True
@@ -1369,8 +1384,9 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
         return 2
 
-    receipt["generalLinked"] = apply_general_links(root, links)
     _apply_moves(root, moves)
+    receipt["generalLinks"] = _general_link_needed(root, [])
+    receipt["generalLinked"] = apply_general_links(root, receipt["generalLinks"])
     receipt["reconciled"], late_blocked = _apply_reconciles(root, reconciles)
     if late_blocked:
         # A client write landed between the plan and the rename. Nothing was
