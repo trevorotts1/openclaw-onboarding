@@ -1740,12 +1740,20 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] '{name}' is new but add-department.sh is not on this "
                   f"box ({add_script}); the team was not created.", file=sys.stderr)
             continue
+        # CORE-15: the head is named by add-department.sh's own head_display_name
+        # ("Head Of <Name>", or "Head Of <Name> - <given>" when the owner named
+        # them). Passing --head-name here overrode that function and dropped the
+        # owner's name (row A28 / P1#40), so it is never passed.
+        given = ""
+        _names = config.get("agentNames") if isinstance(config.get("agentNames"), dict) else {}
+        given = str(_names.get("custom:%s" % slug) or _names.get(slug) or "").strip()
+        cmd = ["bash", add_script, "--slug", slug, "--name", name,
+               "--description", f"{name} department (net-new from the interview)"]
+        if given:
+            cmd += ["--given-name", given]
         try:
             created = subprocess.run(
-                ["bash", add_script, "--slug", slug, "--name", name,
-                 "--head-name", f"Head of {name}",
-                 "--description", f"{name} department (net-new from the interview)"],
-                capture_output=True, text=True, timeout=180)
+                cmd, capture_output=True, text=True, timeout=180)
         except (subprocess.TimeoutExpired, OSError) as exc:
             created = type("R", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
         if created.returncode != 0:
