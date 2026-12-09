@@ -763,21 +763,33 @@ def _cc_head_ok(checkout, head):
 
 
 def _proof_agents_delete(box, state):
-    """Item 9: read the installed build's method list; NEVER call a made-up id.
+    """Item 9: ask the gateway itself whether ``agents.delete`` exists.
 
-    ``openclaw gateway call --help`` names every callable method on this build.
-    ``agents.delete`` present: supported. Absent or unreadable: unsupported, and
-    every fold waits (``retire-pending reason=unsupported``). No probe id is
-    ever sent to a live gateway.
+    ``openclaw gateway call --help`` does NOT list gateway methods (measured on
+    the operator Mac, OpenClaw 2026.12.5: it prints Usage/Arguments/Options and
+    never the word ``agents.delete``), so the old ``--help`` scan answered
+    "unsupported" on a build that has the method and every fold waited forever
+    -- A18's "never gets past its check".
+
+    The proof is a call with an EMPTY params object: the gateway validates
+    params before it resolves any target, so a build with the method answers
+    "invalid agents.delete params: must have required property 'agentId'"; a
+    build without it answers "unknown method". Nothing is deleted and no id is
+    ever invented.
     """
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
-    text = (out or "").lower()
-    if "agents.delete" in text:
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--json",
+                      "--params", "{}"], timeout=30)
+    text = (out or "").strip().lower()
+    # The one answer that proves the method is not there.
+    if "unknown method" in text:
+        return False, "unsupported: installed build lists no agents.delete method"
+    # Anything else that names the method reached its own validator: it exists.
+    if "agents.delete" in text or "agentid" in text:
         return True, "agents.delete offered by the installed build"
-    return False, "unsupported: installed build lists no agents.delete method"
+    return False, "unsupported: agents.delete unreadable (rc=%d)" % code
 
 
 SESSION_WINDOW_SECONDS = 15 * 60
@@ -862,11 +874,20 @@ def retire_proofs(box, state):
 
 
 def gateway_delete(agent_id):
+    """Delete one agent through the installed build's own method.
+
+    The params key is ``agentId`` -- MEASURED on the operator Mac, OpenClaw
+    2026.12.5: ``agents.delete`` rejects ``{"id": ...}`` with "must have
+    required property 'agentId'; at root: unexpected property 'id'". The old
+    ``{"id": ...}`` body meant every fold failed at the delete call, so A18's
+    retire phase could never finish even past its check. A false success is
+    still caught by the roster and binding proofs that follow the call.
+    """
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"id": agent_id, "deleteFiles": False})])
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--json", "--params",
+                      json.dumps({"agentId": agent_id, "deleteFiles": False})])
     return code == 0, (out or "agents.delete")[-300:]
 
 

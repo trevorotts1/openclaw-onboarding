@@ -76,19 +76,46 @@ def save(path, value):
     os.replace(tmp, path)
 
 args = sys.argv[1:]
+NO_DELETE = os.environ.get("STUB_NO_DELETE") == "1"
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
-    print("methods: health, agents.delete, agents.list")
+    # The REAL build (OpenClaw 2026.12.5, measured on the operator Mac) prints
+    # Usage/Arguments/Options here and NEVER a method list. A stub that prints
+    # "agents.delete" in this help turned the old --help scan into a false
+    # green; the proof must read the build's own answer instead.
+    print("Usage: openclaw gateway call [options] <method>")
+    print("Arguments:")
+    print("  method   Method name (health/status/system-presence/cron.*)")
     raise SystemExit(0)
 if args[:2] == ["gateway", "call"] and len(args) >= 3:
     method = args[2]
     if method == "health":
         print("{'ok': true}")
         raise SystemExit(0)
+    if method == "agents.delete" and NO_DELETE:
+        print(json.dumps({"ok": False, "error": {
+            "type": "gateway_request_error", "code": "INVALID_REQUEST",
+            "message": "unknown method: agents.delete", "retryable": False}}))
+        raise SystemExit(1)
     if method == "agents.delete":
-        params = json.loads(args[args.index("--params") + 1])
+        params = json.loads(args[args.index("--params") + 1]) if "--params" in args else {}
+        # MEASURED: the real build validates before it resolves any target and
+        # requires agentId; an "id" key is rejected as unexpected.
+        if "id" in params and "agentId" not in params:
+            print(json.dumps({"ok": False, "error": {
+                "type": "gateway_request_error", "code": "INVALID_REQUEST",
+                "message": "invalid agents.delete params: must have required property "
+                           "'agentId'; at root: unexpected property 'id'",
+                "retryable": False}}))
+            raise SystemExit(1)
+        agent = params.get("agentId")
+        if not agent:
+            print(json.dumps({"ok": False, "error": {
+                "type": "gateway_request_error", "code": "INVALID_REQUEST",
+                "message": "invalid agents.delete params: must have required property "
+                           "'agentId'", "retryable": False}}))
+            raise SystemExit(1)
         cfg = load(CFG)
         entries = (cfg.get("agents") or {}).get("entries") or {}
-        agent = params.get("id")
         if agent not in entries:
             print("not found")
             raise SystemExit(1)
@@ -102,6 +129,10 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
             save(JOBS, jobs)
         print("deleted")
         raise SystemExit(0)
+    print(json.dumps({"ok": False, "error": {
+        "type": "gateway_request_error", "code": "INVALID_REQUEST",
+        "message": "unknown method: " + str(method), "retryable": False}}))
+    raise SystemExit(1)
 if args[:2] == ["agents", "list"]:
     cfg = load(CFG)
     rows = [dict(v, id=k) for k, v in ((cfg.get("agents") or {}).get("entries") or {}).items()]

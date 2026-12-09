@@ -43,11 +43,21 @@ extract_fn() {  # $1 = function name; prints its definition from update-skills.s
 }
 
 # ---- the fake gateway ------------------------------------------------------
+# Models the MEASURED real build (OpenClaw 2026.12.5 on the operator Mac):
+# `gateway call --help` prints Usage/Arguments and never a method list;
+# agents.delete validates params before resolving a target, requires agentId,
+# and rejects an "id" key as unexpected.
 mkdir -p "$T/bin"
 cat > "$T/bin/openclaw" <<'EOF'
 #!/usr/bin/env bash
 # The only stand-in in this test: OpenClaw's CLI, backed by OC_FAKE_BOX.
 box="${OC_FAKE_BOX:?}"
+if [ "${1:-}" = "gateway" ] && [ "${2:-}" = "call" ] && [ "${3:-}" = "--help" ]; then
+  echo "Usage: openclaw gateway call [options] <method>"
+  echo "Arguments:"
+  echo "  method   Method name (health/status/system-presence/cron.*)"
+  exit 0
+fi
 case "${1:-} ${2:-}" in
   "gateway call")
     method="${3:-}"
@@ -57,17 +67,30 @@ case "${1:-} ${2:-}" in
         python3 -I -c '
 import json, os, sys
 box = os.environ["OC_FAKE_BOX"]
-params = json.loads(sys.argv[1])
+argv = sys.argv[1:]
+raw = "{}"
+if "--params" in argv:
+    i = argv.index("--params")
+    if i + 1 < len(argv):
+        raw = argv[i + 1]
+params = json.loads(raw or "{}")
+if "agentId" not in params:
+    extra = "; at root: unexpected property \"id\"" if "id" in params else ""
+    print(json.dumps({"ok": False, "error": {
+        "type": "gateway_request_error", "code": "INVALID_REQUEST",
+        "message": "invalid agents.delete params: must have required property "
+                   "\"agentId\"" + extra, "retryable": False}}))
+    raise SystemExit(1)
 path = os.path.join(box, "openclaw.json")
 cfg = json.load(open(path))
 entries = (cfg.get("agents") or {}).get("entries") or {}
-if params.get("id") in entries:
-    del entries[params["id"]]
+if params["agentId"] in entries:
+    del entries[params["agentId"]]
     json.dump(cfg, open(path, "w"), indent=2)
     print("deleted"); raise SystemExit(0)
-print("no such agent"); raise SystemExit(1)
-' "${5:-{\}}" ; exit $? ;;
-      *) echo "unknown method: $method" >&2; exit 2 ;;
+print("not found"); raise SystemExit(1)
+' "${@:3}" ; exit $? ;;
+      *) echo "{\"ok\": false, \"error\": {\"code\": \"INVALID_REQUEST\", \"message\": \"unknown method: $method\"}}"; exit 1 ;;
     esac ;;
   "sessions list") echo '[]'; exit 0 ;;
   "config validate") echo 'ok'; exit 0 ;;
