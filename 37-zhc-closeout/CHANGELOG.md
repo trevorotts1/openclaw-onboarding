@@ -1,4 +1,11 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.29 - 2026-12-09 - a client who never got their celebration can be sent it (Order L7)
+
+- `run-closeout.sh --redeliver` existed and its acceptance fixture passed, but **nothing ever passed the flag**: `fleet-sweep-closeouts.sh --apply` invoked `run-closeout.sh` bare, both locally and over SSH, so per-client redelivery was hand-SSH only and the order was unreachable by any tool.
+- `scripts/fleet-sweep-closeouts.sh`: new `--redeliver` flag. On `--apply` the flag is passed straight through to `run-closeout.sh` (local mode and the fleet/SSH command both carry it), so a client whose closeout is incomplete is SENT the celebration from what is already in state — nothing is regenerated. Per client with `--box <name>`, or the whole manifest. Without `--apply` it prints which boxes would be sent and sends nothing. Without `--redeliver` the invoked command is unchanged (byte-for-byte the same as before), so no one is messaged unasked.
+- The gates stay in front of it: the redeliver block in `run-closeout.sh` sits after the build, interview-QC and department-floor gates and the already-done check (proven by `test-closeout-fin-a-delivery.sh` C7), so a box that fails those gates is never told its company is built.
+- `tests/unit/closeout-redeliver-reachable.test.sh`: 11 checks against the REAL sweep with a stub `run-closeout.sh` that records its argv — the flag is passed locally, NOT passed without `--redeliver`, dry run sends nothing, a mutation proof shows R1 is non-vacuous, and the fleet/SSH command carries the flag (and does not, without it). Wired into `qc-static.yml` so it runs on every change.
+
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 
 - The H3 celebration video came back with sound but far too quiet on a phone (mean about -40 dB). New `scripts/normalize-celebration-audio.sh` masters the audio to **-16 LUFS integrated** (peak -1.5 dBTP) with a two-pass EBU R128 `loudnorm`, re-measures the result with `ebur128`, and **refuses to replace the original** when the result lands outside -17.5..-14.5 LUFS. The video stream is copied (`-c:v copy`), never re-encoded. Idempotent by measurement, so an already-loud file is left alone.
