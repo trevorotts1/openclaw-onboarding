@@ -3375,7 +3375,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    },
    "pull_request": {
@@ -3396,7 +3398,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    }
   }
