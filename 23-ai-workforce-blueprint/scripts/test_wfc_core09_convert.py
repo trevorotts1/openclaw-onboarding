@@ -694,6 +694,32 @@ class Converter(unittest.TestCase):
         self.assertEqual(self.bindings(root), before_bindings)
 
 
+    # ── c15 ─────────────────────────────────────────────────────────────────
+    def test_c15_convert_records_the_kept_agents_in_the_receipt(self):
+        """A17: the three named agents kept for one release leave a record.
+
+        Check A3 (consolidation-proof.py) reads the receipt's ``kept`` field. The
+        only phase 3.0 uses is ``--apply --phase convert``, so if that phase does
+        not write ``kept`` the rule cannot be proven from the box it ran on.
+        """
+        root = self.copy_tree("c15")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((root / "workspace" /
+                              ".core-company-convert.receipt.json").read_text())
+        kept = {row.get("id"): row for row in receipt.get("kept") or []
+                if row.get("kind", "agent") == "agent"}
+        for agent_id in ("dept-presentations", "dept-podcast",
+                         "dept-master-orchestrator"):
+            self.assertIn(agent_id, kept, "the kept agent has no receipt row")
+            self.assertEqual(kept[agent_id].get("reason"), "kept by name")
+            # Kept means kept: it is still registered and not on the fold list.
+            self.assertIn(agent_id, self.entries(root))
+            self.assertNotIn(agent_id, [r.get("id") for r in receipt["retired"]])
+        self.assertEqual(len([k for k in kept if k in (
+            "dept-presentations", "dept-podcast", "dept-master-orchestrator")]), 3)
+
     # ── c4 ──────────────────────────────────────────────────────────────────
     def grow_to(self, root, target):
         """Add shipped specialty agents until the box carries ``target`` ids."""
