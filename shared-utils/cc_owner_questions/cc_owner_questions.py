@@ -34,7 +34,7 @@ Exit codes
   3  Command Center unreachable, or no MC_API_TOKEN on this box
   4  Command Center needs updating (the owner-questions route is missing)
   5  unknown question (404 from a Command Center that has the route)
-  6  already answered (409) / approval door unreachable or refused
+  6  already answered (409) / approval door unreachable or refused / blocked-card conflict (card still paused, answer did not land)
   7  message not verified by the Command Center (422) / approval decision refused
   8  any other Command Center error
   9  the item has no reply door here; its link says where to answer
@@ -337,6 +337,19 @@ def _decision_for(text):
         return "changes"
     return "approve" if _has_word(t, YES_WORDS) else "changes"
 
+# Resume is the one blocked-card door, and only a clear proceed word opens it.
+# "not yet" is a change word in _decision_for terms, so it stays out here too.
+RESUME_WORDS = ("resume", "go ahead", "go for it", "do it", "continue", "proceed",
+                "yes", "yeah", "yep", "ok", "okay", "sure", "approve", "approved",
+                "looks good", "perfect", "yes please", "y")
+
+def _is_resume_reply(text):
+    """True only when the owner's words say go: a yes word and no change word."""
+    t = _norm(text).replace("n't", " not")
+    if _has_word(t, CHANGE_WORDS):
+        return False
+    return _has_word(t, RESUME_WORDS)
+
 def _find_item(items, text):
     """The item whose code the text carries, the single item, or (None, why)."""
     low = _norm(text)
@@ -403,18 +416,23 @@ def _answer_blocked(item, text, as_json):
     """A card paused waiting on the owner: answer it through the card's own Resume door.
 
     The Command Center has one blocked-owner answer path and it is the card's own
-    resume (owner-questions.ts: "the board answer for owner_block kinds is the
-    card's own Resume"; POST /api/tasks/<id>/resume, the door the board's Resume
-    button calls and the one WS22-e's test uses to clear the item). One POST, no
-    state written here, no approval decided here: a T- item is a paused card, not
-    a money or publishing approval — those carry their own kinds and only ever
-    travel the approval door the Command Center verifies itself.
+    resume (attention.ts source 6 builds each `blocked:` item from the card the
+    fan-out messaged; POST /api/tasks/<id>/resume is the door the board's Resume
+    button calls). One POST, no state written here, no approval decided here: a
+    T- item is a paused card, not a money or publishing approval — those carry
+    their own kinds and only travel the approval door the Command Center verifies.
     """
     task_id = _blocked_task_id(item)
     code = str(item.get("code") or "")
     if not task_id:
         print("The waiting list gave no usable card id for %s; open %s instead." %
               (code, item.get("link") or "/tasks/all"), file=sys.stderr)
+        return 9
+    if not _is_resume_reply(text):
+        # An explicit no leaves the card paused. "not yet" answers a card that
+        # waits on the owner, not one that asks to proceed now.
+        print("Left %s paused: the reply does not say to resume it." % code,
+              file=sys.stderr)
         return 9
     resume_path = TASK_RESUME_PATH % urllib.parse.quote(task_id, safe="")
     # The owner's words travel in the body so the request itself carries the
@@ -430,8 +448,16 @@ def _answer_blocked(item, text, as_json):
     if _is_route_missing(status, parsed):
         raise CCError(4, NEEDS_UPDATE)
     if status == 409:
-        # The card was already moving when the answer landed; the owner's answer
-        # is the same answer arriving twice, not a failure.
+        # Two 409s share this status on the resume route. "Only blocked tasks
+        # can be resumed" means the card left blocked while the answer landed:
+        # the same answer arriving twice, success. The CAS_CONFLICT 409 means
+        # the card is STILL blocked and this answer did not land: report that,
+        # never success.
+        detail = _msg(parsed, "")
+        if str((parsed or {}).get("code") or "") == "CAS_CONFLICT" or "only blocked" not in detail.lower():
+            raise CCError(6, "The card for %s is still paused and the answer did not land (%s). "
+                             "Open %s and try again." %
+                          (code, detail or "conflict", item.get("link") or "/tasks/all"))
         print(json.dumps({"success": True, "code": code, "task_id": task_id, "resumed": False})
               if as_json else "Answer recorded for %s. The card was already moving again." % code)
         return 0

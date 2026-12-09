@@ -1122,6 +1122,26 @@ confirmations_complete=$(jq -r '.confirmationsComplete // false' "$STATE_FILE" 2
 build_type=$(jq -r '.buildType // empty' "$STATE_FILE" 2>/dev/null || echo "")
 done_count_now=$(jq -r '[.departments[] | select(.status == "done")] | length' "$STATE_FILE")
 total_count_now=$(jq -r '.departments | length' "$STATE_FILE")
+# DEC8 FIX-L1 / WS17-a(3): on a converted box the record still counts the old
+# fine-grained departments (operator Mac: 37 of 64, parked since August 19)
+# while the tree holds the ten heads, General and the custom departments, so
+# done==total can never hold and buildCompletedAt is never stamped. Ask the
+# completion engine once for the converted counts (it counts the tree the way
+# department_layout lists it). Fail-safe: unreadable or absent engine keeps
+# the two record lines above unchanged.
+_conv_counts="$("$WORKFORCE_PYTHON" "$COMPLETION_SCRIPT" "$STATE_FILE" --converted-counts 2>/dev/null || true)"
+if [[ "$_conv_counts" =~ ^[0-9]+[[:space:]][0-9]+$ ]]; then
+  done_count_now="${_conv_counts%%[[:space:]]*}"
+  total_count_now="${_conv_counts##*[[:space:]]}"
+  # The same record also feeds pending/stale below; on a converted box those
+  # lanes must read the converted answer too, or HOP-4 stays shut behind
+  # pending_count>0 forever (the parked 37-of-64 shape this fixes).
+  if (( done_count_now == total_count_now )) && (( total_count_now > 0 )); then
+    pending_count=0
+    stale_building_count=0
+  fi
+fi
+unset _conv_counts
 # Standard-first completion helper: every non-prebuilt department done AND
 # every prebuilt department confirmed-or-declined. On legacy boxes the right
 # conjunct is trivially true (prebuilt_count is 0), so callers stay

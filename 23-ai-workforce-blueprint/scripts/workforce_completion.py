@@ -212,6 +212,65 @@ def verify_receipt_row(state):
             'artifactDigest': recorded.get('artifactDigest'),
             'digestVersion': recorded.get('digestVersion') or DIGEST_VERSION}
 
+def converted_department_counts(state):
+    """(done, total) for a converted box, counted the way the tree lists.
+
+    DEC8 FIX-L1 / WS17-a(3) (the WS17-to-WS21 hop4 handoff): the build record
+    keeps the old fine-grained departments (operator Mac: 37 of 64, parked
+    since August 19) while the tree on disk holds the ten heads, General and
+    the custom departments, so "every record department done" can never hold
+    and buildCompletedAt is never stamped. Count the tree the way
+    department_layout.iter_specialties lists it: one requirement per known
+    department folder (done when a done record entry maps to it through
+    department_groups.department_of, aliases included), one per custom
+    department folder (done when the record has that exact id done), plus one
+    per present department container holding no specialties yet. Returns None
+    when the record, the tree root or the lister is unreadable, so the legacy
+    all-done rule stands unchanged. Read-only.
+    """
+    try:
+        import department_layout
+        import department_groups
+    except Exception:
+        return None
+    evidence = state.get('buildArtifactVerification') or {}
+    root = evidence.get('root') if isinstance(evidence, dict) else None
+    if not root or not Path(root).is_dir():
+        return None
+    depts = state.get('departments')
+    if not isinstance(depts, list) or not depts:
+        return None
+    done_ids = set()
+    for entry in depts:
+        if not isinstance(entry, dict):
+            return None
+        key = str(entry.get('id') or entry.get('slug') or entry.get('name') or '').strip()
+        if key and entry.get('status') == 'done':
+            done_ids.add(key)
+    requirements = []
+    known = set()
+    try:
+        rows = [(dep, spec) for dep, spec, _path in department_layout.iter_specialties(root)]
+        containers = department_layout.physical_container_ids()
+    except Exception:
+        return None
+    for dep, spec in rows:
+        if dep == 'custom':
+            requirements.append(spec in done_ids)
+        else:
+            known.add(dep)
+    for dep in sorted(known):
+        requirements.append(any(department_groups.department_of(i) == dep for i in done_ids))
+    for cid in containers:
+        if cid in known:
+            continue
+        folder = Path(root) / cid
+        if folder.is_dir() and department_layout.is_department_container(folder):
+            requirements.append(any(department_groups.department_of(i) == cid for i in done_ids))
+    if not requirements:
+        return None
+    return (sum(1 for met in requirements if met), len(requirements))
+
 def evaluate(state):
     missing=[];checks=state.get('buildChecks') or {};build_id=state.get('buildId')
     for check in REQUIRED_CHECKS:
@@ -223,7 +282,12 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    if not isinstance(depts,list) or not depts or any(not isinstance(d,dict) or d.get('status') not in ('done',) for d in depts):missing.append('departments')
+    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status') in ('done',) for d in depts)
+    if not legacy_ok:
+        # Legacy all-done rule stays the contract; the converted-tree count can
+        # only rescue a record that the legacy rule rejects (converted boxes).
+        converted=converted_department_counts(state)
+        if converted is None or converted[0]!=converted[1]:missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
     evidence=state.get('buildArtifactVerification') or {}
     if evidence.get('inputDigest')!=input_digest(state,evidence.get('inputDigestVersion',1)):missing.append('changed-inputs')
@@ -483,6 +547,12 @@ if __name__=='__main__':
         present=has_build_identity(read(path))
         print(json.dumps({'identityPresent':present}))
         sys.exit(0 if present else 1)
+    if '--converted-counts' in sys.argv:
+        counts=converted_department_counts(read(path))
+        if counts is None:
+            sys.exit(1)
+        print('%d %d' % counts)
+        sys.exit(0)
     verified=finalize_closeout(path) if '--closeout' in sys.argv else refresh(path) if '--refresh' in sys.argv else finalize(path)
     print(json.dumps({'verified':verified}))
     sys.exit(0 if verified else 1)

@@ -31,16 +31,25 @@ echo "== template copies =="
 cmp -s "$TPL" "$MIRROR" && ok "role-library template is byte-identical" || bad "role-library template differs from scripts/ template"
 
 echo "== marked block shape =="
-grep -qxF '<!-- RESCUE_ESCALATION_BOXNAME_V3 -->' "$TPL" && ok "start marker is RESCUE_ESCALATION_BOXNAME_V3 (own line)" || bad "start marker line missing or changed"
-grep -qxF '<!-- END RESCUE_ESCALATION_BOXNAME_V3 -->' "$TPL" && ok "end marker is RESCUE_ESCALATION_BOXNAME_V3 (own line)" || bad "end marker line missing or changed"
+# DEC8 N5: the version is read from the template, never pinned here. This test
+# pinned V3 and went red when RR-E15c bumped the template to V4 (3f0bb2e7d),
+# so it stopped guarding the shape and started guarding a stale number.
+VER="$(grep -oE '^<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->' "$TPL" | head -1 | grep -oE 'V[0-9]+')"
+[ -n "$VER" ] && ok "template carries a marker ($VER)" || bad "template carries no marker line"
+NPAIR="$(grep -cE '^<!-- (END )?RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->' "$TPL" || true)"
+[ "${NPAIR:-0}" = "2" ] && ok "exactly one marker pair" || bad "${NPAIR:-0} marker lines, expected 2"
+grep -qxF "<!-- RESCUE_ESCALATION_BOXNAME_${VER} -->" "$TPL" && ok "start marker is its own line" || bad "start marker line missing or changed"
+grep -qxF "<!-- END RESCUE_ESCALATION_BOXNAME_${VER} -->" "$TPL" && ok "end marker is its own line" || bad "end marker line missing or changed"
 
 echo "== rescue-identity contract =="
 "$PY" - "$TPL" <<'PY'
 import json, re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 lines = t.splitlines()
-i = lines.index("<!-- RESCUE_ESCALATION_BOXNAME_V3 -->")
-j = lines.index("<!-- END RESCUE_ESCALATION_BOXNAME_V3 -->")
+starts = [i for i, ln in enumerate(lines) if re.fullmatch(r"<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->", ln)]
+ends = [i for i, ln in enumerate(lines) if re.fullmatch(r"<!-- END RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->", ln)]
+assert len(starts) == 1 and len(ends) == 1, "expected exactly one marker pair, got %d/%d" % (len(starts), len(ends))
+i, j = starts[0], ends[0]
 assert i < j, "END marker must come after the start marker"
 ident_line = lines[i + 1]
 print("  second line: " + ident_line)
@@ -66,12 +75,12 @@ PY
 if [ $? -eq 0 ]; then ok "identity line and taught send command match the contract"; else bad "identity line or taught send command broke the contract"; fi
 
 SECOND="$("$PY" - "$TPL" <<'PY'
-import sys
+import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-try:
-    i = lines.index("<!-- RESCUE_ESCALATION_BOXNAME_V3 -->")
-except ValueError:
+starts = [i for i, ln in enumerate(lines) if re.fullmatch(r"<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->", ln)]
+if len(starts) != 1:
     print(""); raise SystemExit(0)
+i = starts[0]
 print(lines[i + 1] if i + 1 < len(lines) else "")
 PY
 )"
@@ -110,10 +119,12 @@ done
 
 echo "== no hand-built curl inside the marked block =="
 "$PY" - "$TPL" > "$W/curllines" <<'PY'
-import sys
+import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
-s = t.index("<!-- RESCUE_ESCALATION_BOXNAME_V3 -->")
-e = t.index("<!-- END RESCUE_ESCALATION_BOXNAME_V3 -->")
+sm = re.search(r"<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->", t)
+em = re.search(r"<!-- END RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->", t)
+assert sm and em and sm.start() < em.start(), "marker pair missing or out of order"
+s, e = sm.start(), em.start()
 bad = [ln for ln in t[s:e].splitlines() if ln.startswith("curl ")]
 for ln in bad:
     print(ln)
