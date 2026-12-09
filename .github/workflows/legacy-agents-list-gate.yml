@@ -65,6 +65,9 @@ on:
       - scripts/u126-remediate.sh
       - platform/mac/service-selfheal/remediate.sh
       - platform/mac/service-selfheal/gateway-health-watchdog.sh
+      - platform/vps/service-selfheal/host-watchdog-relay.sh
+      - platform/vps/service-selfheal/install-host-watchdog-cron.sh
+      - tests/unit/docker-rebind-host-half.test.sh
       - update-skills.sh
       - tests/unit/legacy-agents-list-gate.test.sh
       - tests/unit/safe-json-edit-isolated-validate.test.sh
@@ -83,6 +86,9 @@ on:
       - scripts/u126-remediate.sh
       - platform/mac/service-selfheal/remediate.sh
       - platform/mac/service-selfheal/gateway-health-watchdog.sh
+      - platform/vps/service-selfheal/host-watchdog-relay.sh
+      - platform/vps/service-selfheal/install-host-watchdog-cron.sh
+      - tests/unit/docker-rebind-host-half.test.sh
       - update-skills.sh
       - tests/unit/legacy-agents-list-gate.test.sh
       - tests/unit/safe-json-edit-isolated-validate.test.sh
@@ -117,6 +123,9 @@ jobs:
           bash -n tests/unit/oc-atomic-container-rebind.test.sh
           bash -n platform/mac/service-selfheal/remediate.sh
           bash -n platform/mac/service-selfheal/gateway-health-watchdog.sh
+          bash -n platform/vps/service-selfheal/host-watchdog-relay.sh
+          bash -n platform/vps/service-selfheal/install-host-watchdog-cron.sh
+          bash -n tests/unit/docker-rebind-host-half.test.sh
           sh   -n platform/mac/service-selfheal/remediate.sh
           sh   -n platform/mac/service-selfheal/gateway-health-watchdog.sh
           python3 -c "import ast; ast.parse(open('scripts/oc-schema-migrate.py').read())"
@@ -188,6 +197,9 @@ jobs:
         run: |
           chmod +x tests/unit/oc-atomic-upgrade.test.sh
           bash tests/unit/oc-atomic-upgrade.test.sh
+
+      - name: "The Docker rebind HOST half (ROW B13 - pause handshake, per-container watchdog state)"
+        run: bash tests/unit/docker-rebind-host-half.test.sh
 
       - name: The department-workspace rebind inside a Docker/VPS container (v1.7.0)
         # Real processes behind a fake /proc: the host-watchdog handshake, the wrapper-equivalent restart,
