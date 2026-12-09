@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -322,8 +323,11 @@ class Converter(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def copy_tree(self, name):
+        # ponytail: unique dst per call — two c15 tests share the "c15" name and
+        # collided on re-run (FileExistsError in wfc-consolidation-guard).
         dst = self.tmp / name / ".openclaw"
-        shutil.rmtree(dst.parent, ignore_errors=True)  # two tests share a name
+        if dst.exists():
+            dst = self.tmp / (name + "-" + uuid.uuid4().hex[:8]) / ".openclaw"
         shutil.copytree(self.base, dst)
         return dst
 
