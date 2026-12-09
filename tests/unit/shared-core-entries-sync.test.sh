@@ -622,7 +622,7 @@ mutate name-filters-registered 's/reg.append(os.path.expanduser(ws.strip()))/(re
 mutate no-company-root0 's/if isinstance(croot, str) and os.path.isabs(croot)/if False and isinstance(croot, str)/' battery "S10"
 mutate no-company-root1 's/^    if slug:$/    if False:/'                                           battery "S10"
 mutate all-companies   's/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' battery "S4"
-mutate old-preserve-guard 's/    if h in done or b in id_text:/    if h in done or b in id_text or "PRESERVED FROM" in id_text:/' drift_check "S11"
+mutate old-preserve-guard 's/    if h in done or b.strip() in existing_arch:/    if True:/' drift_check "S11"
 mutate create-fail-blocks 's/CREATE_FAILED=\$((CREATE_FAILED + 1))/FAILED=$((FAILED + 1))/'           create_fail_check "S12"
 mutate slug-glob-fallback 's/^    if slug:$/    if True:/; s/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' scope_check "S16"
 
