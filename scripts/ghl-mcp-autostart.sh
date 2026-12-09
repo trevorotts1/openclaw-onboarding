@@ -1067,7 +1067,7 @@ _ghl_ret_main() {
     log "  3 ARCHIVE    -> $RETIRE_DIR/archive-<utc>/ (tree + supervisor artifacts + sha256 manifest; no .env/tokens/logs)"
     log "  4 DISABLE    launchd bootout+disable+quarantine plists; pm2 delete+save+resurrect-cron decision; systemd disable+unit removal; cron probe+resurrect tags; openclaw cron probe; mcp.servers entry"
     log "  5 STOP       only the matched identity (label / pm2 app / unit / exact supervise path)"
-    log "  6 VERIFY     no process, no listener on :$RETIRE_PORT, supervisor absent-or-disabled, no mcp.servers entry"
+    log "  6 VERIFY     no process, no listener on :$RETIRE_PORT, supervisor absent-or-disabled, no ghl-community-mcp entry in mcp.servers (the official ghl-mcp registration is preserved)"
     log "  7 RECEIPT    $RETIRE_STATE_FILE (VERIFIED_OFF) or $RETIRE_FAIL_FILE (MIGRATION_FAILED)"
     report "RETIRE_DRY_RUN" "(plan printed; nothing was touched. live=[${RET_V_LIVE}] unknown=[${RET_V_UNKNOWN}])"
     exit 0
@@ -1110,7 +1110,7 @@ _ghl_ret_main() {
     report "MIGRATION_FAILED" "(stage=receipt — every surface verified OFF but the receipt could not be written to $RETIRE_STATE_FILE. The box IS off; fix the directory and re-run --retire.)"
     exit 1
   fi
-  report "RETIRED_VERIFIED_OFF" "(community MCP retired: archive=$RET_ARCHIVE_DIR manifest_sha256=${RET_MANIFEST_HASH}; verified no process, no listener on :$RETIRE_PORT, supervisors absent/disabled, no mcp.servers entry; receipt=$RETIRE_STATE_FILE)"
+  report "RETIRED_VERIFIED_OFF" "(community MCP retired: archive=$RET_ARCHIVE_DIR manifest_sha256=${RET_MANIFEST_HASH}; verified no process, no listener on :$RETIRE_PORT, supervisors absent/disabled, no ghl-community-mcp entry in mcp.servers (the official ghl-mcp registration is preserved); receipt=$RETIRE_STATE_FILE)"
   exit 0
 }
 
