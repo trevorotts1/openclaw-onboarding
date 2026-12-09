@@ -11,11 +11,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE=""
 ORIGIN=""
 TARGET=""
+RECORD=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --state) STATE="${2:-}"; shift 2 ;;
     --origin) ORIGIN="${2:-}"; shift 2 ;;
     --target) TARGET="${2:-}"; shift 2 ;;
+    --no-record) RECORD=0; shift ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "Unknown arg: $1" >&2; exit 8 ;;
   esac
@@ -39,12 +41,13 @@ if [ ! -f "$HELPER" ]; then
   exit 8
 fi
 
-python3 - "$HELPER" "$STATE" "$ORIGIN" "$TARGET" "$SCRIPT_DIR" <<'PY'
+python3 - "$HELPER" "$STATE" "$ORIGIN" "$TARGET" "$SCRIPT_DIR" "$RECORD" <<'PY'
 import json, os, re, sys, time
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
-helper_path, state_path, origin_arg, target_arg, script_dir = sys.argv[1:6]
+helper_path, state_path, origin_arg, target_arg, script_dir, record_flag = sys.argv[1:7]
+record_enabled = record_flag == '1'
 sys.path.insert(0, str(Path(helper_path).resolve().parent))
 import importlib.util
 spec = importlib.util.spec_from_file_location('invitation', helper_path)
@@ -55,8 +58,24 @@ PHONE_UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) '
             'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1')
 
 def fail(step, reason):
+    # DEC8 row H8: step 0 ("cannot even start") used to BE the exit code, and
+    # sys.exit(0) is success, so "FAILED step 0" exited 0 and every caller that
+    # reads only the code saw a proof that never ran as a PASS. The header
+    # already promises 1..4 for a failed step and 8 for "no start"; say it in
+    # the code too. Steps 1..4 keep their own numbers.
+
+    """Print the failed step and exit NON-ZERO, per this file's own contract.
+
+    DEC8 WS17: every step number here used to BE the exit code, and step 0 is
+    the "cannot even start" case (no public origin, missing identity). `sys.exit(0)`
+    is success, so `FAILED step 0` exited 0 and every caller that reads the code
+    — send-interview-link.sh, the installer's startability gate, CI — read a
+    proof that never ran as a PASS. The header already says 1..4 for a failed
+    step and 8 for "no start"; this makes the code say it. Steps 1..4 keep their
+    own numbers, so "FAILED step 3" is still exit 3.
+    """
     print('FAILED step %d: %s' % (step, reason))
-    sys.exit(step)
+    sys.exit(step if 1 <= step <= 4 else 8)
 
 def read_state():
     try:
@@ -189,19 +208,23 @@ if not isinstance(payload, dict) or payload.get('ok') is not True:
     fail(4, 'interview state answer is not ours')
 
 # ── record (best effort; never a reason to call a good link bad) ─────────────
-try:
-    sys.path.insert(0, str(Path(script_dir).resolve()))
-    import workforce_state
-    stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    def record(current):
-        current.setdefault('interviewLaunch', {})['publicProof'] = {
-            'status': 'pass', 'checkedAt': stamp, 'origin': origin,
-            'steps': {'page': 'pass', 'script': 'pass', 'redeem': 'pass', 'state': 'pass'},
-        }
-    if Path(state_path).is_file():
-        workforce_state.update(Path(state_path), record)
-except Exception:
-    pass
+# --no-record skips it: the sender runs this proof before every send, and a
+# per-send write would break a promise the sender makes about the box state
+# ("the state file is unchanged by a send"). The once-on-demand run still records.
+if record_enabled:
+    try:
+        sys.path.insert(0, str(Path(script_dir).resolve()))
+        import workforce_state
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        def record(current):
+            current.setdefault('interviewLaunch', {})['publicProof'] = {
+                'status': 'pass', 'checkedAt': stamp, 'origin': origin,
+                'steps': {'page': 'pass', 'script': 'pass', 'redeem': 'pass', 'state': 'pass'},
+            }
+        if Path(state_path).is_file():
+            workforce_state.update(Path(state_path), record)
+    except Exception:
+        pass
 print('PASS')
 sys.exit(0)
 PY

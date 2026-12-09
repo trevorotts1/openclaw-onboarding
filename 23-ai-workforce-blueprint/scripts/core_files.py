@@ -652,6 +652,34 @@ def ceo_block_status(templates=None):
     return not missing, missing
 
 
+def ceo_block_on_box(config):
+    """A8: does the CEO's LIVE SOUL carry the stamped block that names the two
+    owner tools? "The CEO block was never written" is the audit's own finding,
+    so it must be measurable on any box, not a claim.
+
+    Returns (state, path, present_tools) where state is "written", "incomplete"
+    (the block is there but a tool name is missing) or "not-written" (no SOUL,
+    or no span), and present_tools lists the owner tools the file does name.
+    """
+    _, entry = entry_of(config, "main")
+    ws = workspace_of(entry)
+    if ws is None:
+        return "not-written", None, []
+    soul = Path(ws) / "SOUL.md"
+    if not soul.is_file():
+        return "not-written", soul, []
+    text = soul.read_text(encoding="utf-8", errors="replace")
+    has_span = (("<!-- CORE-05:BEGIN CEO-SOUL -->" in text)
+                or ("<!-- END CORE-05 -->" in text and "My company (stamped" in text))
+    present = [tool for tool in ("add-department.sh", "--name-set", "core_roster.py")
+               if tool in text]
+    if not has_span:
+        return "not-written", soul, present
+    missing = [tool for tool in ("add-department.sh", "--name-set", "core_roster.py")
+               if tool not in present]
+    return ("written" if not missing else "incomplete"), soul, present
+
+
 # --------------------------------------------------------------------------
 # The role card (requirement 2d)
 # --------------------------------------------------------------------------
@@ -839,13 +867,19 @@ def run_check(args):
     chain_gen = sum(len(row["generated"]) for row in chain_rows)
     chain_own = sum(len(row["own"]) for row in chain_rows)
     ok_card, card_notes = _role_card_reports_to_ceo(_templates())
+    block_ok, block_missing = ceo_block_status(_templates())
+    block_state, block_path, block_present = ceo_block_on_box(config)
     if args.json:
         result["chain"] = {"generated": chain_gen, "own": chain_own,
                            "rows": [{"agent": row["agent"], "path": str(row["path"]),
                                      "mode": row["mode"],
                                      "generated": row["generated"],
                                      "own": row["own"]} for row in chain_rows],
-                           "role_card_ok": ok_card}
+                           "role_card_ok": ok_card,
+                           "ceo_block": {"tools_ok": block_ok,
+                                         "tools_missing": block_missing,
+                                         "on_box": block_state,
+                                         "path": str(block_path) if block_path else None}}
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print("%-30s %-12s %9s %7s  %s" % ("AGENT", "FILE", "SIZE", "LIMIT", "STATE"))
@@ -887,6 +921,10 @@ def run_check(args):
         if not ok_card:
             for note in card_notes:
                 print("ROLE-CARD %s" % note)
+        print("CEO-BLOCK tools=%s" % ("ok" if block_ok else
+                                      "missing=" + ",".join(block_missing)))
+        print("CEO-BLOCK-ON-BOX %s %s" % (
+            block_state, block_path if block_path else "(no CEO workspace)"))
     print("CORE-FILES: chain_gen=%d chain_own=%d" % (chain_gen, chain_own))
     print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
     return 1 if (over or missing or not_shared or chain_gen or chain_own

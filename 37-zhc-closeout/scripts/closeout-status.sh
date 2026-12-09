@@ -133,12 +133,63 @@ case "$status" in
   done|sent) check="none:finished" ;;
   *)        check="unknown-status" ;;
 esac
-reason_line="${reason:-${failure:-${partial_reason:- - }}}"
+# DEC8 WS17 (row 30): the reason must belong to the status it is printed with.
+# A `failed` run names its own closeoutFailureReason; a blocked-* run names its
+# closeoutBlockReason. Before this, a box that failed on a preflight printed the
+# check for that failure beside a stale block reason left by an earlier, cleared
+# blocker (`S2: multimodal.enabled…`), so the record looked stopped by a check the
+# finalization does not need. Neither value is changed; only the pairing is.
+case "$status" in
+  failed) reason_line="${failure:-${reason:-${partial_reason:- - }}}" ;;
+  *)      reason_line="${reason:-${failure:-${partial_reason:- - }}}" ;;
+esac
 [[ -n "$reason_line" ]] || reason_line="-"
+
+# DEC8 WS17-a(1): a status written BEFORE the newest run-closeout.sh on this box
+# is a leftover of an older run, not today's stop. It is still printed (nothing is
+# hidden or rewritten) but marked `STALE (from <date>)` so it is never read as
+# current. "When the status was written" = closeoutCompletedAt, else
+# closeoutStartedAt; with neither on record the age cannot be told and no label
+# is added. The newest script is the newest mtime among the installed copies
+# (this script's own folder, the box's skills folder, and ZHC_RUN_CLOSEOUT_PATHS,
+# a colon-separated list the tests use).
+stale_label=""
+_status_ts="${completed:-$started}"
+_status_epoch=""
+if [[ -n "$_status_ts" ]]; then
+  _status_epoch="$(jq -rn --arg t "$_status_ts" '$t | sub("\\.[0-9]+"; "") | sub("(Z|[+-][0-9][0-9]:?[0-9][0-9])$"; "") | . + "Z" | (try fromdateiso8601 catch empty)' 2>/dev/null)"
+fi
+if [[ "$_status_epoch" =~ ^[0-9]+$ ]]; then
+  _newest=0
+  _IFS_SAVE="$IFS"; IFS=":"
+  # shellcheck disable=SC2206
+  _cands=( "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/run-closeout.sh" \
+           "$OC_ROOT/skills/37-zhc-closeout/scripts/run-closeout.sh" \
+           "$HOME/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh" \
+           "/data/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh" \
+           ${ZHC_RUN_CLOSEOUT_PATHS:-} )
+  IFS="$_IFS_SAVE"
+  for _rc in "${_cands[@]}"; do
+    [[ -f "$_rc" ]] || continue
+    _mt="$(stat -c %Y "$_rc" 2>/dev/null || stat -f %m "$_rc" 2>/dev/null)"
+    [[ "$_mt" =~ ^[0-9]+$ ]] && (( _mt > _newest )) && _newest="$_mt"
+  done
+  if (( _newest > _status_epoch )); then
+    stale_label="STALE (from ${_status_ts%%T*})"
+  fi
+fi
 
 echo "closeout-status: ${company_name:-<unnamed>} (${company_slug:-no-slug})"
 echo "state file: $STATE_FILE"
-echo "STATUS: ${status} | check=${check} | reason=${reason_line}"
+if [[ -n "$stale_label" ]]; then
+  echo "STATUS: ${status} | check=${check} | reason=${reason_line} | ${stale_label}"
+  echo "NOTE: ${stale_label} -- this status is older than the newest run-closeout.sh on this box. It is a leftover of an earlier run, NOT today's stop."
+  if [[ -z "$build_completed" ]]; then
+    echo "TODAY: the build has not finished (buildCompletedAt is not set), so run-closeout.sh has nothing to close out yet."
+  fi
+else
+  echo "STATUS: ${status} | check=${check} | reason=${reason_line}"
+fi
 echo "build completed: ${build_completed:--}   interviewQc: ${qc_status:--}   interviewComplete: ${interview_complete}"
 echo "started: ${started:--}   completed: ${completed:--}"
 [[ -n "$pending_slots" || -n "$critical_failed" ]] && \
