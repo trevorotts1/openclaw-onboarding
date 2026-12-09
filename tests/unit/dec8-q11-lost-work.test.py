@@ -295,29 +295,48 @@ def test_watchdog_patch(tmp):
     check("c1 candidate exists", os.path.isfile(WD_PATCH))
     if not os.path.isfile(WD_PATCH):
         return
-    live = os.path.expanduser("~/.local/bin/9router-watchdog.sh")
-    check("c2 the live watchdog is the October 6 copy (PROBE_TIMEOUT default 10, no lock)",
-          os.path.isfile(live) and 'PROBE_TIMEOUT="${R9W_PROBE_TIMEOUT:-10}"' in open(live).read()
-          and "RUNLOCK" not in open(live).read())
-    if not os.path.isfile(live):
-        return
-    before = open(live).read()
-    bindir = tmp
+    # Hermetic fixture: a minimal October-6-shaped watchdog under $TMPDIR. The
+    # patched tool runs anywhere (CI is Ubuntu: no live watchdog, no drive).
+    # ponytail: the fixture carries only the lines the two patches touch; the
+    # patch tool proves its writes with bash -n + a --dry-run that must exit <=1.
+    fixture = os.path.join(tmp, "wd-fixture", "9router-watchdog.sh")
+    os.makedirs(os.path.dirname(fixture), exist_ok=True)
+    write(fixture, "\n".join([
+        "#!/bin/bash",
+        'LOG_DIR="${R9W_LOGDIR:-$HOME/.9router/logs}"',
+        'LOG="$LOG_DIR/watchdog.log"',
+        'STATE="$LOG_DIR/watchdog.state"',
+        "",
+        "COOLDOWN=600        # seconds between repair attempts (was 180; 23:09+23:14 double-kickstart fit inside 180s)",
+        "MAX_RESTARTS=5      # per WINDOW, then stop and alert instead of looping",
+        "WINDOW=1800         # 30 minutes",
+        "BOOT_WAIT=90        # seconds to wait for the listener after a repair",
+        'PROBE_TIMEOUT="${R9W_PROBE_TIMEOUT:-10}"  # per-probe curl -m; overridable only for tests',
+        "# BUSY_GRACE: a router that ACCEPTS connections but does not answer (curl 28) is",
+        "# busy, not dead -- a kickstart would kill every in-flight stream (21:18 2026-10-06",
+        "# outage). Only if it stays busy continuously this long is it treated as a hang.",
+        'BUSY_GRACE="${R9W_BUSY_GRACE:-300}"',
+        '[ "${1:-}" = "--dry-run" ] && exit 0',
+        "exit 0",
+        "",
+    ]), 0o755)
+    before = open(fixture).read()
+    check("c2 the fixture is the October 6 shape (PROBE_TIMEOUT default 10, no lock)",
+          'PROBE_TIMEOUT="${R9W_PROBE_TIMEOUT:-10}"' in before and "RUNLOCK" not in before)
     env = dict(os.environ)
     env["TMPDIR"] = os.path.join(tmp, "wd-tmp")
     os.makedirs(env["TMPDIR"], exist_ok=True)
+    env["Q11_WATCHDOG"] = fixture
     p = subprocess.run(["bash", WD_PATCH, "--dry-run"], capture_output=True, text=True, env=env, timeout=120)
     check("c3 dry run: patches forward-apply, reports the two settings it would set, exits 0",
           p.returncode == 0 and "PROBE_TIMEOUT default=60" in p.stdout and "lock=present" in p.stdout,
           ("rc=%d " % p.returncode) + (p.stdout + p.stderr)[-400:])
-    check("c4 dry run did not write the live file", open(live).read() == before)
+    check("c4 dry run did not write the fixture", open(fixture).read() == before)
     check("c5 no kept copy was made by a dry run",
-          not [n for n in os.listdir(os.path.dirname(live)) if n.startswith(".9router-watchdog.sh.q11-before-")])
-    # apply against a COPY, never the live file
-    copy = os.path.join(tmp, "wc", "9router-watchdog.sh")
-    os.makedirs(os.path.dirname(copy), exist_ok=True)
-    shutil.copy2(live, copy)
-    env2 = dict(env, Q11_WATCHDOG=copy)
+          not [n for n in os.listdir(os.path.dirname(fixture)) if n.startswith(".9router-watchdog.sh.q11-before-")])
+    # apply against the fixture in its own temp dir, never a live file
+    copy = fixture
+    env2 = dict(env)
     p2 = subprocess.run(["bash", WD_PATCH, "--apply"], capture_output=True, text=True, env=env2, timeout=120)
     check("c6 apply to a copy exits 0 and prints APPLIED",
           p2.returncode == 0 and "APPLIED PROBE_TIMEOUT default=60 lock=present" in p2.stdout,

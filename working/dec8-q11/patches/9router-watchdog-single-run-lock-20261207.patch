@@ -1,0 +1,23 @@
+# Q11: recorded Dec 7 single-run-lock patch, shipped with the candidate.
+--- 9router-watchdog.sh
++++ 9router-watchdog.sh
+@@ -47,6 +47,19 @@
+ LOG="$LOG_DIR/watchdog.log"
+ STATE="$LOG_DIR/watchdog.state"
+ 
++# Single-run lock (Trevor 2026-12-07): with a 60s probe one cycle can outlast the
++# 1-minute cron cadence; two overlapping cycles could both kickstart. mkdir is
++# atomic; a lock older than 15 minutes is stale (crashed run) and is taken over.
++RUNLOCK="$LOG_DIR/watchdog.run.lock"
++if ! mkdir "$RUNLOCK" 2>/dev/null; then
++  if [ -d "$RUNLOCK" ] && [ $(( $(date +%s) - $(stat -f %m "$RUNLOCK" 2>/dev/null || echo 0) )) -gt 900 ]; then
++    rmdir "$RUNLOCK" 2>/dev/null; mkdir "$RUNLOCK" 2>/dev/null || exit 0
++  else
++    exit 0
++  fi
++fi
++trap 'rmdir "$RUNLOCK" 2>/dev/null' EXIT
++
+ COOLDOWN=600        # seconds between repair attempts (was 180; 23:09+23:14 double-kickstart fit inside 180s)
+ MAX_RESTARTS=5      # per WINDOW, then stop and alert instead of looping
+ WINDOW=1800         # 30 minutes

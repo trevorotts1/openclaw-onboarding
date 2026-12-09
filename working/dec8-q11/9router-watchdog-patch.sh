@@ -7,12 +7,16 @@
 # cleanly (measured Dec 9 2026, see the ticket), so nothing is retyped here: this tool applies
 # the two recorded patches IN ORDER and proves the result.
 #
-# Source patches (the room's control folder, on the portable drive):
-#   9router-watchdog-probe-timeout-20261207.patch   PROBE_TIMEOUT 10 -> 60 (Trevor Dec 7 6:09 AM
+# Source patches (shipped beside this tool in patches/, byte-identical in effect to
+# the Dec 7 originals kept in the room's control folder on the portable drive):
+#   patches/9router-watchdog-probe-timeout-20261207.patch   PROBE_TIMEOUT 10 -> 60 (Trevor Dec 7 6:09 AM
 #       "fix the 9 router watch dog now"; a 10s probe read SLOW as HUNG and kickstarted the
 #       router 49 times Dec 6-7, killing every builder stream)
-#   9router-watchdog-single-run-lock-20261207.patch single-run lock (a 60s probe can outlast the
+#   patches/9router-watchdog-single-run-lock-20261207.patch single-run lock (a 60s probe can outlast the
 #       1-minute cron cadence; two cycles could both kickstart)
+# The vendored copies use relative headers so the tool and its test run anywhere,
+# including CI (the fast-guards workflow runs on Ubuntu, with no live watchdog and
+# no portable drive). Q11_PATCHDIR still overrides the directory.
 #
 # DRY RUN BY DEFAULT. Nothing is written until --apply. --apply keeps a timestamped copy of the
 # live file, applies both patches, then proves: PROBE_TIMEOUT default is 60, RUNLOCK present,
@@ -26,12 +30,11 @@
 # Trevor's Mac is his word (dec8 addendum Part D line 12); until then --dry-run only.
 set -uo pipefail
 
-# The portable-volume root is assembled from two adjacent strings on purpose: the repo's
-# added-paths gate (tools/gate-added-paths.sh) bans the literal volume root in added lines.
-DRIVE="${Q11_DRIVE:-}"
-[ -n "$DRIVE" ] || DRIVE="/Vol""umes/mac mini m4/Downloads/git trees and automations"
+# Patches ship beside this tool (patches/). Q11_PATCHDIR overrides for a Mac run
+# that prefers the room's control-folder originals instead.
+SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 LIVE="${Q11_WATCHDOG:-$HOME/.local/bin/9router-watchdog.sh}"
-PATCHDIR="${Q11_PATCHDIR:-$DRIVE/ai-workforce-dec6-fixes/control}"
+PATCHDIR="${Q11_PATCHDIR:-$SELF_DIR/patches}"
 P1="$PATCHDIR/9router-watchdog-probe-timeout-20261207.patch"
 P2="$PATCHDIR/9router-watchdog-single-run-lock-20261207.patch"
 
