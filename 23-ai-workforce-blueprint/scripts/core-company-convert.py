@@ -1515,6 +1515,10 @@ def do_convert(box):
     receipt.setdefault("retired", [])
     receipt["phase"] = "convert"
     receipt["completed"] = False
+    # A17: the kept agents (the three kept by name, the operator desk) are a
+    # fact about this conversion, not about the retire phase, so the one phase
+    # the updater runs must record them. Check A3 reads exactly this field.
+    receipt["kept"] = [row for row in (plan.get("kept") or []) if row.get("id")]
     if not receipt.get("verdict_before"):
         receipt["verdict_before"] = verdict(state)
     mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
