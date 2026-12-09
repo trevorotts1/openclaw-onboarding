@@ -236,6 +236,66 @@ _zhc_operator_notice() {
     --message "$1 State: $STATE_FILE" >>"$LOG_FILE" 2>&1 || true
 }
 
+# DEC8 WS17-a(2): a box whose interview is complete but whose build never
+# stamped buildCompletedAt (parked, or simply unfinished) used to log one line
+# and exit, every run, for ever -- nobody was told. After ZHC_UNBUILT_NOTICE_HOURS
+# (default 24) this tells the operator ONE line and the owner ONE plain-words
+# line. Each is recorded in .unbuiltNotice.{operatorSentAt,ownerSentAt} only
+# after the send succeeds, so a second run sends nothing and a failed send
+# retries. Never fatal; never touches the build; no chat configured = log only.
+_zhc_unbuilt_notice() {
+  [[ "$(state_get '.interviewComplete')" == "true" ]] || return 0
+  local _hrs="${ZHC_UNBUILT_NOTICE_HOURS:-24}" _now _ref _marker _parked="no" _m _age_h
+  [[ "$_hrs" =~ ^[0-9]+$ ]] || _hrs=24
+  _now="$(date -u +%s)"
+  _marker="$OC_ROOT/workspace/.park/workforce-build.parked"
+  # Earliest known moment the box was waiting: interview done, build started, or parked.
+  _ref="$(jq -r '[(.interviewCompletedAt // empty), (.buildStartedAt // empty)]
+    | map(tostring | sub("\\.[0-9]+"; "") | sub("(Z|[+-][0-9][0-9]:?[0-9][0-9])$"; "") | . + "Z" | (try fromdateiso8601 catch empty))
+    | min // empty' "$STATE_FILE" 2>/dev/null)"
+  if [[ -f "$_marker" ]]; then
+    _parked="yes"
+    _m="$(stat -c %Y "$_marker" 2>/dev/null || stat -f %m "$_marker" 2>/dev/null)"
+    if [[ "$_m" =~ ^[0-9]+$ ]] && { [[ -z "$_ref" ]] || (( _m < _ref )); }; then _ref="$_m"; fi
+  fi
+  [[ "$_ref" =~ ^[0-9]+$ ]] || { log "INFO" "unbuilt-notice: no start time on record -- cannot measure the wait; no notice"; return 0; }
+  _age_h=$(( (_now - _ref) / 3600 ))
+  (( _age_h >= _hrs )) || return 0
+  local _co _op_sent _ow_sent _chat _facts _owner_chat _owner_name
+  # Same one reader the delivery step uses for the owner's name and chat.
+  _facts="$(python3 -B "$SKILL_DIR/scripts/closeout_facts.py" "$STATE_FILE" --json 2>/dev/null || true)"
+  _owner_chat="$(printf '%s' "$_facts" | jq -r '.ownerChat // empty' 2>/dev/null || true)"
+  _owner_name="$(printf '%s' "$_facts" | jq -r '.ownerName // empty' 2>/dev/null || true)"
+  [[ -n "$_owner_name" ]] || _owner_name="there"
+  _co="$(state_get '.companyName')"; [[ -n "$_co" ]] || _co="this box"
+  _op_sent="$(state_get '.unbuiltNotice.operatorSentAt')"
+  _ow_sent="$(state_get '.unbuiltNotice.ownerSentAt')"
+  if [[ -z "$_op_sent" ]]; then
+    _chat="${OPERATOR_CHAT_ID:-}"
+    if [[ -n "$_chat" ]] && command -v openclaw >/dev/null 2>&1 \
+       && openclaw message send --channel telegram --target "$_chat" \
+            --message "ZHC CLOSEOUT WAITING: ${_co} finished the interview ${_age_h}h ago but the build has not finished (buildCompletedAt unset, parked=${_parked}). Closeout cannot start until the build completes. State: $STATE_FILE" \
+            >>"$LOG_FILE" 2>&1; then
+      state_set ".unbuiltNotice = ((.unbuiltNotice // {}) + {\"operatorSentAt\": \"$(now_iso)\"})" || true
+      log "INFO" "unbuilt-notice: operator told once (waiting ${_age_h}h, parked=${_parked})"
+    else
+      log "WARN" "unbuilt-notice: operator line not sent (no chat configured or send failed); will retry next run"
+    fi
+  fi
+  if [[ -z "$_ow_sent" ]]; then
+    if [[ -n "$_owner_chat" && "$_owner_chat" != "0" ]] && command -v openclaw >/dev/null 2>&1 \
+       && openclaw message send --channel telegram --target "$_owner_chat" \
+            --message "Hi ${_owner_name}, your interview is complete, thank you. Your team is still being built, so your celebration and your dashboard are not ready yet. We are on it and will message you here as soon as it is finished." \
+            >>"$LOG_FILE" 2>&1; then
+      state_set ".unbuiltNotice = ((.unbuiltNotice // {}) + {\"ownerSentAt\": \"$(now_iso)\"})" || true
+      log "INFO" "unbuilt-notice: owner told once"
+    else
+      log "WARN" "unbuilt-notice: owner line not sent (no owner chat or send failed); will retry next run"
+    fi
+  fi
+  return 0
+}
+
 # A slot counts delivered only with a non-empty messageId (same rule the sender uses).
 _zhc_slot_delivered() {
   jq -e --argjson n "$1" \
@@ -436,6 +496,10 @@ fi
 build_completed_at=$(state_get '.buildCompletedAt')
 if [[ -z "$build_completed_at" || "$build_completed_at" == "null" ]]; then
   log "INFO" "buildCompletedAt not set yet -- Skill 23 not done; nothing to do"
+  # DEC8 WS17-a(2): never exit silently forever on a finished interview whose
+  # build is parked or unset for more than a day. Tell the operator once and the
+  # owner once (plain words); a second run sends nothing.
+  _zhc_unbuilt_notice
   exit 0
 fi
 

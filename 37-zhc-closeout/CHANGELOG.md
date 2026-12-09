@@ -1,10 +1,41 @@
 # Changelog - Skill 37: ZHC Closeout
-## v13.2.29 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
+## v13.2.31 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
 
 - The registry records `native_audio: false` for `minimax-h3/text-to-video` and `minimax-h3/image-to-video`, and the supplied clip (`ZHC_CELEBRATION_AUDIO_URL`) is empty by default — so a film rendered on those routes lands with no sound track at all. New `scripts/ensure-celebration-sound.sh` MEASURES the produced MP4 with ffmpeg (no audio stream, or peak at/below -50 dB = silent) and, **only when it is silent**, muxes the bundled `assets/celebration-clip.mp3` under the existing picture. The video stream is copied (`-c:v copy`), never re-encoded and never regenerated; the supplied clip is 8 s, inside the H3 15 s reference-audio limit.
 - `run-closeout.sh` `_zhc_stage_send`: measures and supplies sound before every send. That one funnel covers stage one, stage two and `--redeliver`, so a film produced before this step existed is fixed at zero cost on the next send.
 - An **audible** film is left byte-identical (measured, not assumed) — v13.2.28's loudness master and this step therefore never fight: loudness reads the sound that exists, this step only acts when there is none. A silent film that cannot be given sound is logged as an ERROR and named — it is never sent or reported as if it had sound.
 - `scripts/test-celebration-supplied-sound.sh`: 22 checks on real ffmpeg fixtures — no-audio film gets sound, the -91 dB "H3 silent" shape gets sound, the picture codec is unchanged, an audible film is byte-identical, `--check` never writes, a missing clip exits 1 with the original byte-identical, the funnel orders the sound step before the sender, and the bundled clip is audible and inside the 15 s limit. On `main`'s tree 8 of these fail (tool, clip and call site absent) — the test discriminates.
+
+## v13.2.30 - 2026-12-09 - an old status is never read as today's stop; a parked build is never silent (DEC8 WS17-a)
+
+- `closeout-status.sh` marks a status written before the newest `run-closeout.sh`
+  on the box as `STALE (from <date>)`: on the STATUS line, in a NOTE line saying it
+  is not today's stop, and (when `buildCompletedAt` is unset) a TODAY line naming
+  the unfinished build. The old check is still printed; nothing is hidden or
+  written. With no timestamp on record no label is added.
+- `run-closeout.sh`: a box whose interview is complete but whose
+  `buildCompletedAt` is unset (or whose build is parked) for 24 hours or more no
+  longer logs "nothing to do" and exits silently. It tells the operator one line
+  and the owner one plain-words line, each recorded in `.unbuiltNotice` after the
+  send succeeds; a second run sends nothing, a failed send retries. Hours are
+  `ZHC_UNBUILT_NOTICE_HOURS` (default 24). The build state is never touched.
+- New test `scripts/test-closeout-unbuilt-notice.sh`; STALE cases added to
+  `scripts/test-closeout-status.sh`.
+- Handoff: the exact patch that makes the `buildCompletedAt` writer in
+  `resume-workforce-build.sh` count departments the way
+  `migrate-departments-to-ten.py --list-departments` does is in
+  `docs/dec8/WS17-to-WS21-hop4-department-count.patch` (that file is WS21's).
+
+## v13.2.29 - 2026-12-08 - closeout-status names the stop that actually stopped it (DEC8 WS17 row 30)
+
+- `closeout-status.sh` paired a `failed` status with whatever lay in
+  `closeoutBlockReason`, which can be a blocker an earlier run cleared. A failed
+  run now prints its own `closeoutFailureReason`, so the record names the check
+  that stopped it (the operator Mac read `preflight:Telegram` beside a stale
+  `S2: multimodal.enabled…` block reason). Reads only; nothing is written.
+- `scripts/smoke-test-provider-capabilities.sh` no longer writes
+  `closeoutStatus=blocked-provider-mismatch`: FIN-5 makes a probe result a
+  warning, never a stage-one stop. No setting is touched.
 
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 
