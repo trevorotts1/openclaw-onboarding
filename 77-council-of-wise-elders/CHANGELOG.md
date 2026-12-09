@@ -1,4 +1,8 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.90 - 2026-12-09 - G3 lockstep roll for R21 home-delete guard test fix (no behaviour change)
+
+- Version bumped so the R21 test-trap fix in scripts/tests/ensure-cc-access-bypass.test.sh carries the version G3 requires. No functional change.
+
 ## v1.0.89 - 2026-12-07 - the installer no longer fails on Docker boxes or Macs with a removed Node
 
 - Docker client boxes put an npm-global `unzip` shim first on PATH. It ignores `-Z1` and `-p`, so the selected-tree gate saw an archive with no runtime entry and the installer exited 1 on every roll. The gate now reads the archive with python3 zipfile (real `unzip` only if python3 is absent).
