@@ -384,6 +384,7 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         aside = self.root / ".marketing.reconcile-424242"
         shutil.copytree(str(old), str(aside))
         _write(aside / "roles" / "cmo.md", "the client's later edit\n")
+        (self.root / migrate.ASIDE_JOURNAL).write_text(json.dumps([aside.name]))
         before = self._snapshot()
         out = self._run("--apply")
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
@@ -391,6 +392,28 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         self.assertTrue(aside.is_dir())
         self.assertEqual((aside / "roles" / "cmo.md").read_text(), "the client's later edit\n")
         self.assertEqual(self._snapshot(), before, "nothing may be moved or deleted")
+
+    def test_a_client_backup_that_looks_like_an_aside_is_never_deleted(self):
+        """B1: shape alone is not ownership; only journaled asides are this tool's."""
+        for name in (".marketing.reconcile-5", ".Zzz.reconcile-5"):
+            decoy = self.root / name
+            shutil.copytree(str(self.root / "marketing"), str(decoy))
+        # a byte-identical copy whose file mode differs is a different copy too
+        os.chmod(str(self.root / ".marketing.reconcile-5" / "roles" / "cmo.md"), 0o600)
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for name in (".marketing.reconcile-5", ".Zzz.reconcile-5"):
+            self.assertTrue((self.root / name / "roles" / "cmo.md").is_file(), name)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt.get("recovered", []), [])
+
+    def test_compare_trees_sees_a_mode_difference(self):
+        a, b = self.base / "ma", self.base / "mb"
+        for top in (a, b):
+            _write(top / "f.txt", "same\n")
+        os.chmod(str(a / "f.txt"), 0o644)
+        os.chmod(str(b / "f.txt"), 0o600)
+        self.assertEqual(migrate.compare_trees(a, b), ["f.txt (differs)"])
 
 
 if __name__ == "__main__":
