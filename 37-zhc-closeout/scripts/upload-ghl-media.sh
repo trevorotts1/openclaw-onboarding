@@ -85,8 +85,25 @@ fi
 # success; the "skipped-*"/"failed-*" string markers are NOT, so an earlier skip
 # or transient failure is still retried on the next resume.
 if [[ "$(state_get '.ghlMediaUploaded')" == "true" ]]; then
-  log "INFO" "ghl-media: .ghlMediaUploaded already true -- skipping (idempotent; not re-uploading)"
-  exit 0
+  # ORDER 4: a pre-fix run uploaded the celebration video while it was still too
+  # quiet, and the durable GHL link is what a phone plays. Master the local bytes
+  # now; when that brings them into band, un-mark the upload ONCE so this run
+  # re-uploads the mastered video. An in-band upload keeps the ordinary skip; a
+  # master that cannot be verified also keeps the skip (the send path refuses
+  # that file and records the reason, so nothing quiet reaches the client).
+  _ghl_video="$(state_get '.celebrationVideoLocalPath')"
+  _ghl_norm="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+  _ghl_receipt=""; _ghl_rc=1
+  if [[ -n "$_ghl_video" && -s "$_ghl_video" && -f "$_ghl_norm" ]]; then
+    _ghl_receipt="$(bash "$_ghl_norm" "$_ghl_video" 2>&1)"; _ghl_rc=$?
+  fi
+  if (( _ghl_rc == 0 )) && ! grep -q '^status=already-normal' <<< "$_ghl_receipt"; then
+    log "WARN" "ghl-media: the uploaded celebration video was out of band; its local bytes are now mastered -- re-uploading once"
+    state_set '.ghlMediaUploaded = "reupload-audio"'
+  else
+    log "INFO" "ghl-media: .ghlMediaUploaded already true -- skipping (idempotent; not re-uploading)"
+    exit 0
+  fi
 fi
 
 # ---- detection: is GHL/Convert-and-Flow even installed for this client? ----

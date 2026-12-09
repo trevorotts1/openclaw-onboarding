@@ -89,7 +89,9 @@ class H(BaseHTTPRequestHandler):
             return self._j(200, {"code": 200, "data": {"state": "success", "resultJson": json.dumps(
                 {"resultUrls": ["http://%s/out/video.mp4" % self.headers["Host"]]})}})
         if p.startswith("/out/"):
-            d = b"\x00\x00\x00\x18ftypmp42" + b"FAKEMP4" * 4
+            # ORDER 4: the video is mastered to phone loudness before it is
+            # placed, so this mock serves a REAL (quiet) MP4 built by the harness.
+            d = open(os.path.join(WORK, "quiet.mp4"), "rb").read()
             self.send_response(200); self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d); return
         if p.startswith("/hosted/"):
@@ -112,6 +114,16 @@ printf '\x89PNG\r\n\x1a\nFAKEPNGDATA' > "$ORG"
 AUDIO="$BOX/.openclaw/workspace/celebration.wav"
 # 5 s of silence at 8 kHz mono, a real WAV so ffprobe can read a duration.
 ffmpeg -v error -f lavfi -i anullsrc=r=8000:cl=mono -t 5 -y "$AUDIO" >/dev/null 2>&1 || printf 'RIFF' > "$AUDIO"
+
+# ORDER 4: a REAL quiet MP4 for the model's download route. The generator now
+# masters every render to phone loudness, so fake "ftypmp42" bytes are correctly
+# refused by the audio gate.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=navy:s=320x180:r=24:d=3 \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -filter_complex "[1:a]volume=-40dB[a]" -map 0:v -map "[a]" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 96k -shortest \
+  "$WORK/quiet.mp4" >/dev/null 2>&1 || true
+[[ -s "$WORK/quiet.mp4" ]] || { echo "FAIL: could not build the quiet MP4 fixture (ffmpeg missing?)" >&2; exit 1; }
 
 write_state() {  # <mode: refs|norefs|override>
   case "$1" in

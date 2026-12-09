@@ -6442,5 +6442,41 @@
     ]
    }
   }
+ },
+ {
+  "name": "celebration-audio-loudness-guard",
+  "was": "(new, ORDER 4 decision C)",
+  "script": "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/loudness.py",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "tests/unit/test-celebration-audio-loudness.sh",
+     "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "37-zhc-closeout/scripts/generate-celebration-video.sh",
+     "37-zhc-closeout/scripts/send-telegram-celebration.sh",
+     "37-zhc-closeout/scripts/normalize-celebration-audio.sh",
+     "37-zhc-closeout/scripts/loudness.py",
+     "37-zhc-closeout/scripts/upload-ghl-media.sh",
+     "tests/unit/test-celebration-audio-loudness.sh",
+     "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh"
+    ]
+   }
+  }
  }
 ]

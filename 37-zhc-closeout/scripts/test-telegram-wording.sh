@@ -63,8 +63,9 @@ chmod +x "$STUB_BIN/sleep"
 # run_celebration <records-dir> <state-file> [VAR=value ...]
 run_celebration() {
   local rec="$1" state="$2"; shift 2
-  mkdir -p "$rec"
+  mkdir -p "$rec" "$WORK/tmp"
   env -i HOME="$HOME_DIR" PATH="$STUB_BIN:$PATH" \
+    TMPDIR="$WORK/tmp" \
     TELEGRAM_STUB_RECORDS="$rec" \
     ZHC_STATE_FILE="$state" \
     "$@" bash "$CELEB" >/dev/null 2>&1
@@ -120,8 +121,16 @@ ok "no message says 'just above' (no public Command Center link)"
 ok "slot 4 stays open (send-failed, video-deferred) and the notice used slot 40"
 
 # Second run: a real video is present now -> slot 4 sends.
+# ORDER 4: the sender masters the local bytes to phone loudness first, so this
+# must be a REAL video with an audio stream, not stub bytes (fake bytes are
+# correctly refused, which scenario E models deliberately).
 VIDEO="$WORK/celebration.mp4"
-printf 'stub video bytes\n' > "$VIDEO"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=navy:s=320x180:r=24:d=3 \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -filter_complex "[1:a]volume=-30dB[a]" -map 0:v -map "[a]" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 96k -shortest \
+  "$VIDEO" >/dev/null 2>&1 || true
+[[ -s "$VIDEO" ]] || fail "could not build the quiet video fixture (ffmpeg missing?)"
 jq --arg v "$VIDEO" '.celebrationVideoLocalPath = $v' "$STATE_A" > "$STATE_A.tmp" && mv "$STATE_A.tmp" "$STATE_A" \
   || fail "could not stage the video-present state"
 
@@ -174,4 +183,51 @@ if grep -qi 'Browse them all in your account' <<< "$ALL_C"; then
 fi
 ok "the media-library 'Browse them all' line is gone"
 
-echo "✓ Skill 37 celebration messages promise only what is sent (deferred video and link wording; no media-library address)"
+# ---------------------------------------------------------------------------
+# ORDER 4 (decision C): the celebration video must be at normal phone loudness
+# (about -16 LUFS) before it is sent. C/D above prove a quiet-but-real video is
+# mastered and then ships; E proves a file that CANNOT be mastered is refused
+# and the owner is told, never sent a quiet video.
+# ---------------------------------------------------------------------------
+quiet_lufs() {  # <video> -> whole-program integrated LUFS via the shared helper
+  python3 -B "$SCRIPT_DIR/loudness.py" measure "$1" 2>/dev/null | jq -r '.integrated_lufs // empty'
+}
+SHIPPED_LUFS="$(quiet_lufs "$VIDEO")"
+[[ -n "$SHIPPED_LUFS" ]] || fail "could not measure the shipped video (harness broken)"
+awk -v l="$SHIPPED_LUFS" 'BEGIN{exit !(l >= -17 && l <= -15)}' \
+  || fail "the video the owner received is ${SHIPPED_LUFS} LUFS, outside normal phone loudness (-16 +/- 1)"
+ok "the video the owner received is mastered to ${SHIPPED_LUFS} LUFS (normal phone loudness)"
+
+# Control: the harness can SEE a quiet video -- build one and measure it.
+QUIET="$WORK/quiet-proof.mp4"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=navy:s=320x180:r=24:d=3 \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -filter_complex "[1:a]volume=-40dB[a]" -map 0:v -map "[a]" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 96k -shortest \
+  "$QUIET" >/dev/null 2>&1 || true
+QUIET_LUFS="$(quiet_lufs "$QUIET")"
+[[ -n "$QUIET_LUFS" ]] || fail "control video unmeasurable (measurement is broken, not the target)"
+awk -v l="$QUIET_LUFS" 'BEGIN{exit !(l <= -30)}' \
+  || fail "control: a -40 dB fixture measured ${QUIET_LUFS} LUFS, so the gate does not discriminate"
+ok "control: a -40 dB fixture measures ${QUIET_LUFS} LUFS, so the gate discriminates"
+
+# Scenario E: a video that cannot be mastered (fake bytes, no audio) is REFUSED
+# and the owner gets the honest deferred notice; slot 4 stays open.
+STATE_E="$WORK/state-e.json"
+FAKE_VIDEO="$WORK/fake-video.mp4"
+printf 'not really an mp4\n' > "$FAKE_VIDEO"
+jq --arg v "$FAKE_VIDEO" 'del(.messagesDelivered) | .celebrationVideoLocalPath = $v | .celebrationVideoUrl = ""' \
+  "$STATE_A" > "$STATE_E.tmp" && mv "$STATE_E.tmp" "$STATE_E" || fail "could not stage scenario E state"
+REC_E="$WORK/records-e"
+run_celebration "$REC_E" "$STATE_E"
+ALL_E="$(records_text "$REC_E")"
+[[ -n "$ALL_E" ]] || fail "scenario E recorded no messages (harness broken)"
+if grep -q "fake-video" <<< "$ALL_E"; then
+  fail "a video that could not be mastered was still SENT to the owner"
+fi
+ok "a video that cannot be mastered (fake bytes) is NOT sent"
+[[ "$(jq -r '[.messagesDelivered // [] | .[] | select(.n == 4) | .reason] | join(",")' "$STATE_E" 2>/dev/null)" == "audio-not-normal" ]] \
+  || fail "slot 4 not recorded as audio-not-normal after a refused video"
+ok "slot 4 records audio-not-normal and stays open for a real, normalized video"
+
+echo "✓ Skill 37 celebration messages promise only what is sent (deferred video and link wording; no media-library address; video mastered to phone loudness)"

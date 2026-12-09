@@ -409,14 +409,46 @@ elif [[ ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$VIDEO_LOCAL" || ! -s "$V
   log "WARN" "msg 4: celebrationVideoUrl, celebrationVideoLocalPath, and ghlVideoPublicUrl all missing -- skipping"
   failed_messages+=("msg-4-no-url")
 else
-  log "INFO" "msg 4: sending celebration video"
-  if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
-    log "INFO" "msg 4: delivered"
-    sleep 8
-  else
-    record_failed 4 "no-messageId"
-    log "ERROR" "msg 4: FAILED -- continuing"
-    failed_messages+=("msg-4")
+  # ORDER 4 (decision C, 2026-12-08): the celebration video is too quiet on a
+  # phone (mean about -40 dB). Normalize the LOCAL bytes to normal phone
+  # loudness RIGHT BEFORE this send; generation runs the same gate, so this
+  # catches a video rendered before the fix and any --redeliver of one.
+  # Idempotent: a file already in band is not re-encoded. A master that cannot
+  # be measured or verified is NOT sent -- the reason is recorded, never silent.
+  _sendable=1
+  if [[ -n "$VIDEO_LOCAL" && -s "$VIDEO_LOCAL" ]]; then
+    _norm_receipt="$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh" "$VIDEO_LOCAL" 2>&1)"; _norm_rc=$?
+    if (( _norm_rc == 0 )); then
+      log "INFO" "msg 4: audio loudness: $_norm_receipt"
+    else
+      log "ERROR" "msg 4: audio loudness NOT normal -- ${_norm_receipt:-normalizer produced no receipt}; the local video is NOT sent"
+      record_failed 4 "audio-not-normal"
+      failed_messages+=("msg-4-audio-not-normal")
+      VIDEO_LOCAL=""
+      VIDEO=""
+      # The owner still hears what happened: a quiet video is never slipped in,
+      # and the slot stays open so a resume sends the real one.
+      if send_text 40 "🎬 Your celebration video is not ready yet. Everything else below is ready to go."; then
+        log "INFO" "msg 4: deferred-notice delivered after the audio refusal"
+        sleep 4
+      fi
+    fi
+  fi
+  # Local bytes are gone (or never existed here): only a durable GHL public link
+  # can still carry the video, and those bytes were normalized before upload.
+  if [[ ! -s "$VIDEO_LOCAL" && ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$GHL_VIDEO_PUBLIC_URL" || "$GHL_VIDEO_PUBLIC_URL" != https://* ) ]]; then
+    _sendable=0
+  fi
+  if (( _sendable == 1 )); then
+    log "INFO" "msg 4: sending celebration video"
+    if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
+      log "INFO" "msg 4: delivered"
+      sleep 8
+    else
+      record_failed 4 "no-messageId"
+      log "ERROR" "msg 4: FAILED -- continuing"
+      failed_messages+=("msg-4")
+    fi
   fi
 fi
 

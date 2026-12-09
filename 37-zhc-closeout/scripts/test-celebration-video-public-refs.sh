@@ -48,6 +48,19 @@ PROMPTLOG="$WORK/job-prompts.log"    # every prompt the job was given (BU-76)
 : > "$REFLOG"; : > "$UPLOG"; : > "$PROMPTLOG"
 echo "success" > "$MODE_FILE"        # default scenario
 
+# ORDER 4: a REAL quiet MP4 (3 s, 320x180, -40 dB tone) for the model's download
+# route. The generator now masters every render to phone loudness, so fake
+# "ftypmp42" bytes are correctly refused by the audio gate.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=navy:s=320x180:r=24:d=3 \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" \
+  -filter_complex "[1:a]volume=-40dB[a]" -map 0:v -map "[a]" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 96k -shortest \
+  "$WORK/quiet.mp4" 2>/dev/null || true
+if [[ ! -s "$WORK/quiet.mp4" ]]; then
+  echo "FAIL: could not build the quiet MP4 fixture (ffmpeg missing?)" >&2
+  exit 1
+fi
+
 cat > "$WORK/mock.py" <<'PY'
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -134,7 +147,10 @@ class H(BaseHTTPRequestHandler):
                 "state": "success",
                 "resultJson": json.dumps({"resultUrls": ["http://%s/out/video.mp4" % self.headers["Host"]]})}})
         if p.startswith("/out/"):
-            data = b"\x00\x00\x00\x18ftypmp42" + b"FAKEMP4BYTES" * 8
+            # ORDER 4: the rendered video is mastered to phone loudness before it
+            # is placed, so the mock must return a REAL (quiet) MP4, not fake
+            # bytes. Built once by the harness at $WORK/quiet.mp4.
+            data = open(os.path.join(WORK, "quiet.mp4"), "rb").read()
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(len(data)))

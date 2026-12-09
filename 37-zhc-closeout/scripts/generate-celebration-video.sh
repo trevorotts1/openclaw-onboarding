@@ -100,6 +100,31 @@ log() {
   printf '%s [%-5s] step=%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$STEP_LABEL" "$2" >&2
 }
 state_get() { jq -r "$1 // empty" "$STATE_FILE" 2>/dev/null; }
+
+# ORDER 4 (decision C, 2026-12-08): the H3 render had sound but it was too quiet
+# on a phone (mean about -40 dB). Every celebration video is mastered to normal
+# phone loudness (about -16 LUFS) BEFORE it can be sent. Works on the bytes
+# already on disk: no kie.ai call, no credit, no regeneration. Idempotent -- a
+# file already in band is not re-encoded. Failure is reported, never silent: the
+# video is not recorded as a deliverable, and the send path refuses it too.
+_normalize_celebration_audio() {
+  local video="$1" norm out rc
+  norm="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/normalize-celebration-audio.sh"
+  if [[ ! -f "$norm" ]]; then
+    log "ERROR" "audio: normalizer missing at $norm -- the video is NOT placed (un-normalized audio never ships)"
+    state_set '.celebrationAudioNormalized = "failed" | .celebrationAudioReason = "normalize-celebration-audio.sh missing from the skill bundle"'
+    return 1
+  fi
+  out=$(bash "$norm" "$video" 2>&1); rc=$?
+  if (( rc == 0 )); then
+    log "INFO" "audio: $out"
+    state_set --arg r "$out" '.celebrationAudioNormalized = "ok" | .celebrationAudioReceipt = $r'
+    return 0
+  fi
+  log "ERROR" "audio: NOT normal -- ${out:-normalizer produced no receipt}; the video is NOT placed"
+  state_set --arg r "${out:-normalizer produced no receipt}" '.celebrationAudioNormalized = "failed" | .celebrationAudioReceipt = $r'
+  return 1
+}
 # SK1-13: shared, concurrency-safe state_set (portable mkdir-mutex + stale-lock
 # breaker) replaces the former unlocked jq->tmp->mv copy, so a resume-cron write
 # can never lost-update a concurrent run-closeout write. See lib-closeout-state.sh.
@@ -193,7 +218,22 @@ ensure_public_url() {
 _existing_video_url=$(state_get '.celebrationVideoUrl')
 if [[ -n "$_existing_video_url" && "$_existing_video_url" != "null" && -s "$LOCAL_MP4" ]]; then
   log "INFO" "celebration video already produced (url set + $LOCAL_MP4 present) -- skipping regeneration (idempotent; no paid re-spend)"
+  # ORDER 4: a video produced before this fix was never normalized. Its bytes are
+  # on disk, so bringing them to about -16 LUFS costs no credit and no render.
+  _normalize_celebration_audio "$LOCAL_MP4" || exit 1
   exit 0
+fi
+# ORDER 4: a previous run kept the paid render because its master failed. Try
+# the master again on those bytes before any new paid submit. No URL is invented:
+# the local bytes are what the rating gate and the send path use.
+if [[ -s "$LOCAL_MP4.unnormalized" && ! -s "$LOCAL_MP4" ]]; then
+  log "INFO" "audio: retrying the master on the kept paid render $LOCAL_MP4.unnormalized (no new submit)"
+  if mv -f "$LOCAL_MP4.unnormalized" "$LOCAL_MP4" \
+     && _normalize_celebration_audio "$LOCAL_MP4" \
+     && state_set ".celebrationVideoLocalPath = \"$LOCAL_MP4\""; then
+    exit 0
+  fi
+  [[ -s "$LOCAL_MP4" ]] && mv -f "$LOCAL_MP4" "$LOCAL_MP4.unnormalized" 2>/dev/null
 fi
 
 # Skill 74 is required from here on (the idempotent skip above does not need it).
@@ -569,6 +609,22 @@ if [[ ! -s "$LOCAL_MP4" ]]; then
   log "ERROR" "downloaded video file is empty at $LOCAL_MP4"
   exit 1
 fi
+
+# ORDER 4: master the soundtrack to phone loudness on the bytes that are placed
+# as celebrationVideoLocalPath (and later uploaded to GHL), so nothing downstream
+# can carry a quiet video. A file that cannot be normalized or verified is NOT
+# placed as the deliverable; the reason is on the box and the run exits non-zero.
+# The PAID bytes are kept under their own name so the next resume retries the
+# master on them instead of buying a new render (Trevor's rule: this step spends
+# no kie.ai credit and never regenerates a video it already has).
+_normalize_celebration_audio "$LOCAL_MP4" || {
+  if [[ -s "$LOCAL_MP4" ]]; then
+    _unnormalized="$LOCAL_MP4.unnormalized"
+    mv -f "$LOCAL_MP4" "$_unnormalized" 2>/dev/null \
+      && log "WARN" "audio: the paid render is kept at $_unnormalized for the next resume's master; it is never placed or sent as-is"
+  fi
+  exit 1
+}
 
 # Soft-verify it's actually MP4 / ISO Media. We don't fail hard on this
 # because `file` may not be installed on every container - but we log it.
