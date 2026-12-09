@@ -138,7 +138,8 @@ fi
 # command and eval's it, so the redirect is parsed LOCALLY. With a sandbox path
 # that contains spaces (this drive's name does) that redirect is ambiguous and
 # the apply never reaches ssh — a pre-existing quirk of this path, absent on
-# production roots (/data/.openclaw, /Users/<name>), and NOT this order's bug.
+# production roots (the container's /data/.openclaw and a Mac home dir), and
+# NOT this order's bug.
 # The trace prints the fully expanded command before the redirect fails, which
 # is exactly what we need to prove.
 B5="$SANDBOX/r5"
