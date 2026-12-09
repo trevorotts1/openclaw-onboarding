@@ -26,9 +26,11 @@ file it is told to write.
 Paths are compared PATH BY PATH, never "the digest exists somewhere in the
 tree". A digest-anywhere rule reads as green when one of two byte-identical
 files is deleted (the surviving copy carries the same digest), which is the
-false green this tool exists to refuse. A file physically moved by the
-department migration keeps a link at its old path, so a real move still
-verifies: the old path resolves, through the link, to the same bytes.
+false green this tool exists to refuse. A file or folder physically moved by
+the department migration keeps a link at its old path (the migration renames
+the whole specialty folder and links it back), so a real move still verifies:
+the old path resolves, through the link, to the same bytes. A file that
+cannot be read at snapshot or at verify is UNREAD (exit 2), never a pass.
 
 Last line of verify is exactly one of:
 
@@ -81,33 +83,61 @@ def heading_count(path):
         return None
 
 
-def walk_tree(tree):
-    """(dirs, files) for one departments tree.
+def _ancestor_realpaths(root, tree):
+    """Real paths of ``root`` and every parent up to and including ``tree``."""
+    out = {os.path.realpath(str(tree))}
+    cur = Path(root)
+    while True:
+        out.add(os.path.realpath(str(cur)))
+        if cur == tree or cur.parent == cur:
+            return out
+        cur = cur.parent
 
-    ``dirs``: sorted relative directory paths (links included -- a moved folder
+
+def walk_tree(tree):
+    """(dirs, files, walk_errors) for one departments tree.
+
+    ``dirs``: relative directory paths (links included -- a moved folder
     leaves a link at the old path and that path still exists).
-    ``files``: {relative path: {sha256, bytes, sop_headings}}; a file reached
-    through a link is hashed through it, at the path it is reachable at.
+    ``files``: {relative path: {sha256, bytes, sop_headings, unreadable}};
+    a file reached through a link is hashed through it, at the path it is
+    reachable at. Directory links ARE followed (the migration moves whole
+    specialty folders and links them back): without following, every file
+    under a moved folder reads as gone at its old path. A link back to an
+    ancestor is pruned so a cycle cannot loop forever. ``unreadable`` marks
+    a file that could not be read; it is never compared as if it matched.
     """
     tree = Path(tree)
-    dirs, files = [], {}
-    for root, dirnames, filenames in os.walk(str(tree), followlinks=False):
+    dirs, files, walk_errors = [], {}, []
+
+    def _onerror(exc):
+        walk_errors.append(str(exc))
+
+    for root, dirnames, filenames in os.walk(str(tree), followlinks=True,
+                                             onerror=_onerror):
         dirnames.sort()
-        for name in sorted(dirnames):
+        ancestors = _ancestor_realpaths(root, tree)
+        keep = []
+        for name in dirnames:
             p = Path(root) / name
             dirs.append(str(p.relative_to(tree)))
+            if os.path.realpath(str(p)) in ancestors and p.is_symlink():
+                continue  # link back to an ancestor: record it, do not descend
+            keep.append(name)
+        dirnames[:] = keep
         for name in sorted(filenames):
             p = Path(root) / name
             rel = str(p.relative_to(tree))
             try:
                 size = p.stat().st_size
             except OSError:
-                # Unreadable still occupies its path: presence is what matters.
-                files[rel] = {"sha256": None, "bytes": None, "sop_headings": None}
+                files[rel] = {"sha256": None, "bytes": None,
+                              "sop_headings": None, "unreadable": True}
                 continue
-            row = {"bytes": size, "sop_headings": None}
-            if name.split("/")[-1] in RUNTIME_NAMES or any(
-                    part in RUNTIME_NAMES for part in Path(rel).parts[:-1]):
+            row = {"bytes": size, "sop_headings": None, "unreadable": False}
+            runtime = name in RUNTIME_NAMES or any(
+                    part in RUNTIME_NAMES for part in Path(rel).parts[:-1])
+            if runtime:
                 # Runtime file: presence only. It must never vanish; its bytes
                 # change during normal work and a byte comparison would lie.
                 row["sha256"] = None
@@ -116,10 +146,13 @@ def walk_tree(tree):
                     row["sha256"] = sha_file(p)
                 except OSError:
                     row["sha256"] = None
+                    row["unreadable"] = True
             if name.endswith(".md"):
                 row["sop_headings"] = heading_count(p)
+                if row["sop_headings"] is None and not runtime:
+                    row["unreadable"] = True
             files[rel] = row
-    return dirs, files
+    return list(dict.fromkeys(dirs)), files, walk_errors
 
 
 def department_tool():
@@ -187,11 +220,12 @@ def cmd_snapshot(args):
         "trees": {},
     }
     for tree in unique:
-        dirs, files = walk_tree(tree)
+        dirs, files, walk_errors = walk_tree(tree)
         snap["trees"][str(tree)] = {
             "real": str(Path(tree).resolve()),
             "dirs": dirs,
             "files": files,
+            "walk_errors": walk_errors,
         }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -204,12 +238,17 @@ def cmd_snapshot(args):
 
 
 def check_tree(name, before, tree):
-    reasons = []
+    reasons, unread = [], []
     tree = Path(tree)
     if str(tree.resolve()) != before["real"]:
         return ["%s: now resolves to %s, not the tree that was snapshotted (%s)"
-                % (name, tree.resolve(), before["real"])]
-    dirs, files = walk_tree(tree)
+                % (name, tree.resolve(), before["real"])], []
+    if before.get("walk_errors"):
+        unread.append("%s: snapshot itself could not list part of the tree (%s)"
+                      % (name, before["walk_errors"][0]))
+    dirs, files, walk_errors = walk_tree(tree)
+    for err in walk_errors:
+        unread.append("%s: could not list part of the tree: %s" % (name, err))
     now_dirs, now_files = set(dirs), files
     for rel in before["dirs"]:
         if rel not in now_dirs:
@@ -219,6 +258,11 @@ def check_tree(name, before, tree):
             reasons.append("%s: file gone: %s" % (name, rel))
             continue
         now = now_files[rel]
+        if row.get("unreadable") or now.get("unreadable"):
+            # Could not be read on one side: comparing None to None would
+            # read green on a changed file. UNREAD, never a pass.
+            unread.append("%s: unreadable file: %s" % (name, rel))
+            continue
         if row["sha256"] is not None and now["sha256"] is not None \
                 and now["sha256"] != row["sha256"]:
             reasons.append("%s: file changed: %s" % (name, rel))
@@ -232,7 +276,7 @@ def check_tree(name, before, tree):
     if len(now_dirs) < len(before["dirs"]):
         reasons.append("%s: directory count shrank %d -> %d"
                        % (name, len(before["dirs"]), len(now_dirs)))
-    return reasons
+    return reasons, unread
 
 
 def cmd_verify(args):
@@ -255,14 +299,21 @@ def cmd_verify(args):
         if not pairs:
             print("SHRINK-PROOF: UNREAD (no --departments tree is in the snapshot)")
             return 2
-    reasons, files, dirs = [], 0, 0
+    reasons, unread, files, dirs = [], [], 0, 0
     for name, before in pairs:
         if not Path(name).is_dir():
             reasons.append("%s: the tree itself is gone" % name)
             continue
-        reasons.extend(check_tree(name, before, name))
+        rs, un = check_tree(name, before, name)
+        reasons.extend(rs)
+        unread.extend(un)
         files += len(before["files"])
         dirs += len(before["dirs"])
+    if unread:
+        for r in reasons + unread:
+            print("REASON %s" % r)
+        print("SHRINK-PROOF: UNREAD (%d unreadable)" % len(unread))
+        return 2
     if reasons:
         for r in reasons:
             print("REASON %s" % r)

@@ -21,6 +21,10 @@ line are the tool's own.
   s12 a runtime file (MEMORY.md) rewritten between runs is NOT a shrink, but
       deleting it IS
   s13 the tool writes nothing into the tree it reads
+  s14 a whole folder moved with a directory link at the old path (the
+      migration's real shape) is NOT a shrink, exit 0
+  s15 a file that cannot be read at verify is UNREAD, exit 2, never a pass
+  s16 a directory link back to an ancestor terminates and passes unchanged
 
 Python 3 standard library only.
 """
@@ -218,12 +222,57 @@ def test_s13_read_only(tmp):
     check(before == after, "s13 the tool writes nothing into the tree")
 
 
+def test_s14_dir_move_with_link(tmp):
+    import pathlib
+    tree = os.path.join(tmp, "depts")
+    make_tree(pathlib.Path(tree))
+    rc, so, se, out = snap(tmp, tree)
+    src = os.path.join(tree, "marketing-growth", "email")
+    dst = os.path.join(tree, "marketing-growth", "shared", "email")
+    os.makedirs(os.path.dirname(dst))
+    os.rename(src, dst)
+    os.symlink(os.path.relpath(dst, os.path.dirname(src)), src)
+    rc, so, se = run("--verify", "--before", out, "--departments", tree)
+    check(rc == 0 and "NO SHRINK" in so,
+          "s14 a real folder move (dir link at the old path) is not a shrink: "
+          "rc %d %r" % (rc, so.strip().splitlines()[-1]))
+
+
+def test_s15_unreadable_at_verify(tmp):
+    import pathlib
+    tree = os.path.join(tmp, "depts")
+    make_tree(pathlib.Path(tree))
+    rc, so, se, out = snap(tmp, tree)
+    target = pathlib.Path(tree) / "marketing-growth" / "email" / "SOP-A.md"
+    target.write_text("### SOP A\n### SOP B\nchanged\n", encoding="utf-8")
+    os.chmod(str(target), 0)
+    try:
+        rc, so, se = run("--verify", "--before", out, "--departments", tree)
+    finally:
+        os.chmod(str(target), 0o644)
+    check(rc == 2 and "UNREAD" in so,
+          "s15 an unreadable changed file is UNREAD, never a pass: rc %d %r"
+          % (rc, so.strip().splitlines()[-1]))
+
+
+def test_s16_link_cycle(tmp):
+    import pathlib
+    tree = os.path.join(tmp, "depts")
+    make_tree(pathlib.Path(tree))
+    os.symlink(tree, os.path.join(tree, "marketing-growth", "loop"))
+    rc, so, se, out = snap(tmp, tree)
+    rc, so, se = run("--verify", "--before", out, "--departments", tree)
+    check(rc == 0 and "NO SHRINK" in so,
+          "s16 a link cycle terminates and passes unchanged: rc %d" % rc)
+
+
 def main():
     tests = [test_s1_unchanged, test_s2_file_deleted, test_s3_identical_duplicate_deleted,
              test_s4_file_changed, test_s5_sop_sections_dropped, test_s6_directory_removed,
              test_s7_move_with_link, test_s8_added_files, test_s9_other_machine,
              test_s10_not_our_snapshot, test_s11_no_tree, test_s12_runtime_file,
-             test_s13_read_only]
+             test_s13_read_only, test_s14_dir_move_with_link,
+             test_s15_unreadable_at_verify, test_s16_link_cycle]
     with tempfile.TemporaryDirectory() as tmp:
         for test in tests:
             case = os.path.join(tmp, test.__name__)
