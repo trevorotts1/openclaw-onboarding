@@ -152,9 +152,10 @@ except Exception:  # noqa: BLE001
 # siblings may land after this branch (CORE-04/CORE-05): absent, the build takes
 # today's path line for line and registers nothing from core_roster.
 try:
-    from core_roster import roster as _core_roster  # noqa: E402
+    from core_roster import roster as _core_roster, head_display_name as _head_display_name  # noqa: E402
 except Exception:  # noqa: BLE001
     _core_roster = None
+    _head_display_name = None
 try:
     import core_agent_files as _core_agent_files  # noqa: E402
 except Exception:  # noqa: BLE001
@@ -1762,8 +1763,18 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] add-department.sh exited {created.returncode} for "
                   f"'{name}': {tail}", file=sys.stderr)
             continue
+        # The build's own record must carry the same CORE-15 title
+        # add-department.sh just created: this dict feeds SOUL/IDENTITY,
+        # departments.json headTitle and the legacy-lane factory for any
+        # agent add-department did not already register. Never "Head of".
+        # globals().get: AST-exec'd test surfaces may not carry the import.
+        _hdn = globals().get("_head_display_name")
+        if _hdn is not None:
+            _head_title = _hdn(name, given or None)
+        else:
+            _head_title = "Head Of %s - %s" % (name, given) if given else "Head Of %s" % name
         selected_departments[slug] = {"name": name, "emoji": "\U0001f4c1",
-                                      "head": f"Head of {name}", "description": sentence}
+                                      "head": _head_title, "description": sentence}
         departments_config[slug] = {"enabled": True, "name": name, "activities": sentence,
                                     "kpis": "", "tools": "", "challenges": ""}
         records.append({"name": name, "outcome": "created", "department": slug})

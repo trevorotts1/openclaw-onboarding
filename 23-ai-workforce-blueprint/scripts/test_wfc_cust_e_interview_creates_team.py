@@ -101,7 +101,15 @@ def build_surface():
               and all(isinstance(t, ast.Name) for t in n.targets)
               and all(t.id in ("CANONICAL_ID_ALIASES", "CANONICAL_VARIANT_SLUGS",
                                "_CUSTOM_STOPWORDS") for t in n.targets)]
-    ns = {"os": os, "re": re, "json": json, "sys": sys, "subprocess": subprocess}
+    # Mirror build-workforce.py's guarded core_roster import: the real
+    # head_display_name when core_roster.py is importable, else None (the
+    # builder's own fallback then computes the same CORE-15 title).
+    try:
+        from core_roster import head_display_name as _hdn
+    except Exception:  # noqa: BLE001
+        _hdn = None
+    ns = {"os": os, "re": re, "json": json, "sys": sys, "subprocess": subprocess,
+          "_head_display_name": _hdn}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "builder", "exec"), ns)
     ns["__file__"] = str(BUILDER)
     return ns
@@ -231,6 +239,11 @@ def run_case(home: Path, names_answer: str | None, expect_head: str, title: str)
 
     created = [r for r in records if r.get("outcome") == "created"]
     check(f"{title}: the team is created (not routed, not failed)", len(created) == 1)
+    # The build's own record feeds SOUL/IDENTITY, departments.json headTitle
+    # and any later agent factory: it must carry the same CORE-15 title, never
+    # the old "Head of <name>" with the owner's given name dropped.
+    check(f"{title}: the build record carries {expect_head}",
+          (selected.get(TEAM_SLUG) or {}).get("head") == expect_head)
 
     folder = home / ".openclaw" / "workspace" / "departments" / TEAM_SLUG
     check(f"{title}: the department folder exists on the box", folder.is_dir())
