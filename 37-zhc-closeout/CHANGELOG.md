@@ -1,4 +1,11 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
+
+- The H3 celebration video came back with sound but far too quiet on a phone (mean about -40 dB). New `scripts/normalize-celebration-audio.sh` masters the audio to **-16 LUFS integrated** (peak -1.5 dBTP) with a two-pass EBU R128 `loudnorm`, re-measures the result with `ebur128`, and **refuses to replace the original** when the result lands outside -17.5..-14.5 LUFS. The video stream is copied (`-c:v copy`), never re-encoded. Idempotent by measurement, so an already-loud file is left alone.
+- `scripts/generate-celebration-video.sh`: normalizes a fresh render before it is used, and also normalizes on the already-produced idempotent skip -- the zero-cost backfill for the video that was already shipped too quiet. `scripts/send-telegram-celebration.sh` normalizes before slot 4 is sent (so `--redeliver` of an old render is covered). `scripts/upload-ghl-media.sh` normalizes before the durable public link is minted.
+- A missing ffmpeg/ffprobe or a file with no audio is reported, not fatal; a measurable render that cannot be brought into band leaves the original bytes untouched and is logged as an error, never as done.
+- `scripts/test-celebration-audio-loudness.sh`: 15 checks. A real quiet fixture (-66.8 LUFS, H.264 + AAC) proves the result is -16.0 LUFS in band, the video stream is unchanged, a second run is a no-op, an unreadable file is refused byte-identically, audio-only files work, and anti-vacuity controls show the pre-fix tree fails every assertion. `scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh` keeps every call present and ordered before its use.
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
