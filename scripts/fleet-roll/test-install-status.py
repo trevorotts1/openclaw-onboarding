@@ -8,7 +8,9 @@ and `end` lines to `<roll>/LEDGER.md`. This script reads those files, read-only,
 verdict per box:
 
   PROVEN-CURRENT  the newest receipt says updated/already-current, it carries no failed job and no
-                  failed reason, and its LEDGER end line carries no failed run for the pin
+                  failed reason, its box job re-reads rc=0, and its LEDGER end line re-reads as the
+                  same green outcome with no failed updater run. Anything that cannot be re-read
+                  (no job, no rc, no end line, updater_rc=None) is UNPROVEN, never a pass
   UNPROVEN        a green receipt whose own facts contradict it (a box job that did not exit 0, a
                   job timeout, a Command Center pre-merge that was blocked) or that leaves its
                   updater run unproven. A green that cannot be re-read is not a pass
@@ -60,7 +62,11 @@ def verdict(rec, end_line):
     last = rec.get("last_failed") or []
     job_rc = str(job.get("rc", "")) if isinstance(job, dict) else ""
     premerge = str(job.get("cc_premerge", "")) if isinstance(job, dict) else ""
-    run_failed = "updater_rc=" in end_line and "updater_rc=0" not in end_line and "updater_rc=None" not in end_line
+    # ponytail: fail closed. Real end lines never carry updater_rc=0 (0/45 surveyed),
+    # so proven needs an end line re-reading as this same green outcome, not updater_rc=0 text.
+    fields = end_line.split("\t") if end_line else []
+    end_outcome = fields[4].split()[0] if len(fields) > 4 and fields[4].split() else ""
+    run_failed = bool(end_line) and "updater_rc=" in end_line and "updater_rc=0" not in end_line
     if outcome in RED:
         return "RED", outcome + ("; " + failed[0] if failed else "")
     if outcome not in GREEN:
@@ -74,6 +80,12 @@ def verdict(rec, end_line):
         why.append("Command Center pre-merge blocked")
     if last:
         why.append("last attempt: " + str(last[0]))
+    if job_rc != "0":
+        why.append("box job rc cannot be re-read as 0 (rc=%r)" % (job_rc or "missing"))
+    if not end_line:
+        why.append("no LEDGER end line to re-read")
+    elif end_outcome != outcome:
+        why.append("LEDGER end line outcome %r does not re-read as %r" % (end_outcome or "missing", outcome))
     if run_failed:
         why.append("the roll's end line shows the updater did not exit 0")
     if why:

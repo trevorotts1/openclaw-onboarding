@@ -36,9 +36,16 @@ class Box(unittest.TestCase):
         (d / "receipts" / ("%s.json" % slug)).write_text(json.dumps(receipt), encoding="utf-8")
         lines = ["# LEDGER"] + ["\t".join([name, slug] + l) for l in (ledger_lines or [])]
         if ledger_lines is None:
-            lines.append("\t".join([name, slug, "verify", "2026-12-08T13:53:18Z",
-                                    "claim_gate=CURRENT gateway=200 cc=1 updater_rc=0"]))
-        (d / "LEDGER.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            outcome = str(receipt.get("outcome") or "already-current")
+            lines.append("\t".join([name, slug, "end", "2026-12-08T13:53:18Z",
+                                    outcome + " claim_gate=CURRENT gateway=200 cc=1 updater_rc=0"]))
+        ledger = d / "LEDGER.md"
+        body = "\n".join(lines[1:]) + ("\n" if len(lines) > 1 else "")
+        if ledger.exists():
+            with ledger.open("a", encoding="utf-8") as f:
+                f.write(body)
+        else:
+            ledger.write_text("# LEDGER\n" + body, encoding="utf-8")
 
     def run_tool(self, boxes):
         r = subprocess.run([sys.executable, str(TOOL), "--rolls", str(self.rolls), "--boxes", boxes],
@@ -111,6 +118,32 @@ class Box(unittest.TestCase):
         rc, out = self.run_tool("box-a,box-b,box-c")
         self.assertEqual(rc, 1, out)
         self.assertIn("2 proven, 1 unproven, 0 red, 0 no-receipt", out)
+
+    def test_a_green_with_no_job_or_end_line_is_unproven_not_proven(self):
+        self.roll("r1", "box-a", {"outcome": "already-current", "failed": [],
+                                 "end_utc": "2026-12-08T01:00:00Z"}, ledger_lines=[])
+        rc, out = self.run_tool("box-a")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNPROVEN", out)
+        self.assertIn("cannot be re-read", out)
+
+    def test_a_green_whose_end_line_disagrees_is_unproven_not_proven(self):
+        self.roll("r1", "box-a", {"outcome": "updated", "failed": [], "job": {"rc": "0"},
+                                 "end_utc": "2026-12-08T01:00:00Z"},
+                  ledger_lines=[["end", "2026-12-08T01:00:00Z", "needs-fix claim_gate=BEHIND"]])
+        rc, out = self.run_tool("box-a")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNPROVEN", out)
+        self.assertIn("does not re-read", out)
+
+    def test_a_green_with_updater_rc_none_is_unproven_not_proven(self):
+        self.roll("r1", "box-a", {"outcome": "already-current", "failed": [], "job": {"rc": "0"},
+                                 "end_utc": "2026-12-08T01:00:00Z"},
+                  ledger_lines=[["end", "2026-12-08T01:00:00Z", "already-current updater_rc=None"]])
+        rc, out = self.run_tool("box-a")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNPROVEN", out)
+        self.assertIn("did not exit 0", out)
 
     def test_a_missing_rolls_folder_is_usage_error_not_a_verdict(self):
         r = subprocess.run([sys.executable, str(TOOL), "--rolls", str(self.rolls / "nope"),
