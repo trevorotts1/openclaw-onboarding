@@ -82,8 +82,17 @@ USAGE:
   python3 guard-department-runtime-parity.py
   python3 guard-department-runtime-parity.py --db /path/to/mission-control.db \\
       --config /path/to/openclaw.json
+  python3 guard-department-runtime-parity.py --state /path/to/.workforce-build-state.json
   python3 guard-department-runtime-parity.py --json
   python3 guard-department-runtime-parity.py --quiet
+
+CORE-06 (rosterModel == "core-v1"): when the build state carries the marker,
+a workspaces row also PASSES when its `workspaces.department_group` leads to
+a registered department head (``dept-<department_group>``; ``general``
+resolves to ``dept-general-task``). A row with no department_group, or one
+outside the shipped eleven, is a custom row and still needs its own agent.
+The two passes are counted separately ("N by own agent, M by department
+head"). With no marker every line of the behaviour below is unchanged.
 
 EXIT CODES:
   0 — every department (workspaces row) has a matching runtime entry, or
@@ -198,6 +207,101 @@ def _slugify(raw):
     s = re.sub(r"[^a-z0-9-]", "", s)
     return s
 
+
+# ── CORE-06: the core-v1 roster marker and its department-head map ───────────
+# Shipped next to this guard in both the repository and an installed skills
+# tree. Read-only: a missing/unreadable table is NOT an error, it just means no
+# row can ever pass "by department head" (fail-closed, never a widened hole).
+_GROUPS_JSON = Path(__file__).resolve().parent.parent.parent / "23-ai-workforce-blueprint" / "department-groups.json"
+
+# The build state candidate list mirrors materialize-dept-agents.sh /
+# department-floor.py: the fs-vs-config workspace resolution both use.
+_BUILD_STATE_NAME = ".workforce-build-state.json"
+_BUILD_STATE_CANDIDATES = (
+    "/data/.openclaw/workspace/" + _BUILD_STATE_NAME,
+    "~/.openclaw/workspace/" + _BUILD_STATE_NAME,
+)
+
+def read_build_state(explicit=None, config_path=None):
+    """The parsed .workforce-build-state.json, or {} when there is none.
+
+    ``explicit`` comes from --state. With no file the caller sees no marker and
+    every existing code path behaves exactly as before. Search order: the
+    explicit path, then <dirname(config)>/workspace/.workforce-build-state.json
+    (so a non-standard OC_ROOT whose config the caller already handed us is
+    covered), then the two platform defaults.
+    """
+    if explicit:
+        candidates = (explicit,)
+    else:
+        from_config = (os.path.join(os.path.dirname(os.path.abspath(config_path)),
+                                    "workspace", _BUILD_STATE_NAME)
+                       if config_path else None)
+        candidates = tuple(c for c in (from_config,) + _BUILD_STATE_CANDIDATES if c)
+    for cand in candidates:
+        path = os.path.expanduser(cand) if isinstance(cand, str) else cand
+        if path and os.path.isfile(path):
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                return data if isinstance(data, dict) else {}
+            except (OSError, json.JSONDecodeError):
+                return {}
+    return {}
+
+def is_core_v1(build_state):
+    """CORE-06: True only when the build state carries rosterModel == 'core-v1'."""
+    return isinstance(build_state, dict) and build_state.get("rosterModel") == "core-v1"
+
+def load_core_head_map(groups_json=None):
+    """department -> head agent id for the shipped eleven, or {} when unreadable.
+
+    Keyed on the department id AND on every spelling of its label a Command
+    Center row may carry in ``workspaces.department_group`` (raw label and its
+    canonical slug), so 'Marketing & Growth', 'Marketing and Growth'-style
+    variants and the bare id all resolve to the same head. ``general`` resolves
+    to ``dept-general-task`` through the table itself, with the literal
+    fallback below covering a table that is missing.
+    """
+    path = Path(groups_json) if groups_json else _GROUPS_JSON
+    try:
+        table = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    depts = table.get("departments") if isinstance(table, dict) else None
+    if not isinstance(depts, dict):
+        return {}
+    heads = {}
+    for dept_id, row in depts.items():
+        if not isinstance(row, dict):
+            continue
+        head = str(row.get("agent") or "dept-%s" % dept_id).strip().lower()
+        if not head:
+            continue
+        heads[str(dept_id).strip().lower()] = head
+        label = str(row.get("label") or "").strip()
+        if label:
+            heads.setdefault(label.lower(), head)
+            canon = canonical_dept_slug(label)
+            if canon:
+                heads.setdefault(canon, head)
+        canon_id = canonical_dept_slug(dept_id)
+        if canon_id:
+            heads.setdefault(canon_id, head)
+    heads.setdefault("general", "dept-general-task")
+    return heads
+
+def head_agent_for_group(department_group, head_map):
+    """The registered head id a ``department_group`` resolves to, or None.
+
+    None means the row is CUSTOM (empty group, or a group outside the shipped
+    eleven) and therefore still needs its own agent -- the gate is never
+    widened for a client's own department.
+    """
+    group = str(department_group or "").strip().lower()
+    if not group:
+        return None
+    return head_map.get(group) or head_map.get(canonical_dept_slug(group))
 
 def candidate_variants(workspace_slug, agent_name=None, agent_role=None):
     """Ordered candidate runtime ids for one department, exactly mirroring the
@@ -341,9 +445,14 @@ def load_departments(db_path):
 
         has_archived = "archived_at" in ws_cols
         has_sort_order = "sort_order" in ws_cols
+        # CORE-06: the Command Center's ten-department grouping column (present
+        # on every current schema; absent on an old DB -> every row is treated
+        # as custom, exactly today's behaviour).
+        has_group = "department_group" in ws_cols
         select_cols = (["id", "name", "slug"]
                        + (["archived_at"] if has_archived else [])
-                       + (["sort_order"] if has_sort_order else []))
+                       + (["sort_order"] if has_sort_order else [])
+                       + (["department_group"] if has_group else []))
         rows = conn.execute(f"SELECT {', '.join(select_cols)} FROM workspaces").fetchall()
 
         # Schema-tolerant join to the DASHBOARD's `agents` table (NOT openclaw.json
@@ -401,6 +510,7 @@ def load_departments(db_path):
             "slug": slug,
             "name": name,
             "agents": agents_by_ws.get(ws_id, []),
+            "department_group": (row["department_group"] if has_group else None),
         })
     return True, departments, None, excluded
 
@@ -417,8 +527,17 @@ def canonical_agent_ids(agent_ids):
     return {c for c in (canonical_dept_slug(i) for i in agent_ids) if c}
 
 
-def check_parity(departments, agent_ids):
-    """Returns (checked_count, mismatches: list[dict])."""
+def check_parity(departments, agent_ids, core_head_map=None):
+    """Returns (checked_count, mismatches: list[dict]).
+
+    ``core_head_map`` is CORE-06's department -> head id map, and is ONLY
+    non-None when the build state says rosterModel == 'core-v1'. In that mode a
+    row also passes when its ``department_group`` resolves to a registered
+    department head; that outcome is recorded on the department dict as
+    ``_match = "department-head:<id>"`` (``"own-agent"`` otherwise), so main()
+    can report the two counts separately. With None (no marker -- every box
+    today) the returned mismatches and every printed line are unchanged.
+    """
     canon_ids = canonical_agent_ids(agent_ids)
     checked = 0
     mismatches = []
@@ -435,13 +554,26 @@ def check_parity(departments, agent_ids):
                 break
         if not matched and canonical_dept_slug(d["slug"]) in canon_ids:
             matched = True  # SHR002: registered id is an alias of the board slug
-        if not matched:
-            mismatches.append({
-                "id": d["id"],
-                "slug": d["slug"],
-                "name": d["name"],
-                "variants_tried": variants_tried,
-            })
+        if matched:
+            d["_match"] = "own-agent"
+            continue
+        if core_head_map:
+            head = head_agent_for_group(d.get("department_group"), core_head_map)
+            head_canon = canonical_dept_slug(head) if head else ""
+            if head and (head in agent_ids or (head_canon and head_canon in canon_ids)):
+                d["_match"] = "department-head:%s" % head
+                continue
+        d["_match"] = None
+        row = {
+            "id": d["id"],
+            "slug": d["slug"],
+            "name": d["name"],
+            "variants_tried": variants_tried,
+        }
+        if core_head_map:
+            # CORE-06 mode only: name the grouping the row could not satisfy.
+            row["department_group"] = d.get("department_group")
+        mismatches.append(row)
     return checked, mismatches
 
 
@@ -457,6 +589,11 @@ def main(argv=None):
     ap.add_argument("--config", help="path to openclaw.json "
                                      "(default: auto-detect OC_ROOT/openclaw.json)")
     ap.add_argument("--oc-root", help="override OC_ROOT for --config auto-detection")
+    ap.add_argument("--state", help="path to .workforce-build-state.json "
+                                     "(default: /data/.openclaw/workspace/ then ~/.openclaw/workspace/). "
+                                     "CORE-06: rosterModel == 'core-v1' enables the department-head pass")
+    ap.add_argument("--groups-json", help="path to department-groups.json "
+                                          "(default: this guard's sibling 23-ai-workforce-blueprint copy)")
     ap.add_argument("--quiet", action="store_true", help="one-line PASS summary instead of the full report")
     ap.add_argument("--json", action="store_true", help="emit a machine-readable report to stdout")
     args = ap.parse_args(argv)
@@ -469,6 +606,7 @@ def main(argv=None):
     # --json is the contract run-full-install.sh Phase 6e2 parses. Every exit
     # path must emit parseable JSON under it -- a plain-text line here reaches
     # that caller as "<unparseable guard output>".
+    core_counts = {}
     def _emit_json(checked, mismatches, note=None):
         payload = {
             "checked": checked,
@@ -478,6 +616,7 @@ def main(argv=None):
         }
         if note:
             payload["note"] = note
+        payload.update(core_counts)
         print(json.dumps(payload, indent=2))
 
     if not found_db:
@@ -505,6 +644,13 @@ def main(argv=None):
             print(f"{TAG} PASS: {db_note or '0 departments seeded onto the board yet'} -- nothing to reconcile")
         return EX_OK
 
+    # CORE-06: the roster marker decides whether a row may pass through its
+    # department head. No marker -> core_head_map stays None and every count
+    # below is exactly today's.
+    build_state = read_build_state(args.state, config_path)
+    core_v1 = is_core_v1(build_state)
+    core_head_map = load_core_head_map(args.groups_json) if core_v1 else None
+
     ok, agent_ids, cfg_err = load_agent_ids(config_path)
     if not ok:
         print(f"{TAG} FAIL: {len(departments)} department(s) are seeded on the board but "
@@ -515,21 +661,34 @@ def main(argv=None):
                   file=sys.stderr)
         return EX_CONFIG_UNREADABLE
 
-    checked, mismatches = check_parity(departments, agent_ids)
+    checked, mismatches = check_parity(departments, agent_ids, core_head_map=core_head_map)
+
+    by_own = sum(1 for d in departments if d.get("_match") == "own-agent")
+    by_head = sum(1 for d in departments
+                  if str(d.get("_match") or "").startswith("department-head:"))
+    head_rows = [{"department": d["name"],
+                  "head": str(d["_match"]).split(":", 1)[1]}
+                 for d in departments
+                 if str(d.get("_match") or "").startswith("department-head:")]
+    if core_v1:
+        core_counts.update({
+            "roster_model": "core-v1",
+            "by_own_agent": by_own,
+            "by_department_head": by_head,
+            "department_head_matches": head_rows,
+        })
 
     if args.json:
-        print(json.dumps({
-            "checked": checked,
-            "mismatches": mismatches,
-            "excluded": excluded,
-            "ok": not mismatches,
-        }, indent=2))
+        _emit_json(checked, mismatches)
     elif mismatches:
         print(f"{TAG} FAIL: {len(mismatches)}/{checked} department(s) have a board row but NO "
               f"matching OpenClaw runtime entry (no_specialist_runtime class):", file=sys.stderr)
         for m in mismatches:
             tried = ", ".join(m["variants_tried"]) or "(no candidate slug could be derived)"
-            print(f"  ! {m['name']}  (workspace slug={m['slug']!r}, id={m['id']!r})", file=sys.stderr)
+            group = (f", department {m['department_group']!r}"
+                     if core_v1 and "department_group" in m else "")
+            print(f"  ! {m['name']}  (workspace slug={m['slug']!r}, id={m['id']!r}{group})",
+                  file=sys.stderr)
             print(f"      tried: {tried}", file=sys.stderr)
         print(f"{TAG} Add a dept-<slug> entry to openclaw.json agents.list[] for each department "
               f"above (re-run materialize-dept-agents.sh) before this box is fully wired.",
@@ -537,6 +696,10 @@ def main(argv=None):
     else:
         if args.quiet:
             print(f"{TAG} PASS ({checked}/{checked})")
+        elif core_v1:
+            print(f"{TAG} PASS: {checked}/{checked} department(s) covered -- "
+                  f"{by_own} by own agent, {by_head} by department head "
+                  f"(core-v1 roster)")
         else:
             print(f"{TAG} PASS: {checked}/{checked} department(s) have a matching OpenClaw runtime entry")
 
