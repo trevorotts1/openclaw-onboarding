@@ -94,6 +94,7 @@ ALLOWLIST=(
   "tests/unit/cron-owner-chat-guard.test.sh"                      # test assertions against the shim
   "tests/unit/full-update-path-contract.test.sh"                  # negative-assertion tests
   "tests/unit/one-front-door-full-path.test.sh"                   # asserts the shim stays DELETED (OCT4 issue #10)
+  "tests/unit/wfc-box-version-report.test.sh"                    # fixture writes a fake box-side .openclaw/scripts/update-skills.sh (box path, not a repo-script run)
   "tests/unit/fleet-refresh-roll-safety.test.py"                 # asserts the cron heal repoints the legacy URL away
   "update-skills.sh"                                              # root script's own self-heal + LEGACY_UPDATER_PATH_FRAGMENT
 )
