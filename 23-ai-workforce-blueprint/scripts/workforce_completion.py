@@ -160,6 +160,33 @@ def input_digest(state,version=INPUT_DIGEST_VERSION):
         payload={k:state.get(k) for k in INPUT_DIGEST_V1_KEYS}
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
+def _tree_departments_done(state):
+    """DEC8 row B9: 'departments' judged by the TREE on a converted box.
+
+    A converted box (rosterModel=core-v1, the marker core-company-convert writes)
+    still holds the old fine-grained rows in the record while the tree on disk is
+    the ten-department layout, so the record can never read all-done there and
+    buildCompletedAt could never stand. On such a box the departments leg is the
+    tree's own answer (build_completion_report.count, the one reader). Any other
+    box, or any tree that cannot be read, answers None and the record rule above
+    stands unchanged. Read-only.
+    """
+    if state.get('rosterModel') != 'core-v1':
+        return None
+    try:
+        import build_completion_report as report
+    except Exception:  # noqa: BLE001 - a missing helper keeps today's answer
+        return None
+    evidence = state.get('buildArtifactVerification') or {}
+    root = evidence.get('root')
+    if not root:
+        return None
+    try:
+        word, _done, _total, _rows, _reason = report.count(state, Path(root))
+    except Exception:  # noqa: BLE001 - unreadable is never a pass
+        return None
+    return word == 'complete'
+
 def evaluate(state):
     missing=[];checks=state.get('buildChecks') or {};build_id=state.get('buildId')
     for check in REQUIRED_CHECKS:
@@ -171,7 +198,12 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    if not isinstance(depts,list) or not depts or any(not isinstance(d,dict) or d.get('status') not in ('done',) for d in depts):missing.append('departments')
+    record_ok = isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status')=='done' for d in depts)
+    tree_ok = _tree_departments_done(state)
+    if tree_ok is None:
+        if not record_ok:missing.append('departments')
+    elif not tree_ok:
+        missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
     evidence=state.get('buildArtifactVerification') or {}
     if evidence.get('inputDigest')!=input_digest(state,evidence.get('inputDigestVersion',1)):missing.append('changed-inputs')
