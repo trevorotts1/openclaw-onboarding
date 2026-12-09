@@ -1,4 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.28 - 2026-12-09 - celebration videos play at normal phone loudness (ORDER 4 C)
+
+- The MiniMax H3 celebration render came back with sound but about -40 dB mean -- inaudible on a phone. New `scripts/normalize-celebration-audio.sh` two-pass `loudnorm`s the MP4 to -16 LUFS integrated (TP -1.5 dBTP, LRA 11) with the picture stream-copied, an atomic replace only after the result re-measures inside -17.5..-14.5 LUFS, and the original kept on any failure. Idempotent: an in-band file is reported `AUDIO_LOUDNESS_OK` and untouched; silence is `AUDIO_SILENT` (below -70 LUFS, which covers AAC-encoded silence), no audio is `AUDIO_NO_TRACK`, and `--check` measures only (exit 3 out of band).
+- Called on every celebration MP4 before it leaves the box: `generate-celebration-video.sh` right after the bytes are placed, slot 4 of `send-telegram-celebration.sh` (so `--redeliver` fixes an already-rendered quiet video), and `upload-ghl-media.sh` before the durable media-library copy is uploaded. Never fatal; logs its word.
+- New `scripts/test-celebration-audio-loudness.sh` (T1-T7) builds real signals: a ~-37 LUFS video is lifted into band with the picture stream hash unchanged and duration preserved, an in-band file stays byte-identical, silence and no-audio are reported, `--check` writes nothing, the failure path keeps the original byte-for-byte, and all three send paths call the normalizer. Wired into `qc-static`.
+
 ## v13.2.27 - 2026-12-07 - FIN-A review follow-ups (ONB-CLOSEOUT)
 
 - `send-operator-summary.sh` is idempotent per closeout state, not once for ever: the PARTIAL summary and the finished summary each go out once (recorded in `.operatorSummarySentStates`), never twice for the same state. A partial day-one run no longer swallows the finished summary, which lists finalized holds with their best score. A state file that only has the old `.operatorSummarySentAt` still counts as sent.
