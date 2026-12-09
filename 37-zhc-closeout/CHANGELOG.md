@@ -1,3 +1,23 @@
+## v13.2.29 - 2026-12-09 - an old status is never read as today's stop; a parked build is never silent (DEC8 WS17-a)
+
+- `closeout-status.sh` marks a status written before the newest `run-closeout.sh`
+  on the box as `STALE (from <date>)`: on the STATUS line, in a NOTE line saying it
+  is not today's stop, and (when `buildCompletedAt` is unset) a TODAY line naming
+  the unfinished build. The old check is still printed; nothing is hidden or
+  written. With no timestamp on record no label is added.
+- `run-closeout.sh`: a box whose interview is complete but whose
+  `buildCompletedAt` is unset (or whose build is parked) for 24 hours or more no
+  longer logs "nothing to do" and exits silently. It tells the operator one line
+  and the owner one plain-words line, each recorded in `.unbuiltNotice` after the
+  send succeeds; a second run sends nothing, a failed send retries. Hours are
+  `ZHC_UNBUILT_NOTICE_HOURS` (default 24). The build state is never touched.
+- New test `scripts/test-closeout-unbuilt-notice.sh`; STALE cases added to
+  `scripts/test-closeout-status.sh`.
+- Handoff: the exact patch that makes the `buildCompletedAt` writer in
+  `resume-workforce-build.sh` count departments the way
+  `migrate-departments-to-ten.py --list-departments` does is in
+  `docs/dec8/WS17-to-WS21-hop4-department-count.patch` (that file is WS21's).
+
 ## v13.2.28 - 2026-12-08 - closeout-status names the stop that actually stopped it (DEC8 WS17 row 30)
 
 - `closeout-status.sh` paired a `failed` status with whatever lay in
