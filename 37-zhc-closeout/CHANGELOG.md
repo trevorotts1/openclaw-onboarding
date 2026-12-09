@@ -1,4 +1,7 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.33 - 2026-12-09 - Opus QC round 2 (qc4-onb-4284): merge re-stamp after batch #4323
+- Merged `origin/main` (batch #4323, which had independently renumbered skill 37 to v13.2.32) into `dec8/ROW-L6` keeping both sides: main's L7/fleet-sweep and qc-static changes plus this PR's L6 supplied-sound step. Version markers re-bumped to a single v13.2.33 so SKILL.md frontmatter, skill-version.txt and this changelog agree and the G3 bump gate sees the bump.
+
 ## v13.2.32 - 2026-12-09 - Opus QC round 1: durable GHL copy also gets supplied sound (order L6)
 - `upload-ghl-media.sh` now runs `ensure-celebration-sound.sh` BEFORE normalize/upload. Step 5.5 mints the durable public GHL URL before `_zhc_stage_send` runs, and the upload is idempotent, so a silent film uploaded there stayed silent in GHL forever even though the Telegram copy was fixed at send time. Ensure-then-normalize order: silent film receives the bundled clip (video copied), then loudness mastering measures it (-15.4 LUFS, already in band on the fixture).
 - `scripts/test-celebration-supplied-sound.sh`: checks 23-24 (L6-9) pin the upload ordering (ensure < normalize < upload append) and the silent-ERROR path. Total 24/24 local.
