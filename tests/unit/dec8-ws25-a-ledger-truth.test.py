@@ -46,7 +46,7 @@ def check(name, ok, why=""):
 def gh_dumps():
     out = {}
     for repo in ("openclaw-onboarding", "blackceo-command-center", "999-setup"):
-        p = os.path.join(D, repo + ".json")
+        p = os.path.join(D, repo + ".jsonl")
         rows = [json.loads(l) for l in open(p) if l.strip()]
         out[repo] = rows
     return out
