@@ -1,44 +1,40 @@
 #!/usr/bin/env python3
 """WS25-d: the cleanup list, deep pass. DRY RUN ONLY. Prints lists; deletes nothing.
 
-The earlier cleanup-list.py judges 'clean' by the first worktree it finds and
-measures idle on immediate children only. This pass fixes both:
-  - every registered worktree of a lane is checked with git status --porcelain,
-  - idle is the newest mtime of ANY file under the lane.
+Sizes and newest-file times come from the recorded lane-scan.tsv (a full walk of every
+file in every lane, 2026-12-08 7:35 PM to 8:02 PM Eastern; 191 lanes). The expensive
+walk is not repeated: this script re-reads each lane's git worktrees with
+git status --porcelain and rebuilds the lists from the recorded scan, so the result can
+be re-derived cheaply at review time.
 
 Eligibility (addendum Part C 25-d):
-  MERGED  : every PR recorded for the lane's branch reads MERGED (gh dumps, evidence/25a)
+  MERGED  : every PR recorded for the lane's branch reads MERGED (evidence/25d gh dumps)
   clean   : every worktree of the lane returns no line from git status --porcelain
   idle    : newest file mtime >= 6 h before now
   today   : written at or after local 00:00 today -> excluded by name, listed
-Sizes: du -sk. Deleting is Part D line 22 (Trevor's word).
+Sizes: du -sk, recorded in lane-scan.tsv. Deleting is Part D line 22 (Trevor's word).
 """
+import csv
 import json
-import multiprocessing as mp
 import os
 import subprocess
 import time
 
-LANE = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25"
-JOB = "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes"
-LANES = os.path.join(JOB, "lanes")
+LANES = "/Volumes/mac mini m4/Downloads/git trees and automations/ai-workforce-dec6-fixes/lanes"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCAN = os.path.join(HERE, "lane-scan.tsv")
 GHDIR = "/Volumes/mac mini m4/Downloads/git trees and automations/dec8-fixes/lanes/WS25/evidence/25d"
-SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build", ".turbo", "coverage"}
 TODAY = time.mktime(time.strptime(time.strftime("%Y-%m-%d") + " 00:00:00", "%Y-%m-%d %H:%M:%S"))
 
 
-def walk_lane(name):
-    p = os.path.join(LANES, name)
-    mx = 0
-    kb = 0
-    r = subprocess.run(["du", "-sk", p], capture_output=True, text=True)
-    try:
-        kb = int(r.stdout.split("\t")[0])
-    except (IndexError, ValueError):
-        kb = 0
-    stack = [p]
+def repo_roots(lane):
+    """A lane is not itself a git repo: its checkouts are worktree directories inside it.
+    Find every directory under the lane (depth <= 4) that carries a .git file or dir."""
+    base = os.path.join(LANES, lane)
+    roots = []
+    stack = [(base, 0)]
     while stack:
-        cur = stack.pop()
+        cur, depth = stack.pop()
         try:
             it = os.scandir(cur)
         except OSError:
@@ -47,29 +43,49 @@ def walk_lane(name):
             for e in it:
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if e.name not in SKIP:
-                            stack.append(e.path)
-                    else:
-                        t = e.stat(follow_symlinks=False).st_mtime
-                        if t > mx:
-                            mx = t
+                        if e.name in (".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build", "target"):
+                            continue
+                        stack.append((e.path, depth + 1))
                 except OSError:
                     pass
-    wts = []
-    brs = set()
-    r = subprocess.run(["git", "--no-optional-locks", "-C", p, "worktree", "list", "--porcelain"],
-                       capture_output=True, text=True)
-    for line in r.stdout.splitlines():
-        if line.startswith("worktree "):
-            wts.append(line[10:])
-        elif line.startswith("branch "):
-            brs.add(line[7:].replace("refs/heads/", ""))
-    status = []
+        if depth <= 4 and (os.path.isdir(os.path.join(cur, ".git")) or os.path.isfile(os.path.join(cur, ".git"))):
+            roots.append(cur)
+    return roots
+
+
+def git_status(lane):
+    """Only worktrees whose path is inside THIS lane count. git worktree list reports the
+    whole clone, and one clone serves many lanes; counting a sibling lane's worktree here
+    would borrow its branch and its dirty files."""
+    base = os.path.join(LANES, lane)
+    wts, brs = [], []
+    for root in repo_roots(lane):
+        r = subprocess.run(["git", "--no-optional-locks", "-C", root, "worktree", "list", "--porcelain"],
+                           capture_output=True, text=True, timeout=300)
+        cur = None
+        for line in r.stdout.splitlines():
+            if line.startswith("worktree "):
+                cur = line[9:]
+            elif line.startswith("branch ") and cur is not None:
+                if cur == base or cur.startswith(base + os.sep):
+                    wts.append(cur)
+                    brs.append(line[7:].replace("refs/heads/", ""))
+    n_unt = n_mod = 0
+    seen = set()
     for wt in wts:
-        rs = subprocess.run(["git", "--no-optional-locks", "-C", wt, "status", "--porcelain"],
-                            capture_output=True, text=True)
-        status.append({"path": wt, "lines": [x for x in rs.stdout.splitlines() if x.strip()]})
-    return {"lane": name, "kb": kb, "newest": int(mx), "worktrees": wts, "status": status, "branches": sorted(brs)}
+        if wt in seen:
+            continue
+        seen.add(wt)
+        if not os.path.isdir(wt):
+            continue
+        rs = subprocess.run(["git", "--no-optional-locks", "-C", wt, "status", "--porcelain", "--untracked-files=all"],
+                            capture_output=True, text=True, timeout=300)
+        for l in rs.stdout.splitlines():
+            if l.startswith("??"):
+                n_unt += 1
+            elif l.strip():
+                n_mod += 1
+    return sorted(seen), sorted(set(brs)), n_unt, n_mod
 
 
 def main():
@@ -82,35 +98,29 @@ def main():
             if not line.strip():
                 continue
             r = json.loads(line)
-            br = r.get("headRefName", "")
-            if br:
-                merged.setdefault(br, []).append((repo, r["number"], r["state"]))
+            merged.setdefault(r.get("headRefName", ""), []).append((repo, r["number"], r["state"]))
 
-    names = sorted(n for n in os.listdir(LANES) if os.path.isdir(os.path.join(LANES, n)))
-    with mp.Pool(8) as pool:
-        rows = pool.map(walk_lane, names, chunksize=1)
-
+    rows = list(csv.DictReader(open(SCAN), delimiter="\t"))
     now = time.time()
-    tier_a, tier_b, excluded_today, open_or_nopr = [], [], [], []
+    tier_a, tier_b, today, open_or_nopr = [], [], [], []
     for r in rows:
-        if r["newest"] >= TODAY:
-            excluded_today.append(r)
-            continue
-        prs = []
-        for b in r["branches"]:
-            for (repo, num, state) in merged.get(b, []):
-                prs.append((repo, num, state, b))
-        merged_all = bool(prs) and all(p[2] == "MERGED" for p in prs)
-        dirty = any(s["lines"] for s in r["status"])
-        idle = (now - r["newest"]) / 3600.0
-        rec = {"lane": r["lane"], "kb": r["kb"], "idle_h": round(idle, 1),
-               "newest": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(r["newest"])),
-               "prs": sorted({"%s#%s:%s" % (p[0], p[1], p[2]) for p in prs}),
-               "dirty": dirty, "untracked": sum(1 for s in r["status"] for l in s["lines"] if l.startswith("??")),
-               "modified": sum(1 for s in r["status"] for l in s["lines"] if not l.startswith("??"))}
-        if merged_all and idle >= 6 and not dirty:
+        lane = r["lane"]
+        newest = int(r["newest_epoch"])
+        kb = int(r["du_kb"]) if r["du_kb"] else int(int(r["app_bytes"]) / 1024)
+        wts, brs, n_unt, n_mod = git_status(lane)
+        prs = sorted({"%s#%s:%s" % (rp, num, st) for b in brs for (rp, num, st) in merged.get(b, [])})
+        no_pr_branches = [b for b in brs if not merged.get(b)]
+        all_merged = bool(prs) and all(p.endswith(":MERGED") for p in prs) and not no_pr_branches
+        idle = (now - newest) / 3600.0
+        rec = {"lane": lane, "kb": kb, "idle_h": round(idle, 1),
+               "newest": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(newest)),
+               "prs": prs, "untracked": n_unt, "modified": n_mod, "worktrees": len(wts),
+               "no_pr_branches": no_pr_branches}
+        if newest >= TODAY:
+            today.append(rec)
+        elif all_merged and idle >= 6 and n_unt == 0 and n_mod == 0:
             tier_a.append(rec)
-        elif merged_all and idle >= 6:
+        elif all_merged and idle >= 6:
             tier_b.append(rec)
         else:
             open_or_nopr.append(rec)
@@ -118,15 +128,16 @@ def main():
     def dump(title, rows_):
         print("\n== %s (%d lanes, %.2f GB)" % (title, len(rows_), sum(x["kb"] for x in rows_) / 1048576.0))
         for x in sorted(rows_, key=lambda y: -y["kb"]):
-            print("  %-28s %9.1f MB  idle %5.1f h  %s  %s" % (
-                x["lane"], x["kb"] / 1024.0, x["idle_h"], x["newest"], ",".join(x["prs"])))
+            extra = (" local-branch-no-PR: " + ",".join(x["no_pr_branches"])) if x["no_pr_branches"] else ""
+            print("  %-28s %9.1f MB  idle %5.1f h  %-19s unt %-4d mod %-4d %s%s" % (
+                x["lane"], x["kb"] / 1024.0, x["idle_h"], x["newest"], x["untracked"], x["modified"], ",".join(x["prs"]), extra))
 
     print("WS25-d CLEANUP LIST (dry run; nothing deleted). lanes read: %d" % len(rows))
     dump("LIST 1 merged + clean + idle >=6h (eligible)", tier_a)
     dump("LIST 2 merged + idle but NOT clean - HELD by the .hygiene-keep rule", tier_b)
-    dump("EXCLUDED - written today", excluded_today)
-    print("\nELIGIBLE IF TREVOR SAYS GO: %.2f GB" % (sum(x["kb"] for x in tier_a) / 1048576.0))
-    print("HELD: %.2f GB" % (sum(x["kb"] for x in tier_b) / 1048576.0))
+    dump("EXCLUDED - written today", today)
+    print("\nELIGIBLE IF TREVOR SAYS GO: %.2f GB over %d lanes" % (sum(x["kb"] for x in tier_a) / 1048576.0, len(tier_a)))
+    print("HELD: %.2f GB over %d lanes" % (sum(x["kb"] for x in tier_b) / 1048576.0, len(tier_b)))
     print("Deleting is Part D line 22. Nothing was deleted by this script.")
 
 
