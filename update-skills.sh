@@ -6461,6 +6461,27 @@ oc_migrate_departments_to_ten() {
     fi
 
     rc=0
+    # WS20-d one-time adoption: a box updated before this fix kept one shared
+    # receipt in the logs folder. When it records THIS tree and this tree has no
+    # receipt yet, copy it in, so the pending job it names is retried on this
+    # very update instead of waiting for the next apply. Only a completed APPLY
+    # receipt is adopted (a refused run moved nothing and needs no receipt).
+    _r6_legacy="${OC_CONFIG:-$HOME/.openclaw}/logs/migrate-departments-to-ten.receipt"
+    if [ ! -f "$tree/.migrate-departments-to-ten.receipt" ] && [ -f "$_r6_legacy" ]; then
+      python3 - "$_r6_legacy" "$tree/.migrate-departments-to-ten.receipt" "$tree" <<'PY' 2>/dev/null || true
+import json, os, shutil, sys
+src, dst, tree = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.loads(open(src, encoding="utf-8").read())
+except (OSError, ValueError):
+    raise SystemExit(0)
+if not isinstance(data, dict) or data.get("mode") != "apply" or data.get("refused"):
+    raise SystemExit(0)
+if os.path.realpath(str(data.get("departmentsRoot") or "")) != os.path.realpath(tree):
+    raise SystemExit(0)
+shutil.copyfile(src, dst)
+PY
+    fi
     out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
