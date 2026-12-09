@@ -179,7 +179,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("SKIPPED", r.stdout)
 
-        e = dict(os.environ, TRANSCRIPTS_DRIVE_DIR=self.dest, HOME=self.root)
+        e = dict(os.environ, TRANSCRIPTS_DRIVE_DIR=self.dest, HOME=self.root, PORTABLE_GIT_ROOT=self.root)
         r = subprocess.run(["bash", SH], capture_output=True, text=True, env=e)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.exists(os.path.join(self.dest, "claude", "-Users-x", "s1.jsonl")))
