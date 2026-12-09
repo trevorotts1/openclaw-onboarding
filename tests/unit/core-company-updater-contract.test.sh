@@ -189,6 +189,28 @@ PY
   && ok "consolidated with exit 4: no apply, surfaced (warning='${warned:-none}' record='${recorded:-none}')" \
   || bad "consolidated with exit 4 was swallowed (applied=$applied warning='${warned:-none}' record='${recorded:-none}')"
 
+# ---- APPLY branch: a success word with a non-zero exit is failed ----------
+# The plan said work (exit 1); the apply printed a success word but exited 4.
+# That must be a failed record plus a warning, never a clean "consolidated".
+for pair in "full:consolidated" "add:added" "full:retired"; do
+  amode="${pair%%:*}"; aword="${pair##*:}"
+  : > "$T/fake.log"
+  OUT="$(run_updater "$amode" FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD="$aword" FAKE_APPLY_RC=4)"
+  warned="$(warnings | grep '^core-company|' | head -1 | cut -d'|' -f2)"
+  recorded="$(python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    rec = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    raise SystemExit(0)
+print((rec.get("coreCompany") or {}).get("status") or "")
+PY
+)"
+  [ "$warned" = "failed" ] && [ "$recorded" != "$aword" ] \
+    && ok "apply $aword with exit 4: warning failed, record not '$aword' (record='${recorded:-none}')" \
+    || bad "apply $aword with exit 4 looked clean (warning='${warned:-none}' record='${recorded:-none}')"
+done
+
 # ---- a `STATUS=` inside reason= is NOT the status word ---------------------
 # reason= is free text and carries a client-chosen job name
 # ("scheduled job not moved: <name>"). A job called `STATUS=consolidated` must

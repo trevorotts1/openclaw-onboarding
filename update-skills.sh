@@ -6051,6 +6051,19 @@ oc_convert_core_company() {
   _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
   _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
   printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  # A success word is only a success when the converter also exited 0. A
+  # non-zero exit with STATUS=consolidated/added/retired is recorded failed
+  # (never a clean-looking record).
+  case "$word" in
+    consolidated|added|retired)
+      if [ "$rc" -ne 0 ]; then
+        oc_run_warn core-company "failed" "apply STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] ${phase} reported STATUS=$word with rc=$rc -- recorded failed; roll continues" >&2
+        printf '%s\n' "$out" | sed 's/^/    /' >&2
+        _OC_CC_STATUS="failed"
+        return 0
+      fi ;;
+  esac
   case "$word" in
     consolidated)
       echo "  [core-company] ${phase}: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
