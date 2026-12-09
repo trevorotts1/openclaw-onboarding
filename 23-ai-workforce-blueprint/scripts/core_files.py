@@ -756,6 +756,20 @@ def shared_workspaces_of(live):
     return {path: sorted(ids) for path, ids in sorted(owners.items()) if len(ids) > 1}
 
 
+# The operator rescue desk's own folder (spec "never in any workstream"). The
+# desk AGENT is ``dept-rescue-rangers`` (skipped by id above); this path guard
+# additionally protects the desk folder itself, wherever it is registered from.
+DESK_PATH = "/departments/quality-reliability/rescue-rangers/"
+
+
+def is_desk_folder(workspace):
+    """True when a resolved workspace is the operator rescue desk's own folder."""
+    if workspace is None:
+        return False
+    path = str(workspace).replace("\\", "/").rstrip("/") + "/"
+    return DESK_PATH in path
+
+
 def receipt_path(root):
     return Path(root) / RECEIPT_NAME
 
@@ -915,7 +929,7 @@ def run_apply(args):
                                  "why": "agents share one workspace: %s (not split)"
                                         % ws_agent})
             continue
-        if roster.is_operator_desk(real_id):
+        if roster.is_operator_desk(real_id) or is_desk_folder(ws_agent):
             reported.append({"agent": real_id, "why": "operator rescue desk (never touched)"})
             continue
         kind, head, _entry = kinds.get(real_id, ("other", None, entry))
