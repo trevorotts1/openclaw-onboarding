@@ -158,6 +158,16 @@ COMPANY_NAME="$(state_get '.companyName')"; [[ -z "$COMPANY_NAME" ]] && COMPANY_
 [[ -n "$INF2_PATH"  && -s "$INF2_PATH"  ]] && TO_UPLOAD+=("infographic2|How Work Flows|$INF2_PATH")
 [[ -n "$VIDEO_PATH" && -s "$VIDEO_PATH" ]] && TO_UPLOAD+=("celebrationVideo|Celebration Video|$VIDEO_PATH")
 
+# DEC9 order 4: normalize the video's audio to -16 LUFS before it is uploaded,
+# so the durable GHL copy sent to the owner is phone-loud too (covers videos
+# rendered before the fix). Idempotent; never fatal.
+if [[ -n "$VIDEO_PATH" && -s "$VIDEO_PATH" ]]; then
+  if source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-celebration-loudness.sh" 2>/dev/null; then
+    normalize_celebration_loudness "$VIDEO_PATH" log
+    log "INFO" "ghl-media: loudness result=${ZHC_LOUDNESS_RESULT:-unknown} before=${ZHC_LOUDNESS_BEFORE:-?}LUFS after=${ZHC_LOUDNESS_AFTER:-?}LUFS"
+  fi
+fi
+
 if [[ ${#TO_UPLOAD[@]} -eq 0 ]]; then
   log "WARN" "ghl-media: no real local media files found to upload -- skipping"
   state_set '.ghlMediaUploaded = "skipped-no-files"'

@@ -1190,6 +1190,21 @@ jobs:
           bash "$test"
           echo "✓ Skill 37 closeout confirms real messageIds against the sent-registry before claiming done"
 
+      - name: "Skill 37 celebration video loudness (DEC9 order 4: -16 LUFS before send)"
+        shell: bash
+        run: |
+          set -uo pipefail
+          # DEC9 order 4: the H3 celebration video had sound but was too quiet
+          # (mean -40 dB). Every celebration video must be normalized to normal
+          # phone loudness (EBU R128, -16 LUFS) BEFORE it is uploaded or sent.
+          # The suite builds quiet/silent/no-audio fixtures locally and proves:
+          # loudness lifted into -18..-14 LUFS, video stream untouched (copy),
+          # idempotent second call, silence not amplified, and all three entry
+          # points (generate / GHL upload / Telegram send) wired. CI requires
+          # ffmpeg so a missing binary is a red, never a silent skip.
+          ZHC_LOUDNESS_TEST_REQUIRE_FFMPEG=1 bash 37-zhc-closeout/scripts/test-celebration-loudness.sh
+          echo "✓ Skill 37 celebration video is normalized to -16 LUFS before it is sent"
+
       - name: Skill 37 closeout posts REAL openable links (WS-9 closeout UX)
         shell: bash
         run: |

@@ -409,6 +409,16 @@ elif [[ ( -z "$VIDEO" || "$VIDEO" == "null" ) && ( -z "$VIDEO_LOCAL" || ! -s "$V
   log "WARN" "msg 4: celebrationVideoUrl, celebrationVideoLocalPath, and ghlVideoPublicUrl all missing -- skipping"
   failed_messages+=("msg-4-no-url")
 else
+  # DEC9 order 4: every celebration video is normalized to normal phone loudness
+  # (-16 LUFS) BEFORE it is sent -- this covers videos rendered before the fix and
+  # --redeliver. Idempotent: a file already in band is not re-encoded.
+  if [[ -n "$VIDEO_LOCAL" && -s "$VIDEO_LOCAL" ]]; then
+    if source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-celebration-loudness.sh" 2>/dev/null; then
+      normalize_celebration_loudness "$VIDEO_LOCAL" log
+    else
+      log "WARN" "msg 4: lib-celebration-loudness.sh missing -- video sent as-is (may be quiet)"
+    fi
+  fi
   log "INFO" "msg 4: sending celebration video"
   if send_video 4 "$VIDEO" "🎬 A quick celebration -- congratulations on launching ${COMPANY_NAME}'s zero-human workforce." "$VIDEO_LOCAL" "$GHL_VIDEO_PUBLIC_URL"; then
     log "INFO" "msg 4: delivered"

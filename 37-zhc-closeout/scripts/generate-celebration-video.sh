@@ -581,6 +581,16 @@ if command -v file >/dev/null 2>&1; then
   esac
 fi
 
+# DEC9 order 4: normal phone loudness (EBU R128 -16 LUFS) before the file is
+# handed to GHL upload / Telegram. Never fatal; a quiet video still ships.
+# shellcheck source=lib-celebration-loudness.sh disable=SC1090,SC1091
+if source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-celebration-loudness.sh" 2>/dev/null; then
+  normalize_celebration_loudness "$LOCAL_MP4" log
+  log "INFO" "loudness step: result=${ZHC_LOUDNESS_RESULT:-unknown} before=${ZHC_LOUDNESS_BEFORE:-?}LUFS after=${ZHC_LOUDNESS_AFTER:-?}LUFS"
+else
+  log "WARN" "loudness: lib-celebration-loudness.sh missing -- video sent as rendered (may be quiet)"
+fi
+
 state_set ".celebrationVideoUrl = \"$result_url\" | .celebrationVideoLocalPath = \"$LOCAL_MP4\" | .celebrationVideoModel = \"$PRIMARY_MODEL\""
 log "INFO" "wrote celebrationVideoUrl=$result_url + celebrationVideoLocalPath=$LOCAL_MP4 to state"
 exit 0
