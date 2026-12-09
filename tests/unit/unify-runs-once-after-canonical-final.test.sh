@@ -154,9 +154,12 @@ tail -n 3 "$WS/AGENTS.md" | grep -q 'Skills activated' && ok "C3 the notice is s
 grep -q 'applied via update-skills.sh on 2026-12-06' "$WS/AGENTS.md" \
   && ok "C4 the notice keeps the date it was first written (same version, nothing new to say)" \
   || bad "C4 the notice date was rewritten"
-[ "$(grep -c 'OPS-ONLY standing order' "$DB/IDENTITY.md")" = 1 ] \
-  && ok "C5 the department's own text is preserved into IDENTITY.md exactly once" \
-  || bad "C5 IDENTITY.md holds the preserved text $(grep -c 'OPS-ONLY standing order' "$DB/IDENTITY.md") times"
+# WS20-f: preserved into identity-archive/, exactly once, never into IDENTITY.md.
+C5_N="$(cat "$DB"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -c 'OPS-ONLY standing order')"
+C5_ID="$(grep -c 'OPS-ONLY standing order' "$DB/IDENTITY.md" 2>/dev/null || true)"
+[ "$C5_N" = 1 ] && [ "${C5_ID:-0}" = 0 ] \
+  && ok "C5 the department's own text is preserved into identity-archive/ exactly once (IDENTITY.md untouched)" \
+  || bad "C5 archive count=$C5_N IDENTITY.md count=${C5_ID:-0}"
 [ "$(grep -c '^<!-- BEGIN SKILL38' "$WS/AGENTS.md")" -ge 10 ] && [ "$(grep -c '<!-- BEGIN skill:07-kie-setup:agents -->' "$WS/AGENTS.md")" = 1 ] \
   && ok "C6 the installers' blocks are all present, once" || bad "C6 an installer block is missing or doubled"
 
@@ -239,11 +242,15 @@ cmp -s "$SANDBOX/ident-before.bin" <(head -c "$(wc -c < "$SANDBOX/ident-before.b
   && cmp -s "$SANDBOX/identb-before.bin" <(head -c "$(wc -c < "$SANDBOX/identb-before.bin")" "$DB/IDENTITY.md") \
   && ok "H1 every existing byte of IDENTITY.md (old pollution, latin-1, CRLF) is untouched; the roll only appended" \
   || bad "H1 an existing byte of IDENTITY.md was deleted, rewritten or re-encoded"
-[ "$(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")" = 1 ] \
-  && ok "H2 an agent note appended right after the notice is preserved once (as on main)" \
-  || bad "H2 the note after the notice count = $(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")"
-[ "$(grep -c 'OPS rule one: confirm shipping dates' "$DB/IDENTITY.md")" = 1 ] && grep -q '^### Ops personal rules' "$DB/IDENTITY.md" \
-  && ok "H3 a ### section after the notice is preserved once (as on main)" \
+# WS20-f: the preserved copy now lands in <workspace>/identity-archive/, never in
+# IDENTITY.md. "Preserved" still means exactly once.
+H2_N="$(cat "$DA"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -c 'SALES agent note: always cc finance')"
+[ "$H2_N" = 1 ] \
+  && ok "H2 an agent note appended right after the notice is preserved once (in identity-archive/)" \
+  || bad "H2 the note after the notice count = $H2_N"
+H3_N="$(cat "$DB"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -c 'OPS rule one: confirm shipping dates')"
+[ "$H3_N" = 1 ] && cat "$DB"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -q '^### Ops personal rules' \
+  && ok "H3 a ### section after the notice is preserved once (in identity-archive/)" \
   || bad "H3 the ### section after the notice was lost"
 if tail -c +"$(( $(wc -c < "$SANDBOX/ident-before.bin") + 1 ))" "$DA/IDENTITY.md" | grep -qE 'UPDATE PENDING|run the verification gate|When the GATE passes|removed AUTOMATICALLY'; then
   bad "H4 the appended block carries the notice's own text"

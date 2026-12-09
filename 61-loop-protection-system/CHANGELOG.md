@@ -3,6 +3,27 @@
 All notable changes to this skill. The skill versions independently of the repo
 line (its own `skill-version.txt`), like Skill 60.
 
+## [1.1.6] - 2026-12-09
+
+- **D4 gains the UNDER-FIRE face (LP-D4): a dead loop now alarms.** Order R4 ("the process never stops"). Every
+  governing loop of the Dec 6 build room went silent at 12:29 PM Dec 7 and nothing alarmed for about 40 hours.
+  D4 measured only OVER-fire (a cron firing more than 2x its cadence), so a cron firing ZERO times scored
+  perfect — the one failure that actually happened was structurally invisible. `d4_timer_refire()` now raises
+  **LP-D4** (P2, tier 2, alert-only) for a recurring job whose last observed fire is older than
+  `max(silence_multiple × its own period, silence_min_hours)`. An unknown age is never a finding; the silence
+  test uses the RAW period, never the 1/day over-fire floor (a weekly job must not read as silent on every
+  normal day); over-fire results are unchanged. `collect_crons()` carries `last_fire_age_hours` from the oldest
+  honest witness it holds (the scheduler's last-run marker or the last observed transition), never from "now".
+- **Rules are DATA:** `thresholds.json` `d4_timer_refire.silence_multiple=2` / `silence_min_hours=2`;
+  `signatures.json` registers `LP-D4` (family D, detector D4, tier 2); `docs/LOOP-CLASS-CATALOG.md` documents it
+  with the incident.
+- **Proof:** new `tests/unit/loop-silence-detector.test.py` — the incident shape and a nine-loop case fire one
+  finding each; controls stay silent (a live */30 loop 0.9h old, a */5 loop under the 2h floor, a weekly job one
+  day after its fire, an unknown age, an unparseable schedule); over-fire P1 unchanged; a healthy cron raises
+  neither face; the collector feed is proven end to end; and a MUTATION check removes the LP-D4 block from the
+  real module and reproduces main's silence exactly. **PASS 24/24 on the branch, exit 1 with 10 failures on
+  `origin/main`.** `fail-closed-doctrine-gate` runs it in CI.
+
 ## [1.1.4] - 2026-12-06
 
 - **The native loop-guard check reads every agent's override with ONE command.** `scripts/check_native_loop_guard.py`
