@@ -63,6 +63,17 @@ def fail(step, reason):
     # reads only the code saw a proof that never ran as a PASS. The header
     # already promises 1..4 for a failed step and 8 for "no start"; say it in
     # the code too. Steps 1..4 keep their own numbers.
+
+    """Print the failed step and exit NON-ZERO, per this file's own contract.
+
+    DEC8 WS17: every step number here used to BE the exit code, and step 0 is
+    the "cannot even start" case (no public origin, missing identity). `sys.exit(0)`
+    is success, so `FAILED step 0` exited 0 and every caller that reads the code
+    — send-interview-link.sh, the installer's startability gate, CI — read a
+    proof that never ran as a PASS. The header already says 1..4 for a failed
+    step and 8 for "no start"; this makes the code say it. Steps 1..4 keep their
+    own numbers, so "FAILED step 3" is still exit 3.
+    """
     print('FAILED step %d: %s' % (step, reason))
     sys.exit(step if 1 <= step <= 4 else 8)
 

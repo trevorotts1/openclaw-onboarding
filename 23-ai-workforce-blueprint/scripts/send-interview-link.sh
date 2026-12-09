@@ -8,6 +8,11 @@
 # --mint-only proves issuance through the real invitation route, then DISCARDS
 #   the private ticket: a sanitized summary only, no message, no ledger entry.
 #   This is the mode the installer's startability gate uses (item 04/10).
+# --prove-only (DEC8 WS17) runs ONLY the public link proof
+#   (prove-interview-link.sh, the phone-identity proof LINK-F established as the
+#   one definition of "the link works") and exits with its code. No message is
+#   minted, sent or written; a finished box may run it, because nothing about it
+#   invites anyone. This is X-LINK (c): the proof a box can be asked for on demand.
 # --renew (or FORCE=1) bypasses only accepted-send cooldown. Unknown delivery must be reconciled and is never retried automatically.
 # Identity/origin: canonical workforce state plus matching MC_* compatibility env.
 # OPENCLAW_DASHBOARD_URL is accepted only after exact authenticated readiness.
@@ -24,14 +29,16 @@ DRY_RUN=0
 MINT_ONLY=0
 RESUME_REQUESTED=0
 ALLOW_DECLARED=0
+PROVE_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --mint-only) MINT_ONLY=1; shift ;;
+    --prove-only) PROVE_ONLY=1; shift ;;
     --resume) RESUME_REQUESTED=1; shift ;;
     --allow-declared) ALLOW_DECLARED=1; shift ;;
     --renew) export FORCE=1; RESUME_REQUESTED=1; shift ;;
-    -h|--help) sed -n '1,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '1,12p' "$0"; exit 0 ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -39,6 +46,24 @@ done
 # The helper honours the documented ALLOW_DECLARED=1 channel. Export it only when
 # the operator passed the flag, so DECLARED without the flag stays refused.
 if [ "$ALLOW_DECLARED" -eq 1 ]; then export ALLOW_DECLARED=1; fi
+
+# ── --prove-only (DEC8 WS17, X-LINK (c)) ──────────────────────────────────────
+# One flag that runs the LINK-F public proof and NOTHING else: no readiness
+# receipt is minted, no message is built, no owner chat is resolved, no ledger
+# line is written, and a finished box is allowed to run it (nothing here invites
+# anyone). It sits before the platform/state reads so it needs nothing but the
+# proof script beside it; prove-interview-link.sh resolves the box's own state.
+# Exit is the proof's own code: 0 PASS, 1..4 the failed step, 8 no start.
+if [ "$PROVE_ONLY" -eq 1 ]; then
+  PROOF="$SCRIPT_DIR/prove-interview-link.sh"
+  if [ ! -f "$PROOF" ]; then
+    echo "[send-interview-link] PROVE-ONLY: prove-interview-link.sh missing beside this script (looked at $PROOF)." >&2
+    exit 8
+  fi
+  echo "[send-interview-link] PROVE-ONLY: public link proof only — no invitation is minted and no message is sent."
+  bash "$PROOF"
+  exit $?
+fi
 
 # Resolve the selected client using the installer platform contract, including
 # custom workspace pins. An unrelated /data directory never overrides them.
