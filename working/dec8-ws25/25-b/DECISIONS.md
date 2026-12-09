@@ -269,7 +269,7 @@ What it changes: one deepseek-chain fixer in its own lane copy per fix, racing a
 Order file: control/ORDER-DEEPSEEK-RACE-ALL-FIXES-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
-## D43 | December 7 (no clock time written in the file) | from: Trevor, then Fable's list 2 step 2 | source: control/ORDER-DOCKER-CAPACITY-20261207.md
+## D43 | between 2:02 AM and 2:30 AM Eastern, December 7 (the order file itself carries no clock time; that window is Fable's list 2, whose step 2 this is) | from: Trevor, then Fable's list 2 step 2 | source: control/ORDER-DOCKER-CAPACITY-20261207.md
 Verbatim: "I EANT EVERY FUCKIN THINK RUNNING THRU THE BATCH MERGE DOCKER ALLLLLLLL OF IT" and "you do eactly what fable says to do"
 What it changes: until the engine's memory budget is installed, no agent and no room starts a bm-pregreen container, a docker build or any other heavy container; only the batch merger's drivers and the three runs Fable names do; a named run starts only when `docker ps` shows 3 or fewer containers; nobody restarts or resizes Docker. A rule about test runs; it holds no unit and stops no merge.
 Order file: control/ORDER-DOCKER-CAPACITY-20261207.md
