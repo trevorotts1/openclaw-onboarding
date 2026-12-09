@@ -3471,6 +3471,24 @@ else
   fail "WS10-d3e: the mutation did not apply"
 fi
 
+# WS10-lockown: a run that never took the maintenance lock must NOT delete another updater's lock.
+LO_DIR="$(mktemp -d)"
+python3 -c 'import sys; s=open(sys.argv[1]).read().rstrip(); open(sys.argv[2],"w").write(s[:-len("main \"$@\"")]+"\n" if s.endswith("main \"$@\"") else s+"\n")' "$ATOMIC" "$LO_DIR/lib.sh"
+printf 'pid=999999\nreason=live-first-updater\n' > "$LO_DIR/.openclaw-maintenance-lock"
+LO_OUT="$(LO_DIR="$LO_DIR" bash -c 'source "$0"; LOCK_FILE="$LO_DIR/.openclaw-maintenance-lock"; _lock_release; echo rc=$?' "$LO_DIR/lib.sh" 2>&1)"
+if [ -f "$LO_DIR/.openclaw-maintenance-lock" ] && ! printf '%s' "$LO_OUT" | grep -q "PROVEN gone"; then
+  pass "WS10-lockown: a run that never acquired the lock leaves the live first updater's lock in place"
+else
+  fail "WS10-lockown: a non-owner run removed (or claimed to remove) the live lock. Output: $LO_OUT"
+fi
+LO_OUT2="$(LO_DIR="$LO_DIR" bash -c 'source "$0"; OC_ROOT_DIR="$LO_DIR"; LOCK_FILE="$LO_DIR/.openclaw-maintenance-lock"; VERSION=t; rm -f "$LOCK_FILE"; _lock_acquire; _lock_release; echo rc=$?' "$LO_DIR/lib.sh" 2>&1)"
+if [ ! -f "$LO_DIR/.openclaw-maintenance-lock" ] && printf '%s' "$LO_OUT2" | grep -q "PROVEN gone"; then
+  pass "WS10-lockown: the run that acquired the lock still releases it and proves it gone"
+else
+  fail "WS10-lockown: the owner did not release its own lock. Output: $LO_OUT2"
+fi
+rm -rf "$LO_DIR"
+
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="
 if [ "$FAIL" -gt 0 ]; then

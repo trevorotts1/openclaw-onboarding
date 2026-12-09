@@ -387,6 +387,8 @@ CONFIG_BACKUP_GONE=""   # the path _drop_config_backup deleted (for the closing 
 OC_CONFIG=""
 OC_ROOT_DIR=""
 LOCK_FILE=""
+# 1 only after THIS run wrote the maintenance lock; a refused second updater never owns it.
+LOCK_OWNED=0
 SUPERVISOR=""
 UIDN=""
 SUP_PKG_ROOT=""   # the openclaw package the supervisor launches ("" = none found: PATH is all there is)
@@ -1056,6 +1058,7 @@ _lock_acquire() {
     _err "could not write the maintenance lock at $LOCK_FILE"
     return 1
   fi
+  LOCK_OWNED=1
   _ok "maintenance lock held: $LOCK_FILE (self-heal will stand down)"
   return 0
 }
@@ -1064,12 +1067,16 @@ _lock_acquire() {
 # not take is an ERROR line, never silence. Safe to call more than once.
 _lock_release() {
   [ -n "$LOCK_FILE" ] || return 0
-  [ -f "$LOCK_FILE" ] || return 0
+  # Only the run that took the lock may remove it: a refused second updater must never delete the
+  # live first updater's lock.
+  [ "$LOCK_OWNED" = "1" ] || return 0
+  [ -f "$LOCK_FILE" ] || { LOCK_OWNED=0; return 0; }
   rm -f "$LOCK_FILE" 2>/dev/null
   if [ -f "$LOCK_FILE" ]; then
     _err "the maintenance lock was NOT removed: $LOCK_FILE is still on disk — remove it by hand or the 5-minute self-heal stays stood down"
     return 1
   fi
+  LOCK_OWNED=0
   _ok "maintenance lock released and PROVEN gone: $LOCK_FILE"
   return 0
 }
