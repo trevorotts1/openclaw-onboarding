@@ -1,0 +1,14 @@
+{
+ "files": {
+  "config-doctor/sqlite-worker-store-BgG679Z5.js": {
+   "bytes": 54378,
+   "sha256": "d89919108f416fbd0bcd601b6756a9a323670fe19c9471896e143b911b1de835"
+  },
+  "infra/shared-worker-host-sqlite-worker-store-DeQitX4s.mjs": {
+   "bytes": 48871,
+   "sha256": "830f96396be6ea222cf28329d66f968bd88995f82cdfb16bf5792f542c5430ac"
+  }
+ },
+ "full_dist": false,
+ "version": "2026.12.4"
+}
