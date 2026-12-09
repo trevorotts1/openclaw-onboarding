@@ -5666,6 +5666,10 @@ _OC_RUN_RECORD_ARMED=""
 _OC_CC_STATUS=""
 _OC_CC_LIVE=""
 _OC_CC_EXPECTED=""
+# WS20-a / A20: the one reorganisation sentence the converter printed on the run
+# that just ended `consolidated`. Empty on every other run. Carried into the
+# update's own completion note (see _TG_HEADLINE) and printed in the terminal.
+_OC_CC_CLIENT_NOTE=""
 oc_run_record_path() {
   [ -n "${SKILLS_DIR:-}" ] || return 1
   printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
@@ -6070,6 +6074,10 @@ oc_convert_core_company() {
   esac
   case "$word" in
     consolidated)
+      # WS20-a: relay the converter's CLIENT-NOTE line (printed only on a first
+      # consolidated run; refused / failed / second runs never print it) into
+      # this update's completion note. Only after a clean exit 0.
+      _OC_CC_CLIENT_NOTE="$(printf '%s\n' "$out" | sed -n 's/^CLIENT-NOTE: //p' | head -1)"
       echo "  [core-company] ${phase}: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
     added)
       echo "  [core-company] ${phase}: added heads (live=${_OC_CC_LIVE:-?})" ;;
@@ -14923,6 +14931,13 @@ The onboarding-resume cron will keep re-firing wiring + QC until every skill pas
     _TG_HEADLINE="${_TG_HEADLINE}
 
 ⚠️ NOT READY: the Black Friday Launcher and the page skills (49, 71, 78-83, 44, 38) cannot run on this box yet -- the Python package jsonschema is not importable (convergence exit ${_JSONSCHEMA_RC}). Content is current and was NOT rolled back. Fix: cd to the 83-black-friday-launcher folder and run python3 -m launcher_core.cli dependencies --install (never --break-system-packages, never a venv); the next roll retries it."
+  fi
+
+  if [ -n "${_OC_CC_CLIENT_NOTE:-}" ]; then
+    _TG_HEADLINE="${_TG_HEADLINE}
+
+${_OC_CC_CLIENT_NOTE}"
+    echo "  [core-company] client note: ${_OC_CC_CLIENT_NOTE}"
   fi
 
   send_telegram_progress "${_TG_HEADLINE}
