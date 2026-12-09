@@ -30,6 +30,10 @@ Cases (the WS1 converter-safety set; c4 and c5 belong to the converter core):
   c12 a job that cannot be re-pointed leaves that one agent registered with its
       job intact and its connections put back, reason ``scheduled job not
       moved``; every other agent is still folded.
+  c13 a second convert never rebuilds a live head (a heartbeat and a description
+      set since the first conversion survive) and never records a head twice.
+  c14 a kill between the delete and the ``done`` flush still leaves the agent
+      restorable: the resume proves the row and undo brings the entry back.
 """
 import hashlib
 import json
@@ -547,6 +551,68 @@ class Converter(unittest.TestCase):
                              .read_text())
         self.assertTrue(any("scheduled job not moved" in str(v)
                             for v in (receipt.get("pending") or {}).values()))
+
+    # ── c13 ─────────────────────────────────────────────────────────────────
+    def test_c13_rerun_keeps_head_settings_and_never_doubles_added(self):
+        """A second convert must not rebuild a live head's entry.
+
+        Rebuilding it erased a heartbeat and a description set on the head since
+        the first conversion, and recorded the head twice in ``added`` (22 rows,
+        11 ids). Either one makes the receipt lie about what the tool did.
+        """
+        root = self.copy_tree("c13")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        head = "dept-marketing-growth"
+        self.assertIn(head, cfg["agents"]["entries"])
+        cfg["agents"]["entries"][head]["heartbeat"] = {"every": "7m"}
+        cfg["agents"]["entries"][head]["description"] = "client set"
+        write_json(cfg_path, cfg)
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entry = json.loads(cfg_path.read_text())["agents"]["entries"][head]
+        self.assertEqual(entry.get("heartbeat"), {"every": "7m"}, "heartbeat erased")
+        self.assertEqual(entry.get("description"), "client set", "description erased")
+        receipt = json.loads((root / "workspace" / ".core-company-convert.receipt.json")
+                             .read_text())
+        ids = [row.get("id") for row in receipt.get("added") or []]
+        self.assertEqual(len(ids), len(set(ids)), "added recorded a head twice: %r" % (ids,))
+
+    # ── c14 ─────────────────────────────────────────────────────────────────
+    def test_c14_kill_between_delete_and_flush_still_rolls_back_that_agent(self):
+        """Item 14: undo restores every folded agent, including a crash window.
+
+        The delete happens AFTER the receipt row is flushed ``done: false``, so a
+        kill in between leaves the agent off the roster with its row not done.
+        ``--rollback`` skips not-done rows, so that agent would never come back.
+        """
+        root = self.copy_tree("c14")
+        self.set_jobs(self.jobs())
+        before = json.loads(json.dumps(self.entries(root)))
+        before_bindings = json.loads(json.dumps(self.bindings(root)))
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt_path = root / "workspace" / ".core-company-convert.receipt.json"
+        receipt = json.loads(receipt_path.read_text())
+        victim = next(row for row in receipt["retired"] if row.get("done"))
+        # The kill window: the entry is already gone, the row never got `done`.
+        victim["done"] = False
+        write_json(receipt_path, receipt)
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads(receipt_path.read_text())
+        row = next(r for r in receipt["retired"] if r.get("id") == victim["id"])
+        self.assertTrue(row.get("done"), "the resume left the folded agent unproven")
+        proc = self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
+        after = self.entries(root)
+        self.assertIn(victim["id"], after, "undo did not bring the agent back")
+        self.assertEqual(after.get(victim["id"]), before.get(victim["id"]),
+                         "the restored entry is not the one recorded")
+        self.assertEqual(self.bindings(root), before_bindings)
 
 
     # ── c4 ──────────────────────────────────────────────────────────────────

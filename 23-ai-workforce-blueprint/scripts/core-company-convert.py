@@ -1518,6 +1518,15 @@ def do_convert(box):
     receipt["memory_hashes_before"] = mem_before
     before_verdict = receipt["verdict_before"]
     _before_copy(box, receipt)
+    # A killed run removes an agent AFTER flushing its receipt row, so a row
+    # whose entry is gone from the roster but still says done: false was folded.
+    # Prove it here, or --rollback skips it (item 14) and the client's agent
+    # never comes back. Any other not-done row is left exactly as it was.
+    live_now_ids = set(_live_ids(box.cfg()))
+    for row in receipt["retired"]:
+        if (not row.get("done") and isinstance(row.get("entry"), dict)
+                and row.get("id") not in live_now_ids):
+            row["done"] = True
     flush_receipt(box, receipt)
 
     table = _table()
@@ -1554,6 +1563,12 @@ def do_convert(box):
             return "no budget"
         row = {"id": head_id, "name": str(head.get("name") or head_id),
                "workspace": str(folder), "agentDir": str(box.agents / head_id)}
+        if isinstance(_entry(box.cfg(), head_id), dict):
+            # Already registered (a repeated or resumed run): never rewrite a
+            # live head's entry and never record it twice. A rerun that rebuilt
+            # the entry erased whatever had been set on the head since the first
+            # conversion (heartbeat, description) and doubled `added`.
+            return "ok"
         _add_head(box, receipt, row)
         added += 1
         peak = max(peak, _depth(box.cfg()))
