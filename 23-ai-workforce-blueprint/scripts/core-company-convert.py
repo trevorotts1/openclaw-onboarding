@@ -604,7 +604,44 @@ def _specialty_memory_paths(row):
     return out
 
 
-def _ensure_ceo(cfg):
+def _rename_ceo(cfg, state):
+    """Row A4: name the main agent the CEO when its name is a shipped default.
+
+    Returns the name that was replaced ("" when nothing changed) so the receipt
+    can put it back on --rollback. A name the client set is never changed
+    (row A16): only ``is_shipped_default_name`` values are replaced.
+    """
+    if roster is None or not isinstance(state, dict):
+        return ""
+    shipped = getattr(roster, "is_shipped_default_name", None)
+    if shipped is None:
+        return ""
+    entry = _entry(cfg, CEO_ID)
+    if not isinstance(entry, dict):
+        return ""
+    old = str(entry.get("name") or "")
+    if not shipped(old, CEO_ID):
+        return ""
+    new = roster.ceo_display_name(roster._agent_names(state).get("ceo"))
+    if not new or old == new:
+        return ""
+    entry["name"] = new
+    return old
+
+
+def _ceo_write(cfg, state, seen):
+    """One settings write: the CEO's name (row A4) then its controls (item 9).
+
+    ``seen`` is a one-item list that receives the replaced name, so the caller
+    can record it once per conversion and --rollback can put it back.
+    """
+    if isinstance(seen, list) and not seen:
+        seen.append(_rename_ceo(cfg, state))
+    _ensure_ceo(cfg)
+    return True
+
+
+def _ensure_ceo(cfg, state=None):
     """Item 9's CEO extension, on ROOT ``tools`` only (WS1-b).
 
     ``sessions`` and ``agentToAgent`` are ROOT ``tools`` keys: the per-agent
@@ -1209,7 +1246,13 @@ def do_add(box):
     for row in adds:
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
-    _config_write(box, _ensure_ceo)
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
         allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
@@ -1624,7 +1667,13 @@ def do_convert(box):
             if failure:
                 break
 
-    _config_write(box, _ensure_ceo)
+    # Row A4: the CEO's name and its controls, in one write; the replaced name
+    # is recorded once on the receipt so --rollback can put it back.
+    ceo_seen = []
+    receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
+    if ceo_seen and ceo_seen[0]:
+        receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
@@ -1827,6 +1876,16 @@ def do_rollback(box, remove_heads=False, only=None):
             st.pop(PHASE_KEY, None)
 
         _state_update(box, clear)
+    # Row A4: put the CEO's old name back when this conversion replaced it.
+    old_name = str(receipt.get("ceo_name_before") or "")
+    if old_name:
+        def unname(cfg, old_name=old_name):
+            entry = _entry(cfg, CEO_ID)
+            if isinstance(entry, dict):
+                entry["name"] = old_name
+            return True
+
+        _config_write(box, unname)
     receipt["rolledBackAt"] = True
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
