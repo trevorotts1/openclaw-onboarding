@@ -1,4 +1,8 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.32 - 2026-12-09 - Opus QC round 1: durable GHL copy also gets supplied sound (order L6)
+- `upload-ghl-media.sh` now runs `ensure-celebration-sound.sh` BEFORE normalize/upload. Step 5.5 mints the durable public GHL URL before `_zhc_stage_send` runs, and the upload is idempotent, so a silent film uploaded there stayed silent in GHL forever even though the Telegram copy was fixed at send time. Ensure-then-normalize order: silent film receives the bundled clip (video copied), then loudness mastering measures it (-15.4 LUFS, already in band on the fixture).
+- `scripts/test-celebration-supplied-sound.sh`: checks 23-24 (L6-9) pin the upload ordering (ensure < normalize < upload append) and the silent-ERROR path. Total 24/24 local.
+
 ## v13.2.31 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
 
 - The registry records `native_audio: false` for `minimax-h3/text-to-video` and `minimax-h3/image-to-video`, and the supplied clip (`ZHC_CELEBRATION_AUDIO_URL`) is empty by default — so a film rendered on those routes lands with no sound track at all. New `scripts/ensure-celebration-sound.sh` MEASURES the produced MP4 with ffmpeg (no audio stream, or peak at/below -50 dB = silent) and, **only when it is silent**, muxes the bundled `assets/celebration-clip.mp3` under the existing picture. The video stream is copied (`-c:v copy`), never re-encoded and never regenerated; the supplied clip is 8 s, inside the H3 15 s reference-audio limit.

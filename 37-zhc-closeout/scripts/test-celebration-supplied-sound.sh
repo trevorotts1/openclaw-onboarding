@@ -33,6 +33,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOL="$REPO/37-zhc-closeout/scripts/ensure-celebration-sound.sh"
 CLIP="$REPO/37-zhc-closeout/assets/celebration-clip.mp3"
 RUN="$REPO/37-zhc-closeout/scripts/run-closeout.sh"
+UPLOAD="$REPO/37-zhc-closeout/scripts/upload-ghl-media.sh"
 
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); printf 'PASS %s\n' "$1"; }
@@ -166,6 +167,28 @@ if [[ -s "$CLIP" ]]; then
   [[ "$(acount "$CLIP")" -ge 1 ]] && pass "L6-8 clip carries an audio stream" || fail "L6-8 clip has no audio stream"
 else
   fail "L6-8 assets/celebration-clip.mp3 is MISSING (control: this is main's tree)"
+fi
+
+echo "=== L6-9: the durable GHL upload supplies sound BEFORE any bytes leave the box ==="
+# run-closeout Step 5.5 uploads to GHL (minting the durable public URL) BEFORE
+# _zhc_stage_send runs its sound step, and the upload is idempotent
+# (.ghlMediaUploaded=true skips re-upload). Sound supplied only at send time
+# would leave the durable GHL copy silent forever, so upload-ghl-media.sh must
+# run ensure-celebration-sound.sh before its normalize/upload sequence. Order
+# is read from the file: ensure line < normalize line < TO_UPLOAD append.
+if [[ -f "$UPLOAD" && -f "$TOOL" ]]; then
+  ensure_line=$(grep -n 'ensure-celebration-sound\.sh' "$UPLOAD" | head -1 | cut -d: -f1)
+  norm_line=$(grep -n 'normalize-celebration-audio\.sh' "$UPLOAD" | head -1 | cut -d: -f1)
+  append_line=$(grep -n 'TO_UPLOAD+=("celebrationVideo' "$UPLOAD" | head -1 | cut -d: -f1)
+  if [[ -n "$ensure_line" && -n "$norm_line" && -n "$append_line" ]] && (( ensure_line < norm_line && norm_line < append_line )); then
+    pass "L6-9 upload-ghl-media.sh supplies sound (line $ensure_line) before normalize (line $norm_line) before upload (line $append_line)"
+  else
+    fail "L6-9 GHL upload ordering wrong (ensure='${ensure_line:-none}' norm='${norm_line:-none}' upload='${append_line:-none}') -- durable copy would be silent"
+  fi
+  grep -q 'STATUS=silent' "$UPLOAD" && pass "L6-9 silent-and-unfixed is named ERROR in the upload path" \
+    || fail "L6-9 no silent handling in upload-ghl-media.sh"
+else
+  fail "L6-9 upload-ghl-media.sh or ensure tool missing (control: main tree / pre-fix branch)"
 fi
 
 echo ""
