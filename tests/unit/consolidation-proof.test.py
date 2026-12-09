@@ -919,9 +919,10 @@ class TestUnreadIsNeverAPass(Base):
         self.assertIn("NOT APPLICABLE", last_line(out))
 
     def test_a_departments_tree_that_cannot_be_read_is_unread_never_not_applicable(self):
-        # The resolver failing is a read failure, not "no departments tree".
-        # NOT APPLICABLE is exit 3, a success code: a broken resolver that
-        # lands there is exactly a check that says pass when it is not.
+        # A resolver FAILURE is a read failure, not "no departments tree".
+        # NOT APPLICABLE is exit 3, a success code: a box whose department
+        # tool is broken that lands there is a check saying pass when it is
+        # not. It must be UNREAD (exit 2) with D1 among the reasons.
         built = self.box()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
