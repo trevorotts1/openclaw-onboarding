@@ -1,0 +1,18 @@
+{
+ "files": {
+  "process/supervisor/service-child-group-anchor.js": {
+   "bytes": 1775938,
+   "sha256": "965bdbaf82fbabe3e914d2874b97c1ffc84c7384b765dd497dde29adeb9022c0"
+  },
+  "sqlite-worker-store-D51tD0Vp.mjs": {
+   "bytes": 63870,
+   "sha256": "be71008cccf392e9b8a1b70e77cd60d28579c36f6797c64eb960d1a9d4212ce5"
+  },
+  "state/openclaw-state-read-sqlite-worker-store-IQvL052n.mjs": {
+   "bytes": 44022,
+   "sha256": "ede94cabdbf681d123ea78bb91b4f04b8c80e6554ffa1e3c167ad16ddfa383b2"
+  }
+ },
+ "full_dist": false,
+ "version": "2026.11.8"
+}
