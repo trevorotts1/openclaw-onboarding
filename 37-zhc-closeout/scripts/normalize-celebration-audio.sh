@@ -95,7 +95,10 @@ DIR="$(cd "$(dirname "$FILE")" && pwd)"
 TMP_OUT="$(mktemp "$DIR/.zhc-audio-norm.XXXXXX")" || { say "mktemp failed in $DIR"; emit failed "$BEFORE"; exit 1; }
 trap 'rm -f "${TMP_OUT:-}"' EXIT
 # Keep the original file's mode (mktemp creates 0600; the video was readable).
-_orig_mode="$(stat -f %Lp "$FILE" 2>/dev/null || stat -c %a "$FILE" 2>/dev/null || true)"
+# GNU stat first, BSD second; only a purely numeric result is ever applied.
+_orig_mode="$(stat -c %a "$FILE" 2>/dev/null || true)"
+[[ "$_orig_mode" =~ ^[0-7]+$ ]] || _orig_mode="$(stat -f %Lp "$FILE" 2>/dev/null || true)"
+[[ "$_orig_mode" =~ ^[0-7]+$ ]] || _orig_mode=""
 
 apply_filter="loudnorm=I=${TARGET}:TP=${TP}:LRA=${LRA}:print_format=summary"
 # linear=true needs every measured value; fall back to dynamic when any is missing.
