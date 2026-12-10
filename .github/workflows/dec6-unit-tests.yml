@@ -27,8 +27,8 @@ concurrency:
 
 jobs:
   dec6-tests:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: dec6-unit-tests (one step per test)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -89,8 +89,8 @@ jobs:
         run: bash 77-council-of-wise-elders/scripts/tests/ensure-cc-access-bypass.test.sh
 
   dec6-tests-wired:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: dec6-unit-tests (every family test is wired)
     runs-on: ubuntu-latest
     timeout-minutes: 10
