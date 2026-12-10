@@ -278,9 +278,12 @@ OC_BOX_UPDATE_TZ="America/New_York"                  # Eastern wall clock (follo
 # Output STREAMS (tee to the log AND stdout) instead of `>> log` only: with
 # `>>` the OpenClaw job runner saw no output and SIGTERM-killed the update at
 # --no-output-timeout-seconds (3600), so boxes stopped receiving updates
-# (VPS FIX 3, 2026-12-10). The updater's exit code is captured to a file
-# inside the pipeline (POSIX sh has no PIPESTATUS; `sh -lc` may be dash).
-OC_BOX_UPDATE_COMMAND='f=$(mktemp) && s=$(mktemp) && mkdir -p "$HOME/.openclaw/skills" && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && { bash "$f"; echo $? > "$s"; } 2>&1 | tee -a "$HOME/.openclaw/skills/.update-log"; rc=$(cat "$s" 2>/dev/null); rm -f "$f" "$s"; if [ "$rc" = 75 ]; then echo "update paused (exit 75): nothing installed, retry next scheduled run" >> "$HOME/.openclaw/skills/.update-log"; rc=0; fi; exit ${rc:-1}'
+# (VPS FIX 3, 2026-12-10). Both stages' exit codes are captured to files
+# inside the pipeline (POSIX sh has no PIPESTATUS; `sh -lc` may be dash) and
+# BOTH are honoured: a tee (log-write) failure fails the job even when the
+# updater succeeded, and an updater 75 stays a quiet pause only when the log
+# write also succeeded (QC finding, cron-lib.sh:283).
+OC_BOX_UPDATE_COMMAND='f=$(mktemp) && s=$(mktemp) && t=$(mktemp) && mkdir -p "$HOME/.openclaw/skills" && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && { bash "$f"; echo $? > "$s"; } 2>&1 | { tee -a "$HOME/.openclaw/skills/.update-log"; echo $? > "$t"; }; rc=$(cat "$s" 2>/dev/null); tc=$(cat "$t" 2>/dev/null); rm -f "$f" "$s" "$t"; if [ -n "$tc" ] && [ "$tc" != 0 ]; then echo "update log write failed (tee exit $tc): .update-log may be incomplete" >&2; fi; if [ "$rc" = 75 ] && [ "$tc" = 0 ]; then echo "update paused (exit 75): nothing installed, retry next scheduled run" >> "$HOME/.openclaw/skills/.update-log"; rc=0; elif [ -n "$tc" ] && [ "$tc" != 0 ]; then case "$rc" in 0|75) rc=1;; esac; fi; exit ${rc:-1}'
 
 # oc_box_update_cron_ensure
 # 0 = the job is a current command job (already, or converted now)

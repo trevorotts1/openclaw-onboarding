@@ -107,7 +107,7 @@ class WeeklyCronCommand(unittest.TestCase):
         self.assertIsNotNone(m)
         return m.group(1)
 
-    def run_cmd(self, updater_rc):
+    def run_cmd(self, updater_rc, log_is_dir=False):
         with tempfile.TemporaryDirectory() as td:
             bindir = Path(td, "bin"); bindir.mkdir()
             curl = bindir / "curl"
@@ -116,9 +116,12 @@ class WeeklyCronCommand(unittest.TestCase):
                             f'printf \'echo updater-stdout-line\\nexit {updater_rc}\\n\' > "$out"\n')
             curl.chmod(curl.stat().st_mode | stat.S_IXUSR)
             (Path(td, ".openclaw", "skills")).mkdir(parents=True)
+            if log_is_dir:
+                (Path(td, ".openclaw/skills/.update-log")).mkdir()
             e = {**os.environ, "HOME": td, "PATH": f"{bindir}:{os.environ['PATH']}", "TMPDIR": td}
             r = subprocess.run(["bash", "-c", self.command()], capture_output=True, text=True, env=e)
-            log = Path(td, ".openclaw/skills/.update-log").read_text()
+            logp = Path(td, ".openclaw/skills/.update-log")
+            log = logp.read_text() if logp.is_file() else ""
             return r.returncode, log, r.stdout + r.stderr
 
     def test_paused_run_is_logged_and_is_not_a_cron_failure(self):
@@ -146,6 +149,67 @@ class WeeklyCronCommand(unittest.TestCase):
         cmd = self.command()
         self.assertIn("tee -a", cmd)
         self.assertNotIn('bash "$f" >>', cmd)
+
+    def test_tee_failure_fails_the_job_even_when_updater_succeeds(self):
+        # QC (cron-lib.sh:283): tee's status was discarded, so a log-write
+        # failure (log path is a directory) was reported as success.
+        rc, _log, out = self.run_cmd(0, log_is_dir=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("updater-stdout-line", out)
+        self.assertIn("update log write failed", out)
+
+    def test_tee_failure_keeps_the_updater_failure_code(self):
+        rc, _log, _out = self.run_cmd(2, log_is_dir=True)
+        self.assertEqual(rc, 2)
+
+    def test_paused_run_with_tee_failure_is_not_a_quiet_pause(self):
+        rc, log, out = self.run_cmd(75, log_is_dir=True)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("update paused (exit 75)", log)
+        self.assertIn("update log write failed", out)
+
+
+class HeartbeatLifecycle(unittest.TestCase):
+    """weekly-full-update.sh heartbeat: stopping it must close the output
+    pipe promptly (no orphaned sleep), and the fallback path must chain the
+    lease EXIT trap instead of overwriting it (QC findings :204 and :420)."""
+
+    def heartbeat_block(self):
+        sh = (REPO / "scripts/weekly-full-update.sh").read_text()
+        start = sh.index("_wfu_heartbeat_start() {")
+        stop_end = sh.index("\n}\n", sh.index("_wfu_heartbeat_stop() {")) + 3
+        return sh[start:stop_end]
+
+    def test_stopping_heartbeat_closes_the_pipe_promptly(self):
+        import time
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            block = self.heartbeat_block().replace("sleep 300", "sleep 3")
+            probe = td / "probe.sh"
+            probe.write_text(
+                "log() { echo \"[probe] $*\"; }\n"
+                "WFU_HEARTBEAT_PID=\"\"\n" + block +
+                "(_wfu_heartbeat_start 'probe stage'; "
+                "echo $WFU_HEARTBEAT_PID > '" + str(td) + "/hb.pid'; "
+                "sleep 0.3; _wfu_heartbeat_stop; echo parent-exit) "
+                "| cat > '" + str(td) + "/out'\n")
+            t0 = time.monotonic()
+            r = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=10)
+            elapsed = time.monotonic() - t0
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # Old code: the orphaned foreground sleep held the pipe to 3.01s.
+            self.assertLess(elapsed, 2.0, f"pipeline took {elapsed:.2f}s")
+            self.assertIn("parent-exit", (td / "out").read_text())
+            hb = int((td / "hb.pid").read_text().strip())
+            alive = subprocess.run(["kill", "-0", str(hb)], capture_output=True).returncode == 0
+            self.assertFalse(alive, f"heartbeat subshell {hb} still alive")
+
+    def test_fallback_trap_chains_the_lease_trap(self):
+        sh = (REPO / "scripts/weekly-full-update.sh").read_text()
+        # The fallback must keep heartbeat stop + lease release on EXIT.
+        self.assertIn("trap '_wfu_heartbeat_stop; _wfu_stage \"total\"; _wfu_lease_release; rm -f \"$tmp\"' EXIT", sh)
+        # And the bare overwrite must be gone.
+        self.assertNotRegex(sh, r"trap 'rm -f \"\$tmp\"' EXIT")
 
 
 class OtherCallers(unittest.TestCase):

@@ -203,11 +203,28 @@ _wfu_stage() {
 }
 _wfu_heartbeat_start() {
   local stage="$1"
-  ( while sleep 300; do echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] still working: $stage"; done ) &
+  # ponytail: the sleep runs in the background of THIS subshell, killed by
+  # the TERM trap. Killing only the subshell left a foreground `sleep 300`
+  # alive holding the cron output pipe open for up to 300s after the update
+  # finished (QC repro: 3s sleep returned at 3.01s despite a kill at 0.2s).
+  # Two shell facts shape this loop: a background job in a non-interactive
+  # shell IGNORES SIGTERM, so the trap must live in the subshell body around
+  # a foreground `wait` (bash runs the trap then exits on `exit 0` there);
+  # and the trap kills the sleep so the pipe closes at once. Ceiling: if the
+  # trap fires before `_wfu_sleep_pid` is set, the first sleep outlives the
+  # subshell by its remaining time — upgrade path: kill by process group.
+  ( trap 'kill "$_wfu_sleep_pid" 2>/dev/null; exit 0' TERM INT
+    while :; do
+      sleep 300 &
+      _wfu_sleep_pid=$!
+      wait "$_wfu_sleep_pid" && echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] still working: $stage"
+    done ) &
   WFU_HEARTBEAT_PID=$!
 }
 _wfu_heartbeat_stop() {
-  [ -n "$WFU_HEARTBEAT_PID" ] && kill "$WFU_HEARTBEAT_PID" 2>/dev/null || true
+  [ -n "$WFU_HEARTBEAT_PID" ] || return 0
+  kill "$WFU_HEARTBEAT_PID" 2>/dev/null || true
+  wait "$WFU_HEARTBEAT_PID" 2>/dev/null || true
   WFU_HEARTBEAT_PID=""
 }
 
@@ -417,7 +434,11 @@ elif ! { mkdir -p "$(dirname "$R")" && _release_clone_source "$R" "$REPO_URL"; }
   fi
   log "WARNING: no usable onboarding copy (could not create $R) — falling back to the root updater fetched from ${RELEASE_REF} (same FULL path per OCT4 #10; narrower transport only, no snapshot/rollback machinery around it)"
   tmp="$(mktemp "${TMPDIR:-/tmp}/openclaw-update-XXXXXX")"
-  trap 'rm -f "$tmp"' EXIT
+  # Chain, never overwrite: the EXIT trap from the lease block (heartbeat
+  # stop + total stage + lease release) must still run on this fallback
+  # path — overwriting it leaked the heartbeat and the shared lease
+  # (QC finding, weekly-full-update.sh:420).
+  trap '_wfu_heartbeat_stop; _wfu_stage "total"; _wfu_lease_release; rm -f "$tmp"' EXIT
   curl -fsSL --max-time 60 "$UPDATER_URL" -o "$tmp" || { log "ERROR: could not download update-skills.sh"; exit 1; }
   _wfu_stage "download-fallback-updater"
   _wfu_heartbeat_start "update-skills (fallback transport)"
