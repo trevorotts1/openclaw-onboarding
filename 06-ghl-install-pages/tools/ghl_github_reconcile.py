@@ -262,9 +262,24 @@ class SweepReport:
         }
 
 
+def _candidate_has_intake_receipt(candidate_path: str) -> bool:
+    """True iff an ``intake-receipt.json`` exists anywhere under
+    ``candidate_path`` (any depth). Receipts are not only at the canonical
+    ``routing/intake-receipt.json`` (cc_board discovery): legacy/nested
+    layouts carry them deeper, and such a base must not read as
+    never-built. Never raises."""
+    try:
+        for _dirpath, _dirnames, _filenames in os.walk(candidate_path):
+            if "intake-receipt.json" in _filenames:
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
 def _has_evidence_candidates(base_dir: str, candidate_dirs: list) -> bool:
     """True iff any candidate dir is a ``v2-*`` run dir or carries an
-    intake receipt (``routing/intake-receipt.json``) — the spec item 4 line
+    intake receipt anywhere under it (any depth) — the spec item 4 line
     between "never built here" (exit 0) and "evidence rejected" (exit 2).
     Unrelated dirs (``v1-*``, ``v3-*``, ``acceptance-*``) alone do not count.
     Never raises; an unlistable base reports False (discovery_error path
@@ -273,7 +288,7 @@ def _has_evidence_candidates(base_dir: str, candidate_dirs: list) -> bool:
         for name in candidate_dirs or []:
             if name.startswith("v2-"):
                 return True
-            if os.path.isfile(os.path.join(base_dir, name, "routing", "intake-receipt.json")):
+            if _candidate_has_intake_receipt(os.path.join(base_dir, name)):
                 return True
     except Exception:  # noqa: BLE001
         return False
@@ -342,7 +357,7 @@ def sweep_base(base_dir: str, *, retry: bool = True,
     report.evidence_candidates = [
         n for n in report.candidate_dirs
         if n.startswith("v2-")
-        or os.path.isfile(os.path.join(base_dir, n, "routing", "intake-receipt.json"))
+        or _candidate_has_intake_receipt(os.path.join(base_dir, n))
     ]
     if not report.candidate_dirs:
         # Nothing was ever built here (or the base holds only our own logs).

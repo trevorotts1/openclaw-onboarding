@@ -22,6 +22,9 @@ Coverage:
   * Spec item 4: sweep base with no evidence runs at all (no v2-* dirs, no
     intake receipts — incl. only v1-*/acceptance-* leftovers) -> exit 0 with
     NOTHING TO RECONCILE; v2-* candidates all rejected -> exit 2 (kept).
+  * QC11 regression: a nested ``intake-receipt.json`` anywhere under the base
+    (not only at ``<candidate>/routing/``) counts as an evidence candidate ->
+    exit 2 EMPTY SWEEP, never exit 0 NOTHING TO RECONCILE.
 
 No real client/operator names, ids, emails, or location-ids appear.
 
@@ -455,6 +458,48 @@ class TestSweepBase:
         assert data["nothing_to_reconcile"] is False
         assert data["empty_sweep"] is True
         assert data["all_clean"] is False
+
+    def test_nested_receipt_anywhere_counts_as_evidence_candidate(self, tmp_path, capsys):
+        """QC11 regression: ``legacy/nested/routing/intake-receipt.json``
+        exists under the base, yet cc_board discovery (immediate v2-* +
+        routing/intake-receipt.json) finds zero runs. Receipt detection must
+        search recursively (any depth) — before the fix this exited 0
+        NOTHING TO RECONCILE; it must exit 2 EMPTY SWEEP."""
+        base = str(tmp_path)
+        nested = os.path.join(base, "legacy", "nested", "routing")
+        os.makedirs(nested)
+        with open(os.path.join(nested, "intake-receipt.json"), "w") as fh:
+            fh.write("{}")
+        report = rec.sweep_base(base, write_log=False)
+        assert report.total_runs == 0
+        assert report.evidence_candidates == ["legacy"]
+        assert report.nothing_to_reconcile() is False
+        assert report.empty_sweep() is True
+        assert report.all_clean() is False
+        rc = rec.main(["--sweep-base", base, "--json", "--no-log"])
+        assert rc == 2
+        captured = capsys.readouterr()
+        assert "EMPTY SWEEP" in captured.err
+        assert "NOTHING TO RECONCILE" not in captured.err
+        data = json.loads(captured.out)
+        assert data["nothing_to_reconcile"] is False
+        assert data["empty_sweep"] is True
+        assert data["all_clean"] is False
+        assert data["evidence_candidates"] == ["legacy"]
+
+    def test_deep_receipt_in_v1_dir_counts_as_evidence_candidate(self, tmp_path):
+        """Same recursive rule from the other side: a v1-* dir carrying a
+        deeply nested receipt is evidence, not never-built."""
+        base = str(tmp_path)
+        deep = os.path.join(base, "v1-old", "a", "b", "c")
+        os.makedirs(deep)
+        with open(os.path.join(deep, "intake-receipt.json"), "w") as fh:
+            fh.write("{}")
+        report = rec.sweep_base(base, write_log=False)
+        assert report.evidence_candidates == ["v1-old"]
+        assert report.nothing_to_reconcile() is False
+        assert report.empty_sweep() is True
+        assert report.all_clean() is False
 
     def test_non_json_cli_prints_nothing_to_reconcile(self, tmp_path, capsys):
         """Human (non---json) sweep on a never-built box prints the
