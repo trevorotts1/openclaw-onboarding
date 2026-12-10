@@ -15,7 +15,8 @@ Now: pretty_name() returns "Head Of <label>" (ten-department label for a
 ten id or a shipped specialty folder, the folder's own titlecase for a
 client-custom folder), and the guard is unconditional -- a set name is
 written only when it is empty/absent or still a shipped default title
-(today's title, an old C-suite title, or the old titlecase). Phase 2
+(today's title, an old C-suite title, or -- for slugs outside main's
+18-slug PRETTY_NAMES table only -- the old titlecase). Phase 2
 scaffolds IDENTITY.md via scaffold-agent-files.sh write_if_missing (never
 appended to), so a second run leaves it byte-identical -- the before/after
 proof below asserts that plus the config.

@@ -441,6 +441,19 @@ SHIPPED_TITLES = {
     "Master Orchestrator (CEO Agent)",
 }
 
+# Slugs main shipped with a PRETTY_NAMES table title. For these slugs main
+# never wrote the bare titlecase, so a bare titlecase there (e.g. "Sales")
+# is the client's and is kept. For every other slug main DID ship the bare
+# titlecase (e.g. "Branding", "Vertical Pack"), so that form is ours and
+# refreshes to today's "Head Of ..." title.
+OLD_PRETTY_SLUGS = {
+    "marketing", "sales", "billing-finance", "customer-support",
+    "web-development", "app-development", "graphics", "video", "audio",
+    "research", "communications", "crm", "openclaw-maintenance",
+    "legal-compliance", "social-media", "paid-advertising",
+    "master-orchestrator", "engineering",
+}
+
 # Slugs we deliberately skip — these aren't agent-worthy folders.
 SKIP_SLUGS = {
     ".git", ".cache", ".workforce-build-state.json",
@@ -463,13 +476,19 @@ def name_is_ours(slug: str, current) -> bool:
     FIX-A16: the guard runs on every box. A name the client set (the audit
     found "Tom") is never overwritten; only an absent name is created and a
     shipped default (today's title or an old C-suite title in SHIPPED_TITLES)
-    may move forward to today's title. A bare titlecase of the slug (e.g.
-    "Sales") is the client's -- main never claimed it -- so it is kept.
+    may move forward to today's title. The bare titlecase splits by slug:
+    for slugs outside OLD_PRETTY_SLUGS, main shipped that titlecase (e.g.
+    "Branding"), so it is ours and refreshes; for slugs inside OLD_PRETTY_SLUGS,
+    main shipped a table title instead (e.g. "Sales" for sales shipped
+    "Chief Revenue Officer"), so a bare titlecase there is the client's
+    and is kept.
     """
     cur = ("" if current is None else str(current)).strip()
     if not cur:
         return True
-    return cur == pretty_name(slug) or cur in SHIPPED_TITLES
+    return (cur == pretty_name(slug) or cur in SHIPPED_TITLES
+            or (slug not in OLD_PRETTY_SLUGS
+                and cur == slug.replace("-", " ").title()))
 
 def is_valid_dept_dir(p: Path) -> bool:
     if not p.is_dir():

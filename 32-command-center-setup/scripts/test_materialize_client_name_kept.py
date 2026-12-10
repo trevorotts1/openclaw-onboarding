@@ -149,8 +149,10 @@ def main():
 
         # ── Fixture 3: a name that only LOOKS like ours ─────────────────────
         # "Sales Team" was never a shipped title for the sales slug (the shipped
-        # forms are "Chief Revenue Officer", the old titlecase "Sales", and
-        # today's "Head Of Sales & Partnerships"), so it is not provably ours.
+        # forms are "Chief Revenue Officer" and today's "Head Of Sales &
+        # Partnerships"). Bare "Sales" is NOT shipped for the sales slug either
+        # (main's table title for sales is "Chief Revenue Officer", never the
+        # titlecase), so "Sales"/"Sales Team" kept below are the client's.
         box3 = build_box(os.path.join(root, "b3"), {
             "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
             "dept-sales": {"name": "Sales Team", "workspace": "~/.openclaw/workspace"},
@@ -158,6 +160,23 @@ def main():
         rc4, _ = run(box3, cron)
         check("third box exits 0", rc4, 0)
         check("a non-default name is kept", names(box3).get("dept-sales"), "Sales Team")
+
+        # ── Fixture 4: bare titlecase splits by slug (main's table) ─────────
+        # branding is outside main's 18-slug PRETTY_NAMES table, so main DID
+        # ship bare "Branding" -- ours, refreshes to Head Of. sales is inside
+        # the table (main shipped "Chief Revenue Officer"), so bare "Sales"
+        # is the client's and is kept.
+        box4 = build_box(os.path.join(root, "b4"), {
+            "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
+            "dept-branding": {"name": "Branding", "workspace": "~/.openclaw/workspace"},
+            "dept-sales": {"name": "Sales", "workspace": "~/.openclaw/workspace"},
+        }, ["branding", "sales"])
+        rc5, _ = run(box4, cron)
+        check("fourth box exits 0", rc5, 0)
+        check("main-shipped titlecase 'Branding' refreshed",
+              names(box4).get("dept-branding"), "Head Of Branding")
+        check("bare 'Sales' kept (never shipped for sales)",
+              names(box4).get("dept-sales"), "Sales")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
