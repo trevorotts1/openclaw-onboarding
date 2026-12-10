@@ -2509,7 +2509,10 @@
      "tests/unit/roll-converges-gateway-watchdog.test.sh",
      "tests/unit/gateway-tls-probe-family.test.sh",
      "tests/unit/full-update-path-contract.test.sh",
-     ".github/workflows/roll-converges-gateway-watchdog-guard.yml"
+     "tests/unit/dec8-row-p3-mac-app-check.test.sh",
+     ".github/workflows/roll-converges-gateway-watchdog-guard.yml",
+     "platform/vps/service-selfheal/host-watchdog-relay.sh",
+     "tests/unit/docker-rebind-host-half.test.sh"
     ]
    },
    "pull_request": {
@@ -2526,7 +2529,10 @@
      "tests/unit/roll-converges-gateway-watchdog.test.sh",
      "tests/unit/gateway-tls-probe-family.test.sh",
      "tests/unit/full-update-path-contract.test.sh",
-     ".github/workflows/roll-converges-gateway-watchdog-guard.yml"
+     "tests/unit/dec8-row-p3-mac-app-check.test.sh",
+     ".github/workflows/roll-converges-gateway-watchdog-guard.yml",
+     "platform/vps/service-selfheal/host-watchdog-relay.sh",
+     "tests/unit/docker-rebind-host-half.test.sh"
     ]
    }
   }
@@ -3375,7 +3381,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    },
    "pull_request": {
@@ -3396,7 +3404,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    }
   }
@@ -3811,7 +3821,7 @@
  },
  {
   "name": "batch-required-only-guard",
-  "was": "new in batch-required-only (not folded from a workflow)",
+  "was": "new in batch-required-only (not folded from a workflow); rule inverted 2026-12-09: batch PRs run every job, fix PRs run required checks plus fast-guards",
   "script": "scripts/ci/fast-guards.d/batch-required-only-guard.sh",
   "python311": true,
   "events": {
@@ -6544,6 +6554,40 @@
   }
  },
  {
+  "name": "rowp7-sqlite-cap-on-upgrade",
+  "was": "(new, rowp7-sqlite-cap-on-upgrade)",
+  "script": "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+  "python311": false,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py",
+     "scripts/ci/fast-guards.json"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py",
+     "scripts/ci/fast-guards.json"
+    ]
+   }
+  }
+ },
+ {
   "name": "sop-files-home",
   "was": "(new, WS12 2026-12-08)",
   "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
@@ -6636,8 +6680,7 @@
     ]
    }
   }
- }
-,
+ },
  {
   "name": "cc-paths-single-resolver",
   "was": "cc-paths-single-resolver-guard.yml",
@@ -6664,6 +6707,111 @@
      "tests/unit/cc-paths.test.py",
      "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
      "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
+    ]
+   }
+  }
+ },
+ {
+  "name": "row-a26-general-head-home-guard",
+  "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
+  "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "r27-force-push-guard",
+  "was": "(new, order R27)",
+  "script": "scripts/ci/fast-guards.d/r27-force-push-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   }
+  },
+  "_comment": "Order R27: proves the independent force-push/direct-merge checker discriminates. Offline only; the live GitHub audit is .github/workflows/r27-safety-audit.yml."
+ },
+ {
+  "name": "consolidation-proof",
+  "was": "consolidation-proof.yml",
+  "script": "scripts/ci/fast-guards.d/consolidation-proof.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/consolidation-proof.py",
+     "tests/unit/consolidation-proof.test.py",
+     "tests/unit/consolidation-proof-cores.test.py",
+     "scripts/ci/fast-guards.d/consolidation-proof.sh",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     ".github/workflows/fast-guards.yml"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/consolidation-proof.py",
+     "tests/unit/consolidation-proof.test.py",
+     "tests/unit/consolidation-proof-cores.test.py",
+     "scripts/ci/fast-guards.d/consolidation-proof.sh",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     ".github/workflows/fast-guards.yml"
     ]
    }
   }

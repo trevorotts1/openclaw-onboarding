@@ -1,0 +1,68 @@
+name: operator core notes guard
+
+# ROW-Q6 (DEC8 order Q6, audit P10#59). Eddie's Mac mini access was written into
+# a folder no agent loads: <root>/workspace/AGENTS.md + TOOLS.md, while the
+# operator box's agents.defaults.workspace is a different directory. Measured
+# 2026-12-09: 67 of 70 registered agents carried 0 lines about it. A hand-edit
+# does not survive a wipe, so the section is now a managed block stamped by
+# scripts/operator-core-notes.sh (on the operator box only) and run by
+# apply-fleet-standards.sh on every roll and install.
+#
+# This workflow exists so the new test can actually FIRE. An unwired check is
+# the defect class unwired-checks-guard.yml names: a test no workflow runs is a
+# comment, not a gate. The test proves the pre-fix state (exit 1, MISSING), the
+# stamp, the idempotent second run, the hand-written-copy recognition, and the
+# anti-vacuity leg where a client-shaped box gets nothing.
+#
+# Hermetic: bash + python3 over the checkout, throwaway fixtures under mktemp
+# that the test deletes itself. No network, no box, no credentials.
+#
+# Security note: consumes only repo file content. No GitHub event fields reach
+# any run: block, so there is no workflow-injection surface.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/operator-core-notes.sh
+      - shared-utils/operator-notes-blocks.sh
+      - scripts/apply-fleet-standards.sh
+      - tests/unit/operator-core-notes.test.sh
+      - .github/workflows/operator-core-notes-guard.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - scripts/operator-core-notes.sh
+      - shared-utils/operator-notes-blocks.sh
+      - scripts/apply-fleet-standards.sh
+      - tests/unit/operator-core-notes.test.sh
+      - .github/workflows/operator-core-notes-guard.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  operator-core-notes:
+    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
+    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: operator notes reach the files the agents load
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Both shipped files parse
+        run: |
+          bash -n scripts/operator-core-notes.sh
+          bash -n shared-utils/operator-notes-blocks.sh
+
+      - name: Operator notes reach the canonical core files, and nowhere else
+        run: bash tests/unit/operator-core-notes.test.sh

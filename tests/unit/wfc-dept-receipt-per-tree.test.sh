@@ -86,19 +86,23 @@ PY
 }
 
 is_ten() {
-  # Each ten-id folder may be a real container; the count must reach the ten
-  # real containers the migration makes (general is WS4B's, PR 4211).
+  # Every physical container folder exists as a real container. The count
+  # follows department_layout.physical_container_ids(): WS4B (PR 4211) made
+  # `general` a real folder, so the migrated tree holds eleven containers,
+  # not the ten the old naming map produced. (Name kept: the layout is still
+  # the "migrate to ten" layout this test was written for.)
   python3 - "$ROOT/23-ai-workforce-blueprint/scripts" "$1" <<'PY'
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import department_layout
 root = pathlib.Path(sys.argv[2])
+want = department_layout.physical_container_ids()
 n = 0
-for dept in department_layout.department_ids():
+for dept in want:
     p = root / dept
     if p.is_dir() and not p.is_symlink() and department_layout.is_department_container(p):
         n += 1
-sys.exit(0 if n == 10 else 1)
+sys.exit(0 if n == len(want) else 1)
 PY
 }
 
