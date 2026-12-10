@@ -6552,37 +6552,35 @@
   }
  },
  {
-  "name": "row-a26-general-head-home-guard",
-  "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
-  "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
-  "python311": true,
+  "name": "rowp7-sqlite-cap-on-upgrade",
+  "was": "(new, rowp7-sqlite-cap-on-upgrade)",
+  "script": "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+  "python311": false,
   "events": {
    "push": {
-    "branches": null,
+    "branches": [
+     "main"
+    ],
     "paths": [
-     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
-     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
-     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
-     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
-     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
-     "23-ai-workforce-blueprint/scripts/department_layout.py",
-     "23-ai-workforce-blueprint/scripts/department_groups.py",
-     "23-ai-workforce-blueprint/department-groups.json",
-     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py",
+     "scripts/ci/fast-guards.json"
     ]
    },
    "pull_request": {
-    "branches": null,
+    "branches": [
+     "main"
+    ],
     "paths": [
-     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
-     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
-     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
-     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
-     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
-     "23-ai-workforce-blueprint/scripts/department_layout.py",
-     "23-ai-workforce-blueprint/scripts/department_groups.py",
-     "23-ai-workforce-blueprint/department-groups.json",
-     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+     "scripts/self-update.sh",
+     "scripts/oc-atomic-upgrade.sh",
+     "tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh",
+     "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
+     "scripts/oc-sqlite-store-cap.py",
+     "scripts/ci/fast-guards.json"
     ]
    }
   }
@@ -6707,6 +6705,42 @@
      "tests/unit/cc-paths.test.py",
      "scripts/ci/fast-guards.d/cc-paths-single-resolver.sh",
      "scripts/ci/fast-guards.d/cc-paths-baseline.txt"
+    ]
+   }
+  }
+ },
+ {
+  "name": "row-a26-general-head-home-guard",
+  "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
+  "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
     ]
    }
   }
