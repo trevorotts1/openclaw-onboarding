@@ -1,0 +1,31 @@
+{
+ "name": "launch-family-parity-tests",
+ "was": "launch-family-parity.yml",
+ "script": "scripts/ci/fast-guards.d/launch-family-parity-tests.sh",
+ "python311": true,
+ "suite": "installer-and-pins",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "scripts/sync_launch_family_to_999.py",
+    "scripts/check-launch-family-parity.py",
+    "scripts/sync_skill71_to_999.py",
+    "scripts/check-skill71-parity.py",
+    "tests/test_launch_family_sync.py",
+    "scripts/ci/fast-guards.d/launch-family-parity-tests.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "scripts/sync_launch_family_to_999.py",
+    "scripts/check-launch-family-parity.py",
+    "scripts/sync_skill71_to_999.py",
+    "scripts/check-skill71-parity.py",
+    "tests/test_launch_family_sync.py",
+    "scripts/ci/fast-guards.d/launch-family-parity-tests.sh"
+   ]
+  }
+ }
+}

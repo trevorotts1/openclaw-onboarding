@@ -4,5 +4,5 @@
 /49-signature-funnel/scripts/downsell_wrapper.py @trevorotts1
 /81-signature-downsell/validators/ @trevorotts1
 /81-signature-downsell/schemas/ @trevorotts1
-/.github/workflows/downsell-wrapper-pins.yml @trevorotts1
+/scripts/ci/fast-guards.d/downsell-wrapper-pins.sh @trevorotts1
 /.github/CODEOWNERS @trevorotts1

@@ -1,0 +1,17 @@
+{
+ "name": "onb-stubmakers-guard",
+ "was": "onb-stubmakers-guard.yml",
+ "script": "scripts/ci/fast-guards.d/onb-stubmakers-guard.sh",
+ "python311": false,
+ "suite": "core",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": null
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": null
+  }
+ }
+}

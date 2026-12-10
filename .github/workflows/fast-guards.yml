@@ -1,15 +1,11 @@
 name: fast-guards
 
-# CIO002: one job that runs every fast (< 60 s) guard in turn, instead of ~93
-# separate workflows that each paid for their own runner boot + checkout.
-# Each guard keeps the exact event / branch / paths filter its old workflow had;
-# scripts/ci/fast_guards.py applies that filter against the git diff, prints
-# "<guard>: PASS|FAIL|SKIP" per guard, and fails the job if any selected guard
-# fails. Guard logic lives unchanged in scripts/ci/fast-guards.d/<guard>.sh;
-# the filters live in scripts/ci/fast-guards.json. A change to this workflow or
-# to either of those re-runs every guard.
-# Deliberately NOT folded: the 8 required checks, the heavy (>= 60 s) workflows,
-# and any workflow whose file is referenced by another guard.
+# Every non-required check lives in ONE runner (scripts/ci/fast_guards.py) as a test inside a named suite.
+# Five parallel jobs run the suites (the JOBS table in the runner). A test runs only when its own files change
+# (the path filters in scripts/ci/fast-guards.json and fast-guards.d/*.json); a change to this workflow or to
+# the runner runs every test; the daily schedule runs every test on main (a schedule event means run all).
+# A new protection is a new test file added to an existing suite: no new suite, job or workflow file without
+# Trevor's approval (see scripts/ci/fast-guards.d/README.md).
 
 on:
   push:
@@ -17,18 +13,44 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  schedule:
+    - cron: '37 9 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  fast-guards:
+  guards:
     # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    name: fast-guards (all folded guards)
-    runs-on: ubuntu-latest
+    name: guards (${{ matrix.job }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Python 3.9 is installed beside 3.11 in this job only: Mac boxes ship Python 3.9 and the core suite
+          # runs its reliability contracts under it. ubuntu-24.04 is pinned for this job because setup-python
+          # ships no CPython 3.9 build for the ubuntu-26.04 image that ubuntu-latest now floats to.
+          - job: box-safety
+            runner: ubuntu-24.04
+            pythons: |
+              3.9
+              3.11
+          - job: updater-installer
+            runner: ubuntu-latest
+            pythons: "3.11"
+          - job: command-center-workforce
+            runner: ubuntu-latest
+            pythons: "3.11"
+          - job: agent-runtime
+            runner: ubuntu-latest
+            pythons: "3.11"
+          - job: skills
+            runner: ubuntu-latest
+            pythons: "3.11"
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -37,6 +59,10 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Run the folded guards
-        run: python3 scripts/ci/fast_guards.py
+          python-version: ${{ matrix.pythons }}
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run the suites of this job
+        run: python3 scripts/ci/fast_guards.py --job ${{ matrix.job }}

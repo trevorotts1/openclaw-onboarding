@@ -1,0 +1,25 @@
+{
+ "name": "pin-follow-trigger-999-guard",
+ "was": "pin-follow-trigger-999-guard.yml",
+ "script": "scripts/ci/fast-guards.d/pin-follow-trigger-999-guard.sh",
+ "python311": false,
+ "suite": "installer-and-pins",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    ".github/workflows/pin-follow-trigger-999.yml",
+    "scripts/ci/fast-guards.d/pin-follow-trigger-999-guard.sh",
+    "tests/unit/pin-follow-trigger-999.test.py"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    ".github/workflows/pin-follow-trigger-999.yml",
+    "scripts/ci/fast-guards.d/pin-follow-trigger-999-guard.sh",
+    "tests/unit/pin-follow-trigger-999.test.py"
+   ]
+  }
+ }
+}

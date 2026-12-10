@@ -1,0 +1,162 @@
+name: external-parity
+
+# Once a day (and on demand): the checks that compare this repository with another repository or with a
+# published file, so they depend on state no pull request here can change. Folded from the cross-repository
+# steps of presentation-engine-pin-parity.yml, launch-family-parity.yml and the artifact-verify job of
+# prebuilt-index-section-tagged-guard.yml. Their local unit-test steps now run in the fast-guards suites.
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  external-parity:
+    name: External parity (Command Center, 999, persona index)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout openclaw-onboarding (canonical, this repository)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: onboarding-checkout
+          fetch-depth: 0
+      - name: Checkout trevorotts1/blackceo-command-center (the generated copy)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: trevorotts1/blackceo-command-center
+          ref: main
+          path: cc-checkout
+      - name: Checkout trevorotts1/999-setup (the vendored copy)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: trevorotts1/999-setup
+          ref: main
+          path: nine-checkout
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: "Pin parity -- CC copy, 999 copy, and the pin against this main"
+        if: ${{ !cancelled() }}
+        working-directory: onboarding-checkout
+        run: |
+          python3 -I -B scripts/check-presentation-engine-pin-parity.py \
+            --command-center ../cc-checkout \
+            --onboarding . \
+            --nine ../nine-checkout \
+            --json "$RUNNER_TEMP/presentation-engine-pin-parity.json"
+      - name: "Summarize the verdict in the job log"
+        if: ${{ !cancelled() }}
+        working-directory: onboarding-checkout
+        run: |
+          python3 - "$RUNNER_TEMP/presentation-engine-pin-parity.json" <<'EOF'
+          import json, sys
+          try:
+              d = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              print("no report was written (the check did not run)"); raise SystemExit(0)
+          print(f"verdict: {d['verdict']}  pin: {d['canonical_commit']}  generated_at: {d['generated_at']}")
+          print(f"selector manifest {d['selector_sha256_manifest']}")
+          print(f"selector main     {d['selector_sha256_onboarding_main']}")
+          print(f"problems: {len(d['problems'])}")
+          EOF
+      - name: "Launch-family parity, zero differences outside the 999-only allowlist"
+        if: ${{ !cancelled() }}
+        working-directory: onboarding-checkout
+        run: |
+          python3 scripts/check-launch-family-parity.py \
+            --onboarding . --nine ../nine-checkout --json "$RUNNER_TEMP/launch-family-parity.json"
+      - name: "Download + verify prebuilt asset (layer D)"
+        if: ${{ !cancelled() }}
+        working-directory: onboarding-checkout
+        run: |
+          MANIFEST="shared-utils/prebuilt-index/INDEX-MANIFEST.json"
+          ASSET_URL=$(python3 -c "import json; print(json.load(open('$MANIFEST'))['asset_url'])")
+          EXPECTED_SHA=$(python3 -c "import json; print(json.load(open('$MANIFEST'))['sha256'])")
+          EXPECTED_CHUNKS=$(python3 -c "import json; print(json.load(open('$MANIFEST'))['chunk_count'])")
+          EXPECTED_PERSONAS=$(python3 -c "import json; print(json.load(open('$MANIFEST'))['persona_count'])")
+
+          echo "Downloading $ASSET_URL ..."
+          curl -L --retry 3 --fail -H "Accept: application/octet-stream" "$ASSET_URL" -o /tmp/gemini-index.sqlite.gz
+
+          echo "Verifying sha256 ..."
+          ACTUAL_SHA=$(sha256sum /tmp/gemini-index.sqlite.gz | awk '{print $1}')
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "FAIL: sha256 mismatch (expected $EXPECTED_SHA, got $ACTUAL_SHA)"
+            exit 1
+          fi
+          echo "PASS: sha256 matches ($ACTUAL_SHA)"
+
+          echo "Decompressing ..."
+          gunzip -c /tmp/gemini-index.sqlite.gz > /tmp/gemini-index.sqlite
+
+          echo "Verifying schema, chunk count, and persona count ..."
+          python3 - /tmp/gemini-index.sqlite "$EXPECTED_CHUNKS" "$EXPECTED_PERSONAS" <<'PYEOF'
+          import sqlite3, sys, re
+
+          db_path = sys.argv[1]
+          expected_chunks = int(sys.argv[2])
+          expected_personas = int(sys.argv[3])
+
+          conn = sqlite3.connect(db_path)
+          c = conn.cursor()
+          fails = 0
+
+          cols = [r[1] for r in c.execute('PRAGMA table_info(embeddings)').fetchall()]
+          if 'section_number' in cols:
+              print("PASS: D1 embeddings has section_number column")
+          else:
+              print(f"FAIL: D1 embeddings missing section_number column (cols={cols})")
+              fails += 1
+
+          if 'mode' in cols:
+              print("PASS: D2 embeddings has mode column")
+          else:
+              print(f"FAIL: D2 embeddings missing mode column (cols={cols})")
+              fails += 1
+
+          count = c.execute('SELECT COUNT(*) FROM embeddings').fetchone()[0]
+          if count == expected_chunks:
+              print(f"PASS: D3 chunk_count == {expected_chunks}")
+          else:
+              print(f"FAIL: D3 chunk_count expected {expected_chunks}, got {count}")
+              fails += 1
+
+          paths = [r[0] for r in c.execute('SELECT DISTINCT file_path FROM embeddings').fetchall()]
+          slugs = set()
+          for p in paths:
+              m = re.search(r'/personas/([^/]+)/', p)
+              if m:
+                  slugs.add(m.group(1))
+          if len(slugs) == expected_personas:
+              print(f"PASS: D4 distinct persona count == {expected_personas}")
+          else:
+              print(f"FAIL: D4 distinct persona count expected {expected_personas}, got {len(slugs)}")
+              print(f"  Slugs found: {sorted(slugs)}")
+              fails += 1
+
+          coaching_rows = c.execute("SELECT COUNT(*) FROM embeddings WHERE mode='coaching' AND section_number=3").fetchone()[0]
+          if coaching_rows > 0:
+              print(f"PASS: D5 coaching rows (mode=coaching, section_number=3) = {coaching_rows}")
+          else:
+              print("FAIL: D5 no coaching rows with mode=coaching and section_number=3")
+              fails += 1
+
+          leadership_rows = c.execute("SELECT COUNT(*) FROM embeddings WHERE mode='leadership' AND section_number=4").fetchone()[0]
+          if leadership_rows > 0:
+              print(f"PASS: D6 leadership rows (mode=leadership, section_number=4) = {leadership_rows}")
+          else:
+              print("FAIL: D6 no leadership rows with mode=leadership and section_number=4")
+              fails += 1
+
+          conn.close()
+          sys.exit(fails)
+          PYEOF

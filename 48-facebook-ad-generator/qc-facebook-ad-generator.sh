@@ -78,7 +78,6 @@ AD_UNPARK="$(resolve_repo_path "scripts/unpark-ad-run.sh")"
 AD_FIXTURES="${SKILL_DIR}/test-fixtures/make-ad-fixtures.sh"
 # Paid fixtures need a synthetic key + stubbed balance (a keyless paid run aborts, exit 4).
 AD_STUB="${SKILL_DIR}/test-fixtures/run-foreman-stubbed.py"
-AD_CI="$(resolve_repo_path ".github/workflows/ad-pipeline-lockstep.yml")"
 
 assert "AD-PIPELINE-MANIFEST.json present (single source of truth)" "[ -f \"${AD_MANIFEST}\" ]"
 assert "MASTER-AD-QC-AUTOFAIL-RULESET.md present" "[ -f \"${AD_RULESET}\" ]"
@@ -98,11 +97,8 @@ else
   red "  FAIL -- unpark-ad-run.sh operator un-park tool present (no candidate resolved: \$REPO_ROOT, ~/.openclaw/onboarding, ~/.openclaw/scripts)"; FAIL=$((FAIL+1))
 fi
 assert "make-ad-fixtures.sh GOOD/BAD fixtures present" "[ -f \"${AD_FIXTURES}\" ]"
-if [ -n "${AD_CI}" ]; then
-  assert "ad-pipeline-lockstep.yml CI workflow present" "[ -f \"${AD_CI}\" ]"
-else
-  red "  FAIL -- ad-pipeline-lockstep.yml CI workflow present (no candidate resolved: \$REPO_ROOT, ~/.openclaw/onboarding)"; FAIL=$((FAIL+1))
-fi
+# The ad-pipeline-lockstep.yml CI workflow was removed on 2026-12-10 (Trevor: keep CI lean; see REMOVED-CHECKS.md), so this
+# script no longer asserts that the workflow file is present.
 
 # ---- The enforcement code must parse ----
 for py in "${AD_DRIVER}" "${AD_BUILDCHK}" "${AD_SYNC}" "${AD_GUARDA}" "${AD_TEST}" \

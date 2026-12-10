@@ -3,6 +3,7 @@
  "was": "fix-qwen-skill-collision.yml",
  "script": "scripts/ci/fast-guards.d/fix-qwen-skill-collision.sh",
  "python311": true,
+ "suite": "updater",
  "events": {
   "push": {
    "branches": ["main"],

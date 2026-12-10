@@ -1,0 +1,39 @@
+{
+ "name": "core-company-e2e",
+ "was": "core-company-e2e.yml",
+ "script": "scripts/ci/fast-guards.d/core-company-e2e.sh",
+ "python311": true,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "tests/e2e/core-company/**",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "23-ai-workforce-blueprint/scripts/department-floor.py",
+    "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+    "23-ai-workforce-blueprint/scripts/department-groups.json",
+    "32-command-center-setup/scripts/materialize-dept-agents.sh",
+    "32-command-center-setup/scripts/guard-department-runtime-parity.py",
+    "update-skills.sh",
+    "scripts/ci/fast-guards.d/core-company-e2e.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "tests/e2e/core-company/**",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "23-ai-workforce-blueprint/scripts/department-floor.py",
+    "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+    "23-ai-workforce-blueprint/scripts/department-groups.json",
+    "32-command-center-setup/scripts/materialize-dept-agents.sh",
+    "32-command-center-setup/scripts/guard-department-runtime-parity.py",
+    "update-skills.sh",
+    "scripts/ci/fast-guards.d/core-company-e2e.sh"
+   ]
+  }
+ }
+}

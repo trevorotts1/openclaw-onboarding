@@ -5,6 +5,8 @@ Each guard in fast-guards.json keeps the event/branch/paths filter its own
 workflow used to have; the filter is applied here against the git diff, so a
 guard runs exactly when its old workflow would have been triggered.
   --list [event]  print the guards selected for the file list on stdin
+  --job <name>    run only the tests whose suite belongs to that parallel job (see JOBS)
+  --base <sha>    with --list: the base commit used to find new or changed test entries
   --shard i/n     run only the guards whose index (guard names sorted) modulo n equals i
   -h, --help      print this help and exit without running any guard
   (default)       detect the diff from the GitHub event env, run selected guards
@@ -14,13 +16,29 @@ work is safe. To run one guard locally use: bash scripts/ci/fast-guards.d/<name>
 To run the whole fold locally, do it in a throwaway copy of the repo with CI=true GITHUB_WORKSPACE=<copy>.
 Guards that need the pull request range read FG_BASE_SHA / FG_HEAD_SHA / FG_PR_LABELS from the environment
 (set below from the GitHub event; for a push they are the before/after commits and no labels).
-Exit 1 if any selected guard fails. Prints "<guard>: PASS|FAIL|SKIP" per guard.
+Exit 1 if any selected guard fails. Prints "<guard>: PASS|FAIL|SKIP" per guard, then one line per suite:
+"suite <name>: PASS|FAIL|SKIP (<n> tests, <m> failed)" (n = tests of that suite in this run, selected or not).
+Every test belongs to a named suite ("suite" key of its entry); the suites are grouped into five parallel
+jobs in JOBS. A new protection is a new test inside an existing suite (see fast-guards.d/README.md).
 """
 import glob, json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# changing the fold itself re-runs every guard
-RUN_ALL = re.compile(r'^(\.github/workflows/fast-guards\.yml|scripts/ci/(fast_guards\.py|fast-guards\.json|fast-guards\.d/.*))$')
+# changing the runner or its workflow re-runs every test. Changing the list (fast-guards.json, fast-guards.d/*)
+# runs only the tests whose entry is new or changed, or whose own script changed (see selected()).
+RUN_ALL = re.compile(r'^(\.github/workflows/fast-guards\.yml|scripts/ci/fast_guards\.py)$')
+LIST_FILE = re.compile(r'^scripts/ci/(fast-guards\.json|fast-guards\.d/.*\.json)$')
+
+# The suites, grouped into the five parallel jobs of .github/workflows/fast-guards.yml.
+# A suite name that is not listed here fails load(). No new suite or job without Trevor's approval.
+JOBS = {
+    'box-safety': ['core', 'deletion-and-backups', 'secrets-and-credentials', 'shell-scripts', 'unsorted'],
+    'updater-installer': ['updater', 'installer-and-pins'],
+    'command-center-workforce': ['command-center', 'workforce-consolidation', 'workforce-build'],
+    'agent-runtime': ['cron-browser-hooks', 'memory-and-embeddings', 'rescue-rangers'],
+    'skills': ['skill-44-ghl-operator', 'node-skills', 'skill-75-drama-factory'],
+}
+SUITES = [s for suites in JOBS.values() for s in suites]
 
 
 def glob_re(p):
@@ -38,8 +56,9 @@ def branch_ok(patterns, name):
     return patterns is None or any(glob_re(p).match(name) for p in patterns)
 
 
-def selected(g, event, base_ref, files):
-    """True when guard g's old workflow would have fired for this event."""
+def selected(g, event, base_ref, files, changed=()):
+    """True when guard g's old workflow would have fired for this event, or when its own script
+    changed, or when its entry is new or differs from the base revision (names in `changed`)."""
     if event == 'workflow_dispatch' or files is None:
         return True
     ev = g['events'].get(event)
@@ -51,14 +70,15 @@ def selected(g, event, base_ref, files):
         return True
     if any(RUN_ALL.match(f) for f in files):
         return True
+    if g['script'] in files or g['name'] in changed:
+        return True
     rx = [glob_re(p) for p in ev['paths']]
     return any(r.match(f) for f in files for r in rx)
 
 
 def load():
-    # ponytail: existing 179 entries stay in fast-guards.json (moving them would
-    # conflict with every open fix); new guards go one-per-file in
-    # fast-guards.d/*.json instead of appending to the shared list.
+    # existing entries stay in fast-guards.json (moving them would conflict with every open fix);
+    # new guards go one-per-file in fast-guards.d/*.json instead of appending to the shared list.
     guards = json.load(open(os.path.join(HERE, 'fast-guards.json')))
     for path in sorted(glob.glob(os.path.join(HERE, 'fast-guards.d', '*.json'))):
         guards.append(json.load(open(path)))
@@ -68,7 +88,58 @@ def load():
         if name in seen:
             raise SystemExit(f'fast-guards: duplicate guard name {name!r} in {seen[name]} and another guard file; guard names must be unique')
         seen[name] = 'fast-guards.json'
+        if 'suite' not in g:
+            print(f'::warning::fast-guards: {name} has no suite; treated as suite "unsorted"', file=sys.stderr, flush=True)
+            g['suite'] = 'unsorted'
+        if g['suite'] not in SUITES:
+            raise SystemExit(f'fast-guards: {name!r} names suite {g["suite"]!r}, which is not in JOBS; suites are {SUITES}')
+    referenced = {os.path.normpath(g['script']) for g in guards}
+    for path in sorted(glob.glob(os.path.join(HERE, 'fast-guards.d', '*.sh'))):
+        rel = os.path.normpath(os.path.join('scripts', 'ci', 'fast-guards.d', os.path.basename(path)))
+        if rel not in referenced:
+            raise SystemExit(f'fast-guards: {rel} is not referenced by any entry; every script in fast-guards.d must belong to one test')
     return guards
+
+
+def job_of(suite):
+    return next(j for j, suites in JOBS.items() if suite in suites)
+
+
+def base_entries(base):
+    """name -> entry as it was at commit `base`, or None when that revision cannot be read."""
+    def show(path):
+        r = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    try:
+        out = {}
+        lst = show('scripts/ci/fast-guards.json')
+        if lst is None:
+            return None
+        for g in lst:
+            out[g['name']] = g
+        r = subprocess.run(['git', 'ls-tree', '--name-only', base, 'scripts/ci/fast-guards.d/'], capture_output=True, text=True)
+        if r.returncode != 0:
+            return None
+        for p in r.stdout.split():
+            if p.endswith('.json'):
+                g = show(p)
+                if g is None:
+                    return None
+                out[g['name']] = g
+        return out
+    except (ValueError, KeyError, OSError):
+        return None
+
+
+def changed_entries(guards, base, files):
+    """Names of entries that are new or differ from the base revision. Empty unless the list itself changed.
+    If the base cannot be read, every entry counts as changed."""
+    if not files or not any(LIST_FILE.match(f) for f in files):
+        return set()
+    old = base_entries(base) if base else None
+    if old is None:
+        return {g['name'] for g in guards}
+    return {g['name'] for g in guards if old.get(g['name']) != {k: v for k, v in g.items() if k != 'suite' or 'suite' in old.get(g['name'], {})}}
 
 
 def git_files(a, b, dots):
@@ -77,16 +148,17 @@ def git_files(a, b, dots):
 
 
 def detect():
+    """(event, base branch, changed files or None, base commit or '')."""
     ev = os.environ.get('GITHUB_EVENT_NAME', 'workflow_dispatch')
     if ev == 'pull_request':
         e = json.load(open(os.environ['GITHUB_EVENT_PATH']))['pull_request']
-        return ev, os.environ.get('GITHUB_BASE_REF', ''), git_files(e['base']['sha'], e['head']['sha'], '...')
+        return ev, os.environ.get('GITHUB_BASE_REF', ''), git_files(e['base']['sha'], e['head']['sha'], '...'), e['base']['sha']
     if ev == 'push':
         before = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('before', '')
         if set(before) <= {'0'}:
-            return ev, '', None
-        return ev, '', git_files(before, os.environ['GITHUB_SHA'], '..')
-    return ev, '', None
+            return ev, '', None, ''
+        return ev, '', git_files(before, os.environ['GITHUB_SHA'], '..'), before
+    return ev, '', None, ''
 
 
 def shard_of(guards, spec):
@@ -158,16 +230,23 @@ def main():
     if '-h' in sys.argv[1:] or '--help' in sys.argv[1:]:
         print(__doc__)
         return 0
-    guards = load()
+    guards = all_guards = load()
+    if '--job' in sys.argv:
+        job = sys.argv[sys.argv.index('--job') + 1]
+        if job not in JOBS:
+            raise SystemExit(f'fast-guards: --job {job!r} is not one of {sorted(JOBS)}')
+        guards = [g for g in guards if g.get('suite', 'unsorted') in JOBS[job]]
     if '--shard' in sys.argv:
         guards = shard_of(guards, sys.argv[sys.argv.index('--shard') + 1])
     if '--list' in sys.argv:
         i = sys.argv.index('--list')
         ev = sys.argv[i + 1] if len(sys.argv) > i + 1 else 'pull_request'
         files = [l.strip() for l in sys.stdin if l.strip()]
-        print('\n'.join(g['name'] for g in guards if selected(g, ev, 'main', files)))
+        changed = changed_entries(all_guards, sys.argv[sys.argv.index('--base') + 1] if '--base' in sys.argv else '', files)
+        print('\n'.join(g['name'] for g in guards if selected(g, ev, 'main', files, changed)))
         return 0
-    ev, base, files = detect()
+    ev, base, files, base_sha = detect()
+    changed = changed_entries(all_guards, base_sha, files)
     ws = os.environ.get('GITHUB_WORKSPACE', os.getcwd())
     if not in_ci():
         print('fast-guards: local run (not CI). The workspace will NOT be reset or cleaned between guards, so your '
@@ -177,7 +256,7 @@ def main():
     plain = ':'.join(p for p in path.split(':') if not (pyloc and p.startswith(pyloc)))
     results = []
     for g in guards:
-        if not selected(g, ev, base, files):
+        if not selected(g, ev, base, files, changed):
             results.append((g['name'], 'SKIP')); print(f"{g['name']}: SKIP (paths/branch filter)", flush=True); continue
         print(f"::group::{g['name']}", flush=True)
         t = time.time()
@@ -200,6 +279,11 @@ def main():
     print('\n=== fast-guards summary ===')
     for n, r in results:
         print(f'{r:5} {n}')
+    suite_of = {g['name']: g.get('suite', 'unsorted') for g in guards}
+    for suite in sorted({suite_of[n] for n, _ in results}):
+        rs = [r for n, r in results if suite_of[n] == suite]
+        verdict = 'FAIL' if 'FAIL' in rs else ('PASS' if 'PASS' in rs else 'SKIP')
+        print(f'suite {suite}: {verdict} ({len(rs)} tests, {rs.count("FAIL")} failed)')
     bad = [n for n, r in results if r == 'FAIL']
     print(f"{sum(r == 'PASS' for _, r in results)} passed, {len(bad)} failed, {sum(r == 'SKIP' for _, r in results)} skipped")
     return 1 if bad else 0

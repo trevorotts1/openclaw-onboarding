@@ -306,7 +306,6 @@ VID_SYNC="${SELF_SKILL_DIR}/scripts/video_sync_check.py"
 VID_GUARDA="${SELF_SKILL_DIR}/scripts/video_gate_integrity_check.py"
 VID_TEST="${SELF_SKILL_DIR}/scripts/test_video_preflight.py"
 VID_FIXTURES="${SELF_SKILL_DIR}/test-fixtures/make-video-fixtures.sh"
-VID_CI="$(resolve_repo_path ".github/workflows/video-pipeline-lockstep.yml")"
 VID_CCBOARD="${SELF_SKILL_DIR}/scripts/cc_board.py"
 VID_CCBOARD_TEST="${SELF_SKILL_DIR}/scripts/test_cc_board.py"
 
@@ -321,14 +320,8 @@ assert "make-video-fixtures.sh GOOD/BAD fixtures present" "[ -f \"${VID_FIXTURES
 assert "cc_board.py producer-side board caller present" "[ -f \"${VID_CCBOARD}\" ]"
 assert "test_cc_board.py present" "[ -f \"${VID_CCBOARD_TEST}\" ]"
 
-# FIX-PRF-001: keyed on the SPECIFIC FILE via resolve_repo_path (candidate chain), never
-# on a directory marker — a stale $REPO_ROOT/.github/ tree with the lockstep file absent
-# must not re-arm the original install abort, and a missing file must FAIL loudly here.
-if [ -n "${VID_CI}" ]; then
-  assert "video-pipeline-lockstep.yml CI workflow present" "[ -f \"${VID_CI}\" ]"
-else
-  red "  FAIL -- video-pipeline-lockstep.yml CI workflow present (no candidate resolved: REPO_ROOT, ~/.openclaw/onboarding)"; FAIL=$((FAIL+1))
-fi
+# The video-pipeline-lockstep.yml CI workflow was removed on 2026-12-10 (Trevor: keep CI lean; see REMOVED-CHECKS.md), so this
+# script no longer asserts that the workflow file is present.
 
 # The enforcement code must parse.
 assert "executive_producer.py parses" "python3 -c \"import ast; ast.parse(open('${VID_DRIVER}').read())\""

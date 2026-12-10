@@ -1,0 +1,23 @@
+{
+ "name": "skill72-motion-graphics-tests",
+ "was": "skill72-motion-graphics-tests.yml",
+ "script": "scripts/ci/fast-guards.d/skill72-motion-graphics-tests.sh",
+ "python311": true,
+ "suite": "node-skills",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "72-motion-video-plus/**",
+    "scripts/ci/fast-guards.d/skill72-motion-graphics-tests.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "72-motion-video-plus/**",
+    "scripts/ci/fast-guards.d/skill72-motion-graphics-tests.sh"
+   ]
+  }
+ }
+}
