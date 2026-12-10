@@ -283,7 +283,9 @@ if [ -s "$OLD_HASH" ]; then
 
   # v2 must change when a link is repointed, and v1 must NOT.
   cp -R "$HASH_FIXTURE" "$W/hashrepoint"
-  victim=$(find "$W/hashrepoint/42-personal-assistant-library" -type l | head -1)
+  # Deterministic victim: never CHANGELOG.md, whose target is the repoint target below
+  # (repointing it to itself is a no-op, and raw `find` order differs per filesystem).
+  victim=$(find "$W/hashrepoint/42-personal-assistant-library" -type l | LC_ALL=C sort | grep -v '/CHANGELOG\.md$' | head -1)
   if [ -n "$victim" ]; then
     old_target=$(readlink "$victim")
     rm "$victim"

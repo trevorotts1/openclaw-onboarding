@@ -254,6 +254,24 @@ CRON_ENV="GATEWAY_WATCHDOG_PORT=${HOST_PORT} PORT=${HOST_PORT} OPENCLAW_CONTAINE
 # The host has no openclaw.json to read, so the watchdog cannot see the TLS flag
 # itself: forward what was read from the container.
 [ "$GW_TLS" = "1" ] && CRON_ENV="$CRON_ENV GATEWAY_WATCHDOG_TLS=1"
+# ONE state dir per container. A host can carry several OpenClaw containers; a
+# shared /tmp made every instance share one failure counter and one `paused`
+# file, so a pause raised for one container stood down the watchdog of another
+# (and the container rebind's host handshake could never name its own pause).
+# Per-container dirs are ALSO what the host relay ties a pause to: it pauses an
+# instance only when its cron line names this container (host-watchdog-relay.sh).
+WATCHDOG_INSTANCE_DIR="${WATCHDOG_DIR}/${CONTAINER}"
+mkdir -p "$WATCHDOG_INSTANCE_DIR" "$WATCHDOG_DIR/instances" 2>/dev/null || \
+  { echo "ERROR: cannot create the per-container state dir $WATCHDOG_INSTANCE_DIR" >&2; exit 1; }
+# The relay (host-watchdog-relay.sh) pauses an instance by writing
+# <state dir>/paused. It finds the state dirs from this file, not from the cron
+# line: cron lines are shell text, and a state dir under a path with a space
+# (an external volume mount whose name contains spaces) cannot be
+# read back out of one. One absolute dir
+# per line, rewritten on every arm so it can never go stale.
+printf '%s\n' "$WATCHDOG_INSTANCE_DIR" > "$WATCHDOG_DIR/instances/${CONTAINER}.dir" 2>/dev/null || \
+  { echo "ERROR: cannot write $WATCHDOG_DIR/instances/${CONTAINER}.dir" >&2; exit 1; }
+CRON_ENV="$CRON_ENV GATEWAY_WATCHDOG_STATE_DIR=${WATCHDOG_INSTANCE_DIR}"
 CRON_LINE="*/${INTERVAL_MIN} * * * * ${CRON_ENV} /bin/sh ${DEST_WATCHDOG} >> ${CRON_LOG} 2>&1"
 
 # NOTE on the `|| true` guards below: under `set -euo pipefail`, `crontab -l`

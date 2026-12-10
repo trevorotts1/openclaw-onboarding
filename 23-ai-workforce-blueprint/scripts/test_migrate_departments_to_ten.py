@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -158,7 +159,6 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
         receipt = json.loads(self.receipt.read_text())
         self.assertFalse(receipt["ok"])
         self.assertTrue(receipt["refused"])
-
 
 class TestHalfMovedTreeReconcile(unittest.TestCase):
     """A tree where the old folder and the new folder BOTH exist (a move that
@@ -415,7 +415,6 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         os.chmod(str(b / "f.txt"), 0o600)
         self.assertEqual(migrate.compare_trees(a, b), ["f.txt (differs)"])
 
-
 class TestOneReceiptPerTree(unittest.TestCase):
     """WS4-a: a per-tree receipt that an applied run never overwrites."""
 
@@ -526,6 +525,152 @@ class TestOneReceiptPerTree(unittest.TestCase):
         self.assertEqual(self._stamped(root), [],
                          "a refused run left no applied receipt to preserve")
 
+class TestGeneralFolderAndLister(unittest.TestCase):
+    """WS4 Part B items 1 to 4: General is a real folder, and the one lister."""
 
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.root = self.base / "departments"
+        # a ten-layout tree WITHOUT general: every container carries the marker
+        # the ten children earn, and General Task sits at its old spelling.
+        for department, specialty in (("marketing-growth", "marketing"),
+                                      ("operations-delivery", "ops")):
+            _write(self.root / department / specialty / "sops" / "one.md", "body\n")
+            (self.root / department / ".department-container").write_text("", encoding="utf-8")
+        _write(self.root / "operations-delivery" / "general-task" / "sops" / "task.md", "task\n")
+        # a client's own department, and a compat link, and a loose file
+        _write(self.root / "my-own-team" / "whatever" / "notes.md", "mine\n")
+        (self.root / "marketing").symlink_to("marketing-growth/marketing", target_is_directory=True)
+        (self.root / "governing-personas.md").write_text("governs\n", encoding="utf-8")
+        self.log = self.base / "reindexed.log"
+        self.reindex = self.base / "fake_reindex.sh"
+        self.reindex.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$2"\n', encoding="utf-8")
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.receipt = self.base / "receipt.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(self.root),
+               "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                       shlex.quote(str(self.log))),
+               "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health)),
+               "--receipt", str(self.receipt)] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_f1_general_folder_is_created_with_the_link_and_the_verdict_holds(self):
+        import workforce_completion as wc
+        before = {v: wc.artifact_digest(self.root, v) for v in (1, 2, 3)}
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        general = self.root / "general"
+        self.assertTrue(general.is_dir() and not general.is_symlink(),
+                        "General must be a real department folder")
+        self.assertTrue((general / ".department-container").is_file(),
+                        "General must stay recognisable as a department")
+        link = general / "general-task"
+        self.assertTrue(link.is_symlink(), "General holds the path to General Task")
+        self.assertEqual(str(link.readlink()), "../operations-delivery/general-task")
+        self.assertTrue((link / "sops" / "task.md").is_file())
+        # General Task's PHYSICAL folder never moves (the committed map says so)
+        real = self.root / "operations-delivery" / "general-task"
+        self.assertTrue(real.is_dir() and not real.is_symlink())
+        self.assertEqual((real / "sops" / "task.md").read_text(), "task\n")
+        self.assertEqual({v: wc.artifact_digest(self.root, v) for v in (1, 2, 3)}, before,
+                         "the completion verdict must be identical before and after")
+
+    def test_f2_second_run_moves_nothing(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        snapshot = sorted((str(p.relative_to(self.root)), p.is_symlink()) for p in self.root.rglob("*"))
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(sorted((str(p.relative_to(self.root)), p.is_symlink())
+                                for p in self.root.rglob("*")), snapshot)
+
+    def test_f3_rollback_removes_the_general_link_and_folder(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "--departments", str(self.root), "--rollback",
+             "--receipt", str(self.receipt)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((self.root / "operations-delivery" / "general-task" / "sops" / "task.md").is_file())
+        self.assertFalse((self.root / "general").exists(),
+                         "the General folder and link this tool made are gone")
+
+    def test_f4_list_departments_prints_only_real_departments_never_links(self):
+        out = subprocess.run([sys.executable, SCRIPT, "--departments", str(self.root),
+                              "--list-departments"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        departments = {line.split("\t")[0] for line in out.stdout.splitlines() if line.strip()}
+        self.assertEqual(departments, {"marketing-growth", "operations-delivery", "custom"},
+                         "the compat link marketing is never a department")
+        self.assertNotIn("marketing\t", out.stdout)
+        out = subprocess.run([sys.executable, SCRIPT, "--departments", str(self.root),
+                              "--list-departments", "--json"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        rows = json.loads(out.stdout)
+        self.assertEqual(rows, [{"department": "custom", "specialties": ["my-own-team"]},
+                                {"department": "marketing-growth", "specialties": ["marketing"]},
+                                {"department": "operations-delivery", "specialties": ["general-task", "ops"]}])
+
+    def test_f4b_the_spec_call_form_is_a_positional_tree(self):
+        """--list-departments <tree> [--json], exactly as WS3/WS8/WS11/WS19 call it."""
+        out = subprocess.run([sys.executable, SCRIPT, "--list-departments", str(self.root)],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("marketing-growth\tmarketing", out.stdout)
+        out = subprocess.run([sys.executable, SCRIPT, "--list-departments", str(self.root), "--json"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("marketing-growth", out.stdout)
+
+    def test_f5_a_custom_folder_is_listed_and_never_moved(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        self.assertTrue((self.root / "my-own-team" / "whatever" / "notes.md").is_file())
+        self.assertFalse((self.root / "my-own-team").is_symlink(), "a custom folder is never moved")
+
+    def test_f6_a_kill_while_linking_loses_nothing_and_the_next_run_finishes(self):
+        """A kill between the folder creation and the link loses nothing."""
+        original = migrate.apply_general_links
+
+        def die_midway(root, links):
+            (Path(root) / "general").mkdir(parents=True, exist_ok=True)
+            raise KeyboardInterrupt("simulated kill inside the General link step")
+
+        with mock.patch.object(migrate, "apply_general_links", side_effect=die_midway):
+            with self.assertRaises(KeyboardInterrupt):
+                migrate.migrate(self.root, apply=True, reindex_cmd="true {path}",
+                                health_cmd="true", receipt_path=self.receipt)
+        self.assertTrue((self.root / "operations-delivery" / "general-task" / "sops" / "task.md").is_file(),
+                        "the client's General Task files are untouched")
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((self.root / "general" / "general-task").is_symlink())
+        self.assertTrue((self.root / "general" / "general-task" / "sops" / "task.md").is_file())
+        # and a third run changes nothing
+        snapshot = sorted((str(p.relative_to(self.root)), p.is_symlink()) for p in self.root.rglob("*"))
+        self.assertEqual(self._run("--apply").returncode, 0)
+        self.assertEqual(sorted((str(p.relative_to(self.root)), p.is_symlink())
+                                for p in self.root.rglob("*")), snapshot)
+
+    def test_check_last_line_is_dept_folders_and_exits_one_when_general_is_missing(self):
+        out = self._run()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        last = out.stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("DEPT-FOLDERS: "), last)
+        self.assertIn("real=3 expected=4", last, "General is missing, and the line says so")
+        self.assertIn("broken_links=0", last)
+        self.assertIn("loose=1", last)
+        self.assertIn("LOOSE FILE", out.stdout)
+        self.assertIn("governing-personas.md", out.stdout)
+
+    def test_loose_file_is_never_moved_or_deleted(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        loose = self.root / "governing-personas.md"
+        self.assertTrue(loose.is_file() and not loose.is_symlink())
+        self.assertEqual(loose.read_text(), "governs\n")
 if __name__ == "__main__":
     unittest.main()

@@ -165,7 +165,7 @@ class TestRosterCarriesIt(unittest.TestCase):
         # Rule 1 stands: the reviewed row changes nothing about the plan.
         # The folder argument is read-only: with and without it, the heads,
         # the retire allow-list and the kept rows are identical.
-        plain = roster_mod.roster(state, live=live, config={}, table=TABLE)
+        plain = roster_mod.roster(state, live=live, config={}, table=TABLE, jobs=[])
         for key in ("heads", "custom_heads", "retire_allow_list", "kept"):
             self.assertEqual(out[key], plain[key], key)
         # A shipped specialty agent still folds; a head never does.

@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   onb-stubclean-guard:
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: onb-stubclean-guard
     runs-on: ubuntu-latest
     steps:
