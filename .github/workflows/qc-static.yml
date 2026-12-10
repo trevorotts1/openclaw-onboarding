@@ -3206,6 +3206,13 @@ jobs:
             python3 shared-utils/runtime/tests/test_runtime_adapters.py
           exit $?
 
+      # pytest was installed by the removed "Skill 75 pytest collection + run"
+      # step; later steps (for example the Skill 35 comment-reader suite) still
+      # import it, so it is installed here.
+      - name: Install pytest (used by later steps)
+        shell: bash
+        run: python3 -m pip install --quiet pytest
+
       - name: Skill 75 final-view enforcement gate (X08)
         shell: bash
         run: |
