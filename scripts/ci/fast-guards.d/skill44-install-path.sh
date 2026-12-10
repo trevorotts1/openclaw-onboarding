@@ -201,6 +201,7 @@ WIRE="44-convert-and-flow-operator/tools/engine/wire-ghl-env.sh"
 SB="$(mktemp -d)"; mkdir -p "$SB/.openclaw/secrets"
 printf '{"version":1}\n' > "$SB/.openclaw/openclaw.json"
 printf 'ANTHROPIC_API_KEY=sk-ant-x\n' > "$SB/.openclaw/secrets/.env"
+chmod 600 "$SB/.openclaw/secrets/.env"   # sandbox fixture file; QC static requires every .sh that writes secrets/.env to chmod 600 it
 set +e
 OC_JSON="$SB/.openclaw/openclaw.json" OC_SECRETS_ENV="$SB/.openclaw/secrets/.env" SKILL44_NO_DOCKER_ENV=1 bash "$WIRE" >/dev/null 2>&1
 rc=$?
@@ -217,6 +218,7 @@ WIRE="44-convert-and-flow-operator/tools/engine/wire-ghl-env.sh"
 SB="$(mktemp -d)"; mkdir -p "$SB/.openclaw/secrets" "$SB/docker/oc"
 printf '{"version":1,"agents":{"defaults":{}}}\n' > "$SB/.openclaw/openclaw.json"
 printf 'GOHIGHLEVEL_API_KEY=pit-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nGOHIGHLEVEL_LOCATION_ID=Loc12345678901234567890\n' > "$SB/.openclaw/secrets/.env"
+chmod 600 "$SB/.openclaw/secrets/.env"   # sandbox fixture file; QC static requires every .sh that writes secrets/.env to chmod 600 it
 printf 'OPENCLAW_OWNER_NAME=Test\nGOHIGHLEVEL_API_KEY=\nGOHIGHLEVEL_LOCATION_ID=\n' > "$SB/docker/oc/.env"
 # openclaw is not installed in CI → forces the JSON deep-merge fallback.
 OC_JSON="$SB/.openclaw/openclaw.json" OC_SECRETS_ENV="$SB/.openclaw/secrets/.env" DOCKER_ENV_FILE="$SB/docker/oc/.env" bash "$WIRE"

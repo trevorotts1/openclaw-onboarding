@@ -48,8 +48,10 @@ jobs:
           - job: agent-runtime
             runner: ubuntu-latest
             pythons: "3.11"
+          # The skills job is pinned to ubuntu-24.04 too: the Skill 72 typography test compares font file hashes
+          # against evidence recorded on ubuntu-24.04, and its workflow was pinned to that image.
           - job: skills
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             pythons: "3.11"
     steps:
       - name: Checkout repo
