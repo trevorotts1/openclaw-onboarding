@@ -6588,34 +6588,6 @@
   }
  },
  {
-  "name": "qc-proof-step-guard",
-  "was": "qc-proof-step-guard.yml",
-  "script": "scripts/ci/fast-guards.d/qc-proof-step-guard.sh",
-  "python311": true,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "shared-utils/qc_proof_step.py",
-     "tests/unit/qc-proof-step.test.py",
-     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
-    ]
-   },
-   "pull_request": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "shared-utils/qc_proof_step.py",
-     "tests/unit/qc-proof-step.test.py",
-     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
-    ]
-   }
-  }
- },
- {
   "name": "sop-files-home",
   "was": "(new, WS12 2026-12-08)",
   "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
@@ -6845,6 +6817,34 @@
   }
  },
  {
+  "name": "qc-proof-step-guard",
+  "was": "qc-proof-step-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-proof-step-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "qc-round-cap-guard",
   "was": "qc-round-cap-guard.yml",
   "script": "scripts/ci/fast-guards.d/qc-round-cap-guard.sh",
@@ -6868,6 +6868,40 @@
      "tests/unit/qc-assert-round-cap.test.sh",
      "QUALITY-CONTROL/tickets/**",
      "scripts/ci/fast-guards.d/qc-round-cap-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "transcripts-to-drive",
+  "was": "(new, transcripts-to-drive)",
+  "script": "scripts/ci/fast-guards.d/transcripts-to-drive.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
     ]
    }
   }
