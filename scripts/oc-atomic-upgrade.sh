@@ -1661,6 +1661,24 @@ _app_restore() {
   return 0
 }
 
+# ORDER P3 (Dec 8, audit P10#28): after the gateway was restarted by this upgrade, LOOK at the app, not
+# just the exit code. The app broke twice on Dec 8 and sat on openclaw.ai's "Log in" page while every
+# server signal was green. Prints one [MAC-APP] line; never changes the upgrade's result.
+_mac_app_check() {
+  [ "$SUPERVISOR" = "launchd" ] || return 0
+  [ "${OPENCLAW_MAC_APP_CHECK:-1}" = "0" ] && return 0
+  local chk="${OC_ROOT_DIR:-$HOME/.openclaw}/scripts/service-selfheal/mac-app-check.sh" v
+  [ -f "$chk" ] || chk="$SCRIPT_DIR/../platform/mac/service-selfheal/mac-app-check.sh"
+  [ -f "$chk" ] || { _warn "the Mac app was NOT checked after the gateway restart (mac-app-check.sh not found); look at the app window yourself"; return 0; }
+  v="$(sh "$chk" 2>/dev/null | head -1)"
+  case "$v" in
+    "APP STUCK") _err "MAC APP STUCK: the OpenClaw app's dashboard window was refused (code=4008) and is showing the public login page - click \"Log in\" on it (no password needed). Check: sh $chk" ;;
+    "APP OK")    _ok "Mac app OK after the gateway restart (no refused dashboard connection since it)" ;;
+    *)           _warn "the Mac app could NOT be checked from the log after the gateway restart - look at the app window yourself (sh $chk)" ;;
+  esac
+  return 0
+}
+
 # ── Prove the gateway STAYED up. A pid at t0 proves it launched; the same pid
 # ── still there at t0+N proves it did not exit 78 and get respawned. The
 # ── crash-loop period is ~11s, so the default window spans at least two.
@@ -2625,6 +2643,7 @@ _keep_new_binary() {
   # v1.8.0: same step as the restart, and PROVEN gone.
   _lock_release || failed=1
   _app_restore || true
+  _mac_app_check || true
   # The gateway answered above (served) or was restarted: close the down-time clock now.
   [ -n "$served" ] && _down_mark_serving
   _down_record >/dev/null 2>&1 || true
@@ -2745,6 +2764,7 @@ _rollback() {
   if [ "$STATE_APP_STOPPED" = "1" ]; then
     _app_restore && proved="$proved app" || true
   fi
+  _mac_app_check || true
 
   if [ "$failed" = "1" ]; then
     _down_record >/dev/null 2>&1 || true
@@ -3893,6 +3913,7 @@ do_upgrade() {
   # v1.8.0: the lock goes in the same step as the proven restart, and its removal is verified.
   _lock_release || _warn "the maintenance lock is still on disk — fix before the next roll"
   _app_restore || true
+  _mac_app_check || true
   # The gateway was proven answering at step 8; close the down-time clock and write the number.
   _down_mark_serving
   _down_record || true
