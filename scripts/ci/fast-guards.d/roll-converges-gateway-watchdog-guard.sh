@@ -33,6 +33,11 @@ bash tests/unit/gateway-tls-probe-family.test.sh
 set -e
 bash tests/unit/full-update-path-contract.test.sh
 )
+( # step: The Mac app is checked after ANY gateway restart, not only inside a roll (order P3)
+set -e
+sh -n platform/mac/service-selfheal/mac-app-check.sh
+bash tests/unit/dec8-row-p3-mac-app-check.test.sh
+)
 ( # step: Meta-check 1 - removing the converge from the roll must go RED
 set -e
 cp update-skills.sh /tmp/us.orig
