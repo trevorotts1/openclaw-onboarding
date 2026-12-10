@@ -49,9 +49,12 @@ check() { # <desc> <condition...>
 }
 
 _portable_prefix="${TMPDIR%%/Downloads/*}/"
+# ponytail: the CI wrapper exports TMPDIR=$RUNNER_TEMP without a trailing
+# slash, so the runner clause must accept the bare value too (the old
+# slash-only pattern made this guard FATAL in CI before any test ran).
 case "${TMPDIR:-}" in
   "${_portable_prefix}Downloads/"*) ;;
-  "${RUNNER_TEMP:-/nonexistent-runner-temp}/"*) ;;
+  "${RUNNER_TEMP:-/nonexistent-runner-temp}"|"${RUNNER_TEMP:-/nonexistent-runner-temp}/"*) ;;
   *) echo "FATAL: TMPDIR is '${TMPDIR:-unset}' -- set it to a lane tmp folder on the portable drive, or run via the fast-guards CI wrapper"; exit 1 ;;
 esac
 
