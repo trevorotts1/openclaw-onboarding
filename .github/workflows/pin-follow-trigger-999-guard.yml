@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   guard:
-    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -10631,6 +10631,10 @@ note "Applying fleet standards (sub-agents fully permitted, Telegram media 50MB)
 if [ -f "$ONBOARDING_DIR/scripts/apply-fleet-standards.sh" ]; then
     bash "$ONBOARDING_DIR/scripts/apply-fleet-standards.sh" || warn "Fleet standards application reported errors (install continues)"
     success "Fleet standards applied"
+    # ROW-Q6: Step 10a link_shared_core_files (~7189) runs BEFORE this pass;
+    # re-run unify so a block stamped here reaches every workspace this install.
+    link_shared_core_files "$WORKSPACE_DIR" || warn "link_shared_core_files re-run reported warnings (install continues)"
+
 else
     warn "Fleet standards script not found at $ONBOARDING_DIR/scripts/apply-fleet-standards.sh"
 fi

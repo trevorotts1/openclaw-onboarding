@@ -73,8 +73,8 @@ concurrency:
 
 jobs:
   macos-acceptance:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: macOS runner acceptance (native render + OCR + tick)
     runs-on: macos-latest
     steps:
@@ -144,8 +144,8 @@ jobs:
           bash tests/unit/presentation-schedules-installed.test.sh
 
   docker-hostinger:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: Docker leg — Hostinger profile
     runs-on: ubuntu-latest
     steps:
@@ -179,8 +179,8 @@ jobs:
           docker run --rm -v "$PWD:/opt/engine:ro" pres043-hostinger bash -lc 'cd /opt/engine/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests && python3 -m pytest test_pres043_release_matrix.py::test_restart_resume_only_incomplete_units -q -p no:cacheprovider'
 
   docker-contabo:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: Docker leg — Contabo profile
     runs-on: ubuntu-latest
     steps:
@@ -219,8 +219,8 @@ jobs:
   # refuses without authorization). Record NOT VERIFIED until authorized
   # sandbox execution produces actual remote IDs and readback.
   live-smoke-refusal:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: Live GHL smoke stays refused in CI (NOT VERIFIED)
     runs-on: ubuntu-latest
     steps:
