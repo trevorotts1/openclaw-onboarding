@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   rescue-rangers-rr030-tickets-prune:
-    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
