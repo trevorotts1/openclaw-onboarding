@@ -1,5 +1,16 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.96 - 2026-12-09 - fix(32): skill-version bump for the A6+A16 merge (QC round 2)
+
+- Version-only bump so the G3 guard sees skill 32 content changes (Head Of titles, unconditional client-name guard) carry a version.txt change against current main, which already held v13.1.95.
+
+
+## v13.1.94 - 2026-12-09 - fix(32): Head Of titles on unconverted boxes, client names never overwritten (orders A6+A16)
+
+- `materialize-dept-agents.sh` non-converted path now ships "Head Of <Department>" (capital O) for the ten departments, General, and shipped specialty folders (mapped to their ten-department home), and "Head Of <own words>" for client-custom folders. The old C-suite titles ("Chief Marketing Officer", "Head of Web Development", ...) are kept only as shipped defaults the name guard may refresh forward.
+- The name guard is unconditional: a set name is never overwritten on any box; only an absent/empty name is created, and a shipped default title may move to today's title. A client name ("Tom", "Head Of Sales & Partnerships - Ana") always survives. Before/after proof: second run leaves config and scaffolded IDENTITY.md byte-identical (scaffolder writes IDENTITY.md only when missing; update-skills link-shared dedups PRESERVED blocks by hash).
+- Test: `test_materialize_head_of_name_kept.py` (fails on main: "Tom" -> "Chief Marketing Officer"), wired into ceo-fallback-execution-guard.
+
 ## v13.1.94 - 2026-12-08 - fix(32): the embedding heartbeat probe reads the live database (DEC8 WS14)
 
 - `heartbeat-embedding-probe.py` resolves the Command Center database the way the box itself states it: `dir=` in `<openclaw root>/skills/.command-center-state` first, then the app's own `DASHBOARD_DB_PATH`/`DATABASE_PATH`, then `resolve_db`, then the fixed layouts. A database whose highest migration id is below that checkout's is refused with exit 3 and both levels printed before anything is counted, so a stale sibling can no longer be reported healthy.
