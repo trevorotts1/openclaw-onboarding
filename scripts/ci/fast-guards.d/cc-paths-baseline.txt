@@ -29,6 +29,7 @@
 23-ai-workforce-blueprint/scripts/set-company-name.py	projects/command-center
 23-ai-workforce-blueprint/scripts/sync-md-content-to-db.py	mission-control.db
 23-ai-workforce-blueprint/scripts/test_wfc_cust_d_queue_custom_authoring.py	mission-control.db
+23-ai-workforce-blueprint/scripts/test_wfc_cust_e_interview_creates_team.py	mission-control.db
 23-ai-workforce-blueprint/scripts/test-board-join-chain.sh	mission-control.db
 23-ai-workforce-blueprint/scripts/test-build-standard-first-roundtrip.sh	mission-control.db
 23-ai-workforce-blueprint/scripts/test-interview-completion-evidence-gate.sh	mission-control.db
@@ -115,6 +116,9 @@
 59-anthology-engine/scripts/u20_modules/welcome_action.py	projects/command-center
 59-anthology-engine/tests/test_verify_board.py	mission-control.db
 62-cinematic-web-funnel-engine/CHANGELOG.md	mission-control.db
+75-drama-song-ad-factory/scripts/core/cc_workspace.py	mission-control.db
+75-drama-song-ad-factory/scripts/core/cc_workspace.py	projects/command-center
+75-drama-song-ad-factory/scripts/core/test_dec8_G12_approval_card_default.py	mission-control.db
 76-local-embedder/wire.sh	mission-control.db
 76-local-embedder/wire.sh	projects/command-center
 77-council-of-wise-elders/wire.sh	projects/command-center
@@ -142,6 +146,7 @@ scripts/apply-fleet-standards.sh	mission-control.db
 scripts/apply-fleet-standards.sh	projects/command-center
 scripts/apply-routing-fix.sh	mission-control.db
 scripts/apply-routing-fix.sh	projects/command-center
+scripts/check-cc-token-parity.py	projects/command-center
 scripts/ci/fast-guards.d/script-defect-classes-guard--defect-classes.sh	mission-control.db
 scripts/fleet-audit-remediate.sh	mission-control.db
 scripts/fleet-consolidation-receipt.sh	mission-control.db

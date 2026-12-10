@@ -20,10 +20,11 @@
 set -uo pipefail
 REPO="${REPO:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 cd "$REPO" || { echo "FATAL: cannot cd to $REPO"; exit 2; }
-export HOME="$(mktemp -d)"
+TEST_HOME="$(mktemp -d)" || { echo "FATAL: cannot mktemp"; exit 2; }
+export HOME="$TEST_HOME"
 TMP="$(mktemp -d)"
 SRV_PID=""
-cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$HOME" "$TMP"; }
+cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; case "$TEST_HOME" in ""|/) ;; *) [ -d "$TEST_HOME" ] && rm -rf "$TEST_HOME" ;; esac; [ -n "$TMP" ] && [ -d "$TMP" ] && rm -rf "$TMP"; }
 trap cleanup EXIT
 
 PASS=0; FAIL=0
