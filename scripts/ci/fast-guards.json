@@ -2182,6 +2182,7 @@
      "shared-utils/detect_platform.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "23-ai-workforce-blueprint/scripts/test-gate-company-dir-resolution.sh",
      "tests/unit/test_company_root_resolution.py",
      ".github/workflows/qc-departments-tree-guard.yml"
@@ -2204,6 +2205,7 @@
      "shared-utils/detect_platform.py",
      "23-ai-workforce-blueprint/lib/detect_platform.py",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "23-ai-workforce-blueprint/scripts/test-gate-company-dir-resolution.sh",
      "tests/unit/test_company_root_resolution.py",
      ".github/workflows/qc-departments-tree-guard.yml"
@@ -2432,6 +2434,7 @@
      "23-ai-workforce-blueprint/scripts/migrate-existing-workforce.sh",
      "32-command-center-setup/scripts/backfill-per-dept-healer.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      ".github/workflows/resolve-oc-root-guard.yml"
     ]
    },
@@ -2452,6 +2455,7 @@
      "23-ai-workforce-blueprint/scripts/migrate-existing-workforce.sh",
      "32-command-center-setup/scripts/backfill-per-dept-healer.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      ".github/workflows/resolve-oc-root-guard.yml"
     ]
    }
@@ -3940,6 +3944,7 @@
      "scripts/verify-routing.sh",
      "update-skills.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh",
      "32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh",
      "32-command-center-setup/scripts/test_materialize_client_name_kept.py",
@@ -5734,6 +5739,7 @@
      "38-conversational-ai-system/scripts/28-configure-pixel-hook.sh",
      "32-command-center-setup/scripts/backfill-per-dept-healer.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/heartbeat-embedding-probe.py",
      "15-blackceo-team-management/scripts/lib/rr-config-lock.sh",
@@ -5801,6 +5807,7 @@
      "38-conversational-ai-system/scripts/28-configure-pixel-hook.sh",
      "32-command-center-setup/scripts/backfill-per-dept-healer.sh",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/heartbeat-embedding-probe.py",
      "15-blackceo-team-management/scripts/lib/rr-config-lock.sh",
@@ -5995,6 +6002,7 @@
      "23-ai-workforce-blueprint/**",
      "shared-utils/create-role-workspaces.py",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/scaffold-agent-files.sh",
      "tests/unit/test_skill23_build_nondestructive.py",
@@ -6009,6 +6017,7 @@
      "23-ai-workforce-blueprint/**",
      "shared-utils/create-role-workspaces.py",
      "32-command-center-setup/scripts/materialize-dept-agents.sh",
+     "32-command-center-setup/scripts/test_materialize_head_of_name_kept.py",
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/scaffold-agent-files.sh",
      "tests/unit/test_skill23_build_nondestructive.py",
