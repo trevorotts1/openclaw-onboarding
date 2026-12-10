@@ -253,13 +253,18 @@ hard-fails if `plugins.entries.whatsapp.enabled = true` after the merge step. Se
 
 ## 6. qwen-mm-plugins skill-id collision (three plugins register as one)
 
-**Status: WIRED INTO THE UPDATE PATH (VPS FIX 5, 2026-12-10) —
+**Status: WIRED INTO THE UPDATE PATH (VPS FIX 5, 2026-12-10; QC round 2
+wording corrected) —
 `scripts/fix-qwen-skill-collision.sh` now runs automatically on every
-`update-skills.sh` roll, on fresh `install.sh`, inside
-`scripts/oc-atomic-upgrade.sh` step 7d after every binary swap (fetched
-beside the atomic upgrader by `scripts/self-update.sh`), so an
-`openclaw update repair` re-clone is re-renamed on the next roll instead of
-waiting for a manual fix. Confirmed on a pilot Mac box, 2026-09-05.**
+`update-skills.sh` roll, on fresh `install.sh` (after its own doctor run),
+inside `scripts/oc-atomic-upgrade.sh` after doctor on both the `--upgrade`
+path (step 7d) and the container rebind path (fetched beside the atomic
+upgrader by `scripts/self-update.sh`), so a repo-driven doctor/plugin
+re-clone is re-renamed in the same run, before the gateway restarts. LIMIT:
+a standalone hand-run `openclaw update repair` is the external OpenClaw
+binary — no repo hook exists on it and this repo vendors no qwen plugin
+source to pre-rename — so the collision returns until the next roll.
+Confirmed on a pilot Mac box, 2026-09-05.**
 
 **Symptom:** Only one of the three `qwen-mm-plugins-*` skills is ever usable, with
 no error visible to the end client. A doctor/startup warning shows the real cause:
@@ -303,11 +308,15 @@ match what is expected — it never guesses.
 **Why this cannot be fixed at the source, and why it is wired into the update
 path:** these plugins clone from Alibaba's upstream `github.com/QwenLM/Qwen-MM-Plugins`
 via a local marketplace, so we cannot patch the directory name in the upstream
-repo. Worse, `openclaw update repair` **re-clones** these plugins from upstream,
-which wipes the rename and reintroduces the collision. The fixer is therefore
-applied by the update path itself — every `update-skills.sh` roll, fresh
-`install.sh`, and atomic-upgrade step 7d — instead of by hand. Run
-`scripts/fix-qwen-skill-collision.sh` manually only when debugging.
+repo, and this repo vendors no copy of the three plugins whose shipped folder
+names could be pre-renamed. Worse, doctor/plugin convergence **re-clones** these
+plugins from upstream, which wipes the rename and reintroduces the collision.
+The fixer is therefore applied by the update path itself — every
+`update-skills.sh` roll, fresh `install.sh`, atomic-upgrade step 7d, and the
+container-rebind after-doctor block — instead of by hand. Run
+`scripts/fix-qwen-skill-collision.sh` manually only when debugging, or after a
+standalone hand-run `openclaw update repair` (external binary; no repo hook
+exists on it, so the next roll is what re-applies the rename).
 
 ---
 

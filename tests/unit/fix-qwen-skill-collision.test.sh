@@ -20,9 +20,13 @@
 #   T5 absent plugins -> exit 0, nothing created
 #   T6 hooks: update-skills.sh + install.sh run it every roll/install
 #      (before the content-recheck exit); atomic step 7d + self-update fetch
-#      so a binary swap / `openclaw update repair` re-clone cannot strand
+#      so a binary swap / doctor-driven plugin re-clone cannot strand
 #      the collision; absent fixer warns, never skips silently (ROW-P7 pin)
 #   T7 mutation control: with the hook blocks deleted the T6 assertions go RED
+#      (T7b mutates the ATOMIC UPGRADER - the file T6d/T6e extract from)
+#   T8 every repo-controlled doctor path re-applies the rename AFTER doctor
+#      (the standalone `openclaw update repair` binary is external - no
+#      repo hook exists on it; see the QWENFIX-AFTER-DOCTOR notes)
 #
 # Portable-drive rule: set TMPDIR to a lane folder on the portable drive.
 #   TMPDIR="<lane>/tmp" bash tests/unit/fix-qwen-skill-collision.test.sh
@@ -272,11 +276,108 @@ if [ -z "$_mhook" ]; then
 else
   bad "T7a: MUTATION FAILED -- hook still found at line $_mhook without the block"
 fi
-MUT_BLOCK="$(extract_marked "$MUT/update-skills.sh" 'QWENFIX-STEP-BEGIN' 'QWENFIX-STEP-END')"
+# T7b: mutate the file T6d/T6e actually extract from - the ATOMIC UPGRADER.
+# (QC finding: the old T7b extracted from the mutated update-skills.sh,
+# which never carried QWENFIX-STEP markers, so it passed vacuously even if
+# atomic step 7d were deleted.) Deleting the 7d block from a copy of
+# oc-atomic-upgrade.sh must make the extract empty AND the rendered step
+# a no-op on a fresh upstream fixture, i.e. T6e goes RED.
+python3 - "$ATOMIC" "$MUT/oc-atomic-upgrade.sh" <<'PY'
+import sys
+src, dst = sys.argv[1:3]
+out, on = [], False
+for line in open(src, encoding="utf-8"):
+    if "QWENFIX-STEP-BEGIN" in line: on = True; continue
+    if "QWENFIX-STEP-END" in line: on = False; continue
+    if not on: out.append(line)
+open(dst, "w", encoding="utf-8").write("".join(out))
+PY
+MUT_BLOCK="$(extract_marked "$MUT/oc-atomic-upgrade.sh" 'QWENFIX-STEP-BEGIN' 'QWENFIX-STEP-END')"
+E7="$SB/t7b/extensions"; mkdir -p "$E7"
+mkplugin "$E7" qwen-mm-plugins-video-edit skill
+D7="$SB/t7b/with-fixer"; mkdir -p "$D7"
+cp "$SCRIPT" "$D7/fix-qwen-skill-collision.sh"
 if [ -z "$MUT_BLOCK" ]; then
-  ok "T7b: MUTATION -- empty atomic block renders the fixer absent (T6e would go RED)"
+  ok "T7b0: MUTATION -- 7d block deleted from the atomic upgrader extracts empty"
 else
-  bad "T7b: MUTATION FAILED -- block non-empty on the mutant"
+  bad "T7b0: MUTATION FAILED -- block non-empty on the atomic mutant"
+fi
+# Render the (empty) mutant block exactly as run_step renders the real one:
+# with the fixer present beside the script, nothing may rename.
+MUT_DIR7="$SB/t7b/step"; mkdir -p "$MUT_DIR7"
+grep -m1 '^_warn() ' "$MUT/oc-atomic-upgrade.sh" > "$MUT_DIR7/step.sh"
+printf '%s\n' "$MUT_BLOCK" >> "$MUT_DIR7/step.sh"
+cp "$SCRIPT" "$MUT_DIR7/fix-qwen-skill-collision.sh"
+SCRIPT_DIR="$MUT_DIR7" OC_ROOT_DIR="$E7/.." HOME="$SB/fake-home" QWEN_FIX_SKIP_CONSENT=1 \
+  bash "$MUT_DIR7/step.sh" >/dev/null 2>&1
+if [ -e "$E7/qwen-mm-plugins-video-edit/skill" ] && [ ! -e "$E7/qwen-mm-plugins-video-edit/skill-video-edit" ]; then
+  ok "T7b: MUTATION -- with 7d deleted the rendered step renames nothing (T6e goes RED)"
+else
+  bad "T7b: MUTATION FAILED -- mutant block still renamed the fixture (T6e not caused by 7d)"
+fi
+
+# ── T8: the rename is re-applied AFTER every repo-controlled doctor run ─────
+# Finding 1: step 7d alone re-applies the rename only on the --upgrade path,
+# and only for installs that come through the atomic upgrader. Every path
+# this repo controls that runs `openclaw doctor --fix` (which is what
+# re-clones plugins on repair) must re-run the fixer AFTER doctor returns:
+#   - do_upgrade launchd: 7d already sits after _migrate_state_with_doctor
+#   - do_rebind_container: doctor runs, then the gateway restarts - the
+#     block below must sit between them (it was missing)
+#   - install.sh: doctor --fix at line ~10041 precedes the fixer at ~10991
+# The standalone `openclaw update repair` command is the external OpenClaw
+# binary (no repo script invokes it, and this repo vendors no qwen plugin
+# source to pre-rename) - T8d pins that honesty: the limitation is stated
+# in the code, never claimed as covered.
+order_of() { # <file> <pattern> -> first matching line number, or empty
+  grep -n "$2" "$1" | head -1 | cut -d: -f1
+}
+_d_launchd="$(grep -n 'if ! _migrate_state_with_doctor; then$' "$ATOMIC" | head -1 | cut -d: -f1)"
+_d_ctr="$(order_of "$ATOMIC" 'if ! _migrate_state_with_doctor; then _ctr_fail')"
+_d_block="$(order_of "$ATOMIC" 'QWENFIX-AFTER-DOCTOR-BEGIN')"
+_d_ctr_start="$(order_of "$ATOMIC" 'if ! _ctr_start_gateway; then _ctr_fail')"
+if [ -n "$_d_block" ] && [ -n "$_d_ctr" ] && [ -n "$_d_ctr_start" ] \
+   && [ "$_d_ctr" -lt "$_d_block" ] && [ "$_d_block" -lt "$_d_ctr_start" ]; then
+  ok "T8a: container rebind runs the qwen fix AFTER doctor and BEFORE the gateway restart"
+else
+  bad "T8a: no after-doctor qwen block between container doctor ($_d_ctr) and restart ($_d_ctr_start); block=${_d_block:-none}"
+fi
+if [ -n "$_d_launchd" ] && [ -n "$_d_block" ] && [ "$_d_launchd" -gt "$_d_block" ]; then
+  ok "T8b: shared after-doctor block sits before the launchd doctor call site too (one helper, both paths)"
+elif [ -n "$_d_launchd" ] && [ -n "$_d_block" ] && [ "$_d_block" -lt "$_d_launchd" ]; then
+  # Block defined before do_upgrade as a helper; still after doctor at runtime.
+  ok "T8b: shared after-doctor block is a helper defined before do_upgrade (runs after doctor at runtime)"
+else
+  bad "T8b: after-doctor block missing or misplaced (launchd=${_d_launchd:-none} block=${_d_block:-none})"
+fi
+_i_doctor="$(order_of "$INSTALL" 'openclaw doctor --fix 2>&1')"
+_i_fix="$(order_of "$INSTALL" 'fix-qwen-skill-collision.sh (advisory)')"
+if [ -n "$_i_doctor" ] && [ -n "$_i_fix" ] && [ "$_i_doctor" -lt "$_i_fix" ]; then
+  ok "T8c: install.sh runs the qwen fix AFTER its doctor --fix (fresh install cannot strand the collision)"
+else
+  bad "T8c: install.sh fixer missing or before doctor (doctor=${_i_doctor:-none} fix=${_i_fix:-none})"
+fi
+if grep -q 'no repo hook exists on it' "$ATOMIC" && grep -q 'no repo hook exists on it' "$UPDATE" \
+   && grep -q 'no repo hook exists on it' "$SCRIPT"; then
+  ok "T8d: standalone openclaw update repair limitation stated in atomic + updater + fixer (external binary, no repo hook)"
+else
+  bad "T8d: standalone-repair limitation not stated honestly in all three files"
+fi
+ABLOCK="$(extract_marked "$ATOMIC" 'QWENFIX-AFTER-DOCTOR-BEGIN' 'QWENFIX-AFTER-DOCTOR-END')"
+[ -n "$ABLOCK" ] && ok "T8e0: after-doctor block extracts non-empty" || bad "T8e0: after-doctor block EMPTY/missing"
+E8="$SB/t8/extensions"; mkdir -p "$E8"
+mkplugin "$E8" qwen-mm-plugins-video-memory skill
+D8="$SB/t8/with-fixer"; mkdir -p "$D8"
+grep -m1 '^_warn() ' "$ATOMIC" > "$D8/step.sh"
+grep -m1 '^_say() ' "$ATOMIC" >> "$D8/step.sh" || true
+printf '%s\n' "$ABLOCK" >> "$D8/step.sh"
+cp "$SCRIPT" "$D8/fix-qwen-skill-collision.sh"
+SCRIPT_DIR="$D8" OC_ROOT_DIR="$E8/.." HOME="$SB/fake-home" QWEN_FIX_SKIP_CONSENT=1 \
+  bash "$D8/step.sh" >/dev/null 2>&1
+if [ -d "$E8/qwen-mm-plugins-video-memory/skill-video-memory" ] && [ ! -e "$E8/qwen-mm-plugins-video-memory/skill" ]; then
+  ok "T8e: after-doctor block (fixer present) renames skill-video-memory for real"
+else
+  bad "T8e: after-doctor block did not rename. Fixture left: $(find "$E8" -maxdepth 2 | tr '\n' ' ')"
 fi
 
 echo ""

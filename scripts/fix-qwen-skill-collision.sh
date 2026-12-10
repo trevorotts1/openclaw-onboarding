@@ -27,13 +27,20 @@
 # of leaving two spellings in the fleet.
 #
 # We do not control the upstream repo (github.com/QwenLM/Qwen-MM-Plugins), so
-# this cannot be fixed at the source repo. Worse: `openclaw update repair`
-# RE-CLONES these plugins from upstream, which wipes the rename. This script
-# is wired into the update path (update-skills.sh every roll, install.sh on
-# fresh install, scripts/oc-atomic-upgrade.sh after every binary swap, and
-# scripts/self-update.sh fetches it beside the atomic upgrader) so the rename
-# is re-applied automatically after any install, update, or repair — not by
-# hand. Keep re-running it manually only when debugging.
+# this cannot be fixed at the source repo, and this repo vendors no copy of
+# the three plugins to pre-rename. Worse: doctor/plugin convergence (and a
+# standalone `openclaw update repair`) RE-CLONES these plugins from upstream,
+# which wipes the rename. This script is wired into every path THIS REPO
+# controls (update-skills.sh every roll, install.sh on fresh install,
+# scripts/oc-atomic-upgrade.sh step 7d after doctor on --upgrade AND after
+# doctor in the container rebind, scripts/self-update.sh fetches it beside
+# the atomic upgrader) so the rename is re-applied automatically after any
+# install, update, or repo-driven doctor run — not by hand.
+#
+# LIMIT (stated honestly): a STANDALONE `openclaw update repair` run by hand
+# is the external OpenClaw binary - no repo hook exists on it, and no repo
+# script invokes it. The collision returns until the next roll re-runs this
+# script. Keep re-running it manually only when debugging that case.
 #
 # Idempotent — safe to run repeatedly. Already-fixed plugins are a no-op:
 # a second run changes nothing (no renames, no manifest rewrites, no new

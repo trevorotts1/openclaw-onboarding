@@ -7478,12 +7478,15 @@ main() {
   # .sh renames the video folders to the ONE canonical convention
   # (skill-video-edit / skill-video-memory; core keeps "skill") and repoints
   # the plugin manifests. Runs HERE -- before the content-recheck `exit 0` --
-  # so every roll re-applies it after any plugin install, and an
-  # `openclaw update repair` re-clone cannot strand the collision until the
-  # next manual fix: the NEXT roll re-renames. Idempotent (a clean tree is a
-  # no-op) and ADVISORY-only: it can never fail this update. Resolved root
-  # ($OC_CONFIG) only, never a hard-coded $HOME/.openclaw. Its "qwen-fix:"
-  # line is the fleet-summary marker.
+  # so every roll re-applies it after any plugin install or doctor-driven
+  # re-clone this roll performed. LIMIT (stated honestly): a STANDALONE
+  # `openclaw update repair` run by hand is the external OpenClaw binary -
+  # no repo hook exists on it, this repo vendors no qwen plugin source to
+  # pre-rename, and no repo script invokes it; the collision returns until
+  # the NEXT roll re-renames. Idempotent (a clean tree is a no-op) and
+  # ADVISORY-only: it can never fail this update. Resolved root ($OC_CONFIG)
+  # only, never a hard-coded $HOME/.openclaw. Its "qwen-fix:" line is the
+  # fleet-summary marker.
   _QWEN_FIX="$_OC_SCRIPTS_DEST/fix-qwen-skill-collision.sh"
   [ -f "$_QWEN_FIX" ] || _QWEN_FIX="$ONBOARDING_DIR/scripts/fix-qwen-skill-collision.sh"
   if [ -f "$_QWEN_FIX" ]; then

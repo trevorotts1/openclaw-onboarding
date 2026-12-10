@@ -3281,6 +3281,23 @@ do_rebind_container() {
   fi
   if ! _ctr_stop_gateway; then _ctr_fail "the gateway could not be stopped and proven gone"; return $?; fi
   if ! _migrate_state_with_doctor; then _ctr_fail "$DOCTOR_WHY"; return $?; fi
+  # ── RE-APPLY THE QWEN SKILL-COLLISION FIX AFTER DOCTOR (VPS FIX 5) ─────────
+  # Doctor just ran with the gateway down; if it re-cloned the three upstream
+  # qwen-mm plugins, all three skills are back in folders named "skill" and
+  # two are silently dropped at the next start. Re-apply the canonical rename
+  # (skill-video-edit / skill-video-memory; core keeps "skill") here, after
+  # doctor and before the gateway restart below - the same position step 7d
+  # holds on the --upgrade path. Idempotent; advisory (never fails the
+  # rebind). A standalone `openclaw update repair` is the external OpenClaw
+  # binary - no repo hook exists on it (see step 7d); the next roll covers it.
+  # >>> QWENFIX-AFTER-DOCTOR-BEGIN (extracted verbatim by tests/unit/fix-qwen-skill-collision.test.sh)
+  if [ -f "$SCRIPT_DIR/fix-qwen-skill-collision.sh" ]; then
+    OPENCLAW_ROOT="$OC_ROOT_DIR" QWEN_FIX_SKIP_CONSENT=1 bash "$SCRIPT_DIR/fix-qwen-skill-collision.sh" "$OC_ROOT_DIR/extensions" 2>&1 \
+      | sed 's/^/[oc-atomic-upgrade] /' || true
+  else
+    _warn "fix-qwen-skill-collision.sh is not beside this script ($SCRIPT_DIR) - the qwen skill rename was NOT re-applied after doctor in this container; run scripts/fix-qwen-skill-collision.sh manually (the next update-skills.sh roll also re-applies it)"
+  fi
+  # <<< QWENFIX-AFTER-DOCTOR-END
   if [ -f "$OC_CONFIG" ] && ! _config_valid_for_installed_binary; then
     _ctr_fail "the installed build REJECTS the config after doctor (issues above)"; return $?
   fi
@@ -3881,16 +3898,24 @@ do_upgrade() {
   # <<< ROWP7-CAP-STEP-END
 
   # ── 7d. RE-APPLY THE QWEN SKILL-COLLISION FIX (VPS FIX 5, spec item 5) ────
-  # `openclaw update repair` re-clones the three qwen-mm plugins from upstream,
-  # each shipping its skill in a folder named "skill" — so all three key as
-  # skill "skill" and two are silently dropped. A binary swap (or repair) is
-  # exactly when the rename is wiped, so re-apply it here, in the down-time
-  # window, before the gateway start below: fix-qwen-skill-collision.sh
-  # renames the video folders to the ONE canonical convention
-  # (skill-video-edit / skill-video-memory; core keeps "skill") and repoints
-  # the plugin manifests. Idempotent; advisory: a failure never fails the
-  # upgrade (update-skills.sh re-runs it on the next roll). Consent re-grant
-  # is skipped here (the gateway is down; update-skills.sh owns consent).
+  # Doctor (7a above) and any plugin re-clone it performs restore the
+  # three upstream qwen-mm plugins, each shipping its skill in a folder named
+  # "skill" — so all three key as skill "skill" and two are silently dropped.
+  # This step sits AFTER the doctor migration above (7a) and BEFORE the
+  # gateway start below: fix-qwen-skill-collision.sh renames the video
+  # folders to the ONE canonical convention (skill-video-edit /
+  # skill-video-memory; core keeps "skill") and repoints the plugin
+  # manifests. Idempotent; advisory: a failure never fails the upgrade
+  # (update-skills.sh re-runs it on the next roll). Consent re-grant is
+  # skipped here (the gateway is down; update-skills.sh owns consent).
+  #
+  # LIMIT (stated honestly, QC round 2): a STANDALONE `openclaw update
+  # repair` run by hand is the external OpenClaw binary - no repo hook exists
+  # on it, this repo vendors no qwen plugin source to pre-rename, and no
+  # repo script invokes it. The next update-skills.sh roll re-applies the
+  # rename; until then the collision is back. Every path THIS repo controls
+  # (this step, the container rebind below, install.sh, every roll) re-runs
+  # the fixer after the doctor/plugin work that can wipe it.
   # >>> QWENFIX-STEP-BEGIN (extracted verbatim by tests/unit/fix-qwen-skill-collision.test.sh)
   if [ -f "$SCRIPT_DIR/fix-qwen-skill-collision.sh" ]; then
     OPENCLAW_ROOT="$OC_ROOT_DIR" QWEN_FIX_SKIP_CONSENT=1 bash "$SCRIPT_DIR/fix-qwen-skill-collision.sh" "$OC_ROOT_DIR/extensions" 2>&1 \
