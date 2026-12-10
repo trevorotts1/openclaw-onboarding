@@ -50,6 +50,8 @@ python3 37-zhc-closeout/scripts/test_sqlite_delivery_receipts.py
 ( # pass 2: the system python3
 set -e
 echo "=== pass 2: $(python3 --version)"
+# The old workflow ran a 3.9 leg and a 3.12 leg. If python3 is still 3.9 here, pass 2 repeats pass 1 and proves nothing.
+[ "$(python3 -c 'import sys; print(sys.version_info[:2])')" != "$("$fg_py39" -c 'import sys; print(sys.version_info[:2])')" ] || { echo "::error::fast-guards onboarding-reliability-contracts: pass 2 resolved python3 to the same version as pass 1 (3.9); the system python3 leg did not run"; exit 1; }
 # job: reliability-contracts
 ( # step: Atomic state, runner ownership, routing and completion contracts
 echo "--- step: "'Atomic state, runner ownership, routing and completion contracts'

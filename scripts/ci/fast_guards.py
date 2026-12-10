@@ -253,7 +253,10 @@ def main():
               'uncommitted and untracked files are safe. Single guard: bash scripts/ci/fast-guards.d/<name>.sh', file=sys.stderr, flush=True)
     pyloc = os.environ.get('pythonLocation', '')
     path = os.environ['PATH']
-    plain = ':'.join(p for p in path.split(':') if not (pyloc and p.startswith(pyloc)))
+    # A python311=false test runs on the runner's system python3. Strip every setup-python install, not only the
+    # default one: the box-safety job also installs 3.9, and leaving its bin dir on PATH made python3 resolve to 3.9.
+    pyroot = os.path.dirname(os.path.dirname(pyloc)) if pyloc else ''
+    plain = ':'.join(p for p in path.split(':') if not (pyroot and p.startswith(pyroot + os.sep)))
     results = []
     for g in guards:
         if not selected(g, ev, base, files, changed):
