@@ -6764,6 +6764,34 @@
   }
  },
  {
+  "name": "tree-shrink-proof",
+  "was": "tree-shrink-proof.yml",
+  "script": "scripts/ci/fast-guards.d/tree-shrink-proof.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "row-a26-general-head-home-guard",
   "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
   "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
