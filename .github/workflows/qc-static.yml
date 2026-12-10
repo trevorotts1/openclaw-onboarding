@@ -13,6 +13,11 @@ name: QC static checks
 #
 # Triggers on every push to main and every PR targeting main.
 #
+# The Skill 75 test runs (empty-home per-file suite, pytest collection + run, and
+# the one-process whole-tree job) no longer run here: they live in the Skill 75
+# suite (skill-75-drama-factory) of the consolidated guards, which runs them
+# only when Skill 75 files change.
+#
 # NO `paths:` / `paths-ignore:` ON THESE TRIGGERS, AND DO NOT ADD ANY. This
 # workflow reports the required status context `QC static invariants` on main's
 # ruleset. A path-filtered workflow is not skipped job-by-job -- GitHub SKIPS
@@ -3173,28 +3178,6 @@ jobs:
           bash tests/unit/standard-first-cron-awareness.test.sh
           echo "✓ All standard-first cron awareness checks pass (S1-S8, N1-N5 + mutation proofs)"
 
-      # Manual 02 B6 — empty-home + path-leak discipline for the drama song
-      # skill (Skill 75). C3, B4 and the video-catalog default passed on the
-      # operator Mac and failed everywhere else because the operator box is a
-      # contaminated test bed: code under scripts/core/ reached into
-      # ~/Downloads and the build workspace when HOME was full. Two layers:
-      #
-      #   1. EMPTY HOME — every test file under skill 75 scripts/core/ runs
-      #      with HOME pointed at a fresh empty mktemp dir. The invocation is
-      #      per-file `python3 <test file>` because the skill's tests are
-      #      script-style self-checks (check/FAILS pattern, sys.exit(main())),
-      #      one level of sys.path per file; a single `unittest discover`
-      #      cannot import them (name collisions, sibling imports) and the
-      #      skill's own docstrings each pin the per-file invocation.
-      #   2. PATH LEAK — a static check that FAILS when any non-test file
-      #      under scripts/core/ (not matching test_*.py) contains 'Downloads',
-      #      'drama-song-factory-build' or the path-like 'openclaw-onboarding/'
-      #      so operator boxes and build workspaces can never be load-bearers
-      #      again (operator-default removals C3 shipped on main first).
-      #
-      # The runner has no ~/openclaw-onboarding and no ~/Downloads, so these
-      # steps run on a genuinely clean box; the static check makes any future
-      # reintroduction of an operator path a red build, not a silent pass.
       # T-38: the shared runtime adapter suite (host adapters, the verified
       # external-storage contract, restart persistence) shipped with the unit and
       # nothing ran it. It is named here by explicit file path. The suite refuses
@@ -3222,187 +3205,6 @@ jobs:
           TMPDIR="$tmpdir_root" TMP="$tmpdir_root" TEMP="$tmpdir_root" \
             python3 shared-utils/runtime/tests/test_runtime_adapters.py
           exit $?
-      - name: Skill 75 empty-home test suite (manual 02 B6)
-        shell: bash
-        run: |
-          set -uo pipefail
-          # The static check itself (layer 2 of B6): FAIL on any 'Downloads',
-          # 'drama-song-factory-build' or path-like 'openclaw-onboarding/'
-          # string in a non-test file under the skill's scripts/core/.
-          # Non-test files only: test_*.py deliberately plant the needles at
-          # run time to prove the ban bites, so they are exempt by design —
-          # the same class of exemption the no-personal-data gates give to
-          # .md evidence docs that cite scan paths.
-          bash 75-drama-song-ad-factory/scripts/qc-operator-path-leak.sh || { echo "::error::qc-operator-path-leak.sh failed (rc=$?)"; exit 1; }
-          echo "✓ No operator/build-workspace path stored in skill 75 scripts/core (B6 static check)"
-          # Layer 1: real suites under an empty HOME, the exact per-file
-          # invocation each test docstring documents (self-maintaining: the
-          # loop re-discovers test_*.py, so the next wave's tests join
-          # without edits).
-          # numpy so the singing-detector suite really runs (it skips itself without it)
-          python3 -m pip install --quiet numpy opencv-python-headless pytest
-          # ffmpeg so the singing-detector suites can decode their mp3 fixtures;
-          # tesseract so the book-orientation suite (FU-U10) can read the cover title.
-          # One apt-get update for both.
-          pkgs=""
-          command -v ffmpeg >/dev/null || pkgs="$pkgs ffmpeg"
-          command -v tesseract >/dev/null || pkgs="$pkgs tesseract-ocr"
-          [ -z "$pkgs" ] || { sudo apt-get update -qq && sudo apt-get install -y -qq $pkgs; }
-          # Each file still runs alone: its own python3 process, its own fresh
-          # empty HOME, stdin </dev/null. Files run in parallel across the
-          # runner's cores; each file's output is buffered to its own log and
-          # printed in sorted order, so the log reads exactly like a serial run.
-          mapfile -t tests < <(find 75-drama-song-ad-factory/scripts/core -type f -name 'test_*.py' -not -path '*/__pycache__/*' | sort)
-          [ "${#tests[@]}" -gt 0 ] || { echo "✗ no skill 75 test files found"; exit 1; }
-          logs="$(mktemp -d)"
-          export logs
-          printf '%s\0' "${tests[@]}" | xargs -0 -n 1 -P "$(nproc)" bash -c '
-            t="$1"; key="$(printf %s "$t" | tr / _)"
-            empty_home="$(mktemp -d)"
-            if [ -n "$(find "$empty_home" -mindepth 1 | head -1)" ]; then
-              echo "mktemp -d returned a non-empty home: $empty_home" >"$logs/$key.out"
-              echo 1 >"$logs/$key.rc"; exit 1
-            fi
-            rc=0
-            HOME="$empty_home" python3 "$t" </dev/null >"$logs/$key.out" 2>&1 || rc=$?
-            echo "$rc" >"$logs/$key.rc"
-            rmdir --ignore-fail-on-non-empty -p "$empty_home" 2>/dev/null || true
-            exit 0' _ || true   # a file with no recorded exit code is counted as failed below
-          failed=()
-          for t in "${tests[@]}"; do
-            key="$(printf %s "$t" | tr / _)"
-            echo "── $t"
-            cat "$logs/$key.out" 2>/dev/null || true
-            rc="$(cat "$logs/$key.rc" 2>/dev/null || echo missing)"
-            if [ "$rc" != 0 ]; then
-              echo "✗ empty-home FAIL: $t (exit $rc)"; failed+=("$t")
-            fi
-          done
-          echo "Skill 75 empty-home: ${#tests[@]} files, $(( ${#tests[@]} - ${#failed[@]} )) passed, ${#failed[@]} failed"
-          if [ "${#failed[@]}" -gt 0 ]; then
-            printf '✗ empty-home FAIL: %s\n' "${failed[@]}"
-            exit 1
-          fi
-          echo "✓ Skill 75 scripts/core test suites pass with a fresh empty HOME"
-
-      # Unit TESTHYG-75: the per-file loop above cannot see a suite that dies
-      # at import (sys.exit at module level made the whole-tree pytest run
-      # INTERNALERROR, hiding every later failure). This step makes pytest
-      # collection itself a red build: every test_*.py under scripts/ and
-      # package/ must be pytest-collectable (the whole tree, in ONE process),
-      # and every collected test must run green.
-      # The run is spread over the runner's cores (it was 8+ minutes on one
-      # core): every test_*.py under scripts/ and package/ gets its own
-      # pytest process and
-      # its own fresh empty HOME, nproc files at a time, output buffered per
-      # file and printed in file order -- the same shape as the loop above.
-      # pythonpath = the file's own folder, as its documented
-      # `python3 <test>.py` run has (two suites import a sibling module by
-      # bare name and only found it in the one-process run because an
-      # earlier suite had left that folder on sys.path). Not pytest-xdist:
-      # xdist re-imports EVERY file in EVERY worker, and these script-style
-      # suites do their work at import, so each suite would run nproc times
-      # at once, racing on its fixed paths.
-      - name: Skill 75 pytest collection + run (no hidden failures)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          python3 -m pip install --quiet pytest
-          # U-GEN439: this --collect-only must be judged, not decorative.
-          # With no `-e` the next command used to swallow its exit code, so a
-          # genuinely broken collection (missing file, syntax error, import
-          # error -> pytest exit 2, or 3/4) left the step green. Exit 5 means
-          # "no items collected in the whole tree"; that is not a collection
-          # failure and empty files are judged by the per-file loop below
-          # (U-GEN435), so it is reported, not failed, here.
-          collect_log="$(mktemp)"
-          collect_rc=0
-          HOME="$(mktemp -d)" python3 -m pytest -q \
-            75-drama-song-ad-factory/scripts \
-            75-drama-song-ad-factory/package --collect-only >"$collect_log" 2>&1 || collect_rc=$?
-          cat "$collect_log"
-          if [ "$collect_rc" = 5 ]; then
-            echo "· pytest --collect-only collected 0 items for 75-drama-song-ad-factory/scripts + package (exit 5)"
-          elif [ "$collect_rc" != 0 ]; then
-            sed -n 's/^ERROR /  broken file: /p' "$collect_log"
-            echo "✗ pytest --collect-only FAILED: 75-drama-song-ad-factory/scripts + package (exit $collect_rc)"
-            exit 1
-          fi
-          # Both of pytest's default file patterns (test_*.py and *_test.py),
-          # the same set the whole-tree run collects. The package/ directory
-          # is a second root: its test_999_adapter.py suite lives there, not
-          # under scripts/, and no scripts/ loop can ever reach it.
-          mapfile -t tests < <(find 75-drama-song-ad-factory/scripts 75-drama-song-ad-factory/package -type f \( -name 'test_*.py' -o -name '*_test.py' \) -not -path '*/__pycache__/*' | sort)
-          [ "${#tests[@]}" -gt 0 ] || { echo "✗ no skill 75 test files found"; exit 1; }
-          logs="$(mktemp -d)"
-          export logs
-          printf '%s\0' "${tests[@]}" | xargs -0 -n 1 -P "$(nproc)" bash -c '
-            t="$1"; key="$(printf %s "$t" | tr / _)"
-            rc=0
-            HOME="$(mktemp -d)" python3 -m pytest -q -o pythonpath="$(dirname "$t")" "$t" </dev/null >"$logs/$key.out" 2>&1 || rc=$?
-            echo "$rc" >"$logs/$key.rc"' _ || true   # a file with no recorded exit code is counted as failed below
-          # 5 = "no tests collected". Tolerated ONLY for a path in the
-          # documented allowlist, because anywhere else it is exactly the
-          # defect this step exists to catch: a file named test_*.py that
-          # contributes nothing to pytest's count while the gate reports
-          # green. (Before U-GEN435, 5 was accepted for every file. It was
-          # added in 83121e15c when this run was split per-file, to keep
-          # parity with the one-process run that passed because OTHER files
-          # had items -- see the allowlist header and reports/U-GEN435.md.)
-          empty_allow=.github/skill75-pytest-empty-allowlist.txt
-          [ -f "$empty_allow" ] || { echo "✗ missing $empty_allow"; exit 1; }
-          collects_nothing_by_design() {
-            while IFS= read -r p; do
-              case "$p" in ''|'#'*) continue ;; esac
-              [ "$p" = "$1" ] && return 0
-            done < "$empty_allow"
-            return 1
-          }
-          failed=()
-          for t in "${tests[@]}"; do
-            key="$(printf %s "$t" | tr / _)"
-            echo "── $t"
-            cat "$logs/$key.out" 2>/dev/null || true
-            rc="$(cat "$logs/$key.rc" 2>/dev/null || echo missing)"
-            if [ "$rc" = 5 ]; then
-              if collects_nothing_by_design "$t"; then
-                echo "· pytest collected 0 items (allowlisted in $empty_allow): $t"
-              else
-                echo "✗ pytest collected NOTHING: $t (exit 5, not in $empty_allow)"; failed+=("$t")
-              fi
-            elif [ "$rc" != 0 ]; then
-              echo "✗ pytest FAIL: $t (exit $rc)"; failed+=("$t")
-            fi
-          done
-          echo "Skill 75 pytest: ${#tests[@]} files, $(( ${#tests[@]} - ${#failed[@]} )) passed, ${#failed[@]} failed"
-          if [ "${#failed[@]}" -gt 0 ]; then
-            printf '✗ pytest FAIL: %s\n' "${failed[@]}"
-            exit 1
-          fi
-          echo "✓ Skill 75 scripts/ + package/ per-file pytest green"
-          # The whole tree must ALSO pass in ONE process (catches a suite that
-          # leaks state -- sys.path, env, cwd -- into a later suite, which the
-          # per-file run above cannot see). That run is the job below, on its
-          # own runner in parallel; this required check waits for it and goes
-          # red unless it concluded success. Fail-closed: not found, cancelled,
-          # skipped or still running at the deadline all fail.
-          job="Skill 75 whole-tree pytest (one process)"
-          deadline=$(( $(date +%s) + 40*60 ))
-          while :; do
-            row="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
-              --jq ".jobs[] | select(.name == \"$job\") | \"\(.status) \(.conclusion) \(.html_url)\"" 2>&1)" || row="api-error $row"
-            set -- $row
-            if [ "${1:-}" = completed ]; then
-              [ "${2:-}" = success ] || { echo "✗ $job concluded '${2:-}': ${3:-}"; exit 1; }
-              echo "✓ $job: success (${3:-})"
-              break
-            fi
-            [ "$(date +%s)" -lt "$deadline" ] || { echo "✗ $job not completed in 40 min (last: ${row:-not found})"; exit 1; }
-            sleep 20
-          done
-          echo "✓ Skill 75 scripts/ pytest-collectable and green"
 
       - name: Skill 75 final-view enforcement gate (X08)
         shell: bash
@@ -4394,37 +4196,3 @@ jobs:
           fi
           python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
           echo "✓ tests/unit/test_placeholder_property.py"
-
-  # The one-process whole-tree Skill 75 pytest run (the exact command the
-  # "Skill 75 pytest collection + run" step ran on one core before it went
-  # per-file), on its own runner so it overlaps the long qc-static job instead
-  # of adding ~11 minutes to it. qc-static's pytest step waits for this job
-  # and fails unless it succeeded, so it still gates "QC static invariants".
-  # Same tools the empty-home step installs, so no suite skips itself here.
-  skill75-one-process:
-    name: Skill 75 whole-tree pytest (one process)
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      OPENCLAW_PLATFORM: mac
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Skill 75 whole-tree pytest, one process
-        shell: bash
-        run: |
-          set -uo pipefail
-          python3 -m pip install --quiet pytest numpy opencv-python-headless
-          pkgs=""
-          command -v ffmpeg >/dev/null || pkgs="$pkgs ffmpeg"
-          command -v tesseract >/dev/null || pkgs="$pkgs tesseract-ocr"
-          [ -z "$pkgs" ] || { sudo apt-get update -qq && sudo apt-get install -y -qq $pkgs; }
-          HOME="$(mktemp -d)" python3 -m pytest -q \
-            75-drama-song-ad-factory/scripts \
-            75-drama-song-ad-factory/package
