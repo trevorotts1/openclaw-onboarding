@@ -9,7 +9,7 @@
 # temp HOME and a fake `openclaw`, once per layout:
 #   <workspace>/departments, master-files under ~/Downloads, $MASTER_FILES_DIR,
 #   $ZERO_HUMAN_COMPANY_DIR, legacy ~/clawd, and a box with two company folders.
-# Asserts ten real department folders and the status word `migrated` each time
+# Asserts eleven real department folders (the ten plus general) and the status word `migrated` each time
 # (both companies on the two-company box). Empty HOME -> `skipped-no-tree` and
 # the searched-places list printed. `bash -n update-skills.sh` exit 0.
 #
@@ -98,8 +98,8 @@ for dept in data["departments"].values():
 PY
 }
 
-count_ten() {
-  # number of the ten department ids that exist as REAL folders with children
+count_depts() {
+  # number of the eleven department ids (ten plus general) that exist as REAL folders with children
   local tree="$1" py="$ROOT/23-ai-workforce-blueprint/scripts" n
   n=$(python3 - "$py" "$tree" <<'PY'
 import pathlib, sys
@@ -164,46 +164,46 @@ run_case() {
 T1="$TMP/c1/home/.openclaw/workspace/departments"
 mkdir -p "$TMP/c1/home"; mk_flat_tree "$T1"
 run_case "workspace-departments" "true" "$TMP/c1/home"
-[ "$(count_ten "$T1")" = "10" ] && pass "workspace-departments: ten real department folders" \
-                                 || fail "workspace-departments: $(count_ten "$T1")/10 departments"
+[ "$(count_depts "$T1")" = "11" ] && pass "workspace-departments: eleven real department folders" \
+                                 || fail "workspace-departments: $(count_depts "$T1")/11 departments"
 
 # 2. master-files under ~/Downloads
 T2="$TMP/c2/home/Downloads/openclaw-master-files/zero-human-company/acme/departments"
 mkdir -p "$TMP/c2/home"; mk_flat_tree "$T2"
 run_case "downloads-master-files" "true" "$TMP/c2/home"
-[ "$(count_ten "$T2")" = "10" ] && pass "downloads-master-files: ten real department folders" \
-                                 || fail "downloads-master-files: $(count_ten "$T2")/10 departments"
+[ "$(count_depts "$T2")" = "11" ] && pass "downloads-master-files: eleven real department folders" \
+                                 || fail "downloads-master-files: $(count_depts "$T2")/11 departments"
 
 # 3. $MASTER_FILES_DIR
 T3="$TMP/c3/master/zero-human-company/acme/departments"
 mkdir -p "$TMP/c3/home" "$TMP/c3/master"; mk_flat_tree "$T3"
 run_case "master-files-dir" "export MASTER_FILES_DIR='$TMP/c3/master'" "$TMP/c3/home"
-[ "$(count_ten "$T3")" = "10" ] && pass "master-files-dir: ten real department folders" \
-                                 || fail "master-files-dir: $(count_ten "$T3")/10 departments"
+[ "$(count_depts "$T3")" = "11" ] && pass "master-files-dir: eleven real department folders" \
+                                 || fail "master-files-dir: $(count_depts "$T3")/11 departments"
 
 # 4. $ZERO_HUMAN_COMPANY_DIR
 T4="$TMP/c4/zhc/acme/departments"
 mkdir -p "$TMP/c4/home"; mk_flat_tree "$T4"
 run_case "zero-human-company-dir" "export ZERO_HUMAN_COMPANY_DIR='$TMP/c4/zhc/acme'" "$TMP/c4/home"
-[ "$(count_ten "$T4")" = "10" ] && pass "zero-human-company-dir: ten real department folders" \
-                                 || fail "zero-human-company-dir: $(count_ten "$T4")/10 departments"
+[ "$(count_depts "$T4")" = "11" ] && pass "zero-human-company-dir: eleven real department folders" \
+                                 || fail "zero-human-company-dir: $(count_depts "$T4")/11 departments"
 
 # 5. legacy ~/clawd
 T5="$TMP/c5/home/clawd/zero-human-company/acme/departments"
 mkdir -p "$TMP/c5/home"; mk_flat_tree "$T5"
 run_case "legacy-clawd" "true" "$TMP/c5/home"
-[ "$(count_ten "$T5")" = "10" ] && pass "legacy-clawd: ten real department folders" \
-                                 || fail "legacy-clawd: $(count_ten "$T5")/10 departments"
+[ "$(count_depts "$T5")" = "11" ] && pass "legacy-clawd: eleven real department folders" \
+                                 || fail "legacy-clawd: $(count_depts "$T5")/11 departments"
 
 # 6. two company folders -> BOTH migrated
 T6A="$TMP/c6/home/.openclaw/workspace/zero-human-company/acme/departments"
 T6B="$TMP/c6/home/.openclaw/workspace/zero-human-company/beta/departments"
 mkdir -p "$TMP/c6/home"; mk_flat_tree "$T6A"; mk_flat_tree "$T6B"
 run_case "two-companies" "true" "$TMP/c6/home" two
-[ "$(count_ten "$T6A")" = "10" ] && pass "two-companies: company A has ten departments" \
-                                  || fail "two-companies: company A $(count_ten "$T6A")/10"
-[ "$(count_ten "$T6B")" = "10" ] && pass "two-companies: company B has ten departments" \
-                                  || fail "two-companies: company B $(count_ten "$T6B")/10"
+[ "$(count_depts "$T6A")" = "11" ] && pass "two-companies: company A has eleven departments" \
+                                  || fail "two-companies: company A $(count_depts "$T6A")/11"
+[ "$(count_depts "$T6B")" = "11" ] && pass "two-companies: company B has eleven departments" \
+                                  || fail "two-companies: company B $(count_depts "$T6B")/11"
 if [ "$(grep -c '	migrated	' "$TMP/c6/home/.openclaw/departments-migration.status" 2>/dev/null || echo 0)" -ge 2 ]; then
   pass "two-companies: both trees reported migrated"
 else

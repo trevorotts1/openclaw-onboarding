@@ -51,8 +51,8 @@ concurrency:
 
 jobs:
   static-manifest-fixture:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "Static + manifest + fixture (offline)"
     runs-on: ubuntu-latest
     env:
@@ -76,7 +76,7 @@ jobs:
     name: "Full artifact verify (download + sha256 + 54-persona count)"
     runs-on: ubuntu-latest
     # Only runs on workflow_dispatch (with opt-in flag) or release published
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_artifact_verify == 'true')) }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_artifact_verify == 'true')) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
