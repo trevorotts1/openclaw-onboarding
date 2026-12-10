@@ -1,4 +1,8 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.91 - 2026-12-10 - G3 lockstep toward current main: PR 4304 content now differs from main v1.0.90, so the version moves once more
+
+- Main already shipped v1.0.90 (R21 lockstep roll). This PR changes skill content again, so G3 requires a fresh bump relative to main; 1.0.91 keeps every version marker in step. No behaviour change beyond PR 4304 itself.
+
 ## v1.0.90 - 2026-12-08 - the interview bypass covers what the interview page itself loads, and a bypass app from an earlier release is extended, not reported as drift; G3 lockstep roll for R21 home-delete guard test fix (no behaviour change)
 
 - The interview page's own script fetches `/api/logo` and the page links `/favicon.svg`. Both sat behind the Cloudflare login: measured 2026-12-09 from outside with a phone identity, `https://trevor.zerohumanworkforce.com/api/logo` and `/favicon.svg` answered 302 to the Access login while `/interview` answered 200. The path list now matches the Command Center's own `setup-access-app.sh` (`/interview /onboarding /owner-login /api/interview /api/auth /_next /api/logo /favicon.svg`).
