@@ -16,7 +16,7 @@ Guards that need the pull request range read FG_BASE_SHA / FG_HEAD_SHA / FG_PR_L
 (set below from the GitHub event; for a push they are the before/after commits and no labels).
 Exit 1 if any selected guard fails. Prints "<guard>: PASS|FAIL|SKIP" per guard.
 """
-import json, os, re, subprocess, sys, time
+import glob, json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # changing the fold itself re-runs every guard
@@ -56,7 +56,19 @@ def selected(g, event, base_ref, files):
 
 
 def load():
-    return json.load(open(os.path.join(HERE, 'fast-guards.json')))
+    # ponytail: existing 179 entries stay in fast-guards.json (moving them would
+    # conflict with every open fix); new guards go one-per-file in
+    # fast-guards.d/*.json instead of appending to the shared list.
+    guards = json.load(open(os.path.join(HERE, 'fast-guards.json')))
+    for path in sorted(glob.glob(os.path.join(HERE, 'fast-guards.d', '*.json'))):
+        guards.append(json.load(open(path)))
+    seen = {}
+    for g in guards:
+        name = g['name']
+        if name in seen:
+            raise SystemExit(f'fast-guards: duplicate guard name {name!r} in {seen[name]} and another guard file; guard names must be unique')
+        seen[name] = 'fast-guards.json'
+    return guards
 
 
 def git_files(a, b, dots):
