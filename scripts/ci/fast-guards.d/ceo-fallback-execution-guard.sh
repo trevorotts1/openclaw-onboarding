@@ -19,6 +19,7 @@ trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards ceo-fallback-ex
 export STANDARD_FIRST_ONBOARDING=1
 bash 32-command-center-setup/scripts/materialize-dept-agents-roster-shape.test.sh
 bash 32-command-center-setup/scripts/materialize-dept-agents-company-scope.test.sh
+python3 -B 32-command-center-setup/scripts/test_materialize_head_of_name_kept.py
 # WS3-a (audit row A16): a name the client set is never overwritten. The test
 # runs the REAL script against temp boxes. On the operator Mac TMPDIR is the
 # drive lane (Part 0A); on a GitHub runner the test itself falls back to
