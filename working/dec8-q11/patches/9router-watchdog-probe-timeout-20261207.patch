@@ -1,0 +1,13 @@
+# Q11: recorded Dec 7 probe-timeout patch, shipped with the candidate so the tool
+# and its test run anywhere (the live copy stays on the operator Mac).
+--- 9router-watchdog.sh
++++ 9router-watchdog.sh
+@@ -51,7 +51,7 @@
+ MAX_RESTARTS=5      # per WINDOW, then stop and alert instead of looping
+ WINDOW=1800         # 30 minutes
+ BOOT_WAIT=90        # seconds to wait for the listener after a repair
+-PROBE_TIMEOUT="${R9W_PROBE_TIMEOUT:-10}"  # per-probe curl -m; overridable only for tests
++PROBE_TIMEOUT="${R9W_PROBE_TIMEOUT:-60}"  # per-probe curl -m. 60 (was 10), Trevor 2026-12-07 "fix the 9 router watch dog now": on a CPU-starved box 9Router answers /v1/models in 13-48s; a 10s probe read SLOW as HUNG and kickstarted it 49 times on Dec 6-7 (every restart kills every builder stream). control/9ROUTER-OUTAGES-20261207.md
+ # BUSY_GRACE: a router that ACCEPTS connections but does not answer (curl 28) is
+ # busy, not dead -- a kickstart would kill every in-flight stream (21:18 2026-10-06
+ # outage). Only if it stays busy continuously this long is it treated as a hang.

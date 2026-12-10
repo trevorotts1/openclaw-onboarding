@@ -6522,30 +6522,6 @@
   }
  },
  {
-  "name": "dec6-tests-wired",
-  "was": "dec6-tests-wired.yml",
-  "script": "scripts/ci/fast-guards.d/dec6-tests-wired.sh",
-  "python311": true,
-  "events": {
-   "push": {
-    "branches": null,
-    "paths": [
-     "scripts/ci/dec6-tests-wired.py",
-     ".github/dec6-tests-unwired-baseline.txt",
-     ".github/workflows/dec6-unit-tests.yml"
-    ]
-   },
-   "pull_request": {
-    "branches": null,
-    "paths": [
-     "scripts/ci/dec6-tests-wired.py",
-     ".github/dec6-tests-unwired-baseline.txt",
-     ".github/workflows/dec6-unit-tests.yml"
-    ]
-   }
-  }
- },
- {
   "name": "celebration-audio-loudness-guard",
   "was": "celebration-audio-loudness-guard.yml",
   "script": "scripts/ci/fast-guards.d/celebration-audio-loudness-guard.sh",
@@ -6607,34 +6583,6 @@
      "scripts/ci/fast-guards.d/rowp7-sqlite-cap-on-upgrade.sh",
      "scripts/oc-sqlite-store-cap.py",
      "scripts/ci/fast-guards.json"
-    ]
-   }
-  }
- },
- {
-  "name": "test-install-status-guard",
-  "was": "test-install-status-guard (new, ROW-P11)",
-  "script": "scripts/ci/fast-guards.d/test-install-status-guard.sh",
-  "python311": true,
-  "events": {
-   "push": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "scripts/fleet-roll/test-install-status.py",
-     "tests/unit/test-test-install-status.py",
-     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
-    ]
-   },
-   "pull_request": {
-    "branches": [
-     "main"
-    ],
-    "paths": [
-     "scripts/fleet-roll/test-install-status.py",
-     "tests/unit/test-test-install-status.py",
-     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
     ]
    }
   }
@@ -6764,6 +6712,34 @@
   }
  },
  {
+  "name": "tree-shrink-proof",
+  "was": "tree-shrink-proof.yml",
+  "script": "scripts/ci/fast-guards.d/tree-shrink-proof.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/tree_shrink_proof.py",
+     "23-ai-workforce-blueprint/scripts/test_tree_shrink_proof.py",
+     "scripts/ci/fast-guards.d/tree-shrink-proof.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "row-a26-general-head-home-guard",
   "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
   "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
@@ -6864,6 +6840,86 @@
      "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
      "23-ai-workforce-blueprint/department-groups.json",
      ".github/workflows/fast-guards.yml"
+    ]
+   }
+  }
+ },
+ {
+  "name": "dec8-q11-lost-work-guard",
+  "was": "dec8-q11-lost-work-guard.yml",
+  "script": "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "working/dec8-q11/**",
+     "tests/unit/dec8-q11-lost-work.test.py",
+     "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "working/dec8-q11/**",
+     "tests/unit/dec8-q11-lost-work.test.py",
+     "scripts/ci/fast-guards.d/dec8-q11-lost-work-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "dec6-tests-wired",
+  "was": "dec6-tests-wired.yml",
+  "script": "scripts/ci/fast-guards.d/dec6-tests-wired.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   }
+  }
+ },
+ {
+  "name": "test-install-status-guard",
+  "was": "test-install-status-guard (new, ROW-P11)",
+  "script": "scripts/ci/fast-guards.d/test-install-status-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
     ]
    }
   }
