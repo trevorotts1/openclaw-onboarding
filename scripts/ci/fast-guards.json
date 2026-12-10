@@ -6741,5 +6741,43 @@
    }
   },
   "_comment": "Order R27: proves the independent force-push/direct-merge checker discriminates. Offline only; the live GitHub audit is .github/workflows/r27-safety-audit.yml."
+ },
+ {
+  "name": "consolidation-proof",
+  "was": "consolidation-proof.yml",
+  "script": "scripts/ci/fast-guards.d/consolidation-proof.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/consolidation-proof.py",
+     "tests/unit/consolidation-proof.test.py",
+     "tests/unit/consolidation-proof-cores.test.py",
+     "scripts/ci/fast-guards.d/consolidation-proof.sh",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     ".github/workflows/fast-guards.yml"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/consolidation-proof.py",
+     "tests/unit/consolidation-proof.test.py",
+     "tests/unit/consolidation-proof-cores.test.py",
+     "scripts/ci/fast-guards.d/consolidation-proof.sh",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     ".github/workflows/fast-guards.yml"
+    ]
+   }
+  }
  }
 ]
