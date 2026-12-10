@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-10  -  MAIN RED FIX 4: the per-tree receipt test counts the eleven department folders
+
+- `tests/unit/wfc-dept-receipt-per-tree.test.sh`: `is_ten` required exactly 10 real containers while iterating `department_layout.department_ids()` (eleven since WS4B #4211 made `general` a real folder; sibling `wfc-updater-migration.test.sh` was updated to 11 in 626db170d, this file was missed). The migrated tree holds 11, so run 1 and the rollback leg failed deterministically on main c294a3279 (jobs 149269860355 and rerun 149277145297). The check now requires every id in `department_ids()` to be a real container. No guard weakened; the migration product is unchanged.
+
 ## [Unreleased]  -  2026-12-08  -  WS4B DEPT-FOLDERS: General is a real department folder, and there is one department lister
 
 - `migrate-departments-to-ten.py` gains `--list-departments <tree> [--json]`: exactly the real top-level folders that are a ten-department id, `general`, or a client's own department, with their specialties. A link is never listed (the operator Mac's 81 compat links would otherwise read as 81 more departments), and a ten-id folder that is not a container is a client folder. This is the one lister WS3, WS8, WS11 and WS19 call.

@@ -213,6 +213,32 @@ def input_digest(state,version=INPUT_DIGEST_VERSION):
         payload={k:state.get(k) for k in INPUT_DIGEST_V1_KEYS}
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
+def _tree_departments_done(state):
+    """DEC8 row B9: 'departments' judged by the TREE on a converted box.
+
+    A converted box (rosterModel=core-v1, the marker core-company-convert writes)
+    still holds the old fine-grained rows in the record while the tree on disk is
+    the ten-department layout, so the record can never read all-done there and
+    buildCompletedAt could never stand. On such a box the departments leg is the
+    tree's own answer (build_completion_report.count, the one reader). Any other
+    box, or any tree that cannot be read, answers None and the record rule above
+    stands unchanged. Read-only.
+    """
+    if state.get('rosterModel') != 'core-v1':
+        return None
+    try:
+        import build_completion_report as report
+    except Exception:  # noqa: BLE001 - a missing helper keeps today's answer
+        return None
+    evidence = state.get('buildArtifactVerification') or {}
+    root = evidence.get('root')
+    if not root:
+        return None
+    try:
+        word, _done, _total, _rows, _reason = report.count(state, Path(root))
+    except Exception:  # noqa: BLE001 - unreadable is never a pass
+        return None
+    return word == 'complete'
 def chain_digest_stamp(artifact_root):
     """(root, stamp) for a WS19 own-file rewrite, or (None, {}).
 
@@ -335,10 +361,16 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status') in ('done',) for d in depts)
-    if not legacy_ok:
-        # Legacy all-done rule stays the contract; the converted-tree count can
-        # only rescue a record that the legacy rule rejects (converted boxes).
+    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status')=='done' for d in depts)
+    tree_ok=_tree_departments_done(state)
+    if tree_ok is not None:
+        # Converted box (rosterModel=core-v1): the tree is the authority,
+        # judged by the one reader (B9). The record's old fine-grained rows
+        # can neither block nor pass it.
+        if not tree_ok:missing.append('departments')
+    elif not legacy_ok:
+        # FIX-L1: the converted-tree count can only rescue a record that the
+        # legacy rule rejects; legacy all-done stays the contract.
         converted=converted_department_counts(state)
         if converted is None or converted[0]!=converted[1]:missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
@@ -539,7 +571,62 @@ def finalize_closeout(path):
     try:return update(path,mutate)
     except UnownedBuildState:return False
 
+def completion_check(path,departments=None):
+    """Read-only completion verdict (DEC8 addendum 21-f, row B8 / A-13).
+
+    Returns ``(word, missing, rows, reason)``. ``word`` is ``complete``,
+    ``not-complete`` or ``unread``; ``unread`` is never a pass. The verdict is
+    ``evaluate()``'s own answer, so this check can never say complete where
+    ``finalize()`` would not. Nothing is written: no lock, no state file, no
+    progress record.
+    """
+    try:
+        state=read(path)
+    except (OSError,ValueError) as error:
+        return 'unread',[],[],'build state is not readable (%s)' % type(error).__name__
+    if not state:
+        return 'unread',[],[],'no build state at %s' % path
+    try:
+        missing=evaluate(state)
+    except Exception as error:  # noqa: BLE001 - a check that cannot evaluate never passes
+        return 'unread',[],[],'the completion checks could not be evaluated (%s)' % type(error).__name__
+    word='complete' if not missing else 'not-complete'
+    rows=[]
+    if departments is not None:
+        tree=Path(departments)
+        if not tree.is_dir():
+            return 'unread',missing,[],'departments tree is not readable: %s' % departments
+        rows=[{'id':child.name,'status':'present'} for child in sorted(tree.iterdir()) if child.is_dir()]
+    else:
+        listed=state.get('departments')
+        if isinstance(listed,list):
+            for entry in listed:
+                if isinstance(entry,dict):
+                    rows.append({'id':entry.get('slug') or entry.get('id'),'status':entry.get('status')})
+    return word,missing,rows,None
+
 if __name__=='__main__':
+    if '--check' in sys.argv[1:]:
+        rest=[a for a in sys.argv[1:] if a not in ('--check','--json')]
+        tree=None
+        if '--departments' in rest:
+            at=rest.index('--departments')
+            tree=rest[at+1] if at+1<len(rest) else None
+            rest=rest[:at]+rest[at+2:]
+        path=next((a for a in rest if not a.startswith('-')),None)
+        if path is None:
+            word,missing,rows,reason='unread',[],[],'no build state path given'
+        else:
+            word,missing,rows,reason=completion_check(path,tree)
+        payload={'verdict':word,'missing':missing,'departments':rows}
+        if reason:payload['reason']=reason
+        if '--json' in sys.argv[1:]:
+            print(json.dumps(payload))
+        else:
+            print('COMPLETION-CHECK: %s%s' % (word.upper(),' (%s)' % reason if reason else ''))
+            for row in rows:
+                print('DEPT %s: %s' % (row.get('id'),row.get('status')))
+        raise SystemExit(0 if word=='complete' else 1 if word=='not-complete' else 2)
     path=sys.argv[1]
     if '--has-identity' in sys.argv:
         present=has_build_identity(read(path))

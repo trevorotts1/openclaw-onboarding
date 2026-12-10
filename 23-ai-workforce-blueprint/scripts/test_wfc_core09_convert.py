@@ -523,7 +523,7 @@ class Converter(unittest.TestCase):
         empty params (that is the measured OpenClaw 2026.12.5 answer), and the
         real delete must send agentId, not id.
         """
-        root = self.copy_tree("c15")
+        root = self.copy_tree("c15a")
         sys.path.insert(0, str(HERE))
         import importlib.util
         spec = importlib.util.spec_from_file_location("cc15", str(CONVERTER))
@@ -672,7 +672,7 @@ class Converter(unittest.TestCase):
         personas. This asserts the files exist and name the department's
         procedure and persona duties.
         """
-        root = self.copy_tree("c17")
+        root = self.copy_tree("c15-heads-use-sops")
         self.set_jobs(self.jobs())
         proc = self.run_conv(root, "--apply", "--phase", "add")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

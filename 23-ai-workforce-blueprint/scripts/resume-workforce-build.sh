@@ -1122,6 +1122,45 @@ confirmations_complete=$(jq -r '.confirmationsComplete // false' "$STATE_FILE" 2
 build_type=$(jq -r '.buildType // empty' "$STATE_FILE" 2>/dev/null || echo "")
 done_count_now=$(jq -r '[.departments[] | select(.status == "done")] | length' "$STATE_FILE")
 total_count_now=$(jq -r '.departments | length' "$STATE_FILE")
+# DEC8 row B9 / WS17-a(3): on a converted box the build record still holds the OLD
+# fine-grained rows (the operator Mac: 64 rows, 37 done, parked since August 19)
+# while the tree on disk is already read as real department folders by the one
+# reader (department_layout.iter_specialties, the same reader the --list-departments
+# lister is built on). Counting the record alone can never reach "all done" there,
+# so buildCompletedAt is never stamped and the closeout is never reached.
+#
+# FIX-L1 keeps its converted-counts rescue below for non-core-v1 boxes; both
+# counters are computed and the choice is made once in the contract answer.
+# These values feed ONLY the completion contract below (the library gate, the
+# comms-automation gate and the HOP-4 writer). The dispatch lanes keep using
+# pending_count (main may zero it only when the converted counts complete),
+# so nothing about ping selection changes. Read-only:
+# build_completion_report.py writes nothing. A zero total means "could not read
+# the tree" and every value below falls back to today's record-based answer.
+_tree_done=0
+_tree_total=0
+_tree_pending=0
+_tree_reader="$SCRIPT_DIR/build_completion_report.py"
+if [[ -f "$_tree_reader" ]]; then
+  _tree_counts="$("$WORKFORCE_PYTHON" -I "$_tree_reader" --state "$STATE_FILE" --counts 2>/dev/null || true)"
+  case "$_tree_counts" in
+    [0-9]*" "[0-9]*" "[0-9]*) _tree_done="${_tree_counts%% *}"
+                               _tree_rest="${_tree_counts#* }"
+                               _tree_total="${_tree_rest%% *}"
+                               _tree_pending="${_tree_rest##* }" ;;
+  esac
+  case "$_tree_done" in ''|*[!0-9]*) _tree_done=0 ;; esac
+  case "$_tree_total" in ''|*[!0-9]*) _tree_total=0 ;; esac
+  case "$_tree_pending" in ''|*[!0-9]*) _tree_pending=0 ;; esac
+  if (( _tree_total > 0 )); then
+    log "TREE-COUNT: ${_tree_done}/${_tree_total} real department folders done, ${_tree_pending} not done (record rows: ${done_count_now}/${total_count_now})"
+  fi
+fi
+# The one answer the completion contract reads: are the DEPARTMENTS built?
+# ONLY on a CONVERTED box (rosterModel=core-v1, the marker the converter writes)
+# is the tree the authority, because only there does the record still hold the
+# old fine-grained rows. On every other box -- and whenever the tree cannot be
+# read -- this is today's record-based answer, byte for byte.
 # DEC8 FIX-L1 / WS17-a(3): on a converted box the record still counts the old
 # fine-grained departments (operator Mac: 37 of 64, parked since August 19)
 # while the tree holds the ten heads, General and the custom departments, so
@@ -1142,6 +1181,15 @@ if [[ "$_conv_counts" =~ ^[0-9]+[[:space:]][0-9]+$ ]]; then
   fi
 fi
 unset _conv_counts
+_roster_model=$(jq -r '.rosterModel // empty' "$STATE_FILE" 2>/dev/null || echo "")
+_completion_pending="$pending_count"
+_depts_all_done=0
+if [[ "$_roster_model" == "core-v1" ]]; then
+  _completion_pending="$_tree_pending"
+  (( _tree_pending == 0 )) && _depts_all_done=1
+elif (( total_count_now > 0 )) && (( done_count_now == total_count_now )); then
+  _depts_all_done=1
+fi
 # Standard-first completion helper: every non-prebuilt department done AND
 # every prebuilt department confirmed-or-declined. On legacy boxes the right
 # conjunct is trivially true (prebuilt_count is 0), so callers stay
@@ -1162,9 +1210,9 @@ if (( total_count_now > 0 )) \
   _sf_all_nonprebuilt_done=1
 fi
 library_dirty=0
-if (( pending_count == 0 )) && (( stale_building_count == 0 )) \
+if (( _completion_pending == 0 )) && (( stale_building_count == 0 )) \
    && (( total_count_now > 0 )) \
-   && { (( done_count_now == total_count_now )) \
+   && { (( _depts_all_done == 1 )) \
         || { [[ "$build_type" == "standard-first" ]] \
              && (( _sf_all_nonprebuilt_done == 1 )) && (( _sf_depts_settled == 1 )); }; }; then
   case "$role_library_status" in done) : ;; *) library_dirty=1 ;; esac
@@ -1183,9 +1231,9 @@ fi
 # workforce) and may run alongside closeout.
 comms_automation_status=$(jq -r '.commsAutomationStatus // "pending"' "$STATE_FILE")
 comms_automation_dirty=0
-if (( pending_count == 0 )) && (( stale_building_count == 0 )) && (( library_dirty == 0 )) \
+if (( _completion_pending == 0 )) && (( stale_building_count == 0 )) && (( library_dirty == 0 )) \
    && (( total_count_now > 0 )) \
-   && { (( done_count_now == total_count_now )) \
+   && { (( _depts_all_done == 1 )) \
         || { [[ "$build_type" == "standard-first" ]] \
              && (( _sf_all_nonprebuilt_done == 1 )) && (( _sf_depts_settled == 1 )); }; }; then
   case "$comms_automation_status" in
@@ -1220,10 +1268,10 @@ fi
 # done + comms terminal. The legacy contract (every department done) is
 # UNCHANGED - it is the first disjunct below, and on legacy boxes buildType is
 # never "standard-first".
-if (( pending_count == 0 )) && (( stale_building_count == 0 )) \
+if (( _completion_pending == 0 )) && (( stale_building_count == 0 )) \
    && (( library_dirty == 0 )) && (( comms_automation_dirty == 0 )) \
    && (( total_count_now > 0 )) \
-   && { (( done_count_now == total_count_now )) \
+   && { (( _depts_all_done == 1 )) \
         || { [[ "$build_type" == "standard-first" ]] \
              && (( _sf_all_nonprebuilt_done == 1 )) && (( _sf_depts_settled == 1 )); }; } \
    && [[ -z "$build_completed_at" ]]; then
@@ -1234,6 +1282,24 @@ if (( pending_count == 0 )) && (( stale_building_count == 0 )) \
     log "AUTO-COMPLETE: all current required checks verified"
   else
     log "AUTO-COMPLETE: verification pending; recovery stays active"
+  fi
+fi
+
+# ---- DEC8 WS21-b (row J3, "the client's own department head writes the custom SOPs") ----
+# queue-custom-authoring.py queues ONE Command Center card per custom department and
+# per owner procedure, assigned to that department's head, who writes the step-by-step
+# instructions in the owner's own words. Before this call the tool was referenced only
+# by itself and its own test: the tool shipped, nothing ever called it, so no box would
+# ever get those tasks. Called once per fire, only after a build has completed, right
+# after the HOP-4 buildCompletedAt stamp above. Idempotent (deterministic card ids,
+# INSERT OR IGNORE), so a later fire queues nothing new. Skipped when the file is absent
+# (an older install). A failure is logged and NEVER stops the build or the closeout.
+_QC_AUTHORING_SCRIPT="$SCRIPT_DIR/queue-custom-authoring.py"
+if [[ -n "$build_completed_at" ]] && [[ -f "$_QC_AUTHORING_SCRIPT" ]]; then
+  if ! python3 -B "$_QC_AUTHORING_SCRIPT" >>"$LOG_FILE" 2>&1; then
+    log "queue-custom-authoring: returned non-zero (non-fatal; the build and closeout are unaffected)"
+  else
+    log "queue-custom-authoring: custom-department and owner-procedure authoring cards queued to each department's head"
   fi
 fi
 

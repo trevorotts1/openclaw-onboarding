@@ -1806,6 +1806,16 @@ else
         log "WARN upgrade: could not fetch oc-sqlite-store-cap.py from main — the 200 SQLite store cap will NOT be re-applied by this upgrade (oc-atomic-upgrade.sh step 7c skips when the fixer is absent)"
       fi
       # <<< ROWP7-CAP-FETCH-END
+      # VPS FIX 5 (spec item 5): oc-atomic-upgrade.sh step 7d re-applies the
+      # qwen skill-collision rename from "$SCRIPT_DIR/fix-qwen-skill-collision
+      # .sh" - and SCRIPT_DIR here is $WORK, where nothing fetched it, so the
+      # step would skip on every self-update (the same hole ROW-P7 found for
+      # the cap fixer). Best-effort fetch: failure logged, upgrade still runs.
+      # >>> QWENFIX-FETCH-BEGIN (extracted verbatim by tests/unit/fix-qwen-skill-collision.test.sh)
+      if ! fetch "$REPO_RAW/scripts/fix-qwen-skill-collision.sh" "$WORK/fix-qwen-skill-collision.sh"; then
+        log "WARN upgrade: could not fetch fix-qwen-skill-collision.sh from main — the qwen skill rename will NOT be re-applied by this upgrade (oc-atomic-upgrade.sh step 7d skips when the fixer is absent; the next update-skills.sh roll re-applies it)"
+      fi
+      # <<< QWENFIX-FETCH-END
       [ -z "$NF_NPM" ] || { OC_ATOMIC_NPM="$NF_NPM"; export OC_ATOMIC_NPM; }
       bash "$WORK/oc-atomic-upgrade.sh" --upgrade --target-version "$TARGET_VERSION" >>"$LOG" 2>&1 </dev/null
       UPG_RC=$?
