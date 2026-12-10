@@ -275,7 +275,7 @@ def main():
         home_m, skill_m = mkbox("mutated", roster_model="core-v1")
         copy = skill_m / "resume-workforce-build.sh"
         text = copy.read_text(encoding="utf-8")
-        needle = 'if [[ "$_roster_model" == "core-v1" ]] && (( _tree_total > 0 )); then'
+        needle = 'if [[ "$_roster_model" == "core-v1" ]]; then'
         if needle not in text:
             bad("H2: could not find the tree-count branch to mutate")
         else:

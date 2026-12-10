@@ -30,8 +30,8 @@ concurrency:
 
 jobs:
   shared-readiness-projection-tests:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "T-40 — shared readiness projection acceptance suite"
     runs-on: ubuntu-latest
     steps:

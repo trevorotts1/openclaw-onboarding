@@ -1,0 +1,19 @@
+{
+ "_doc": "Which batch-merger ignore_checks entries are temporary, and the proof that retires each one. Read by working/dec8-q9/paired-ignore-expiry.py. 'temporary' means: ignore the check only until its fix lands, then remove the ignore (Trevor, Dec 8, row Q9). 'permanent' means: Trevor ordered the entry to stay.",
+ "ignores": [
+  {
+   "repo": "trevorotts1/blackceo-command-center",
+   "check": "Real paired onboarding invitation acceptance (no skips, no ticket)",
+   "kind": "temporary",
+   "workflow": "qc-cc.yml",
+   "reason": "Q9: Trevor ordered it ignored only until onboarding #4151 lands. The fix is on onboarding main (421b76d55, DONE-D LINK-7 heal, an upgraded duplicate); the check is green on Command Center main.",
+   "order_row": "Q9"
+  },
+  {
+   "repo": "trevorotts1/openclaw-onboarding",
+   "check": "compact core + pointer stamping contracts",
+   "kind": "permanent",
+   "reason": "RULES.md rule 21 (Trevor 2026-11-02/11-10): that check is not required; the ignore is the order, not a temporary allowance."
+  }
+ ]
+}

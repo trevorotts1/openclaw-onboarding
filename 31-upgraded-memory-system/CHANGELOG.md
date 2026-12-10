@@ -2,6 +2,24 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [8.1.3] - 2026-12-09 - the index is reported for each agent, not just for the box
+
+- **E6: "The memory-search index is built for each agent."** `scripts/memory-index-check.sh`
+  reported drift and nothing else, so it could exit 0 while an agent had no index at all:
+  an agent store holding **zero** chunks was skipped, and an agent the box **registers**
+  with no store was never looked at. Both are now named (`UNBUILT <agent> — ...`) and
+  make the run exit 1.
+- It reads the box's own roster (`agents.entries` / `agents.list` in `openclaw.json`) and
+  prints `registered agents: <n>   with no store: <k>`. With no roster on disk it prints
+  `registered agents: UNKNOWN` instead of implying the agents were checked; an explicit
+  `OPENCLAW_AGENTS_DIR` (a fixture) never borrows this machine's own roster.
+- No agent stores at all: registered agents are named and the run exits 1 (it used to
+  print "no agent stores found" and exit 0); with no roster either it exits 2 (cannot tell).
+- Every read is read-only sqlite, so it works while the gateway holds the store — the
+  `openclaw memory status` CLI refuses there ("exclusive offline state ownership").
+- Covered by section F of `tests/unit/memory-cache-prune.test.sh` (fails on the previous
+  check, passes here).
+
 ## [8.1.1] - 2026-10-06 - keep the Skill 76 local embedder
 
 - `scripts/activate-memory-stack.sh` no longer re-pins memory search to Gemini, OpenAI or OpenRouter on a

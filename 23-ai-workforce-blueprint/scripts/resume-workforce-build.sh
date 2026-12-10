@@ -1129,9 +1129,12 @@ total_count_now=$(jq -r '.departments | length' "$STATE_FILE")
 # lister is built on). Counting the record alone can never reach "all done" there,
 # so buildCompletedAt is never stamped and the closeout is never reached.
 #
+# FIX-L1 keeps its converted-counts rescue below for non-core-v1 boxes; both
+# counters are computed and the choice is made once in the contract answer.
 # These values feed ONLY the completion contract below (the library gate, the
 # comms-automation gate and the HOP-4 writer). The dispatch lanes keep using
-# pending_count, so nothing about what this cron pings changes. Read-only:
+# pending_count (main may zero it only when the converted counts complete),
+# so nothing about ping selection changes. Read-only:
 # build_completion_report.py writes nothing. A zero total means "could not read
 # the tree" and every value below falls back to today's record-based answer.
 _tree_done=0
@@ -1158,10 +1161,30 @@ fi
 # is the tree the authority, because only there does the record still hold the
 # old fine-grained rows. On every other box -- and whenever the tree cannot be
 # read -- this is today's record-based answer, byte for byte.
+# DEC8 FIX-L1 / WS17-a(3): on a converted box the record still counts the old
+# fine-grained departments (operator Mac: 37 of 64, parked since August 19)
+# while the tree holds the ten heads, General and the custom departments, so
+# done==total can never hold and buildCompletedAt is never stamped. Ask the
+# completion engine once for the converted counts (it counts the tree the way
+# department_layout lists it). Fail-safe: unreadable or absent engine keeps
+# the two record lines above unchanged.
+_conv_counts="$("$WORKFORCE_PYTHON" "$COMPLETION_SCRIPT" "$STATE_FILE" --converted-counts 2>/dev/null || true)"
+if [[ "$_conv_counts" =~ ^[0-9]+[[:space:]][0-9]+$ ]]; then
+  done_count_now="${_conv_counts%%[[:space:]]*}"
+  total_count_now="${_conv_counts##*[[:space:]]}"
+  # The same record also feeds pending/stale below; on a converted box those
+  # lanes must read the converted answer too, or HOP-4 stays shut behind
+  # pending_count>0 forever (the parked 37-of-64 shape this fixes).
+  if (( done_count_now == total_count_now )) && (( total_count_now > 0 )); then
+    pending_count=0
+    stale_building_count=0
+  fi
+fi
+unset _conv_counts
 _roster_model=$(jq -r '.rosterModel // empty' "$STATE_FILE" 2>/dev/null || echo "")
 _completion_pending="$pending_count"
 _depts_all_done=0
-if [[ "$_roster_model" == "core-v1" ]] && (( _tree_total > 0 )); then
+if [[ "$_roster_model" == "core-v1" ]]; then
   _completion_pending="$_tree_pending"
   (( _tree_pending == 0 )) && _depts_all_done=1
 elif (( total_count_now > 0 )) && (( done_count_now == total_count_now )); then

@@ -219,6 +219,29 @@ def main() -> int:
         check("the settings file stays mode 0600",
               (os.stat(company / "company-config.json").st_mode & 0o777) == 0o600)
 
+        # CUST-B: the team screen's "I removed them all" line is not a team. The
+        # board saves "No custom teams" (DepartmentBoard's CUSTOM_NONE_ANSWER);
+        # read as a team it would create a department under that name.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("atc", CONFIG)
+        atc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(atc)
+        check("the none sentinel parses to no teams", atc.custom_departments("No custom teams") == [])
+        check("the none sentinel is case- and period-insensitive",
+              atc.custom_departments("none.") == [])
+        check("a real team beside the sentinel survives",
+              [t["name"] for t in atc.custom_departments("No custom teams\nGrant Writing: finds grants")]
+              == ["Grant Writing"])
+        none_stub = write_stub(tmp_root / "add-none.sh", 'echo "{\\"status\\":\\"created\\"}"\nexit 0\n')
+        os.environ["CUSTOM_DEPT_ADD_SCRIPT"] = str(none_stub)
+        surface_none = build_surface(tmp_root, none_stub)
+        sel_none, cfg_none = {}, {}
+        recs_none = surface_none["apply_custom_departments"](
+            {"customDepartments": atc.custom_departments("No custom teams")}, sel_none, cfg_none)
+        check("no department is created from the none sentinel",
+              recs_none == [] and sel_none == {} and cfg_none == {})
+        os.environ.pop("CUSTOM_DEPT_ADD_SCRIPT", None)
+
         # No settings file yet: absent stays absent (the build writes it later).
         company_empty = tmp_root / "company-empty"
         company_empty.mkdir()

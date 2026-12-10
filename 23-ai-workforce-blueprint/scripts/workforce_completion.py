@@ -58,7 +58,11 @@ DEPT_RUNTIME_DIRS=frozenset({'memory','conversational-logs','logs','artifacts','
 # digestVersion is re-checked with v1, so no already-verified build flips on update.
 # v3 additionally skips the workforce's own memory/instruction files at any depth:
 # the agent rewrites them as it works, and they are state, not build artifacts.
-DIGEST_VERSION=3
+# v4 (ROW-A26) additionally skips the seven head files at the top of a head's
+# PHYSICAL_HOME folder (General: operations-delivery/general-task). v1-v3 rules
+# are byte-for-byte unchanged, so an evidence recorded at an older version is
+# re-checked exactly as before.
+DIGEST_VERSION=4
 RUNTIME_FILE_NAMES=frozenset({'MEMORY.md','HEARTBEAT.md','AGENTS.md','TOOLS.md','USER.md','persona-matrix.md','dept-default-models.json'})
 # CORE-07: the seven agent files that ARE a department head's own workspace, at
 # the top of its department folder, are state written after finalize (and by the
@@ -84,6 +88,36 @@ def department_ids():
         except (OSError,ValueError):
             _DEPARTMENT_IDS=frozenset()
     return _DEPARTMENT_IDS
+
+_HEAD_HOMES=None
+
+def head_homes():
+    """(('operations-delivery','general-task'),): head workspaces outside a department folder.
+
+    General is a table department with no container of its own; its head's
+    workspace is ``general-task`` under its PHYSICAL_HOME department
+    (``department_groups.PHYSICAL_HOME``), two levels down, where the CORE-07
+    head skip does not reach. Read from the naming map; empty (skip nothing,
+    the pre-ROW-A26 behaviour) when no such home can be read.
+    """
+    global _HEAD_HOMES
+    if _HEAD_HOMES is None:
+        homes=[]
+        layout=_layout()
+        groups=getattr(layout,'department_groups',None) if layout is not None else None
+        if groups is not None:
+            try:
+                data=json.loads(groups.OUTPUT.read_text(encoding='utf-8'))
+                for dept_id,card in (data.get('departments') or {}).items():
+                    for key in ('specialties','industry','library_only','compatibility'):
+                        for name in ((card or {}).get(key) or ()):
+                            home=groups.PHYSICAL_HOME.get(str(name))
+                            if home and home!=dept_id:
+                                homes.append((home,str(name)))
+            except (OSError,ValueError,AttributeError):
+                homes=[]
+        _HEAD_HOMES=tuple(sorted(set(homes)))
+    return _HEAD_HOMES
 
 def _layout():
     """department_layout, the ONE container predicate (F-02). None when absent."""
@@ -120,6 +154,25 @@ def artifact_digest(root,version=DIGEST_VERSION):
                 if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
                 else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
                 if container:continue
+            # ROW-A26 / v4: a head's PHYSICAL_HOME workspace (General lives at
+            # operations-delivery/general-task) is the same head's own files two
+            # levels down, where the skip above cannot reach. Same conditions:
+            # a REAL department container above it, so a legacy flat box and a
+            # client's own folder keep every byte they had.
+            if (version>=4 and len(rel.parts)==3 and path.name in HEAD_FILE_NAMES
+                    and rel.parts[0] in department_ids()
+                    and (rel.parts[0],rel.parts[1]) in head_homes()):
+                if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
+                else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
+                if container:continue
+            # QC2 fix (WF-05 invariant): the SAME head-home skip in the OLD flat
+            # layout, where general-task sits at the top level -- SOUL.md and
+            # IDENTITY.md only. The other five already skip at v3+ via
+            # RUNTIME_FILE_NAMES. Without this, v4 changes across the
+            # ten-department regroup and migrate refuses on the dry copy.
+            if (version>=4 and len(rel.parts)==2 and path.name in ('SOUL.md','IDENTITY.md')
+                    and rel.parts[0] in {name for _dept,name in head_homes()}):
+                continue
             # F-02: drop the department segment ONLY when it really is a
             # container; a client folder that merely shares a department's
             # name keeps every one of its path parts.
@@ -238,6 +291,65 @@ def verify_receipt_row(state):
             'artifactDigest': recorded.get('artifactDigest'),
             'digestVersion': recorded.get('digestVersion') or DIGEST_VERSION}
 
+def converted_department_counts(state):
+    """(done, total) for a converted box, counted the way the tree lists.
+
+    DEC8 FIX-L1 / WS17-a(3) (the WS17-to-WS21 hop4 handoff): the build record
+    keeps the old fine-grained departments (operator Mac: 37 of 64, parked
+    since August 19) while the tree on disk holds the ten heads, General and
+    the custom departments, so "every record department done" can never hold
+    and buildCompletedAt is never stamped. Count the tree the way
+    department_layout.iter_specialties lists it: one requirement per known
+    department folder (done when a done record entry maps to it through
+    department_groups.department_of, aliases included), one per custom
+    department folder (done when the record has that exact id done), plus one
+    per present department container holding no specialties yet. Returns None
+    when the record, the tree root or the lister is unreadable, so the legacy
+    all-done rule stands unchanged. Read-only.
+    """
+    try:
+        import department_layout
+        import department_groups
+    except Exception:
+        return None
+    evidence = state.get('buildArtifactVerification') or {}
+    root = evidence.get('root') if isinstance(evidence, dict) else None
+    if not root or not Path(root).is_dir():
+        return None
+    depts = state.get('departments')
+    if not isinstance(depts, list) or not depts:
+        return None
+    done_ids = set()
+    for entry in depts:
+        if not isinstance(entry, dict):
+            return None
+        key = str(entry.get('id') or entry.get('slug') or entry.get('name') or '').strip()
+        if key and entry.get('status') == 'done':
+            done_ids.add(key)
+    requirements = []
+    known = set()
+    try:
+        rows = [(dep, spec) for dep, spec, _path in department_layout.iter_specialties(root)]
+        containers = department_layout.physical_container_ids()
+    except Exception:
+        return None
+    for dep, spec in rows:
+        if dep == 'custom':
+            requirements.append(spec in done_ids)
+        else:
+            known.add(dep)
+    for dep in sorted(known):
+        requirements.append(any(department_groups.department_of(i) == dep for i in done_ids))
+    for cid in containers:
+        if cid in known:
+            continue
+        folder = Path(root) / cid
+        if folder.is_dir() and department_layout.is_department_container(folder):
+            requirements.append(any(department_groups.department_of(i) == cid for i in done_ids))
+    if not requirements:
+        return None
+    return (sum(1 for met in requirements if met), len(requirements))
+
 def evaluate(state):
     missing=[];checks=state.get('buildChecks') or {};build_id=state.get('buildId')
     for check in REQUIRED_CHECKS:
@@ -249,12 +361,18 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    record_ok = isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status')=='done' for d in depts)
-    tree_ok = _tree_departments_done(state)
-    if tree_ok is None:
-        if not record_ok:missing.append('departments')
-    elif not tree_ok:
-        missing.append('departments')
+    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status')=='done' for d in depts)
+    tree_ok=_tree_departments_done(state)
+    if tree_ok is not None:
+        # Converted box (rosterModel=core-v1): the tree is the authority,
+        # judged by the one reader (B9). The record's old fine-grained rows
+        # can neither block nor pass it.
+        if not tree_ok:missing.append('departments')
+    elif not legacy_ok:
+        # FIX-L1: the converted-tree count can only rescue a record that the
+        # legacy rule rejects; legacy all-done stays the contract.
+        converted=converted_department_counts(state)
+        if converted is None or converted[0]!=converted[1]:missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
     evidence=state.get('buildArtifactVerification') or {}
     if evidence.get('inputDigest')!=input_digest(state,evidence.get('inputDigestVersion',1)):missing.append('changed-inputs')
@@ -459,6 +577,12 @@ if __name__=='__main__':
         present=has_build_identity(read(path))
         print(json.dumps({'identityPresent':present}))
         sys.exit(0 if present else 1)
+    if '--converted-counts' in sys.argv:
+        counts=converted_department_counts(read(path))
+        if counts is None:
+            sys.exit(1)
+        print('%d %d' % counts)
+        sys.exit(0)
     verified=finalize_closeout(path) if '--closeout' in sys.argv else refresh(path) if '--refresh' in sys.argv else finalize(path)
     print(json.dumps({'verified':verified}))
     sys.exit(0 if verified else 1)

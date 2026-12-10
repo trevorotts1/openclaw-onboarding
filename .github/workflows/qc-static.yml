@@ -1205,6 +1205,22 @@ jobs:
           # resolver, and that the anti-faking messageId gate is still intact.
           bash 37-zhc-closeout/scripts/test-closeout-openable-links.sh
 
+      - name: Skill 37 celebration film always has sound (L6, decision 4)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # L6 invariant: the H3 text and image routes declare native_audio:false
+          # and the supplied clip is empty by default, so a render can land with no
+          # sound track. ensure-celebration-sound.sh measures the produced MP4 and
+          # supplies the bundled clip ONLY when it is silent (video copied, never
+          # re-encoded); run-closeout.sh calls it before every send.
+          # The test also fails if the bundled clip is missing, inaudible, or
+          # outside the 15 s H3 reference limit -- so deleting the asset or the
+          # call site cannot go green.
+          command -v ffmpeg >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -version | head -1
+          bash 37-zhc-closeout/scripts/test-celebration-supplied-sound.sh
+
       - name: Skill 23 WS-4 department selection (CEO column + vertical-pack auto-add)
         shell: bash
         run: |
@@ -1574,6 +1590,17 @@ jobs:
           set -uo pipefail
           bash tests/unit/cc-done-degraded-retry-gate.test.sh
           echo "✓ cc-done-degraded-retry-gate.test.sh (Issue #12) all pass"
+
+      - name: "Order L7: a client who never got their celebration can be sent it"
+        shell: bash
+        run: |
+          set -uo pipefail
+          # run-closeout.sh --redeliver existed but nothing ever passed it:
+          # fleet-sweep-closeouts.sh --apply invoked run-closeout.sh bare, so
+          # per-client redelivery was hand-SSH only. This locks the passthrough
+          # (local + fleet/SSH) so the order stays reachable.
+          bash tests/unit/closeout-redeliver-reachable.test.sh
+          echo "✓ closeout-redeliver-reachable.test.sh (Order L7) all pass"
 
       - name: "CC currency gate: untracked files are not dirt (v25.1.63)"
         shell: bash
@@ -4154,6 +4181,17 @@ jobs:
           python3 -I "$t" -v || { echo "✗ failed: $t"; exit 1; }
           echo "✓ tests/unit/heartbeat-retired-readers.test.py"
 
+      - name: "Order Q2 — a shared model is selectable by every agent: tests/unit/q2-ergo-allow-list-every-agent.test.py"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="tests/unit/q2-ergo-allow-list-every-agent.test.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ suite is absent from this checkout: $t"; exit 1
+          fi
+          python3 -I "$t" -v || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ tests/unit/q2-ergo-allow-list-every-agent.test.py"
+
       - name: "Never-run suite: 75-drama-song-ad-factory/shared-bridge/checks/test_agnes_progress.py"
         shell: bash
         run: |
@@ -4198,6 +4236,32 @@ jobs:
           python3 -m pip install --quiet pytest
           python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
           echo "✓ 75-drama-song-ad-factory/tests/test_s75_isolation_entry.py"
+
+      - name: "Never-run suite: 75-drama-song-ad-factory/tests/test_proof_run_motion_verdict.py"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="75-drama-song-ad-factory/tests/test_proof_run_motion_verdict.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ suite is absent from this checkout: $t"; exit 1
+          fi
+          python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ 75-drama-song-ad-factory/tests/test_proof_run_motion_verdict.py"
+
+      # The Wave 4 proof harness (ROW G20). It went RED on main for two days
+      # with nobody watching, because no job ran it: stage 13 demanded a motion
+      # score for the lip-sync takes N-03 exempts. This job is the reason that
+      # cannot happen again. It is in-process, zero network, $0 spend.
+      - name: "Never-run harness: Skill 75 proof run (19 stages, zero network, $0)"
+        shell: bash
+        run: |
+          set -uo pipefail
+          t="75-drama-song-ad-factory/scripts/proof_run/run_proof.py"
+          if [ ! -f "$t" ]; then
+            echo "✗ harness is absent from this checkout: $t"; exit 1
+          fi
+          python3 -I "$t" || { echo "✗ failed: $t"; exit 1; }
+          echo "✓ 75-drama-song-ad-factory/scripts/proof_run/run_proof.py"
 
       - name: "Never-run suite: Skill 75 supported-install fixtures (with a 999-setup checkout)"
         shell: bash

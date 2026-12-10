@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Batch pull requests (head branch batch/*) run ONLY the required checks: every pull_request
-# workflow except the three that produce required checks must skip its jobs for batch/ heads.
+# Fix pull requests (non-batch/ heads) run ONLY the required checks plus fast-guards: every
+# pull_request workflow except the three required-check workflows and fast-guards must skip
+# its jobs for non-batch/ heads; batch/ pull requests run every job.
 set -e
 cd "${GITHUB_WORKSPACE:-.}"
 python3 scripts/ci/batch-required-only-check.py
