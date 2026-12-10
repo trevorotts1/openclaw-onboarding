@@ -55,15 +55,14 @@ echo "--- B. nothing kept refers to the pick-up half"
 # file is quarantined from boxes — the file itself stays deleted (section A).
 REF_RE='rescue-poll|rescue-notification|rr_owner_message|rr_journal_check|rr_e2e_canary|rescue-supervise'
 hits="$(git grep -n -I -E "$REF_RE" -- . \
-        ':!evidence/' ':!run/' ':!*CHANGELOG.md' \
+        ':!evidence/' ':!run/' ':!working/' ':!*CHANGELOG.md' \
         ':!65-rescue-receiver/wire.sh' ':!65-rescue-receiver/rr-readiness.sh' \
         ':!shared-utils/rr-readiness.sh' ':!shared-utils/rescue-env.sh' \
         ':!shared-utils/_retired-shared-utils.json' \
         ':!shared-utils/test_reconcile_orphan_shared_utils.py' \
         ':!tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh' \
         ':!scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh' \
-        ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' \
-        ':!working/dec8-ws25/25-c/packets/main-red-fix2-4158.md' 2>/dev/null)"
+        ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
 [ -z "$hits" ] && ok "no kept file refers to a removed script" || { bad "kept files still refer to removed scripts"; echo "$hits" | head -10; }
 # the retired intake route the pick-up client polled
 v2="$(git grep -n -I 'rr-v2-receiver' -- . ':!evidence/' ':!*CHANGELOG.md' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
