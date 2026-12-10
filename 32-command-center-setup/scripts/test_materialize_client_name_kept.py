@@ -11,7 +11,8 @@ update put the shipped title back.
 
 The rule now: write the name only when the current one is empty or absent, or
 when it equals the shipped default title for that agent -- ONE list generated
-from the shipped table (PRETTY_NAMES plus pretty_name's titlecase rule), never
+from the shipped table (TEN_LABELS/SPECIALTY_HOME plus pretty_name's
+custom-slug rule, and the old C-suite titles in SHIPPED_TITLES), never
 a second hand-written copy beside the condition that reads it.
 
 Runs the REAL script against temp boxes built under TMPDIR (Part 0A: nothing is
@@ -34,8 +35,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "materialize-dept-agents.sh")
 
-TITLE_MARKETING = "Chief Marketing Officer"   # PRETTY_NAMES["marketing"]
-TITLE_BRANDING = "Branding"                   # titlecase default (not in the table)
+# FIX-A6 supersedes the old C-suite table: marketing (specialty) ships
+# "Head Of Marketing & Growth"; an old C-suite default may refresh forward
+# to it (guarded by test_materialize_head_of_name_kept.py).
+TITLE_MARKETING = "Head Of Marketing & Growth"
+TITLE_BRANDING = "Head Of Branding"             # custom slug: Head Of + own words
 
 failures = []
 
@@ -144,15 +148,16 @@ def main():
         check("stale workspace was still repaired", "gone-workspace" in ws2, False)
 
         # ── Fixture 3: a name that only LOOKS like ours ─────────────────────
-        # "Sales" is not the shipped title for the sales slug (the table says
-        # "Chief Revenue Officer"), so it is not provably ours -- keep it.
+        # "Sales Team" was never a shipped title for the sales slug (the shipped
+        # forms are "Chief Revenue Officer", the old titlecase "Sales", and
+        # today's "Head Of Sales & Partnerships"), so it is not provably ours.
         box3 = build_box(os.path.join(root, "b3"), {
             "main": {"name": "Main", "workspace": "~/.openclaw/workspace"},
-            "dept-sales": {"name": "Sales", "workspace": "~/.openclaw/workspace"},
+            "dept-sales": {"name": "Sales Team", "workspace": "~/.openclaw/workspace"},
         }, ["sales"])
         rc4, _ = run(box3, cron)
         check("third box exits 0", rc4, 0)
-        check("a non-default name is kept", names(box3).get("dept-sales"), "Sales")
+        check("a non-default name is kept", names(box3).get("dept-sales"), "Sales Team")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
