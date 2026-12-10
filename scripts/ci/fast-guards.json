@@ -6612,6 +6612,34 @@
   }
  },
  {
+  "name": "test-install-status-guard",
+  "was": "test-install-status-guard (new, ROW-P11)",
+  "script": "scripts/ci/fast-guards.d/test-install-status-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "sop-files-home",
   "was": "(new, WS12 2026-12-08)",
   "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
