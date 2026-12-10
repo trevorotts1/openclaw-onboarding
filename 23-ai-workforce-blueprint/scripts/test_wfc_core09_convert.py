@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -76,6 +77,7 @@ def save(path, value):
     os.replace(tmp, path)
 
 args = sys.argv[1:]
+NO_DELETE = os.environ.get("STUB_NO_DELETE") == "1"
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
     # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
     # while still offering `openclaw agents delete` (handled below).
@@ -86,6 +88,11 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
     if method == "health":
         print("{'ok': true}")
         raise SystemExit(0)
+    if method == "agents.delete" and NO_DELETE:
+        print(json.dumps({"ok": False, "error": {
+            "type": "gateway_request_error", "code": "INVALID_REQUEST",
+            "message": "unknown method: agents.delete", "retryable": False}}))
+        raise SystemExit(1)
     if method == "agents.delete":
         params = json.loads(args[args.index("--params") + 1])
         if not isinstance(params, dict) or "agentId" not in params:
@@ -322,7 +329,11 @@ class Converter(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def copy_tree(self, name):
+        # ponytail: unique dst per call — two c15 tests share the "c15" name and
+        # collided on re-run (FileExistsError in wfc-consolidation-guard).
         dst = self.tmp / name / ".openclaw"
+        if dst.exists():
+            dst = self.tmp / (name + "-" + uuid.uuid4().hex[:8]) / ".openclaw"
         shutil.copytree(self.base, dst)
         return dst
 
@@ -726,6 +737,31 @@ class Converter(unittest.TestCase):
         self.assertEqual(self.bindings(root), before_bindings)
 
 
+    # ── c15a (A17) ──────────────────────────────────────────────────────────
+    def test_c15a_convert_records_the_kept_agents_in_the_receipt(self):
+        """A17: the three named agents kept for one release leave a record.
+
+        Check A3 (consolidation-proof.py) reads the receipt's ``kept`` field. The
+        only phase 3.0 uses is ``--apply --phase convert``, so if that phase does
+        not write ``kept`` the rule cannot be proven from the box it ran on.
+        """
+        root = self.copy_tree("c15a")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((root / "workspace" /
+                              ".core-company-convert.receipt.json").read_text())
+        kept = {row.get("id"): row for row in receipt.get("kept") or []
+                if row.get("kind", "agent") == "agent"}
+        for agent_id in ("dept-presentations", "dept-podcast",
+                         "dept-master-orchestrator"):
+            self.assertIn(agent_id, kept, "the kept agent has no receipt row")
+            self.assertEqual(kept[agent_id].get("reason"), "kept by name")
+            # Kept means kept: it is still registered and not on the fold list.
+            self.assertIn(agent_id, self.entries(root))
+            self.assertNotIn(agent_id, [r.get("id") for r in receipt["retired"]])
+        self.assertEqual(len([k for k in kept if k in (
+            "dept-presentations", "dept-podcast", "dept-master-orchestrator")]), 3)
     # ── c16 (A1) ────────────────────────────────────────────────────────────
     def test_c16_a_client_box_ends_at_about_fifteen_agents(self):
         """A1: "about 15 agents per box, a core group of agents not 50".
@@ -865,6 +901,70 @@ class Converter(unittest.TestCase):
         proc = self.run_conv(root)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("STATUS=consolidated", self.last_status(proc))
+
+
+class HeadMemoryPaths(unittest.TestCase):
+    """ROW A21 (check E4): a head can search EVERY specialty memory under it.
+
+    The order is "each head can search its specialties' memory". Check E4's
+    pass line is "every path covered" -- every ``MEMORY.md`` and ``memory/``
+    folder under the department folder, at any depth: on a real box a
+    specialty keeps its roles two or three folders down
+    (``creative-media/video/02-video-editor/MEMORY.md``). A direct-children
+    scan covers 112 of the 989 memory objects on the operator Mac, so the
+    deep rows below are the rows that separate main from the fix.
+    """
+
+    def test_a21_head_covers_nested_specialty_memory(self):
+        tmp = Path(tempfile.mkdtemp(prefix="core-a21-"))
+        stub = tmp / "bin"
+        stub.mkdir()
+        root = build_tree(tmp / "box" / ".openclaw", stub)
+        depts = root / "workspace" / "departments"
+        # Two-and-three-deep specialty roles, the shape a real box carries.
+        nested = depts / "creative-media" / "video" / "02-video-editor"
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / "MEMORY.md").write_text("# video editor memory\n", encoding="utf-8")
+        (nested / "memory").mkdir(exist_ok=True)
+        (nested / "memory" / "note.md").write_text("editor note\n", encoding="utf-8")
+        deeper = depts / "marketing-growth" / "anthology" / "director-of-anthology"
+        deeper.mkdir(parents=True, exist_ok=True)
+        (deeper / "MEMORY.md").write_text("# anthology memory\n", encoding="utf-8")
+        # The head's own root memory is the head's, never one of its specialties'.
+        (depts / "creative-media" / "MEMORY.md").write_text("# head memory\n",
+                                                            encoding="utf-8")
+        # An old-layout link inside the department must not double-list a file.
+        legacy = depts / "creative-media" / "legacy-video"
+        try:
+            legacy.symlink_to(depts / "creative-media" / "video", target_is_directory=True)
+        except OSError:
+            legacy = None
+        env = dict(os.environ)
+        env["HOME"] = str(tmp / "box")
+        env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+        env["STUB_BOX"] = str(root)
+        env["STUB_JOBS"] = str(stub / "jobs.json")
+        write_json(stub / "jobs.json", [])
+        proc = subprocess.run(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root),
+             "--apply", "--phase", "convert"],
+            capture_output=True, text=True, timeout=180, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries = json.loads((root / "openclaw.json").read_text())["agents"]["entries"]
+        paths = (((entries.get("dept-creative-media") or {}).get("memory") or {})
+                 .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(nested / "MEMORY.md"), paths, paths)
+        self.assertIn(str(nested / "memory"), paths, paths)
+        anthology = (((entries.get("dept-marketing-growth") or {}).get("memory") or {})
+                     .get("search") or {}).get("extraPaths") or []
+        self.assertIn(str(deeper / "MEMORY.md"), anthology, anthology)
+        self.assertNotIn(str(depts / "creative-media" / "MEMORY.md"), paths,
+                         "the head's own memory must not be listed as a specialty's")
+        self.assertEqual(len(paths), len(set(paths)), "a symlink double-listed a path")
+        if legacy is not None:
+            self.assertFalse([p for p in paths if "/legacy-video/" in p],
+                             "a symbolic link was followed into the extra paths")
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class StatusLine(unittest.TestCase):

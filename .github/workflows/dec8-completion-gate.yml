@@ -52,7 +52,7 @@ concurrency:
 jobs:
   gate-discriminates:
     name: The gate can say no
-    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
 
   report:
     name: Merged and pinned?
-    if: ${{ github.event_name != 'pull_request' && !startsWith(github.head_ref, 'batch/') }}
+    if: ${{ github.event_name != 'pull_request' && (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

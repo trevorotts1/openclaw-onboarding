@@ -1,0 +1,77 @@
+name: core-company-e2e
+
+# WS7 (DEC 8): the end-to-end proof that ONE updater pass really consolidates a
+# box to the core company -- heads added, every shipped specialty folded, the
+# client's own departments/agents/rescue desk untouched, bindings and jobs moved
+# to the heads, memory and unrelated sections byte-identical, peak count never
+# above expected+1, a second pass a no-op, rollback exact.
+#
+# What runs: tests/e2e/core-company/test_core_company_e2e.py, three scenarios.
+# REAL: the oc_convert_core_company function sourced from update-skills.sh,
+# core-company-convert.py, core_roster.py, materialize-dept-agents.sh,
+# guard-department-runtime-parity.py, department-floor.py and
+# migrate-departments-to-ten.py. THE ONE STAND-IN: tests/e2e/core-company/
+# fake-openclaw, the gateway CLI. Nothing here proves anything about the
+# installed OpenClaw; the operator Mac canary is the only proof of that.
+#
+# This test fails on main by construction: main's converter does not speak the
+# 3.0 STATUS= contract, so the first check reports exactly that instead of a
+# false pass. It goes green when WS1, WS2 and WS3 are on main (WS7 merges last).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - "tests/e2e/core-company/**"
+      - "23-ai-workforce-blueprint/scripts/core-company-convert.py"
+      - "23-ai-workforce-blueprint/scripts/core_roster.py"
+      - "23-ai-workforce-blueprint/scripts/department-floor.py"
+      - "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py"
+      - "23-ai-workforce-blueprint/scripts/department-groups.json"
+      - "32-command-center-setup/scripts/materialize-dept-agents.sh"
+      - "32-command-center-setup/scripts/guard-department-runtime-parity.py"
+      - "update-skills.sh"
+      - ".github/workflows/core-company-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/e2e/core-company/**"
+      - ".github/workflows/core-company-e2e.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  e2e:
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: core-company end-to-end (real tools, stand-in gateway)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run the end-to-end test
+        # CI has no portable drive; the test's drive guard only applies to
+        # macOS. TMPDIR is pointed at the runner's own temp folder explicitly so
+        # the box never lands in the workspace.
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$TMPDIR"
+          python3 tests/e2e/core-company/test_core_company_e2e.py
+
+      - name: Show the tail of the run log on failure
+        if: failure()
+        run: |
+          test -f "$TMPDIR"/ws7-e2e-*/s*/roll.log && tail -60 "$TMPDIR"/ws7-e2e-*/s*/roll.log || true
