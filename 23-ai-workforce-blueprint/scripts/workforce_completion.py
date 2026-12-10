@@ -213,6 +213,32 @@ def input_digest(state,version=INPUT_DIGEST_VERSION):
         payload={k:state.get(k) for k in INPUT_DIGEST_V1_KEYS}
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
+def _tree_departments_done(state):
+    """DEC8 row B9: 'departments' judged by the TREE on a converted box.
+
+    A converted box (rosterModel=core-v1, the marker core-company-convert writes)
+    still holds the old fine-grained rows in the record while the tree on disk is
+    the ten-department layout, so the record can never read all-done there and
+    buildCompletedAt could never stand. On such a box the departments leg is the
+    tree's own answer (build_completion_report.count, the one reader). Any other
+    box, or any tree that cannot be read, answers None and the record rule above
+    stands unchanged. Read-only.
+    """
+    if state.get('rosterModel') != 'core-v1':
+        return None
+    try:
+        import build_completion_report as report
+    except Exception:  # noqa: BLE001 - a missing helper keeps today's answer
+        return None
+    evidence = state.get('buildArtifactVerification') or {}
+    root = evidence.get('root')
+    if not root:
+        return None
+    try:
+        word, _done, _total, _rows, _reason = report.count(state, Path(root))
+    except Exception:  # noqa: BLE001 - unreadable is never a pass
+        return None
+    return word == 'complete'
 def chain_digest_stamp(artifact_root):
     """(root, stamp) for a WS19 own-file rewrite, or (None, {}).
 
@@ -335,10 +361,16 @@ def evaluate(state):
         if state.get(key)!='done':missing.append(key)
     if state.get('commsAutomationStatus') not in ('done','not-applicable','deferred'):missing.append('communications')
     depts=state.get('departments')
-    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status') in ('done',) for d in depts)
-    if not legacy_ok:
-        # Legacy all-done rule stays the contract; the converted-tree count can
-        # only rescue a record that the legacy rule rejects (converted boxes).
+    legacy_ok=isinstance(depts,list) and bool(depts) and all(isinstance(d,dict) and d.get('status')=='done' for d in depts)
+    tree_ok=_tree_departments_done(state)
+    if tree_ok is not None:
+        # Converted box (rosterModel=core-v1): the tree is the authority,
+        # judged by the one reader (B9). The record's old fine-grained rows
+        # can neither block nor pass it.
+        if not tree_ok:missing.append('departments')
+    elif not legacy_ok:
+        # FIX-L1: the converted-tree count can only rescue a record that the
+        # legacy rule rejects; legacy all-done stays the contract.
         converted=converted_department_counts(state)
         if converted is None or converted[0]!=converted[1]:missing.append('departments')
     if state.get('buildType')=='standard-first' and state.get('confirmationsComplete') is not True:missing.append('confirmations')
