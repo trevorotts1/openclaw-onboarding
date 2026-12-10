@@ -14,8 +14,9 @@
 #      one rewrote (and backed up) the canonical file on every roll;
 #   3. the notice was stripped and re-appended on every roll, with a new date in
 #      its text, so the canonical file changed even when nothing else had.
-# Each divergent copy also gets its unique text appended to that agent's IDENTITY.md
-# as a PRESERVED block, so the churn polluted IDENTITY.md every roll too.
+# Each divergent copy also got its unique text appended to that agent's IDENTITY.md
+# as a PRESERVED block, so the churn polluted IDENTITY.md every roll too; ROW-A15
+# now archives that text beside the agent and never writes IDENTITY.md.
 #
 # WHAT THIS PROVES (every assertion below fails on main before this fix):
 #   A. link_shared_core_files runs once, AFTER the fleet-standards step and AFTER
@@ -25,7 +26,8 @@
 #      The roll is built from the REAL installers and the REAL extracted functions.
 #   C. What the files SAY is unchanged: after roll one the department copies are
 #      byte-identical to the canonical file, the notice is there exactly once, and
-#      a department's own unique text is preserved into IDENTITY.md exactly once.
+#      a department's own unique text is archived beside it exactly once, and
+#      IDENTITY.md is never written.
 #   D. A notice about a NEW version still rewrites the canonical file and the
 #      department copies follow it (the no-op is not a frozen file).
 #
@@ -127,7 +129,7 @@ roll 2026-12-07 v28.0.1
 snapshot "$SANDBOX/after2.txt"
 
 if diff -q "$SANDBOX/after1.txt" "$SANDBOX/after2.txt" >/dev/null 2>&1; then
-  ok "B1 second roll (same version, next day) changed nothing: no rewrite, no backup, no department copy, no IDENTITY.md block"
+  ok "B1 second roll (same version, next day) changed nothing: no rewrite, no backup, no department copy, no archive block"
 else
   bad "B1 the second roll wrote files:"
   diff "$SANDBOX/after1.txt" "$SANDBOX/after2.txt" | sed 's/^/        /' | cut -c1-170 | head -20
@@ -154,9 +156,10 @@ tail -n 3 "$WS/AGENTS.md" | grep -q 'Skills activated' && ok "C3 the notice is s
 grep -q 'applied via update-skills.sh on 2026-12-06' "$WS/AGENTS.md" \
   && ok "C4 the notice keeps the date it was first written (same version, nothing new to say)" \
   || bad "C4 the notice date was rewritten"
-[ "$(grep -c 'OPS-ONLY standing order' "$DB/IDENTITY.md")" = 1 ] \
-  && ok "C5 the department's own text is preserved into IDENTITY.md exactly once" \
-  || bad "C5 IDENTITY.md holds the preserved text $(grep -c 'OPS-ONLY standing order' "$DB/IDENTITY.md") times"
+[ "$(cat "$DB"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -c 'OPS-ONLY standing order')" = 1 ] \
+  && [ "$(cat "$DB/IDENTITY.md")" = "ops identity" ] \
+  && ok "C5 the department's own text is archived once, and IDENTITY.md is untouched" \
+  || bad "C5 the archive holds the preserved text $(cat "$DB"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -c 'OPS-ONLY standing order') times"
 [ "$(grep -c '^<!-- BEGIN SKILL38' "$WS/AGENTS.md")" -ge 10 ] && [ "$(grep -c '<!-- BEGIN skill:07-kie-setup:agents -->' "$WS/AGENTS.md")" = 1 ] \
   && ok "C6 the installers' blocks are all present, once" || bad "C6 an installer block is missing or doubled"
 
@@ -224,8 +227,8 @@ else
   ok "G3 no department IDENTITY.md carries a pending notice, even after the whole sequence"
 fi
 
-# ---- H. PRESERVE omits ONLY the notice's own bytes; nothing already in IDENTITY.md changes ----
-echo "== H. text a department wrote after the notice is preserved; IDENTITY.md is only ever appended to =="
+# ---- H. PRESERVE archives beside the agent; IDENTITY.md is never written ----
+echo "== H. text a department wrote after the notice is archived; IDENTITY.md is never touched =="
 # An IDENTITY.md with an old polluted block (as main's code left them), a latin-1 byte and CRLF lines:
 # none of it may be deleted, rewritten or re-encoded.
 printf '\n\n<!-- PRESERVED FROM ws-sales AGENTS.md (unification 20261201-000000) blocks=aaaaaaaaaaaaaaaa -->\nSALES-ONLY legit paragraph caf\xe9\r\n\n## UPDATE PENDING -- Skill Update to v27.9.9\n- Activate each new skill and run the verification gate.\n\nMy own sales identity notes: I own the Q1 pipeline.\n' >> "$DA/IDENTITY.md"
@@ -235,20 +238,21 @@ roll 2026-12-20 v28.0.6
 printf 'SALES agent note: always cc finance on every quote.\n' >> "$DA/AGENTS.md"
 printf '\n### Ops personal rules\n- OPS rule one: confirm shipping dates.\n' >> "$DB/AGENTS.md"
 roll 2026-12-21 v28.0.7
-cmp -s "$SANDBOX/ident-before.bin" <(head -c "$(wc -c < "$SANDBOX/ident-before.bin")" "$DA/IDENTITY.md") \
-  && cmp -s "$SANDBOX/identb-before.bin" <(head -c "$(wc -c < "$SANDBOX/identb-before.bin")" "$DB/IDENTITY.md") \
-  && ok "H1 every existing byte of IDENTITY.md (old pollution, latin-1, CRLF) is untouched; the roll only appended" \
-  || bad "H1 an existing byte of IDENTITY.md was deleted, rewritten or re-encoded"
-[ "$(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")" = 1 ] \
-  && ok "H2 an agent note appended right after the notice is preserved once (as on main)" \
-  || bad "H2 the note after the notice count = $(grep -c 'SALES agent note: always cc finance' "$DA/IDENTITY.md")"
-[ "$(grep -c 'OPS rule one: confirm shipping dates' "$DB/IDENTITY.md")" = 1 ] && grep -q '^### Ops personal rules' "$DB/IDENTITY.md" \
-  && ok "H3 a ### section after the notice is preserved once (as on main)" \
+arch() { cat "$1"/identity-archive/PRESERVED.*.md 2>/dev/null; }
+cmp -s "$SANDBOX/ident-before.bin" "$DA/IDENTITY.md" \
+  && cmp -s "$SANDBOX/identb-before.bin" "$DB/IDENTITY.md" \
+  && ok "H1 IDENTITY.md is byte-identical across rolls (no append, no rewrite, latin-1 and CRLF kept)" \
+  || bad "H1 an IDENTITY.md changed across a roll"
+[ "$(arch "$DA" | grep -c 'SALES agent note: always cc finance')" = 1 ] \
+  && ok "H2 an agent note appended right after the notice is archived once" \
+  || bad "H2 the note after the notice count in the archive = $(arch "$DA" | grep -c 'SALES agent note: always cc finance')"
+[ "$(arch "$DB" | grep -c 'OPS rule one: confirm shipping dates')" = 1 ] && arch "$DB" | grep -q '^### Ops personal rules' \
+  && ok "H3 a ### section after the notice is archived once" \
   || bad "H3 the ### section after the notice was lost"
-if tail -c +"$(( $(wc -c < "$SANDBOX/ident-before.bin") + 1 ))" "$DA/IDENTITY.md" | grep -qE 'UPDATE PENDING|run the verification gate|When the GATE passes|removed AUTOMATICALLY'; then
-  bad "H4 the appended block carries the notice's own text"
+if arch "$DA" | grep -qE 'UPDATE PENDING|run the verification gate|When the GATE passes|removed AUTOMATICALLY'; then
+  bad "H4 the archived block carries the notice's own text"
 else
-  ok "H4 the notice's own bytes are not in what was appended"
+  ok "H4 the notice's own bytes are not in the archive"
 fi
 # the notice template this omission matches is the one write_update_pending_flag writes
 awk '/^## UPDATE PENDING/{p=1} p' "$DB/AGENTS.md" | grep -q 'update applied on' && ok "H5 the department copy really carried a notice (the omission was exercised)" || bad "H5 no notice in the department copy"

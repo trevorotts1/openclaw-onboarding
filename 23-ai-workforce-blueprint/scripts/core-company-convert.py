@@ -75,6 +75,13 @@ except Exception:  # noqa: BLE001
 MARKER_KEY = "rosterModel"
 MARKER = "core-v1"
 PHASE_KEY = "coreCompanyPhase"
+# A20 (addendum WS20-a): the one sentence the client hears when the conversion
+# first ends consolidated. Sent ONCE per box; the receipt's convertedNote
+# marker stops a second send. A refused / check run never sends it.
+CLIENT_REORG_SENTENCE = (
+    "Your team was reorganized: a CEO and a leader for each department. "
+    "Nothing was deleted. Everything they knew is still there.")
+NOTE_KEY = "convertedNote"
 CEO_ID = "main"
 GENERAL_ID = "dept-general-task"
 KEPT_THREE = ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
@@ -587,20 +594,36 @@ def head_entry(row):
 
 
 def _specialty_memory_paths(row):
-    """Every specialty MEMORY.md and memory/ folder under the head's folder."""
+    """Every specialty MEMORY.md and memory/ folder under the head's folder.
+
+    Check E4 (row A21) reads "every MEMORY.md and memory/ folder under its
+    department folder", so the walk is recursive: on a real box a specialty
+    keeps its roles two or three folders down (``creative-media/video/
+    02-video-editor/MEMORY.md``), and a direct-children scan found 112 of the
+    989 memory objects on the operator Mac. A ``memory/`` folder ends that
+    branch (its own nesting is the memory store, not more specialties), the
+    head's own root MEMORY.md/memory/ are never listed, and a symbolic link is
+    never followed -- an old-layout link would otherwise list the same file
+    twice.
+    """
+    root = Path(str(row.get("workspace") or ""))
+    if not root.is_dir():
+        return []
     out = []
-    workspace = Path(str(row.get("workspace") or ""))
-    if not workspace.is_dir():
-        return out
-    for child in sorted(workspace.iterdir()):
-        if not child.is_dir() or child.is_symlink():
-            continue
-        memory_md = child / "MEMORY.md"
-        memory_dir = child / "memory"
-        if memory_md.is_file():
-            out.append(str(memory_md))
-        if memory_dir.is_dir():
-            out.append(str(memory_dir))
+    stack = [root]
+    while stack:
+        for child in sorted(stack.pop().iterdir()):
+            if child.is_symlink():
+                continue
+            if not child.is_dir():
+                continue
+            if child.name == "memory":
+                out.append(str(child))
+                continue
+            memory_md = child / "MEMORY.md"
+            if memory_md.is_file():
+                out.append(str(memory_md))
+            stack.append(child)
     return out
 
 
@@ -805,16 +828,23 @@ def _cc_head_ok(checkout, head):
 
 
 def _proof_agents_delete(box, state):
-    """Item 9: prove ``agents.delete`` exists WITHOUT deleting anything.
+    """Item 9: prove deletion support without touching any live agent.
 
     ``openclaw gateway call --help`` lists no method names on a real build
-    (measured: OpenClaw 2026.12.5), so a help grep can never pass and every
-    box would fold nobody. The probe calls the method with EMPTY params: the
-    real gateway answers ``invalid agents.delete params: must have required
-    property 'agentId'`` (the method exists, nothing is removed because the
-    params are invalid). ``unknown method`` means the build lacks it. Any
-    other answer is unsupported, and every fold waits
-    (``retire-pending reason=unsupported``). No probe id is ever sent.
+    (measured: OpenClaw 2026.12.5), so a help grep alone can never pass and
+    every box would fold nobody. Three signals, in order:
+
+    1. Probe ``agents.delete`` with EMPTY params: the real gateway answers
+       ``invalid agents.delete params: must have required property 'agentId'``
+       (the method exists, nothing is removed because the params are invalid).
+    2. ``openclaw agents delete --help`` exits 0: the installed build ships
+       the delete subcommand. Presence only: the converter never calls it,
+       because its source sends ``deleteFiles: true``.
+    3. ``openclaw gateway call --help`` names ``agents.delete``.
+
+    ``unknown method`` means the build lacks it. Any other answer and every
+    fold waits (``retire-pending reason=unsupported``). No probe id is ever
+    sent to a live gateway.
     """
     exe = _openclaw()
     if not exe:
@@ -826,6 +856,13 @@ def _proof_agents_delete(box, state):
         return True, "agents.delete offered by the installed build"
     if "unknown method" in low or "not found: method" in low:
         return False, "unsupported: installed build lists no agents.delete method"
+    code, _out = _run([exe, "agents", "delete", "--help"], timeout=30)
+    if code == 0:
+        return True, "agents delete offered by the installed build"
+    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
+    text = (out or "").lower()
+    if "agents.delete" in text:
+        return True, "agents.delete offered by the installed build"
     return False, "unsupported: %s" % ((out or "").strip()[-200:] or "no answer")
 
 
@@ -911,6 +948,17 @@ def retire_proofs(box, state):
 
 
 def gateway_delete(agent_id):
+    """Remove one agent from the roster, never its files.
+
+    ``agents.delete`` with ``deleteFiles: false`` keeps the agent's workspace,
+    agentDir, memory and history on disk (check A4 reads them). The
+    ``openclaw agents delete`` subcommand is deliberately NOT a fallback: its
+    own source sends ``deleteFiles: true`` and prunes the folder, which the
+    rules forbid. Its presence is used only as proof that the method exists.
+
+    OpenClaw 2026.12.5 registers the gateway method but does not print it in
+    ``gateway call --help``; that is why the proof reads the subcommand too.
+    """
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
@@ -919,7 +967,9 @@ def gateway_delete(agent_id):
     # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
                       json.dumps({"agentId": agent_id, "deleteFiles": False})])
-    return code == 0, (out or "agents.delete")[-300:]
+    if code == 0:
+        return True, (out or "agents.delete")[-300:]
+    return False, (out or "agents.delete")[-300:]
 
 
 def _gateway_agents():
@@ -1076,6 +1126,22 @@ def _counts(box, plan=None):
     retired = len([r for r in (receipt.get("retired") or []) if r.get("done")])
     kept = len([k for k in (plan.get("kept") or []) if k.get("kind", "agent") == "agent"])
     return live, expected, added, retired, kept
+
+
+def client_note(box, receipt):
+    """A20: print the reorganisation sentence once per box; return it or None.
+
+    Called only on the path that just ended ``consolidated`` -- a refused,
+    retire-pending or check run never reaches here, so it never sends. The
+    receipt's ``convertedNote`` marker makes the second conversion print
+    nothing, which is what stops the client hearing it twice.
+    """
+    note = receipt.get(NOTE_KEY)
+    if isinstance(note, dict) and note.get("sent"):
+        return None
+    receipt[NOTE_KEY] = {"sent": True, "sentence": CLIENT_REORG_SENTENCE}
+    print("CLIENT-NOTE: %s" % CLIENT_REORG_SENTENCE)
+    return CLIENT_REORG_SENTENCE
 
 
 def _emit(box, status, reason="-", plan=None):
@@ -1619,6 +1685,10 @@ def do_convert(box):
     receipt.setdefault("retired", [])
     receipt["phase"] = "convert"
     receipt["completed"] = False
+    # A17: the kept agents (the three kept by name, the operator desk) are a
+    # fact about this conversion, not about the retire phase, so the one phase
+    # the updater runs must record them. Check A3 reads exactly this field.
+    receipt["kept"] = [row for row in (plan.get("kept") or []) if row.get("id")]
     if not receipt.get("verdict_before"):
         receipt["verdict_before"] = verdict(state)
     mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
@@ -1664,6 +1734,8 @@ def do_convert(box):
         nonlocal peak, added
         head_id = str(head.get("id") or "")
         folder = head_folder(depts_root, dept_id)
+        if isinstance(_entry(box.cfg(), head_id), dict):
+            return "exists"  # the client's own entry: never rewritten, never re-recorded
         if folder is None:
             return "folder missing"
         if _depth(box.cfg()) + 1 > limit:
@@ -1721,7 +1793,7 @@ def do_convert(box):
     # Pass 2: the head-only departments, in id order, after the folds freed room.
     if not failure:
         for dept_id in sorted(deferred_heads):
-            if add_head_now(dept_id, heads_by_dept[dept_id]) != "ok":
+            if add_head_now(dept_id, heads_by_dept[dept_id]) not in ("ok", "exists"):
                 pending = pending or "count would rise past %d: %s" % (limit, dept_id)
                 continue
             fold_dept(dept_id)
@@ -1766,6 +1838,7 @@ def do_convert(box):
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
         receipt["finished_phase"] = "convert"
+        client_note(box, receipt)
         flush_receipt(box, receipt)
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
               % (P, added, folded, peak))
@@ -1934,6 +2007,15 @@ def do_rollback(box, remove_heads=False, only=None):
                 continue
             _config_write(box, lambda cfg, agent_id=agent_id: _del_entry(cfg, agent_id))
             removed += 1
+        # The converter also widened the CEO entry (_ensure_ceo); put it back as it was.
+        before_copy = box.receipt.with_suffix(".config.before.json")
+        if before_copy.is_file() and (not only or only == CEO_ID):
+            try:
+                ceo_before = _entry(load_config_strict(before_copy), CEO_ID)
+            except (Failed, ValueError):
+                ceo_before = None
+            if isinstance(ceo_before, dict):
+                _config_write(box, lambda cfg, e=ceo_before: _put_entry(cfg, CEO_ID, e))
 
         def clear(st):
             st.pop(MARKER_KEY, None)

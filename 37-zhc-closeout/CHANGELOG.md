@@ -1,4 +1,18 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.33 - 2026-12-09 - Opus QC round 2 (qc4-onb-4284): merge re-stamp after batch #4323
+- Merged `origin/main` (batch #4323, which had independently renumbered skill 37 to v13.2.32) into `dec8/ROW-L6` keeping both sides: main's L7/fleet-sweep and qc-static changes plus this PR's L6 supplied-sound step. Version markers re-bumped to a single v13.2.33 so SKILL.md frontmatter, skill-version.txt and this changelog agree and the G3 bump gate sees the bump.
+
+## v13.2.32 - 2026-12-09 - Opus QC round 1: durable GHL copy also gets supplied sound (order L6)
+- `upload-ghl-media.sh` now runs `ensure-celebration-sound.sh` BEFORE normalize/upload. Step 5.5 mints the durable public GHL URL before `_zhc_stage_send` runs, and the upload is idempotent, so a silent film uploaded there stayed silent in GHL forever even though the Telegram copy was fixed at send time. Ensure-then-normalize order: silent film receives the bundled clip (video copied), then loudness mastering measures it (-15.4 LUFS, already in band on the fixture).
+- `scripts/test-celebration-supplied-sound.sh`: checks 23-24 (L6-9) pin the upload ordering (ensure < normalize < upload append) and the silent-ERROR path. Total 24/24 local.
+
+## v13.2.31 - 2026-12-09 - supplied sound when the H3 film is silent (order L6, decision 4)
+
+- The registry records `native_audio: false` for `minimax-h3/text-to-video` and `minimax-h3/image-to-video`, and the supplied clip (`ZHC_CELEBRATION_AUDIO_URL`) is empty by default — so a film rendered on those routes lands with no sound track at all. New `scripts/ensure-celebration-sound.sh` MEASURES the produced MP4 with ffmpeg (no audio stream, or peak at/below -50 dB = silent) and, **only when it is silent**, muxes the bundled `assets/celebration-clip.mp3` under the existing picture. The video stream is copied (`-c:v copy`), never re-encoded and never regenerated; the supplied clip is 8 s, inside the H3 15 s reference-audio limit.
+- `run-closeout.sh` `_zhc_stage_send`: measures and supplies sound before every send. That one funnel covers stage one, stage two and `--redeliver`, so a film produced before this step existed is fixed at zero cost on the next send.
+- An **audible** film is left byte-identical (measured, not assumed) — v13.2.28's loudness master and this step therefore never fight: loudness reads the sound that exists, this step only acts when there is none. A silent film that cannot be given sound is logged as an ERROR and named — it is never sent or reported as if it had sound.
+- `scripts/test-celebration-supplied-sound.sh`: 22 checks on real ffmpeg fixtures — no-audio film gets sound, the -91 dB "H3 silent" shape gets sound, the picture codec is unchanged, an audible film is byte-identical, `--check` never writes, a missing clip exits 1 with the original byte-identical, the funnel orders the sound step before the sender, and the bundled clip is audible and inside the 15 s limit. On `main`'s tree 8 of these fail (tool, clip and call site absent) — the test discriminates.
+
 ## v13.2.30 - 2026-12-09 - an old status is never read as today's stop; a parked build is never silent (DEC8 WS17-a)
 
 - `closeout-status.sh` marks a status written before the newest `run-closeout.sh`
@@ -29,6 +43,15 @@
 - `scripts/smoke-test-provider-capabilities.sh` no longer writes
   `closeoutStatus=blocked-provider-mismatch`: FIN-5 makes a probe result a
   warning, never a stage-one stop. No setting is touched.
+## v13.2.29 - 2026-12-09 - a client who never got their celebration can be sent it (Order L7)
+
+- `run-closeout.sh --redeliver` existed and its acceptance fixture passed, but **nothing ever passed the flag**: `fleet-sweep-closeouts.sh --apply` invoked `run-closeout.sh` bare, both locally and over SSH, so per-client redelivery was hand-SSH only and the order was unreachable by any tool.
+- `scripts/fleet-sweep-closeouts.sh`: new `--redeliver` flag. On `--apply` the flag is passed straight through to `run-closeout.sh` (local mode and the fleet/SSH command both carry it), so a client whose closeout is incomplete is SENT the celebration from what is already in state — nothing is regenerated. Per client with `--box <name>`, or the whole manifest. Without `--apply` it prints which boxes would be sent and sends nothing. Without `--redeliver` the invoked command is unchanged (byte-for-byte the same as before), so no one is messaged unasked.
+- The gates stay in front of it: the redeliver block in `run-closeout.sh` sits after the build, interview-QC and department-floor gates and the already-done check (proven by `test-closeout-fin-a-delivery.sh` C7), so a box that fails those gates is never told its company is built.
+- `tests/unit/closeout-redeliver-reachable.test.sh`: 11 checks against the REAL sweep with a stub `run-closeout.sh` that records its argv — the flag is passed locally, NOT passed without `--redeliver`, dry run sends nothing, a mutation proof shows R1 is non-vacuous, and the fleet/SSH command carries the flag (and does not, without it). Wired into `qc-static.yml` so it runs on every change.
+## v13.2.29 - 2026-12-09 - one missing key skips only that item (DEC8 row L8)
+
+- `scripts/test-closeout-fin-a-delivery.sh`: new C9a (kie.ai key missing ONLY, Notion token present -> Notion still delivers), C9b (Notion token missing ONLY, kie.ai key present -> picture two and the video still deliver), and C9 MUT (mutating run-closeout back to "one missing key fails the whole closeout" IS caught). C1 only covered both keys missing at once, which the old fail-everything behaviour also passed. `run-closeout.sh` itself is unchanged: measured, it already skips only the affected legs (`:397-408`).
 
 ## v13.2.28 - 2026-12-09 - celebration audio at normal phone loudness (ORDER 4, decision C)
 

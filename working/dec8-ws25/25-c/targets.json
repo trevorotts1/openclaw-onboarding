@@ -1,0 +1,68 @@
+[
+ {
+  "head": "953acddca6966a9d039d7e0fe75e82c58fc7f264",
+  "merge": "3f7be548b4337969c0937fd708c3836b69c37288",
+  "merged": true,
+  "merged_at": "2026-12-07T22:23:01Z",
+  "state": "closed",
+  "title": "DEC6 RR-E15a: retire the 2-minute Rescue Rangers pick-up job (wire.sh + readiness)",
+  "label": "RR-E15a",
+  "repo": "onb",
+  "pr": 4149
+ },
+ {
+  "head": "826646db3668f98f1748151b0d8124959beb1f4e",
+  "merge": null,
+  "merged": false,
+  "merged_at": null,
+  "state": "open",
+  "title": "fix(paired-acceptance): retire stale CF Access service-pair assertions (LINK-7 contract)",
+  "label": "PAIRED-MAIN-4151",
+  "repo": "onb",
+  "pr": 4151
+ },
+ {
+  "head": "16192de6c5f4e5e9f3bd528e0e83997a8cf33c5b",
+  "merge": "b7d9a001243f5264adb75f22ad3e718be65532da",
+  "merged": true,
+  "merged_at": "2026-12-07T21:25:56Z",
+  "state": "closed",
+  "title": "DEC6 F8: the client is never asked which AI setup to use (gate A2)",
+  "label": "F8-999",
+  "repo": "999",
+  "pr": 522
+ },
+ {
+  "head": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",
+  "merge": "35702951f99588099b9276857c285c6e81cd9fb6",
+  "merged": true,
+  "merged_at": "2026-12-07T19:21:57Z",
+  "state": "closed",
+  "title": "DEC6 CORE-20: roster head names on departments and the latest morning report on the overview",
+  "label": "CORE-20",
+  "repo": "cc",
+  "pr": 931
+ },
+ {
+  "head": "9ed0a1de049abf5e9314dcfbe8cf3174c7dd5dbd",
+  "merge": "9da4e4cc8f6b941ea4afcbd3dfc844171a1178cd",
+  "merged": true,
+  "merged_at": "2026-12-07T17:23:25Z",
+  "state": "closed",
+  "title": "DEC6 DONE-D: a receipt means finished - heal first, never re-judge, never re-invite",
+  "label": "DONE-D",
+  "repo": "onb",
+  "pr": 4113
+ },
+ {
+  "head": "e92299fa2d317894f1db87015ceb34beb9582bc8",
+  "merge": "a96b49c1c2829c7468cf1240ae884ee402d74f6b",
+  "merged": true,
+  "merged_at": "2026-12-07T20:54:35Z",
+  "state": "closed",
+  "title": "DEC6 MAIN-RED: onboarding main green after batch #4150",
+  "label": "main-red-fix2",
+  "repo": "onb",
+  "pr": 4158
+ }
+]
