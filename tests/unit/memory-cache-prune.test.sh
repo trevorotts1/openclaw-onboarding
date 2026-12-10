@@ -16,12 +16,17 @@
 #      no store at all, are named and exit 1; a fully built roster exits 0; with
 #      no roster on disk it says coverage is UNKNOWN instead of guessing.
 #   G. octet_length fallback (DEC 10, spec item 2): agent DBs at schema 45 use
-#      octet_length() (SQLite >= 3.43 only); on older SQLite the prune's vacuum
-#      re-prepares that schema and dies "no such function: octet_length". The
-#      prune registers a Python fallback right after connect. G seeds a DB whose
+#      octet_length() (SQLite >= 3.43 only); on older SQLite any statement that
+#      prepares that schema dies "no such function: octet_length". The prune
+#      registers a Python fallback right after connect. G seeds a DB whose
 #      schema uses octet_length() in a generated column + CHECK + expression
-#      index, runs prune (--dry-run writes nothing, real run prunes + vacuums),
-#      and checks the fallback registration + lambda semantics directly.
+#      index (seeded WITH the function registered on the setup connection —
+#      old SQLite rejects the schema before the prune could ever run if it is
+#      absent there), then runs the real prune under a faithful missing-function
+#      mock (sitecustomize deletes the builtin, so the schema cannot be
+#      prepared without the prune's fallback). A control copy of the prune with
+#      the fallback line stripped must FAIL under the same mock, rows untouched.
+#      G also checks --dry-run writes nothing and the fallback lambda semantics.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 S="$REPO/31-upgraded-memory-system"
@@ -165,17 +170,40 @@ check "F missing roster is UNKNOWN, not a silent pass" "$(grep -c 'registered ag
 check "F missing roster keeps the drift answer" "$rc" "0"
 
 # ---- G. octet_length fallback: prune works on a schema-45 style DB ----
-# Modern CI SQLite (>= 3.43) has octet_length built in and cannot unregister it,
-# so the missing-function failure is proven at the mechanism level (vacuum
-# re-preparing a CHECK that names an absent function fails; registering the
-# fallback fixes it) and the prune itself is proven end-to-end on an
-# octet_length-schema DB. The fast guard asserts the registration stays.
-G="$T/g"; mkdir -p "$G/agents/oct/agent" "$G/logs"
-python3 - "$G/agents/oct/agent/openclaw-agent.sqlite" <<'PY'
+# Correct on old SQLite the fixture itself must register octet_length on its
+# setup connection: preparing a generated column / expression index that names
+# an unknown function is rejected before any row exists, so an unregistered
+# fixture never reaches the prune (and a seeded-without-it DB would be a
+# malformed file, not the production schema-45 DB the runtime created).
+# The prune run then happens under PYTHONPATH sitecustomize, which deletes the
+# modern builtin on every new connection (create_function(name, 1, None)) —
+# the faithful simulation of pre-3.43 SQLite, where octet_length simply does
+# not exist. On such a connection the schema cannot even be prepared
+# (sqlite_master read fails "malformed database schema") unless the prune
+# registers its fallback right after connect. The stripped-prune control below
+# fails under the identical mock, so this test cannot pass on the builtin.
+G="$T/g"; mkdir -p "$G/agents/oct/agent" "$G/logs" "$G/mockold"
+cat > "$G/mockold/sitecustomize.py" <<'PY'
+import sqlite3
+
+_orig_connect = sqlite3.connect
+
+
+def _connect(*args, **kwargs):
+    con = _orig_connect(*args, **kwargs)
+    con.create_function("octet_length", 1, None)
+    return con
+
+
+sqlite3.connect = _connect
+PY
+gseed() { # gseed <db> — octet_length registered on THIS setup connection only
+python3 - "$1" <<'PY'
 import sqlite3, sys, time
 db = sys.argv[1]
 now = int(time.time() * 1000); old = now - 30 * 86400000
 c = sqlite3.connect(db)
+c.create_function("octet_length", 1, lambda v: None if v is None else len(v.encode("utf-8") if isinstance(v, str) else bytes(v)), deterministic=True)
 c.executescript("""
 CREATE TABLE memory_index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE memory_index_chunks(id TEXT PRIMARY KEY, hash TEXT NOT NULL);
@@ -193,13 +221,27 @@ for h, t in (("h-live", old), ("h-gone-old", old)):
     c.execute("INSERT INTO memory_embedding_cache VALUES('gemini','m','keyA',?,x'00',1,?)", (h, t))
 c.commit()
 PY
-gleft() { python3 -c "import sqlite3,sys;print(','.join(r[0] for r in sqlite3.connect(sys.argv[1]).execute('select hash from memory_embedding_cache order by 1')))" "$G/agents/oct/agent/openclaw-agent.sqlite"; }
-OPENCLAW_AGENTS_DIR="$G/agents" MEMORY_PRUNE_LOG_DIR="$G/logs" bash "$S/scripts/memory-cache-prune.sh" --dry-run >/dev/null; rc=$?
-check "G dry-run on octet_length schema exits 0" "$rc" "0"
-check "G dry-run writes nothing" "$(gleft)" "h-gone-old,h-live"
-OPENCLAW_AGENTS_DIR="$G/agents" MEMORY_PRUNE_LOG_DIR="$G/logs" bash "$S/scripts/memory-cache-prune.sh" >/dev/null; rc=$?
-check "G prune on octet_length schema exits 0" "$rc" "0"
-check "G prune still prunes dead rows" "$(gleft)" "h-live"
+}
+gseed "$G/agents/oct/agent/openclaw-agent.sqlite"
+gleft() { python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.create_function('octet_length',1,lambda v: None if v is None else len(v.encode('utf-8') if isinstance(v,str) else bytes(v)),deterministic=True); print(','.join(r[0] for r in c.execute('select hash from memory_embedding_cache order by 1')))" "$1"; }
+# Prune runs under the missing-function mock: without the prune's own fallback
+# registration the schema cannot be prepared and the run must fail.
+OPENCLAW_AGENTS_DIR="$G/agents" MEMORY_PRUNE_LOG_DIR="$G/logs" PYTHONPATH="$G/mockold" bash "$S/scripts/memory-cache-prune.sh" --dry-run >/dev/null; rc=$?
+check "G dry-run under missing octet_length exits 0" "$rc" "0"
+check "G dry-run writes nothing" "$(gleft "$G/agents/oct/agent/openclaw-agent.sqlite")" "h-gone-old,h-live"
+OPENCLAW_AGENTS_DIR="$G/agents" MEMORY_PRUNE_LOG_DIR="$G/logs" PYTHONPATH="$G/mockold" bash "$S/scripts/memory-cache-prune.sh" >/dev/null; rc=$?
+check "G prune under missing octet_length exits 0" "$rc" "0"
+check "G prune still prunes dead rows" "$(gleft "$G/agents/oct/agent/openclaw-agent.sqlite")" "h-live"
+# Before/after control: the same prune with the fallback line stripped MUST
+# fail under the identical mock (rc 1, rows untouched). If this control ever
+# passes rc 0, the mock has stopped simulating old SQLite and G above is void.
+sed '/create_function("octet_length"/d' "$S/scripts/memory-cache-prune.sh" > "$G/prune-no-fallback.sh"
+check "G control stripped of fallback" "$(grep -c 'create_function("octet_length"' "$G/prune-no-fallback.sh" || true)" "0"
+mkdir -p "$G/agents-ctl/oct/agent" "$G/logs-ctl"
+gseed "$G/agents-ctl/oct/agent/openclaw-agent.sqlite"
+OPENCLAW_AGENTS_DIR="$G/agents-ctl" MEMORY_PRUNE_LOG_DIR="$G/logs-ctl" PYTHONPATH="$G/mockold" bash "$G/prune-no-fallback.sh" >/dev/null 2>&1; rc=$?
+check "G control without fallback fails under mock" "$rc" "1"
+check "G control leaves rows untouched" "$(gleft "$G/agents-ctl/oct/agent/openclaw-agent.sqlite")" "h-gone-old,h-live"
 # The fallback lambda itself (extracted semantics): utf-8 str, blob, NULL.
 check "G fallback lambda semantics" "$(python3 -c "
 import sqlite3
