@@ -1,0 +1,70 @@
+# dec6 / link / closeout / receipt test files that NO runner reaches yet.
+#
+# Read by scripts/ci/dec6-tests-wired.py (fast guard `dec6-tests-wired`, and the
+# `dec6-unit-tests` workflow). A file listed here is a KNOWN gap: it exists, it
+# is named like a test, and no workflow run: block, no runner glob, no swept
+# directory and no folded fast guard runs it.
+#
+# Rules the guard enforces:
+#   * a family test that is unwired and not listed here FAILS the build
+#     (a new silent test is red);
+#   * a path listed here that is now wired, or gone, FAILS the build
+#     (the list shrinks, it never rots);
+#   * the ten December 6 tests (ADDENDUM unit 21-a) can never be listed: this
+#     guard exists because they ran in no check, and it fails if any of the ten
+#     is still unwired.
+#
+# To remove a line: make a runner run the file. Never the other way round.
+#
+# Measured on main df67567d8, 2026-12-08: 85 family test files, 32 wired,
+# 53 unwired, of which 10 are the December 6 tests (never baselinable) and the
+# 43 below are the recorded backlog.
+# ---------------------------------------------------------------------------
+06-ghl-install-pages/tests/test_ghl_receipts.py
+06-ghl-install-pages/tests/test_ghl_verify_evidence_receipts.py
+06-ghl-install-pages/tests/test_qc_install_receipt_and_token.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_delivery_link.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix92_closeout_gates.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd048_receipt_contract.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd068_paid_retry_receipt_gate.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd092_second_receipt_is_not_latched.py
+23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd182_repair_receipt_allowance.py
+23-ai-workforce-blueprint/scripts/test-closeout-watchdog-no-client-name.sh
+23-ai-workforce-blueprint/scripts/test-resume-honours-closeout-pause.sh
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_delivery_link.py
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix92_closeout_gates.py
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd048_receipt_contract.py
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd068_paid_retry_receipt_gate.py
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd092_second_receipt_is_not_latched.py
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd182_repair_receipt_allowance.py
+37-zhc-closeout/scripts/test-U072-closeout-installer-state.sh
+37-zhc-closeout/scripts/test-closeout-resume-counter.sh
+37-zhc-closeout/scripts/test-closeout-without-notion.sh
+37-zhc-closeout/scripts/test-notion-image-links.sh
+49-signature-funnel/scripts/test_collect_launch_receipts.py
+49-signature-funnel/scripts/test_delivery_rail_receipt.py
+69-archify/test/artifact-receipt-flush.test.mjs
+69-archify/test/repair-receipt.test.mjs
+69-archify/test/story-moment-link.test.mjs
+71-blackceo-signature-page/tests/test_automation_receipt.py
+71-blackceo-signature-page/tests/test_routing_guard_receipt.py
+71-blackceo-signature-page/tests/test_stage_executor_cap_receipts.py
+72-motion-video-plus/tests/unit/test_delivery_receipt.py
+75-drama-song-ad-factory/mini-app/service/test/service-client-link.test.mjs
+75-drama-song-ad-factory/mini-app/video-link-delivery/checks/test_r2_delete_after_surface.py
+77-council-of-wise-elders/runtime/tests/cli-convene-link-probe.test.ts
+83-black-friday-launcher/tests/test_lane_receipts.py
+83-black-friday-launcher/tests/test_sop_dependency_receipt.py
+83-black-friday-launcher/tests/test_sop_receipt_sweep_pins.py
+scripts/test_fleet_consolidation_receipt.py
+tests/unit/dec6-rr-e15e-rescue-rangers-block.test.sh
+tests/unit/guard-fab-qc-gate-bundle-receipt.test.sh
+tests/unit/s75-t35-qc-receipt-adapter.test.py
+tests/unit/skill35-per-post-receipts.test.sh
+tests/unit/stage-receipts.test.ts
+tests/unit/test_nudge_interview_link.py
+37-zhc-closeout/scripts/test-closeout-unbuilt-notice.sh
+tests/unit/dec6-delivery-proof.test.py
+tests/unit/dec8-row-i4-receipt-respected.test.sh
+tests/unit/dec8-ws24-c-mem-guard.test.py
+tests/unit/dec8-ws25-a-ledger-truth.test.py

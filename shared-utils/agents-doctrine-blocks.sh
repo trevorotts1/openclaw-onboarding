@@ -13,7 +13,8 @@
 #   stamp_full_read_guard       <AGENTS_FILE>      # FULL_READ_GUARD_V1
 #   stamp_cc_owner_questions    <AGENTS_FILE>      # CC_OWNER_QUESTIONS_V1
 #   stamp_every_agent_work_block <AGENTS_FILE>     # EVERY_AGENT_WORK_BLOCK_V1
-#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all five, in order
+#   stamp_plain_stop_message    <AGENTS_FILE>      # PLAIN_STOP_MESSAGE_V1
+#   stamp_agents_doctrine_blocks <AGENTS_FILE>     # all six, in order
 #
 # Each stamper is idempotent (no-op when its marker is already present) and
 # ADDITIVE — it only appends its block; it never edits or deletes existing
@@ -23,6 +24,7 @@
 #   emit_full_context_handoff_block
 #   emit_reporting_contract_block
 #   emit_every_agent_work_block
+#   emit_plain_stop_message_block
 #
 # Marker constants are exported so a caller (update-skills.sh / install.sh) can
 # grep for prior presence with the exact same string the stamper writes.
@@ -37,7 +39,8 @@ REPORTING_CONTRACT_MARKER="<!-- REPORTING_CONTRACT_V1 -->"
 FULL_READ_GUARD_MARKER="<!-- FULL_READ_GUARD_V1 -->"
 CC_OWNER_QUESTIONS_MARKER="<!-- CC_OWNER_QUESTIONS_V1 -->"
 EVERY_AGENT_WORK_BLOCK_MARKER="<!-- EVERY_AGENT_WORK_BLOCK_V1 -->"
-export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER EVERY_AGENT_WORK_BLOCK_MARKER
+PLAIN_STOP_MESSAGE_MARKER="<!-- PLAIN_STOP_MESSAGE_V1 -->"
+export FULL_CONTEXT_HANDOFF_MARKER REPORTING_CONTRACT_MARKER FULL_READ_GUARD_MARKER CC_OWNER_QUESTIONS_MARKER EVERY_AGENT_WORK_BLOCK_MARKER PLAIN_STOP_MESSAGE_MARKER
 
 # ---------------------------------------------------------------------------
 # emit_full_context_handoff_block
@@ -328,6 +331,46 @@ stamp_every_agent_work_block() {
 }
 
 # ---------------------------------------------------------------------------
+# emit_plain_stop_message_block / stamp_plain_stop_message <AGENTS_FILE>
+#
+# G8: the fifth-grade rule for every skill (Trevor's order, 2026-12-06). Every
+# client-visible stop is ONE four-part message in plain words; never a reason
+# code, an error line or a file name. The body is the repository AGENTS.md
+# section verbatim (one body, every carrier). Marker PLAIN_STOP_MESSAGE_V1.
+# ---------------------------------------------------------------------------
+emit_plain_stop_message_block() {
+    cat <<'PSMEOF'
+<!-- PLAIN_STOP_MESSAGE_V1 -->
+## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule for every skill (operator directive, Trevor Otts, 2026-12-06)
+When a rule or a problem stops work, the client is never left with a reason code, an error line or a file name. Every skill that tells a client it stopped sends ONE four-part message, in fifth-grade words:
+
+1. **What happened** — the fact, with the real numbers when there are any.
+2. **Why it matters** — whose side it is on: what it saves the client, or what it protects them from.
+3. **Best next step:** — the exact reply or button the client gives.
+4. **One or two other choices** — each with its exact reply.
+
+The message always ends with something the client can do ("Tell support" counts). When the agent fixes it alone the message ends "Nothing for you to do." — the client is told once and asked nothing.
+
+**Checker limits (all four must hold):** sentences of 15 words or fewer; reading grade 6 or lower (Flesch-Kincaid); never a reason code, a file path, a web request or a command; never the words SOP, gateway, runtime, schema, migration, token, dispatch, lease, sovereign, triad, persona, QC, PATCH, npm, backlog.
+
+Rules:
+- Codes, paths and raw details stay in operator logs, receipts, `--json` and `client_explanations` fields. They NEVER reach the client.
+- A stop a client cannot act on (content-band repair, contract schema, a retry the agent makes) still gets a message — plain, once, ending "Nothing for you to do."
+- A skill keeps one row per code it can emit in a client-message table beside its references, and a test proving every client-facing code has a row that passes the checker.
+- The format and the checker live in `shared-utils/plain_stop.py` (`format_stop`, `check`, `load_table`, `message_for`); `python3 shared-utils/plain_stop.py check "<text>"` checks any message.
+- Skill 75's four-part rule is this rule, now fleet-wide. Skill 83's `launcher_core/stop_explain.py` obeys the same four parts and limits.
+
+---
+
+PSMEOF
+}
+
+stamp_plain_stop_message() {
+    _adb_stamp_block "$1" "$PLAIN_STOP_MESSAGE_MARKER" \
+        emit_plain_stop_message_block "PLAIN STOP MESSAGE"
+}
+
+# ---------------------------------------------------------------------------
 # stamp_agents_doctrine_blocks <AGENTS_FILE>
 #
 # Convenience: stamp every block in canonical order. Returns non-zero if EITHER
@@ -340,5 +383,6 @@ stamp_agents_doctrine_blocks() {
     stamp_full_read_guard      "$_file" || _rc=1
     stamp_cc_owner_questions   "$_file" || _rc=1
     stamp_every_agent_work_block "$_file" || _rc=1
+    stamp_plain_stop_message   "$_file" || _rc=1
     return "$_rc"
 }

@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.116"
+  version: "v27.1.118"
   priority: HIGH
 ---
 
@@ -822,7 +822,10 @@ This table supersedes any prior description of Vercel as a "manual last resort."
 > proof-on-disk that the scheduled sweep actually ran, every time it runs:
 > `python3 tools/ghl_github_reconcile.py --sweep-base <dir> --retry`
 > (exit 0 = every run's code is confirmed in GitHub; exit 1 = attention
-> needed on at least one run).
+"> needed on at least one run; exit 2 = evidence candidates existed but
+> discovery rejected every one, or the base could not be created/listed;
+> a base with no evidence runs at all prints `NOTHING TO RECONCILE` and
+> exits 0 — VPS FIX 4 / spec item 4).
 >
 > **ZERO CANDIDATES IS NOT A CLEAN SWEEP (finding 50, 2026-10-25).** Exit 0
 > with `total_runs: 0` proves only that the sweep DISCOVERED nothing to
@@ -840,8 +843,12 @@ This table supersedes any prior description of Vercel as a "manual last resort."
 > expected, BEFORE trusting a green sweep (run from the skill root):
 > `python3 -c 'import sys; sys.path.insert(0,"tools"); import cc_board as c; b=c.resolve_evidence_base(); r=c.list_evidence_runs(b); print("%s -> %d candidate run(s)" % (b, len(r))); sys.exit(0 if r else 1)'`
 > (exit 1 = zero candidates: the sweep's `all_clean` is vacuous, not proof).
-> If the base is non-empty while candidates are zero, the DISCOVERY
-> PREDICATE is wrong for that box — not the deployed pages.
+"> If the base holds evidence candidates (`v2-*` dirs or intake receipts)
+> while candidates are zero, the DISCOVERY PREDICATE is wrong for that box
+> — not the deployed pages (exit 2). If the base holds NO evidence at all —
+> no `v2-*` dirs, no intake receipts, only unrelated dirs such as `v1-*` —
+> the sweep prints `NOTHING TO RECONCILE` and exits 0 (VPS FIX 4); that is
+> a never-built box, not a broken predicate.
 >
 > **Install the cron via the tested installer — never a hand-typed command
 > (U24 rebuild, 2026-07-18).** This repo already has a documented incident of

@@ -2,6 +2,18 @@
 
 All notable changes to this skill will be documented in this file.
 
+## [8.1.4] - 2026-12-10 - the prune survives older SQLite (octet_length fallback)
+
+- **VPS FIX 2 (spec item 2): `scripts/memory-cache-prune.sh` no longer dies with
+  `no such function: octet_length` on SQLite < 3.43.** Schema-45 agent databases
+  use `octet_length()` in their schema; the prune's vacuum re-prepares that
+  schema, so on older SQLite every nightly run failed. The prune now registers
+  a Python fallback (`octet_length` over UTF-8 text / blob bytes, NULL stays
+  NULL) right after its `sqlite3.connect`. Harmless on newer SQLite.
+- Covered by section G of `tests/unit/memory-cache-prune.test.sh` (octet_length
+  schema DB: dry-run writes nothing, real run prunes cleanly) and a step in
+  `scripts/ci/fast-guards.d/memory-cache-prune-guard.sh`.
+
 ## [8.1.3] - 2026-12-09 - the index is reported for each agent, not just for the box
 
 - **E6: "The memory-search index is built for each agent."** `scripts/memory-index-check.sh`

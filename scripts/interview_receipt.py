@@ -149,9 +149,27 @@ def write_for_state(state, asked_by="", workspace=None, state_path=None, when=No
     )
 
 
+def _copy_missing(pair, source: Path) -> None:
+    """Copy one receipt's exact bytes to whichever of the pair is missing."""
+    for index, path in enumerate(pair):
+        try:
+            if path.is_file():
+                continue
+            if index and not path.parent.is_dir():
+                continue                      # the second copy needs its root to exist already
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+        except OSError:
+            continue
+
+
 def write(how, evidence=None, quality_verdict="", company_name="",
           workspace=None, state_path=None, when=None):
     """Create the receipt in both places. Never changes or deletes an existing one.
+
+    When one of the two copies already exists and the other is missing, the
+    existing bytes are copied across: the box has ONE receipt, so the second
+    path is the same record, never a second one composed from today's caller.
 
     A receipt is telemetry about a completion that has already been accepted, so
     a filesystem problem here is reported and skipped, never raised: it must not
@@ -159,6 +177,16 @@ def write(how, evidence=None, quality_verdict="", company_name="",
     """
     if how not in HOWS:
         raise ValueError(f"how must be one of {', '.join(HOWS)}: {how!r}")
+    pair = receipt_paths(workspace=workspace, state_path=state_path)
+    present = [path for path in pair if path.is_file()]
+    if len(present) == 1 and read(workspace=workspace, state_path=state_path) is not None:
+        # One receipt, one record: heal the missing copy from the existing bytes
+        # and never compose a second, different receipt beside it. A file that is
+        # not a valid receipt is left alone and falls through to the normal path,
+        # so a damaged file never becomes two damaged files and never stops a
+        # real receipt from being written (main's behaviour).
+        _copy_missing(pair, present[0])
+        return read(workspace=workspace, state_path=state_path) or {}
     receipt = {
         "version": 1,
         "when": when or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

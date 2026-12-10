@@ -4812,7 +4812,7 @@ fi
 # to ~/.openclaw/scripts (or /data/.openclaw/scripts) so ensure-pipeline-crons.sh
 # can resolve them on EVERY box, and so the registered crons survive a temp-clone
 # cleanup. ensure-pipeline-crons.sh wires them into cron fleet-wide (end of run).
-for SCRIPT in index-model-drift-check.sh orphan-temp-sweep.sh disk-usage-alert.sh pre-july14-embedding-migration-check.sh ensure-pipeline-crons.sh agent-browser-reaper.sh guard-toolsearch-directory.sh memory-guard.sh memory-guard.py agent-transcript-cleanup.sh agent-transcript-cleanup.py; do
+for SCRIPT in index-model-drift-check.sh orphan-temp-sweep.sh disk-usage-alert.sh pre-july14-embedding-migration-check.sh ensure-pipeline-crons.sh agent-browser-reaper.sh guard-toolsearch-directory.sh memory-guard.sh memory-guard.py agent-transcript-cleanup.sh agent-transcript-cleanup.py transcripts-to-drive.sh transcripts-to-drive.py; do
     if [ -f "$ONBOARDING_DIR/scripts/$SCRIPT" ]; then
         cp -f "$ONBOARDING_DIR/scripts/$SCRIPT" "$SCRIPTS_DIR/"
         chmod +x "$SCRIPTS_DIR/$SCRIPT"
@@ -10976,6 +10976,25 @@ if [ -f "$_BURN_GUARD" ]; then
     bash "$_BURN_GUARD" 2>>"$LOG_FILE" | tee -a "$LOG_FILE" || true
 else
     note "burn-guard: ADVISORY ensure-burn-guard.sh not in bundle — skipped"
+fi
+
+# QWEN SKILL COLLISION (VPS FIX 5, spec item 5; same script update-skills.sh
+# runs every roll): the three upstream qwen-mm plugins all ship their skill
+# in a folder named "skill", so OpenClaw keys them all as skill "skill" and
+# silently drops two. Renames the video folders to the ONE canonical
+# convention (skill-video-edit / skill-video-memory; core keeps "skill") and
+# repoints the plugin manifests. Idempotent, advisory-only, resolved-root
+# only. Runs before the final gateway restart so a fresh box is never left
+# collision-broken until its first roll. No consent re-grant here: a fresh
+# install grants plugin consent through its own enable path.
+note "Qwen skill-collision fixup: running fix-qwen-skill-collision.sh (advisory)..."
+_QWEN_FIX="$ONBOARDING_DIR/scripts/fix-qwen-skill-collision.sh"
+if [ -f "$_QWEN_FIX" ]; then
+    OPENCLAW_ROOT="${OC_CONFIG:-$HOME/.openclaw}" QWEN_FIX_SKIP_CONSENT=1 bash "$_QWEN_FIX" "${OC_CONFIG:-$HOME/.openclaw}/extensions" >>"$LOG_FILE" 2>&1 \
+        && note "qwen-fix: OK (skill-video-edit / skill-video-memory canonical; no-op when plugins absent)" \
+        || warn "qwen-fix: ADVISORY fix-qwen-skill-collision.sh reported a failure (see $LOG_FILE) — install continues"
+else
+    note "qwen-fix: ADVISORY fix-qwen-skill-collision.sh not in bundle — skipped"
 fi
 
 # ----------------------------------------------------------

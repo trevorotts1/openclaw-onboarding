@@ -253,8 +253,18 @@ hard-fails if `plugins.entries.whatsapp.enabled = true` after the merge step. Se
 
 ## 6. qwen-mm-plugins skill-id collision (three plugins register as one)
 
-**Status: PATCHED by `scripts/fix-qwen-skill-collision.sh` — re-run required after
-every `openclaw update repair` (see below). Confirmed on a pilot Mac box, 2026-09-05.**
+**Status: WIRED INTO THE UPDATE PATH (VPS FIX 5, 2026-12-10; QC round 2
+wording corrected) —
+`scripts/fix-qwen-skill-collision.sh` now runs automatically on every
+`update-skills.sh` roll, on fresh `install.sh` (after its own doctor run),
+inside `scripts/oc-atomic-upgrade.sh` after doctor on both the `--upgrade`
+path (step 7d) and the container rebind path (fetched beside the atomic
+upgrader by `scripts/self-update.sh`), so a repo-driven doctor/plugin
+re-clone is re-renamed in the same run, before the gateway restarts. LIMIT:
+a standalone hand-run `openclaw update repair` is the external OpenClaw
+binary — no repo hook exists on it and this repo vendors no qwen plugin
+source to pre-rename — so the collision returns until the next roll.
+Confirmed on a pilot Mac box, 2026-09-05.**
 
 **Symptom:** Only one of the three `qwen-mm-plugins-*` skills is ever usable, with
 no error visible to the end client. A doctor/startup warning shows the real cause:
@@ -273,8 +283,11 @@ a directory literally named `skill/`, so all three resolve to the same skill id
 (`skill`), collide, and OpenClaw silently keeps only the first one it loads and
 drops the other two.
 
-**Fix:** for each plugin, rename its `skill/` directory to `<plugin-id>-skill/`
-and repoint the `skills` field in every manifest that references it
+**Fix (ONE convention, VPS FIX 5):** `qwen-mm-plugins-core` keeps `skill/`;
+`qwen-mm-plugins-video-edit` renames to `skill-video-edit/` and
+`qwen-mm-plugins-video-memory` to `skill-video-memory/`, with the `skills`
+field repointed in every manifest that references it (trees previously
+renamed to `<plugin-id>-skill/` migrate to these same names)
 (`.codex-plugin/plugin.json` — a string, `.claude-plugin/plugin.json` — an array,
 `.qoder-plugin/plugin.json` — a string). `scripts/fix-qwen-skill-collision.sh`
 does this for all three plugins, idempotently, with a backup of every manifest it
@@ -292,13 +305,18 @@ Skips cleanly (exit 0) on a box that does not have the plugins installed. Exits
 non-zero and leaves any unrecognized manifest untouched if the layout does not
 match what is expected — it never guesses.
 
-**Why this cannot be fixed at the source, and why you must re-run it:** these
-plugins clone from Alibaba's upstream `github.com/QwenLM/Qwen-MM-Plugins` via a
-local marketplace, so we cannot patch the directory name in the upstream repo.
-Worse, `openclaw update repair` **re-clones** these plugins from upstream, which
-wipes the rename and reintroduces the collision. Re-run
-`scripts/fix-qwen-skill-collision.sh` after any install, update, or repair that
-touches the qwen-mm-plugins extensions.
+**Why this cannot be fixed at the source, and why it is wired into the update
+path:** these plugins clone from Alibaba's upstream `github.com/QwenLM/Qwen-MM-Plugins`
+via a local marketplace, so we cannot patch the directory name in the upstream
+repo, and this repo vendors no copy of the three plugins whose shipped folder
+names could be pre-renamed. Worse, doctor/plugin convergence **re-clones** these
+plugins from upstream, which wipes the rename and reintroduces the collision.
+The fixer is therefore applied by the update path itself — every
+`update-skills.sh` roll, fresh `install.sh`, atomic-upgrade step 7d, and the
+container-rebind after-doctor block — instead of by hand. Run
+`scripts/fix-qwen-skill-collision.sh` manually only when debugging, or after a
+standalone hand-run `openclaw update repair` (external binary; no repo hook
+exists on it, so the next roll is what re-applies the rename).
 
 ---
 
