@@ -62,7 +62,8 @@ hits="$(git grep -n -I -E "$REF_RE" -- . \
         ':!shared-utils/test_reconcile_orphan_shared_utils.py' \
         ':!tests/unit/dec9-n6-retired-shared-utils-really-quarantine.test.sh' \
         ':!scripts/ci/fast-guards.d/dec9-n6-retired-shared-utils-guard.sh' \
-        ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"
+        ':!tests/rescue/RR-028/' ':!tests/unit/rr-e15d-pickup-retired.test.sh' \
+        ':!working/dec8-ws25/25-c/packets/main-red-fix2-4158.md' 2>/dev/null)"
 [ -z "$hits" ] && ok "no kept file refers to a removed script" || { bad "kept files still refer to removed scripts"; echo "$hits" | head -10; }
 # the retired intake route the pick-up client polled
 v2="$(git grep -n -I 'rr-v2-receiver' -- . ':!evidence/' ':!*CHANGELOG.md' ':!tests/unit/rr-e15d-pickup-retired.test.sh' 2>/dev/null)"

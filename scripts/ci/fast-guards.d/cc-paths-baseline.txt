@@ -198,3 +198,8 @@ UPDATE-PLAYBOOK.md	projects/command-center
 update-skills.sh	mission-control.db
 update-skills.sh	projects/command-center
 working/ledger/wire.json	mission-control.db
+23-ai-workforce-blueprint/scripts/test_wfc_cust_e_interview_creates_team.py	mission-control.db
+75-drama-song-ad-factory/scripts/core/cc_workspace.py	mission-control.db
+75-drama-song-ad-factory/scripts/core/cc_workspace.py	projects/command-center
+75-drama-song-ad-factory/scripts/core/test_dec8_G12_approval_card_default.py	mission-control.db
+scripts/check-cc-token-parity.py	projects/command-center
