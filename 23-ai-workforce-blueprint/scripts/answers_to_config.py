@@ -93,6 +93,12 @@ OWNER_CONTEXT_KEYS = (
 CUSTOM_DEPARTMENTS_QUESTION = "custom_departments"
 MAX_CUSTOM_ITEMS = 3
 
+# CUST-B: the exact "I removed them all" value the team screen saves (DepartmentBoard's
+# CUSTOM_NONE_ANSWER). Matching is case- and trailing-period-insensitive, and the bare
+# words "none" / "n/a" are accepted the same way, because the answer can also be typed
+# into the chat. None of these is ever a team name.
+CUSTOM_NONE_ANSWERS = frozenset({"no custom teams", "none", "n/a"})
+
 # CORE-13: the five goal answers, one key each in the same `ownerContext` block,
 # verbatim. requirements 3 and 10: the morning report's recommendations name the
 # owner's goals in the owner's words, so the goals have to reach the build.
@@ -208,13 +214,21 @@ def custom_sop_items(text: str) -> list:
 def custom_departments(text: str) -> list:
     """The owner's missing teams as [{"name", "sentence"}], up to three, verbatim.
     A plain line without a colon is one team whose name is empty (the build routes
-    or creates from that line, never from a guess)."""
+    or creates from that line, never from a guess).
+
+    CUST-B: the team screen saves "No custom teams" when the owner removes every
+    added team (the gate refuses an empty answer and the transcript is
+    append-only). That line means NO teams; passed through, build-workforce would
+    use the sentence as a name and create a department called "No custom teams".
+    """
     out = []
     for item in interview_gate.split_items(text)[:MAX_CUSTOM_ITEMS]:
         title = interview_gate.item_title(item)
         if title:
             _head, _sep, sentence = item.partition(":")
             out.append({"name": title, "sentence": sentence.strip()})
+        elif item.strip().rstrip(".").lower() in CUSTOM_NONE_ANSWERS:
+            continue
         else:
             out.append({"name": "", "sentence": item})
     return out
