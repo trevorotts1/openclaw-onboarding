@@ -12,13 +12,17 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../ensure-cc-access.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cc-access-bypass.XXXXXX")"
-export HOME="$(mktemp -d "${TMPDIR:-/tmp}/cc-access-bypass-home.XXXXXX")"
+# Hermetic HOME: delete only the folder mktemp just made, and only when it is
+# non-empty and under the temp root. `trap '... rm -rf "$HOME"'` deleted the
+# REAL home on 2026-12-07 whenever mktemp failed and HOME was never replaced.
+TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/cc-access-bypass-home.XXXXXX")"
+export HOME="$TEST_HOME"
 cp "$HERE/fake-cloudflare-api.py" "$WORK/fake-cloudflare-api.py"
 mkdir -p "$WORK/out" "$WORK/tmp" "$WORK/state"
 TOKEN="qc-bypass-TOKEN-456"
 FAKE_PID=""; FAILS=0; N=0
 stop_fake() { [ -z "$FAKE_PID" ] || { kill "$FAKE_PID" 2>/dev/null; wait "$FAKE_PID" 2>/dev/null; FAKE_PID=""; }; }
-trap 'stop_fake; rm -rf "$WORK" "$HOME"' EXIT
+trap 'stop_fake; case "$TEST_HOME" in ""|/) ;; *) [ -d "$TEST_HOME" ] && rm -rf "$TEST_HOME" ;; esac; rm -rf "$WORK"' EXIT
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
 check() { local d="$1"; shift; N=$((N + 1)); if "$@" >/dev/null 2>&1; then pass "$d"; else fail "$d"; fi; }

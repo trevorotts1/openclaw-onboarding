@@ -152,9 +152,12 @@ except Exception:  # noqa: BLE001
 # siblings may land after this branch (CORE-04/CORE-05): absent, the build takes
 # today's path line for line and registers nothing from core_roster.
 try:
-    from core_roster import roster as _core_roster  # noqa: E402
+    from core_roster import roster as _core_roster, head_display_name as _head_display_name  # noqa: E402
+    from core_roster import shipped_agent_ids as _core_shipped_agent_ids  # noqa: E402
 except Exception:  # noqa: BLE001
     _core_roster = None
+    _head_display_name = None
+    _core_shipped_agent_ids = None
 try:
     import core_agent_files as _core_agent_files  # noqa: E402
 except Exception:  # noqa: BLE001
@@ -1740,12 +1743,20 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] '{name}' is new but add-department.sh is not on this "
                   f"box ({add_script}); the team was not created.", file=sys.stderr)
             continue
+        # CORE-15: the head is named by add-department.sh's own head_display_name
+        # ("Head Of <Name>", or "Head Of <Name> - <given>" when the owner named
+        # them). Passing --head-name here overrode that function and dropped the
+        # owner's name (row A28 / P1#40), so it is never passed.
+        given = ""
+        _names = config.get("agentNames") if isinstance(config.get("agentNames"), dict) else {}
+        given = str(_names.get("custom:%s" % slug) or _names.get(slug) or "").strip()
+        cmd = ["bash", add_script, "--slug", slug, "--name", name,
+               "--description", f"{name} department (net-new from the interview)"]
+        if given:
+            cmd += ["--given-name", given]
         try:
             created = subprocess.run(
-                ["bash", add_script, "--slug", slug, "--name", name,
-                 "--head-name", f"Head of {name}",
-                 "--description", f"{name} department (net-new from the interview)"],
-                capture_output=True, text=True, timeout=180)
+                cmd, capture_output=True, text=True, timeout=180)
         except (subprocess.TimeoutExpired, OSError) as exc:
             created = type("R", (), {"returncode": 1, "stdout": "", "stderr": str(exc)})()
         if created.returncode != 0:
@@ -1754,8 +1765,18 @@ def apply_custom_departments(config, selected_departments, departments_config):
             print(f"[CUSTOM-DEPT WARNING] add-department.sh exited {created.returncode} for "
                   f"'{name}': {tail}", file=sys.stderr)
             continue
+        # The build's own record must carry the same CORE-15 title
+        # add-department.sh just created: this dict feeds SOUL/IDENTITY,
+        # departments.json headTitle and the legacy-lane factory for any
+        # agent add-department did not already register. Never "Head of".
+        # globals().get: AST-exec'd test surfaces may not carry the import.
+        _hdn = globals().get("_head_display_name")
+        if _hdn is not None:
+            _head_title = _hdn(name, given or None)
+        else:
+            _head_title = "Head Of %s - %s" % (name, given) if given else "Head Of %s" % name
         selected_departments[slug] = {"name": name, "emoji": "\U0001f4c1",
-                                      "head": f"Head of {name}", "description": sentence}
+                                      "head": _head_title, "description": sentence}
         departments_config[slug] = {"enabled": True, "name": name, "activities": sentence,
                                     "kpis": "", "tools": "", "challenges": ""}
         records.append({"name": name, "outcome": "created", "department": slug})
@@ -4286,6 +4307,25 @@ def apply_standard_edits(config):
     if _core_rows:
         _expected_dept_agent_ids |= {r["id"] for r in _core_rows
                                      if r["kind"] == "head"}
+        # CORE-08 folded specialties (marketing, graphics, ...) are selected
+        # departments with NO agent of their own. Expecting dept-<slug> here
+        # made every core build fail the wiring assert, and the materialize
+        # repair then re-created them. Drop every shipped id no head claims;
+        # a client team is not shipped and stays expected.
+        _core_head_ids = {r["id"] for r in _core_rows if r["kind"] == "head"}
+        _core_kept_ids = {r["id"] for r in _core_rows if r["kind"] == "kept"}
+        try:
+            _shipped_ids = (_core_shipped_agent_ids()
+                            if _core_shipped_agent_ids else set())
+        except Exception:  # noqa: BLE001
+            _shipped_ids = set()
+        _expected_dept_agent_ids = {
+            aid for aid in _expected_dept_agent_ids
+            if aid in _core_head_ids or aid in _core_kept_ids
+            or (aid not in _shipped_ids and aid != "dept-general")}
+        # dept-general is the bogus id the legacy slug `general` derives;
+        # the roster's General head is dept-general-task (in _core_head_ids).
+        _expected_dept_agent_ids.add("dept-master-orchestrator")
     if os.path.isfile(OPENCLAW_CONFIG):
         try:
             backup_path = backup_config()
@@ -4301,8 +4341,14 @@ def apply_standard_edits(config):
                 except Exception as _cr_e:  # noqa: BLE001
                     registration_failures.append(f"core-roster:{_cr_e}")
             for dept_id, dept_info in selected_departments.items():
+                _reg_id = dept_id
+                if _core_roster_mode(_load_build_state()):
+                    _core_slug = _core_head_slug(dept_id)
+                    if _core_slug is None:
+                        continue  # CORE-08: a folded specialty has no agent of its own
+                    _reg_id = _core_slug
                 try:
-                    add_agent_to_config(config_data, dept_id, dept_info)
+                    add_agent_to_config(config_data, _reg_id, dept_info)
                 except Exception as _add_e:  # noqa: BLE001
                     registration_failures.append(f"{dept_id}:{_add_e}")
             if _core_ws:
@@ -4312,6 +4358,10 @@ def apply_standard_edits(config):
                       file=sys.stderr)
             if not registration_failures:
                 save_openclaw_config(config_data)
+                # Stamp before the wiring assert below: its materialize repair
+                # reads rosterModel=core-v1 and registers only roster heads.
+                # Unstamped, the repair re-created every folded specialty.
+                _stamp_core_roster_marker()
                 print(f"[STANDARD-FIRST] Registered {len(selected_departments)} "
                       f"department agent(s) in agents.list (deferred Moment 3.5).",
                       file=sys.stderr)
@@ -5106,12 +5156,18 @@ def build_from_config(config):
             if any(os.path.isfile(os.path.join(DEPARTMENTS_DIR, d, "SOUL.md")) for d in ("master-orchestrator", "ceo")):
                 ensure_ceo_foundation_agent(config_data)
             for dept_id, dept_info in selected_departments.items():
+                _reg_id = dept_id
+                if _core_mode:
+                    _core_slug = _core_head_slug(dept_id)
+                    if _core_slug is None:
+                        continue  # CORE-08: a folded specialty has no agent of its own
+                    _reg_id = _core_slug
                 try:
-                    result = add_agent_to_config(config_data, dept_id, dept_info)
+                    result = add_agent_to_config(config_data, _reg_id, dept_info)
                     if result is False:
                         # False = guard-blocked or not added (not just already-present)
                         # Check if it was already present (idempotent) vs actually failed
-                        if not _registered_dept_agent_id(_registry_rows(config_data), dept_id):
+                        if not _registered_dept_agent_id(_registry_rows(config_data), _reg_id):
                             registration_failures.append(f"{dept_id}:add_returned_false")
                 except Exception as _reg_e:
                     print(f"[NON-INTERACTIVE ERROR] Registration failed for {dept_id}: {_reg_e}", file=sys.stderr)
@@ -5181,6 +5237,23 @@ def build_from_config(config):
     if _core_rows:
         _expected_dept_agent_ids |= {r["id"] for r in _core_rows
                                      if r["kind"] == "head"}
+        # CORE-08 folded specialties have no agent of their own (see the
+        # standard-first block): expecting dept-<slug> failed every core
+        # build's wiring assert. Keep heads, kept agents, client teams.
+        _core_head_ids = {r["id"] for r in _core_rows if r["kind"] == "head"}
+        _core_kept_ids = {r["id"] for r in _core_rows if r["kind"] == "kept"}
+        try:
+            _shipped_ids = (_core_shipped_agent_ids()
+                            if _core_shipped_agent_ids else set())
+        except Exception:  # noqa: BLE001
+            _shipped_ids = set()
+        _expected_dept_agent_ids = {
+            aid for aid in _expected_dept_agent_ids
+            if aid in _core_head_ids or aid in _core_kept_ids
+            or (aid not in _shipped_ids and aid != "dept-general")}
+        # dept-general is the bogus id the legacy slug `general` derives;
+        # the roster's General head is dept-general-task (in _core_head_ids).
+        _expected_dept_agent_ids.add("dept-master-orchestrator")
     if _expected_dept_agent_ids and os.path.isfile(OPENCLAW_CONFIG):
         try:
             _cfg_chk = load_openclaw_config()
@@ -8044,6 +8117,9 @@ def create_governing_personas_md(dept_id, dept_info, categories_data):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.
@@ -8770,6 +8846,9 @@ def generate_persona_matrix(departments, persona_categories, company_name):
         "quality-reliability": ["productivity-systems", "strategy-innovation", "operations", "coaching", "personal-development", "mindset"],
         "leadership-planning": ["strategy-innovation", "productivity-systems", "operations", "leadership"],
         "personal-assistance": ["communication", "productivity-systems", "operations"],
+        # WS13 (2026-12-08): `general` is the eleventh department id; its union comes from
+        # its specialty general-task, the same three domains the selector resolves for it.
+        "general": ["leadership", "strategy-innovation", "productivity-systems"],
         # P-01: the four deliberate leadership pools that stay explicit (their home
         # group is leadership-planning / the orchestrator floor). Mirrored here so
         # matrix and selector agree exactly.
@@ -8956,6 +9035,40 @@ QC_DEPT = "quality-reliability"
 QC_PRODUCER_DEPT = "creative-media"
 
 
+def _core_head_slug(dept_id):
+    """The slug ``add_agent_to_config`` must be given to land on this roster head.
+
+    ``add_agent_to_config`` derives its id as ``dept-<slug>``. The core roster
+    names its heads from the department table, so two things differ from the
+    legacy pass (CORE-08):
+
+    * General's head is ``dept-general-task``, not ``dept-general``. Passing the
+      slug ``general`` wrote a second, bogus ``dept-general`` beside the real
+      one; this returns ``general-task`` so the two agree.
+    * A legacy specialty (``marketing``, ``personal-assistant``) is folded into
+      its head and has no roster entry of its own. This returns None, and the
+      caller skips it: registering it would put the box back to one agent per
+      specialty (38 agents instead of 15) and undo the whole order.
+
+    Returns ``dept_id`` unchanged when ``core_roster`` is absent or yields no
+    rows: the caller then takes today's path unchanged. None is reserved for a
+    specialty the roster folds into its head (caller skips it).
+    """
+    if _core_roster is None:
+        return str(dept_id)
+    rows = core_roster_entries()
+    if not rows:
+        return str(dept_id)
+    heads = [r for r in rows if r["kind"] == "head"]
+    wanted = "dept-%s" % dept_id
+    if any(r["id"] == wanted for r in heads):
+        return str(dept_id)
+    for row in heads:
+        if row.get("department") == dept_id:
+            return row["id"][len("dept-"):]
+    return None
+
+
 def _core_state(build_state=None):
     """The build state the roster reads; {} when there is none (never raises)."""
     if isinstance(build_state, dict):
@@ -8983,6 +9096,18 @@ def core_roster_entries(build_state=None):
                      "department": head["department"], "workspace": head["department"],
                      "origin": head.get("origin", "standard"), "kind": "head"})
     for row in result.get("custom_heads") or ():
+        # A build state that lists a legacy floor slug (marketing, graphics, …)
+        # makes ``core_roster`` report it as a client department, because the
+        # table no longer names it. It is a SPECIALTY the roster folds into its
+        # head, never a client's team: registering it put a new build at 37
+        # agents instead of 15 and defeated the consolidation order. A team the
+        # owner invented is not shipped, so it still gets its own head.
+        try:
+            _shipped = _core_shipped_agent_ids() if _core_shipped_agent_ids else set()
+            if ("dept-%s" % row["department"]) in _shipped:
+                continue
+        except Exception:  # noqa: BLE001 — a broken table must not drop a head
+            pass
         rows.append({"id": row["id"], "name": row["name"],
                      "department": row["department"], "workspace": row["department"],
                      "origin": "client", "kind": "head"})
@@ -9024,9 +9149,22 @@ def register_core_roster(config, build_state=None, selected_departments=None):
     if rows is None:
         return []
     covered = {r["workspace"] for r in rows}
+    # A legacy floor slug (marketing, personal-assistant, general-task, …) is a
+    # SPECIALTY the roster folds into its head, not a department of its own. Its
+    # agent id is shipped, so the select above never catches it and it used to be
+    # appended as an origin:client head: 23 extra agents (37 total) and the
+    # consolidation order defeated. A slug whose dept-<slug> the repository ships
+    # but which no head claims is folded, so it is skipped; a team the owner
+    # invented (CUST-C) or a vertical pack is not shipped and still gets a head.
+    try:
+        _shipped = _core_shipped_agent_ids() if _core_shipped_agent_ids else set()
+    except Exception:  # noqa: BLE001 — a broken table must not fail a build
+        _shipped = set()
     for slug, info in (selected_departments or {}).items():
         if slug in covered or slug in ("ceo", "dept-ceo"):
             continue
+        if ("dept-%s" % slug) in _shipped and ("dept-%s" % slug) not in covered:
+            continue  # folded into a head; it is not an agent of its own
         rows.append({"id": "dept-%s" % slug, "name": (info or {}).get("head"),
                      "department": slug, "workspace": slug, "origin": "client",
                      "kind": "head"})
@@ -9037,7 +9175,15 @@ def register_core_roster(config, build_state=None, selected_departments=None):
             continue
         if not _registered_dept_agent_id(_registry_rows(config), row["workspace"]):
             head = row["name"] or row["workspace"].replace("-", " ").title()
-            if add_agent_to_config(config, row["workspace"], {"head": head}):
+            # CORE-08: register under the id the roster named. add_agent_to_config
+            # derives its id as dept-<dept_id>, so passing the slug wrote
+            # dept-general where the table and core_roster.GENERAL_ID say
+            # dept-general-task. Passing the id's own slug keeps the two equal
+            # for every shipped head and leaves a client's slug untouched.
+            _reg_slug = row["workspace"]
+            if str(row["id"]).startswith("dept-"):
+                _reg_slug = str(row["id"])[len("dept-"):]
+            if add_agent_to_config(config, _reg_slug, {"head": head}):
                 changed.append(row["id"])
         entry = next((a for a in _registry_rows(config)
                       if isinstance(a, dict) and a.get("id") == row["id"]), None)

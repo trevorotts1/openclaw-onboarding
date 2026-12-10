@@ -56,6 +56,7 @@ on:
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
+      - tests/unit/embedding-health-persona-coverage.test.py
       - tests/unit/semantic-task-fit-local-mode.test.py
       - shared-utils/provision-persona-index.sh
       - tests/unit/pipeline-provider-routing.test.sh
@@ -66,6 +67,7 @@ on:
       - tests/unit/orchestrator-phase5-deferred-receipt.test.py
       - tests/unit/persona-fleet-index-verify.test.py
       - tests/unit/persona-embedding-drift-probe.test.py
+      - tests/unit/persona-index-missing-fill.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
@@ -108,6 +110,7 @@ on:
       - scripts/hash-universal-sops-manifest.py
       - tests/unit/embedding-hard-gate.test.sh
       - tests/unit/embedding-ollama-local-mode.test.py
+      - tests/unit/embedding-health-persona-coverage.test.py
       - tests/unit/semantic-task-fit-local-mode.test.py
       - shared-utils/provision-persona-index.sh
       - tests/unit/pipeline-provider-routing.test.sh
@@ -118,6 +121,7 @@ on:
       - tests/unit/orchestrator-phase5-deferred-receipt.test.py
       - tests/unit/persona-fleet-index-verify.test.py
       - tests/unit/persona-embedding-drift-probe.test.py
+      - tests/unit/persona-index-missing-fill.test.py
       - tests/unit/publish-personas-to-fleet.test.sh
       - 22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
       - 23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/pipeline/orphan_guard.py
@@ -145,8 +149,8 @@ concurrency:
 
 jobs:
   hard-gate:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "Embedding hard gates (fake-768 / sandbox / one-DB-path)"
     runs-on: ubuntu-latest
     steps:
@@ -169,6 +173,12 @@ jobs:
           python3 tests/unit/embedding-ollama-local-mode.test.py -v
           python3 tests/unit/semantic-task-fit-local-mode.test.py -v
 
+      # DEC 8 WS14-a (audit row 8): a persona index holding 88 of 105 personas
+      # reported `overall: pass` because the persona leg read only the stamp.
+      # This gate proves the gap is counted, named and never a pass.
+      - name: Persona coverage — an index short of the declared personas is not a pass (WS14-a)
+        run: python3 tests/unit/embedding-health-persona-coverage.test.py -v
+
       - name: Section-tagger / indexer agreement (existing invariant)
         run: |
           chmod +x tests/unit/section-tagger-indexer-agreement.test.sh
@@ -190,8 +200,8 @@ jobs:
           bash tests/unit/orphan-process-prevention.test.sh
 
   persona-embeddings-wiring:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "A-U8 — book-to-persona embeddings wiring (index write / deferral / index-verify / drift)"
     runs-on: ubuntu-latest
     # The runner is a bare box: no ~/.openclaw (Mac marker) and no
@@ -238,14 +248,23 @@ jobs:
       - name: persona_embedding_drift_probe (one operator card per run, fleet_refresh_runner wiring)
         run: python3 tests/unit/persona-embedding-drift-probe.test.py -v
 
+      # D5: a local-Ollama index could never gain a missing persona (the
+      # section indexer was Gemini-only and --reembed-local only rewrites
+      # existing rows), so 17 of 105 personas had no search data on the Mac.
+      # --missing-only indexes exactly the gap and touches nothing else.
+      - name: "Persona index --missing-only fill (D5: every persona findable)"
+        run: |
+          python3 -m pip install --quiet numpy
+          python3 tests/unit/persona-index-missing-fill.test.py -v
+
       - name: publish-personas-to-fleet.sh end-to-end (triad + index-verify gate + rollback)
         run: |
           chmod +x tests/unit/publish-personas-to-fleet.test.sh
           bash tests/unit/publish-personas-to-fleet.test.sh
 
   universal-sops:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "universal-sops content manifest"
     runs-on: ubuntu-latest
     steps:
@@ -261,8 +280,8 @@ jobs:
         run: python3 scripts/hash-universal-sops-manifest.py --check
 
   sop-embed-once:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: "P4-03 — CC SOP-embeddings embed-once pipeline (Corpus 5)"
     runs-on: ubuntu-latest
     steps:
@@ -282,6 +301,13 @@ jobs:
 
       - name: CC SOP embedding-health — dual-surface reconciliation (dark-box no longer false-passes)
         run: python3 tests/unit/embedding-health-cc-sop-reconciliation.test.py -v
+
+      # DEC 8 WS14: the health check must read the LIVE Command Center database
+      # (state file's dir= first), must not call a fallback of "none" configured,
+      # must not pass a missing memory stamp on a finished box, must report a
+      # head's unindexed extra paths, and must never say pass on a null leg.
+      - name: Embedding health truth — live DB / fallback none / missing stamp / per-head / null legs (e1-e4, e7)
+        run: python3 tests/unit/embedding-health-truth.test.py -v
 
       # SOP CONTENT population (distinct from the embeddings pipeline above).
       # The updater synced FILES but never populated the SOP DATABASE, so a box

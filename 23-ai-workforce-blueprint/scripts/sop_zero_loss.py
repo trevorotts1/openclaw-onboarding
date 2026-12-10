@@ -26,7 +26,10 @@ repository the checkout belongs to it proves:
     with that row's ledger id and the exact old/new hashes;
   * every BEFORE ``### SOP`` section (heading plus body hash) still exists AFTER;
   * AFTER file count is not below BEFORE;
-  * the map has no empty ``home_department`` and no ``action`` other than keep.
+  * the map has no empty ``home_department`` and no ``action`` other than
+    ``keep`` or ``move``. A move is the department move Trevor ordered on
+    December 8 (orders 1 and 3); only deletions, renames and unknown words
+    remain losses.
 
 The change list is the UNION of the frozen ``SOP-CHANGES.csv`` (``.gz``) and every
 plain-text fragment in a ``SOP-CHANGES.d/`` folder beside it, read in sorted
@@ -36,7 +39,13 @@ conflict at batch merge (#4023, #4033). A fragment only ADDS listed changes; the
 frozen rows are always read, so a lost byte still fails unless the union names it.
 Rows identical in every column across sources collapse to one, never double-counted.
 
-Deletions are forbidden in release one. Only the repository matched by
+Deletion is forbidden by every order, Dec 3 to Dec 8; the physical department
+move is not (Trevor overruled the December 3 plan's "no SOP moved", "no
+re-embedding", "no agent removed" on December 8, status row B15). A ``move``
+row is therefore not a loss; the row's file must still exist AFTER at its
+``path_after`` with every section, which is what proves nothing was lost.
+
+Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
 
 Python 3 standard library only. Never edits the target.
@@ -65,6 +74,13 @@ BASELINE_FILES = {
 # fragment. A fragment can only ADD a listed change, never remove one, so the
 # union is never looser than the frozen baseline alone.
 CHANGES_FRAGMENTS_DIR = "SOP-CHANGES.d"
+
+# The one map-column word list. ``keep`` is "stays where it is"; ``move`` is the
+# physical department move Trevor ordered on December 8 (orders 1 and 3), which
+# overruled the December 3 plan's "no SOP moved" (status row B15). A deletion, a
+# rename or an unknown word is still a loss. This is the single place the rule
+# lives so a future action word cannot be half-added in somebody's branch.
+ALLOWED_ACTIONS = frozenset({"keep", "move"})
 
 
 def open_baseline(path):
@@ -305,16 +321,20 @@ def main(argv):
 
     losses = []
 
-    # Map sanity: a home for every row, keep only, and no duplicate key.
+    # Map sanity: a home for every row, no deletion/rename, and no duplicate key.
+    # ``move`` is legal since the December 8 order that overruled the December 3
+    # plan's "no SOP moved" (status row B15). Anything else is still a loss.
     seen_keys = collections.Counter()
     for row in map_rows:
         key = (row.get("key") or "").strip()
         seen_keys[key] += 1
         if not (row.get("home_department") or "").strip():
             losses.append("EMPTY_HOME map row %r has no home_department" % key)
-        if (row.get("action") or "").strip() != "keep":
-            losses.append("ACTION %r is %r, deletions and moves are forbidden in release one"
-                          % (key, row.get("action")))
+        action = (row.get("action") or "").strip()
+        if action not in ALLOWED_ACTIONS:
+            losses.append("ACTION %r is %r; deletions and renames are forbidden, "
+                          "the department move is allowed (allowed: %s)"
+                          % (key, action, ", ".join(sorted(ALLOWED_ACTIONS))))
     for key, count in seen_keys.items():
         if key and count > 1:
             losses.append("DUPLICATE_KEY map key %r appears %d times" % (key, count))

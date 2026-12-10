@@ -288,15 +288,17 @@ battery() {
   [ -f "$WS/departments/sales/TOOLS.md" ] || cr=1
   emit "$OUT" "$cr" "S2 registered workspaces missing a core file were given the master copy"
 
-  # S3 unique blocks preserved in the department's OWN IDENTITY.md
+  # S3 unique blocks preserved BESIDE the agent (identity-archive), never in IDENTITY.md
   local pr=0
-  grep -qF 'SALES-ONLY RULE: always cc the closer' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'PRESERVED FROM sales AGENTS.md' "$WS/departments/sales/IDENTITY.md" || pr=1
-  grep -qF 'SUPPORT-ONLY RULE: tag every ticket' "$OCR/workspaces/command-center/support/IDENTITY.md" || pr=1
-  grep -qF 'LEGACY-ONLY RULE: page the owner' "$D/outside/legacy/IDENTITY.md" || pr=1
-  grep -qF 'OPS-ONLY RULE: close the loop' "$ZHC0/departments/ops/IDENTITY.md" || pr=1
+  arch() { ls "$1"/identity-archive/PRESERVED.*.md 2>/dev/null | head -1; }
+  grep -qF 'SALES-ONLY RULE: always cc the closer' "$(arch "$WS/departments/sales")" 2>/dev/null || pr=1
+  grep -qF 'PRESERVED FROM sales AGENTS.md' "$(arch "$WS/departments/sales")" 2>/dev/null || pr=1
+  grep -qF 'SUPPORT-ONLY RULE: tag every ticket' "$(arch "$OCR/workspaces/command-center/support")" 2>/dev/null || pr=1
+  grep -qF 'LEGACY-ONLY RULE: page the owner' "$(arch "$D/outside/legacy")" 2>/dev/null || pr=1
+  grep -qF 'OPS-ONLY RULE: close the loop' "$(arch "$ZHC0/departments/ops")" 2>/dev/null || pr=1
   grep -qF '# sales identity' "$WS/departments/sales/IDENTITY.md" || pr=1
-  emit "$OUT" "$pr" "S3 department-specific content preserved in that department's IDENTITY.md"
+  [ "$(cat "$WS/departments/sales/IDENTITY.md")" = "# sales identity" ] || pr=1
+  emit "$OUT" "$pr" "S3 department-specific content archived beside the agent; IDENTITY.md untouched"
 
   # S4 traps untouched (backup, hidden, archive, node_modules, skills, codex-home, other company)
   local tr=0
@@ -378,23 +380,25 @@ battery() {
   emit "$OUT" "$fo" "S8 empty master file is never copied over anything (fail-open)"
 }
 
-# drift_check FNFILE BOXDIR OUT -> S11: a later, different unique block is appended; a repeat is not
+# drift_check FNFILE BOXDIR OUT -> S11: a later, different unique block is archived; a repeat is not
 drift_check() {
   local FN="$1" D="$2" OUT="$3" WS="$2/home/.openclaw/workspace"
   local S="$WS/departments/sales" r=0
+  local A="$S/identity-archive"
   : > "$OUT"
   build_box "$D"
   run_fn "$FN" "$D"
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 second drift not appended" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  [ "$(cat "$A"/PRESERVED.*.md 2>/dev/null | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 second drift not archived" >&2; }
+  [ "$(cat "$A"/PRESERVED.*.md 2>/dev/null | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
+  [ "$(cat "$S/IDENTITY.md")" = "# sales identity" ] || { r=1; echo "   S11 IDENTITY.md was written" >&2; }
   { cat "$WS/AGENTS.md"; printf '\nSECOND-DRIFT RULE: use the new CRM\n'; } > "$S/AGENTS.md"
   run_fn "$FN" "$D"
-  [ "$(grep -cF 'SECOND-DRIFT RULE: use the new CRM' "$S/IDENTITY.md")" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
-  [ "$(grep -cF 'SALES-ONLY RULE: always cc the closer' "$S/IDENTITY.md")" = 1 ] || r=1
+  [ "$(cat "$A"/PRESERVED.*.md 2>/dev/null | grep -cF 'SECOND-DRIFT RULE: use the new CRM')" = 1 ] || { r=1; echo "   S11 repeat duplicated" >&2; }
+  [ "$(cat "$A"/PRESERVED.*.md 2>/dev/null | grep -cF 'SALES-ONLY RULE: always cc the closer')" = 1 ] || r=1
   cmp -s "$WS/AGENTS.md" "$S/AGENTS.md" || r=1
-  emit "$OUT" "$r" "S11 a later different unique block is appended to IDENTITY.md; a repeated block is not duplicated"
+  emit "$OUT" "$r" "S11 a later different unique block is archived once; a repeated block is not duplicated; IDENTITY.md never written"
 }
 
 # create_fail_check FNFILE BOXDIR OUT -> S12
@@ -472,7 +476,7 @@ for SRC in install.sh update-skills.sh; do
 done
 
 # ------------------------------------------------------------------------------
-hdr "S9 real role-library TOOLS.md files: master wins, unique content kept in IDENTITY.md"
+hdr "S9 real role-library TOOLS.md files: master wins, unique content kept in identity-archive"
 FN="$SANDBOX/fn-update-skills.sh"
 for DEPT in presentations rescue-rangers; do
   TPL="$ROOT/23-ai-workforce-blueprint/templates/role-library/$DEPT/TOOLS.md"
@@ -485,11 +489,19 @@ for DEPT in presentations rescue-rangers; do
   run_fn "$FN" "$D"
   R=0
   cmp -s "$WS/TOOLS.md" "$WS/departments/$DEPT/TOOLS.md" || { R=1; echo "   $DEPT TOOLS.md not master" >&2; }
-  # every blank-line-delimited block of the template that the master lacks must be in IDENTITY.md
-  MISSING="$(TPL="$TPL" CANON="$WS/TOOLS.md" IDF="$WS/departments/$DEPT/IDENTITY.md" python3 - <<'PYEOF'
-import os
-canon = open(os.environ["CANON"], encoding="utf-8", errors="replace").read()
+  [ "$(cat "$WS/departments/$DEPT/IDENTITY.md")" = "# $DEPT identity" ] || { R=1; echo "   $DEPT IDENTITY.md was written" >&2; }
+  # every blank-line-delimited block of the template that every shared file lacks
+  # must be in the agent's identity-archive, never in IDENTITY.md
+  MISSING="$(TPL="$TPL" SHARED="$WS" IDF="$WS/departments/$DEPT/IDENTITY.md" \
+             ARCH="$WS/departments/$DEPT/identity-archive" python3 - <<'PYEOF'
+import glob, os
+shared = "\n\n".join(
+    open(os.path.join(os.environ["SHARED"], n), encoding="utf-8", errors="replace").read()
+    for n in ("AGENTS.md", "TOOLS.md", "USER.md")
+    if os.path.isfile(os.path.join(os.environ["SHARED"], n)))
 idt = open(os.environ["IDF"], encoding="utf-8", errors="replace").read()
+arch = "\n".join(open(p, encoding="utf-8", errors="replace").read()
+                 for p in glob.glob(os.path.join(os.environ["ARCH"], "PRESERVED.*.md")))
 blocks, cur = [], []
 for line in open(os.environ["TPL"], encoding="utf-8", errors="replace").read().splitlines():
     if line.strip() == "":
@@ -497,16 +509,17 @@ for line in open(os.environ["TPL"], encoding="utf-8", errors="replace").read().s
     else:
         cur.append(line)
 if cur: blocks.append("\n".join(cur))
-unique = [b for b in blocks if b.strip() and b.strip() not in canon]
-lost = [b for b in unique if b not in idt]
-print(len(unique), len(lost))
+unique = [b for b in blocks if b.strip() and b.strip() not in shared]
+lost = [b for b in unique if b not in arch]
+in_identity = [b for b in unique if b in idt]
+print(len(unique), len(lost), len(in_identity))
 PYEOF
 )"
-  UNIQ="${MISSING% *}"; LOST="${MISSING#* }"
-  if [ "$R" = 0 ] && [ "${UNIQ:-0}" -gt 0 ] && [ "${LOST:-1}" = "0" ]; then
-    ok "S9 $DEPT: TOOLS.md == master, all $UNIQ unique blocks preserved in IDENTITY.md"
+  UNIQ="${MISSING%% *}"; REST="${MISSING#* }"; LOST="${REST%% *}"; INIDENT="${REST#* }"
+  if [ "$R" = 0 ] && [ "${UNIQ:-0}" -gt 0 ] && [ "${LOST:-1}" = "0" ] && [ "${INIDENT:-1}" = "0" ]; then
+    ok "S9 $DEPT: TOOLS.md == master, all $UNIQ unique blocks archived beside the agent, IDENTITY.md untouched"
   else
-    bad "S9 $DEPT: tools-is-master=$([ $R = 0 ] && echo yes || echo no) unique=$UNIQ lost=$LOST"
+    bad "S9 $DEPT: tools-is-master=$([ $R = 0 ] && echo yes || echo no) unique=$UNIQ lost=$LOST in_identity=$INIDENT"
   fi
   cp "$WS/departments/$DEPT/IDENTITY.md" "$D.id.1"
   run_fn "$FN" "$D"
@@ -605,12 +618,13 @@ mutate no-entries      's/ent = ag.get("entries") if isinstance(ag.get("entries"
 mutate no-defaults     's/for e in list(ent.values()) + lst + \[dfl\]:/for e in list(ent.values()) + lst:/' battery "S1"
 mutate no-create       's/\[ "\$W_IS_REG" = "yes" \] && \[ ! -e/[ "no" = "yes" ] \&\& [ ! -e/'            battery "S2"
 mutate role-gets-agents 's/\[ "\$W_IS_ROLE" != "yes" \]; }; then/true; }; then/'                        battery "S5"
-mutate no-preserve     's/unique = \[b for b in blocks if b.strip() and b.strip() not in canon_text\]/unique = []/' battery "S3"
+mutate no-preserve     's/unique = \[b for b in blocks if b.strip() and b.strip() not in shared_text\]/unique = []/' battery "S3"
+mutate still-appends   's/ARCH_F="\$ARCHFILE"/ARCH_F="\$IDFILE"/' drift_check "S11"
 mutate name-filters-registered 's/reg.append(os.path.expanduser(ws.strip()))/(reg.append(os.path.expanduser(ws.strip())) if not _lsc_match(os.path.basename(ws.strip()), SKIP_IN_AGENT + SKIP_ANY) else None)/' battery "S14"
 mutate no-company-root0 's/if isinstance(croot, str) and os.path.isabs(croot)/if False and isinstance(croot, str)/' battery "S10"
 mutate no-company-root1 's/^    if slug:$/    if False:/'                                           battery "S10"
 mutate all-companies   's/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' battery "S4"
-mutate old-preserve-guard 's/    if h in done or b in id_text:/    if h in done or b in id_text or "PRESERVED FROM" in id_text:/' drift_check "S11"
+mutate old-preserve-guard 's/        if m.group(1):/        if False:/' drift_check "S11"
 mutate create-fail-blocks 's/CREATE_FAILED=\$((CREATE_FAILED + 1))/FAILED=$((FAILED + 1))/'           create_fail_check "S12"
 mutate slug-glob-fallback 's/^    if slug:$/    if True:/; s/os.path.join(mf, "zero-human-company", slug, "departments")/os.path.join(mf, "zero-human-company")/' scope_check "S16"
 

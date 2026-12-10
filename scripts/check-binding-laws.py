@@ -443,6 +443,8 @@ def evaluate_evidence(spec, evidence_dir):
         actual = data[key]
         if key == "qc_lane_id" or key == "builder_lane_id" or key == "qc_model":
             continue  # validated as a group below
+        if key == "builder_requested_route" or key == "builder_served_route":
+            continue  # validated with L15's route-independence rules below
         if key == "verdict":
             continue  # validated below
         if key == "defects":
@@ -454,6 +456,8 @@ def evaluate_evidence(spec, evidence_dir):
         qc_lane = data.get("qc_lane_id") or ""
         builder_lane = data.get("builder_lane_id") or ""
         qc_model = data.get("qc_model") or ""
+        builder_requested = data.get("builder_requested_route") or ""
+        builder_served = data.get("builder_served_route") or ""
         if not qc_lane or not builder_lane or not qc_model:
             violations.append("L15.json: qc_lane_id, builder_lane_id and qc_model are all required")
         else:
@@ -461,6 +465,28 @@ def evaluate_evidence(spec, evidence_dir):
                 violations.append(f"L15.json: QC lane and builder lane are both {qc_lane!r} -- the lane cannot QC itself")
             if "deepseek" in qc_model.lower():
                 violations.append(f"L15.json: QC model {qc_model!r} is DeepSeek; the law requires a non-DeepSeek verifier")
+        # Trevor's R15: the builder's model never checks its own work. The law
+        # above only refused DeepSeek-as-checker, so a unit built AND checked on
+        # opus-chain (RR-E15a, #4149 merged 2026-12-07) passed this law while
+        # being exactly the failure the order names. QC model must differ from
+        # the route the builder actually ran on.
+        if not builder_requested or not builder_served:
+            violations.append(
+                "L15.json: builder_requested_route and builder_served_route are required "
+                "-- an unobserved builder route cannot be proven different from the QC route")
+        else:
+            req = builder_requested.strip().lower()
+            served = builder_served.strip().lower()
+            # Trevor's R15: no model is ever substituted. Requested-vs-served is
+            # recorded at binding (A47) and must agree here.
+            if req != served:
+                violations.append(
+                    f"L15.json: builder route substituted: requested {builder_requested!r}, "
+                    f"served {builder_served!r} -- no model is ever substituted")
+            if qc_model and qc_model.strip().lower() == served:
+                violations.append(
+                    f"L15.json: QC model {qc_model!r} is the builder's own route -- "
+                    "the builder's model never checks its own work")
 
     if law_id == "L16":
         verdict = data.get("verdict")

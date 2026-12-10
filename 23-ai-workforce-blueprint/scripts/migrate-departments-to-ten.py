@@ -35,6 +35,19 @@ the same moves on the copy, and compares the completion digest of every version
 nothing, re-indexes nothing, and writes a receipt with ``refused: true``. That
 is the guarantee that no finished client is un-finished by the regroup.
 
+Half-moved trees: when the old folder ``departments/<specialty>`` AND the new
+folder ``departments/<department>/<specialty>`` both exist as real folders, the
+two are compared byte for byte (every file's contents, every link's target,
+empty folders included, nothing followed). Identical: the move is finished by
+leaving the old name as the same relative link a normal move leaves (the old
+copy is renamed aside, the link made, and only then the verified-identical
+aside copy removed; any failure puts the old folder back). Anything differs
+(a changed or extra file on either side): BOTH folders are left untouched, the
+tree is reported as ``NOT CONSOLIDATED`` with the exact differing paths
+(``notConsolidated`` in the receipt), nothing in the tree moves, and the run
+exits 2. Nothing a client wrote is ever deleted: only a byte-identical
+duplicate is removed.
+
 Idempotent: a second ``--apply`` finds no moves, changes nothing, and passes the
 same digest proof.
 
@@ -72,10 +85,12 @@ and ``/data/.openclaw``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -89,7 +104,9 @@ if str(SCRIPT_DIR) not in sys.path:
 import department_layout  # noqa: E402
 import workforce_completion as wc  # noqa: E402
 
-DIGEST_VERSIONS = (1, 2, 3)
+# Every recorded version plus the live one: the move must change no digest at
+# any version a client's evidence may carry, and the client keeps its version.
+DIGEST_VERSIONS = (1, 2, 3, wc.DIGEST_VERSION)
 # F-03 (I-05): the real command, run ONCE after all moves. No {path}: the
 # index is rebuilt for the whole store, not folder by folder, which is why the
 # old per-folder loop re-indexed the same tree N times and timed out on real
@@ -378,6 +395,203 @@ def _default_health_cmd():
 PRESERVED_SUFFIXES = ("bak", "backup")
 PRESERVED_MARKER = ".department-container"
 
+# WS4 Part B item 1: General is a real department folder like the other ten, and
+# General Task lives in it. The naming map still spells general-task's PHYSICAL
+# home as operations-delivery (department_groups.PHYSICAL_HOME, CORE-02, so no
+# reader concludes the folder moved before this migration ran); this tool moves
+# it and keeps the old spelling as the relative link every other move leaves.
+GENERAL_DEPARTMENT = "general"
+GENERAL_SPECIALTIES = {"general-task": "operations-delivery/general-task"}
+
+
+def general_links(departments_root):
+    """WS4 Part B item 1: the General folder and its path to General Task.
+
+    General is a real department folder. General Task's PHYSICAL folder stays
+    where the committed map puts it (``department_groups.PHYSICAL_HOME`` ->
+    ``operations-delivery/general-task``); moving it would put a department
+    segment in front of every canonical path and change a finished build's
+    completion digest, which this migration must never do. So the General folder
+    holds the link a move would leave: ``general/general-task`` ->
+    ``../operations-delivery/general-task``. Every old path still opens, the
+    folder is idempotent, and ``general`` is a real department like the ten.
+    """
+    root = Path(departments_root)
+    needed = []
+    for specialty, old_relative in GENERAL_SPECIALTIES.items():
+        real = root / old_relative
+        link = root / GENERAL_DEPARTMENT / specialty
+        if not real.is_dir() or real.is_symlink():
+            continue
+        if link.is_symlink() or link.exists():
+            continue
+        needed.append({"specialty": specialty,
+                       "from": str(real),
+                       "to": str(link),
+                       "relative_target": os.path.relpath(str(real), str(link.parent))})
+    return needed
+
+
+def _general_link_needed(root, moves):
+    """The General links to create, counting a physical home a move will create."""
+    links = {l["specialty"]: l for l in general_links(root)}
+    for move in moves:
+        name = move["specialty"]
+        if name not in GENERAL_SPECIALTIES:
+            continue
+        link = root / GENERAL_DEPARTMENT / name
+        if link.is_symlink() or link.exists():
+            continue
+        real = Path(move["to"])
+        links[name] = {"specialty": name, "from": str(real), "to": str(link),
+                       "relative_target": os.path.relpath(str(real), str(link.parent))}
+    return [links[k] for k in sorted(links)]
+
+
+def apply_general_links(departments_root, links):
+    """Create the General folder (with its marker) and each missing link."""
+    root = Path(departments_root)
+    done = []
+    for link in links:
+        container = root / GENERAL_DEPARTMENT
+        container.mkdir(parents=True, exist_ok=True)
+        marker = container / department_layout.CONTAINER_MARKER
+        if not marker.is_file():
+            marker.write_text("", encoding="utf-8")
+        target = Path(link["to"])
+        if target.is_symlink() or target.exists():
+            continue
+        target.symlink_to(link["relative_target"], target_is_directory=True)
+        done.append(link)
+    return done
+
+
+def _general_container(root):
+    """True when the General folder is a real department container."""
+    return department_layout.is_department_container(Path(root) / GENERAL_DEPARTMENT)
+
+
+def loose_top_level_files(departments_root):
+    """A file at the top of a tree: reported, never moved and never deleted."""
+    root = Path(departments_root)
+    if not root.is_dir():
+        return []
+    return [str(p) for p in sorted(root.iterdir(), key=lambda p: p.name)
+            if p.is_file() or (p.is_symlink() and not p.is_dir())]
+
+
+def list_departments(departments_root, as_json=False):
+    """WS4 Part B item 2: THE one lister every other workstream calls.
+
+    Exactly the real top-level directories that are a ten-department id, the
+    General folder, or a client's own department, each with its specialty
+    folders. A link is never a department (the 81 compat links a moved tree
+    leaves would otherwise look like 81 more departments). A ten-id folder that
+    is not a container is a client folder, exactly as the planner treats it.
+    """
+    root = Path(departments_root)
+    ids = set(department_layout.department_ids())
+    by_department = {}
+    if not root.is_dir():
+        return by_department
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if entry.name in ids:
+            if not department_layout.is_department_container(entry):
+                by_department.setdefault("custom", []).append(entry.name)
+                continue
+            for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.is_dir() and not department_layout.is_role_folder(child, child.name):
+                    by_department.setdefault(entry.name, []).append(child.name)
+            by_department.setdefault(entry.name, [])
+            continue
+        if department_layout.department_of(entry.name) == "custom":
+            by_department.setdefault("custom", []).append(entry.name)
+    if as_json:
+        print(json.dumps([{"department": d, "specialties": sorted(s)}
+                          for d, s in sorted(by_department.items())], indent=2))
+    else:
+        for department, specialties in sorted(by_department.items()):
+            for specialty in sorted(specialties):
+                print("%s\t%s" % (department, specialty))
+    return by_department
+
+
+def has_general_assignment(departments_root):
+    """True when this tree holds a general-task folder, at any spelling.
+
+    General is a required department only where the tree really has one of its
+    specialties; a tree that never had a general-task has nothing to move into
+    a General folder and must not be told it is missing one.
+    """
+    root = Path(departments_root)
+    for old_relative in GENERAL_SPECIALTIES.values():
+        for path in (root / old_relative,
+                     root / GENERAL_DEPARTMENT / Path(old_relative).name):
+            if path.exists() or path.is_symlink():
+                return True
+    return False
+
+
+def folder_report(departments_root):
+    """WS4 Part B item 4: the numbers behind the DEPT-FOLDERS: line.
+
+    ``real``    a real top-level folder that IS a department: one of the ten
+                (as a container), General, or one of the client's own folders.
+    ``expected``the ten held as containers, plus General when the tree holds a
+                general-task, plus the client's own. So a missing General shows
+                as real < expected, and a stray top-level folder that is not a
+                department shows the same way.
+    """
+    root = Path(departments_root)
+    ids = set(department_layout.department_ids())
+    real = expected = 0
+    if root.is_dir():
+        for entry in root.iterdir():
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if entry.name in ids:
+                if department_layout.is_department_container(entry):
+                    real += 1
+                    if entry.name != GENERAL_DEPARTMENT:
+                        expected += 1
+                continue
+            if department_layout.department_of(entry.name) == "custom":
+                real += 1
+                expected += 1
+    if has_general_assignment(root):
+        expected += 1
+    links = broken = 0
+    if root.is_dir():
+        for entry in root.iterdir():
+            if not entry.is_symlink():
+                continue
+            links += 1
+            if not entry.exists():
+                broken += 1
+    loose = len(loose_top_level_files(root))
+    return {"real": real, "expected": expected, "links": links,
+            "broken_links": broken, "loose": loose}
+
+
+def old_path_for(departments_root, specialty):
+    """Where this tool left a specialty's old-path link (root-relative).
+
+    General Task is the one specialty whose old spelling depends on whether the
+    General move has happened: before it the folder lives at the top level, after
+    it the top-level path is the link and the folder it replaced is
+    ``operations-delivery/general-task``. A tree still in the old spelling must
+    never have an ``operations-delivery/general-task`` link invented for it.
+    """
+    root = Path(departments_root)
+    if specialty in GENERAL_SPECIALTIES:
+        if (root / GENERAL_DEPARTMENT / specialty).is_dir() \
+                and not (root / GENERAL_DEPARTMENT / specialty).is_symlink():
+            return root / GENERAL_SPECIALTIES[specialty]
+        return root / specialty
+    return root / specialty
+
 
 def is_preserved_name(name):
     """F-01: a top-level entry that must stay exactly where it is.
@@ -407,6 +621,12 @@ def plan_moves(departments_root, preserved=None, refused=None):
     (a client folder such as ``customer-success/01-lead``) is refused for that
     one department — recorded in ``refused`` and left alone — while the rest of
     the tree still migrates.
+
+    WS4 Part B item 1: ``general-task`` is planned into the General folder from
+    whichever spelling the tree has it at. The General folder always carries the
+    container marker, so the department segment is stripped from every canonical
+    path exactly as it was before the move and a finished build's completion
+    digest cannot change.
     """
     root = Path(departments_root)
     ids = set(department_layout.department_ids())
@@ -433,8 +653,11 @@ def plan_moves(departments_root, preserved=None, refused=None):
             "specialty": entry.name,
             "department": department,
             "from": str(entry),
+            "from_relative": entry.name,
             "to": str(root / department / entry.name),
-            "relative_target": "%s/%s" % (department, entry.name),
+            "relative_target": os.path.relpath(str(root / department / entry.name),
+                                               str(entry.parent)),
+            "general": entry.name in GENERAL_SPECIALTIES,
         })
     return moves
 
@@ -454,7 +677,7 @@ def plan_repairs(departments_root):
     for department, specialty, real in department_layout.iter_specialties(root):
         if department == "custom":
             continue
-        old = root / specialty
+        old = old_path_for(root, specialty)
         if old.exists() or old.is_symlink():
             continue
         # iter_specialties yields RESOLVED paths; the link must be relative to
@@ -505,7 +728,7 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
         department = move.get("department")
         if not specialty or not department:
             continue
-        old = root / specialty
+        old = old_path_for(root, specialty)
         new = root / department / specialty
         if old.is_symlink():
             try:
@@ -519,6 +742,15 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
             except OSError as exc:
                 print("ROLLBACK FAILED: could not move %s back: %s" % (new, exc), file=sys.stderr)
                 return 3
+        # remove the General marker this tool wrote, so --rollback returns the
+        # tree to exactly the folders it had (the folder itself goes when empty)
+        if department == GENERAL_DEPARTMENT:
+            marker = root / GENERAL_DEPARTMENT / department_layout.CONTAINER_MARKER
+            if marker.is_file():
+                try:
+                    marker.unlink()
+                except OSError:
+                    pass
         # remove a now-empty department folder and its marker
         container = root / department
         if container.is_dir() and not container.is_symlink():
@@ -533,6 +765,26 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
             except OSError:
                 pass
 
+    # WS4 Part B item 1: remove the General link and folder this tool made. Only a
+    # link this tool created is removed; a client's own `general` folder stays.
+    for link in reversed(receipt.get("generalLinks") or []):
+        target = Path(link["to"])
+        if target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+    general = root / GENERAL_DEPARTMENT
+    if general.is_dir() and not general.is_symlink():
+        try:
+            marker = general / department_layout.CONTAINER_MARKER
+            if marker.is_file():
+                marker.unlink()
+            if not any(general.iterdir()):
+                general.rmdir()
+        except OSError:
+            pass
+
     after = {str(v): wc.artifact_digest(root, v) for v in versions}
     if before and after != before:
         print("ROLLBACK FAILED: digest after rollback does not equal the receipt's before\n"
@@ -546,7 +798,286 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
 
 
 def find_conflicts(moves):
-    return [m for m in moves if Path(m["to"]).exists()]
+    return [m for m in moves if Path(m["to"]).exists() or Path(m["to"]).is_symlink()]
+
+
+def _tree_inventory(top):
+    """Every path under ``top`` -> ("dir", mode) / ("file", sha256, mode) / ("link", target).
+
+    Nothing is followed: a symbolic link is compared by where it points, never
+    by what it points at. Anything that is not a folder, file or link is
+    ("other",), which never compares equal.
+    """
+    top = Path(top)
+    inventory = {}
+    for current, dirs, files in os.walk(str(top), followlinks=False):
+        here = Path(current)
+        for name in list(dirs) + list(files):
+            path = here / name
+            rel = str(path.relative_to(top))
+            if path.is_symlink():
+                inventory[rel] = ("link", os.readlink(str(path)))
+                if name in dirs:
+                    dirs.remove(name)
+            elif path.is_dir():
+                inventory[rel] = ("dir", stat.S_IMODE(path.stat().st_mode))
+            elif path.is_file():
+                digest = hashlib.sha256()
+                with open(str(path), "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                inventory[rel] = ("file", digest.hexdigest(),
+                                  stat.S_IMODE(path.stat().st_mode))
+            else:
+                inventory[rel] = ("other", str(path))
+    return inventory
+
+
+def compare_trees(old, new):
+    """Paths (relative) where the two folders differ; empty when byte-identical.
+
+    Both folders must be real folders (not links). A top-level problem is
+    reported as ``"."``.
+    """
+    old, new = Path(old), Path(new)
+    if old.is_symlink() or new.is_symlink() or not old.is_dir() or not new.is_dir():
+        return ["."]
+    a, b = _tree_inventory(old), _tree_inventory(new)
+    differing = []
+    for rel in sorted(set(a) | set(b)):
+        if a.get(rel) is None:
+            differing.append("%s (only in the new folder)" % rel)
+        elif b.get(rel) is None:
+            differing.append("%s (only in the old folder)" % rel)
+        elif a[rel] != b[rel] or a[rel][0] == "other":
+            differing.append("%s (differs)" % rel)
+    return differing
+
+
+def split_moves(moves):
+    """(plain moves, reconciles, not_consolidated).
+
+    A move whose destination already exists is a half-moved folder. When old
+    and new hold byte-identical content it is a reconcile (finish the move);
+    anything else is not consolidated and is reported with the exact differing
+    paths. Self-nesting moves stay in ``find_self_nesting``'s hands and are
+    reported as not consolidated too.
+    """
+    nested = {m["specialty"] for m in find_self_nesting(moves)}
+    plain, reconciles, blocked = [], [], []
+    for move in moves:
+        dst = Path(move["to"])
+        if move["specialty"] in nested:
+            blocked.append(dict(move, differing=["destination nests inside its own source"]))
+        elif move.get("link_only"):
+            # a killed run moved the folder but never left the link: the files
+            # are already at the destination and only the link is missing
+            plain.append(move)
+        elif not (dst.exists() or dst.is_symlink()):
+            plain.append(move)
+        else:
+            differing = compare_trees(move["from"], dst)
+            if differing:
+                blocked.append(dict(move, differing=differing))
+            else:
+                reconciles.append(move)
+    return plain, reconciles, blocked
+
+
+def check_report(departments_root, moves, reconciles, not_consolidated, repairs,
+                 preserved, refused_departments, recoveries):
+    """The human check-mode report for one tree (shared by migrate and --list)."""
+    for move in moves:
+        print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
+    for move in reconciles:
+        print("WOULD RECONCILE %s -> %s (byte-identical; old folder becomes a link)"
+              % (move["from"], move["to"]))
+    for blocked in not_consolidated:
+        print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
+              % (blocked["from"], blocked["to"]))
+        for item in blocked["differing"]:
+            print("  %s" % item)
+    for kept in preserved:
+        print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
+    for refused_entry in refused_departments:
+        print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
+    for repair in repairs:
+        print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
+    restores, duplicates, differing_asides = recoveries
+    for item in restores:
+        print("WOULD RESTORE %s (an interrupted run left the only copy aside)" % item["old"])
+    for item in duplicates:
+        print("WOULD REMOVE DUPLICATE %s (byte-identical to %s)" % (item["aside"], item["old"]))
+    for item in differing_asides:
+        print("NOT CONSOLIDATED %s and %s both exist and differ; both left untouched:"
+              % (item["aside"], item["old"]))
+        for entry in item["differing"]:
+            print("  %s" % entry)
+    return len(moves) + len(reconciles) + len(not_consolidated) + len(repairs) \
+        + len(restores) + len(duplicates) + len(differing_asides)
+
+
+ASIDE_INFIX = ".reconcile-"
+ASIDE_JOURNAL = ".dept-migrate-asides.json"
+
+
+def _journal_path(root):
+    return Path(root) / ASIDE_JOURNAL
+
+
+def _journal_read(root):
+    """Names of the aside folders THIS tool made and has not finished."""
+    try:
+        data = json.loads(_journal_path(root).read_text())
+        return {n for n in data if isinstance(n, str)}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _journal_write(root, names):
+    path = _journal_path(root)
+    if not names:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    with open(str(tmp), "w") as handle:
+        json.dump(sorted(names), handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(str(tmp), str(path))
+
+
+def _reconcile_one(root, move):
+    """Finish one half-moved folder: old real folder -> relative link.
+
+    The old folder is first renamed aside (same parent, so it is one atomic
+    step and nothing is lost if the link cannot be made), then the aside copy is
+    compared with the new folder AGAIN -- inside the rename window, so a client
+    write that landed between the plan and the rename is caught and the old
+    folder is put back. Only a copy verified byte-identical after the rename is
+    ever removed. Returns the differing paths ([] when the move was finished).
+    """
+    old = Path(move["from"])
+    aside = old.with_name(".%s%s%d" % (old.name, ASIDE_INFIX, os.getpid()))
+    # Write the journal BEFORE the rename: only a name listed here is ever
+    # treated as this tool's own temp folder (a client's own backup that merely
+    # looks like one is never touched).
+    owned = _journal_read(old.parent)
+    owned.add(aside.name)
+    _journal_write(old.parent, owned)
+    try:
+        os.rename(str(old), str(aside))
+    except OSError:
+        _journal_write(old.parent, owned - {aside.name})
+        raise
+    differing = compare_trees(aside, move["to"])
+    if differing:
+        os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+        return differing
+    try:
+        os.symlink(move["relative_target"], str(old))
+    except OSError:
+        os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+        raise
+    shutil.rmtree(str(aside))
+    _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+    return []
+
+
+def _apply_reconciles(departments_root, reconciles):
+    """(finished, blocked). Nothing a client wrote is ever deleted."""
+    done, blocked = [], []
+    for move in reconciles:
+        # Re-check immediately before touching anything: the client may have
+        # edited a file since the plan.
+        differing = compare_trees(move["from"], move["to"])
+        if not differing:
+            differing = _reconcile_one(departments_root, move)
+        if differing:
+            blocked.append(dict(move, differing=differing))
+        else:
+            done.append(move)
+    return done, blocked
+
+
+def _aside_paths(root):
+    """[(old name, aside path)] for every half-done reconcile a killed run left.
+
+    A kill between "rename old aside" and "make the link" (or between the link
+    and the removal of the identical aside copy) leaves ``.NAME.reconcile-PID``
+    beside a missing or already-linked old path. The aside name is never a
+    client folder ONLY when this tool's journal lists it: shape alone is never
+    proof (a client's own ``.zzz.reconcile-5`` backup is left alone).
+    """
+    root = Path(root)
+    out = []
+    if not root.is_dir():
+        return out
+    owned = _journal_read(root)
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        name = entry.name
+        if name not in owned or not name.startswith(".") or ASIDE_INFIX not in name:
+            continue
+        old_name = name[1:name.index(ASIDE_INFIX)]
+        suffix = name[name.index(ASIDE_INFIX) + len(ASIDE_INFIX):]
+        if not old_name or not suffix.isdigit():
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        out.append((old_name, entry))
+    return out
+
+
+def plan_recoveries(departments_root):
+    """Decide every leftover aside by what is at the old path; never guess.
+
+    * old path gone: the aside holds the only copy at that path -> RESTORE it.
+    * old path is the link a finished reconcile leaves (or a real folder) and
+      the aside is byte-identical to what that path opens -> duplicate, removed.
+    * anything else (the copies differ) -> both left untouched and reported.
+    """
+    root = Path(departments_root)
+    restores, duplicates, differing = [], [], []
+    for old_name, aside in _aside_paths(root):
+        old = root / old_name
+        if not (old.exists() or old.is_symlink()):
+            restores.append({"old": str(old), "aside": str(aside)})
+            continue
+        target = old.resolve() if old.is_symlink() else old
+        if not target.is_dir():
+            differing.append({"old": str(old), "aside": str(aside),
+                              "differing": ["%s does not open a folder" % old_name]})
+            continue
+        diff = compare_trees(aside, target)
+        if diff:
+            differing.append({"old": str(old), "aside": str(aside), "differing": diff})
+        else:
+            duplicates.append({"old": str(old), "aside": str(aside)})
+    return restores, duplicates, differing
+
+
+def apply_recoveries(restores, duplicates):
+    """Put a restored old path back; remove only a verified identical duplicate."""
+    done = []
+    for item in restores:
+        aside, old = Path(item["aside"]), Path(item["old"])
+        if old.exists() or old.is_symlink():
+            continue
+        os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+        done.append({"old": str(old), "action": "restored"})
+    for item in duplicates:
+        aside = Path(item["aside"])
+        if aside.is_dir() and not aside.is_symlink():
+            shutil.rmtree(str(aside))
+            _journal_write(aside.parent, _journal_read(aside.parent) - {aside.name})
+            done.append({"old": item["old"], "action": "duplicate-removed"})
+    return done
 
 
 def find_self_nesting(moves):
@@ -582,34 +1113,86 @@ def _apply_moves_to_copy(copy_root, moves):
     """Replay the moves on a dry copy (relative links, same shape as the real run)."""
     root = Path(copy_root)
     for move in moves:
-        src = root / move["specialty"]
+        src = root / move.get("from_relative", move["specialty"])
         dst = root / move["department"] / move["specialty"]
         dst.parent.mkdir(parents=True, exist_ok=True)
-        os.rename(src, dst)
-        os.symlink(move["relative_target"], src)
+        if not move.get("link_only"):
+            os.rename(src, dst)
+        _ensure_general_marker(dst.parent, move)
+        if not src.is_symlink():
+            os.symlink(move["relative_target"], src)
+
+
+def _ensure_general_marker(department_dir, move):
+    """The General folder carries the marker the ten containers earn from children.
+
+    general-task's PHYSICAL home is operations-delivery, so a folder emptied of
+    it has no child that resolves to ``general``: without the marker nothing
+    would treat ``general`` as a department and a finished build's completion
+    digest would change. Written only for the General move.
+    """
+    if not move.get("general"):
+        return
+    marker = Path(department_dir) / department_layout.CONTAINER_MARKER
+    if not marker.is_file():
+        marker.write_text("", encoding="utf-8")
 
 
 def _apply_moves(departments_root, moves):
     root = Path(departments_root)
     for move in moves:
-        src = root / move["specialty"]
+        src = root / move.get("from_relative", move["specialty"])
         dst = root / move["department"] / move["specialty"]
         dst.parent.mkdir(parents=True, exist_ok=True)
-        os.rename(src, dst)
-        os.symlink(move["relative_target"], src)
+        if not move.get("link_only"):
+            os.rename(src, dst)
+        _ensure_general_marker(dst.parent, move)
+        if not src.is_symlink():
+            os.symlink(move["relative_target"], src)
 
 
 def digest_map(root, versions=DIGEST_VERSIONS):
     return {str(v): wc.artifact_digest(root, v) for v in versions}
 
 
-def _dry_copy_digests(departments_root, moves, versions):
+def _dry_copy_digests(departments_root, moves, versions, reconciles=(), general_link_plan=()):
+    """(baseline, after) digests of a dry copy.
+
+    With reconciles, the baseline is taken after the verified byte-identical old
+    copies are dropped from the dry copy: they are duplicates of the new folder,
+    so dropping them is content-neutral, and the old and new spelling of one
+    file must not be counted twice.
+    """
     root = Path(departments_root)
     parent = root.parent
     with tempfile.TemporaryDirectory(prefix=".wf05-drycopy-", dir=str(parent)) as tmp:
         copy = Path(tmp) / root.name
         shutil.copytree(root, copy, symlinks=True, copy_function=_link_or_copy)
+        for move in reconciles:
+            shutil.rmtree(str(copy / move["specialty"]))
+        for link in general_link_plan:
+            apply_general_links(copy, [{
+                "from": str(copy / Path(link["from"]).relative_to(root)),
+                "to": str(copy / Path(link["to"]).relative_to(root)),
+                "relative_target": link["relative_target"],
+                "specialty": link["specialty"]}])
+        # A healed link (a killed General move) restores a path the never-killed
+        # tree always had: make the baseline copy the same shape the move leaves
+        # (the marker included, since a container's leading segment is dropped
+        # from every canonical path), so the two digests compare like with like.
+        # This happens BEFORE the baseline snapshot: the healed shape is the
+        # baseline, and only what the move changes after it is compared.
+        for move in moves:
+            if not move.get("link_only"):
+                continue
+            dst = copy / move.get("from_relative", move["specialty"])
+            _ensure_general_marker(copy / move["department"], move)
+            if not dst.is_symlink() and not dst.exists():
+                dst.symlink_to(move["relative_target"], target_is_directory=True)
         before = digest_map(copy, versions)
+        for move in reconciles:
+            dst = copy / move["specialty"]
+            os.symlink(move["relative_target"], str(dst))
         _apply_moves_to_copy(copy, moves)
         after = digest_map(copy, versions)
     return before, after
@@ -817,7 +1400,8 @@ def _write_receipt(receipt_path, receipt):
 def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             receipt_path=None, versions=DIGEST_VERSIONS, json_out=False,
             reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, rebind_cmd=None,
-            rebind_timeout=DEFAULT_REBIND_TIMEOUT_SECONDS):
+            rebind_timeout=DEFAULT_REBIND_TIMEOUT_SECONDS,
+            completion_path=None):
     root = Path(departments_root)
     if not root.is_dir():
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
@@ -825,8 +1409,12 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     preserved = []
     refused_departments = []
-    moves = plan_moves(root, preserved, refused_departments)
+    all_moves = plan_moves(root, preserved, refused_departments)
+    moves, reconciles, not_consolidated = split_moves(all_moves)
+    links = _general_link_needed(root, moves)
     repairs = plan_repairs(root)
+    recoveries = plan_recoveries(root)
+    loose = loose_top_level_files(root)
     # WS4-a: the per-tree receipt. With no --receipt the writer never overwrites
     # an APPLIED run's receipt (it writes <name>.<stamp> beside it), and the
     # reader in check mode is the newest applied receipt, so a pending re-index
@@ -852,19 +1440,24 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
+                              "reconciles": reconciles,
+                              "notConsolidated": not_consolidated,
+                              "recoveries": {"restore": recoveries[0],
+                                             "duplicates": recoveries[1],
+                                             "notConsolidated": recoveries[2]},
+                              "generalLinks": links,
                               "repairs": repairs,
                               "preservedInPlace": preserved,
-                              "refusedDepartments": refused_departments}, indent=2))
+                              "refusedDepartments": refused_departments,
+                              "looseFiles": loose}, indent=2))
         else:
-            for move in moves:
-                print("WOULD MOVE %s -> %s" % (move["from"], move["to"]))
-            for kept in preserved:
-                print("PRESERVED IN PLACE %s (%s)" % (kept["path"], kept["reason"]))
-            for refused_entry in refused_departments:
-                print("REFUSED DEPARTMENT %s (%s)" % (refused_entry["path"], refused_entry["reason"]))
-            for repair in repairs:
-                print("WOULD REPAIR %s -> %s" % (repair["from"], repair["to"]))
-            pending = len(moves) + len(repairs)
+            pending = check_report(root, moves, reconciles, not_consolidated, repairs,
+                                   preserved, refused_departments, recoveries)
+            for link in links:
+                print("WOULD LINK %s -> %s (General folder)" % (link["to"], link["from"]))
+            pending += len(links)
+            for path in loose:
+                print("LOOSE FILE %s" % path)
             print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
@@ -875,17 +1468,26 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             if not pending and _receipt_says_reindex_pending(receipt_path):
                 print("reindex pending")
                 return 4
-        if not moves and not repairs and _receipt_says_rebind_pending(receipt_path):
+        pending_all = (moves or reconciles or not_consolidated or repairs or links
+                       or recoveries[0] or recoveries[1] or recoveries[2])
+        if not pending_all and _receipt_says_rebind_pending(receipt_path):
             return 6
-        if not moves and not repairs and repointed_workspaces(root)[0]:
+        if not pending_all and repointed_workspaces(root)[0]:
             # A tree moved by an earlier run (before the rebind existed) whose
             # OpenClaw records are still repointed: --apply rebinds them.
             if not json_out:
                 print("workspace rebind pending")
             return 6
-        if not moves and not repairs and _receipt_says_reindex_pending(receipt_path):
+        if not pending_all and _receipt_says_reindex_pending(receipt_path):
             return 4
-        return 1 if (moves or repairs) else 0
+        report = folder_report(root)
+        if not json_out:
+            print("DEPT-FOLDERS: real=%d expected=%d links=%d broken_links=%d loose=%d"
+                  % (report["real"], report["expected"], report["links"],
+                     report["broken_links"], report["loose"]))
+        if report["real"] != report["expected"] or report["broken_links"] > 0:
+            return 1
+        return 1 if pending_all else 0
 
     receipt = {
         "version": 1,
@@ -895,25 +1497,67 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "ok": False,
         "refused": False,
         "moves": moves,
+        "reconciles": reconciles,
+        "notConsolidated": not_consolidated,
         "repairs": repairs,
+        "recovered": [],
         "preservedInPlace": preserved,
         "refusedDepartments": refused_departments,
+        "looseFiles": loose,
         "conflicts": [],
         "reindexed": [],
         "digests": {"before": {}, "after": {}},
         "embeddingHealth": None,
     }
 
-    conflicts = find_conflicts(moves) + find_self_nesting(moves)
-    if conflicts:
-        receipt["conflicts"] = [m["to"] for m in conflicts]
-        receipt["error"] = "destination already exists or nests inside its own source; refusing to merge or overwrite"
+    if not_consolidated or recoveries[2]:
+        receipt["conflicts"] = [m["to"] for m in not_consolidated] + [r["aside"] for r in recoveries[2]]
+        receipt["error"] = ("not consolidated: old and new folder both exist and differ (or nest inside "
+                            "each other); both left untouched, nothing moved; refusing to merge or overwrite")
         receipt["finishedAt"] = _now()
         _write_receipt(receipt_path, receipt)
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        for blocked in not_consolidated:
+            print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+            for item in blocked["differing"]:
+                print("    %s" % item, file=sys.stderr)
+        for item in recoveries[2]:
+            print("  NOT CONSOLIDATED %s vs %s" % (item["aside"], item["old"]), file=sys.stderr)
+            for entry in item["differing"]:
+                print("    %s" % entry, file=sys.stderr)
         return 2
 
-    before, after = _dry_copy_digests(root, moves, versions)
+    # A killed earlier run left the only copy of an old path aside, or left an
+    # identical duplicate: put the old path back / drop the duplicate FIRST, then
+    # plan again on the healed tree, so a finished build is never judged against
+    # a half-done tree and never reported healthy while a stray folder breaks
+    # its completion digest.
+    if recoveries[0] or recoveries[1]:
+        receipt["recovered"] = apply_recoveries(recoveries[0], recoveries[1])
+        preserved, refused_departments = [], []
+        moves, reconciles, not_consolidated = split_moves(
+            plan_moves(root, preserved, refused_departments))
+        links = _general_link_needed(root, moves)
+        repairs = plan_repairs(root)
+        loose = loose_top_level_files(root)
+        receipt["moves"], receipt["reconciles"] = moves, reconciles
+        receipt["notConsolidated"] = not_consolidated
+        receipt["repairs"], receipt["looseFiles"] = repairs, loose
+        receipt["preservedInPlace"], receipt["refusedDepartments"] = preserved, refused_departments
+        if not_consolidated:
+            receipt["conflicts"] = [m["to"] for m in not_consolidated]
+            receipt["error"] = ("not consolidated: old and new folder both exist and differ; "
+                                "both left untouched after the interrupted run was healed")
+            receipt["finishedAt"] = _now()
+            _write_receipt(receipt_path, receipt)
+            print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+            for blocked in not_consolidated:
+                print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+                for item in blocked["differing"]:
+                    print("    %s" % item, file=sys.stderr)
+            return 2
+
+    before, after = _dry_copy_digests(root, moves, versions, reconciles)
     receipt["digests"]["before"] = before
     if before != after:
         receipt["refused"] = True
@@ -924,6 +1568,24 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
 
     _apply_moves(root, moves)
+    receipt["generalLinks"] = _general_link_needed(root, [])
+    receipt["generalLinked"] = apply_general_links(root, receipt["generalLinks"])
+    receipt["reconciled"], late_blocked = _apply_reconciles(root, reconciles)
+    if late_blocked:
+        # A client write landed between the plan and the rename. Nothing was
+        # deleted (the old folder was put back); this tree is not consolidated.
+        receipt["notConsolidated"] = not_consolidated + late_blocked
+        receipt["conflicts"] = [m["to"] for m in late_blocked]
+        receipt["error"] = ("not consolidated: a file changed while the move was running; the changed "
+                            "folder was put back untouched")
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        for blocked in late_blocked:
+            print("  NOT CONSOLIDATED %s vs %s" % (blocked["from"], blocked["to"]), file=sys.stderr)
+            for item in blocked["differing"]:
+                print("    %s" % item, file=sys.stderr)
+        return 2
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:
@@ -951,7 +1613,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     # OpenClaw 2026.12.x: a moved folder that an agent workspace was set up in is
     # "repointed" until its saved records are rebound (see the module docstring).
     rebind = rebind_workspaces(root, rebind_cmd, rebind_timeout,
-                               moved=bool(moves) or bool(receipt.get("repaired")))
+                               moved=bool(moves) or bool(receipt.get("repaired")) or bool(receipt["reconciled"]))
     receipt["workspaceRebind"] = rebind
     receipt["workspaceRebindPending"] = rebind["pending"]
 
@@ -963,7 +1625,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     if receipt["workspaceRebindPending"]:
         print("moved %d department folder(s); OpenClaw workspace rebind PENDING (%s): the agents of these "
               "folders refuse messages until it is done; receipt %s"
-              % (len(moves), rebind["reason"], receipt_path), file=sys.stderr)
+              % (len(moves) + len(receipt["reconciled"]), rebind["reason"], receipt_path), file=sys.stderr)
         for alias in rebind["after"]:
             print("  workspace still repointed: %s" % alias, file=sys.stderr)
         for line in rebind["output"]:
@@ -974,13 +1636,21 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         pass
     elif receipt["reindexPending"]:
         print("moved %d department folder(s); re-index PENDING (rc=%s%s); receipt %s"
-              % (len(moves), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
+              % (len(moves) + len(receipt["reconciled"]), reindex_rc, "" if not reindex_reason else ", " + reindex_reason,
                  receipt_path), file=sys.stderr)
     elif health_rc != 0:
         print("moved %d department folder(s); embedding health FAILED (rc=%s); receipt %s"
-              % (len(moves), health_rc, receipt_path), file=sys.stderr)
+              % (len(moves) + len(receipt["reconciled"]), health_rc, receipt_path), file=sys.stderr)
     else:
-        print("moved %d department folder(s); receipt %s" % (len(moves), receipt_path))
+        print("moved %d department folder(s); receipt %s" % (len(moves) + len(receipt["reconciled"]), receipt_path))
+
+    report = folder_report(root)
+    receipt["deptFolders"] = report
+    _write_receipt(receipt_path, receipt)
+    if not json_out:
+        print("DEPT-FOLDERS: real=%d expected=%d links=%d broken_links=%d loose=%d"
+              % (report["real"], report["expected"], report["links"],
+                 report["broken_links"], report["loose"]))
 
     # F-03 exit codes: 0 moved and re-indexed, 4 moved but re-index pending,
     # 5 moved but embedding health failed, 6 moved but OpenClaw's workspace
@@ -997,8 +1667,11 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--departments", default="departments",
+    parser.add_argument("--departments", default=None,
                         help="the client's departments folder (default: ./departments)")
+    parser.add_argument("tree", nargs="?", default=None,
+                        help="the tree, for the spec's call form --list-departments <tree>; "
+                             "same as --departments when both are absent it is ./departments")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="report pending moves (default)")
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
@@ -1006,6 +1679,10 @@ def main(argv=None):
                       help="undo a recorded migration: remove links, move folders back, prove the digest")
     mode.add_argument("--resolve", action="store_true",
                       help="print every distinct departments tree on this box (or the places searched)")
+    mode.add_argument("--list-departments", action="store_true",
+                      help="print THE department list of <tree>: the real top-level folders that are a "
+                           "ten-department id, general, or a client's own department, with their "
+                           "specialties; links are never listed")
     parser.add_argument("--reindex-cmd", default=None,
                         help="re-index command, run once (default: %s)" % DEFAULT_REINDEX_CMD)
     parser.add_argument("--reindex-timeout", type=int, default=DEFAULT_REINDEX_TIMEOUT_SECONDS,
@@ -1025,6 +1702,9 @@ def main(argv=None):
     parser.add_argument("--receipt", default=None, help="receipt path")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
+    if args.tree and args.departments and args.tree != args.departments:
+        parser.error("give the tree once: either --departments <dir> or a positional <tree>")
+    args.departments = args.tree or args.departments or "departments"
 
     if args.resolve:
         trees, searched = resolve_departments_trees()
@@ -1037,6 +1717,13 @@ def main(argv=None):
             print("no departments tree found; searched:", file=sys.stderr)
             for place in searched:
                 print("  %s" % place, file=sys.stderr)
+        return 0
+
+    if args.list_departments:
+        if not Path(args.departments).is_dir():
+            print("migrate-departments-to-ten: not a directory: %s" % args.departments, file=sys.stderr)
+            return 3
+        list_departments(args.departments, as_json=args.json)
         return 0
 
     if args.rollback:
