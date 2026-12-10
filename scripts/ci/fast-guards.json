@@ -6843,5 +6843,231 @@
     ]
    }
   }
+ },
+ {
+  "name": "dec6-tests-wired",
+  "was": "dec6-tests-wired.yml",
+  "script": "scripts/ci/fast-guards.d/dec6-tests-wired.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "scripts/ci/dec6-tests-wired.py",
+     ".github/dec6-tests-unwired-baseline.txt",
+     ".github/workflows/dec6-unit-tests.yml"
+    ]
+   }
+  }
+ },
+ {
+  "name": "test-install-status-guard",
+  "was": "test-install-status-guard (new, ROW-P11)",
+  "script": "scripts/ci/fast-guards.d/test-install-status-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/fleet-roll/test-install-status.py",
+     "tests/unit/test-test-install-status.py",
+     "scripts/ci/fast-guards.d/test-install-status-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "qc-proof-step-guard",
+  "was": "qc-proof-step-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-proof-step-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_proof_step.py",
+     "tests/unit/qc-proof-step.test.py",
+     "scripts/ci/fast-guards.d/qc-proof-step-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "qc-round-cap-guard",
+  "was": "qc-round-cap-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-round-cap-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/qc-assert-round-cap.py",
+     "tests/unit/qc-assert-round-cap.test.sh",
+     "QUALITY-CONTROL/tickets/**",
+     "scripts/ci/fast-guards.d/qc-round-cap-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "scripts/qc-assert-round-cap.py",
+     "tests/unit/qc-assert-round-cap.test.sh",
+     "QUALITY-CONTROL/tickets/**",
+     "scripts/ci/fast-guards.d/qc-round-cap-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "transcripts-to-drive",
+  "was": "(new, transcripts-to-drive)",
+  "script": "scripts/ci/fast-guards.d/transcripts-to-drive.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/transcripts-to-drive.py",
+     "scripts/transcripts-to-drive.sh",
+     "scripts/ensure-pipeline-crons.sh",
+     "install.sh",
+     "tests/unit/transcripts-to-drive.test.py",
+     "scripts/ci/fast-guards.d/transcripts-to-drive.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "qc-cost-gate-guard",
+  "was": "qc-cost-gate-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_cost_gate.py",
+     "tests/unit/qc-cost-gate.test.py",
+     "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/qc_cost_gate.py",
+     "tests/unit/qc-cost-gate.test.py",
+     "scripts/ci/fast-guards.d/qc-cost-gate-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "run-record-guard",
+  "was": "run-record-guard.yml",
+  "script": "scripts/ci/fast-guards.d/run-record-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/run_record.py",
+     "tests/unit/test_run_record.py",
+     "scripts/ci/fast-guards.d/run-record-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/run_record.py",
+     "tests/unit/test_run_record.py",
+     "scripts/ci/fast-guards.d/run-record-guard.sh"
+    ]
+   }
+  }
+ },
+ {
+  "name": "dec6-closeout-r24-guard",
+  "was": "dec6-closeout-r24-guard.yml",
+  "script": "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/dec6_closeout.py",
+     "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+     "tests/unit/dec6-closeout-r24.test.py"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "shared-utils/dec6_closeout.py",
+     "scripts/ci/fast-guards.d/dec6-closeout-r24-guard.sh",
+     "tests/unit/dec6-closeout-r24.test.py"
+    ]
+   }
+  }
  }
 ]

@@ -91,5 +91,43 @@ OUT3="$(HOME="$H3" CALLS="$CALLS3" MSGS="$MSGS3" CC_APP_DIR="$CC" \
 [ "$RC3" -eq 4 ] && ok "operator-only owner record refused (exit 4)" || bad "operator-only exit $RC3 (want 4): $OUT3"
 [ ! -s "$CALLS3" ] && ok "refusal sent nothing" || bad "refusal still sent a message"
 
+# ── Case 4 (H9 / WS21-c): owner IS the operator on the operator's own box ────
+# Registration `self`, operator-box marker present, the only owner record is an
+# operator chat. Spec: send to that owner chat. Dry run: nothing minted, nothing
+# sent; the line says it would send to the owner chat.
+H4="$SANDBOX/home4"; mkdir -p "$H4/.openclaw"; : > "$H4/.openclaw/.operator-is-owner"
+cat > "$H4/.openclaw/openclaw.json" <<'EOF'
+{"env":{"vars":{"OPENCLAW_OWNER_CHAT_ID":"5252140759"}}}
+EOF
+CALLS4="$SANDBOX/calls4.log"; MSGS4="$SANDBOX/msgs4.log"; : > "$CALLS4"; : > "$MSGS4"
+OUT4="$(HOME="$H4" CALLS="$CALLS4" MSGS="$MSGS4" CC_APP_DIR="$CC" \
+  PATH="$BIN:$PATH" \
+  run_to 120 bash "$SCRIPT" --dry-run 2>&1)"; RC4=$?
+[ "$RC4" -eq 0 ] && ok "owner-is-operator dry run exits 0" || bad "owner-is-operator dry run exit $RC4 (want 0): $OUT4"
+case "$OUT4" in
+  *"DRY-RUN"*"would send to owner chat"*) ok "dry run says it would send to the owner chat" ;;
+  *) bad "dry run did not say 'would send to owner chat': $OUT4" ;;
+esac
+[ ! -s "$CALLS4" ] && ok "owner-is-operator dry run sent nothing" || bad "dry run sent a message"
+
+# ── Case 5 (H9): a CLIENT box with a separate operator is unchanged ─────────
+# Same shape, but no operator-box marker and a client-kind registration: the
+# operator chat must stay refused exactly as on main.
+H5="$SANDBOX/home5"; mkdir -p "$H5/.openclaw"
+cat > "$H5/.openclaw/openclaw.json" <<'EOF'
+{"env":{"vars":{"OPENCLAW_OWNER_CHAT_ID":"5252140759"}}}
+EOF
+CC5="$SANDBOX/cc5"; mkdir -p "$CC5/scripts"; : > "$CC5/scripts/mint-owner-login.ts"
+printf 'MC_TENANT_REGISTRY_JSON=%s\n' \
+  '{"client.example.test":{"kind":"client","tenantId":"t","companyId":"c","installationId":"i","clientId":"x"}}' \
+  > "$CC5/.env.local"
+CALLS5="$SANDBOX/calls5.log"; MSGS5="$SANDBOX/msgs5.log"; : > "$CALLS5"; : > "$MSGS5"
+OUT5="$(HOME="$H5" CALLS="$CALLS5" MSGS="$MSGS5" CC_APP_DIR="$CC5" \
+  PATH="$BIN:$PATH" \
+  run_to 120 bash "$SCRIPT" --dry-run 2>&1)"; RC5=$?
+[ "$RC5" -eq 4 ] && ok "client box with operator-only record still refused (exit 4)" \
+  || bad "client box exit $RC5 (want 4): $OUT5"
+[ ! -s "$CALLS5" ] && ok "client box sent nothing" || bad "client box sent a message"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
