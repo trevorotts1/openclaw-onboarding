@@ -19,6 +19,9 @@ Coverage:
   * A deploy with a FAILED archive receipt -> treated as missing, retried the
     same as a fully-absent one.
   * CLI exit code: 0 when the report is all_clean, 1 otherwise.
+  * Spec item 4: sweep base with no evidence runs at all (no v2-* dirs, no
+    intake receipts — incl. only v1-*/acceptance-* leftovers) -> exit 0 with
+    NOTHING TO RECONCILE; v2-* candidates all rejected -> exit 2 (kept).
 
 No real client/operator names, ids, emails, or location-ids appear.
 
@@ -395,6 +398,73 @@ class TestSweepBase:
         assert data["applicable"] is False
         assert data["empty_sweep"] is False
         assert data["all_clean"] is True
+
+    def test_no_evidence_dirs_at_all_is_nothing_to_reconcile(self, tmp_path, capsys):
+        """Spec item 4: base holds only unrelated run-like dirs (v1-*/
+        v3-*/acceptance-*), no v2-* dirs, no intake receipts anywhere ->
+        nothing to reconcile, exit 0, NOTHING TO RECONCILE printed. Before
+        the fix this exited 2 (EMPTY SWEEP) every day forever."""
+        base = str(tmp_path)
+        for run_id in ("v1-operator", "v3-createfix", "acceptance-73-20261022"):
+            os.makedirs(os.path.join(base, run_id))
+        report = rec.sweep_base(base, write_log=False)
+        assert report.total_runs == 0
+        assert report.evidence_candidates == []
+        assert report.nothing_to_reconcile() is True
+        assert report.empty_sweep() is False
+        assert report.all_clean() is True
+        rc = rec.main(["--sweep-base", base, "--json", "--no-log"])
+        assert rc == 0
+        captured = capsys.readouterr()
+        assert "NOTHING TO RECONCILE" in captured.err
+        data = json.loads(captured.out)
+        assert data["nothing_to_reconcile"] is True
+        assert data["empty_sweep"] is False
+        assert data["all_clean"] is True
+
+    def test_bare_empty_base_cli_prints_nothing_to_reconcile(self, tmp_path, capsys):
+        """Spec item 4, bare case: no run-like dirs at all -> exit 0 with
+        NOTHING TO RECONCILE (stderr), JSON reports nothing_to_reconcile."""
+        rc = rec.main(["--sweep-base", str(tmp_path), "--json", "--no-log"])
+        assert rc == 0
+        captured = capsys.readouterr()
+        assert "NOTHING TO RECONCILE" in captured.err
+        data = json.loads(captured.out)
+        assert data["nothing_to_reconcile"] is True
+        assert data["empty_sweep"] is False
+        assert data["all_clean"] is True
+
+    def test_v2_candidates_all_rejected_still_exits_two(self, tmp_path, capsys):
+        """Spec item 4 kept case: v2-* dirs exist (evidence candidates) but
+        none carries routing/intake-receipt.json -> discovery rejected every
+        candidate -> exit 2, EMPTY SWEEP, all_clean False. This is the real
+        "candidates exist but were all rejected" alarm."""
+        base = str(tmp_path)
+        for run_id in ("v2-run1", "v2-run2"):
+            os.makedirs(os.path.join(base, run_id))
+        report = rec.sweep_base(base, write_log=False)
+        assert sorted(report.evidence_candidates) == ["v2-run1", "v2-run2"]
+        assert report.nothing_to_reconcile() is False
+        assert report.empty_sweep() is True
+        assert report.all_clean() is False
+        rc = rec.main(["--sweep-base", base, "--json", "--no-log"])
+        assert rc == 2
+        captured = capsys.readouterr()
+        assert "EMPTY SWEEP" in captured.err
+        data = json.loads(captured.out)
+        assert data["nothing_to_reconcile"] is False
+        assert data["empty_sweep"] is True
+        assert data["all_clean"] is False
+
+    def test_non_json_cli_prints_nothing_to_reconcile(self, tmp_path, capsys):
+        """Human (non---json) sweep on a never-built box prints the
+        NOTHING TO RECONCILE line on stdout and exits 0."""
+        base = str(tmp_path)
+        os.makedirs(os.path.join(base, "v1-old"))
+        rc = rec.main(["--sweep-base", base, "--no-log"])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "NOTHING TO RECONCILE" in out
 
     def test_sweeps_every_run_and_aggregates(self, tmp_path):
         base = str(tmp_path)

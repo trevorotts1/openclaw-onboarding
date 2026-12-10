@@ -36,13 +36,16 @@ CLI
 Exit code (evidence-root / sweep-base modes): 0 if every vercel_deploy page
 has a verified archive (after retry, if requested); 1 if one or more remain
 missing/failed/flagged. ``--sweep-base`` adds 2, for the two ways a sweep can
-prove NOTHING (finding 50): the base holds run-like directories but
-``cc_board.list_evidence_runs`` discovered ZERO of them (the discovery
-predicate rejected every candidate), or the base cannot be created or listed
-at all. A base with no run-like directories is "nothing to sweep" and still
-exits 0 — the documented 2026-07-18 non-alarm case, which must survive on the
-many fleet boxes that have never run a Skill-6 build (their installer creates
-the base dir, so "the directory exists" is NOT evidence that builds happened).
+prove NOTHING (finding 50): the base holds evidence-run CANDIDATES (``v2-*``
+dirs or intake receipts) but ``cc_board.list_evidence_runs`` discovered ZERO
+of them (the discovery predicate rejected every candidate), or the base
+cannot be created or listed at all. A base with no evidence runs at all (no
+``v2-*`` dirs, no intake receipts) is "NOTHING TO RECONCILE" and exits 0 —
+the documented 2026-07-18 non-alarm case, which must survive on the many
+fleet boxes that have never run a Skill-6 build (their installer creates the
+base dir, so "the directory exists" is NOT evidence that builds happened),
+including boxes whose base holds only unrelated run-like dirs (``v1-*`` etc.)
+with no ``v2-*``/receipt evidence. (VPS FIX 4, spec item 4.)
 
 Exit code (--verify-local-repo mode, B-U10 acceptance (b) — the offline
 byte-match proof): 0 if the compared file byte-matches; 1 on any mismatch or
@@ -182,24 +185,45 @@ class SweepReport:
     total_runs: int = 0
     runs: list = field(default_factory=list)   # [{"run": <run_id>, "report": <ReconcileReport.as_dict()>}]
     candidate_dirs: list = field(default_factory=list)  # immediate run-like subdirs the discovery SAW
+    evidence_candidates: list = field(default_factory=list)  # v2-* dirs / intake-receipt carriers (spec item 4)
     discovery_error: str = ""                  # set when the base could not be listed at all
     log_path: str = ""
 
+    def nothing_to_reconcile(self) -> bool:
+        """True when the base holds NO evidence runs at all (spec item 4):
+        no ``v2-*`` dirs and no intake receipts anywhere under candidate
+        dirs. Such a box has never produced Skill-6 evidence — exit 0 with
+        NOTHING TO RECONCILE, never an error. Derived from raw disk state
+        when ``evidence_candidates`` was never populated (unit-constructed
+        reports)."""
+        if self.runs or self.discovery_error:
+            return False
+        if self.evidence_candidates:
+            return False
+        return not _has_evidence_candidates(self.base_dir, self.candidate_dirs)
+
     def empty_sweep(self) -> bool:
-        """The base HOLDS run-like directories but discovery yielded ZERO runs.
+        """Evidence candidates exist but discovery yielded ZERO runs.
 
         This is finding 50's live failure: the operator box's base was right
         and NOT empty (``v1-*``, ``v3-*``, ``acceptance-*`` plus three ``v2-*``
         dirs), yet ``cc_board.list_evidence_runs`` returned nothing because
         none of the ``v2-*`` dirs carried ``routing/intake-receipt.json`` —
         the DISCOVERY PREDICATE under-discovered, and the sweep still logged
-        ``all_clean: true``. Candidates-present-but-undiscovered is the only
-        state that proves nothing was checked; a base with no run-like
-        directories at all is "nothing to sweep" (``applicable=False``), the
-        documented 2026-07-18 non-alarm case — not this. See
-        SKILL.md "ZERO CANDIDATES IS NOT A CLEAN SWEEP".
+        ``all_clean: true``. Evidence-present-but-undiscovered is the only
+        state that proves nothing was checked; a base with no evidence at
+        all is "NOTHING TO RECONCILE" (exit 0, spec item 4), and a base with
+        no run-like directories at all is "nothing to sweep"
+        (``applicable=False``), the documented 2026-07-18 non-alarm case —
+        not this. See SKILL.md "ZERO CANDIDATES IS NOT A CLEAN SWEEP".
         """
-        return self.applicable and not self.runs
+        if not self.applicable or self.runs:
+            return False
+        if self.evidence_candidates:
+            return True
+        # Back-compat for reports built without evidence_candidates (tests):
+        # fall back to any candidate dir actually carrying evidence.
+        return _has_evidence_candidates(self.base_dir, self.candidate_dirs)
 
     def all_clean(self) -> bool:
         # A base we could not even list proves nothing, so it is never clean.
@@ -213,10 +237,13 @@ class SweepReport:
         # sweep. See TestSweepBase.test_missing_base_dir_is_not_an_alarm.
         if not self.applicable:
             return True
-        # Finding 50: an applicable base with zero discovered runs used to fall
-        # through to all() over an empty list and report CLEAN over nothing.
-        if not self.runs:
+        # Finding 50 / spec item 4: evidence candidates with zero discovered
+        # runs prove nothing was checked — never clean. No evidence at all
+        # (v1-*/acceptance-* leftovers only) is NOTHING TO RECONCILE, clean.
+        if self.empty_sweep():
             return False
+        if not self.runs:
+            return True
         return all(r["report"]["all_clean"] for r in self.runs)
 
     def as_dict(self) -> dict:
@@ -225,12 +252,32 @@ class SweepReport:
             "applicable": self.applicable,
             "total_runs": self.total_runs,
             "candidate_dirs": self.candidate_dirs,
+            "evidence_candidates": self.evidence_candidates,
+            "nothing_to_reconcile": self.nothing_to_reconcile(),
             "discovery_error": self.discovery_error,
             "runs": self.runs,
             "empty_sweep": self.empty_sweep(),
             "all_clean": self.all_clean(),
             "log_path": self.log_path,
         }
+
+
+def _has_evidence_candidates(base_dir: str, candidate_dirs: list) -> bool:
+    """True iff any candidate dir is a ``v2-*`` run dir or carries an
+    intake receipt (``routing/intake-receipt.json``) — the spec item 4 line
+    between "never built here" (exit 0) and "evidence rejected" (exit 2).
+    Unrelated dirs (``v1-*``, ``v3-*``, ``acceptance-*``) alone do not count.
+    Never raises; an unlistable base reports False (discovery_error path
+    handles that case separately)."""
+    try:
+        for name in candidate_dirs or []:
+            if name.startswith("v2-"):
+                return True
+            if os.path.isfile(os.path.join(base_dir, name, "routing", "intake-receipt.json")):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
 
 
 def _candidate_run_dirs(base_dir: str) -> list:
@@ -271,9 +318,12 @@ def sweep_base(base_dir: str, *, retry: bool = True,
     box at install time, so its mere existence says nothing about whether a
     build ever ran there.
 
-    An existing base that HOLDS run-like directories while discovery returns
-    zero runs is the opposite: ``applicable=True``, ``empty_sweep()`` True,
-    ``all_clean()`` False.
+    An existing base that HOLDS evidence candidates (``v2-*`` dirs or intake
+    receipts) while discovery returns zero runs is the opposite:
+    ``applicable=True``, ``empty_sweep()`` True, ``all_clean()`` False.
+    A base holding only unrelated run-like dirs (``v1-*`` etc.) with no
+    evidence is NOTHING TO RECONCILE: ``applicable`` stays True,
+    ``empty_sweep()`` False, ``all_clean()`` True (spec item 4).
     """
     report = SweepReport(base_dir=base_dir)
     if not base_dir or not os.path.isdir(base_dir):
@@ -289,6 +339,11 @@ def sweep_base(base_dir: str, *, retry: bool = True,
         report.applicable = False
         return report
 
+    report.evidence_candidates = [
+        n for n in report.candidate_dirs
+        if n.startswith("v2-")
+        or os.path.isfile(os.path.join(base_dir, n, "routing", "intake-receipt.json"))
+    ]
     if not report.candidate_dirs:
         # Nothing was ever built here (or the base holds only our own logs).
         report.applicable = False
@@ -431,6 +486,10 @@ def main(argv: Optional[list] = None) -> int:
         sweep = sweep_base(args.sweep_base, retry=args.retry, write_log=not args.no_log)
         d = sweep.as_dict()
         if args.json:
+            if d.get("nothing_to_reconcile"):
+                print("NOTHING TO RECONCILE: no evidence runs under the base "
+                      "(no v2-* dirs, no intake receipts — a box that never built here).",
+                      file=sys.stderr)
             print(json.dumps(d, indent=2))
         else:
             print(f"Base dir: {d['base_dir']}")
@@ -440,7 +499,10 @@ def main(argv: Optional[list] = None) -> int:
                 print(f"  {r['run']}: {'CLEAN' if r['report']['all_clean'] else 'ATTENTION NEEDED'} "
                       f"(deploys={r['report']['total_deploys']})")
             print(f"Log written: {d['log_path'] or '(none — --no-log)'}")
-            if not d["applicable"] and not d["empty_sweep"]:
+            if d.get("nothing_to_reconcile"):
+                print("NOTHING TO RECONCILE: no evidence runs under the base "
+                      "(no v2-* dirs, no intake receipts — a box that never built here).")
+            elif not d["applicable"] and not d["empty_sweep"]:
                 print("Nothing to sweep: no run-like directories under the base "
                       "(the 2026-07-18 non-alarm case — a box that never built here).")
             print("RESULT:", "CLEAN" if d["all_clean"] else "ATTENTION NEEDED")
