@@ -126,7 +126,7 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
         self.assertEqual(sorted(m["specialty"] for m in receipt["moves"]),
                          ["billing", "marketing", "video"])
         self.assertEqual(receipt["embeddingHealth"]["returnCode"], 0)
-        self.assertEqual(len(receipt["digests"]["before"]), 3)
+        self.assertEqual(len(receipt["digests"]["before"]), len(set(migrate.DIGEST_VERSIONS)))
         self.assertEqual(receipt["digests"]["before"], receipt["digests"]["after"])
 
     def test_second_apply_is_a_no_op(self):
