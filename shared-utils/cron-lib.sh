@@ -275,7 +275,15 @@ oc_cron_minute_jitter() {
 OC_BOX_UPDATE_CRON_NAME="weekly-onboarding-update"   # name kept: tombstones + presence checks key on it
 OC_BOX_UPDATE_SCHEDULE="0 2 * * 0,2,5"               # Sun, Tue, Fri at 02:00
 OC_BOX_UPDATE_TZ="America/New_York"                  # Eastern wall clock (follows daylight saving)
-OC_BOX_UPDATE_COMMAND='f=$(mktemp) && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && bash "$f" >> "$HOME/.openclaw/skills/.update-log" 2>&1; rc=$?; rm -f "$f"; if [ "$rc" = 75 ]; then echo "update paused (exit 75): nothing installed, retry next scheduled run" >> "$HOME/.openclaw/skills/.update-log"; rc=0; fi; exit $rc'
+# Output STREAMS (tee to the log AND stdout) instead of `>> log` only: with
+# `>>` the OpenClaw job runner saw no output and SIGTERM-killed the update at
+# --no-output-timeout-seconds (3600), so boxes stopped receiving updates
+# (VPS FIX 3, 2026-12-10). Both stages' exit codes are captured to files
+# inside the pipeline (POSIX sh has no PIPESTATUS; `sh -lc` may be dash) and
+# BOTH are honoured: a tee (log-write) failure fails the job even when the
+# updater succeeded, and an updater 75 stays a quiet pause only when the log
+# write also succeeded (QC finding, cron-lib.sh:283).
+OC_BOX_UPDATE_COMMAND='f=$(mktemp) && s=$(mktemp) && t=$(mktemp) && mkdir -p "$HOME/.openclaw/skills" && curl -fsSL --max-time 120 https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh -o "$f" && { bash "$f"; echo $? > "$s"; } 2>&1 | { tee -a "$HOME/.openclaw/skills/.update-log"; echo $? > "$t"; }; rc=$(cat "$s" 2>/dev/null); tc=$(cat "$t" 2>/dev/null); rm -f "$f" "$s" "$t"; if [ -n "$tc" ] && [ "$tc" != 0 ]; then echo "update log write failed (tee exit $tc): .update-log may be incomplete" >&2; fi; if [ "$rc" = 75 ] && [ "$tc" = 0 ]; then echo "update paused (exit 75): nothing installed, retry next scheduled run" >> "$HOME/.openclaw/skills/.update-log"; rc=0; elif [ -n "$tc" ] && [ "$tc" != 0 ]; then case "$rc" in 0|75) rc=1;; esac; fi; exit ${rc:-1}'
 
 # oc_box_update_cron_ensure
 # 0 = the job is a current command job (already, or converted now)
@@ -369,7 +377,7 @@ PYEOF
   esac
   if ! openclaw cron add --name "$OC_BOX_UPDATE_CRON_NAME" --cron "$OC_BOX_UPDATE_SCHEDULE" --tz "$OC_BOX_UPDATE_TZ" --exact \
        --description "Box update Tue/Fri/Sun 2:00 AM Eastern: runs scripts/weekly-full-update.sh from main (onboarding, 999 if installed, Command Center). Silent." \
-       --command "$OC_BOX_UPDATE_COMMAND" --timeout-seconds 7200 --no-output-timeout-seconds 3600 --no-deliver >/dev/null 2>&1; then
+       --command "$OC_BOX_UPDATE_COMMAND" --timeout-seconds 7200 --no-output-timeout-seconds 900 --no-deliver >/dev/null 2>&1; then
     echo "  ⚠ box update cron: command-job create failed — existing job left in place"
     return 2
   fi
