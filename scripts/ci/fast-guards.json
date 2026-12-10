@@ -6815,5 +6815,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "qc-round-cap-guard",
+  "was": "qc-round-cap-guard.yml",
+  "script": "scripts/ci/fast-guards.d/qc-round-cap-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/qc-assert-round-cap.py",
+     "tests/unit/qc-assert-round-cap.test.sh",
+     "QUALITY-CONTROL/tickets/**",
+     "scripts/ci/fast-guards.d/qc-round-cap-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "scripts/qc-assert-round-cap.py",
+     "tests/unit/qc-assert-round-cap.test.sh",
+     "QUALITY-CONTROL/tickets/**",
+     "scripts/ci/fast-guards.d/qc-round-cap-guard.sh"
+    ]
+   }
+  }
  }
 ]
