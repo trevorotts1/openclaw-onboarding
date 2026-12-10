@@ -1205,6 +1205,22 @@ jobs:
           # resolver, and that the anti-faking messageId gate is still intact.
           bash 37-zhc-closeout/scripts/test-closeout-openable-links.sh
 
+      - name: Skill 37 celebration film always has sound (L6, decision 4)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # L6 invariant: the H3 text and image routes declare native_audio:false
+          # and the supplied clip is empty by default, so a render can land with no
+          # sound track. ensure-celebration-sound.sh measures the produced MP4 and
+          # supplies the bundled clip ONLY when it is silent (video copied, never
+          # re-encoded); run-closeout.sh calls it before every send.
+          # The test also fails if the bundled clip is missing, inaudible, or
+          # outside the 15 s H3 reference limit -- so deleting the asset or the
+          # call site cannot go green.
+          command -v ffmpeg >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -version | head -1
+          bash 37-zhc-closeout/scripts/test-celebration-supplied-sound.sh
+
       - name: Skill 23 WS-4 department selection (CEO column + vertical-pack auto-add)
         shell: bash
         run: |

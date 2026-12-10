@@ -77,6 +77,7 @@ def save(path, value):
     os.replace(tmp, path)
 
 args = sys.argv[1:]
+NO_DELETE = os.environ.get("STUB_NO_DELETE") == "1"
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
     # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
     # while still offering `openclaw agents delete` (handled below).
@@ -87,6 +88,11 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
     if method == "health":
         print("{'ok': true}")
         raise SystemExit(0)
+    if method == "agents.delete" and NO_DELETE:
+        print(json.dumps({"ok": False, "error": {
+            "type": "gateway_request_error", "code": "INVALID_REQUEST",
+            "message": "unknown method: agents.delete", "retryable": False}}))
+        raise SystemExit(1)
     if method == "agents.delete":
         params = json.loads(args[args.index("--params") + 1])
         if not isinstance(params, dict) or "agentId" not in params:
