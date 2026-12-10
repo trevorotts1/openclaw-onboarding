@@ -56,6 +56,18 @@ else
   echo "      (gateway HTTP-health watchdog will be added on the next update)."   >&2
 fi
 
+# ---- 1c) Install the Mac app check (order P3) -------------------------------
+# The app check runs after ANY gateway restart (update-skills.sh and
+# oc-atomic-upgrade.sh), not only inside a fleet roll. It lives beside the
+# watchdog so the restart paths find it at a stable path.
+SRC_APPCHECK="$HERE/mac-app-check.sh"
+DEST_APPCHECK="$SVC_DIR/mac-app-check.sh"
+if [[ -f "$SRC_APPCHECK" ]]; then
+  cp "$SRC_APPCHECK" "$DEST_APPCHECK"
+  chmod 700 "$DEST_APPCHECK"
+  echo "Installed: $DEST_APPCHECK (Mac app check after every gateway restart)"
+fi
+
 # ---- 2) Stop existing agent if running (idempotent) -------------------------
 if launchctl print "gui/${UID_VAL}/${LABEL}" >/dev/null 2>&1; then
   echo "Stopping existing $LABEL agent"

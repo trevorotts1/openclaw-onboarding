@@ -11,6 +11,10 @@
 #   D. memory-index-check.sh is read-only and exits 1 on drift, 0 when healthy.
 #   E. install.sh schedules both jobs as silent command crons, is idempotent,
 #      and honors a tombstone.
+#   F. E6 (DEC 8): memory-index-check.sh reports the memory index PER REGISTERED
+#      AGENT — an agent whose store holds no chunks, and a registered agent with
+#      no store at all, are named and exit 1; a fully built roster exits 0; with
+#      no roster on disk it says coverage is UNKNOWN instead of guessing.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 S="$REPO/31-upgraded-memory-system"
@@ -111,5 +115,46 @@ mkdir -p "$T/home/.openclaw/workspace/.cron-tombstones"
 touch "$T/home/.openclaw/workspace/.cron-tombstones/memory-cache-prune"
 run_install
 check "E tombstone honored" "$(grep -c 'name memory-cache-prune' "$FAKE_LOG")" "0"
+
+# ---- F. E6: the index is reported per REGISTERED agent ----
+# A store that exists but holds no chunks is not an index. Before this, the
+# check skipped it (and any registered agent with no store) and still exited 0.
+F="$T/f"; rm -rf "$F"; mkdir -p "$F/agents"
+fmk() { # fmk <agent> <chunks> <providerKey>
+  mkdir -p "$F/agents/$1/agent"; rm -f "$F/agents/$1/agent/openclaw-agent.sqlite"
+  python3 - "$F/agents/$1/agent/openclaw-agent.sqlite" "$2" "$3" <<'PY'
+import json, sqlite3, sys
+db, n, key = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+c = sqlite3.connect(db)
+c.executescript("""CREATE TABLE memory_index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE memory_index_chunks(id TEXT PRIMARY KEY);""")
+c.executemany("INSERT INTO memory_index_chunks VALUES(?)", [(f"c{i}",) for i in range(n)])
+c.execute("INSERT INTO memory_index_meta VALUES('memory_index_meta_v1', ?)",
+          (json.dumps({"provider": "ollama", "providerKey": key, "vectorDims": 768}),))
+c.commit()
+PY
+}
+froster() { python3 -c "import json,sys;json.dump({'agents':{'entries':{a:{} for a in sys.argv[1].split(',')}}},open(sys.argv[2],'w'))" "$1" "$F/openclaw.json"; }
+fcheck() { env -u OPENCLAW_AGENTS_DIR -u OPENCLAW_CONFIG OPENCLAW_STATE_DIR="$F" MEMORY_PRUNE_LOG_DIR="$F/logs" bash "$S/scripts/memory-index-check.sh"; }
+
+fmk main 3 k-main; fmk dept-built 2 k-main; fmk dept-empty 0 k-main
+froster "main,dept-built,dept-empty,dept-nostore"
+out="$(fcheck)"; rc=$?
+check "F unbuilt agent fails the run" "$rc" "1"
+check "F zero-chunk agent is named" "$(grep -c 'UNBUILT dept-empty' <<<"$out")" "1"
+check "F registered agent with no store is named" "$(grep -c 'UNBUILT dept-nostore' <<<"$out")" "1"
+check "F a built agent is not named" "$(grep -c 'UNBUILT dept-built' <<<"$out")" "0"
+
+froster "main,dept-built"
+fmk dept-empty 4 k-main; fmk dept-nostore 1 k-main
+out="$(fcheck)"; rc=$?
+check "F fully built roster exits 0" "$rc" "0"
+check "F coverage is counted" "$(grep -c 'registered agents: 2   with no store: 0' <<<"$out")" "1"
+
+# No roster on disk: say UNKNOWN, never imply the agents were checked.
+rm -f "$F/openclaw.json"
+out="$(fcheck)"; rc=$?
+check "F missing roster is UNKNOWN, not a silent pass" "$(grep -c 'registered agents: UNKNOWN' <<<"$out")" "1"
+check "F missing roster keeps the drift answer" "$rc" "0"
 
 exit $fail

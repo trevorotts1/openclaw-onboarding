@@ -50,17 +50,11 @@ JSON
     cmp -s "$CANON/TOOLS.md" "$REG/TOOLS.md" || { echo "no-create-entries"; R=1; }
     cmp -s "$CANON/TOOLS.md" "$REG3/TOOLS.md" || { echo "no-create-list"; R=1; }
     # one rulebook: a registered workspace's divergent TOOLS.md is now refreshed like any
-    # other -- master wins, the original is backed up, its unique text goes to IDENTITY.md
+    # other -- master wins, the original is backed up, its unique text goes to the archive
     cmp -s "$CANON/TOOLS.md" "$REG2/TOOLS.md" || { echo "divergent-tools-not-refreshed"; R=1; }
     grep -qF "agent own tools" "$REG2"/TOOLS.md.bak-unify-* 2>/dev/null || { echo "no-backup-of-original"; R=1; }
-    # WS20-f: the UPDATER preserves into <workspace>/identity-archive/ and never
-    # into IDENTITY.md. install.sh is not WS20's file and keeps its old target.
-    case "$SRC" in
-      update-skills.sh)
-        cat "$REG2"/identity-archive/PRESERVED.*.md 2>/dev/null | grep -qF "agent own tools" || { echo "unique-text-not-preserved"; R=1; } ;;
-      *)
-        grep -qF "agent own tools" "$REG2/IDENTITY.md" 2>/dev/null || { echo "unique-text-not-preserved"; R=1; } ;;
-    esac
+    grep -qF "agent own tools" "$REG2"/identity-archive/PRESERVED.*.md 2>/dev/null || { echo "unique-text-not-archived"; R=1; }
+    [ -e "$REG2/IDENTITY.md" ] && grep -qF "agent own tools" "$REG2/IDENTITY.md" && { echo "identity-polluted"; R=1; }
     [ -e "$UNREG/TOOLS.md" ] && { echo "unregistered-touched"; R=1; }
     cmp -s "$CANON/AGENTS.md" "$REG/AGENTS.md" || { echo "agents-not-created"; R=1; }
     cmp -s "$CANON/USER.md" "$REG/USER.md" || { echo "user-not-created"; R=1; }
@@ -69,7 +63,7 @@ JSON
     exit $R
   ) > "$D/out.txt" 2>&1
   local RC=$?
-  if [ $RC -eq 0 ]; then ok "$LABEL: AGENTS/TOOLS/USER created for entries{} and list[] workspaces; divergent TOOLS.md refreshed (backup + preserved); unregistered dir untouched"
+  if [ $RC -eq 0 ]; then ok "$LABEL: AGENTS/TOOLS/USER created for entries{} and list[] workspaces; divergent TOOLS.md refreshed (backup + archived, IDENTITY.md untouched); unregistered dir untouched"
   else bad "$LABEL: $(tr '\n' ' ' < "$D/out.txt")"; fi
 
   # fail-open: an empty canonical TOOLS.md creates nothing
