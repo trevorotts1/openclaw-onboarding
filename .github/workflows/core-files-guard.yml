@@ -23,6 +23,9 @@ on:
       - '23-ai-workforce-blueprint/scripts/test_core_agent_files.py'
       - '23-ai-workforce-blueprint/scripts/core_roster.py'
       - '23-ai-workforce-blueprint/scripts/test_core_roster.py'
+      - '23-ai-workforce-blueprint/scripts/core-company-convert.py'
+      - '23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py'
+      - 'tests/unit/core-company-roll-hook.test.sh'
       - 'shared-utils/agents-doctrine-blocks.sh'
       - 'AGENTS.md'
       - 'tests/unit/test_core14_every_agent_work_block.py'
@@ -35,8 +38,8 @@ concurrency:
 
 jobs:
   core-files:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: core-files
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -62,6 +65,26 @@ jobs:
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_agent_files.py
           python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_roster.py
           python3 -I -B tests/unit/test_core14_every_agent_work_block.py
+
+      # A1 (Trevor: "about 15 agents per box, a core group of agents not 50").
+      # Two main defects made every real box retire-pending forever: the
+      # deletion proof read `gateway call --help` (which the real 2026.12.5
+      # build does not list agents.delete in) and the delete call sent {"id"}
+      # instead of {"agentId"}. c16 proves a client box ends at 15 agents;
+      # the roll-hook test proves the updater's one call does it.
+      - name: "A1 - a client box ends at about 15 agents"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py \
+            Converter.test_c16_a_client_box_ends_at_about_fifteen_agents
+
+      - name: "A1 - the roll's one conversion call consolidates the box"
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/unit/core-company-roll-hook.test.sh
 
       - name: "Anti-vacuity - the suite goes RED on a real defect"
         shell: bash

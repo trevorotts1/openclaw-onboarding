@@ -42,12 +42,16 @@ else
   diff -u "$CANONICAL" "$ROLE_LIB" | sed 's/^/    /' | head -60
 fi
 
-# The role-library copy must carry the V2 marker pair and the LOOP: line --
+# The role-library copy must carry the CURRENT marker pair and the LOOP: line --
 # otherwise a box materialized from the role-library learns a stale shape.
-if grep -q "RESCUE_ESCALATION_BOXNAME_V3" "$ROLE_LIB"; then
-  ok "role-library copy carries the V3 marker pair (RR-002 correlation version)"
+# DEC8 N5: the version is read from the canonical template, never pinned here.
+# This guard pinned V3 and went red when RR-E15c bumped the template to V4
+# (3f0bb2e7d), so it stopped guarding parity and started guarding a number.
+_MVER="$(grep -oE '^<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->' "$CANONICAL" | head -1 | grep -oE 'V[0-9]+')"
+if [ -n "$_MVER" ] && grep -q "RESCUE_ESCALATION_BOXNAME_${_MVER}" "$ROLE_LIB"; then
+  ok "role-library copy carries the current marker pair ($_MVER)"
 else
-  bad "role-library copy is missing the V3 marker"
+  bad "role-library copy is missing the current marker${_MVER:+ (expected $_MVER)}"
 fi
 # RRX-020: the escalation section now teaches ONE command with three
 # sub-commands. Both copies must carry each of the three invocation texts

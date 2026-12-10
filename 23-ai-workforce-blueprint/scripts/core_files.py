@@ -124,12 +124,14 @@ SELF_TOP = re.compile(
 # Where the bloat comes from, with both files and the exact lines that append.
 # --check reports this; --apply never edits either file.
 CAUSE = {
-    "step": "shared-files unify (link_shared_core_files) appends a divergent "
-            "shared file's unique blocks into that agent's own IDENTITY.md",
+    "step": "shared-files unify (link_shared_core_files) used to append a divergent "
+            "shared file's unique blocks into that agent's own IDENTITY.md; ROW A15 "
+            "archives them to identity-archive/PRESERVED.<stamp>.md instead",
     "rule": "repo AGENTS.md rule N29",
-    "update-skills.sh": "Best-effort PRESERVE block, lines 3500-3581 "
-                        "(python heredoc appends '<!-- PRESERVED FROM ... -->' to IDENTITY.md)",
-    "install.sh": "the same block, lines 3034-3099 (install.sh is Trevor's; reported, never edited)",
+    "update-skills.sh": "shared-files PRESERVE block, lines 3500-3606 "
+                        "(it used to append '<!-- PRESERVED FROM ... -->' to IDENTITY.md; "
+                        "ROW A15 makes it archive to identity-archive/PRESERVED.<stamp>.md instead)",
+    "install.sh": "the same block, lines 3034-3117 (fixed the same way by ROW A15)",
     "measured_operator_mac": "dept-ai-ceo/IDENTITY.md: 386,546 characters; 13 PRESERVED "
                              "markers; 384,451 characters follow the first one",
 }
