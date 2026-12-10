@@ -29,3 +29,5 @@ This skill installs the summarize CLI and configures it to use API keys from `.e
 5. `CORE_UPDATES.md`
 6. `summarize-youtube-full.md`
 7. `summarize-youtube.skill`
+
+<!-- timing sample: harmless comment line -->
