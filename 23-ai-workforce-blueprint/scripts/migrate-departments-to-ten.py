@@ -90,6 +90,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -103,7 +104,9 @@ if str(SCRIPT_DIR) not in sys.path:
 import department_layout  # noqa: E402
 import workforce_completion as wc  # noqa: E402
 
-DIGEST_VERSIONS = (1, 2, 3)
+# Every recorded version plus the live one: the move must change no digest at
+# any version a client's evidence may carry, and the client keeps its version.
+DIGEST_VERSIONS = (1, 2, 3, wc.DIGEST_VERSION)
 # F-03 (I-05): the real command, run ONCE after all moves. No {path}: the
 # index is rebuilt for the whole store, not folder by folder, which is why the
 # old per-folder loop re-indexed the same tree N times and timed out on real
@@ -799,7 +802,7 @@ def find_conflicts(moves):
 
 
 def _tree_inventory(top):
-    """Every path under ``top`` -> ("dir",) / ("file", sha256) / ("link", target).
+    """Every path under ``top`` -> ("dir", mode) / ("file", sha256, mode) / ("link", target).
 
     Nothing is followed: a symbolic link is compared by where it points, never
     by what it points at. Anything that is not a folder, file or link is
@@ -817,13 +820,14 @@ def _tree_inventory(top):
                 if name in dirs:
                     dirs.remove(name)
             elif path.is_dir():
-                inventory[rel] = ("dir",)
+                inventory[rel] = ("dir", stat.S_IMODE(path.stat().st_mode))
             elif path.is_file():
                 digest = hashlib.sha256()
                 with open(str(path), "rb") as handle:
                     for chunk in iter(lambda: handle.read(1 << 20), b""):
                         digest.update(chunk)
-                inventory[rel] = ("file", digest.hexdigest())
+                inventory[rel] = ("file", digest.hexdigest(),
+                                  stat.S_IMODE(path.stat().st_mode))
             else:
                 inventory[rel] = ("other", str(path))
     return inventory
@@ -914,6 +918,36 @@ def check_report(departments_root, moves, reconciles, not_consolidated, repairs,
 
 
 ASIDE_INFIX = ".reconcile-"
+ASIDE_JOURNAL = ".dept-migrate-asides.json"
+
+
+def _journal_path(root):
+    return Path(root) / ASIDE_JOURNAL
+
+
+def _journal_read(root):
+    """Names of the aside folders THIS tool made and has not finished."""
+    try:
+        data = json.loads(_journal_path(root).read_text())
+        return {n for n in data if isinstance(n, str)}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _journal_write(root, names):
+    path = _journal_path(root)
+    if not names:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    with open(str(tmp), "w") as handle:
+        json.dump(sorted(names), handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(str(tmp), str(path))
 
 
 def _reconcile_one(root, move):
@@ -928,17 +962,30 @@ def _reconcile_one(root, move):
     """
     old = Path(move["from"])
     aside = old.with_name(".%s%s%d" % (old.name, ASIDE_INFIX, os.getpid()))
-    os.rename(str(old), str(aside))
+    # Write the journal BEFORE the rename: only a name listed here is ever
+    # treated as this tool's own temp folder (a client's own backup that merely
+    # looks like one is never touched).
+    owned = _journal_read(old.parent)
+    owned.add(aside.name)
+    _journal_write(old.parent, owned)
+    try:
+        os.rename(str(old), str(aside))
+    except OSError:
+        _journal_write(old.parent, owned - {aside.name})
+        raise
     differing = compare_trees(aside, move["to"])
     if differing:
         os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
         return differing
     try:
         os.symlink(move["relative_target"], str(old))
     except OSError:
         os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
         raise
     shutil.rmtree(str(aside))
+    _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
     return []
 
 
@@ -964,16 +1011,17 @@ def _aside_paths(root):
     A kill between "rename old aside" and "make the link" (or between the link
     and the removal of the identical aside copy) leaves ``.NAME.reconcile-PID``
     beside a missing or already-linked old path. The aside name is never a
-    client folder: it is this tool's own temp name, so the recovery below is the
-    only reader of it.
+    client folder ONLY when this tool's journal lists it: shape alone is never
+    proof (a client's own ``.zzz.reconcile-5`` backup is left alone).
     """
     root = Path(root)
     out = []
     if not root.is_dir():
         return out
+    owned = _journal_read(root)
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
         name = entry.name
-        if not name.startswith(".") or ASIDE_INFIX not in name:
+        if name not in owned or not name.startswith(".") or ASIDE_INFIX not in name:
             continue
         old_name = name[1:name.index(ASIDE_INFIX)]
         suffix = name[name.index(ASIDE_INFIX) + len(ASIDE_INFIX):]
@@ -1021,11 +1069,13 @@ def apply_recoveries(restores, duplicates):
         if old.exists() or old.is_symlink():
             continue
         os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
         done.append({"old": str(old), "action": "restored"})
     for item in duplicates:
         aside = Path(item["aside"])
         if aside.is_dir() and not aside.is_symlink():
             shutil.rmtree(str(aside))
+            _journal_write(aside.parent, _journal_read(aside.parent) - {aside.name})
             done.append({"old": item["old"], "action": "duplicate-removed"})
     return done
 

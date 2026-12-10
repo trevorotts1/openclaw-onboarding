@@ -1,0 +1,158 @@
+name: "core-files guard (WS19 short own files, CEO control, subagents)"
+
+# WS19 owns 23-ai-workforce-blueprint/scripts/core_files.py and test_core_files.py,
+# the shared work block (PR 4138) and the head file templates (PR 4137).
+# Nothing else runs these four files, so without this workflow they would be
+# checks that exist and can never fire (the defect unwired-checks-guard.yml
+# names). This job runs every one of them for real, and the anti-vacuity step
+# then REQUIRES the suite to go red on a real injected defect: a check that
+# cannot fail is worse than no check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '23-ai-workforce-blueprint/scripts/core_files.py'
+      - '23-ai-workforce-blueprint/scripts/test_core_files.py'
+      - '23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py'
+      - '23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py'
+      - '23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py'
+      - '23-ai-workforce-blueprint/scripts/core_agent_files.py'
+      - '23-ai-workforce-blueprint/scripts/test_core_agent_files.py'
+      - '23-ai-workforce-blueprint/scripts/core_roster.py'
+      - '23-ai-workforce-blueprint/scripts/test_core_roster.py'
+      - '23-ai-workforce-blueprint/scripts/core-company-convert.py'
+      - '23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py'
+      - 'tests/unit/core-company-roll-hook.test.sh'
+      - 'shared-utils/agents-doctrine-blocks.sh'
+      - 'AGENTS.md'
+      - 'tests/unit/test_core14_every_agent_work_block.py'
+      - '.github/workflows/core-files-guard.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  core-files:
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    name: core-files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: The own-file tool, its tests, the templates and the work block
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          python3 -I -B -m py_compile 23-ai-workforce-blueprint/scripts/core_files.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_agent_files.py
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_roster.py
+          python3 -I -B tests/unit/test_core14_every_agent_work_block.py
+
+      # A1 (Trevor: "about 15 agents per box, a core group of agents not 50").
+      # Two main defects made every real box retire-pending forever: the
+      # deletion proof read `gateway call --help` (which the real 2026.12.5
+      # build does not list agents.delete in) and the delete call sent {"id"}
+      # instead of {"agentId"}. c16 proves a client box ends at 15 agents;
+      # the roll-hook test proves the updater's one call does it.
+      - name: "A1 - a client box ends at about 15 agents"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py \
+            Converter.test_c16_a_client_box_ends_at_about_fifteen_agents
+
+      - name: "A1 - the roll's one conversion call consolidates the box"
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/unit/core-company-roll-hook.test.sh
+
+      - name: "Anti-vacuity - the suite goes RED on a real defect"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          # Copy the two scripts a defect can be injected into, mutate the copy,
+          # and require the suite (run against that copy) to fail. The checkout
+          # itself is never mutated.
+          mkdir -p "$TMP/scripts"
+          cp -R 23-ai-workforce-blueprint "$TMP/23-ai-workforce-blueprint"
+          cp -R shared-utils "$TMP/shared-utils"
+          cp -R tests "$TMP/tests"
+          cp AGENTS.md "$TMP/AGENTS.md"
+          python3 - "$TMP/23-ai-workforce-blueprint/scripts/core_files.py" <<'PY'
+          import sys
+          path = sys.argv[1]
+          source = open(path, encoding="utf-8").read()
+          old = "SHARED_NAMES = (\"AGENTS.md\", \"TOOLS.md\", \"USER.md\")"
+          if source.count(old) != 1:
+              sys.exit("self-test fixture stale: SHARED_NAMES is not in the expected shape")
+          open(path, "w", encoding="utf-8").write(
+              source.replace(old, "SHARED_NAMES = ()"))
+          print("injected: shared block set emptied, so a 380k file can never shrink")
+          PY
+          if python3 -I -B "$TMP/23-ai-workforce-blueprint/scripts/test_core_files.py" >"$TMP/out.txt" 2>&1; then
+            echo "VACUOUS SUITE: an emptied shared block set left every test green." >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          fi
+          grep -q "test_i1_380k_file_shrinks_and_keeps_own_text" "$TMP/out.txt" || {
+            echo "Suite failed, but not on the injected shrink defect:" >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          }
+          echo "  OK  the suite goes red when the shrink proof is broken"
+
+      - name: "Anti-vacuity 2 - the chain receipt carry-forward is proved"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          cp -R 23-ai-workforce-blueprint "$TMP/23-ai-workforce-blueprint"
+          cp -R shared-utils "$TMP/shared-utils"
+          cp -R tests "$TMP/tests"
+          cp AGENTS.md "$TMP/AGENTS.md"
+          python3 - "$TMP/23-ai-workforce-blueprint/scripts/core_files.py" <<'PY'
+          import sys
+          path = sys.argv[1]
+          source = open(path, encoding="utf-8").read()
+          old = "            earlier_chain = [row for row in (earlier.get(\"chain\") or [])\n                             if isinstance(row, dict)]\n            chain_changes = earlier_chain + chain_changes\n"
+          if source.count(old) != 1:
+              sys.exit("self-test fixture stale: the chain carry-forward is not in the expected shape")
+          open(path, "w", encoding="utf-8").write(source.replace(old, ""))
+          print("injected: the second --apply wipes the first run's chain rows again")
+          PY
+          if python3 -I -B "$TMP/23-ai-workforce-blueprint/scripts/test_core_files.py" >"$TMP/out.txt" 2>&1; then
+            echo "VACUOUS SUITE: a wiped chain list left every test green." >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          fi
+          grep -q "test_i4c_chain_rewritten_file_survives_apply_apply_rollback" "$TMP/out.txt" || {
+            echo "Suite failed, but not on the injected chain-wipe defect:" >&2
+            tail -30 "$TMP/out.txt" >&2
+            exit 1
+          }
+          echo "  OK  the suite goes red when the chain carry-forward is removed"

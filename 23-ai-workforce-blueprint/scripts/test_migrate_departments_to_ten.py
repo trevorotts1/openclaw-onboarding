@@ -127,7 +127,7 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
         self.assertEqual(sorted(m["specialty"] for m in receipt["moves"]),
                          ["billing", "marketing", "video"])
         self.assertEqual(receipt["embeddingHealth"]["returnCode"], 0)
-        self.assertEqual(len(receipt["digests"]["before"]), 3)
+        self.assertEqual(len(receipt["digests"]["before"]), len(set(migrate.DIGEST_VERSIONS)))
         self.assertEqual(receipt["digests"]["before"], receipt["digests"]["after"])
 
     def test_second_apply_is_a_no_op(self):
@@ -159,119 +159,6 @@ class TestMigrateDepartmentsToTen(unittest.TestCase):
         receipt = json.loads(self.receipt.read_text())
         self.assertFalse(receipt["ok"])
         self.assertTrue(receipt["refused"])
-
-
-class TestOneReceiptPerTree(unittest.TestCase):
-    """WS4-a: a per-tree receipt that an applied run never overwrites."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.base = pathlib.Path(self.tmp.name)
-        self.health = self.base / "fake_health.sh"
-        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def _tree(self, name, specialty):
-        root = self.base / name / "departments"
-        _write(root / specialty / "roles" / "one.md", "%s\n" % specialty)
-        return root
-
-    def _run(self, root, *args):
-        cmd = [sys.executable, SCRIPT, "--departments", str(root),
-               "--reindex-cmd", "true {path}", "--embedding-health-cmd",
-               "sh %s" % shlex.quote(str(self.health))] + list(args)
-        return subprocess.run(cmd, capture_output=True, text=True)
-
-    def _default(self, root):
-        return root / ".migrate-departments-to-ten.receipt"
-
-    def _stamped(self, root):
-        base = self._default(root).name
-        return sorted(p for p in root.iterdir()
-                      if p.name.startswith(base + ".") and p.is_file())
-
-    def test_a_second_run_does_not_replace_the_first_applied_receipt(self):
-        root = self._tree("one", "marketing")
-        self.assertEqual(self._run(root, "--apply").returncode, 0)
-        first_bytes = self._default(root).read_bytes()
-        first = json.loads(first_bytes)
-        self.assertEqual(self._run(root, "--apply").returncode, 0)
-        self.assertEqual(self._default(root).read_bytes(), first_bytes,
-                         "an applied receipt is never overwritten")
-        stamped = self._stamped(root)
-        self.assertEqual(len(stamped), 1, "the second run writes <name>.<stamp> beside it")
-        second = json.loads(stamped[0].read_text())
-        self.assertEqual(second["departmentsRoot"], str(root))
-        self.assertEqual(second["mode"], "apply")
-        # the receipt still rolls the tree back on its own, oldest applied first
-        out = self._run(root, "--rollback")
-        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
-        self.assertFalse((root / "marketing").is_symlink())
-        self.assertEqual(json.loads(self._default(root).read_text())["startedAt"],
-                         first["startedAt"], "the first receipt is still the one on disk")
-
-    def test_two_trees_on_one_box_keep_two_receipts_and_each_rolls_back_its_own(self):
-        first = self._tree("client-a", "marketing")
-        second = self._tree("client-b", "video")
-        # one shared --receipt would make the second tree share the first's file
-        # (main's only option for a caller that names one); no --receipt per tree
-        # is the shape the updater uses, and each tree must keep its own
-        self.assertEqual(self._run(first, "--apply").returncode, 0)
-        self.assertEqual(self._run(second, "--apply").returncode, 0)
-        self.assertEqual(json.loads(self._default(first).read_text())["departmentsRoot"], str(first))
-        self.assertEqual(json.loads(self._default(second).read_text())["departmentsRoot"], str(second))
-
-        out = self._run(first, "--rollback")
-        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertTrue((first / "marketing" / "roles" / "one.md").is_file(),
-                        "tree one rolls back to its own pre-migration layout")
-        self.assertFalse((first / "marketing").is_symlink())
-        self.assertTrue((second / "creative-media" / "video" / "roles" / "one.md").is_file(),
-                        "tree two is untouched by tree one's rollback")
-
-        out = self._run(second, "--rollback")
-        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertTrue((second / "video" / "roles" / "one.md").is_file())
-
-    def test_rollback_with_no_receipt_reads_the_oldest_applied_one(self):
-        root = self._tree("one", "marketing")
-        self.assertEqual(self._run(root, "--apply").returncode, 0)
-        self.assertEqual(self._run(root, "--apply").returncode, 0)
-        self.assertEqual(len(self._stamped(root)), 1)
-        out = self._run(root, "--rollback")
-        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertIn(str(self._default(root)), out.stderr,
-                      "rollback reads the oldest applied receipt and names it")
-        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
-
-    def test_a_refused_receipt_is_not_an_applied_run_and_may_be_replaced(self):
-        root = self._tree("one", "marketing")
-        original = migrate._apply_moves_to_copy
-
-        def broken(copy_root, moves):
-            original(copy_root, moves)
-            (pathlib.Path(copy_root) / "injected-after-move.md").write_text("x\n")
-
-        with mock.patch.object(migrate, "_apply_moves_to_copy", side_effect=broken):
-            rc = migrate.migrate(root, apply=True, reindex_cmd="true {path}",
-                                 health_cmd="sh %s" % shlex.quote(str(self.health)))
-        self.assertEqual(rc, 2)
-        refused = json.loads(self._default(root).read_text())
-        self.assertTrue(refused["refused"])
-        self.assertFalse(migrate._is_applied_receipt(refused),
-                         "a refused run never protects its receipt from being replaced")
-        out = self._run(root, "--apply")
-        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        applied = json.loads(self._default(root).read_text())
-        self.assertEqual(applied["mode"], "apply")
-        self.assertTrue(migrate._is_applied_receipt(applied))
-        self.assertEqual(self._stamped(root), [],
-                         "a refused run left no applied receipt to preserve")
-
-
 
 class TestHalfMovedTreeReconcile(unittest.TestCase):
     """A tree where the old folder and the new folder BOTH exist (a move that
@@ -497,6 +384,7 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         aside = self.root / ".marketing.reconcile-424242"
         shutil.copytree(str(old), str(aside))
         _write(aside / "roles" / "cmo.md", "the client's later edit\n")
+        (self.root / migrate.ASIDE_JOURNAL).write_text(json.dumps([aside.name]))
         before = self._snapshot()
         out = self._run("--apply")
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
@@ -505,6 +393,137 @@ class TestHalfMovedTreeReconcile(unittest.TestCase):
         self.assertEqual((aside / "roles" / "cmo.md").read_text(), "the client's later edit\n")
         self.assertEqual(self._snapshot(), before, "nothing may be moved or deleted")
 
+    def test_a_client_backup_that_looks_like_an_aside_is_never_deleted(self):
+        """B1: shape alone is not ownership; only journaled asides are this tool's."""
+        for name in (".marketing.reconcile-5", ".Zzz.reconcile-5"):
+            decoy = self.root / name
+            shutil.copytree(str(self.root / "marketing"), str(decoy))
+        # a byte-identical copy whose file mode differs is a different copy too
+        os.chmod(str(self.root / ".marketing.reconcile-5" / "roles" / "cmo.md"), 0o600)
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for name in (".marketing.reconcile-5", ".Zzz.reconcile-5"):
+            self.assertTrue((self.root / name / "roles" / "cmo.md").is_file(), name)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt.get("recovered", []), [])
+
+    def test_compare_trees_sees_a_mode_difference(self):
+        a, b = self.base / "ma", self.base / "mb"
+        for top in (a, b):
+            _write(top / "f.txt", "same\n")
+        os.chmod(str(a / "f.txt"), 0o644)
+        os.chmod(str(b / "f.txt"), 0o600)
+        self.assertEqual(migrate.compare_trees(a, b), ["f.txt (differs)"])
+
+class TestOneReceiptPerTree(unittest.TestCase):
+    """WS4-a: a per-tree receipt that an applied run never overwrites."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tree(self, name, specialty):
+        root = self.base / name / "departments"
+        _write(root / specialty / "roles" / "one.md", "%s\n" % specialty)
+        return root
+
+    def _run(self, root, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(root),
+               "--reindex-cmd", "true {path}", "--embedding-health-cmd",
+               "sh %s" % shlex.quote(str(self.health))] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def _default(self, root):
+        return root / ".migrate-departments-to-ten.receipt"
+
+    def _stamped(self, root):
+        base = self._default(root).name
+        return sorted(p for p in root.iterdir()
+                      if p.name.startswith(base + ".") and p.is_file())
+
+    def test_a_second_run_does_not_replace_the_first_applied_receipt(self):
+        root = self._tree("one", "marketing")
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        first_bytes = self._default(root).read_bytes()
+        first = json.loads(first_bytes)
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(self._default(root).read_bytes(), first_bytes,
+                         "an applied receipt is never overwritten")
+        stamped = self._stamped(root)
+        self.assertEqual(len(stamped), 1, "the second run writes <name>.<stamp> beside it")
+        second = json.loads(stamped[0].read_text())
+        self.assertEqual(second["departmentsRoot"], str(root))
+        self.assertEqual(second["mode"], "apply")
+        # the receipt still rolls the tree back on its own, oldest applied first
+        out = self._run(root, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
+        self.assertFalse((root / "marketing").is_symlink())
+        self.assertEqual(json.loads(self._default(root).read_text())["startedAt"],
+                         first["startedAt"], "the first receipt is still the one on disk")
+
+    def test_two_trees_on_one_box_keep_two_receipts_and_each_rolls_back_its_own(self):
+        first = self._tree("client-a", "marketing")
+        second = self._tree("client-b", "video")
+        # one shared --receipt would make the second tree share the first's file
+        # (main's only option for a caller that names one); no --receipt per tree
+        # is the shape the updater uses, and each tree must keep its own
+        self.assertEqual(self._run(first, "--apply").returncode, 0)
+        self.assertEqual(self._run(second, "--apply").returncode, 0)
+        self.assertEqual(json.loads(self._default(first).read_text())["departmentsRoot"], str(first))
+        self.assertEqual(json.loads(self._default(second).read_text())["departmentsRoot"], str(second))
+
+        out = self._run(first, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((first / "marketing" / "roles" / "one.md").is_file(),
+                        "tree one rolls back to its own pre-migration layout")
+        self.assertFalse((first / "marketing").is_symlink())
+        self.assertTrue((second / "creative-media" / "video" / "roles" / "one.md").is_file(),
+                        "tree two is untouched by tree one's rollback")
+
+        out = self._run(second, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((second / "video" / "roles" / "one.md").is_file())
+
+    def test_rollback_with_no_receipt_reads_the_oldest_applied_one(self):
+        root = self._tree("one", "marketing")
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(self._run(root, "--apply").returncode, 0)
+        self.assertEqual(len(self._stamped(root)), 1)
+        out = self._run(root, "--rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(str(self._default(root)), out.stderr,
+                      "rollback reads the oldest applied receipt and names it")
+        self.assertTrue((root / "marketing" / "roles" / "one.md").is_file())
+
+    def test_a_refused_receipt_is_not_an_applied_run_and_may_be_replaced(self):
+        root = self._tree("one", "marketing")
+        original = migrate._apply_moves_to_copy
+
+        def broken(copy_root, moves):
+            original(copy_root, moves)
+            (pathlib.Path(copy_root) / "injected-after-move.md").write_text("x\n")
+
+        with mock.patch.object(migrate, "_apply_moves_to_copy", side_effect=broken):
+            rc = migrate.migrate(root, apply=True, reindex_cmd="true {path}",
+                                 health_cmd="sh %s" % shlex.quote(str(self.health)))
+        self.assertEqual(rc, 2)
+        refused = json.loads(self._default(root).read_text())
+        self.assertTrue(refused["refused"])
+        self.assertFalse(migrate._is_applied_receipt(refused),
+                         "a refused run never protects its receipt from being replaced")
+        out = self._run(root, "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        applied = json.loads(self._default(root).read_text())
+        self.assertEqual(applied["mode"], "apply")
+        self.assertTrue(migrate._is_applied_receipt(applied))
+        self.assertEqual(self._stamped(root), [],
+                         "a refused run left no applied receipt to preserve")
 
 class TestGeneralFolderAndLister(unittest.TestCase):
     """WS4 Part B items 1 to 4: General is a real folder, and the one lister."""
@@ -653,6 +672,5 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         loose = self.root / "governing-personas.md"
         self.assertTrue(loose.is_file() and not loose.is_symlink())
         self.assertEqual(loose.read_text(), "governs\n")
-
-
-if __name__ == "__main__":   unittest.main()
+if __name__ == "__main__":
+    unittest.main()

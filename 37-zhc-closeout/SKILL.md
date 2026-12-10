@@ -1,6 +1,6 @@
 ---
 name: zhc-closeout
-version: "v13.2.27"
+version: "v13.2.33"
 description: Delivers the full ZeroHumanWorkforce closeout experience — KIE.ai infographics, Veo celebration video, 9-section Notion page tree, 7-message Telegram sequence, Command Center fire, and n8n wire-up. Every deliverable must pass the 8.5 quality gate before delivery.
 ---
 
@@ -183,7 +183,7 @@ The H3 routes use their own prompt file, `templates/minimax-h3-prompt.txt` (abou
 
 Three field rules that a name-only switch breaks, all handled in the script: H3 takes `duration` as a whole number (Gemini Omni requires a string), H3 takes `resolution` `768P` or `2K` (we send `768P`), and `aspect_ratio` is `16:9`.
 
-**Sound (decision 4).** The registry records no native audio for the H3 text and image routes and "audio input driving" for the reference route, so the film is silent unless a clip is supplied. Set `ZHC_CELEBRATION_AUDIO_URL` to one short celebration clip (15 seconds or less, public URL or on-disk path); it is uploaded like the images and passed through `reference_audio_urls`. An over-long or unusable clip is dropped with a warning rather than failing the video.
+**Sound (decision 4).** The registry records no native audio for the H3 text and image routes and "audio input driving" for the reference route, so the film is silent unless a clip is supplied. Set `ZHC_CELEBRATION_AUDIO_URL` to one short celebration clip (15 seconds or less, public URL or on-disk path); it is uploaded like the images and passed through `reference_audio_urls`. An over-long or unusable clip is dropped with a warning rather than failing the video. **Supplied sound when the render is silent:** `scripts/ensure-celebration-sound.sh` measures the produced MP4 (no audio stream, or peak at/below -50 dB) and, only when it is silent, muxes the bundled `assets/celebration-clip.mp3` under the picture — video copied, never re-encoded. `run-closeout.sh` calls it before every send (stage one, stage two, `--redeliver`), so an old silent film is fixed at zero cost. An audible film is never touched; a silent film that cannot be given sound is logged as an error and never reported as having sound.
 
 Override via env var `ZHC_CELEBRATION_VIDEO_MODEL`. When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to `veo3_fast` — the pre-DEC6 behaviour, unchanged:
 
@@ -219,6 +219,8 @@ The renderer lives in `templates/workforce-org-chart/`. See its README for detai
 | `scripts/generate-celebration-video.sh` | KIE.AI celebration video (primary `minimax-h3/reference-to-video`; fallbacks `minimax-h3/text-to-video`, then `gemini-omni-video`) |
 | `scripts/create-notion-closeout.sh` | Notion API page-tree creation |
 | `scripts/send-telegram-celebration.sh` | 7-message Telegram delivery |
+| `scripts/ensure-celebration-sound.sh` | Measures the produced film; supplies the bundled clip when it is silent (video copied) |
+| `assets/celebration-clip.mp3` | The supplied 8 s celebration clip (inside the H3 15 s reference-audio limit) |
 | `scripts/send-operator-summary.sh` | Success-path operator Telegram summary with LINKS to every delivered artifact (via OpenClaw gateway; opt-in `env.vars.OPERATOR_ESCALATION_CHAT_ID`, back-compat `ZHC_OPERATOR_CHAT_ID` — NO hardcoded default; skips send when unset). Idempotent. |
 | `scripts/upload-ghl-media.sh` | Conditional GHL media-library upload of the closeout media (Version 2021-07-28, LOCATION PIT only). Skips gracefully if GHL/Convert-and-Flow + a working PIT are absent. |
 | `templates/infographic-1-prompt.md` | Structure infographic prompt template |

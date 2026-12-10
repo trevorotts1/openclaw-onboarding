@@ -3814,6 +3814,68 @@ for _eaw_candidate in "${ONBOARDING_DIR:-}/shared-utils/agents-doctrine-blocks.s
 done
 unset _eaw_candidate
 
+# PLAIN_STOP_MESSAGE_V1 (G8, Trevor 2026-12-06): the fifth-grade rule — every
+# client-visible stop is ONE four-part message in plain words; never a reason
+# code, an error line or a file name. The rule lives in the repo's AGENTS.md at
+# :1515, but NOTHING copied it onto a box: the canonical stamper
+# (stamp_plain_stop_message in shared-utils/agents-doctrine-blocks.sh) had no
+# caller in any install or update step. apply-fleet-standards.sh is the one
+# AGENTS.md writer run from BOTH install.sh and update-skills.sh, so the stamp
+# belongs here. Same sourced-from-canonical, inline-fallback-when-absent pattern
+# as FULL_CONTEXT_HANDOFF_V1 above, so an older bundle is never left unstamped.
+PLAIN_STOP_MESSAGE_MARKER="<!-- PLAIN_STOP_MESSAGE_V1 -->"
+
+if grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE"; then
+  echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 already present in $AGENTS_FILE — no-op"
+else
+  _psm_stamped=0
+  for _psm_candidate in "${ONBOARDING_DIR:-}/shared-utils/agents-doctrine-blocks.sh" \
+                        "${_FS_SCRIPT_DIR:-}/../shared-utils/agents-doctrine-blocks.sh" \
+                        "$OC_ROOT/skills/shared-utils/agents-doctrine-blocks.sh"; do
+    if [ -f "$_psm_candidate" ]; then
+      if ( . "$_psm_candidate"; declare -F stamp_plain_stop_message >/dev/null 2>&1 && stamp_plain_stop_message "$AGENTS_FILE" ) && grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE"; then
+        _psm_stamped=1
+      fi
+      break
+    fi
+  done
+  if [ "$_psm_stamped" -eq 0 ]; then
+    # Canonical stamper absent (older bundle) — append the same body inline.
+    if [ -s "$AGENTS_FILE" ] && [ -n "$(tail -c 1 "$AGENTS_FILE" 2>/dev/null)" ]; then
+      printf '\n' >> "$AGENTS_FILE"
+    fi
+    cat >> "$AGENTS_FILE" <<'PSMEOF'
+<!-- PLAIN_STOP_MESSAGE_V1 -->
+## PLAIN_STOP_MESSAGE_V1 — the fifth-grade rule for every skill (operator directive, Trevor Otts, 2026-12-06)
+When a rule or a problem stops work, the client is never left with a reason code, an error line or a file name. Every skill that tells a client it stopped sends ONE four-part message, in fifth-grade words:
+
+1. **What happened** — the fact, with the real numbers when there are any.
+2. **Why it matters** — whose side it is on: what it saves the client, or what it protects them from.
+3. **Best next step:** — the exact reply or button the client gives.
+4. **One or two other choices** — each with its exact reply.
+
+The message always ends with something the client can do ("Tell support" counts). When the agent fixes it alone the message ends "Nothing for you to do." — the client is told once and asked nothing.
+
+**Checker limits (all four must hold):** sentences of 15 words or fewer; reading grade 6 or lower (Flesch-Kincaid); never a reason code, a file path, a web request or a command; never the words SOP, gateway, runtime, schema, migration, token, dispatch, lease, sovereign, triad, persona, QC, PATCH, npm, backlog.
+
+Rules:
+- Codes, paths and raw details stay in operator logs, receipts, `--json` and `client_explanations` fields. They NEVER reach the client.
+- A stop a client cannot act on (content-band repair, contract schema, a retry the agent makes) still gets a message — plain, once, ending "Nothing for you to do."
+- A skill keeps one row per code it can emit in a client-message table beside its references, and a test proving every client-facing code has a row that passes the checker.
+- The format and the checker live in `shared-utils/plain_stop.py` (`format_stop`, `check`, `load_table`, `message_for`); `python3 shared-utils/plain_stop.py check "<text>"` checks any message.
+- Skill 75's four-part rule is this rule, now fleet-wide. Skill 83's `launcher_core/stop_explain.py` obeys the same four parts and limits.
+
+---
+
+PSMEOF
+    echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 injected into $AGENTS_FILE (inline body; canonical stamper not in this bundle)"
+  else
+    echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 stamped from canonical agents-doctrine-blocks.sh"
+  fi
+  unset _psm_stamped
+fi
+unset _psm_candidate
+
 if [ "$OC_ROOT" = "/data/.openclaw" ]; then
   chown "$OC_USER:$OC_USER" "$AGENTS_FILE" 2>/dev/null || true
 fi
@@ -4204,7 +4266,7 @@ fi
 # strictly required for THIS change to propagate -- it is done anyway so the
 # faster "replace" path (rather than the heading-regex "upgrade" fallback)
 # stays the steady-state path on every future roll, not a permanent detour.
-RESCUE_ESC_MARKER="<!-- RESCUE_ESCALATION_BOXNAME_V3 -->"
+# ponytail: marker version read from template in ESCPY below; no shell copy.
 RESCUE_ESC_TPL="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/rescue-escalation-section.md.tpl"
 
 if [ ! -f "$AGENTS_FILE" ]; then
@@ -4248,12 +4310,22 @@ tpl_path = os.environ["RESCUE_TPL"]
 
 # RR-002 compatibility versioning: V2 -> V3 adds the canonical correlation
 # fields (incident_id / operation_id / attempt_id / result_digest / runtime_id)
-# to the resolution protocol. A box still carrying V2 is NOT matched by this
-# START/END pair, so it takes the `upgrade` branch below -- whose stale-marker
-# regex consumes the V2 opening tag (any V\d+) and re-renders the section, so
-# the migration is one roll and leaves no orphaned older marker behind.
-START = "<!-- RESCUE_ESCALATION_BOXNAME_V3 -->"
-END   = "<!-- END RESCUE_ESCALATION_BOXNAME_V3 -->"
+# to the resolution protocol. A box still carrying an OLDER version is NOT
+# matched by this START/END pair, so it takes the `upgrade` branch below --
+# whose stale-marker regex consumes the older opening tag (any V\d+) and
+# re-renders the section, so the migration is one roll and leaves no orphaned
+# older marker behind.
+#
+# DEC8 N5: the marker version is READ FROM THE TEMPLATE, never hardcoded here.
+# The Dec 6 RR-E15c change bumped the template V3 -> V4 (commit 3f0bb2e7d) and
+# updated only the two .tpl files, leaving this pair pinned to V3. On a box
+# already carrying V4 the START lookup then missed, the `upgrade` branch ran
+# instead of `replace`, and -- because that branch's boundary stops at the next
+# "## " heading -- every roll re-appended the template's tail after the END
+# marker. Measured on that code: one roll took the file from 1 copy of the tail
+# to 2, a second roll to 3, and it never reported `noop`. Reading the pair out
+# of the template that is actually being rendered makes a template bump carry
+# its own stamper (tests/unit/dec8-n5-apply-fleet-standards-marker.test.sh).
 # R7: a box still carrying the V1 marker pair falls through to the "upgrade"
 # (bare heading) branch below on its first V2 roll -- it is not matched by
 # the V2 START/END pair above, so `si == -1`, and the code takes the
@@ -4266,6 +4338,14 @@ try:
     tpl = open(tpl_path, encoding="utf-8").read()
 except Exception:
     print("error"); raise SystemExit(0)
+
+_marker_versions = re.findall(r"<!--\s*(END\s+)?RESCUE_ESCALATION_BOXNAME_V(\d+)\s*-->", tpl)
+_starts = [_v for _end, _v in _marker_versions if not _end]
+_ends = [_v for _end, _v in _marker_versions if _end]
+if len(_starts) != 1 or len(_ends) != 1 or _starts != _ends:
+    print("error"); raise SystemExit(0)
+START = "<!-- RESCUE_ESCALATION_BOXNAME_V%s -->" % _starts[0]
+END   = "<!-- END RESCUE_ESCALATION_BOXNAME_V%s -->" % _ends[0]
 
 # --- locate the block we own -------------------------------------------------
 # Preferred: the marker pair (previous stamp, or a per-box propagation that
@@ -4504,6 +4584,32 @@ if [ -f "$_BP_LIB" ]; then
   unset _BP_MODE
 fi
 unset _BP_LIB
+
+# ─── 5z. Operator-box notes into the core files the agents actually LOAD ─────
+# ROW-Q6 (DEC8 order Q6, audit P10#59). The Eddie's-Mac-mini section was written
+# by hand into <root>/workspace/AGENTS.md + TOOLS.md, a folder no agent on this
+# box loads (agents.defaults.workspace is elsewhere), so 67 of 70 agents had
+# zero lines about it and a wipe would remove it again. The driver refuses on
+# anything that is not the operator box (OPERATOR_BOX=1 in the box's own
+# secrets env), so a client box is a no-op and can never receive this content.
+# Advisory: never fails the run.
+_OCN_SCRIPT=""
+for _ocn_candidate in "${ONBOARDING_DIR:-}/scripts/operator-core-notes.sh" \
+                     "${_FS_SCRIPT_DIR:-}/../scripts/operator-core-notes.sh" \
+                     "$OC_ROOT/skills/scripts/operator-core-notes.sh" \
+                     "$OC_ROOT/scripts/operator-core-notes.sh" \
+                     "${OC_SKILLS_DIR:-$OC_ROOT/skills}/../scripts/operator-core-notes.sh"; do
+  if [ -f "$_ocn_candidate" ]; then _OCN_SCRIPT="$_ocn_candidate"; break; fi
+done
+if [ -n "$_OCN_SCRIPT" ]; then
+  _OCN_OUT="$(OC_SKILLS_DIR="${OC_SKILLS_DIR:-$OC_ROOT/skills}" bash "$_OCN_SCRIPT" --apply 2>&1)" || true
+  _OCN_VERDICT="$(printf '%s\n' "$_OCN_OUT" | grep -m1 '^OPERATOR-NOTES:' || true)"
+  echo "[apply-fleet-standards] ${_OCN_VERDICT:-(operator notes: no verdict)}"
+  unset _OCN_OUT _OCN_VERDICT
+else
+  echo "[apply-fleet-standards] operator-core-notes.sh not in this bundle — operator notes not stamped"
+fi
+unset _OCN_SCRIPT _ocn_candidate
 
 echo ""
 echo "[apply-fleet-standards] DONE"

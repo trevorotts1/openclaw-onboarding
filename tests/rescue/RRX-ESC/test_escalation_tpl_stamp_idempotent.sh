@@ -51,7 +51,11 @@ bash "$STAMPER" "${STAMP_ARGS[@]}" > "$WORK/stamp2.out" 2>&1
 RC2=$?
 [ "$RC1" -eq 0 ] && ok "stamper first run exits 0" || bad "stamper first run exits $RC1: $(tail -1 "$WORK/stamp1.out")"
 [ "$RC2" -eq 0 ] && ok "stamper second run exits 0" || bad "stamper second run exits $RC2: $(tail -1 "$WORK/stamp2.out")"
-N_START="$(grep -cF '<!-- RESCUE_ESCALATION_BOXNAME_V3 -->' "$AGENTS" 2>/dev/null || true)"
+# DEC8 N5: read the marker version from the template, never pin it here (this
+# file pinned V3 and went red when RR-E15c bumped the template to V4).
+VER="$(grep -oE '^<!-- RESCUE_ESCALATION_BOXNAME_V[0-9]+ -->' "$TPL" | head -1 | grep -oE 'V[0-9]+')"
+[ -n "$VER" ] || { echo "FATAL: $TPL carries no marker"; exit 2; }
+N_START="$(grep -cF "<!-- RESCUE_ESCALATION_BOXNAME_${VER} -->" "$AGENTS" 2>/dev/null || true)"
 [ "${N_START:-0}" = "1" ] && ok "stamper rendered exactly one marked section" || bad "stamper produced ${N_START:-0} marked sections, expected 1"
 grep -qF 'Example Client Co' "$AGENTS" && ok "stamper rendered the client label" || bad "client label missing after the stamper"
 grep -qF 'example-agent' "$AGENTS" && ok "stamper rendered the agent name" || bad "agent name missing after the stamper"
@@ -72,7 +76,7 @@ SHA2="$(shasum -a 256 "$AGENTS" | awk '{print $1}')"
   || bad "second fleet-roll run changed the file (before=$SHA1 after=$SHA2)"
 [ "$VERDICT2" = "noop" ] && ok "second fleet-roll run reports noop" \
   || bad "second fleet-roll run reported '$VERDICT2', expected noop"
-N_START2="$(grep -cF '<!-- RESCUE_ESCALATION_BOXNAME_V3 -->' "$AGENTS" 2>/dev/null || true)"
+N_START2="$(grep -cF "<!-- RESCUE_ESCALATION_BOXNAME_${VER} -->" "$AGENTS" 2>/dev/null || true)"
 [ "${N_START2:-0}" = "1" ] && ok "still exactly one marked section after both writers" || bad "${N_START2:-0} marked sections after both writers, expected 1"
 grep -qF 'Example Client Co' "$AGENTS" && ok "client label still present after both writers" || bad "client label lost by the fleet-roll block"
 grep -qF 'example-agent' "$AGENTS" && ok "agent name still present after both writers" || bad "agent name lost by the fleet-roll block"
