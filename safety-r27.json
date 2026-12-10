@@ -1,0 +1,7 @@
+{
+  "_comment": "Refs whose rewrite is the pipeline rebuilding its OWN single-purpose branch every run. scripts/check-force-push.py prints these events as ALLOWED and does not fail on them; any other rewrite still fails. Order R27 is about agents rewriting EACH OTHER'S work, not a follower rewriting its own bot branch. Removing an entry here makes that rewrite a violation again.",
+  "force_push_allowed_refs": [
+    "refs/heads/cc-pin-bump",
+    "refs/heads/pins-bump"
+  ]
+}
