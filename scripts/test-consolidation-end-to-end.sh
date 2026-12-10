@@ -353,6 +353,12 @@ ids = set(cards)
 # no folder of its own. Derived from the map so the number can never rot.
 expected = {department_groups.department_of(specialty)
             for card in cards.values() for specialty in card.get("specialties", [])}
+# WS4 Part B item 1 (Dec 8 orders): General is a real department folder and
+# General Task lives inside it, so a migrated tree carries `general` beside the
+# ten physical homes. Keep the set strict otherwise: anything else is still a
+# failure.
+if any(card.get("id") == "general" for card in cards.values()):
+    expected.add("general")
 real = {p.name for p in root.iterdir() if p.is_dir() and not p.is_symlink()}
 assert real == expected, (
     "expected one real folder per physical department home (%s), got: %s"
