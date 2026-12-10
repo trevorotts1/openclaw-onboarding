@@ -96,7 +96,7 @@ ALLOWLIST=(
   "tests/unit/one-front-door-full-path.test.sh"                   # asserts the shim stays DELETED (OCT4 issue #10)
   "tests/unit/wfc-box-version-report.test.sh"                    # fixture writes a fake $HOME/.openclaw/scripts/update-skills.sh (the box-side path), not a call to the repo path
   "tests/unit/fleet-refresh-roll-safety.test.py"                 # asserts the cron heal repoints the legacy URL away
-  "tests/unit/wfc-box-version-report.test.sh"                   # fixture writes legacy path as box-state data, never runs it (merged main red fix)
+  "tests/unit/wfc-box-version-report.test.sh"                     # fixture writes a stale legacy updater COPY to prove STALE-by-mtime reporting; never runs it (O10)
   "update-skills.sh"                                              # root script's own self-heal + LEGACY_UPDATER_PATH_FRAGMENT
 )
 

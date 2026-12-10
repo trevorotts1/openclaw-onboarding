@@ -51,13 +51,15 @@ intent (one canonical source, zero drift) and the runtime's boundary rule.
 | `AGENTS.md` | **SHARED** (one canonical source per box) | real file, byte-identical copy of `CANON_DIR/AGENTS.md` |
 | `TOOLS.md` | **SHARED** (one canonical source per box) | real file, byte-identical copy of `CANON_DIR/TOOLS.md` |
 | `USER.md` | **SHARED** (one canonical source per box) | real file, byte-identical copy of `CANON_DIR/USER.md` |
-| `IDENTITY.md` | **per-agent** (own real file) | the agent's own file — never touched* |
+| `IDENTITY.md` | **per-agent** (own real file) | the agent's own file — never touched |
 | `SOUL.md` | **per-agent** (own real file) | the agent's own file — never touched |
 | `MEMORY.md` | **per-agent** (own real file) | the agent's own file — never touched |
 | `HEARTBEAT.md` | **per-agent** (own real file) | the agent's own file — never touched |
 
-\* `IDENTITY.md` is only ever **added to**, never overwritten — see *Backups &
-content preservation* below.
+`IDENTITY.md` is **never written** by the sync (ROW A15, 2026-12-09: it used
+to be appended to, and 70 of 70 files grew to a median 380,000 characters,
+above OpenClaw's 200,000 cut). Unique text is archived beside the agent
+instead — see *Backups & content preservation* below.
 
 A copy means the canonical edit propagates only on the **next**
 `install.sh` / `update-skills.sh` run, not instantly like a symlink would —
@@ -172,23 +174,25 @@ replace an EXISTING drifted file still fails the step, as before.
 workspace gets the box's `USER.md` like every other registered agent. That is
 the owner's rule (one rulebook for every agent); it is not an oversight.
 
-**Department-specific content goes in that department's `IDENTITY.md`, never in
+**Department-specific content goes in that department's own files, never in
 `AGENTS.md`, `TOOLS.md` or `USER.md`.** Hand edits to a department copy are
 overwritten on the next roll (the original is kept in `.bak-unify-<ts>`, newest
 `UNIFY_BAK_KEEP`). On the first sync of a drifted copy, any block the master
-does not already contain is appended to that department's own `IDENTITY.md`.
+does not already contain (and that is not itself a copy of another shared
+file) is archived in that department's own
+`identity-archive/PRESERVED.<stamp>.md`, never appended to `IDENTITY.md`.
 That is how the two department-specific role-library tool files
 (`templates/role-library/presentations/TOOLS.md` and
 `templates/role-library/rescue-rangers/TOOLS.md`) behave: a freshly scaffolded
 department starts with that file as its `TOOLS.md`, the next sync replaces it
-with the master and the whole of its unique content is preserved in the
-department's `IDENTITY.md` (41 and 18 unique blocks; proven by
+with the master and the whole of its unique content is archived beside the
+department (67 and 18 unique blocks; proven by
 `tests/unit/shared-core-entries-sync.test.sh` case S9). The owner wants ONE
 rulebook, so the template stays as the starting point and the master wins on
 the roll. Text that names a department (for example the Persona Operating
 Protocol, which carries the department's folder name) belongs in that
-department's `IDENTITY.md`, never in the master `AGENTS.md`, which reaches every
-agent on the box.
+department's own files or its specialty folders, never in the master
+`AGENTS.md`, which reaches every agent on the box.
 
 ## Nested workflow agent exemption
 
@@ -284,20 +288,26 @@ whose content **differs** from canonical, the unifier:
    It prints the count reclaimed, honours `UNIFY_BAK_KEEP`, and touches
    nothing but timestamped `.bak-unify` backups.
 
-2. **Preserves unique content**: any block in the agent's file that is **not
-   already present** in `CANON_DIR/<file>` is **appended** (additive only) to
-   that agent's **own `IDENTITY.md`**, under a guarded marker:
+2. **Archives unique content beside the agent, never in `IDENTITY.md`** (ROW
+   A15, 2026-12-09). A block of the agent's file is kept only when it is
+   **not a copy of a block of ANY of the box's shared `AGENTS.md`, `TOOLS.md`
+   or `USER.md`** — a copy of the rulebook is not identity. What truly remains
+   is written to `<workspace>/identity-archive/PRESERVED.<stamp>.md`, under a
+   guarded marker:
 
    ```
    <!-- PRESERVED FROM <agent> <file> (unification <timestamp>) blocks=<hashes> -->
    ```
 
-   (If the agent has no `IDENTITY.md`, one is created.) This guarantees no
-   agent-specific notes are lost when its file is overwritten with the shared
-   content. Each block is keyed by its own hash, listed in the marker's
-   `blocks=` field: a LATER, different drift of the same file is appended too,
-   and a block already preserved (by hash or by its text) is never appended
-   twice, so repeat runs add nothing.
+   `IDENTITY.md` is **never** opened for append or create by this step. The
+   `identity-archive/` folder sits beside the agent's own content, not inside
+   it. Each block is keyed by its own hash, listed in the marker's `blocks=`
+   field: a LATER, different drift of the same file is archived too, and a
+   block already preserved (by hash, by its text, or in an earlier archive
+   file) is not written twice. WS19's `core_files.py` keeps `IDENTITY.md` at
+   most 1,200 characters, head `SOUL.md` 1,800, CEO `SOUL.md` 3,000 outside
+   its CEO rule block and a new head's `MEMORY.md` 1,500, so the bootstrap
+   loads quickly (spec WS19/WS20, order row A15).
 3. **Overwrites** the file with a real-file copy of `CANON_DIR/<file>` — never
    a symlink — and **verifies the write by content hash** before counting it
    as a success.
