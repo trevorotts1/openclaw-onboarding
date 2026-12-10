@@ -24,7 +24,8 @@ test('registers before_tool_call, after_tool_call, session resets and the read_s
   for (const n of ['before_tool_call', 'after_tool_call', 'session_start', 'session_end', 'after_compaction']) assert.ok(names.includes(n), n);
   const before = api.calls.on.find((c) => c.name === 'before_tool_call');
   assert.deepEqual(before.opts.matcher, TOOL_MATCHER);
-  assert.ok(TOOL_MATCHER.includes('read') && TOOL_MATCHER.includes('exec') && TOOL_MATCHER.includes('bash'));
+  assert.ok(TOOL_MATCHER.includes('read') && TOOL_MATCHER.includes('exec'));
+  for (const bad of ['bash', 'exec_command', 'apply-patch', 'Write', 'Edit', 'agent']) assert.ok(!TOOL_MATCHER.includes(bad), bad);
   assert.equal(api.calls.tools.length, 1);
   assert.equal(api.calls.tools[0].opts.name, 'read_skill');
   assert.equal(api.calls.tools[0].factory({ sessionKey: 'x' }).name, 'read_skill');

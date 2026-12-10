@@ -15,7 +15,7 @@ export * from './read-skill.js';
 export * from './receipts.js';
 export * from './shell-parse.js';
 
-export const TOOL_MATCHER = ['read', 'exec', 'bash'];
+export const TOOL_MATCHER = ['read', 'exec'];
 const PLUGIN_ID = 'full-read-guard';
 
 export function register(api: any): Guard | null {
