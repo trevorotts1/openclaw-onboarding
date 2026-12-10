@@ -6933,5 +6933,33 @@
     ]
    }
   }
+ },
+ {
+  "name": "run-record-guard",
+  "was": "run-record-guard.yml",
+  "script": "scripts/ci/fast-guards.d/run-record-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/run_record.py",
+     "tests/unit/test_run_record.py",
+     "scripts/ci/fast-guards.d/run-record-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/run_record.py",
+     "tests/unit/test_run_record.py",
+     "scripts/ci/fast-guards.d/run-record-guard.sh"
+    ]
+   }
+  }
  }
 ]
