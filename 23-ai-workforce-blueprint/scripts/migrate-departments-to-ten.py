@@ -104,7 +104,9 @@ if str(SCRIPT_DIR) not in sys.path:
 import department_layout  # noqa: E402
 import workforce_completion as wc  # noqa: E402
 
-DIGEST_VERSIONS = (1, 2, 3)
+# Every recorded version plus the live one: the move must change no digest at
+# any version a client's evidence may carry, and the client keeps its version.
+DIGEST_VERSIONS = (1, 2, 3, wc.DIGEST_VERSION)
 # F-03 (I-05): the real command, run ONCE after all moves. No {path}: the
 # index is rebuilt for the whole store, not folder by folder, which is why the
 # old per-folder loop re-indexed the same tree N times and timed out on real
