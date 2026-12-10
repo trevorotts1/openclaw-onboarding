@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -76,6 +77,7 @@ def save(path, value):
     os.replace(tmp, path)
 
 args = sys.argv[1:]
+NO_DELETE = os.environ.get("STUB_NO_DELETE") == "1"
 if args[:2] == ["gateway", "call"] and len(args) >= 3 and args[2] == "--help":
     # The real build (OpenClaw 2026.12.5) prints usage only: no method names,
     # while still offering `openclaw agents delete` (handled below).
@@ -86,6 +88,11 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
     if method == "health":
         print("{'ok': true}")
         raise SystemExit(0)
+    if method == "agents.delete" and NO_DELETE:
+        print(json.dumps({"ok": False, "error": {
+            "type": "gateway_request_error", "code": "INVALID_REQUEST",
+            "message": "unknown method: agents.delete", "retryable": False}}))
+        raise SystemExit(1)
     if method == "agents.delete":
         params = json.loads(args[args.index("--params") + 1])
         if not isinstance(params, dict) or "agentId" not in params:
@@ -322,8 +329,11 @@ class Converter(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def copy_tree(self, name):
+        # ponytail: unique dst per call — two c15 tests share the "c15" name and
+        # collided on re-run (FileExistsError in wfc-consolidation-guard).
         dst = self.tmp / name / ".openclaw"
-        shutil.rmtree(dst.parent, ignore_errors=True)  # two tests share a name
+        if dst.exists():
+            dst = self.tmp / (name + "-" + uuid.uuid4().hex[:8]) / ".openclaw"
         shutil.copytree(self.base, dst)
         return dst
 
@@ -727,6 +737,31 @@ class Converter(unittest.TestCase):
         self.assertEqual(self.bindings(root), before_bindings)
 
 
+    # ── c15a (A17) ──────────────────────────────────────────────────────────
+    def test_c15a_convert_records_the_kept_agents_in_the_receipt(self):
+        """A17: the three named agents kept for one release leave a record.
+
+        Check A3 (consolidation-proof.py) reads the receipt's ``kept`` field. The
+        only phase 3.0 uses is ``--apply --phase convert``, so if that phase does
+        not write ``kept`` the rule cannot be proven from the box it ran on.
+        """
+        root = self.copy_tree("c15a")
+        self.set_jobs(self.jobs())
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((root / "workspace" /
+                              ".core-company-convert.receipt.json").read_text())
+        kept = {row.get("id"): row for row in receipt.get("kept") or []
+                if row.get("kind", "agent") == "agent"}
+        for agent_id in ("dept-presentations", "dept-podcast",
+                         "dept-master-orchestrator"):
+            self.assertIn(agent_id, kept, "the kept agent has no receipt row")
+            self.assertEqual(kept[agent_id].get("reason"), "kept by name")
+            # Kept means kept: it is still registered and not on the fold list.
+            self.assertIn(agent_id, self.entries(root))
+            self.assertNotIn(agent_id, [r.get("id") for r in receipt["retired"]])
+        self.assertEqual(len([k for k in kept if k in (
+            "dept-presentations", "dept-podcast", "dept-master-orchestrator")]), 3)
     # ── c16 (A1) ────────────────────────────────────────────────────────────
     def test_c16_a_client_box_ends_at_about_fifteen_agents(self):
         """A1: "about 15 agents per box, a core group of agents not 50".
