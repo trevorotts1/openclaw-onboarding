@@ -10,8 +10,8 @@ on:
 
 jobs:
   wfc-consolidation-guard:
-    # Batch pull requests run only the required checks (Trevor order 2026-11-13).
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: wfc-consolidation-guard
     runs-on: ubuntu-latest
     steps:
@@ -96,7 +96,7 @@ jobs:
   # finalises it, migrates it, and asserts plan section 7. The guard job runs the
   # repo-level bar: zero-loss, alias, catalog, guide, index and duplicate checks.
   wfc-consolidation-e2e:
-    if: ${{ !startsWith(github.head_ref, 'batch/') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: wfc-consolidation-e2e
     runs-on: ubuntu-latest
     env:
