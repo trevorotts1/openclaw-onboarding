@@ -58,22 +58,6 @@ if [ "${FORCE:-0}" != "1" ] && [ -f "$LEDGER" ] && [ -s "$LEDGER" ]; then
   fi
 fi
 
-# ── Owner chat: the existing operator-rejecting resolver, never a raw env read ─
-RESOLVER="$SCRIPT_DIR/../../shared-utils/resolve-owner-chat.sh"
-if [ ! -f "$RESOLVER" ]; then RESOLVER="$SCRIPT_DIR/../../../shared-utils/resolve-owner-chat.sh"; fi
-if [ ! -f "$RESOLVER" ]; then
-  echo "[send-dashboard-link] FATAL: shared-utils/resolve-owner-chat.sh not found." >&2
-  exit 4
-fi
-# shellcheck source=/dev/null
-source "$RESOLVER"
-CHAT_ID="$(resolve_owner_chat_id || true)"
-if [ -z "$CHAT_ID" ]; then
-  echo "[send-dashboard-link] FAILED: no non-operator owner chat could be resolved. Nothing sent." >&2
-  exit 4
-fi
-MASKED="…${CHAT_ID: -4}"
-
 # ── Locate the Command Center checkout (it owns the sign-in tool) ────────────
 find_cc_dir() {
   local cand cwd
@@ -98,13 +82,118 @@ for n in ("blackceo-command-center","mission-control","command-center"):
   return 1
 }
 CC_DIR="$(find_cc_dir || true)"
+
+# ── Owner chat: the existing operator-rejecting resolver, never a raw env read ─
+RESOLVER="$SCRIPT_DIR/../../shared-utils/resolve-owner-chat.sh"
+if [ ! -f "$RESOLVER" ]; then RESOLVER="$SCRIPT_DIR/../../../shared-utils/resolve-owner-chat.sh"; fi
+if [ ! -f "$RESOLVER" ]; then
+  echo "[send-dashboard-link] FATAL: shared-utils/resolve-owner-chat.sh not found." >&2
+  exit 4
+fi
+# shellcheck source=/dev/null
+source "$RESOLVER"
+CHAT_ID="$(resolve_owner_chat_id || true)"
+OWNER_IS_OPERATOR=0
+if [ -z "$CHAT_ID" ]; then
+  # H9 (WS21-c): on the OPERATOR's own box the owner IS the operator, so the
+  # operator-rejecting resolver can never answer and the tool refused forever.
+  # The spec's rule: when the box's registration is `self` and the only owner
+  # chat is the operator's, send to that owner chat. Every condition is a
+  # POSITIVE proof; a missing marker is never an operator box (the fleet's own
+  # rule, emergency_owner.py). Client boxes are unchanged: no marker, or a
+  # client-kind registration, or a non-operator owner record -> refuse as today.
+  # No Command Center checkout => no registration to read => today's refusal,
+  # with today's exit code and today's message order (the CC-missing exit
+  # below stays exactly where it was).
+  _OPERATOR_PROVEN=0
+  if [ -n "$CC_DIR" ]; then
+    if [ -f "$OPENCLAW_ROOT/.operator-is-owner" ]; then _OPERATOR_PROVEN=1; fi
+    for v in "${IS_OPERATOR_BOX:-}" "${OPERATOR_BOX:-}" "${CC_OPERATOR_IS_OWNER:-}"; do
+      case "$v" in 1|true|TRUE|True|yes|YES|on|ON) _OPERATOR_PROVEN=1 ;; esac
+    done
+  fi
+  if [ "$_OPERATOR_PROVEN" = "1" ]; then
+    OWNER_RECORD="$(python3 - "$OPENCLAW_ROOT" "$CC_DIR" <<'PY' 2>/dev/null
+import json, os, sys
+root, app = sys.argv[1], sys.argv[2]
+
+def dotenv(path):
+    vals = {}
+    try:
+        for line in open(path, encoding="utf-8", errors="ignore"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
+            key, _, value = line.partition("=")
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            vals[key.strip()] = value
+    except OSError:
+        pass
+    return vals
+
+def owner_record():
+    value = os.environ.get("OPENCLAW_OWNER_CHAT_ID", "")
+    if value.strip():
+        return value.strip()
+    try:
+        cfg = json.load(open(os.path.join(root, "openclaw.json"), encoding="utf-8"))
+        value = ((cfg.get("env") or {}).get("vars") or {}).get("OPENCLAW_OWNER_CHAT_ID", "")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    except (OSError, ValueError):
+        pass
+    for path in (os.path.join(root, "secrets", ".env"),
+                 os.path.join(app, ".env.local"), os.path.join(app, ".env")):
+        value = dotenv(path).get("OPENCLAW_OWNER_CHAT_ID", "")
+        if value.strip():
+            return value.strip()
+    return ""
+
+def registration_is_self():
+    # Next.js precedence: .env.local over .env. An EMPTY registry is implicit
+    # self (tenant-context.ts implicitSelf); an unparseable one is refused.
+    raw = dotenv(os.path.join(app, ".env.local")).get("MC_TENANT_REGISTRY_JSON", "")
+    if not raw.strip():
+        raw = dotenv(os.path.join(app, ".env")).get("MC_TENANT_REGISTRY_JSON", "")
+    if not raw.strip():
+        return True
+    try:
+        registry = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(registry, dict):
+        return False
+    return all(not isinstance(v, dict) or v.get("kind") == "self" for v in registry.values())
+
+record = owner_record()
+if registration_is_self() and record:
+    print(record)
+PY
+)" || OWNER_RECORD=""
+    if [ -n "$OWNER_RECORD" ]; then
+      case " $OPERATOR_CHAT_IDS_SH " in
+        *" $OWNER_RECORD "*) CHAT_ID="$OWNER_RECORD"; OWNER_IS_OPERATOR=1 ;;
+      esac
+    fi
+  fi
+fi
+if [ -z "$CHAT_ID" ]; then
+  echo "[send-dashboard-link] FAILED: no non-operator owner chat could be resolved. Nothing sent." >&2
+  exit 4
+fi
+MASKED="…${CHAT_ID: -4}"
+
 if [ -z "$CC_DIR" ]; then
   echo "[send-dashboard-link] PENDING: Command Center checkout with scripts/mint-owner-login.ts not found (set CC_APP_DIR). Nothing sent." >&2
   exit 8
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  echo "[send-dashboard-link] DRY-RUN chat=$MASKED cc=$CC_DIR link=not-minted delivery=not-attempted"
+  echo "[send-dashboard-link] DRY-RUN chat=$MASKED cc=$CC_DIR link=not-minted delivery=not-attempted$([ "$OWNER_IS_OPERATOR" = "1" ] && echo " would send to owner chat (operator's own box, registration self)")"
   echo "readiness-only proof: no sign-in link was minted and no message was sent."
   exit 0
 fi

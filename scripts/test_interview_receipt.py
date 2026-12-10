@@ -187,6 +187,48 @@ class ReceiptModule(Sandbox):
         target.write_text('[]', encoding='utf-8')
         self.assertFalse(module.exists())
 
+    def test_one_existing_copy_is_healed_by_copy_not_by_a_second_receipt(self):
+        """A box has ONE receipt: the missing copy gets those exact bytes.
+
+        On main the second path is composed fresh from this call's arguments, so
+        the box ends with two receipts that disagree. Here it must be identical.
+        """
+        module = self.receipt()
+        first = module.write('web', evidence={'questionCount': 29},
+                             quality_verdict='pass', company_name='Ridgeway Supply',
+                             when='2026-12-06T16:01:00Z')
+        self.assertTrue(self.root_receipt().is_file())
+        self.root_receipt().unlink()          # one receipt present, the other missing
+        self.assertFalse(self.root_receipt().exists())
+
+        module.write('operator', evidence={'questionCount': 3},
+                     quality_verdict='fail', company_name='Other Name')
+        self.assertTrue(self.root_receipt().is_file(), 'the missing copy was not restored')
+        self.assertEqual(self.root_receipt().read_bytes(), self.workspace_receipt().read_bytes(),
+                         'the two receipts are not byte-identical')
+        self.assertEqual(json.loads(self.root_receipt().read_text(encoding='utf-8'))['how'], 'web')
+        self.assertEqual(module.read()['when'], first['when'])
+
+    def test_single_file_that_is_not_a_receipt_is_not_copied_and_a_real_one_is_written(self):
+        """A damaged file must not be duplicated, and must not stop a real receipt.
+
+        Main's behaviour on this shape: the bad file is left alone and a real
+        receipt is composed on the missing path. Copying an invalid file verbatim
+        would leave two junk copies where a real receipt used to be written.
+        """
+        module = self.receipt()
+        target = self.workspace_receipt()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('[]', encoding='utf-8')
+
+        made = module.write('web', evidence={'questionCount': 29},
+                            company_name='Ridgeway Supply')
+        self.assertEqual(target.read_text(encoding='utf-8'), '[]',
+                         'the damaged file was touched')
+        self.assertTrue(self.root_receipt().is_file(), 'no real receipt was written')
+        self.assertEqual(made['companyName'], 'Ridgeway Supply')
+        self.assertEqual(json.loads(self.root_receipt().read_text(encoding='utf-8'))['version'], 1)
+
 
 class OneReader(Sandbox):
     def test_receipt_with_explicit_false_reads_complete(self):

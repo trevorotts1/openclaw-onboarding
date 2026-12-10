@@ -65,6 +65,11 @@ reset; oc_box_update_cron_ensure >/dev/null; rc=$?
 [ "$rc" = 0 ] && [ "$(jobs_summary)" = "$WANT" ] && ok "created ($(jobs_summary))" || bad "rc=$rc got: $(jobs_summary)"
 python3 -c 'import json,sys;j=json.load(open(sys.argv[1]))[0];c=j["payload"]["argv"][2];assert "scripts/weekly-full-update.sh" in c and "raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/" in c' "$FAKE_OC_STORE" \
   && ok "command runs weekly-full-update.sh from main" || bad "command does not run weekly-full-update.sh from main"
+# VPS FIX 3: output streams to stdout (tee), never `>> log` only, and delivery stays silent.
+python3 -c 'import json,sys;j=json.load(open(sys.argv[1]))[0];c=j["payload"]["argv"][2];assert "tee -a" in c and ".update-log" in c and "bash \"$f\" >>" not in c' "$FAKE_OC_STORE" \
+  && ok "command streams output via tee to .update-log (no noOutput starvation)" || bad "command does not tee output"
+grep -q -- '--no-deliver' "$REPO/shared-utils/cron-lib.sh" && ! grep -qE -- '--announce|--channel|--to[[:space:]][^ ]' "$REPO/shared-utils/cron-lib.sh" \
+  && ok "job is silent (--no-deliver, no announce/channel)" || bad "silent delivery regressed"
 
 echo "== 2. old Sunday agent job + duplicate -> exactly one new job, other jobs untouched"
 reset "$OLD"; oc_box_update_cron_ensure >/dev/null; rc=$?

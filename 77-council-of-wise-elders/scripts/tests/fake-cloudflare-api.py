@@ -236,6 +236,20 @@ class H(BaseHTTPRequestHandler):
             if app is None:
                 return self.send(404, env(None, False, [{"message": "app not found"}]))
             return self.send(200, env(S["policies"].get(app["id"], []) if m.group(2) else app))
+        if m and method == "PUT" and not m.group(2):
+            # app update (destinations extend). Policies live on their own endpoint and
+            # are untouched here; read-only fields in the body are refused as Cloudflare does.
+            app = next((a for a in S["apps"] if a["id"] == m.group(1)), None)
+            if app is None:
+                return self.send(404, env(None, False, [{"message": "app not found"}]))
+            b = self.body(); S["put_bodies"].append(b)
+            bad = sorted(set(b) & {"id", "created_at", "updated_at", "uid"})
+            if bad:
+                return self.send(400, env(None, False, [{"message": "read-only field(s): " + ",".join(bad)}]))
+            app.update(b)
+            app["updated_at"] = "2026-10-21T00:00:00Z"
+            dump()
+            return self.send(200, env(app))
         return self.send(404, env(None, False, [{"message": "no such endpoint"}]))
 
     def do_GET(self): self.handle_any("GET")

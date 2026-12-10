@@ -86,19 +86,21 @@ PY
 }
 
 is_ten() {
-  # Each ten-id folder may be a real container; the count must reach the ten
-  # real containers the migration makes (general is WS4B's, PR 4211).
+  # ponytail: counts every id in department_ids() (eleven since WS4B #4211
+  # made general a real folder) instead of hard-coding 10; upgrade path is
+  # physical_container_ids() if general ever leaves the on-disk set.
   python3 - "$ROOT/23-ai-workforce-blueprint/scripts" "$1" <<'PY'
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import department_layout
 root = pathlib.Path(sys.argv[2])
+ids = department_layout.department_ids()
 n = 0
-for dept in department_layout.department_ids():
+for dept in ids:
     p = root / dept
     if p.is_dir() and not p.is_symlink() and department_layout.is_department_container(p):
         n += 1
-sys.exit(0 if n == 10 else 1)
+sys.exit(0 if n == len(ids) else 1)
 PY
 }
 
