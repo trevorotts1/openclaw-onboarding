@@ -38,11 +38,17 @@ DEPTS = {
     "technology-automation": "Technology & Automation",
 }
 
+# General's head is dept-general-task in the shipped table
+# (department-groups.json `general.agent`), so the fixture uses it too. A fixture
+# that said dept-general would prove a roster the repository does not ship.
+HEAD_IDS = {d: ("dept-general-task" if d == "general" else "dept-%s" % d) for d in DEPTS}
+
 # CORE-04's contract, mirrored: roster(state) -> {ceo, heads, custom_heads,
 # kept_agents}; head_display_name; a removed department has no head; a custom
 # department keeps its own head with origin client.
 FIXTURE_ROSTER = '''
 DEPTS = %r
+HEAD_IDS = %r
 
 def head_display_name(label, given_name=None):
     given = (given_name or "").strip()
@@ -52,7 +58,7 @@ def roster(state, live=None, config=None, table=None):
     company = state.get("company") if isinstance(state.get("company"), dict) else {}
     names = company.get("agentNames") if isinstance(company.get("agentNames"), dict) else {}
     removed = set(state.get("removedDepartments") or [])
-    heads = [{"id": "dept-%%s" %% d, "department": d, "label": lbl,
+    heads = [{"id": HEAD_IDS[d], "department": d, "label": lbl,
               "name": head_display_name(lbl, names.get(d)), "origin": "standard"}
              for d, lbl in sorted(DEPTS.items()) if d not in removed]
     customs = [{"id": "dept-%%s" %% c, "department": c, "label": c.replace("-", " ").title(),
@@ -64,7 +70,7 @@ def roster(state, live=None, config=None, table=None):
     return {"ceo": {"id": "main", "name": head_display_name("CEO", names.get("ceo"))},
             "heads": heads, "custom_heads": customs, "kept_agents": kept,
             "kept": kept, "retire_allow_list": []}
-''' % (DEPTS,)
+''' % (DEPTS, HEAD_IDS)
 
 def load_build(fixture_dir=None, drop_module=False):
     """build-workforce.py with the repo's own path setup, fixture dir first when given."""
@@ -143,10 +149,22 @@ def run(bw, state_extra=None, marker=True):
                 for d, lbl in DEPTS.items() if d not in removed}
     mode = getattr(bw, "_core_roster_mode", None)
     register = getattr(bw, "register_core_roster", None)
-    if register is not None and mode is not None and mode():
+    core = bool(register is not None and mode is not None and mode())
+    if core:
         register(cfg, selected_departments=selected)
     for dept_id, dept_info in selected.items():
-        bw.add_agent_to_config(cfg, dept_id, dept_info)
+        # The build's own rule (CORE-08): under the core roster a legacy slug is
+        # mapped onto the head the roster named, and a folded specialty gets no
+        # agent of its own. Mirror it, or this harness registers dept-general
+        # beside dept-general-task and one agent per specialty beside its head —
+        # the exact double registration the build must not do.
+        _slug = dept_id
+        if core:
+            _map = getattr(bw, "_core_head_slug", None)
+            _slug = _map(dept_id) if _map is not None else dept_id
+            if _slug is None:
+                continue
+        bw.add_agent_to_config(cfg, _slug, dept_info)
     cfg_path.write_text(json.dumps(cfg))
     return cfg, cfg_path, state_path, base
 
@@ -163,7 +181,9 @@ rows = registry(p)
 check("15 agents: main + 11 department heads + the kept three", len(rows) == 15, sorted(ids(p)))
 check("every department has exactly one head",
       {r["id"] for r in rows if r["id"].startswith("dept-") and r["id"] in
-       {"dept-%s" % d for d in DEPTS}} == {"dept-%s" % d for d in DEPTS})
+       set(HEAD_IDS.values())} == set(HEAD_IDS.values()))
+check("General is dept-general-task and no bogus dept-general exists",
+      "dept-general-task" in ids(p) and "dept-general" not in ids(p), sorted(ids(p)))
 check("the kept three registered", {"dept-presentations", "dept-podcast",
                                     "dept-master-orchestrator"} <= ids(p), sorted(ids(p)))
 
@@ -174,14 +194,14 @@ check("custom heads registered", {"dept-grant-writing", "dept-podcast-studio"} <
 check("custom head named Head Of <Name>", any(
     r.get("id") == "dept-grant-writing" and str(r.get("name", "")).startswith("Head Of ")
     for r in registry(p)), [r.get("name") for r in registry(p)])
-check("no department dropped", {"dept-%s" % d for d in DEPTS} <= ids(p))
+check("no department dropped", set(HEAD_IDS.values()) <= ids(p))
 
 print("== one department removed: 14")
 cfg, p, st, base = run(bw, {"removedDepartments": ["sales-partnerships"]})
 check("14 agents", len(registry(p)) == 14, sorted(ids(p)))
 check("the removed department has no head", "dept-sales-partnerships" not in ids(p), sorted(ids(p)))
 check("every other head still registered",
-      {"dept-%s" % d for d in DEPTS if d != "sales-partnerships"} <= ids(p), sorted(ids(p)))
+      {HEAD_IDS[d] for d in DEPTS if d != "sales-partnerships"} <= ids(p), sorted(ids(p)))
 
 print("== names from agentNames appear")
 cfg, p, st, base = run(bw, {"company": {"agentNames": {"marketing-growth": "Tom"}}})
@@ -256,6 +276,61 @@ check("absent module: register_core_roster is a no-op",
       getattr(bw2, "register_core_roster", lambda c: [])({}) == [])
 check("absent module: core_roster_entries() is None",
       getattr(bw2, "core_roster_entries", lambda: None)() is None)
+check("absent module: _core_head_slug registers unchanged, never skips",
+      getattr(bw2, "_core_head_slug", lambda d: None)("marketing") == "marketing")
+
+print("== a legacy floor slug in the build state is folded, not registered as a client head")
+# A build state records every floor slug it provisioned. core_roster reports the
+# ones the table no longer names as client departments; registering them put a
+# real new build at 37 agents instead of 15 (the consolidation order defeated).
+cfg, p, st, base = run(bw, {"departments": [{"slug": d, "status": "done"}
+                                            for d in ("marketing", "graphics", "general-task",
+                                                      "personal-assistant", "quality-control",
+                                                      "marketing-growth")]})
+_rows = registry(p)
+check("a legacy floor slug is NOT a head of its own",
+      not ({"dept-marketing", "dept-graphics", "dept-quality-control"} & ids(p)), sorted(ids(p)))
+check("a legacy floor slug does not defeat the count", len(_rows) == 15, sorted(ids(p)))
+check("General keeps the table's own id, and no dept-general exists",
+      "dept-general-task" in ids(p) and "dept-general" not in ids(p), sorted(ids(p)))
+
+print("== a team the owner invented still gets its own head")
+cfg, p, st, base = run(bw, {"customDepartments": ["grant-writing"]})
+check("the owner's own team is registered", "dept-grant-writing" in ids(p), sorted(ids(p)))
+check("15 plus the owner's one team", len(registry(p)) == 16, sorted(ids(p)))
+
+print("== the wiring assert expects no agent for a folded specialty")
+# Both build lanes compute _expected_dept_agent_ids from selected_departments
+# (the 23 floor slugs) UNION the roster heads. A folded specialty must drop
+# out of that set, or every core build fails its wiring assert and the
+# materialize repair re-creates the specialty agents the roster folded.
+# Recompute the set the way the lanes do, from this module's own helpers.
+cfg, p, st, base = run(bw, {"customDepartments": ["grant-writing"]})
+_selected = dict(DEPTS)
+_selected.update({"marketing": {}, "graphics": {}, "general-task": {},
+                  "personal-assistant": {}, "quality-control": {},
+                  "grant-writing": {}})
+_expected = {"dept-%s" % d for d in _selected}
+_rows2 = bw.core_roster_entries()
+_head_ids = {r["id"] for r in _rows2 if r["kind"] == "head"}
+_kept_ids = {r["id"] for r in _rows2 if r["kind"] == "kept"}
+_shipped = bw._core_shipped_agent_ids() if bw._core_shipped_agent_ids else set()
+_expected |= _head_ids
+_expected = {a for a in _expected
+             if a in _head_ids or a in _kept_ids
+             or (a not in _shipped and a != "dept-general")}
+_expected.add("dept-master-orchestrator")
+check("no folded specialty is expected by the wiring assert",
+      not ({"dept-marketing", "dept-graphics", "dept-quality-control",
+            "dept-personal-assistant", "dept-general-task-folded"} & _expected),
+      sorted(_expected))
+check("heads, master-orchestrator and the client team stay expected",
+      (set(HEAD_IDS.values()) | {"dept-master-orchestrator",
+                                 "dept-grant-writing"}) <= _expected,
+      sorted(_expected))
+check("the registered roster satisfies the wiring assert",
+      bw._missing_dept_agents(cfg, _expected) == set(),
+      sorted(bw._missing_dept_agents(cfg, _expected)))
 
 print()
 if FAILS:

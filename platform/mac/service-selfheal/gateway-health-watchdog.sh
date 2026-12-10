@@ -99,6 +99,17 @@ if [ "$BOX" != "vps-container" ] && command -v docker >/dev/null 2>&1; then
   fi
 fi
 
+# Per-instance state dir: the VPS host installer writes ONE cron line per
+# container and passes GATEWAY_WATCHDOG_STATE_DIR=<dir> so each instance keeps
+# its own failure counter and its own PAUSE file. A pause raised for one
+# container must never stand down the watchdog of another container on the same
+# host. WD_STATE_DIR is the operator host watchdog's (openclaw-gw-watchdog.sh)
+# name for the same thing; honour both.
+_STATE_OVERRIDE="${GATEWAY_WATCHDOG_STATE_DIR:-${WD_STATE_DIR:-}}"
+case "$_STATE_OVERRIDE" in
+  /*) STATE_DIR="$_STATE_OVERRIDE" ;;
+esac
+
 mkdir -p "$STATE_DIR" 2>/dev/null || STATE_DIR="/tmp"
 LOG="$STATE_DIR/gateway-watchdog.log"
 STATE="$STATE_DIR/gateway-watchdog.state"          # holds: <consecutive_fail_count>
@@ -108,6 +119,34 @@ LASTMIG="$STATE_DIR/gateway-watchdog.migration-lastrun" # holds: epoch of last m
 ts()  { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "[$(ts)] $*" >> "$LOG" 2>/dev/null; }
 now() { date +%s; }
+
+# ---- PAUSE FILE -------------------------------------------------------------
+# Written and removed only by the host relay
+# (platform/vps/service-selfheal/host-watchdog-relay.sh) at the request of the
+# container rebind (scripts/oc-atomic-upgrade.sh --rebind-workspaces), which is
+# deliberately holding the gateway down while `openclaw doctor --fix` rebinds
+# the moved department workspaces. Acting here would `docker restart` the
+# container mid-doctor (2026-12-06, Monique Tucker's box: the first doctor was
+# killed exactly that way). Stale rule mirrors the maintenance lock below so a
+# relay that died can never disarm this watchdog permanently.
+# The watchdog owns NO pause file: it only reads one. On a Mac and inside a
+# container there is no host relay to write it, so the honours list is the
+# instance's own state dir and the operator host watchdog's WD_STATE_DIR.
+PAUSE_FILE="$STATE_DIR/paused"
+PAUSE_SEEN=""
+for _pf in "$PAUSE_FILE" ${WD_STATE_DIR:+"$WD_STATE_DIR/paused"}; do
+  [ -f "$_pf" ] || continue
+  if [ -n "$(find "$_pf" -mmin +240 2>/dev/null)" ]; then
+    log "STALE pause file at $_pf (older than 240m) — IGNORING it and probing normally."
+  else
+    PAUSE_SEEN="$_pf"
+    break
+  fi
+done
+if [ -n "$PAUSE_SEEN" ]; then
+  log "PAUSED ($PAUSE_SEEN) — a verified OpenClaw window holds this box's gateway down on purpose; standing down."
+  exit 0
+fi
 
 # ---- MAINTENANCE LOCK -------------------------------------------------------
 # scripts/oc-atomic-upgrade.sh holds this lock while it moves a box onto a new

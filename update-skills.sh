@@ -12564,7 +12564,9 @@ with open('${_MANIFEST_TMP}', 'w') as f:
       # name a path that no longer exists by the time anyone reads the log.
       _GWWD_STAGED_DIR="$OC_CONFIG/scripts/service-selfheal"
       mkdir -p "$_GWWD_STAGED_DIR" 2>/dev/null || true
-      for _gwwd_f in install-service-remediate.sh remediate.sh gateway-health-watchdog.sh com.openclaw.service-remediate.plist.template; do
+      # mac-app-check.sh is staged too: order P3 runs it after every gateway restart, and the staged copy
+      # outlives $EXTRACTED_DIR (removed at Cleanup) so the restart path always has it.
+      for _gwwd_f in install-service-remediate.sh remediate.sh gateway-health-watchdog.sh com.openclaw.service-remediate.plist.template mac-app-check.sh; do
         if [ -f "$_SELFHEAL_DIR/$_gwwd_f" ]; then
           cp -f "$_SELFHEAL_DIR/$_gwwd_f" "$_GWWD_STAGED_DIR/$_gwwd_f" 2>/dev/null || true
         fi
@@ -14860,6 +14862,36 @@ except Exception:
     fi
   else
     echo "  ℹ Routing config unchanged — no gateway restart needed"
+  fi
+
+  # ----------------------------------------------------------
+  # ORDER P3 (Dec 8, audit P10#28): THE MAC APP IS CHECKED AFTER ANY GATEWAY
+  # RESTART, not only inside a fleet roll. The app broke twice on Dec 8 and sat
+  # on openclaw.ai's "Log in" page while every server signal was green; the only
+  # check lived in the roll skill. This runs the same log rule stand-alone.
+  # Fail-soft: prints one [MAC-APP] line and never changes the update's result.
+  # Mac only (the app exists nowhere else). APP STUCK means the person clicks
+  # "Log in" on that page (no password needed).
+  # ----------------------------------------------------------
+  if [ "${OPENCLAW_PLATFORM:-}" = "mac" ] && [ ! -d /data/.openclaw ] && [ "${OPENCLAW_MAC_APP_CHECK:-1}" != "0" ]; then
+    _MAC_APP_CHECK=""
+    for _macf in "${OC_CONFIG:-$HOME/.openclaw}/scripts/service-selfheal/mac-app-check.sh" \
+                 "$HOME/.openclaw/service-env/mac-app-check.sh" \
+                 "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/platform/mac/service-selfheal/mac-app-check.sh"; do
+      if [ -f "$_macf" ]; then _MAC_APP_CHECK="$_macf"; break; fi
+    done
+    if [ -n "$_MAC_APP_CHECK" ]; then
+      # || true: the check EXITS 1 on APP STUCK, and under set -e a failing
+      # assignment would abort the updater over a stuck window. Fail-soft.
+      _MAC_APP_VERDICT="$(sh "$_MAC_APP_CHECK" 2>/dev/null | head -1 || true)"
+      case "$_MAC_APP_VERDICT" in
+        "APP STUCK") echo "  [MAC-APP] state=stuck — the OpenClaw Mac app is on the public login page; click \"Log in\" on it (no password needed). Run: sh $_MAC_APP_CHECK" ;;
+        "APP OK")    echo "  [MAC-APP] state=ok — no refused dashboard connection since the last gateway start" ;;
+        *)           echo "  [MAC-APP] state=unread — the app could not be checked from the log; look at the app window yourself ($_MAC_APP_CHECK)" ;;
+      esac
+    else
+      echo "  [MAC-APP] state=unread — the app check is not on this box (staged copy missing); look at the app window yourself"
+    fi
   fi
 
   # ----------------------------------------------------------
