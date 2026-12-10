@@ -10,6 +10,8 @@ bash -n tests/unit/roll-converges-gateway-watchdog.test.sh
 bash -n tests/unit/full-update-path-contract.test.sh
 bash -n tests/unit/gateway-tls-probe-family.test.sh
 bash -n platform/vps/service-selfheal/install-host-watchdog-cron.sh
+bash -n platform/vps/service-selfheal/host-watchdog-relay.sh
+bash -n tests/unit/docker-rebind-host-half.test.sh
 # These are /bin/sh files. Check them with sh, not bash.
 sh -n platform/mac/service-selfheal/gateway-health-watchdog.sh
 sh -n platform/mac/service-selfheal/remediate.sh
@@ -19,6 +21,10 @@ sh -n scripts/self-update.sh
 set -e
 bash tests/unit/roll-converges-gateway-watchdog.test.sh
 )
+( # step: ROW B13 - the Docker rebind's HOST half (pause handshake, per-container state)
+set -e
+bash tests/unit/docker-rebind-host-half.test.sh
+)
 ( # step: Every gateway liveness probe follows gateway.tls.enabled (https + curl -k), a dead gateway still reads dead
 set -e
 bash tests/unit/gateway-tls-probe-family.test.sh
@@ -26,6 +32,11 @@ bash tests/unit/gateway-tls-probe-family.test.sh
 ( # step: The update-path contract still holds
 set -e
 bash tests/unit/full-update-path-contract.test.sh
+)
+( # step: The Mac app is checked after ANY gateway restart, not only inside a roll (order P3)
+set -e
+sh -n platform/mac/service-selfheal/mac-app-check.sh
+bash tests/unit/dec8-row-p3-mac-app-check.test.sh
 )
 ( # step: Meta-check 1 - removing the converge from the roll must go RED
 set -e
