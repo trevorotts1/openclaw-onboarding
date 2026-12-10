@@ -55,6 +55,21 @@ fixture() {  # [app]
              destinations:[{type:"public",uri:($h+"/interview")},{type:"public",uri:($h+"/interview/*")}]}]
          | .policies["app-hold"] = [{id:"p-hold",name:"Allowed users",decision:"allow",precedence:1,
              include:[{email:{email:$op}}]}]' <<<"$out")" ;;
+    3) # this script's OWN bypass app from an earlier release: the six old paths only
+       out="$(jq -c --arg h "$H" --arg z "$Z" --arg op "$OP" '
+         .apps += [{id:"app-byp",name:"Interview bypass - linkb",domain:($h+"/interview"),type:"self_hosted",
+             destinations:[
+               {type:"public",uri:($h+"/interview")},{type:"public",uri:($h+"/interview/*")},
+               {type:"public",uri:($h+"/onboarding")},{type:"public",uri:($h+"/onboarding/*")},
+               {type:"public",uri:($h+"/owner-login")},{type:"public",uri:($h+"/owner-login/*")},
+               {type:"public",uri:($h+"/api/interview")},{type:"public",uri:($h+"/api/interview/*")},
+               {type:"public",uri:($h+"/api/auth")},{type:"public",uri:($h+"/api/auth/*")},
+               {type:"public",uri:($h+"/_next")},{type:"public",uri:($h+"/_next/*")}]}]
+         | .policies["app-byp"] = [{id:"p-byp",name:"Interview paths bypass",decision:"bypass",precedence:1,
+             include:[{everyone:{}}]}]
+         | .apps += [{id:"app-login",name:"Command Center - linkb",domain:$h,type:"self_hosted",session_duration:"720h"}]
+         | .policies["app-login"] = [{id:"p-login",name:"Allowed users",decision:"allow",precedence:1,
+             include:[{email:{email:$op}}]}]' <<<"$out")" ;;
   esac
   printf '%s\n' "$out"
 }
@@ -94,7 +109,7 @@ check "dry-run exit 0" test "$RC" = 0
 check "CC_BYPASS linkb PLANNED (the plan is printed)" bypass_line PLANNED
 check "no write reached the API (GET only)" test "$(nonget)" = 0
 check "no bypass app exists" test "$(byp_apps)" = 0
-check "summary carries the bypass counts line" grep -q '^bypass: created=0 already=0 planned=0 drift=0 failed=0$\|^bypass: created=0 already=0 planned=1' "$OUT"
+check "summary carries the bypass counts line" grep -q '^bypass: created=0 extended=0 already=0 planned=0 drift=0 failed=0$\|^bypass: created=0 extended=0 already=0 planned=1' "$OUT"
 
 echo "== 3. --apply creates the bypass app exactly once"
 start_fake "$WORK/f.json"
@@ -104,7 +119,7 @@ check "CC_BYPASS linkb CREATED" bypass_line CREATED
 check "exactly one bypass app for the host" test "$(byp_apps)" = 1
 check "one POST for the bypass app + one POST for the login app (2 writes)" test "$(nonget)" = 2
 check "the bypass app is self_hosted, named 'Interview bypass - linkb'" test "$(state '.apps[] | select((.domain // "") | startswith("'$H'/")) | [.type,.name] | join("|")')" = '"self_hosted|Interview bypass - linkb"'
-check "its public destinations cover every interview path, bare and with a wildcard" bash -c "test \"\$(jq -r '.apps[] | select((.domain // \"\") | startswith(\"'$H'/\")) | .destinations | map(select(.type==\"public\") | .uri) | sort | join(\",\")' '$STATE')\" = '$H/_next,$H/_next/*,$H/api/auth,$H/api/auth/*,$H/api/interview,$H/api/interview/*,$H/interview,$H/interview/*,$H/onboarding,$H/onboarding/*,$H/owner-login,$H/owner-login/*'"
+check "its public destinations cover every interview path, bare and with a wildcard" bash -c "test \"\$(jq -r '.apps[] | select((.domain // \"\") | startswith(\"'$H'/\")) | .destinations | map(select(.type==\"public\") | .uri) | sort | join(\",\")' '$STATE')\" = '$H/_next,$H/_next/*,$H/api/auth,$H/api/auth/*,$H/api/interview,$H/api/interview/*,$H/api/logo,$H/api/logo/*,$H/favicon.svg,$H/favicon.svg/*,$H/interview,$H/interview/*,$H/onboarding,$H/onboarding/*,$H/owner-login,$H/owner-login/*'"
 check "its policy is bypass, everyone" test "$(byp_pols)" = 1
 check "the whole-address login app is untouched: bare-host domain, allow policy, no bypass" bash -c "test \"$(login_domains)\" = 1 && test \"\$(jq -r '[.apps[] | select((.domain // \"\") == \"'$H'\")][0].id as \$id | .policies[\$id][0].decision' '$STATE')\" = allow && test \"\$(jq -r '[.apps[] | select((.domain // \"\") == \"'$H'\")][0].id as \$id | .policies[\$id][0].include | map(.email.email) | length' '$STATE')\" = 2"
 check "the host's login app line is still CREATED" grep -q "^CC_ACCESS: $H CREATED" "$OUT"
@@ -123,6 +138,21 @@ run_script --apply
 check "CC_BYPASS linkb DRIFT" bypass_line DRIFT
 check "no bypass app was created over the existing one" test "$(byp_apps)" = 1
 check "the existing app's allow policy is untouched" test "$(state '.policies["app-hold"][0].decision')" = '"allow"'
+
+echo "== 6. this script's own bypass app from an earlier release is EXTENDED, never replaced"
+fixture 3 > "$WORK/f3.json"; start_fake "$WORK/f3.json"
+run_script --apply
+check "extend run exit 0" test "$RC" = 0
+check "CC_BYPASS linkb EXTENDED" bypass_line EXTENDED
+check "one PUT to the app, zero POSTs (no new app, no new policy)" bash -c "test \"\$(grep -cx 'PUT /client/v4/accounts/qc-acct/access/apps/app-byp' '$LOG')\" = 1 && test \"\$(grep -c '^POST ' '$LOG' || true)\" = 0"
+check "still exactly one bypass app" test "$(byp_apps)" = 1
+check "the two missing paths (bare and wildcard) were appended" bash -c "test \"\$(jq -r '.apps[] | select(.id==\"app-byp\") | .destinations | map(.uri) | map(select(startswith(\"'$H'/api/logo\") or startswith(\"'$H'/favicon.svg\"))) | length' '$STATE')\" = 4"
+check "every old destination is still there, in the old order first" bash -c "test \"\$(jq -r '.apps[] | select(.id==\"app-byp\") | .destinations[0:12] | map(.uri) | join(\",\")' '$STATE')\" = '$H/interview,$H/interview/*,$H/onboarding,$H/onboarding/*,$H/owner-login,$H/owner-login/*,$H/api/interview,$H/api/interview/*,$H/api/auth,$H/api/auth/*,$H/_next,$H/_next/*'"
+check "the bypass policy is untouched" test "$(byp_pols)" = 1
+check "the whole-address login app is untouched" bash -c "test \"\$(jq -r '.apps[] | select(.id==\"app-login\") | [.domain,.name] | join(\"|\")' '$STATE')\" = '$H|Command Center - linkb' && test \"\$(jq -r '.policies[\"app-login\"][0].decision' '$STATE')\" = allow"
+check "a second run after the extend creates nothing" bash -c "cp '$STATE' '$WORK/after3.json'"; start_fake "$WORK/after3.json"; run_script --apply
+check "second run after extend: ALREADY_PRESENT" bypass_line ALREADY_PRESENT
+check "second run after extend: zero writes" test "$(nonget)" = 0
 
 echo
 if [ "$FAILS" = 0 ]; then echo "ALL $N CHECKS PASSED"; else echo "$FAILS of $N FAILED"; fi

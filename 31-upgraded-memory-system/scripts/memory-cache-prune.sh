@@ -86,6 +86,7 @@ for db in sorted(glob.glob(os.path.join(agents_dir, "*", "agent", "openclaw-agen
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro" if dry else db, uri=True, timeout=15,
                               isolation_level=None)
+        con.create_function("octet_length", 1, lambda v: None if v is None else len(v.encode("utf-8") if isinstance(v, str) else bytes(v)), deterministic=True)
         tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
         if not {"memory_embedding_cache", "memory_index_chunks", "memory_index_meta"} <= tables:
             con.close()

@@ -1,0 +1,28 @@
+{
+  "name": "weekly-update-output-guard",
+  "was": "weekly-update-output-guard.yml",
+  "script": "scripts/ci/fast-guards.d/weekly-update-output-guard.sh",
+  "python311": false,
+  "events": {
+    "push": {
+      "branches": ["main"],
+      "paths": [
+        "shared-utils/cron-lib.sh",
+        "scripts/weekly-full-update.sh",
+        "scripts/ci/fast-guards.d/weekly-update-output-guard.sh",
+        "tests/unit/box-update-cron-schedule.test.sh",
+        "tests/unit/updater-paused-exit-75.test.py"
+      ]
+    },
+    "pull_request": {
+      "branches": ["main"],
+      "paths": [
+        "shared-utils/cron-lib.sh",
+        "scripts/weekly-full-update.sh",
+        "scripts/ci/fast-guards.d/weekly-update-output-guard.sh",
+        "tests/unit/box-update-cron-schedule.test.sh",
+        "tests/unit/updater-paused-exit-75.test.py"
+      ]
+    }
+  }
+}

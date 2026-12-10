@@ -264,6 +264,15 @@ class BlockedCard(Base):
         self.assertIn("T-ABC123", out)
         self.assertIn("back in the queue", out)
 
+    def test_on_main_the_same_reply_has_no_door(self):
+        # Main's attention route has five sources; a blocked card is on none of
+        # them, so the list is empty and the reply is refused before any POST.
+        STATE["attention"] = {"count": 0, "items": []}
+        code, _, err = self.reply("YES T-ABC123")
+        self.assertEqual(code, 1)
+        self.assertEqual(STATE["posts"], [])
+        self.assertIn("Nothing is waiting", err)
+
     def test_the_card_id_comes_from_the_link_when_the_key_is_absent(self):
         item = dict(BLOCKED_ITEM, key="")
         STATE["attention"] = {"count": 1, "items": [item]}
