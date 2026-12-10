@@ -267,7 +267,8 @@ def run_pass(home, skills, bin_dir, extra_env=None, script_text=None):
     script = script_text or (
         "set -u\n"
         + _block(update_text, "#=== BEGIN ONB-RUNRECORD ===", "#=== END ONB-RUNRECORD ===")
-        + "\n" + _function(update_text, "oc_convert_core_company") + "\n"
+        + "\n" + _function(update_text, "_oc_cc_field") + "\n"
+        + _function(update_text, "oc_convert_core_company") + "\n"
         + "oc_convert_core_company convert\n"
         + "oc_run_record_write running \"\"\n"
         + "oc_run_record_write finished 0\n")
