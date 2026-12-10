@@ -58,7 +58,11 @@ DEPT_RUNTIME_DIRS=frozenset({'memory','conversational-logs','logs','artifacts','
 # digestVersion is re-checked with v1, so no already-verified build flips on update.
 # v3 additionally skips the workforce's own memory/instruction files at any depth:
 # the agent rewrites them as it works, and they are state, not build artifacts.
-DIGEST_VERSION=3
+# v4 (ROW-A26) additionally skips the seven head files at the top of a head's
+# PHYSICAL_HOME folder (General: operations-delivery/general-task). v1-v3 rules
+# are byte-for-byte unchanged, so an evidence recorded at an older version is
+# re-checked exactly as before.
+DIGEST_VERSION=4
 RUNTIME_FILE_NAMES=frozenset({'MEMORY.md','HEARTBEAT.md','AGENTS.md','TOOLS.md','USER.md','persona-matrix.md','dept-default-models.json'})
 # CORE-07: the seven agent files that ARE a department head's own workspace, at
 # the top of its department folder, are state written after finalize (and by the
@@ -84,6 +88,36 @@ def department_ids():
         except (OSError,ValueError):
             _DEPARTMENT_IDS=frozenset()
     return _DEPARTMENT_IDS
+
+_HEAD_HOMES=None
+
+def head_homes():
+    """(('operations-delivery','general-task'),): head workspaces outside a department folder.
+
+    General is a table department with no container of its own; its head's
+    workspace is ``general-task`` under its PHYSICAL_HOME department
+    (``department_groups.PHYSICAL_HOME``), two levels down, where the CORE-07
+    head skip does not reach. Read from the naming map; empty (skip nothing,
+    the pre-ROW-A26 behaviour) when no such home can be read.
+    """
+    global _HEAD_HOMES
+    if _HEAD_HOMES is None:
+        homes=[]
+        layout=_layout()
+        groups=getattr(layout,'department_groups',None) if layout is not None else None
+        if groups is not None:
+            try:
+                data=json.loads(groups.OUTPUT.read_text(encoding='utf-8'))
+                for dept_id,card in (data.get('departments') or {}).items():
+                    for key in ('specialties','industry','library_only','compatibility'):
+                        for name in ((card or {}).get(key) or ()):
+                            home=groups.PHYSICAL_HOME.get(str(name))
+                            if home and home!=dept_id:
+                                homes.append((home,str(name)))
+            except (OSError,ValueError,AttributeError):
+                homes=[]
+        _HEAD_HOMES=tuple(sorted(set(homes)))
+    return _HEAD_HOMES
 
 def _layout():
     """department_layout, the ONE container predicate (F-02). None when absent."""
@@ -120,6 +154,25 @@ def artifact_digest(root,version=DIGEST_VERSION):
                 if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
                 else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
                 if container:continue
+            # ROW-A26 / v4: a head's PHYSICAL_HOME workspace (General lives at
+            # operations-delivery/general-task) is the same head's own files two
+            # levels down, where the skip above cannot reach. Same conditions:
+            # a REAL department container above it, so a legacy flat box and a
+            # client's own folder keep every byte they had.
+            if (version>=4 and len(rel.parts)==3 and path.name in HEAD_FILE_NAMES
+                    and rel.parts[0] in department_ids()
+                    and (rel.parts[0],rel.parts[1]) in head_homes()):
+                if rel.parts[0] in _containers:container=_containers[rel.parts[0]]
+                else:container=_containers[rel.parts[0]]=is_department_container(Path(root)/rel.parts[0])
+                if container:continue
+            # QC2 fix (WF-05 invariant): the SAME head-home skip in the OLD flat
+            # layout, where general-task sits at the top level -- SOUL.md and
+            # IDENTITY.md only. The other five already skip at v3+ via
+            # RUNTIME_FILE_NAMES. Without this, v4 changes across the
+            # ten-department regroup and migrate refuses on the dry copy.
+            if (version>=4 and len(rel.parts)==2 and path.name in ('SOUL.md','IDENTITY.md')
+                    and rel.parts[0] in {name for _dept,name in head_homes()}):
+                continue
             # F-02: drop the department segment ONLY when it really is a
             # container; a client folder that merely shares a department's
             # name keeps every one of its path parts.
