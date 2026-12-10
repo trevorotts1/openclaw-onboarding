@@ -111,28 +111,41 @@ class WeeklyCronCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bindir = Path(td, "bin"); bindir.mkdir()
             curl = bindir / "curl"
-            # stub curl: writes the "downloaded" updater (exits with updater_rc) to the -o path
+            # stub curl: writes the "downloaded" updater (exits with updater_rc, prints a line) to the -o path
             curl.write_text('#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done\n'
-                            f'printf \'exit {updater_rc}\\n\' > "$out"\n')
+                            f'printf \'echo updater-stdout-line\\nexit {updater_rc}\\n\' > "$out"\n')
             curl.chmod(curl.stat().st_mode | stat.S_IXUSR)
             (Path(td, ".openclaw", "skills")).mkdir(parents=True)
             e = {**os.environ, "HOME": td, "PATH": f"{bindir}:{os.environ['PATH']}", "TMPDIR": td}
             r = subprocess.run(["bash", "-c", self.command()], capture_output=True, text=True, env=e)
             log = Path(td, ".openclaw/skills/.update-log").read_text()
-            return r.returncode, log
+            return r.returncode, log, r.stdout + r.stderr
 
     def test_paused_run_is_logged_and_is_not_a_cron_failure(self):
-        rc, log = self.run_cmd(75)
+        rc, log, _out = self.run_cmd(75)
         self.assertEqual(rc, 0)
         self.assertIn("update paused (exit 75)", log)
 
     def test_a_real_failure_still_fails_the_cron(self):
-        rc, log = self.run_cmd(2)
+        rc, log, _out = self.run_cmd(2)
         self.assertEqual(rc, 2)
         self.assertNotIn("update paused", log)
 
     def test_success_is_success(self):
         self.assertEqual(self.run_cmd(0)[0], 0)
+
+    def test_output_streams_to_stdout_and_log(self):
+        # VPS FIX 3: `>> log` only starved the job runner (noOutputTimeout kill).
+        # Output must reach stdout (tee) AND the log file, exit codes intact.
+        rc, log, out = self.run_cmd(0)
+        self.assertEqual(rc, 0)
+        self.assertIn("updater-stdout-line", out)
+        self.assertIn("updater-stdout-line", log)
+
+    def test_command_is_tee_not_redirect_only(self):
+        cmd = self.command()
+        self.assertIn("tee -a", cmd)
+        self.assertNotIn('bash "$f" >>', cmd)
 
 
 class OtherCallers(unittest.TestCase):
@@ -149,9 +162,14 @@ class OtherCallers(unittest.TestCase):
 
     def test_weekly_full_update_passes_75_through_both_transports(self):
         sh = (REPO / "scripts/weekly-full-update.sh").read_text()
-        self.assertIn('exec bash "$R/scripts/fleet-refresh.sh" --local --apply', sh)   # exec: its 75 is ours
-        self.assertIn('exit "$_rc"', sh)                                                # fallback transport
+        # VPS FIX 3: no `exec` (stage timing + heartbeat wrap the long stage);
+        # the fleet-refresh exit code passes straight through as this script's.
+        self.assertIn('bash "$R/scripts/fleet-refresh.sh" --local --apply $WFU_FLAGS\n_rc=$?', sh)
+        self.assertIn('exit "$_rc"', sh)                                                # both transports
         self.assertNotRegex(sh, r'bash "\$tmp" \$WFU_FLAGS\n\s*exit \$\?')
+        self.assertIn("still working:", sh)                                             # heartbeat line
+        self.assertIn("stage:", sh)                                                     # per-stage timing
+        self.assertNotRegex(sh, r"message send|sendMessage")                            # never messages the client
 
     def test_force_update_apply_reports_paused_and_exits_75(self):
         sh = (REPO / "force-update.sh").read_text()

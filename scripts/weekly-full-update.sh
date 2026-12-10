@@ -188,6 +188,29 @@ export PATH
 
 log() { echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
+# Stage timing + heartbeat (VPS FIX 3, 2026-12-10). One timing line per stage
+# boundary, plus a "still working: <stage>" heartbeat at least every 5 minutes
+# during the long fleet-refresh stage, so the OpenClaw command-cron runner
+# (and anyone tailing stdout / .update-log) sees output while the update runs
+# instead of killing it at --no-output-timeout-seconds. The heartbeat subshell
+# is killed on every exit path (trap below). Still never messages the client.
+WFU_STARTED_AT="$(date +%s)"
+WFU_HEARTBEAT_PID=""
+_wfu_stage() {
+  local now; now="$(date +%s)"
+  log "stage: $1 took $((now - WFU_STARTED_AT))s (cumulative)"
+  WFU_STARTED_AT="$now"
+}
+_wfu_heartbeat_start() {
+  local stage="$1"
+  ( while sleep 300; do echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] still working: $stage"; done ) &
+  WFU_HEARTBEAT_PID=$!
+}
+_wfu_heartbeat_stop() {
+  [ -n "$WFU_HEARTBEAT_PID" ] && kill "$WFU_HEARTBEAT_PID" 2>/dev/null || true
+  WFU_HEARTBEAT_PID=""
+}
+
 # ── SHARED INSTALLATION LEASE (mac.MAC-1 / consistency.C1) ───────────────────
 # The box's own content update is an update WRITER, so it takes the same lease
 # as update-skills.sh, self-update.sh, oc-atomic-upgrade.sh and the Saturday
@@ -334,7 +357,7 @@ B="${OPENCLAW_ROOT:-}"
 _wfu_lease_acquire
 _WFU_RC=$?
 case "$_WFU_RC" in
-  0) trap '_wfu_lease_release' EXIT ;;
+  0) trap '_wfu_heartbeat_stop; _wfu_stage "total"; _wfu_lease_release' EXIT ;;
   3) log "another updater owns this box — the shared installation lease ($WFU_LEASE) is held by pid $(_wfu_rpid). DEFERRED (exit 75): nothing changed"
      exit "$EX_BUSY" ;;
   *) log "REFUSED: could not take the shared installation lease at $WFU_LEASE — nothing changed"
@@ -396,14 +419,25 @@ elif ! { mkdir -p "$(dirname "$R")" && _release_clone_source "$R" "$REPO_URL"; }
   tmp="$(mktemp "${TMPDIR:-/tmp}/openclaw-update-XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
   curl -fsSL --max-time 60 "$UPDATER_URL" -o "$tmp" || { log "ERROR: could not download update-skills.sh"; exit 1; }
+  _wfu_stage "download-fallback-updater"
+  _wfu_heartbeat_start "update-skills (fallback transport)"
   bash "$tmp" $WFU_FLAGS
   _rc=$?
   [ "$_rc" -ne 75 ] || log "the updater paused (pre-flight): nothing was installed; exit 75, it will retry on the next scheduled run"
   exit "$_rc"
 fi
 log "onboarding copy $R: ${PREV:0:12} -> $(git -C "$R" rev-parse --short=12 HEAD)"
+_wfu_stage "sync-onboarding-copy"
 
 export FLEET_PREV_ONBOARDING_SHA="$PREV"   # rollback target for the snapshot
 # Exit 75 from fleet-refresh.sh = the pre-flight paused this box (nothing installed): it passes
 # straight through to the caller, which retries next time.
-exec bash "$R/scripts/fleet-refresh.sh" --local --apply $WFU_FLAGS
+# No `exec`: stage timing + heartbeat need the parent alive around the long
+# fleet-refresh stage (incl. the slow update-skills stage inside it). The
+# fleet-refresh exit code still passes straight through as this script's.
+_wfu_heartbeat_start "fleet-refresh (onboarding + command-center update)"
+bash "$R/scripts/fleet-refresh.sh" --local --apply $WFU_FLAGS
+_rc=$?
+_wfu_heartbeat_stop
+_wfu_stage "fleet-refresh"
+exit "$_rc"
