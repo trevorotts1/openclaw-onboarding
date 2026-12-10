@@ -1,0 +1,30 @@
+{
+ "name": "fix-qwen-skill-collision",
+ "was": "fix-qwen-skill-collision.yml",
+ "script": "scripts/ci/fast-guards.d/fix-qwen-skill-collision.sh",
+ "python311": true,
+ "events": {
+  "push": {
+   "branches": ["main"],
+   "paths": [
+    "scripts/fix-qwen-skill-collision.sh",
+    "tests/unit/fix-qwen-skill-collision.test.sh",
+    "update-skills.sh",
+    "install.sh",
+    "scripts/oc-atomic-upgrade.sh",
+    "scripts/self-update.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": ["main"],
+   "paths": [
+    "scripts/fix-qwen-skill-collision.sh",
+    "tests/unit/fix-qwen-skill-collision.test.sh",
+    "update-skills.sh",
+    "install.sh",
+    "scripts/oc-atomic-upgrade.sh",
+    "scripts/self-update.sh"
+   ]
+  }
+ }
+}

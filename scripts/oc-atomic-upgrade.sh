@@ -3880,6 +3880,26 @@ do_upgrade() {
   fi
   # <<< ROWP7-CAP-STEP-END
 
+  # ── 7d. RE-APPLY THE QWEN SKILL-COLLISION FIX (VPS FIX 5, spec item 5) ────
+  # `openclaw update repair` re-clones the three qwen-mm plugins from upstream,
+  # each shipping its skill in a folder named "skill" — so all three key as
+  # skill "skill" and two are silently dropped. A binary swap (or repair) is
+  # exactly when the rename is wiped, so re-apply it here, in the down-time
+  # window, before the gateway start below: fix-qwen-skill-collision.sh
+  # renames the video folders to the ONE canonical convention
+  # (skill-video-edit / skill-video-memory; core keeps "skill") and repoints
+  # the plugin manifests. Idempotent; advisory: a failure never fails the
+  # upgrade (update-skills.sh re-runs it on the next roll). Consent re-grant
+  # is skipped here (the gateway is down; update-skills.sh owns consent).
+  # >>> QWENFIX-STEP-BEGIN (extracted verbatim by tests/unit/fix-qwen-skill-collision.test.sh)
+  if [ -f "$SCRIPT_DIR/fix-qwen-skill-collision.sh" ]; then
+    OPENCLAW_ROOT="$OC_ROOT_DIR" QWEN_FIX_SKIP_CONSENT=1 bash "$SCRIPT_DIR/fix-qwen-skill-collision.sh" "$OC_ROOT_DIR/extensions" 2>&1 \
+      | sed 's/^/[oc-atomic-upgrade] /' || true
+  else
+    _warn "fix-qwen-skill-collision.sh is not beside this script ($SCRIPT_DIR) - the qwen skill rename was NOT re-applied after this install; run scripts/fix-qwen-skill-collision.sh manually (the next update-skills.sh roll also re-applies it)"
+  fi
+  # <<< QWENFIX-STEP-END
+
   # ── 8. START, AND PROVE IT STAYED UP ───────────────────────────────────────
   # #33: an orphan gateway that owns the state directory makes the LaunchAgent exit 78, which reads
   # as a bad binary. Stop it by identity first; a stale CLI that grabbed the database since doctor

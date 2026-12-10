@@ -10978,6 +10978,25 @@ else
     note "burn-guard: ADVISORY ensure-burn-guard.sh not in bundle — skipped"
 fi
 
+# QWEN SKILL COLLISION (VPS FIX 5, spec item 5; same script update-skills.sh
+# runs every roll): the three upstream qwen-mm plugins all ship their skill
+# in a folder named "skill", so OpenClaw keys them all as skill "skill" and
+# silently drops two. Renames the video folders to the ONE canonical
+# convention (skill-video-edit / skill-video-memory; core keeps "skill") and
+# repoints the plugin manifests. Idempotent, advisory-only, resolved-root
+# only. Runs before the final gateway restart so a fresh box is never left
+# collision-broken until its first roll. No consent re-grant here: a fresh
+# install grants plugin consent through its own enable path.
+note "Qwen skill-collision fixup: running fix-qwen-skill-collision.sh (advisory)..."
+_QWEN_FIX="$ONBOARDING_DIR/scripts/fix-qwen-skill-collision.sh"
+if [ -f "$_QWEN_FIX" ]; then
+    OPENCLAW_ROOT="${OC_CONFIG:-$HOME/.openclaw}" QWEN_FIX_SKIP_CONSENT=1 bash "$_QWEN_FIX" "${OC_CONFIG:-$HOME/.openclaw}/extensions" >>"$LOG_FILE" 2>&1 \
+        && note "qwen-fix: OK (skill-video-edit / skill-video-memory canonical; no-op when plugins absent)" \
+        || warn "qwen-fix: ADVISORY fix-qwen-skill-collision.sh reported a failure (see $LOG_FILE) — install continues"
+else
+    note "qwen-fix: ADVISORY fix-qwen-skill-collision.sh not in bundle — skipped"
+fi
+
 # ----------------------------------------------------------
 # Loop / furnace protection activation (Skill 60 EWS + Skill 61 Loop Protection).
 # GRAPHICS-FURNACE-CONTEXT-RESCUE-SPEC Topic 2, §2.3 item 2. Runs the shared

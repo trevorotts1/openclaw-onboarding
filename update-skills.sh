@@ -7472,6 +7472,26 @@ main() {
   # the cap is raised; the 200-store work is the atomic-upgrade step's.
   oc_dec8_record_existing_step agent-limit ok "sqlite store cap check ran (advisory; raise is oc-atomic-upgrade)"
 
+  # QWEN SKILL COLLISION (VPS FIX 5, spec item 5): the three upstream qwen-mm
+  # plugins all ship their skill in a folder named "skill", so OpenClaw keys
+  # them all as skill "skill" and silently drops two. fix-qwen-skill-collision
+  # .sh renames the video folders to the ONE canonical convention
+  # (skill-video-edit / skill-video-memory; core keeps "skill") and repoints
+  # the plugin manifests. Runs HERE -- before the content-recheck `exit 0` --
+  # so every roll re-applies it after any plugin install, and an
+  # `openclaw update repair` re-clone cannot strand the collision until the
+  # next manual fix: the NEXT roll re-renames. Idempotent (a clean tree is a
+  # no-op) and ADVISORY-only: it can never fail this update. Resolved root
+  # ($OC_CONFIG) only, never a hard-coded $HOME/.openclaw. Its "qwen-fix:"
+  # line is the fleet-summary marker.
+  _QWEN_FIX="$_OC_SCRIPTS_DEST/fix-qwen-skill-collision.sh"
+  [ -f "$_QWEN_FIX" ] || _QWEN_FIX="$ONBOARDING_DIR/scripts/fix-qwen-skill-collision.sh"
+  if [ -f "$_QWEN_FIX" ]; then
+    OPENCLAW_ROOT="$OC_CONFIG" QWEN_FIX_SKIP_CONSENT=1 bash "$_QWEN_FIX" "$OC_CONFIG/extensions" >>"$LOG_FILE" 2>&1 && echo "qwen-fix: OK (skill-video-edit / skill-video-memory canonical; no-op when plugins absent)" || echo "qwen-fix: ADVISORY fix-qwen-skill-collision.sh reported a failure (see roll log) — update continues"
+  else
+    echo "qwen-fix: ADVISORY fix-qwen-skill-collision.sh not in bundle — skipped"
+  fi
+
   # DELIVER THE CANONICAL LIBRARY BESIDE THE SCRIPTS TREE.
   #
   # deliver_canonical_scripts_tree above copies repo scripts/ to
