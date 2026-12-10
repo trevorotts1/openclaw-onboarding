@@ -3848,10 +3848,17 @@ do_upgrade() {
   # down here, so patch with --no-restart: the start below is the one restart, and its stability
   # and /healthz proofs cover the patched build; a failed start rolls back to the old install.
   # Advisory: a refusal (unknown pattern counts) or an error never fails the upgrade.
+  # >>> ROWP7-CAP-STEP-BEGIN (extracted verbatim by tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh)
   if [ -f "$SCRIPT_DIR/oc-sqlite-store-cap.py" ]; then
     python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --no-restart --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} 2>&1 \
       | sed 's/^/[oc-atomic-upgrade] /' || true
+  else
+    # ROW-P7: never skip this silently. The fixer lives beside this script; a
+    # caller that fetched this file without it (self-update.sh did, until
+    # ROW-P7) would otherwise leave the box on stock 64 with no line in the log.
+    _warn "oc-sqlite-store-cap.py is not beside this script ($SCRIPT_DIR) - the 200 SQLite store cap was NOT re-applied after this OpenClaw install; the box is on the stock 64-store cap"
   fi
+  # <<< ROWP7-CAP-STEP-END
 
   # ── 8. START, AND PROVE IT STAYED UP ───────────────────────────────────────
   # #33: an orphan gateway that owns the state directory makes the LaunchAgent exit 78, which reads

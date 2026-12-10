@@ -9,6 +9,7 @@
 #   scripts/fleet-consolidation-receipt.sh --workspace <path> > after.txt
 #   scripts/fleet-consolidation-receipt.sh --compare before.txt after.txt   # exit 0 = match
 #   scripts/fleet-consolidation-receipt.sh --workspace <path> --precheck <sha> > receipt.txt
+#   scripts/fleet-consolidation-receipt.sh --done <box-root> [--slug NAME]      # the stop condition
 #
 # Covered, in section 17 step 3 order:
 #   1. list + SHA-256 of every file under <workspace>/zero-human-company/<company>/departments/,
@@ -25,6 +26,10 @@
 # --precheck <sha> makes one `gh api repos/<repo>/commits/<sha>/check-runs` call and
 # exits non-zero unless wfc-consolidation-guard, wfc-consolidation-e2e and fast-guards
 # are success on that exact commit; the commit is written into the receipt.
+# --done is the roll's stop condition (ROW P2): it runs scripts/box-done.py against
+# the box and exits 0 only when the box's own converter proves CONSOLIDATED (or the
+# interview never completed). Today's roll called a 70-agent box "updated"; this
+# makes "the update finished" unable to stand in for "the box is consolidated".
 #
 # Optional env overrides (paths only; no values are read or printed):
 #   FCR_WORKSPACE  FCR_STATE  FCR_CONFIG  FCR_ENV_FILES  FCR_CC_DB  FCR_GROUPS
@@ -46,6 +51,7 @@ usage() {
   cat <<'EOF'
 usage: fleet-consolidation-receipt.sh --workspace <path> [--precheck <sha>]
        fleet-consolidation-receipt.sh --compare <before-receipt> <after-receipt>
+       fleet-consolidation-receipt.sh --done <box-root> [--slug <name>]
 
   --workspace <path>   box root holding zero-human-company/<company>/departments
                        (falls back to <path>/departments)
@@ -55,6 +61,11 @@ usage: fleet-consolidation-receipt.sh --workspace <path> [--precheck <sha>]
   --compare A B        compare two saved receipts; exit 0 when they match and
                        the after receipt is layout ten with zero dangling links,
                        exit 1 otherwise (nothing is written)
+  --done <box-root>    the roll's stop condition: scripts/box-done.py asks the
+                       box's own converter; exit 0 only on DONE (consolidated,
+                       or the interview never completed), 1 NOT DONE, 2 UNREAD.
+                       An unconsolidated box can never be called done.
+  --slug <name>        with --done: the name printed on the BOX-DONE line
 
   FCR_REPO overrides owner/repo for --precheck; FCR_GH overrides the gh command.
 EOF
@@ -95,6 +106,8 @@ WS=${FCR_WORKSPACE:-}
 WS_EXPLICIT=0
 [ -n "$WS" ] && WS_EXPLICIT=1
 PRECHECK=""
+DONE_ROOT=""
+DONE_SLUG=""
 A=""; B=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -102,11 +115,28 @@ while [ $# -gt 0 ]; do
     --workspace=*) WS=${1#*=}; WS_EXPLICIT=1; shift ;;
     --precheck) [ $# -ge 2 ] || die "--precheck needs a commit sha"; PRECHECK=$2; shift 2 ;;
     --precheck=*) PRECHECK=${1#*=}; shift ;;
+    --done) [ $# -ge 2 ] || die "--done needs a box root"; MODE=done; DONE_ROOT=$2; shift 2 ;;
+    --done=*) MODE=done; DONE_ROOT=${1#*=}; shift ;;
+    --slug) [ $# -ge 2 ] || die "--slug needs a name"; DONE_SLUG=$2; shift 2 ;;
+    --slug=*) DONE_SLUG=${1#*=}; shift ;;
     --compare) [ $# -ge 3 ] || die "--compare needs two receipt files"; MODE=compare; A=$2; B=$3; shift 3 ;;
     -h|--help) usage; exit 0 ;;
     *) printf '%s: unknown argument: %s\n' "$PROG" "$1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [ "$MODE" = done ]; then
+  [ -z "$PRECHECK" ] || die "--precheck cannot be combined with --done"
+  [ "$WS_EXPLICIT" = 0 ] || die "--workspace cannot be combined with --done"
+  BD="$SELF_DIR/box-done.py"
+  [ -f "$BD" ] || die "box-done.py not found beside this script: $BD"
+  if [ -n "$DONE_SLUG" ]; then
+    python3 -I "$BD" --root "$DONE_ROOT" --slug "$DONE_SLUG"
+  else
+    python3 -I "$BD" --root "$DONE_ROOT"
+  fi
+  exit $?
+fi
 
 if [ "$MODE" = compare ]; then
   [ -z "$PRECHECK" ] || die "--precheck cannot be combined with --compare"
