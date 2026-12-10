@@ -3377,7 +3377,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    },
    "pull_request": {
@@ -3398,7 +3400,9 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
-     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh"
+     "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
+     "tests/unit/dec8-row-a15-own-files.test.sh",
+     "23-ai-workforce-blueprint/scripts/core_files.py"
     ]
    }
   }
@@ -6546,6 +6550,42 @@
   }
  },
  {
+  "name": "row-a26-general-head-home-guard",
+  "was": "(new, ROW-A26 General head-home digest 2026-12-09)",
+  "script": "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/workforce_completion.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_a26_general_head_home.py",
+     "23-ai-workforce-blueprint/scripts/test_wfc_head_files_never_flip.py",
+     "23-ai-workforce-blueprint/scripts/test_digest_invariant_under_regroup.py",
+     "23-ai-workforce-blueprint/scripts/department_layout.py",
+     "23-ai-workforce-blueprint/scripts/department_groups.py",
+     "23-ai-workforce-blueprint/department-groups.json",
+     "scripts/ci/fast-guards.d/row-a26-general-head-home-guard.sh"
+    ]
+   }
+  }
+ },
+ {
   "name": "sop-files-home",
   "was": "(new, WS12 2026-12-08)",
   "script": "scripts/ci/fast-guards.d/sop-files-home.sh",
@@ -6638,8 +6678,7 @@
     ]
    }
   }
- }
-,
+ },
  {
   "name": "cc-paths-single-resolver",
   "was": "cc-paths-single-resolver-guard.yml",
@@ -6669,5 +6708,36 @@
     ]
    }
   }
+ },
+ {
+  "name": "r27-force-push-guard",
+  "was": "(new, order R27)",
+  "script": "scripts/ci/fast-guards.d/r27-force-push-guard.sh",
+  "python311": true,
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "scripts/check-force-push.py",
+     "safety-r27.json",
+     "tests/unit/check-force-push.test.py",
+     "scripts/ci/fast-guards.d/r27-force-push-guard.sh"
+    ]
+   }
+  },
+  "_comment": "Order R27: proves the independent force-push/direct-merge checker discriminates. Offline only; the live GitHub audit is .github/workflows/r27-safety-audit.yml."
  }
 ]
