@@ -34,7 +34,7 @@ UPDATE_MSG = (
 )
 
 DISPATCH_SHA256 = "413afdc6f60bb9d43dd52f9377320d19f8a54695e3cfd9421eab28ff4dd883dc"
-GUARD_SHA256 = "01ef2ee1c0da4a95d8e4f4b15af6719752d1d634fcad2b52bf26b8baef9ed459"
+GUARD_SHA256 = "22730de1192e5c06ee64a79b7d08411f0151065a5d135522ff85319554f7820e"
 
 DISPATCH_GOLDEN = r'''name: Pin follow trigger (999-setup)
 
@@ -112,7 +112,7 @@ permissions:
 
 jobs:
   guard:
-    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

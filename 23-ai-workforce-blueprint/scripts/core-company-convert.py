@@ -75,6 +75,13 @@ except Exception:  # noqa: BLE001
 MARKER_KEY = "rosterModel"
 MARKER = "core-v1"
 PHASE_KEY = "coreCompanyPhase"
+# A20 (addendum WS20-a): the one sentence the client hears when the conversion
+# first ends consolidated. Sent ONCE per box; the receipt's convertedNote
+# marker stops a second send. A refused / check run never sends it.
+CLIENT_REORG_SENTENCE = (
+    "Your team was reorganized: a CEO and a leader for each department. "
+    "Nothing was deleted. Everything they knew is still there.")
+NOTE_KEY = "convertedNote"
 CEO_ID = "main"
 GENERAL_ID = "dept-general-task"
 KEPT_THREE = ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
@@ -1121,6 +1128,22 @@ def _counts(box, plan=None):
     return live, expected, added, retired, kept
 
 
+def client_note(box, receipt):
+    """A20: print the reorganisation sentence once per box; return it or None.
+
+    Called only on the path that just ended ``consolidated`` -- a refused,
+    retire-pending or check run never reaches here, so it never sends. The
+    receipt's ``convertedNote`` marker makes the second conversion print
+    nothing, which is what stops the client hearing it twice.
+    """
+    note = receipt.get(NOTE_KEY)
+    if isinstance(note, dict) and note.get("sent"):
+        return None
+    receipt[NOTE_KEY] = {"sent": True, "sentence": CLIENT_REORG_SENTENCE}
+    print("CLIENT-NOTE: %s" % CLIENT_REORG_SENTENCE)
+    return CLIENT_REORG_SENTENCE
+
+
 def _emit(box, status, reason="-", plan=None):
     try:
         live, expected, added, retired, kept = _counts(box, plan)
@@ -1662,6 +1685,10 @@ def do_convert(box):
     receipt.setdefault("retired", [])
     receipt["phase"] = "convert"
     receipt["completed"] = False
+    # A17: the kept agents (the three kept by name, the operator desk) are a
+    # fact about this conversion, not about the retire phase, so the one phase
+    # the updater runs must record them. Check A3 reads exactly this field.
+    receipt["kept"] = [row for row in (plan.get("kept") or []) if row.get("id")]
     if not receipt.get("verdict_before"):
         receipt["verdict_before"] = verdict(state)
     mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
@@ -1811,6 +1838,7 @@ def do_convert(box):
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
         receipt["finished_phase"] = "convert"
+        client_note(box, receipt)
         flush_receipt(box, receipt)
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
               % (P, added, folded, peak))
