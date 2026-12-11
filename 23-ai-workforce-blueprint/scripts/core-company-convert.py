@@ -558,15 +558,70 @@ def departments_root(box, state):
     return cands[0] if cands else box.root / "departments"
 
 
+def _folder_key(name):
+    """Folder-name key, same decor rule as create_role_workspaces.norm_dept."""
+    import re as _re
+    value = _re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower())
+    return _re.sub(r"-{2,}", "-", value.replace("_", "-")).strip("-")
+
+
+def _placeholder_slug(value):
+    key = _folder_key(value)
+    return key in ("no-custom-teams", "no-custom-team", "none", "n-a", "na",
+                   "no-teams", "no-team", "no-custom")
+
+
 def head_folder(depts_root, dept_id):
-    folder = Path(depts_root) / dept_id
+    """Real folder for a department slug, or None. Never invents a folder.
+
+    G8 (round 5): a custom slug like ``daily-briefings`` has no literal folder;
+    the real folder on the operator Mac is ``daily-briefing-dept``. Resolve by
+    scanned evidence only, in order: literal, ``<slug>-dept``, ``<slug minus
+    trailing -s>-dept`` (only when that folder exists), then any top-level
+    folder whose decor-stripped key equals the slug key or its singular.
+    Placeholder slugs (``no-custom-teams``) never resolve.
+    """
+    if not dept_id or _placeholder_slug(dept_id):
+        return None
+    root = Path(depts_root)
+    folder = root / dept_id
     if folder.is_dir():
         return folder
     if dept_id == "general":
-        legacy = Path(depts_root) / "operations-delivery" / "general-task"
+        legacy = root / "operations-delivery" / "general-task"
         if legacy.is_dir():
             return legacy
+    key = _folder_key(dept_id)
+    candidates = [root / ("%s-dept" % dept_id)]
+    if key.endswith("s") and len(key) > 1:
+        singular = key[:-1]
+        candidates.append(root / ("%s-dept" % singular))
+        candidates.append(root / singular)
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    if not root.is_dir():
+        return None
+    targets = {key}
+    if key.endswith("s") and len(key) > 1:
+        targets.add(key[:-1])
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            if entry.is_dir() and _folder_key(entry.name) in targets:
+                return entry
+        except OSError:
+            continue
     return None
+
+
+def _valid_workspace(value):
+    """A registrable workspace: a real path string, never ``None`` text/missing."""
+    text = str(value or "").strip()
+    return bool(text) and text.lower() not in ("none", "null", "undefined")
 
 
 # ─── verdict and memory hashes ─────────────────────────────────────────────
@@ -615,6 +670,9 @@ def plan_add(box, state, plan=None):
     adds = []
     for head in rows.get("heads", []) + rows.get("custom_heads", []):
         agent_id = str(head.get("id") or "")
+        if _placeholder_slug(str(head.get("department") or "")) \
+                or _placeholder_slug(str(head.get("label") or "")):
+            continue
         # F1: never re-register retired id; pre-repair clears live rows, but
         # a row with no live entry here blocks the add until repair runs.
         if agent_id.lower() in _journal_all:
@@ -979,6 +1037,15 @@ def _proof_heads(box, state, plan=None):
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
+        # G8: a placeholder head (no-custom-teams) or an entry with no valid
+        # workspace is skipped with a note, never a proof failure. Divergent
+        # content on a REAL head still fails below (F2/G2 kept).
+        if _placeholder_slug(str(head.get("department") or "")) \
+                or _placeholder_slug(str(head.get("label") or "")) \
+                or (agent_id.startswith("dept-")
+                    and _placeholder_slug(agent_id[5:])):
+            print("%s heads proof skip placeholder head: %s" % (P, agent_id))
+            continue
         has_folder = head_folder(depts_root, str(head.get("department") or "")) is not None
         entry = _entry(cfg, agent_id)
         if not has_folder and not isinstance(entry, dict):
@@ -987,6 +1054,12 @@ def _proof_heads(box, state, plan=None):
             # A folder with no registration is the add phase's job, not a
             # disagreement; it is complete only once the entry exists.
             return False, "head missing on roster: %s" % agent_id
+        # G8 phantom guard: workspace "None"/missing means this entry never
+        # had a folder (G1 sentinel registered it). Skip the proof for the
+        # phantom; a real head failing here keeps the strict failure.
+        if not _valid_workspace(entry.get("workspace")):
+            print("%s heads proof skip no-workspace head: %s" % (P, agent_id))
+            continue
         workspace = Path(str(entry.get("workspace") or ""))
         agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
         if not workspace.is_dir() or not agent_dir.is_dir():
@@ -1065,8 +1138,13 @@ def _heal_stale_shared_copies(box, state):
     moved_paths = []
     for head in heads:
         agent_id = str(head.get("id") or "")
+        if _placeholder_slug(str(head.get("department") or "")) \
+                or _placeholder_slug(str(head.get("label") or "")):
+            continue
         entry = _entry(cfg, agent_id)
         if not isinstance(entry, dict):
+            continue
+        if not _valid_workspace(entry.get("workspace")):
             continue
         workspace = Path(str(entry.get("workspace") or ""))
         agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
@@ -2155,6 +2233,10 @@ def do_add(box):
     moved_files = list(receipt.get("files_moved") or [])
     shared_src = _shared_template(box)
     for row in (adds if pending else []):
+        if not _valid_workspace(row.get("workspace")):
+            receipt.setdefault("skipped_heads", []).append(
+                {"id": row.get("id"), "reason": "no workspace (placeholder or folder missing)"})
+            continue
         _ensure_head_folder(box, row, shared_src)
         if row["id"] in added_ids:
             continue  # a killed run left it registered; resume past it
@@ -2465,6 +2547,15 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
 
 
 def _add_head(box, receipt, row, depts_root=None):
+    # G8: never register a head with no real workspace (placeholder rows and
+    # folder-miss rows carry workspace "None" text). Skip with a receipt note;
+    # the convert proceeds. Shipped strict CORE-05 failure below is unchanged.
+    if not _valid_workspace(row.get("workspace")):
+        receipt.setdefault("skipped_heads", []).append(
+            {"id": row.get("id"), "reason": "no workspace (placeholder or folder missing)"})
+        flush_receipt(box, receipt)
+        print("%s skip head %s: no workspace" % (P, row.get("id")))
+        return
     shared_src = _shared_template(box)
     _ensure_head_folder(box, row, shared_src)
     # R2: files before registration. A head registered with no own files is
@@ -2597,10 +2688,23 @@ def do_convert(box):
     table = _table()
     heads_by_dept = {}
     for head in plan.get("heads", []) + plan.get("custom_heads", []):
+        # G8: placeholder heads never enter the convert order.
+        if _placeholder_slug(str(head.get("department") or "")) \
+                or _placeholder_slug(str(head.get("label") or "")):
+            receipt.setdefault("skipped_heads", []).append(
+                {"id": head.get("id"), "reason": "placeholder department"})
+            continue
         heads_by_dept[str(head.get("department") or "")] = head
     folds_by_dept = {}
     for agent_id in (plan.get("retire_allow_list") or []) if fold_supported else []:
         name = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
+        # G8: live placeholder phantom (workspace "None") folds into nothing;
+        # its head must not block, and expected already excludes it.
+        _ph_entry = _entry(box.cfg(), agent_id)
+        if _placeholder_slug(name) and isinstance(_ph_entry, dict) \
+                and not _valid_workspace(_ph_entry.get("workspace")):
+            folds_by_dept.setdefault("__placeholder__", []).append(agent_id)
+            continue
         head_id = _head_for(name, table)
         if not head_id or head_id in FORBIDDEN:
             continue  # no head to fold into: the agent stays, never folded blind
@@ -2622,6 +2726,26 @@ def do_convert(box):
         nonlocal peak, added
         head_id = str(head.get("id") or "")
         folder = head_folder(depts_root, dept_id)
+        # G8: a live phantom entry (real folder exists, workspace "None")
+        # is re-registered once with the real folder; never left as None.
+        _live_entry = _entry(box.cfg(), head_id)
+        if isinstance(_live_entry, dict) and not _valid_workspace(_live_entry.get("workspace")) \
+                and folder is not None:
+            _fix_ws = str(folder)
+            def _repair_ws(cfg, _hid=head_id, _ws=_fix_ws):
+                ent = _entry(cfg, _hid)
+                if isinstance(ent, dict):
+                    ent["workspace"] = _ws
+                    return True
+                return False
+            _config_write(box, _repair_ws)
+            receipt.setdefault("added", []).append(
+                {"id": head_id, "entry": _entry(box.cfg(), head_id),
+                 "repaired_workspace": _fix_ws})
+            receipt.setdefault("skipped_heads", []).append(
+                {"id": head_id, "reason": "repaired workspace None -> %s" % _fix_ws})
+            flush_receipt(box, receipt)
+            _live_entry = _entry(box.cfg(), head_id)
         if isinstance(_entry(box.cfg(), head_id), dict):
             # The entry stands (never rewritten, never re-recorded), but its
             # shared copies may be missing (canary problem 4, the
@@ -2637,6 +2761,10 @@ def do_convert(box):
             return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
+        if folder is None:
+            receipt.setdefault("skipped_heads", []).append(
+                {"id": head_id, "reason": "no department folder for %s" % dept_id})
+            return "exists"
         row = {"id": head_id, "name": str(head.get("name") or head_id),
                "workspace": str(folder), "agentDir": str(box.agents / head_id)}
         if isinstance(_entry(box.cfg(), head_id), dict):
@@ -2656,8 +2784,25 @@ def do_convert(box):
     def fold_dept(dept_id):
         """Fold this department's specialties one at a time, in the given order."""
         nonlocal folded, pending, failure
-        head_id = str(heads_by_dept[dept_id].get("id"))
+        head_id = str((heads_by_dept.get(dept_id) or {}).get("id") or "")
         for agent_id in folds_by_dept.get(dept_id, []):
+            if dept_id == "__placeholder__":
+                # G8 phantom: drop the placeholder entry itself; no head,
+                # no bindings/jobs move (entry never had a folder).
+                _ph = _entry(box.cfg(), agent_id)
+                if isinstance(_ph, dict):
+                    _config_write(box, lambda cfg, a=agent_id: _del_entry(cfg, a))
+                    row = {"id": agent_id, "done": True, "head": "",
+                           "placeholder_phantom": True, "entry": _ph}
+                    existing = [r for r in receipt.setdefault("retired", [])
+                                if r.get("id") == agent_id]
+                    if existing:
+                        existing[0].update(row)
+                    else:
+                        receipt["retired"].append(row)
+                    flush_receipt(box, receipt)
+                    folded += 1
+                continue
             if not isinstance(_entry(box.cfg(), head_id), dict):
                 break
             word, why = _fold_one(box, receipt, agent_id, head_id)
