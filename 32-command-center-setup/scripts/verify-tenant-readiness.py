@@ -42,7 +42,7 @@ def _probe(url,headers,timeout=15):
         if exc.code in (301,302,303,307,308):
             login=urlsplit(exc.headers.get('Location') or '')
             if login.scheme=='https' and (login.hostname or '').lower().endswith('.cloudflareaccess.com'):exc.close();raise AccessRedirect() from None
-        if exc.code in (403,503):
+        if 400 <= exc.code <= 599:
             try:body=json.loads(exc.read(65537))
             except (ValueError,OSError):body=None
             if isinstance(body,dict):
@@ -83,6 +83,17 @@ def verify(state,env,fetch=None,local_fetch=None):
             # readiness. Ask the Command Center itself, on this box.
             if isinstance(blocked,EdgeBlocked):why='blocked by the Cloudflare edge'
             via='loopback';receipt=(local_fetch or loopback)()
+        except ReceiverRefused as refused:
+            # CANARY R3 (F3): a 401 JSON answer is the public front door
+            # rejecting the request before the receiver speaks (measured:
+            # {"error":"Unauthorized"} with an auth-rejected middleware
+            # rewrite). That says nothing about receiver readiness either —
+            # ask the Command Center on this box with the same bearer. Every
+            # other refusal status (403/503 JSON naming missing fields)
+            # stays a refusal with no fallback, and a loopback refusal
+            # still fails below with the receiver's own names.
+            if refused.status!=401:raise
+            via='loopback';why='answered 401 at its front door';receipt=(local_fetch or loopback)()
     except ReceiverRefused as exc:return {'ready':False,'missing':['receiver refused readiness (HTTP '+str(exc.status)+'): '+', '.join(exc.names)]}
     except Exception as exc:return {'ready':False,'missing':['authenticated readiness probe failed'+(' (loopback, public host is '+why+')' if via=='loopback' else '')+': '+type(exc).__name__]}
     for key,value in dict(expected,host=host,kind='self',protocol='interview.v1').items():

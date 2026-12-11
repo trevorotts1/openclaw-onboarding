@@ -134,6 +134,38 @@ def find_db(explicit: str | None = None) -> Path | None:
     return None
 
 
+def resolve_departments_dir(company: Path | None) -> Path | None:
+    """The live departments tree this box runs from (CANARY R3 / F3).
+
+    The canonical company dir can exist with no ``departments/`` inside it
+    (legacy master-files tree) while the consolidated box runs from
+    ``<OC_ROOT>/workspace/departments`` — the tree Phase 3 of
+    run-full-install.sh itself resolves through _qc_paths.py. Falling back
+    to that live tree is the same-content read, not a widened pass: when no
+    tree exists anywhere this still returns None and main() fails rc=4.
+    """
+    candidates: list[Path] = []
+    if company:
+        candidates.append(company / "departments")
+    try:
+        paths = get_openclaw_paths() or {}
+    except Exception:
+        paths = {}
+    workspace = paths.get("workspace")
+    if workspace:
+        candidates.append(Path(workspace) / "departments")
+    candidates += [
+        Path.home() / ".openclaw" / "workspace" / "departments",
+        Path("/data/.openclaw/workspace/departments"),
+    ]
+    seen: set[Path] = set()
+    for cand in candidates:
+        if cand not in seen and cand.is_dir():
+            return cand
+        seen.add(cand)
+    return None
+
+
 def resolve_company_root() -> Path | None:
     """PRD 1.9: use company_dir from get_openclaw_paths() — the canonical root."""
     try:
@@ -221,15 +253,16 @@ def main() -> int:
     print(f"[sync-md] db={db_path}")
 
     company = Path(args.company_root) if args.company_root else resolve_company_root()
-    if not company or not company.is_dir():
-        print("[sync-md] ERROR: company root not resolvable on disk")
-        return 4
+    if company and not company.is_dir():
+        company = None
     print(f"[sync-md] company_root={company}")
 
-    departments_dir = company / "departments"
-    if not departments_dir.is_dir():
-        print(f"[sync-md] ERROR: {departments_dir} missing")
+    departments_dir = resolve_departments_dir(company)
+    if not departments_dir or not departments_dir.is_dir():
+        print("[sync-md] ERROR: no departments tree found (checked the company "
+              "root and the live workspace departments tree)")
         return 4
+    print(f"[sync-md] departments_dir={departments_dir}")
 
     conn = sqlite3.connect(str(db_path))
     target = pick_target_table(conn)
