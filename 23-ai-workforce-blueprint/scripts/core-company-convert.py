@@ -730,6 +730,57 @@ def _validate():
     return True, "offline proof only (no openclaw config validate)"
 
 
+def _ceo_workspace(box, cfg=None):
+    """The CEO workspace the codebase already resolves, or None.
+
+    Order mirrors ``oc_resolve_workspace_announced`` in update-skills.sh and
+    ``core_files.workspace_of`` / ``canonical_shared``: the ``main`` entry's
+    ``workspace`` (entries shape first, then list), then
+    ``agents.defaults.workspace``, then the canonical ``<root>/workspace``
+    default. No home-specific path is ever hardcoded.
+    """
+    try:
+        cfg = cfg if cfg is not None else box.cfg()
+    except Exception:  # noqa: BLE001 - a bad config simply yields no workspace
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    entry = _entry(cfg, CEO_ID)
+    if isinstance(entry, dict):
+        for key in ("workspace", "agentDir"):
+            raw = entry.get(key)
+            if raw:
+                return Path(os.path.expanduser(str(raw)))
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+    raw = defaults.get("workspace") if isinstance(defaults, dict) else None
+    if raw:
+        return Path(os.path.expanduser(str(raw)))
+    return box.root / "workspace"
+
+
+def _shared_template(box):
+    """An existing agent folder's AGENTS/TOOLS/USER, the byte source for copies.
+
+    Falls back to the CEO workspace (CANARY-RERUN R1): on boxes where the
+    three shared files live in the CEO workspace (e.g. ``~/clawd`` via the
+    main entry, or ``<root>/workspace``) and no agent folder under
+    ``agents/`` holds all three, the old agent-only scan returned None, so
+    nothing was copied and the heads proof failed every run. The CEO
+    workspace is resolved from this box's own config -- never a hardcoded
+    home path -- and only when it holds all three files.
+    """
+    candidates = [box.agents / CEO_ID] + sorted(box.agents.glob("*"))
+    for child in candidates:
+        if child.is_dir() and all((child / name).is_file() for name in SHARED_FILES):
+            return child
+    ceo_ws = _ceo_workspace(box)
+    if ceo_ws is not None and ceo_ws.is_dir() and \
+            all((ceo_ws / name).is_file() for name in SHARED_FILES):
+        return ceo_ws
+    return None
+
+
 def _proof_heads(box, state, plan=None):
     """Every head is on the roster with its folder and byte-identical copies."""
     cfg = box.cfg()
@@ -739,7 +790,7 @@ def _proof_heads(box, state, plan=None):
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
     if not heads:
         return False, "no heads planned (roster empty)"
-    canonical = box.agents / CEO_ID
+    canonical = _shared_template(box) or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
@@ -1237,15 +1288,6 @@ def do_check(box, as_json=False):
     if is_done and not adds and not allow:
         return _emit(box, "consolidated", plan=plan)
     return _emit(box, "work", plan=plan)
-
-
-def _shared_template(box):
-    """An existing agent folder's AGENTS/TOOLS/USER, the byte source for copies."""
-    candidates = [box.agents / CEO_ID] + sorted(box.agents.glob("*"))
-    for child in candidates:
-        if child.is_dir() and all((child / name).is_file() for name in SHARED_FILES):
-            return child
-    return None
 
 
 def _ensure_head_folder(box, row, shared_src):
