@@ -143,7 +143,7 @@ awk '/<< .OCUPDATE_EOF.$/{p=1;next} p&&$0=="OCUPDATE_EOF"{exit} p{print}' "$WEEK
 [ -s "$INNER" ] || { echo "FATAL: weekly inner extract"; exit 2; }
 extract_w() { awk -v fn="$1() {" '$0==fn{p=1} p{print} p&&$0=="}"{exit}' "$INNER"; }
 : > "$WORK/wgate.inc"
-for fn in oc_registry_snapshot oc_registry_dir_count oc_retired_ids oc_registry_parity_check; do
+for fn in oc_registry_snapshot oc_registry_dir_count oc_retired_ids oc_journal_deleted_ids oc_registry_parity_check; do
   o="$(extract_w "$fn")"
   [ -n "$o" ] || { echo "FATAL: weekly $fn missing"; exit 2; }
   printf '%s\n' "$o" >> "$WORK/wgate.inc"; echo >> "$WORK/wgate.inc"

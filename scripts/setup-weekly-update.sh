@@ -474,8 +474,13 @@ oc_registry_dir_count() {
     printf '%s' "$n"
 }
 
-# C2 (a): ids recorded retired+done in the convert receipt are expected
-# absences. Root: /data layout wins, else $HOME/.openclaw (OC_ROOT_DIR above).
+# C2 (a)/G3: ids recorded as planned retirements in the convert receipt are
+# expected absences. _fold_one flushes the row (entry+head) BEFORE removal
+# and flips done=true only after the delete proves out, so a killed/failed
+# mid-fold run (phase=convert, completed=false) leaves gone agents as
+# done=false rows -- a done-only gate counted those folds as IDENTITY LOSS.
+# A row excuses a loss only with entry+head recorded and not restored.
+# Root: /data layout wins, else $HOME/.openclaw (OC_ROOT_DIR above).
 oc_retired_ids() {
     local rcfile py out rc
     rcfile="$OC_ROOT_DIR/workspace/.core-company-convert.receipt.json"
@@ -491,11 +496,49 @@ ids = set()
 rows = rec.get('retired') if isinstance(rec, dict) else None
 if isinstance(rows, list):
     for row in rows:
-        if isinstance(row, dict) and row.get('id') and row.get('done'):
+        if not isinstance(row, dict) or not row.get('id'):
+            continue
+        if row.get('restored'):
+            continue
+        if row.get('done'):
+            ids.add(str(row['id']).strip().lower())
+        elif isinstance(row.get('entry'), dict) and row.get('head'):
             ids.add(str(row['id']).strip().lower())
 print(','.join(sorted(ids)))
 PYRET
     rc=0; out="$(python3 "$py" "$rcfile" 2>/dev/null)" || rc=$?
+    rm -f "$py"; [ "$rc" -eq 0 ] && printf '%s' "$out"; return 0
+}
+
+# G3: ids in the deletion journal (state/openclaw.sqlite) are expected
+# absences the same way -- converter folds leave a retiring/deleted row
+# there. Read-only; prints nothing when absent. Root: OC_ROOT_DIR above.
+oc_journal_deleted_ids() {
+    local db py out rc
+    db="$OC_ROOT_DIR/state/openclaw.sqlite"
+    [ -f "$db" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    py="$(mktemp "${TMPDIR:-/tmp}/oc-journal-ids.XXXXXX")" || return 0
+    cat > "$py" <<'PYJOURNAL'
+import sqlite3, sys
+db = sys.argv[1]
+try:
+    con = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=10)
+    try:
+        has = con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='agent_deletion_journal'").fetchone()[0]
+        ids = []
+        if has:
+            ids = [str(r[0]).strip().lower() for r in
+                   con.execute('SELECT agent_id FROM agent_deletion_journal')]
+    finally:
+        con.close()
+except Exception:
+    ids = []
+print(','.join(sorted(set(x for x in ids if x))))
+PYJOURNAL
+    rc=0; out="$(python3 "$py" "$db" 2>/dev/null)" || rc=$?
     rm -f "$py"; [ "$rc" -eq 0 ] && printf '%s' "$out"; return 0
 }
 
@@ -518,14 +561,22 @@ oc_registry_parity_check() {
     fi
     case "$verdict" in ABSENT|NO-CONFIG) count=0 ;; esac
 
-    # C2 (a): retired dirs stay on disk by design; strip signal is a registry
-    # collapse vs LIVE (non-retired) dirs only. Post re-reads the receipt.
+    # C2 (a)/G3: retired dirs stay on disk by design; strip signal is a
+    # registry collapse vs LIVE (non-retired, non-journal-deleted) dirs only.
+    # Post re-reads the receipt and the journal.
     local floor_dirs="$dircount"
     if [ "$phase" = "post" ]; then
-        local fr_ids="" fr_id fr_ifs fr_live=0 fr_dir
+        local fr_ids="" fr_id fr_ifs fr_live=0 fr_dir fr_journal=""
         fr_ids="$(oc_retired_ids)"
+        fr_journal="$(oc_journal_deleted_ids)"
+        if [ -n "$fr_journal" ]; then
+            if [ -z "$fr_ids" ]; then fr_ids="$fr_journal"; else fr_ids="$fr_ids,$fr_journal"; fi
+        fi
         if [ -n "${OC_REG_PRE_RETIRED:-}" ]; then
             if [ -z "$fr_ids" ]; then fr_ids="$OC_REG_PRE_RETIRED"; else fr_ids="$fr_ids,$OC_REG_PRE_RETIRED"; fi
+        fi
+        if [ -n "${OC_REG_PRE_JOURNAL:-}" ]; then
+            if [ -z "$fr_ids" ]; then fr_ids="$OC_REG_PRE_JOURNAL"; else fr_ids="$fr_ids,$OC_REG_PRE_JOURNAL"; fi
         fi
         for fr_dir in "$OC_AGENTS_DIR"/*/; do
             [ -d "$fr_dir" ] || continue
@@ -546,6 +597,7 @@ oc_registry_parity_check() {
     if [ "$phase" = "pre" ]; then
         OC_REG_PRE_VERDICT="$verdict"; OC_REG_PRE_COUNT="$count"; OC_REG_PRE_IDS="$ids"
         OC_REG_PRE_RETIRED="$(oc_retired_ids)"
+        OC_REG_PRE_JOURNAL="$(oc_journal_deleted_ids)"
         return 0
     fi
 
@@ -553,12 +605,23 @@ oc_registry_parity_check() {
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] [registry-parity:post] no usable pre snapshot -- regression check skipped" >> "$OC_LOG"
         return 0
     fi
-    # C2 (a): converter-retired (done) ids are expected absences, re-read here.
+    # C2 (a)/G3: converter-recorded planned retirements and journal-deleted
+    # ids are expected absences, re-read here.
     local expected_gone=""
     expected_gone="$(oc_retired_ids)"
+    local journal_gone=""
+    journal_gone="$(oc_journal_deleted_ids)"
+    if [ -n "$journal_gone" ]; then
+        if [ -z "$expected_gone" ]; then expected_gone="$journal_gone";
+        else expected_gone="$expected_gone,$journal_gone"; fi
+    fi
     if [ -n "${OC_REG_PRE_RETIRED:-}" ]; then
         if [ -z "$expected_gone" ]; then expected_gone="$OC_REG_PRE_RETIRED";
         else expected_gone="$expected_gone,$OC_REG_PRE_RETIRED"; fi
+    fi
+    if [ -n "${OC_REG_PRE_JOURNAL:-}" ]; then
+        if [ -z "$expected_gone" ]; then expected_gone="$OC_REG_PRE_JOURNAL";
+        else expected_gone="$expected_gone,$OC_REG_PRE_JOURNAL"; fi
     fi
     local expected_count="$OC_REG_PRE_COUNT"
     if [ -n "$expected_gone" ]; then

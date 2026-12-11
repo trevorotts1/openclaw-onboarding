@@ -4627,11 +4627,17 @@ _oc_receipt_path() {
   printf '%s/workspace/.core-company-convert.receipt.json' "$(_oc_root_dir)"
 }
 
-# _oc_retired_ids: ids the convert receipt records as retired AND done
-# (row shape {"id": ..., "done": bool, ...}; materialize-dept-agents.sh
-# blocks a row on the id alone, this gate requires done so a half-folded
-# agent that the converter RESTORED still counts as a loss when it vanishes).
-# Prints a comma list, or nothing when there is no receipt / no python3.
+# _oc_retired_ids: ids the convert receipt records as planned retirements.
+# _fold_one flushes the row ({"id","entry","head"}) BEFORE removing the agent
+# and flips done=true only after the delete proves out, so a run killed or
+# failed mid-fold (phase=convert, completed=false -- Monique roll-4) leaves
+# already-gone agents as done=false rows. A done=true-only gate counted
+# those converter folds as IDENTITY LOSS (rc=78) on Docker. A row excuses a
+# loss only when it records the planned fold (entry+head present) and was
+# not restored (_restore_fold sets restored=true and puts the entry back);
+# a bare id-only row is not evidence. gone-but-live-now rows healed done=true
+# by a later convert run qualify the same way. Prints a comma list, or
+# nothing when there is no receipt / no python3.
 _oc_retired_ids() {
   local _rc_file py out rc
   _rc_file="$(_oc_receipt_path)"
@@ -4649,7 +4655,13 @@ ids = set()
 rows = rec.get('retired') if isinstance(rec, dict) else None
 if isinstance(rows, list):
     for row in rows:
-        if isinstance(row, dict) and row.get('id') and row.get('done'):
+        if not isinstance(row, dict) or not row.get('id'):
+            continue
+        if row.get('restored'):
+            continue
+        if row.get('done'):
+            ids.add(str(row['id']).strip().lower())
+        elif isinstance(row.get('entry'), dict) and row.get('head'):
             ids.add(str(row['id']).strip().lower())
 print(','.join(sorted(ids)))
 PYEOF
@@ -5352,7 +5364,20 @@ registry_parity_gate() {
   if [ "$phase" = "post" ]; then
     local _fr_ids="" _fr_id _fr_ifs _fr_live_n=0
     _fr_ids="$(_oc_retired_ids)"
-    if [ -z "$_fr_ids" ] && [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then _fr_ids="$_REGISTRY_PARITY_PRE_RETIRED"; fi
+    local _fr_journal=""
+    _fr_journal="$(_oc_journal_deleted_ids)"
+    if [ -n "$_fr_journal" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_fr_journal";
+      else _fr_ids="$_fr_ids,$_fr_journal"; fi
+    fi
+    if [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_REGISTRY_PARITY_PRE_RETIRED";
+      else _fr_ids="$_fr_ids,$_REGISTRY_PARITY_PRE_RETIRED"; fi
+    fi
+    if [ -n "${_OC_JOURNAL_DELETED_IDS:-}" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_OC_JOURNAL_DELETED_IDS";
+      else _fr_ids="$_fr_ids,$_OC_JOURNAL_DELETED_IDS"; fi
+    fi
     _fr_ifs="$IFS"; IFS=','
     for _fr_id in $dirnames; do
       IFS="$_fr_ifs"; [ -z "$_fr_id" ] && continue
@@ -5390,15 +5415,27 @@ registry_parity_gate() {
     return 0
   fi
 
-  # C2: ids the converter retired (receipt, done) are expected absences --
-  # re-read at 'post' so retirements DURING this run count too. Count check
-  # compares against the pre count minus those expected retirements.
+  # C2/G3: ids the converter recorded as planned retirements (receipt rows
+  # with entry+head, done or not-yet-done mid-fold) and ids the deletion
+  # journal records are expected absences -- re-read at 'post' so
+  # retirements DURING this run count too. Count check compares against
+  # the pre count minus those expected retirements.
   local _expected_gone=""
   _expected_gone="$(_oc_retired_ids)"
+  local _journal_gone=""
+  _journal_gone="$(_oc_journal_deleted_ids)"
+  if [ -n "$_journal_gone" ]; then
+    if [ -z "$_expected_gone" ]; then _expected_gone="$_journal_gone";
+    else _expected_gone="$_expected_gone,$_journal_gone"; fi
+  fi
   local _OcExpectedCount="$_REGISTRY_PARITY_PRE_COUNT"
   if [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then
     if [ -z "$_expected_gone" ]; then _expected_gone="$_REGISTRY_PARITY_PRE_RETIRED";
     else _expected_gone="$_expected_gone,$_REGISTRY_PARITY_PRE_RETIRED"; fi
+  fi
+  if [ -n "${_OC_JOURNAL_DELETED_IDS:-}" ]; then
+    if [ -z "$_expected_gone" ]; then _expected_gone="$_OC_JOURNAL_DELETED_IDS";
+    else _expected_gone="$_expected_gone,$_OC_JOURNAL_DELETED_IDS"; fi
   fi
   if [ -n "$_expected_gone" ]; then
     local _eg_pre_n=0 _eg_id _eg_save_ifs
