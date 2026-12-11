@@ -253,6 +253,64 @@ def is_core_v1(build_state):
     """CORE-06: True only when the build state carries rosterModel == 'core-v1'."""
     return isinstance(build_state, dict) and build_state.get("rosterModel") == "core-v1"
 
+# CANARY C3 (2026-12-10): retired-agent evidence. A specialty the converter
+# retired (receipt `retired` rows) or the gateway deleted (state DB
+# `agent_deletion_journal`) correctly has NO runtime on a consolidated box.
+# The canary box carried no rosterModel marker yet (half-converted), so the
+# CORE-06 head pass never fired and this guard failed 42 retired specialties
+# as no_specialist_runtime -- demanding materialize re-create exactly the
+# agents the journal refuses at boot. Both sources are read-only and
+# tolerant: absent/unreadable yields an empty set, never a widened pass
+# beyond ids a retirement record actually names.
+_RECEIPT_NAME = ".core-company-convert.receipt.json"
+
+
+def _receipt_candidates(config_path):
+    dirs = []
+    if config_path:
+        dirs.append(os.path.join(os.path.dirname(os.path.abspath(config_path)), "workspace"))
+    dirs.extend(("/data/.openclaw/workspace", "~/.openclaw/workspace"))
+    seen, out = set(), []
+    for d in dirs:
+        p = os.path.join(os.path.expanduser(d), _RECEIPT_NAME)
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def load_retired_ids(config_path=None, receipt_path=None):
+    """Lowercased agent ids retired per the convert receipt + deletion journal."""
+    retired = set()
+    candidates = (receipt_path,) if receipt_path else _receipt_candidates(config_path)
+    for cand in candidates:
+        path = os.path.expanduser(cand) if isinstance(cand, str) else cand
+        if path and os.path.isfile(path):
+            try:
+                data = json.loads(Path(path).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, ValueError):
+                data = {}
+            if isinstance(data, dict):
+                for row in data.get("retired") or ():
+                    if isinstance(row, dict) and row.get("id"):
+                        retired.add(str(row["id"]).strip().lower())
+            break
+    oc_root = os.path.dirname(os.path.abspath(config_path)) if config_path else _detect_oc_root()
+    if oc_root:
+        state_db = os.path.join(oc_root, "state", "openclaw.sqlite")
+        if os.path.isfile(state_db):
+            try:
+                con = sqlite3.connect("file:%s?mode=ro" % state_db, uri=True)
+                try:
+                    for (aid,) in con.execute("SELECT agent_id FROM agent_deletion_journal"):
+                        if aid:
+                            retired.add(str(aid).strip().lower())
+                finally:
+                    con.close()
+            except sqlite3.Error:
+                pass
+    return retired
+
 def load_core_head_map(groups_json=None):
     """department -> head agent id for the shipped eleven, or {} when unreadable.
 
@@ -527,7 +585,7 @@ def canonical_agent_ids(agent_ids):
     return {c for c in (canonical_dept_slug(i) for i in agent_ids) if c}
 
 
-def check_parity(departments, agent_ids, core_head_map=None):
+def check_parity(departments, agent_ids, core_head_map=None, retired_ids=None):
     """Returns (checked_count, mismatches: list[dict]).
 
     ``core_head_map`` is CORE-06's department -> head id map, and is ONLY
@@ -563,6 +621,20 @@ def check_parity(departments, agent_ids, core_head_map=None):
             if head and (head in agent_ids or (head_canon and head_canon in canon_ids)):
                 d["_match"] = "department-head:%s" % head
                 continue
+        if retired_ids:
+            # CANARY C3: this row's own slug (dept-prefixed, plus its canonical
+            # alias) is retired, so its absence is correct. Role/name variants
+            # are deliberately NOT retired evidence -- a retired role-slug
+            # agent must never excuse a different live department row.
+            ws = str(d["slug"] or "").strip().lower()
+            spellings = set()
+            for base in (ws, canonical_dept_slug(ws)):
+                if base:
+                    spellings.add(base)
+                    spellings.add("dept-" + base.removeprefix("dept-"))
+            if spellings & retired_ids:
+                d["_match"] = "retired"
+                continue
         d["_match"] = None
         row = {
             "id": d["id"],
@@ -594,6 +666,9 @@ def main(argv=None):
                                      "CORE-06: rosterModel == 'core-v1' enables the department-head pass")
     ap.add_argument("--groups-json", help="path to department-groups.json "
                                           "(default: this guard's sibling 23-ai-workforce-blueprint copy)")
+    ap.add_argument("--receipt", help="path to .core-company-convert.receipt.json "
+                                      "(default: beside the config's workspace, then platform defaults). "
+                                      "CANARY C3: retired ids pass as correct")
     ap.add_argument("--quiet", action="store_true", help="one-line PASS summary instead of the full report")
     ap.add_argument("--json", action="store_true", help="emit a machine-readable report to stdout")
     args = ap.parse_args(argv)
@@ -661,7 +736,9 @@ def main(argv=None):
                   file=sys.stderr)
         return EX_CONFIG_UNREADABLE
 
-    checked, mismatches = check_parity(departments, agent_ids, core_head_map=core_head_map)
+    retired_ids = load_retired_ids(config_path, args.receipt)
+    checked, mismatches = check_parity(departments, agent_ids, core_head_map=core_head_map,
+                                       retired_ids=retired_ids)
 
     by_own = sum(1 for d in departments if d.get("_match") == "own-agent")
     by_head = sum(1 for d in departments

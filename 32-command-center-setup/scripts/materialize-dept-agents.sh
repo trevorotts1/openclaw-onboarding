@@ -327,6 +327,13 @@ done
 [[ -n "$OC_RECEIPT_FILE" ]] || OC_RECEIPT_FILE="$OC_ROOT/workspace/.core-company-convert.receipt.json"
 export OC_RECEIPT_FILE
 unset _rc_cand
+# CANARY C3 (2026-12-10): the gateway deletion journal. An id the journal
+# marks deleted is refused by the gateway at boot ("agent database is
+# unavailable while agent dept-x is deleted"), so this script must never
+# register it -- even when a stale config copy put it back in the live
+# roster, and even when no convert receipt exists. Read-only; an absent
+# or unreadable journal (pre-2026.12 builds) changes nothing.
+export OC_STATE_DB_FILE="$OC_ROOT/state/openclaw.sqlite"
 
 _MUTATE_ATTEMPT=0
 RC=0
@@ -742,6 +749,24 @@ if _receipt_file and os.path.isfile(_receipt_file):
             if isinstance(_row, dict) and _row.get("id"):
                 RETIRED_IDS.add(str(_row["id"]).strip().lower())
 
+# CANARY C3: union in the gateway deletion journal. The receipt proves the
+# converter retired an id; the journal proves the gateway deleted it. Either
+# record is enough to refuse registration. Read-only (mode=ro): a locked,
+# missing or pre-journal database yields an empty set, never an error path.
+try:
+    import sqlite3 as _sqlite3
+    _state_db = os.environ.get("OC_STATE_DB_FILE", "")
+    if _state_db and os.path.isfile(_state_db):
+        _con = _sqlite3.connect("file:%s?mode=ro" % _state_db, uri=True)
+        try:
+            for (_aid,) in _con.execute("SELECT agent_id FROM agent_deletion_journal"):
+                if _aid:
+                    RETIRED_IDS.add(str(_aid).strip().lower())
+        finally:
+            _con.close()
+except Exception:
+    pass
+
 
 def _read_jobs():
     """``openclaw cron list --json`` as the planner wants it, or None.
@@ -911,6 +936,9 @@ for slug, workspace_path in sorted(discovered.items()):
     # ONLY the create path is blocked: an entry that is already live (a
     # rollback put it back) still gets the normal repairs below -- skipping it
     # there would silently stop maintaining a client's restored agent.
+    # ponytail: materialize never REMOVES a live retired entry (the converter
+    # owns removal; the updater gate owns refusal). Upgrade path: if a stale
+    # writer keeps restoring the 70-entry config, C1/C2 must fix that writer.
     if RETIRED_IDS and roster_key not in by_id:
         _gone = {roster_key.lower(), agent_id.lower()}
         if ROSTER_MODE == "entries":
