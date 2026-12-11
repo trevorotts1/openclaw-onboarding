@@ -1264,40 +1264,116 @@ def _head_files_warn(agent_id, detail):
     print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
 
 
-def _moved_keys(moved, depts_root, agents_dir):
-    """Relative ``memory_hashes`` keys for absolute paths this run wrote.
-
-    ``files_moved`` holds absolute paths (CORE-05 returns them); the hash maps
-    are keyed relative to the departments root or the agents dir, whichever
-    contains the path. A path under neither root keeps its full string.
-    """
-    out = set()
-    bases = [Path(depts_root), Path(agents_dir)]
-    for raw in moved or ():
-        text = str(raw)
-        out.add(text)
-        path = Path(text)
-        for base in bases:
-            try:
-                out.add(str(path.relative_to(base)))
-            except ValueError:
-                continue
+def _rel_keys(text, depts_root, agents_dir):
+    """``memory_hashes`` keys for one absolute path: full text plus rel keys."""
+    out = {text}
+    path = Path(text)
+    for base in (depts_root, agents_dir):
+        if not base:
+            continue
+        try:
+            out.add(str(path.relative_to(Path(base))))
+        except ValueError:
+            continue
     return out
 
 
-def _memory_moved_ok(mem_before, mem_after, moved, depts_root=None, agents_dir=None):
-    """True when every before-path survives, except paths this run itself moved.
+def _moved_hash_at(path, depts_root, agents_dir):
+    """Hash of one moved file right after this run wrote it, or None."""
+    try:
+        return _sha(path)
+    except OSError:
+        return None
 
-    A path this run wrote (CORE-05 head files, created by ``_head_own_files``)
-    may differ, or be new (new paths are never in ``mem_before``); a path this
-    run deleted fails. Any other change or loss outside ``moved`` fails.
+
+def _record_moved(receipt, written, depts_root, agents_dir):
+    """Record each just-written file's hash at write time (QC C1 fix).
+
+    ``moved_hashes`` maps the ``memory_hashes`` relative key to the sha256
+    seen immediately after ``_head_own_files`` returned. The memory proof
+    compares ``mem_after`` against this post-move hash, so a later outside
+    overwrite of a moved file fails instead of being masked by path.
+    Returns the list of absolute path strings (``files_moved`` entries).
     """
-    keys = _moved_keys(moved, depts_root, agents_dir) if depts_root else {
-        str(p) for p in moved or ()}
-    for key, value in (mem_before or {}).items():
+    moved_hashes = receipt.get("moved_hashes")
+    if not isinstance(moved_hashes, dict):
+        moved_hashes = {}
+        receipt["moved_hashes"] = moved_hashes
+    moved = []
+    for raw in written or ():
+        text = str(raw)
+        moved.append(text)
+        digest = _moved_hash_at(text, depts_root, agents_dir)
+        if digest is None:
+            continue
+        for key in _rel_keys(text, depts_root, agents_dir):
+            moved_hashes[key] = digest
+    return moved
+
+
+def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
+                     depts_root=None, agents_dir=None):
+    """True when memory survived, allowing only this run's own moved files.
+
+    Non-moved before-paths must match ``mem_before`` exactly. A moved path
+    must match its ``moved_hashes`` post-write hash exactly in ``mem_after``
+    (any later change fails; a moved path with no recorded hash fails).
+    Legacy receipts carry ``files_moved`` paths but no ``moved_hashes``:
+    those moved keys in ``mem_before`` fail closed rather than passing by
+    path alone. New paths (never in ``mem_before``) that were moved are
+    checked against their recorded hash when one exists.
+    """
+    mem_before = mem_before or {}
+    mem_after = mem_after or {}
+    moved_hashes = moved_hashes if isinstance(moved_hashes, dict) else {}
+    if depts_root:
+        keys = set()
+        for raw in moved or ():
+            keys |= _rel_keys(str(raw), depts_root, agents_dir)
+        keys |= set(moved_hashes)
+    else:
+        keys = {str(p) for p in moved or ()} | set(moved_hashes)
+    for key, value in mem_before.items():
         if key in keys:
+            if key not in moved_hashes:
+                return False
+            if key in mem_before and key not in mem_after:
+                # Counted before but gone now: a moved file that vanished
+                # (or was re-keyed out of memory_hashes) fails below via
+                # the direct disk check; here the missing key is a change.
+                if key not in moved_hashes:
+                    return False
+                # Disk check decides; fall through to it.
+                pass
+            elif mem_after.get(key) != moved_hashes[key]:
+                return False
             continue
         if mem_after.get(key) != value:
+            return False
+    # Direct disk check for every recorded moved path. memory_hashes skips
+    # dept-root HEAD_FILES under a container (CORE-07 state), so a moved
+    # MEMORY.md there never appears in mem_before/mem_after; comparing only
+    # those maps would mask a later overwrite of the very file CORE-05 wrote
+    # (QC C1 adversarial). Hash the absolute path now; any drift fails.
+    checked = set()
+    for raw in moved or ():
+        text = str(raw)
+        if text in checked:
+            continue
+        checked.add(text)
+        if text in moved_hashes:
+            try:
+                now = _sha(text)
+            except OSError:
+                return False
+            if now != moved_hashes[text]:
+                return False
+    # Rel-key-only moved entries (legacy/hand-built receipts): enforce
+    # against mem_after when the key is counted there.
+    for key, digest in moved_hashes.items():
+        if key in mem_before:
+            continue
+        if key in mem_after and mem_after.get(key) != digest:
             return False
     return True
 
@@ -1416,7 +1492,7 @@ def do_add(box):
             continue  # a killed run left it registered; resume past it
         written = _head_own_files(box, row)
         created_files += written
-        moved_files += [str(p) for p in written]
+        moved_files += _record_moved(receipt, written, depts_root, box.agents)
         entry = head_entry(row)
         _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
         receipt["added"].append({"id": row["id"], "entry": entry})
@@ -1453,7 +1529,7 @@ def do_add(box):
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents)
     receipt["memory_hashes_after"] = mem_after
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
@@ -1696,12 +1772,14 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
     row["restored"] = True
 
 
-def _add_head(box, receipt, row):
+def _add_head(box, receipt, row, depts_root=None):
     shared_src = _shared_template(box)
     _ensure_head_folder(box, row, shared_src)
     moved = _head_own_files(box, row)
     if moved:
-        receipt.setdefault("files_moved", []).extend(str(p) for p in moved)
+        root = depts_root or row.get("workspace")
+        receipt.setdefault("files_moved", []).extend(
+            _record_moved(receipt, moved, root, box.agents))
     entry = head_entry(row)
     _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
     receipt.setdefault("added", []).append({"id": row["id"], "entry": entry})
@@ -1782,6 +1860,7 @@ def do_convert(box):
         receipt["verdict_before"] = verdict(state)
         receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents)
         receipt["files_moved"] = []
+        receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
     mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
     receipt["memory_hashes_before"] = mem_before
@@ -1850,7 +1929,7 @@ def do_convert(box):
             # the entry erased whatever had been set on the head since the first
             # conversion (heartbeat, description) and doubled `added`.
             return "ok"
-        _add_head(box, receipt, row)
+        _add_head(box, receipt, row, depts_root)
         added += 1
         peak = max(peak, _depth(box.cfg()))
         return "ok"
@@ -1951,11 +2030,13 @@ def do_convert(box):
         receipt["memory_hashes_before"] = mem_before
         before_verdict = verdict(box.st())
         receipt["verdict_before"] = before_verdict
+        receipt["files_moved"] = []
+        receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
     mem_after = memory_hashes(depts_root, box.agents)
     receipt["memory_hashes_after_convert"] = mem_after
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents)
     ok_verdict = verdict(box.st()) == before_verdict
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:

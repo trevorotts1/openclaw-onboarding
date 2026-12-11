@@ -24,6 +24,9 @@ Cases:
   real   a genuine memory change by someone else still fails the run.
   moved  a head memory file this run itself rewrote (CORE-05 index at a
          counted path) does not trip the memory proof.
+  masked QC C1 adversarial: an outside writer overwrites the exact dept
+         MEMORY.md this run moved, after the move; the run must rc4 fail
+         ``memory hash changed``, never ``consolidated``.
   shared a registered head with no shared copies gets AGENTS/TOOLS/USER
          created from the CEO's instead of failing the heads proof.
   bound  a delete that never completes fails inside the poll budget instead
@@ -303,6 +306,30 @@ class CanaryConvertFinish(unittest.TestCase):
         text = (dept / "MEMORY.md").read_text(encoding="utf-8")
         self.assertIn("memory index", text)
         self.assertNotIn("stale index", text)
+
+    def test_external_overwrite_of_moved_file_fails_not_consolidated(self):
+        # QC C1 adversarial: container marker removed so dept MEMORY.md is
+        # counted; CORE-05 rewrites it this run; an outside writer (the stub
+        # gateway delete) overwrites that exact file afterwards. The path-only
+        # exemption used to print consolidated over clobbered content. The
+        # post-move hash proof must rc4 fail with "memory hash changed".
+        root = self.fresh("masked")
+        dept = root / "workspace" / "departments" / "creative-media"
+        (dept / ".department-container").unlink()
+        victim = dept / "MEMORY.md"
+        victim.write_text(
+            "# Creative Media\n<!-- CORE-05:BEGIN MEMORY -->\nstale index\n"
+            "<!-- CORE-05:END MEMORY -->\n", encoding="utf-8")
+        proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})
+        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=failed", proc.stdout, proc.stdout + proc.stderr)
+        self.assertNotIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("memory hash changed", proc.stdout + proc.stderr)
+        receipt = self.receipt(root)
+        moved = receipt.get("moved_hashes") or {}
+        self.assertTrue(moved, "moved_hashes not recorded at write time")
+        self.assertTrue(any("creative-media" in k for k in moved), moved)
+        self.assertTrue(any("MEMORY.md" in k for k in moved), moved)
 
     def test_missing_shared_copies_are_created_for_registered_head(self):
         root = self.fresh("shared")
