@@ -106,17 +106,20 @@ def _skills_dir(root: Path) -> Path:
     return std
 
 
-def _maintenance_env() -> dict:
-    return {**os.environ, "OPENCLAW_MAINTENANCE_SILENT": "1"}
+def _maintenance_env(extra: dict | None = None) -> dict:
+    env = {**os.environ, "OPENCLAW_MAINTENANCE_SILENT": "1"}
+    if extra:
+        env.update(extra)
+    return env
 
 
-def _run(cmd: list[str], timeout: int) -> dict:
+def _run(cmd: list[str], timeout: int, env_extra: dict | None = None) -> dict:
     """Run one callee; never raises. detail keeps the head of stderr first:
     the repair scripts print their counts to stdout but their verdicts to
     stderr, and the verdict is what an operator needs."""
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=_maintenance_env())
+                           env=_maintenance_env(env_extra))
     except FileNotFoundError:
         return _result(127, "python3 / interpreter missing")
     except subprocess.TimeoutExpired:
@@ -180,17 +183,56 @@ def _health_gate_path(skills_dir: Path) -> Path | None:
     return None
 
 
-def run_health_gate(skills_dir: Path) -> dict:
+def _gaps_marks_from_repair(repair: dict) -> list:
+    """Dept-relative paths the repair runner reported gaps-left-for-human for
+    this run (R5): every 'REVIEW <path>:' line in the placeholder-sops detail
+    -- the repair left those files byte-identical for a human (exit 3,
+    gaps-left-for-human) with no ROUTED notice and no SOP-NEEDED record
+    naming the live file, exactly Monique's shipped-name stubs. Paths are
+    already <dept>/... relative to the departments tree (the repair's rel).
+    Sorted, de-duplicated; never raises."""
+    import re
+    detail = ((repair or {}).get("steps") or {}).get("placeholder-sops", {}).get("detail", "") or ""
+    marks = set()
+    for line in detail.splitlines():
+        m = re.search(r"REVIEW (\S+?):", line)
+        if m:
+            marks.add(m.group(1).strip().strip("/"))
+    return sorted(marks)
+
+
+def run_health_gate(skills_dir: Path, gaps_marks: list | None = None) -> dict:
     """Stage G: the library-standard health gate (issue #11). Read-only.
 
     Exit 0 = box meets the library standard (warnings allowed); 1 = at least
     one item failed; 5 = cannot tell (undetermined — reported, never read as
     a pass); anything else = the gate itself failed to run.
+
+    gaps_marks (R5): this run's repair gaps-left-for-human files. When given,
+    they are written to a temp mark file and passed to the gate via
+    $WORKFORCE_GAPS_FILE -- the smallest channel the updater already passes
+    between the steps (the same env-file pattern as $SOP_NEEDED_JSON). Omitted
+    or empty leaves the gate exactly as C6 left it.
     """
     p = _health_gate_path(skills_dir)  # agent-pull-fix: R6
     if p is None:
         return {"present": False, "path": HEALTH_GATE_SH}
-    r = _run(["bash", str(p)], timeout=900)
+    env_extra = None
+    mark_path = None
+    if gaps_marks:
+        import tempfile
+        fd, mark_path = tempfile.mkstemp(prefix="oc-gaps-", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(str(m).strip().strip("/") for m in gaps_marks if str(m).strip()) + "\n")
+        env_extra = {"WORKFORCE_GAPS_FILE": mark_path}
+    try:
+        r = _run(["bash", str(p)], timeout=900, env_extra=env_extra)
+    finally:
+        if mark_path:
+            try:
+                os.unlink(mark_path)
+            except OSError:
+                pass
     verdict = r["meaning"]
     if r["exit"] == 0:
         verdict = "pass"
@@ -221,7 +263,7 @@ def run_full_stage(skills_dir: Path | None = None) -> dict:
     """The whole shared stage: repairs, then the health gate."""
     skills_dir = Path(skills_dir) if skills_dir else _skills_dir(_oc_root())
     repair = run_repair_runner(skills_dir)
-    gate = run_health_gate(skills_dir)
+    gate = run_health_gate(skills_dir, gaps_marks=_gaps_marks_from_repair(repair))
     status = "ok"
     if gate.get("present") is False:
         status = "incomplete-gaps"   # gate script absent: known gap surfaced to the operator
