@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Folded from .github/workflows/core-company-e2e.yml (job e2e). Step bodies are the workflow's run: blocks, verbatim and in order;
+# each runs in its own subshell like a workflow step (own cwd, env and shell options). A failing step prints a
+# ::error:: annotation naming the guard and the step, so blame stays exact.
+set -e
+cd "${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+# job: e2e
+( # step: Run the end-to-end test
+echo "--- step: "'Run the end-to-end test'
+set -e
+fg_step='Run the end-to-end test'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+set -uo pipefail
+mkdir -p "$TMPDIR"
+python3 tests/e2e/core-company/test_core_company_e2e.py
+)

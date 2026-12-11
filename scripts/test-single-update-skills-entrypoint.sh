@@ -71,9 +71,6 @@ hdr "(C) no doc/script/cron template references scripts/update-skills.sh as some
 # and WHY. Adding a file here must come with a reason in the same PR.
 ALLOWLIST=(
   ".githooks/pre-commit"                                        # historical incident comment
-  ".github/workflows/config-injection-shapes-guard.yml"          # path trigger only
-  ".github/workflows/gws-credential-preservation-guard.yml"      # path trigger only
-  ".github/workflows/single-update-skills-entrypoint-guard.yml"  # this guard's own path triggers
   "scripts/ci/fast-guards.json"                                  # path triggers of the config-injection, gws and single-entrypoint guards
   "scripts/ci/fast-guards.d/single-update-skills-entrypoint-guard.sh"  # the folded copy of this guard's workflow (its header names the job)
   "22-book-to-persona-coaching-leadership-system/CHANGELOG.md"   # historical record of the incident + fix
@@ -93,6 +90,7 @@ ALLOWLIST=(
   "tests/test-ungated-claim-points.sh"                            # comment, substring-filtered from a write-site scan
   "tests/unit/cron-owner-chat-guard.test.sh"                      # test assertions against the shim
   "tests/unit/full-update-path-contract.test.sh"                  # negative-assertion tests
+  "tests/unit/wfc-box-version-report.test.sh"                     # builds a fake installed-box fixture at .openclaw/scripts/update-skills.sh to prove the version report reads it (never runs it)
   "tests/unit/one-front-door-full-path.test.sh"                   # asserts the shim stays DELETED (OCT4 issue #10)
   "tests/unit/wfc-box-version-report.test.sh"                   # fixture file for a box-side version probe (writes a fake .openclaw/scripts/update-skills.sh; never runs it)
   "tests/unit/fleet-refresh-roll-safety.test.py"                 # asserts the cron heal repoints the legacy URL away

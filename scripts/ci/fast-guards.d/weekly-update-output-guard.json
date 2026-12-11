@@ -3,6 +3,7 @@
   "was": "weekly-update-output-guard.yml",
   "script": "scripts/ci/fast-guards.d/weekly-update-output-guard.sh",
   "python311": false,
+ "suite": "updater",
   "events": {
     "push": {
       "branches": ["main"],

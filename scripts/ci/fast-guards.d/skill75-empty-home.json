@@ -1,0 +1,23 @@
+{
+ "name": "skill75-empty-home",
+ "was": "qc-static.yml (Skill 75 empty-home test suite)",
+ "script": "scripts/ci/fast-guards.d/skill75-empty-home.sh",
+ "python311": true,
+ "suite": "skill-75-drama-factory",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    ".github/skill75-pytest-empty-allowlist.txt"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    ".github/skill75-pytest-empty-allowlist.txt"
+   ]
+  }
+ }
+}

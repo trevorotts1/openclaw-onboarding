@@ -1,0 +1,49 @@
+{
+ "name": "council-skill-77",
+ "was": "council-*.yml (five workflows)",
+ "script": "scripts/ci/fast-guards.d/council-skill-77.sh",
+ "python311": false,
+ "suite": "node-skills",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "77-council-of-wise-elders/**",
+    "22-book-to-persona-coaching-leadership-system/personas/**",
+    "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+    "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+    "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
+    "77-council-of-wise-elders/runtime/src/contracts/enums.ts",
+    "77-council-of-wise-elders/SKILL.md",
+    "77-council-of-wise-elders/scripts/audit-skill22-personas.mjs",
+    "77-council-of-wise-elders/scripts/tests/audit-skill22-personas.test.mjs",
+    "77-council-of-wise-elders/runtime/src/sources/**",
+    "77-council-of-wise-elders/runtime/scripts/audit-advisor-sources.ts",
+    "77-council-of-wise-elders/runtime/tests/wer013-primary-coverage.test.ts",
+    "77-council-of-wise-elders/runtime/tests/wer013-skill22-preservation.test.ts",
+    "77-council-of-wise-elders/runtime/scripts/audit-skill22-preservation.ts",
+    "77-council-of-wise-elders/advisors/**"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "77-council-of-wise-elders/**",
+    "22-book-to-persona-coaching-leadership-system/personas/**",
+    "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/personas/**",
+    "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+    "23-ai-workforce-blueprint/department-groups/*/22-book-to-persona-coaching-leadership-system/persona-categories.json",
+    "77-council-of-wise-elders/runtime/src/contracts/enums.ts",
+    "77-council-of-wise-elders/SKILL.md",
+    "77-council-of-wise-elders/scripts/audit-skill22-personas.mjs",
+    "77-council-of-wise-elders/scripts/tests/audit-skill22-personas.test.mjs",
+    "77-council-of-wise-elders/runtime/src/sources/**",
+    "77-council-of-wise-elders/runtime/scripts/audit-advisor-sources.ts",
+    "77-council-of-wise-elders/runtime/tests/wer013-primary-coverage.test.ts",
+    "77-council-of-wise-elders/runtime/tests/wer013-skill22-preservation.test.ts",
+    "77-council-of-wise-elders/runtime/scripts/audit-skill22-preservation.ts",
+    "77-council-of-wise-elders/advisors/**"
+   ]
+  }
+ }
+}

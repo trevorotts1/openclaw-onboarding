@@ -716,7 +716,7 @@ PYEOF
 # ── Test 9: CI grep guard ─────────────────────────────────────────────────────
 section "Test 9: CI grep guard (injected-core-files)"
 
-GUARD_SCRIPT="$REPO_ROOT/.github/workflows/core-files-guard.yml"
+GUARD_SCRIPT="$REPO_ROOT/scripts/ci/fast-guards.d/core-files-guard.sh"
 
 # Test the guard logic itself
 GUARD_CMD='git grep -nE '"'"'agents/(main|[a-z-]+)/(SOUL|IDENTITY|MEMORY|AGENTS|TOOLS|USER|HEARTBEAT)\.md'"'"' -- '"'"'*.py'"'"' '"'"'*.sh'"'"' | grep -vE '"'"'(archive/|/sessions/|auth-profiles|\.telegram-sent|test-|fixtures/)'"'"' && { echo FAIL; exit 1; } || echo OK'

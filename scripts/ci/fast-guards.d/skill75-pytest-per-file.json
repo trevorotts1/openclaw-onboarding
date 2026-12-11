@@ -1,0 +1,23 @@
+{
+ "name": "skill75-pytest-per-file",
+ "was": "qc-static.yml (Skill 75 pytest collection + run)",
+ "script": "scripts/ci/fast-guards.d/skill75-pytest-per-file.sh",
+ "python311": true,
+ "suite": "skill-75-drama-factory",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    ".github/skill75-pytest-empty-allowlist.txt"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    ".github/skill75-pytest-empty-allowlist.txt"
+   ]
+  }
+ }
+}

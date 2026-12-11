@@ -145,13 +145,12 @@ way):**
    instant it sees `/version` differ from the previous commit, cuts and pushes the
    annotated tag itself via `scripts/push-version-tag.sh`. No agent has to run it by
    hand, so "someone forgot to tag it" can no longer happen.
-3. **CI enforces #1.** The `release-ceremony-batching-guard` guard in `fast-guards`
-   (`scripts/ci/fast-guards.d/release-ceremony-batching-guard.sh`, which runs
-   `scripts/check-no-standalone-release-pr.py`) fails any PR whose entire diff sits
-   inside {CHANGELOG.md} ∪ {the files in `scripts/version-markers.json`} — i.e. a PR
-   that carries zero code. If you hit this red, you opened exactly the kind of PR this
-   rule exists to stop; fold your CHANGELOG entry into the PR that carries the fix
-   instead of arguing with the gate.
+3. **This rule is held by practice, not by a CI check.** The `release-ceremony-batching-guard`
+   check was removed on 2026-12-10 (it policed our own build process, not a client box; see
+   `REMOVED-CHECKS.md`). `scripts/check-no-standalone-release-pr.py` is still in the tree: a PR
+   whose entire diff sits inside {CHANGELOG.md} ∪ {the files in `scripts/version-markers.json`}
+   carries zero code and is exactly the kind of PR this rule exists to stop. Fold your CHANGELOG
+   entry into the PR that carries the fix.
 4. **A local backstop watches independent of GitHub Actions.**
    `scripts/local-release-tag-watchdog.sh` runs on a launchd LaunchAgent
    (`com.blackceo.local-release-tag-watchdog`, polling every 5 minutes) and applies
@@ -171,8 +170,7 @@ this rule, which only concerns fix PRs.
 batch that bumps `/version` must contain the matching `## [vX.Y.Z]` CHANGELOG header
 in the same batch. Batch #3842 bumped `/version` to v27.1.75 without one, so
 auto-tag-on-merge cut the annotated tag against a CHANGELOG with no entry for it and
-G2, G2-EXT and the `version-consistency--check-tag-changelog-full-history` fold of
-`fast-guards` went red on main until the header landed in a follow-up. Before a batch
+G2 and G2-EXT (both in `version-consistency.yml`) went red on main until the header landed in a follow-up. Before a batch
 is requested, confirm the header exists (`scripts/check-changelog-full-history.py`
 is the checker G2-EXT runs); the header ships with the bump, never after the tag.
 
@@ -195,10 +193,10 @@ fail and cost a second full cycle:
    equal to it and the file keeps its trailing newline.
 2. **Library hash re-stamp** — runs `register-library-additions.py --apply`,
    `hash-content-manifest.py` and `hash-universal-sops-manifest.py` only when their
-   `--check` fails (QC static repo-consistency and fast-guards `library-lockstep`).
-3. **Finish** — `bump-version.sh --check`, then the local `library-lockstep`,
-   `skill-frontmatter-version-guard`, `skill-version-newline-guard` and
-   `kie-prompt-enforcer-guard` scripts. Commit what it changed with the batch.
+   `--check` fails (QC static repo-consistency and the QC static step "Skill 23 library lockstep").
+3. **Finish** — `bump-version.sh --check`, then the local `skill-frontmatter-version-guard` and
+   `skill-version-newline-guard` scripts (each only when `fast_guards.py` selects it for the diff).
+   Commit what it changed with the batch.
 
 It does not edit CHANGELOG entries (no guard requires a per-skill one). Self-test:
 `bash scripts/test-batch-prep.sh`.
@@ -220,8 +218,8 @@ It does not edit CHANGELOG entries (no guard requires a per-skill one). Self-tes
 11. **Never open a standalone CHANGELOG-only or version-bump-only PR.** See "Release
     Ceremony Batching" above — bundle the bump into your fix PR with
     `scripts/bundle-release-in-branch.sh`; the annotated tag is cut for you
-    automatically on merge. CI (the `release-ceremony-batching-guard` guard in `fast-guards`) will reject a
-    PR that violates this. (Rule added 2026-08-20 — Recommendation R3, delay audit.)
+    automatically on merge. (Rule added 2026-08-20 — Recommendation R3, delay audit; the CI
+    check for it was removed 2026-12-10, the rule stands.)
 
 ---
 
@@ -256,3 +254,10 @@ It does not edit CHANGELOG entries (no guard requires a per-skill one). Self-tes
 | platform/vps/ | VPS/Docker | VPS-specific docs and overrides (paths use /data/...) |
 
 The openclaw-onboarding-vps repo is archived. All work goes here.
+
+## CI checks (fast-guards)
+
+Every non-required check is a test inside one named suite of `scripts/ci/fast_guards.py`; five parallel jobs run the
+suites (`JOBS` in that file). A new protection is a new test file added to an existing suite. No new suite, job or
+workflow file without Trevor's approval. See `scripts/ci/fast-guards.d/README.md`. Checks that were removed on purpose
+are listed with their reason in `REMOVED-CHECKS.md`; restore one from git history.

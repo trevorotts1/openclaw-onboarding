@@ -660,8 +660,8 @@ class Converter(unittest.TestCase):
         ids = [row.get("id") for row in receipt.get("added") or []]
         self.assertEqual(len(ids), len(set(ids)), "added recorded a head twice: %r" % (ids,))
 
-    # ── c15 ─────────────────────────────────────────────────────────────────
-    def test_c15_add_gives_each_head_its_own_files(self):
+    # ── c17 (c15 = ROW A2 delete-proof test, c16 = A1 about-15 test) ───────
+    def test_c17_add_gives_each_head_its_own_files(self):
         """A11: a head must get the files that tell it to work from SOPs.
 
         On main, ``_head_own_files`` passed the department SLUG to

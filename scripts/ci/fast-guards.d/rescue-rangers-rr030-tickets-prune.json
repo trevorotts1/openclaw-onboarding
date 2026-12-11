@@ -1,0 +1,25 @@
+{
+ "name": "rescue-rangers-rr030-tickets-prune",
+ "was": "rescue-rangers-rr030-tickets-prune.yml",
+ "script": "scripts/ci/fast-guards.d/rescue-rangers-rr030-tickets-prune.sh",
+ "python311": false,
+ "suite": "rescue-rangers",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "65-rescue-receiver/rr_tickets_prune.py",
+    "tests/rescue/RR-030/test_rr_tickets_prune.sh",
+    "scripts/ci/fast-guards.d/rescue-rangers-rr030-tickets-prune.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "65-rescue-receiver/rr_tickets_prune.py",
+    "tests/rescue/RR-030/test_rr_tickets_prune.sh",
+    "scripts/ci/fast-guards.d/rescue-rangers-rr030-tickets-prune.sh"
+   ]
+  }
+ }
+}

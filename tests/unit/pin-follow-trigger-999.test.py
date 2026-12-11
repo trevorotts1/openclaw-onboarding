@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Guard: onboarding main pushes must dispatch 999-setup pins-follow.yml.
 
-Design: this test reads .github/workflows/pin-follow-trigger-999.yml and
-.github/workflows/pin-follow-trigger-999-guard.yml as raw BYTES and requires
-each to be byte-for-byte identical to the golden copy held below. There is no
+Design: this test reads .github/workflows/pin-follow-trigger-999.yml as raw BYTES and requires
+it to be byte-for-byte identical to the golden copy held below. There is no
 splitting, stripping, comment skipping or any other normalisation. Any
 difference at all (a comment, a space, a form feed, a no-break space, a tab)
 fails. If you change a workflow on purpose, update the golden copy and its
@@ -26,7 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "pin-follow-trigger-999.yml"
-GUARD = ROOT / ".github" / "workflows" / "pin-follow-trigger-999-guard.yml"
 EXPECTED_ARGS = "workflow run pins-follow.yml -R trevorotts1/999-setup --ref main"
 UPDATE_MSG = (
     "the golden copy (and its sha256) in tests/unit/pin-follow-trigger-999.test.py "
@@ -34,7 +32,6 @@ UPDATE_MSG = (
 )
 
 DISPATCH_SHA256 = "413afdc6f60bb9d43dd52f9377320d19f8a54695e3cfd9421eab28ff4dd883dc"
-GUARD_SHA256 = "22730de1192e5c06ee64a79b7d08411f0151065a5d135522ff85319554f7820e"
 
 DISPATCH_GOLDEN = r'''name: Pin follow trigger (999-setup)
 
@@ -87,40 +84,6 @@ jobs:
           fi
           exit 0
 '''.encode("ascii")
-
-GUARD_GOLDEN = r'''name: Pin follow trigger guard (999-setup)
-
-# Runs the guard test for pin-follow-trigger-999.yml. The test compares that
-# workflow to a golden copy written inside the test, so any edit to the
-# workflow must update the test in the same pull request, on purpose.
-
-on:
-  pull_request:
-    paths:
-      - .github/workflows/pin-follow-trigger-999.yml
-      - .github/workflows/pin-follow-trigger-999-guard.yml
-      - tests/unit/pin-follow-trigger-999.test.py
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/pin-follow-trigger-999.yml
-      - .github/workflows/pin-follow-trigger-999-guard.yml
-      - tests/unit/pin-follow-trigger-999.test.py
-
-permissions:
-  contents: read
-
-jobs:
-  guard:
-    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Trigger wiring guard
-        run: python3 -I tests/unit/pin-follow-trigger-999.test.py
-'''.encode("ascii")
-
 
 def first_difference(actual: bytes, golden: bytes) -> str:
     n = min(len(actual), len(golden))
@@ -208,7 +171,6 @@ def run_dispatch(script: str, token) -> tuple:
 def main() -> int:
     errors = []
     actual = check_exact(WF, DISPATCH_GOLDEN, DISPATCH_SHA256, errors)
-    check_exact(GUARD, GUARD_GOLDEN, GUARD_SHA256, errors)
     if actual:
         check_ascii(WF.name, actual, errors)
         check_yaml(WF.name, actual, errors)
