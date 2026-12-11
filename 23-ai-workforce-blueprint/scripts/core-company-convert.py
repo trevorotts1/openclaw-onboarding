@@ -114,6 +114,12 @@ def _env_seconds(name, default, floor):
 DELETE_TIMEOUT_SECONDS = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120, 0.05)
 DELETE_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60, 0.05)
 DELETE_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2, 0.05)
+# G5 (roll-4 item 5): mid-restart the gateway answers nothing for minutes.
+# Each agents-list CLI call can itself burn 30s, so the delete-poll budget
+# above is consumed by 2 unreadable reads. Wait bounded for readability
+# before folds and inside delete confirmation; fail honestly named after.
+GATEWAY_WAIT_SECONDS = _env_seconds("OC_CONVERT_GATEWAY_WAIT_SECONDS", 300, 0.05)
+GATEWAY_WAIT_INTERVAL = _env_seconds("OC_CONVERT_GATEWAY_WAIT_INTERVAL", 5, 0.05)
 
 
 class Refused(Exception):
@@ -394,6 +400,24 @@ def _ceo_tools_only(before, after):
             return False
     return True
 
+def _additive_only(before, after):
+    """True when ``after`` only ADDS keys/values to ``before``, never changes one.
+
+    Recursive: dicts recurse key-by-key; lists must be deep-equal (no
+    element added/removed/changed); scalars must be deep-equal. A key
+    present before must survive with an equal (or recursively additive)
+    value; a brand-new key may hold anything the gateway materialized.
+    """
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in before:
+            if key not in after:
+                return False
+            if not _additive_only(before[key], after[key]):
+                return False
+        return True
+    return before == after
+
+
 def _gateway_channels_only(before, after):
     """True when the only ``channels`` change is the gateway's own materialization.
 
@@ -401,36 +425,35 @@ def _gateway_channels_only(before, after):
     the channels section during a convert run (telegram account defaults
     materialize into openclaw.json), and the whole-file proof failed every
     run with ``settings section changed: channels`` — then the caller
-    restored the before-bytes over the gateway's write. The gateway is the
-    owner of this section, so a change is accepted only when every key that
-    existed before survives deep-equal and the accounts object gains at
-    most the materialized defaults (``defaultAccount`` and
-    ``telegram.mediaMaxMb``): existing values never change or vanish, and a
-    real user edit (a changed or deleted value) still fails the proof.
+    restored the before-bytes over the gateway's write.
+
+    G5 (roll-4 item 5, live=55 expected=26): F5's proof allowed only
+    top-level ``telegram.defaultAccount``/``mediaMaxMb``. The real gateway
+    materializes the whole nested account shape instead (repo-proven in
+    ``configure-operator-telegram.sh`` / ``diagnose-telegram-config.sh``):
+    ``accounts.default.{botToken,allowFrom,dmPolicy,mediaMaxMb}`` copied
+    from the legacy top-level telegram fields, ``defaultAccount``,
+    ``mediaMaxMb``, ``streaming``/``network`` channel defaults. F5 rejected
+    every ``accounts.*`` addition, so Monique still failed identically.
+
+    The gateway owns this section, so the proof is now: every value that
+    existed before survives (deep-equal, or recursively additive inside a
+    dict the gateway extended); the gateway may only ADD keys at any depth
+    under ``channels``. A changed scalar (``enabled`` flip), a deleted key
+    or section, or a changed list element is a real hand edit and still
+    fails — F5's adversarial cases (section delete, enabled flip) preserved.
+    ponytail: additive-only at any depth, no per-field allowlist; ceiling
+    is a NEW top-level channel the gateway invents mid-run being accepted
+    as churn — acceptable, the gateway is the section owner, and a hand
+    edit that only adds a whole channel is indistinguishable from it.
     """
     b = before.get("channels") if isinstance(before.get("channels"), dict) else {}
     a = after.get("channels") if isinstance(after.get("channels"), dict) else {}
     if not isinstance(before.get("channels"), dict) and not isinstance(after.get("channels"), dict):
         return before.get("channels") == after.get("channels")
-    for key in set(b) | set(a):
-        if key == "telegram":
-            continue
-        if b.get(key) != a.get(key):
-            return False
-    b_tg = b.get("telegram") if isinstance(b.get("telegram"), dict) else {}
-    a_tg = a.get("telegram") if isinstance(a.get("telegram"), dict) else {}
-    if not isinstance(a.get("telegram"), dict):
+    if not isinstance(after.get("channels"), dict):
         return False
-    for key in set(b_tg) | set(a_tg):
-        if key in ("defaultAccount", "mediaMaxMb"):
-            continue
-        if b_tg.get(key) != a_tg.get(key):
-            return False
-    if "defaultAccount" in b_tg and b_tg.get("defaultAccount") != a_tg.get("defaultAccount"):
-        return False
-    if "mediaMaxMb" in b_tg and b_tg.get("mediaMaxMb") != a_tg.get("mediaMaxMb"):
-        return False
-    return True
+    return _additive_only(b, a)
 
 
 def _prove_settings(before, after, allowed_ids):
@@ -1438,6 +1461,27 @@ def _repair_retiring_for_live(box):
     return removed, cleared
 
 
+def _wait_gateway_readable():
+    """Poll ``agents list`` until readable or GATEWAY_WAIT_SECONDS elapses.
+
+    G5 (roll-4 item 5): the second converter call in a run hit a gateway
+    mid-restart (``OpenClaw took too long to respond``) and failed the fold
+    at once. Returns (agents_map_or_None, detail). None after the full
+    bounded wait means honestly unreadable — callers fail named, never
+    fold blind on a guess.
+    """
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    last = "gateway list unreadable"
+    while True:
+        agents = _gateway_agents()
+        if agents is not None:
+            return agents, ""
+        if time.monotonic() >= deadline:
+            return None, last
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
+
+
 def gateway_delete(agent_id):
     """Remove one agent from the roster, never its files.
 
@@ -1469,8 +1513,17 @@ def gateway_delete(agent_id):
     if code == 0:
         return True, (out or "agents.delete")[-300:]
     detail = (out or "agents.delete")[-300:]
+    # G5: a mid-restart gateway burns the whole DELETE_POLL budget on
+    # unreadable reads (each list call can take 30s). Wait bounded for
+    # readability first; an unreadable-after-timeout fails honestly named.
+    agents, wait_why = _wait_gateway_readable()
+    if agents is None:
+        return False, "gateway list unreadable after %ds wait; last error: %s" % (
+            int(GATEWAY_WAIT_SECONDS), detail)
+    if agent_id not in agents:
+        return True, "delete confirmed by agents list after %s" % detail
     deadline = time.monotonic() + DELETE_POLL_SECONDS
-    last = detail
+    last = "still on the gateway list; last error: %s" % detail
     while True:
         agents = _gateway_agents()
         if agents is not None:
@@ -2479,6 +2532,17 @@ def do_convert(box):
     fold_supported = ok_delete
     if not ok_delete:
         print("%s retire-pending: %s" % (P, why_delete))
+    # G5: before ANY fold (and before the second converter call's folds),
+    # wait bounded for the gateway to be readable. Mid-restart reads burn
+    # 30s each; without this the first fold fails "gateway list
+    # unreadable ... took too long" even though the gateway recovers
+    # seconds later. Unreadable after the wait fails honestly named.
+    if fold_supported and (plan.get("retire_allow_list") or []):
+        _gw, gw_why = _wait_gateway_readable()
+        if _gw is None:
+            return _emit(box, "failed",
+                         reason="gateway list unreadable after %ds wait" % int(GATEWAY_WAIT_SECONDS),
+                         plan=plan)
     expected = plan.get("expected_agents") or []
     if not expected:
         return _emit(box, "refused", reason="planner has no expected_agents", plan=plan)
@@ -2774,6 +2838,12 @@ def do_retire(box, only=None):
     except Exception as exc:  # noqa: BLE001
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     proofs = retire_proofs(box, state)
+    # G5: gateway-health proof can fail mid-restart; wait bounded for a
+    # readable list once before declaring the proof failed.
+    if not proofs.get("gateway-health", (True,))[0]:
+        _gw, _gw_why = _wait_gateway_readable()
+        if _gw is not None:
+            proofs["gateway-health"] = (True, "gateway readable after wait")
     failed = {key: detail for key, (ok, detail) in proofs.items() if not ok}
     receipt = box.rc()
     receipt.setdefault("version", 1)
