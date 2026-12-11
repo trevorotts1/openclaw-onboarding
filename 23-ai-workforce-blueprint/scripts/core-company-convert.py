@@ -730,6 +730,57 @@ def _validate():
     return True, "offline proof only (no openclaw config validate)"
 
 
+def _ceo_workspace(box, cfg=None):
+    """The CEO workspace the codebase already resolves, or None.
+
+    Order mirrors ``oc_resolve_workspace_announced`` in update-skills.sh and
+    ``core_files.workspace_of`` / ``canonical_shared``: the ``main`` entry's
+    ``workspace`` (entries shape first, then list), then
+    ``agents.defaults.workspace``, then the canonical ``<root>/workspace``
+    default. No home-specific path is ever hardcoded.
+    """
+    try:
+        cfg = cfg if cfg is not None else box.cfg()
+    except Exception:  # noqa: BLE001 - a bad config simply yields no workspace
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    entry = _entry(cfg, CEO_ID)
+    if isinstance(entry, dict):
+        for key in ("workspace", "agentDir"):
+            raw = entry.get(key)
+            if raw:
+                return Path(os.path.expanduser(str(raw)))
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+    raw = defaults.get("workspace") if isinstance(defaults, dict) else None
+    if raw:
+        return Path(os.path.expanduser(str(raw)))
+    return box.root / "workspace"
+
+
+def _shared_template(box):
+    """An existing agent folder's AGENTS/TOOLS/USER, the byte source for copies.
+
+    Falls back to the CEO workspace (CANARY-RERUN R1): on boxes where the
+    three shared files live in the CEO workspace (e.g. ``~/clawd`` via the
+    main entry, or ``<root>/workspace``) and no agent folder under
+    ``agents/`` holds all three, the old agent-only scan returned None, so
+    nothing was copied and the heads proof failed every run. The CEO
+    workspace is resolved from this box's own config -- never a hardcoded
+    home path -- and only when it holds all three files.
+    """
+    candidates = [box.agents / CEO_ID] + sorted(box.agents.glob("*"))
+    for child in candidates:
+        if child.is_dir() and all((child / name).is_file() for name in SHARED_FILES):
+            return child
+    ceo_ws = _ceo_workspace(box)
+    if ceo_ws is not None and ceo_ws.is_dir() and \
+            all((ceo_ws / name).is_file() for name in SHARED_FILES):
+        return ceo_ws
+    return None
+
+
 def _proof_heads(box, state, plan=None):
     """Every head is on the roster with its folder and byte-identical copies."""
     cfg = box.cfg()
@@ -739,7 +790,7 @@ def _proof_heads(box, state, plan=None):
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
     if not heads:
         return False, "no heads planned (roster empty)"
-    canonical = box.agents / CEO_ID
+    canonical = _shared_template(box) or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
@@ -1239,15 +1290,6 @@ def do_check(box, as_json=False):
     return _emit(box, "work", plan=plan)
 
 
-def _shared_template(box):
-    """An existing agent folder's AGENTS/TOOLS/USER, the byte source for copies."""
-    candidates = [box.agents / CEO_ID] + sorted(box.agents.glob("*"))
-    for child in candidates:
-        if child.is_dir() and all((child / name).is_file() for name in SHARED_FILES):
-            return child
-    return None
-
-
 def _ensure_head_folder(box, row, shared_src):
     agent_dir = Path(row["agentDir"])
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -1262,6 +1304,17 @@ def _ensure_head_folder(box, row, shared_src):
 def _head_files_warn(agent_id, detail):
     """A head with no own files is named on stdout; the caller logs the run."""
     print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
+
+
+class HeadFilesFailed(Exception):
+    """CORE-05 wrote none of a head's own files; registering it would orphan it."""
+
+
+def _require_head_files(agent_id, written):
+    if not written:
+        raise HeadFilesFailed(
+            "head files not written for %s: CORE-05 wrote none" % agent_id)
+    return written
 
 
 def _rel_keys(text, depts_root, agents_dir):
@@ -1311,17 +1364,46 @@ def _record_moved(receipt, written, depts_root, agents_dir):
     return moved
 
 
+def _is_live_daily_memory(key):
+    """True for a dated daily-log under a ``memory/`` folder (live session write).
+
+    Keys are ``memory_hashes`` relative texts. A live session appends to
+    ``<base>/memory/YYYY-MM-DD.md`` (and ``YYYY-MM-DD-<suffix>.md``) while a
+    conversion runs; that append is not the converter destroying memory, so
+    R2 (canary rerun problem 2) ignores changes to these paths only on
+    non-moved keys. ``MEMORY.md`` indexes and role ``memory/*.md`` notes stay
+    fully guarded: a moved-file overwrite still fails via ``moved_hashes``.
+    """
+    parts = str(key).replace("\\", "/").split("/")
+    if "memory" not in parts[:-1]:
+        return False
+    stem = parts[-1]
+    if not stem.endswith(".md"):
+        return False
+    stem = stem[:-3]
+    digits = stem[:10]
+    if (len(digits) != 10 or not digits[:4].isdigit() or digits[4] != "-"
+            or not digits[5:7].isdigit() or digits[7] != "-"
+            or not digits[8:].isdigit()):
+        return False
+    rest = stem[10:]
+    return rest == "" or rest.startswith("-")
+
+
 def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
                      depts_root=None, agents_dir=None):
     """True when memory survived, allowing only this run's own moved files.
 
-    Non-moved before-paths must match ``mem_before`` exactly. A moved path
-    must match its ``moved_hashes`` post-write hash exactly in ``mem_after``
-    (any later change fails; a moved path with no recorded hash fails).
-    Legacy receipts carry ``files_moved`` paths but no ``moved_hashes``:
-    those moved keys in ``mem_before`` fail closed rather than passing by
-    path alone. New paths (never in ``mem_before``) that were moved are
-    checked against their recorded hash when one exists.
+    Non-moved before-paths must match ``mem_before`` exactly, except dated
+    daily logs under ``memory/`` (see ``_is_live_daily_memory``): live
+    sessions append those during a run, and R2 requires such writes alone
+    never fail the run. A moved path must match its ``moved_hashes``
+    post-write hash exactly in ``mem_after`` (any later change fails; a
+    moved path with no recorded hash fails) -- the C1 moved-files rule,
+    preserved exactly. Legacy receipts carry ``files_moved`` paths but no
+    ``moved_hashes``: those moved keys in ``mem_before`` fail closed rather
+    than passing by path alone. New paths (never in ``mem_before``) that
+    were moved are checked against their recorded hash when one exists.
     """
     mem_before = mem_before or {}
     mem_after = mem_after or {}
@@ -1347,6 +1429,8 @@ def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
                 pass
             elif mem_after.get(key) != moved_hashes[key]:
                 return False
+            continue
+        if _is_live_daily_memory(key):
             continue
         if mem_after.get(key) != value:
             return False
@@ -1490,7 +1574,15 @@ def do_add(box):
         _ensure_head_folder(box, row, shared_src)
         if row["id"] in added_ids:
             continue  # a killed run left it registered; resume past it
-        written = _head_own_files(box, row)
+        # R2: same gate as _add_head -- never register a head with no files.
+        try:
+            written = _require_head_files(row["id"], _head_own_files(box, row))
+        except HeadFilesFailed as exc:
+            receipt["completed"] = False
+            receipt["refused"] = str(exc)
+            flush_receipt(box, receipt)
+            print("%s failed: %s" % (P, exc))
+            return _emit(box, "failed", reason=str(exc), plan=plan)
         created_files += written
         moved_files += _record_moved(receipt, written, depts_root, box.agents)
         entry = head_entry(row)
@@ -1775,7 +1867,9 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
 def _add_head(box, receipt, row, depts_root=None):
     shared_src = _shared_template(box)
     _ensure_head_folder(box, row, shared_src)
-    moved = _head_own_files(box, row)
+    # R2: files before registration. A head registered with no own files is
+    # an orphan a later failure leaves behind; raise before any config write.
+    moved = _require_head_files(row["id"], _head_own_files(box, row))
     if moved:
         root = depts_root or row.get("workspace")
         receipt.setdefault("files_moved", []).extend(
@@ -1929,7 +2023,10 @@ def do_convert(box):
             # the entry erased whatever had been set on the head since the first
             # conversion (heartbeat, description) and doubled `added`.
             return "ok"
-        _add_head(box, receipt, row, depts_root)
+        try:
+            _add_head(box, receipt, row, depts_root)
+        except HeadFilesFailed as exc:
+            return str(exc)
         added += 1
         peak = max(peak, _depth(box.cfg()))
         return "ok"
@@ -1962,6 +2059,8 @@ def do_convert(box):
         head_id = str(head.get("id")) if head else ""
         if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
             word = add_head_now(dept_id, head)
+            if word not in ("ok", "exists", "no budget", "folder missing"):
+                failure = failure or word
             if word == "folder missing":
                 pending = pending or "department folder missing: %s" % dept_id
                 continue
@@ -1974,8 +2073,12 @@ def do_convert(box):
     # Pass 2: the head-only departments, in id order, after the folds freed room.
     if not failure:
         for dept_id in sorted(deferred_heads):
-            if add_head_now(dept_id, heads_by_dept[dept_id]) not in ("ok", "exists"):
-                pending = pending or "count would rise past %d: %s" % (limit, dept_id)
+            word = add_head_now(dept_id, heads_by_dept[dept_id])
+            if word not in ("ok", "exists"):
+                if word != "no budget":
+                    failure = failure or word
+                else:
+                    pending = pending or "count would rise past %d: %s" % (limit, dept_id)
                 continue
             fold_dept(dept_id)
             if failure:
@@ -2167,7 +2270,12 @@ def do_retire(box, only=None):
     receipt["completed"] = True
     receipt["finished_phase"] = "retire"
     receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents)
-    if receipt["memory_hashes_after_retire"] != mem_before:
+    # R2: a live session's daily-log append during retire is not a loss.
+    ok_retire_memory = _memory_moved_ok(
+        mem_before, receipt["memory_hashes_after_retire"],
+        receipt.get("files_moved"), receipt.get("moved_hashes"),
+        depts_root, box.agents)
+    if not ok_retire_memory:
         receipt["completed"] = False
         receipt["refused"] = "memory hash changed during retire"
         flush_receipt(box, receipt)

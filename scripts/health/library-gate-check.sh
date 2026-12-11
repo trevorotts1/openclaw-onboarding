@@ -4,14 +4,27 @@
 # A box passes only when ALL of these hold (each prints its own verdict line):
 #   placeholder-files  0 role playbooks / SOP files that are empty, thin or still
 #                      installer placeholder text
-#   placeholder-files-custom  a placeholder FILES in a client's CUSTOM department
-#                      (a folder the shipped naming map department-groups.json
-#                      does not know) that the repair step already left for a
-#                      human -- a ROUTED hand-off notice, or an open
-#                      SOP-NEEDED.json record for the file/department -- is a
-#                      named WARNING (every file listed), never a failure. A
-#                      placeholder in a SHIPPED library department still FAILS,
-#                      and with no readable naming map nothing is downgraded.
+#   placeholder-files-custom  a placeholder FILE that the repair step already
+#                      left for a human -- in a CUSTOM department: a ROUTED
+#                      hand-off notice on the file or an open SOP-NEEDED.json
+#                      record for the file/department (C6); in a SHIPPED
+#                      department: a frontdoor gaps-left-for-human mark naming
+#                      the file, or an open record naming the file itself
+#                      (exact path or stash-copy tail) (R5: the actual Monique
+#                      layout has shipped-name departments
+#                      content/finance/operations-delivery holding stubs the
+#                      repair left byte-identical as REVIEW, with no ROUTED
+#                      notice and no record naming the live file -- the C6
+#                      custom-only rule never saw them) -- is a named WARNING
+#                      (every file listed), never a failure. A ROUTED notice
+#                      alone in a shipped department still FAILS standalone
+#                      (test_onb_stubclean contract); it warns only via the
+#                      gaps mark the front door wires from this run's repair.
+#                      An UNmarked placeholder still FAILS in every
+#                      department. The naming map only guards the
+#                      ROUTED/record marks: with no readable map nothing is
+#                      downgraded on those marks alone; the frontdoor mark
+#                      channel needs no map.
 #   directors          every department has a director (the AI CEO department's
 #                      director is the AI CEO)
 #   user-md-links      0 broken USER.md symlinks under the departments tree
@@ -31,7 +44,8 @@
 #
 # Exit: 0 = pass (warnings allowed)  1 = at least one item failed
 #       2 = bad usage               5 = cannot tell (no departments tree / no python3 /
-#                                       authoring record for a custom stub unreadable)
+#                                       authoring record for a marked stub unreadable /
+#                                       gaps-left-for-human mark unreadable)
 #                                       general-task check could not give a verdict)
 #       "cannot tell" is never a pass; a failed item (1) wins over cannot-tell (5).
 #
@@ -85,7 +99,7 @@ ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
 CORE = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md", "DREAMS.md", "ROSTER.md"}
 DIRECTOR = re.compile(r"director|head-of|chief-.+-officer|ai-ceo", re.IGNORECASE)
 SHOW = 15
-CUSTOM_WARN_SHOW = 50   # custom-department stub warnings: name every file (Monique's 6), never truncate quietly
+CUSTOM_WARN_SHOW = 50   # marked-stub warnings: name every file (Monique's 6), never truncate quietly
 
 ap = argparse.ArgumentParser(prog="library-gate-check.sh")
 ap.add_argument("--departments-dir")
@@ -282,6 +296,100 @@ def _marked_for_human(path, dept_label):
             or ("dept:" + str(dept_label)) in _OPEN_RECORDS)
 
 
+def _load_record_tail_keys():
+    """{dept-relative tail: record}: open records keyed by the tail of their
+    stored how_to_path after its last 'departments' segment. Monique's 49 open
+    records name '.sop-files-stash.*/...' copies, not the live files, so the
+    gate's exact-path keys never matched -- the tail (e.g.
+    'content/01-specialist/how-to.md') is what ties a record to the live file.
+    None = a manifest that must exist cannot be read (fail closed)."""
+    if _OPEN_RECORDS is None:
+        return None
+    out = {}
+    for recs in _OPEN_RECORDS.values():
+        for r in recs:
+            for v in (r.get("how_to_path", ""), r.get("role_folder", "")):
+                s = str(v or "")
+                if "departments" not in Path(s).parts:
+                    continue
+                tail = s.rsplit("/departments/", 1)[-1].strip("/")
+                if tail:
+                    out.setdefault(tail, r)
+    return out
+
+
+_RECORD_TAILS = _load_record_tail_keys()
+
+
+def _load_gaps_marks():
+    """Files the repair step reported gaps-left-for-human in THIS run, as this
+    run's channel from the front door (oct4_frontdoor.py writes one relative
+    path per line to $WORKFORCE_GAPS_FILE). Returns a set of dept-relative
+    tails, an empty set when the channel was never wired (standalone gate
+    runs stay exactly as C6 left them), or None when the mark file was wired
+    but is unreadable (fail closed, never a warning)."""
+    mp = os.environ.get("WORKFORCE_GAPS_FILE") or os.environ.get("GAPS_FILE")
+    if not mp:
+        return set()
+    try:
+        return {ln.strip().strip("/") for ln in Path(mp).read_text(encoding="utf-8").splitlines() if ln.strip()}
+    except (OSError, ValueError):
+        return None
+
+
+_GAPS_MARKS = _load_gaps_marks()
+
+
+def _marked_any(path, dept_label):
+    """True/False/None: was this placeholder left for a human by any mark the
+    repair/front-door already produced this run -- the frontdoor
+    gaps-left-for-human file mark, the ROUTED notice on the file, an exact or
+    tail match on an open SOP-NEEDED record, or a department-level open
+    record. None = a wired mark channel could not be read (fail closed).
+    OUTSIDE the naming-map guard: callers supplying the frontdoor mark need
+    no map. Returns None only when the record/marks channel is unreadable AND
+    no positive mark already matched."""
+    try:
+        rel_tail = str(Path(path).relative_to(dd_real))
+    except ValueError:
+        rel_tail = str(path)
+    if _GAPS_MARKS is None:
+        return None
+    if rel_tail in _GAPS_MARKS or str(path) in _GAPS_MARKS:
+        return True
+    try:
+        if "WORK HANDLED BY GENERAL-TASK" in head_text(path, HEAD):
+            return True
+    except OSError:
+        pass
+    if _OPEN_RECORDS is None:
+        return None
+    if str(path) in _OPEN_RECORDS:
+        return True
+    try:
+        rp = str(path.resolve())
+    except OSError:
+        rp = str(path)
+    if rp in _OPEN_RECORDS:
+        return True
+    parts = Path(path).parts
+    if len(parts) >= 2 and parts[-1] == "how-to.md":
+        role_dir = str(Path(*parts[:-1]))
+        if role_dir in _OPEN_RECORDS:
+            return True
+    last = str(dept_label).split("/")[-1]
+    if (("dept:" + last) in _OPEN_RECORDS or ("dept:" + str(dept_label)) in _OPEN_RECORDS):
+        return True
+    if _RECORD_TAILS is None:
+        return None
+    if rel_tail in _RECORD_TAILS:
+        return True
+    # role-folder tail: <dept>/<role>/how-to.md recorded by its folder
+    if rel_tail.endswith("/how-to.md") and rel_tail[:-len("/how-to.md")] in _RECORD_TAILS:
+        return True
+    return False
+
+
 def _visible(p):
     return not p.name.startswith((".", "_")) and not BAK.search(p.name)
 
@@ -471,19 +579,40 @@ for _label, _dept, _kids in depts:
 
 placeholders = []
 custom_warnings = []
+marked_warnings = []
 custom_unreadable = []
 for _p, _why in sorted(files.items()):
     if not _why:
         continue
     _label = _file_dept.get(_p, "")
-    if _label and _is_custom_dept(_label):
-        _marked = _marked_for_human(_p, _label)
-        if _marked is True:
-            custom_warnings.append((_p, _why))
+    # R5: a marked stub warns -- custom departments on any mark (C6), shipped
+    # departments only on the gaps mark or a file-specific record (below).
+    # The frontdoor gaps-left-for-human mark needs no naming map; the ROUTED /
+    # SOP-NEEDED marks keep the C6 map guard, so with no readable map a
+    # shipped stub only warns on the frontdoor mark. An unmarked stub fails.
+    _m = _marked_any(_p, _label)
+    if _m is True:
+        try:
+            _rel_p = str(Path(_p).relative_to(dd_real))
+        except ValueError:
+            _rel_p = str(_p)
+        _in_gaps = _rel_p in (_GAPS_MARKS or set())
+        _is_custom = bool(_label and _is_custom_dept(_label))
+        # A file-specific SOP-NEEDED tail match (the stash-copy records) warns
+        # in any department: the record names this exact file's tail. A bare
+        # ROUTED notice in a shipped department does NOT warn standalone --
+        # test_onb_stubclean pins edited ROUTED stubs failing the gate; the
+        # Monique media ROUTED stub warns via its gaps mark when the front
+        # door wires this run's repair REVIEW lines. A department-level
+        # record alone keeps the C6 custom guard.
+        _file_rec = _rel_p in (_RECORD_TAILS or {}) or str(_p) in (_OPEN_RECORDS or {})
+        if _in_gaps or _is_custom or _file_rec:
+            marked_warnings.append((_p, _why))
             continue
-        if _marked is None:
-            custom_unreadable.append(_p)
-    placeholders.append((_p, _why))
+    elif _m is None:
+        custom_unreadable.append(_p)
+        continue
+    placeholders.append((_p, _why))  # ponytail: unmarked stubs fail; _file_dept misses (label="") also land here unless _m matched
 
 # ---- 3. broken USER.md links ----
 links = broken = 0
@@ -568,12 +697,23 @@ if placeholders:
     failed += 1
     line("placeholder-files", "FAIL", "%d of %d role playbooks / SOP files are empty, thin or placeholder" % (len(placeholders), len(files)))
     show(placeholders, lambda x: "%s (%s)" % (rel(x[0]), x[1]))
+elif marked_warnings:
+    line("placeholder-files", "PASS", "0 unmarked role playbooks / SOP files are placeholders (%d marked stub(s) left for a human reported below)" % len(marked_warnings))
 elif custom_warnings:
     line("placeholder-files", "PASS", "0 shipped role playbooks / SOP files are placeholders (%d custom-department stub(s) reported below)" % len(custom_warnings))
 else:
     line("placeholder-files", "PASS", "0 of %d role playbooks / SOP files are placeholders" % len(files))
-# Custom-department stubs left for a human (CANARY C6, problem 14): named
-# WARNING, never a failure. A custom stub nobody marked stays a failure above.
+# Stubs left for a human (CANARY C6 + R5): named WARNING, never a failure --
+# in custom departments (C6) and, for frontdoor-marked or record-matched
+# stubs, in shipped departments too. An unmarked stub stays a failure above.
+if marked_warnings:
+    warned += 1
+    line("placeholder-files-custom", "WARN",
+         "%d placeholder file(s) left for a human (gaps-left-for-human; warning only, update passes)" % len(marked_warnings))
+    for _p, _why in marked_warnings[:CUSTOM_WARN_SHOW]:
+        print("    - %s (%s)" % (rel(_p), _why))
+    if len(marked_warnings) > CUSTOM_WARN_SHOW:
+        print("    ... and %d more" % (len(marked_warnings) - CUSTOM_WARN_SHOW))
 if custom_warnings:
     warned += 1
     line("placeholder-files-custom", "WARN",
@@ -617,13 +757,13 @@ if residue:
     warned += 1
     line("placeholder-residue", "WARN", "%d other department files still carry placeholder text (warning only)" % len(residue))
     show(residue, rel)
-# A custom-department stub whose authoring record could not be read cannot be
+# A marked stub whose authoring record / gaps mark could not be read cannot be
 # called "left for a human": never a warning, never a pass. Exit 5 (cannot tell)
 # unless a hard failure already decided the run.
 if custom_unreadable:
     undetermined += 1
     line("placeholder-files-custom", "UNDETERMINED",
-         "%d custom-department placeholder file(s) cannot be verified against SOP-NEEDED.json (unreadable -- cannot tell, never a warning)" % len(custom_unreadable))
+         "%d placeholder file(s) cannot be verified against SOP-NEEDED.json / gaps-left-for-human marks (unreadable -- cannot tell, never a warning)" % len(custom_unreadable))
     show(custom_unreadable, rel)
 if failed:
     print("[library-gate-check] RESULT: FAIL (%d item%s failed, %d warning%s)" % (failed, "" if failed == 1 else "s", warned, "" if warned == 1 else "s"))
