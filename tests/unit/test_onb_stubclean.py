@@ -211,7 +211,9 @@ class TestDirectorSopFolder(Box):
     def test_gate_fails_before_and_passes_after_the_repair(self):
         d, sop = self.director_with_old_sop_scaffold()
         rc, out = self.run_gate()
-        self.assertEqual(rc, 1, out)
+        # round 3 F4: the placeholder stub warns (named), it no longer fails the gate
+        self.assertEqual(rc, 0, out)
+        self.assertIn("placeholder-files-custom: WARN", out)
         self.assertIn("SOP/how-to.md (placeholder text)", out)
         real = {n: sha(d / n) for n in ("how-to.md", "IDENTITY.md", "TOOLS.md", "USER.md")}
         real_index = sha(d / "SOP" / "00-INDEX.md")
@@ -422,6 +424,8 @@ class TestNoHeuristicDeletes(Box):
         self.assertNotIn("REVIEW", out1)
 
     def test_edited_routed_stub_in_media_still_fails_the_gate(self):
+        # round 3 F4: placeholder text warns (named) instead of failing; the
+        # visit still must not delete or edit the file (asserted below).
         mo = self.depts / "master-orchestrator"
         self.director(mo)
         (mo / "media" / "inbound").mkdir(parents=True)
@@ -431,7 +435,8 @@ class TestNoHeuristicDeletes(Box):
         rc, out = self.run_repair()
         self.assertEqual(sha(mo / "media" / "how-to.md"), before)
         rc, out = self.run_gate()
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("placeholder-files-custom: WARN", out)
         self.assertIn("master-orchestrator/media/how-to.md (placeholder text)", out)
 
     def test_owner_supplied_description_is_never_removed(self):

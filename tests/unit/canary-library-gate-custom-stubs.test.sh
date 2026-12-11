@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tests/unit/canary-library-gate-custom-stubs.test.sh
 #
-# CANARY C6 (problem 14): placeholder stub SOPs in a client's CUSTOM
-# departments that the repair step already left for a human
-# ("gaps-left-for-human") are a named WARNING and the gate exits 0. A stub in
-# a SHIPPED library department still fails (gate exit 1; the front door maps
-# gate-failed to updater rc=2). A custom stub nobody marked still fails.
+# CANARY C6 (problem 14), superseded for the shipped/custom and marked
+# cases by canary round 3 F4 (Trevor decision 2026-12-11): ANY placeholder
+# stub is a named WARNING and the gate exits 0, in any department, marked
+# or not. Cases 2-3 below now assert that decision; case 1 (marked custom
+# stubs warn) is unchanged in behaviour.
 # Never touches a real box: every run points at a temp folder.
 set -uo pipefail
 
@@ -87,23 +87,25 @@ for want in "aim-apparel/01-specialist/how-to.md" "aim-apparel/sops/how-to.md" \
   if printf '%s' "$OUT" | /usr/bin/grep -q -F -- "$want"; then ok "warns: $want"; else bad "missing in output: $want"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 done
 
-# ---- case 2: one shipped-library stub -> still hard fail ------------------
+# ---- case 2: one shipped-library stub -> WARN (round 3 F4) ----------------
 B2="$T/shipped"; build_good "$B2"
 stub "$B2/departments/billing-finance/01-specialist/how-to.md"
 run "$B2"
-if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files: FAIL'; then
-  ok "shipped stub still fails (gate rc 1)"
-else bad "shipped stub rc=$RC, want 1 + placeholder-files FAIL"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files-custom: WARN' \
+   && printf '%s' "$OUT" | /usr/bin/grep -q -F -- "billing-finance/01-specialist/how-to.md"; then
+  ok "shipped stub warns (gate rc 0, named)"
+else bad "shipped stub rc=$RC, want 0 + WARN naming it"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
-# ---- case 3: unmarked custom stub still fails (no silent downgrade) -------
+# ---- case 3: unmarked custom stub -> WARN (round 3 F4) --------------------
 B3="$T/unmarked"; build_good "$B3"
 mkdir -p "$B3/departments/my-lab/00-director-of-my-lab" "$B3/departments/my-lab/01-specialist"
 body > "$B3/departments/my-lab/00-director-of-my-lab/how-to.md"
 stub "$B3/departments/my-lab/01-specialist/how-to.md"
 run "$B3"
-if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files: FAIL'; then
-  ok "unmarked custom stub still fails"
-else bad "unmarked custom stub rc=$RC, want 1"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files-custom: WARN' \
+   && printf '%s' "$OUT" | /usr/bin/grep -q -F -- "my-lab/01-specialist/how-to.md"; then
+  ok "unmarked custom stub warns (gate rc 0, named)"
+else bad "unmarked custom stub rc=$RC, want 0 + WARN naming it"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "canary-library-gate-custom-stubs: all tests passed"; exit 0; fi
