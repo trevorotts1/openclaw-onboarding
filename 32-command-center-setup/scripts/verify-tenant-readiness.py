@@ -94,7 +94,18 @@ def verify(state,env,fetch=None,local_fetch=None):
             # still fails below with the receiver's own names.
             if refused.status!=401:raise
             via='loopback';why='answered 401 at its front door';receipt=(local_fetch or loopback)()
-    except ReceiverRefused as exc:return {'ready':False,'missing':['receiver refused readiness (HTTP '+str(exc.status)+'): '+', '.join(exc.names)]}
+    except ReceiverRefused as exc:
+        # CANARY R5 (G10): a loopback 401 means the RUNNING Command Center
+        # rejected this box's own bearer at its middleware token gate — the
+        # live process holds a different MC_API_TOKEN than the service env
+        # this probe read (env.local rotated without a reload; the pin-current
+        # deploy path skips the restart that would load it). Name that cause
+        # and its remediation instead of a bare "Unauthorized": the fix is a
+        # reload through scripts/atomic-deploy.sh, never a guessed token.
+        # Still fail-closed: ready stays false, no fallback, no identity accepted.
+        if via=='loopback' and exc.status==401:
+            return {'ready':False,'missing':['live Command Center token mismatch (loopback HTTP 401): the running process holds a different MC_API_TOKEN than .env.local — reload it via scripts/atomic-deploy.sh, then re-probe'],'probe':via}
+        return {'ready':False,'missing':['receiver refused readiness (HTTP '+str(exc.status)+'): '+', '.join(exc.names)]}
     except Exception as exc:return {'ready':False,'missing':['authenticated readiness probe failed'+(' (loopback, public host is '+why+')' if via=='loopback' else '')+': '+type(exc).__name__]}
     for key,value in dict(expected,host=host,kind='self',protocol='interview.v1').items():
         if receipt.get(key)!=value:missing.append(key+' mismatch')

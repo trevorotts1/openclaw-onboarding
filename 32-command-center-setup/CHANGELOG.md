@@ -1,5 +1,10 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.99 - 2026-12-11 - fix(32): canary R5 G10 — tenant loopback-401 receipt names stale live token
+
+- tenant (`verify-tenant-readiness.py`): a loopback 401 now reports "live Command Center token mismatch" with the atomic-deploy reload remediation instead of a bare "Unauthorized"; still fail-closed, no fallback widened. Measured on the roll-5 Mac: running pm2 token differs from .env.local while 6d/6e2 already pass on the same snapshot with post-F3 code.
+- Test: `tests/unit/canary-r5-g10-cc-mac-cause.test.py`.
+
 ## v13.1.98 - 2026-12-11 - fix(32): canary R3 F3 — CC provisioning phases 6d/6e2/tenant stop failing on consolidated boxes
 
 - 6d (`sync-md-content-to-db.py`): fall back to the live `workspace/departments` tree when the canonical company dir has no `departments/` inside it (the rerun rc=4). Still rc=4 when no tree exists anywhere.
