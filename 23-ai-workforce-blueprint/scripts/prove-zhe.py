@@ -2321,11 +2321,36 @@ def main(argv):
         print(__doc__)
         sys.exit(2)
 
-    receipt = prove(box_id, client, fs, local_root=local_root, with_subprovers=with_subprovers)
-    path = write_receipt(receipt)
-    print_summary(receipt)
-    print(f"receipt: {path}")
-    sys.exit(0 if receipt["overall_pass"] else 1)
+    try:
+        receipt = prove(box_id, client, fs, local_root=local_root, with_subprovers=with_subprovers)
+        path = write_receipt(receipt)
+        print_summary(receipt)
+        print(f"receipt: {path}")
+        sys.exit(0 if receipt["overall_pass"] else 1)
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 — fail closed, but NAMED
+        # A prover bug must still exit 1 (fail closed, never a false pass), but
+        # it must name itself: previously an unhandled exception killed the
+        # process with a bare traceback — exit 1, no receipt, no OVERALL line —
+        # so phase 7z recorded only "prove-zhe rc 1" with no failing check to
+        # act on (canary 2026-12-10 VPS). Print a FAIL line naming the
+        # exception, write a minimal receipt carrying it, exit 1.
+        print(f"  [FAIL] prover crashed: {type(exc).__name__}: {exc}")
+        print("OVERALL: FAIL")
+        try:
+            crash_receipt = {
+                "box": box_id, "client": client, "ts": utc_now_iso(),
+                "prover_version": PROVER_VERSION, "reachable": False,
+                "interview_complete": None, "exempt": False,
+                "oc_root": local_root or "", "workspace": "", "checks": {},
+                "overall_pass": False,
+                "detail": f"prover crashed: {type(exc).__name__}: {exc}",
+            }
+            print(f"receipt: {write_receipt(crash_receipt)}")
+        except Exception:  # noqa: BLE001 — the FAIL lines above already carry it
+            pass
+        sys.exit(1)
 
 
 if __name__ == "__main__":
