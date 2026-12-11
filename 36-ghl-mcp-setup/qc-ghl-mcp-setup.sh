@@ -337,11 +337,32 @@ assert "the legacy community MCP URL does not answer (RETIRED)" \
 
 echo ""
 echo "── Section E: Core .md files wired ──"
-assert "AGENTS.md has Tier Escalation Protocol (relocated from SOUL.md)" "[ -f \"$WORKSPACE/AGENTS.md\" ] && grep -q 'Tier Escalation Protocol' \"$WORKSPACE/AGENTS.md\""
+# Pointer-aware (canary fix): the roll now stores managed blocks as compact
+# POINTERS in AGENTS.md/TOOLS.md and the verbatim text in
+# <master-files>/bootstrap-references/<file> under REF markers
+# (scripts/bootstrap-pointerize.py). A bare grep of the workspace files then
+# passes only boxes still carrying full text inline and fails every
+# pointerized (lean) box — the healthy state. Accept the rule text in EITHER
+# the workspace file OR its pointer target: the BEGIN marker names the
+# reference file, and the REF block there must carry the text. A pointer
+# whose REF is missing fails (that is the dangling-pointer defect).
+S36_REF_AGENTS=""
+S36_REF_TOOLS=""
+if [ -n "$MASTER_FILES_DIR" ]; then
+  S36_REF_AGENTS="$MASTER_FILES_DIR/bootstrap-references/AGENTS.md"
+  S36_REF_TOOLS="$MASTER_FILES_DIR/bootstrap-references/TOOLS.md"
+fi
+s36_has() { # s36_has <pattern> <workspace-file> <ref-file> ; pattern is an egrep
+  local _pat="$1" _ws="$2" _ref="$3"
+  if [ -f "$_ws" ] && grep -qE "$_pat" "$_ws" 2>/dev/null; then return 0; fi
+  if [ -n "$_ref" ] && [ -f "$_ref" ] && grep -qE "$_pat" "$_ref" 2>/dev/null; then return 0; fi
+  return 1
+}
+assert "AGENTS.md has Tier Escalation Protocol (relocated from SOUL.md)" "s36_has 'Tier Escalation Protocol' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
 assert "SOUL.md does NOT carry the legacy skill-36 Tier Escalation Protocol" "[ ! -f \"$WORKSPACE/SOUL.md\" ] || ! grep -q '🔴 GHL Tier Escalation Protocol' \"$WORKSPACE/SOUL.md\""
-assert "AGENTS.md has canonical state block"  "[ -f \"$WORKSPACE/AGENTS.md\" ] && grep -qE 'CANONICAL|Canonical' \"$WORKSPACE/AGENTS.md\""
-assert "AGENTS.md references GHL_COMMUNITY_MCP_URL" "grep -q 'GHL_COMMUNITY_MCP_URL' \"$WORKSPACE/AGENTS.md\" 2>/dev/null"
-assert "TOOLS.md has GHL MCP tool reference" "[ -f \"$WORKSPACE/TOOLS.md\" ] && grep -qE 'ghl-community-mcp|ghl_list_products' \"$WORKSPACE/TOOLS.md\""
+assert "AGENTS.md has canonical state block"  "s36_has 'CANONICAL|Canonical' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
+assert "AGENTS.md references GHL_COMMUNITY_MCP_URL" "s36_has 'GHL_COMMUNITY_MCP_URL' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
+assert "TOOLS.md has GHL MCP tool reference" "s36_has 'ghl-community-mcp|ghl_list_products' \"$WORKSPACE/TOOLS.md\" \"$S36_REF_TOOLS\""
 assert "MEMORY.md has GHL MCP install record" "[ -f \"$WORKSPACE/MEMORY.md\" ] && grep -qE 'GHL MCP Setup|skill 36|ghl-community-mcp' \"$WORKSPACE/MEMORY.md\""
 
 echo ""
@@ -358,8 +379,8 @@ else
   warn_only "caf wrapper resolves on PATH (skill 44 not yet installed)"   "command -v caf >/dev/null 2>&1 || command -v convertandflow >/dev/null 2>&1"
   warn_only "caf doctor exits green (skill 44 not yet installed)"         "caf doctor >/dev/null 2>&1"
 fi
-assert "AGENTS.md tier table shows Tier 0 = SKILL 44"        "grep -qE '\\| 0 \\|.*SKILL 44' \"$WORKSPACE/AGENTS.md\""
-assert "AGENTS.md disclosure recognizes Tier 0 format"       "grep -q 'GHL tier used: 0' \"$WORKSPACE/AGENTS.md\""
+assert "AGENTS.md tier table shows Tier 0 = SKILL 44"        "s36_has '\\| 0 \\|.*SKILL 44' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
+assert "AGENTS.md disclosure recognizes Tier 0 format"       "s36_has 'GHL tier used: 0' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
 
 echo ""
 echo "── Section G: Security ──"

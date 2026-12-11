@@ -15,3 +15,8 @@ for file in SKILL.md INSTALL.md QC.md README.md fish-audio-voice-sop.md skill-ve
 done
 python3 "$SKILL_DIR/scripts/fish_audio_config.py" check --root "$OC_ROOT"
 echo "Skill 30 configuration QC PASS. Live synthesis and listening review are separate, paid checks."
+# NOTE (canary fix): the production check above stays hard-fail. The install
+# gate (obs_verify_skill) also runs this script, so a box with Fish keys but
+# no independently approved voice binding (config/fish-audio-voice.json +
+# MC_COMPANY_ID) reports NOT verified. That is a box condition, not a check
+# defect — provisioning the approval is the operator step, listed in the PR.
