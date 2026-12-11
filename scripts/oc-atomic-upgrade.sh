@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.8.0
+# oc-atomic-upgrade.sh — v1.9.0
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -120,6 +120,23 @@
 # lock The maintenance lock is removed together with the gateway restart on EVERY exit path — success,
 #      rollback, keep-new-binary, refusal after the lock, SIGTERM/SIGINT/SIGHUP, and the container path —
 #      and its removal is VERIFIED (a lock still on disk is reported loudly, never silently left).
+#
+# TWO MORE (v1.9.0, canary C11: Docker boxes, Dec 10 2026)
+# cold Monique Tucker's Contabo container took about 4.5 minutes to cold-boot, so a 5-minute
+#      down budget cannot hold on that box however fast the steps run. Docker upgrades now
+#      record coldBootSeconds=270 (env OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS overrides) in the
+#      result file and the gateway-down step, and print it in the summary. The budget rule
+#      itself is unchanged: a box whose cold boot alone exceeds it is reported over the rule,
+#      never silently passed.
+# plug On a docker-supervisor upgrade the stopped window now runs `openclaw plugins update`
+#      (step 7e, bounded, gateway proven down) before the start, so a core upgrade no longer
+#      leaves the official plugins on the previous build ("Plugin version drift",
+#      problems #19). The CLI refuses that command while the gateway runs, so it can only ever
+#      run here, in the window. A failed or timed-out plugins update rolls back like any other
+#      step failure before doctor. OC_ATOMIC_SKIP_PLUGINS_UPDATE=1 opts out deliberately.
+#      NOTE the other Docker upgrade path: the roll's host step (agent-pull-run.py
+#      host-openclaw) installs the core binary itself and never calls this script, so this
+#      step does not cover that path; it needs the same step in that tool (L1 scope).
 #
 # ═══════════════════════════════════════════════════════════════════════════
 # THE FOUR FACTS THAT DICTATE THE ORDER OF OPERATIONS
@@ -308,6 +325,14 @@
 #                                    0 disables the bound and records that it was disabled.
 #                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
 #                                    longer window: an explicit value above 300 raises this bound to it.
+#   OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS  v1.9.0: stated cold-boot estimate for a Docker box,
+#                                    recorded in the result file (default 270, about 4.5 min:
+#                                    Monique Tucker's container, Dec 10 2026). Docker only.
+#   OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT    v1.9.0: seconds `openclaw plugins update` may run in
+#                                    the stopped Docker window before it is killed and the
+#                                    run rolls back (default 900). Docker only.
+#   OC_ATOMIC_SKIP_PLUGINS_UPDATE       v1.9.0: "1" deliberately skips the stopped-window
+#                                    `openclaw plugins update` on a Docker upgrade.
 #   Non-numeric values of the numbers above fall back to their defaults.
 #
 # ═══════════════════════════════════════════════════════════════════════════
@@ -341,7 +366,7 @@
 
 set -uo pipefail
 
-VERSION="1.8.0"
+VERSION="1.9.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -426,6 +451,11 @@ elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
   unset _down_dt
 fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
+DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (Monique: ~4.5 min)
+PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"      # v1.9.0 stopped-window plugins update bound
+SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
+PLUGINS_UPDATE_RC=""   # v1.9.0: rc of the step 7e plugins update ("" = not run on this path)
+PLUGINS_UPDATE_WHY=""  # v1.9.0: why step 7e failed (the rollback reason)
 
 _say()  { printf '[oc-atomic-upgrade] %s\n' "$*"; }
 _ok()   { printf '[oc-atomic-upgrade] OK    %s\n' "$*"; }
@@ -1140,23 +1170,34 @@ _down_over_budget() {
 # Write the result file and print the last line the updater parses. rc 1 when the
 # file could not be written (the number is still printed; the caller reports it).
 _down_record() {
-  local f tmp s sf
+  local f tmp s sf _cold="" _prc_json="null"
   f="$(_result_file)"
   [ -n "$DOWN_SECONDS" ] || DOWN_SECONDS=0
   mkdir -p "$(dirname "$f")" 2>/dev/null
   # The updater's `gateway-down` step: `step=gateway-down word=<seconds> detail=<one line>`. Written
   # first and best-effort — a box whose logs folder is read-only still prints the number on stdout.
   sf="$(_step_file)"
-  printf 'step=gateway-down word=%s detail=mode=%s version=%s downMeasured=%s rule=at-most-300s ruleSeconds=%s ruleSource=%s\n' \
+  # v1.9.0: a Docker run states its cold-boot estimate beside the measured down time
+  # (coldBootSeconds in the JSON; coldBoot=<n>s in the step detail). The 300s rule text is
+  # unchanged: on a box whose cold boot alone is ~270s the measured number is judged as-is.
+  # pluginsUpdateRc in JSON: a value all digits stays a number; anything else (skipped,
+  # refused-live, notemp, none) is written as a JSON string so the file always parses.
+  local _prc_json="null"
+  case "${PLUGINS_UPDATE_RC:-}" in
+    ''|*[!0-9]*) [ -n "${PLUGINS_UPDATE_RC:-}" ] && _prc_json="\"$PLUGINS_UPDATE_RC\"" ;;
+    *) _prc_json="$PLUGINS_UPDATE_RC" ;;
+  esac
+  [ "$SUPERVISOR" = "docker" ] && _cold="$DOCKER_COLD_BOOT_SECONDS"
+  printf 'step=gateway-down word=%s detail=mode=%s version=%s downMeasured=%s rule=at-most-300s ruleSeconds=%s ruleSource=%s coldBoot=%ss pluginsUpdateRc=%s\n' \
     "$DOWN_SECONDS" "$MODE_WORD" "$VERSION" "$([ -n "$DOWN_STARTED" ] && echo yes || echo no)" \
-    "$DOWN_BUDGET" "$DOWN_BUDGET_SOURCE" \
+    "$DOWN_BUDGET" "$DOWN_BUDGET_SOURCE" "${_cold:-none}" "${PLUGINS_UPDATE_RC:-none}" \
     > "$sf" 2>/dev/null || true
   tmp="$f.tmp.$$"
   # Plain printf, no heredoc nested in $( ) (bash 3.2 parse hazard on 3.2.57).
-  if printf '{"mode":"%s","version":"%s","downSeconds":%s,"downMeasured":%s,"downTime":%s,"oldVersion":"%s","targetVersion":"%s","finishedEpoch":%s,"step":"gateway-down","stepFile":"%s"}\n' \
+  if printf '{"mode":"%s","version":"%s","downSeconds":%s,"downMeasured":%s,"downTime":%s,"oldVersion":"%s","targetVersion":"%s","finishedEpoch":%s,"step":"gateway-down","stepFile":"%s","coldBootSeconds":%s,"pluginsUpdateRc":%s}\n' \
        "$MODE_WORD" "$VERSION" "$DOWN_SECONDS" "$([ -n "$DOWN_STARTED" ] && echo true || echo false)" \
        "$([ "$DOWN_SECONDS" -gt 0 ] && echo 1 || echo 0)" \
-       "${OLD_VERSION:-}" "${TARGET_VERSION:-}" "$(_now)" "$sf" > "$tmp" 2>/dev/null \
+       "${OLD_VERSION:-}" "${TARGET_VERSION:-}" "$(_now)" "$sf" "${_cold:-null}" "$_prc_json" > "$tmp" 2>/dev/null \
      && mv -f "$tmp" "$f" 2>/dev/null; then
     _ok "down-time : recorded in the result file $f (downSeconds=$DOWN_SECONDS)"
     printf 'DOWN_SECONDS %s\n' "$DOWN_SECONDS"
@@ -3376,6 +3417,53 @@ print("%s|%s|%s" % (d.get("verdict","UNDETERMINED"), d.get("agent_count",0), d.g
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# v1.9.0 STEP 7e (DOCKER ONLY): UPDATE THE OFFICIAL PLUGINS WHILE THE GATEWAY IS DOWN
+# ─────────────────────────────────────────────────────────────────────────────
+# A core upgrade leaves plugins installed for the previous build ("Plugin version
+# drift", canary problem #19). `openclaw plugins update` refuses while the gateway
+# runs, so the only window it can run in is this stopped window, after the new core
+# binary is proven on disk and before the start. This step runs ONLY on the docker
+# supervisor path (launchd boxes keep today's behaviour: no plugins call). It is
+# bounded by _run_bounded like doctor; any failure sets PLUGINS_UPDATE_WHY and the
+# caller rolls back, exactly as a step 6/7 failure does. The gateway is re-proven
+# gone first: a plugins update issued against a live gateway is the defect this
+# step exists to avoid, so a live pid refuses.
+_docker_plugins_update() {
+  local out rc
+  if [ "$SKIP_PLUGINS_UPDATE" = "1" ]; then
+    _warn "plugins update: skipped deliberately (OC_ATOMIC_SKIP_PLUGINS_UPDATE=1) — official plugins stay on the previous build and drift will be reported"
+    PLUGINS_UPDATE_RC="skipped"
+    return 0
+  fi
+  if [ -n "$(_gateway_pid)" ] || _healthz_ok; then
+    PLUGINS_UPDATE_WHY="the gateway still answers in the stopped window — \`openclaw plugins update\` must never run against a live gateway"
+    PLUGINS_UPDATE_RC="refused-live"
+    _err "plugins update: $PLUGINS_UPDATE_WHY"
+    return 1
+  fi
+  _say "plugins update: openclaw plugins update with the gateway down (bound ${PLUGINS_UPDATE_TIMEOUT}s)"
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-atomic-plugins.XXXXXX" 2>/dev/null)"
+  if [ -z "$out" ]; then
+    PLUGINS_UPDATE_WHY="plugins update: could not create a temp file for its output"
+    PLUGINS_UPDATE_RC="notemp"
+    _err "plugins update: $PLUGINS_UPDATE_WHY"
+    return 1
+  fi
+  _run_bounded "$PLUGINS_UPDATE_TIMEOUT" "$out" openclaw plugins update </dev/null; rc=$?
+  PLUGINS_UPDATE_RC="$rc"
+  # Same scrubbing as the npm capture: last 40 lines, credential-shaped lines dropped.
+  tail -n 40 "$out" 2>/dev/null | grep -viE 'token|secret|apikey|password|bearer|_auth' | sed 's/^/[oc-atomic-upgrade]   plugins| /' >&2
+  rm -f "$out"
+  if [ "$rc" -ne 0 ]; then
+    PLUGINS_UPDATE_WHY="\`openclaw plugins update\` exited $rc in the stopped window (bound ${PLUGINS_UPDATE_TIMEOUT}s) — rolling back rather than starting the gateway on a half-updated plugin set"
+    _err "plugins update: $PLUGINS_UPDATE_WHY"
+    return 1
+  fi
+  _ok "plugins update: official plugins updated to the target build (gateway stayed down)"
+  return 0
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # UPGRADE — the atomic procedure
 # ─────────────────────────────────────────────────────────────────────────────
 do_upgrade() {
@@ -3637,6 +3725,7 @@ do_upgrade() {
     echo "    7a0. (launchd) FTS5 repair under the same node, bounded ${FTS_TIMEOUT}s: PRAGMA integrity_check on every agent and state database; ONLY the FTS5 indexes it names are rebuilt, ONLY when every finding is an FTS5 finding (any other finding: nothing touched, doctor decides); re-checked after; nothing copied or deleted; a failed or unfinished repair rolls back before doctor runs"
     echo "    7a1. (launchd) doctor spinning on a plugin whose module cannot load (the same ERR_MODULE_NOT_FOUND ${DOCTOR_LOOP_LINES} times, or the bound) is killed; the plugin is named from its output, ONLY plugins.entries.<id>.enabled is set to false (recorded; never the allow list, never install/enable/update), and doctor runs again"
     echo "    7b. map retired values (skills.workshop.autonomous.mode propose -> off) then \`openclaw config validate\` with the NEW binary (job is out, so no gateway to contend with; against a SERVING gateway the check runs on a private copy in a private state dir under known-good/known-bad controls); rejected = roll back"
+    echo "    7e. (docker only, v1.9.0) with the container stopped and the config validated: \`openclaw plugins update\` (bounded ${PLUGINS_UPDATE_TIMEOUT}s; the CLI refuses it while the gateway runs, so it can only run here); a failure or timeout rolls back. The result file records this box's stated cold-boot estimate (coldBootSeconds, default ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on Monique Tucker's container) beside the measured down time"
     echo "    8. stop any orphan gateway again, reap stale state-database holders again; bootstrap $GATEWAY_LABEL; require a STABLE pid for ${STABILITY_SECONDS}s, /healthz 200, and the launched package at $TARGET_VERSION"
     echo "    8b. upgrade proven complete: delete the config backup this run wrote (any rollback keeps it)"
     echo "    9. release the lock (and PROVE it is gone), re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
@@ -3925,6 +4014,26 @@ do_upgrade() {
   fi
   # <<< QWENFIX-STEP-END
 
+  # ── 7e. DOCKER ONLY: UPDATE THE OFFICIAL PLUGINS WITH THE GATEWAY STOPPED ───
+  # v1.9.0 (canary #19): a core upgrade alone leaves the official plugins on the
+  # previous build ("Plugin version drift"), and `openclaw plugins update`
+  # REFUSES while the gateway runs — so the only safe place for it is this
+  # stopped window, after the config validates and before the start. The
+  # container is stopped (quiesced and proven above), so no gateway can answer
+  # while it runs; the bounded run is killed at the timeout and any non-zero
+  # exit rolls back like any other step failure. Launchd boxes never run it
+  # here (their upgrade path is unchanged); OC_ATOMIC_SKIP_PLUGINS_UPDATE=1
+  # opts out deliberately. NOTE: the roll's host step (agent-pull-run.py
+  # host-openclaw) does not call this script — it needs the same step there.
+  if [ "$SUPERVISOR" = "docker" ] && [ "$MODE" != "rebind" ]; then
+    if ! _docker_plugins_update; then
+      _rollback "$PLUGINS_UPDATE_WHY"; return $?
+    fi
+    if [ "$SKIP_PLUGINS_UPDATE" != "1" ]; then
+      _ok "plugins update: official plugins updated with the gateway stopped (rc=${PLUGINS_UPDATE_RC})"
+    fi
+  fi
+
   # ── 8. START, AND PROVE IT STAYED UP ───────────────────────────────────────
   # #33: an orphan gateway that owns the state directory makes the LaunchAgent exit 78, which reads
   # as a bad binary. Stop it by identity first; a stale CLI that grabbed the database since doctor
@@ -3981,6 +4090,7 @@ do_upgrade() {
   [ -z "$WORKSPACE_REPORT" ] || _say "  workspaces: $WORKSPACE_REPORT"
   [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
   _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
+  [ "$SUPERVISOR" != "docker" ] || _say "  plugins update: rc=${PLUGINS_UPDATE_RC:-skipped} (run with the gateway stopped, step 7e; cold boot estimate ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on Monique Tucker's container)"
   _say "  downtime: ${DOWN_SECONDS:-0}s measured (stop -> first /healthz 200; rule: at most 300s) — result file $(_result_file)"
   if [ "${DOWN_SECONDS:-0}" -gt 300 ]; then
     _warn "the gateway was down ${DOWN_SECONDS}s — OVER the 300s rule. The roll tool reads this number and calls the box red."
