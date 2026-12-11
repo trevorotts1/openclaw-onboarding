@@ -40,9 +40,14 @@ spec.loader.exec_module(cap)
 MANIFEST = json.load(open(os.path.join(FIX, "manifest.json")))
 RELS = sorted(MANIFEST["files"])
 
-# Every version family in the fleet, with the files the fixture holds for it.
+# Every version family in the fleet. Matches cap.FLEET_VERSIONS exactly (asserted in T3).
 FAMILIES = ["2026.11.3", "2026.11.4", "2026.11.5", "2026.11.8", "2026.11.10",
-            "2026.11.13", "2026.12.1", "2026.12.2", "2026.12.4", "2026.12.5"]
+            "2026.11.13", "2026.12.1", "2026.12.2", "2026.12.4", "2026.12.5",
+            "2026.12.6", "2026.12.7", "2026.12.8"]
+# Families holding verbatim broker fixtures under tests/fixtures/onb-sqlitecap/. 2026.12.6-.8
+# ship no fixtures yet: T3 asserts their registration and VERSION_SITE_COUNTS membership, and
+# tests/unit/canary-store-cap-12x.test.py patches their real dist fragments end to end.
+FIXTURE_FAMILIES = [v for v in FAMILIES if os.path.isdir(os.path.join(FIXROOT, v))]
 
 
 def read_fixture(rel, version="2026.12.5"):
@@ -596,7 +601,7 @@ class T3_EveryFamily(Base):
 
     def test_every_fleet_version_is_recognised_and_patched_fully(self):
         self.assertEqual(sorted(cap.FLEET_VERSIONS), sorted(FAMILIES))
-        for version in FAMILIES:
+        for version in FIXTURE_FAMILIES:
             with self.subTest(version=version):
                 tmp = tempfile.mkdtemp(prefix="sqlitecap-all-")
                 try:
