@@ -243,6 +243,45 @@ dbn="$(
 )"
 if [ "$dbn" = "65" ]; then ok "agent db count 65"; else bad "agent db count expected 65 got $dbn"; fi
 
+echo "== T9 inline cap alias form =="
+prefix9="$WORK/prefix9"
+dist9="$prefix9/lib/node_modules/openclaw/dist"
+mkdir -p "$dist9"
+printf '{"version":"2026.11.8"}' > "$prefix9/lib/node_modules/openclaw/package.json"
+printf 'var yF=64;x({maxStores:yF});reserveSqliteWorkerClient(this.clients,this.stores.values(),yF,c);y({maxPendingOpens:yF})' > "$dist9/shared-worker-host-sqlite-worker-store-alias.mjs"
+capout9="$(
+  HOME="$WORK/caphome9"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix9"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout9" | sed 's/^/    /'
+if grep -q 'yF=200' "$dist9/shared-worker-host-sqlite-worker-store-alias.mjs" && grep -q 'maxStores:yF' "$dist9/shared-worker-host-sqlite-worker-store-alias.mjs" && printf '%s' "$capout9" | grep -q "CRC=0"; then
+  ok "inline alias: yF 64 to 200"
+else bad "inline alias failed file=$(cat "$dist9/shared-worker-host-sqlite-worker-store-alias.mjs" 2>/dev/null)"; fi
+
+echo "== T10 inline cap unknown form refused untouched =="
+prefix10="$WORK/prefix10"
+dist10="$prefix10/lib/node_modules/openclaw/dist"
+mkdir -p "$dist10"
+printf '{"version":"2026.11.8"}' > "$prefix10/lib/node_modules/openclaw/package.json"
+printf 'x({maxStores:yF});' > "$dist10/shared-worker-host-sqlite-worker-store-unknown.mjs"
+cp "$dist10/shared-worker-host-sqlite-worker-store-unknown.mjs" "$WORK/unknown-before.mjs"
+capout10="$(
+  HOME="$WORK/caphome10"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix10"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout10" | sed 's/^/    /'
+if printf '%s' "$capout10" | grep -q "CRC=2" && printf '%s' "$capout10" | grep -q "REFUSED" && cmp -s "$WORK/unknown-before.mjs" "$dist10/shared-worker-host-sqlite-worker-store-unknown.mjs"; then
+  ok "inline unknown-form: REFUSED rc2 untouched"
+else bad "inline unknown-form failed out=$capout10"; fi
+
 echo ""
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

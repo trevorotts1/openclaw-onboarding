@@ -4852,7 +4852,9 @@ _oc_guard_before_registration() {
 # script semantics (scripts/oc-sqlite-store-cap.py is C5-owned; do not edit
 # it here). Raises 64 -> 200 by exact pattern on the LIVE install dist:
 # MAX_STORES=<n>;, maxStores:<n>}, reserveSqliteWorkerClient(...,<n>, ,
-# maxPendingOpens:<n>} -- including the 2026.12.6+ maxStores:64 site in
+# maxPendingOpens:<n>}, plus the minified alias form (one numeric binding
+# used at those sites, e.g. yF=64 -> yF=200, C5 ALIAS_DEF semantics) --
+# including the 2026.12.6+ maxStores:64 site in
 # shared-worker-host-sqlite-worker-store-*.mjs. Live-install candidates in
 # order: $OC_SQLITECAP_PREFIX, running-gateway prefix (ps), ~/.npm-global,
 # /home/node/.openclaw/npm-global, /data/.npm-global, ~/.openclaw/git-install/
@@ -4874,6 +4876,22 @@ pats = [
     re.compile(r"reserveSqliteWorkerClient\(this\.clients,\s*this\.stores\.values\(\),\s*(\d+)\s*,"),
     re.compile(r"maxPendingOpens:\s*(\d+)\s*\}"),
 ]
+_VAL = r"(?:\d+|MAX_STORES|[A-Za-z_$][\w$]*)"
+# FORM patterns mirror C5 count_sites: every cap mention must be accounted
+# for (number, MAX_STORES ref, or alias ref whose single binding is in-file).
+# A schema declaration (maxStores:z.number()...) is not a form: the brace /
+# comma close after the value excludes it.
+FORMS = [
+    re.compile(r"maxStores\s*:\s*" + _VAL + r"\s*[},]"),
+    re.compile(r"(?<!function )reserveSqliteWorkerClient\(\s*this\.clients\s*,\s*this\.stores\.values\(\)\s*,\s*" + _VAL + r"\s*,"),
+    re.compile(r"maxPendingOpens\s*:\s*" + _VAL + r"\s*[},]"),
+]
+ALIAS_PATTERNS = [
+    re.compile(r"maxStores:\s*([A-Za-z_$][\w$]*)\s*\}"),
+    re.compile(r"reserveSqliteWorkerClient\(this\.clients,\s*this\.stores\.values\(\),\s*([A-Za-z_$][\w$]*)\s*,"),
+    re.compile(r"maxPendingOpens:\s*([A-Za-z_$][\w$]*)\s*\}"),
+]
+ALIAS_DEF = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*(\d+)\b")
 def dists():
     cands = []
     env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
@@ -4934,21 +4952,59 @@ for dist in found[:1]:
             continue
         if "maxStores" not in text and "MAX_STORES" not in text and "reserveSqliteWorkerClient" not in text:
             continue
+        # Closure accounting (C5 count_sites semantics): forms must equal
+        # numeric + MAX_STORES-ref + alias-ref, and each alias identifier
+        # must have exactly one numeric binding in this file. Any miss is
+        # REFUSED with the file untouched (all-or-none per file).
+        accounted = 0
+        for rx in pats:
+            for m in rx.finditer(text):
+                accounted += 1
+                _vals.add(int(m.group(1)))
+        for rx in (re.compile(r"maxStores:\s*MAX_STORES\b"),
+                   re.compile(r"this\.stores\.values\(\),\s*MAX_STORES\b"),
+                   re.compile(r"maxPendingOpens:\s*MAX_STORES\b")):
+            accounted += len(rx.findall(text))
+        alias_uses = {}
+        for rx in ALIAS_PATTERNS:
+            for m in rx.finditer(text):
+                if m.group(1) == "MAX_STORES": continue
+                accounted += 1
+                alias_uses[m.group(1)] = alias_uses.get(m.group(1), 0) + 1
+        forms = sum(len(rx.findall(text)) for rx in FORMS)
+        _bad = "accounted %d forms but %d expected" % (accounted, forms) if accounted != forms else None
+        idents = sorted(alias_uses)
+        for ident in idents:
+            defs = [m for m in ALIAS_DEF.finditer(text) if m.group(1) == ident]
+            if len(defs) != 1:
+                _bad = "alias %s has %d numeric bindings" % (ident, len(defs)); break
+            _vals.add(int(defs[0].group(2)))
+        if _bad:
+            _refused.append("%s (%s)" % (os.path.basename(path), _bad))
+            continue
         new = text; nfile = 0
         for rx in pats:
             def _repl(m):
                 global_vals = int(m.group(1))
-                _vals.add(global_vals)
                 if global_vals > STOCK: return m.group(0)
                 return m.group(0)[:m.start(1)-m.start()] + str(TARGET) + m.group(0)[m.end(1)-m.start():]
             new2 = rx.sub(_repl, new)
             if new2 != new: nfile += 1; new = new2
-        # 2026.12.6+ site is covered by maxStores pat above; verify no 64 left at a known site
+        for ident in idents:
+            defs = [m for m in ALIAS_DEF.finditer(new) if m.group(1) == ident]
+            m = defs[0]
+            if int(m.group(2)) > STOCK: continue
+            new = new[:m.start(2)] + str(TARGET) + new[m.end(2):]; nfile += 1
+        banned = False
         for rx in pats:
             for m in rx.finditer(new):
-                if int(m.group(1)) == STOCK:
-                    _refused.append(os.path.basename(path)); break
-        if nfile and new != text and os.path.basename(path) not in _refused:
+                if int(m.group(1)) == STOCK: banned = True
+        for ident in idents:
+            defs = [m for m in ALIAS_DEF.finditer(new) if m.group(1) == ident]
+            if len(defs) != 1 or int(defs[0].group(2)) == STOCK: banned = True
+        if banned:
+            _refused.append(os.path.basename(path)); continue
+        if nfile and new != text:
             try:
                 tmp = path + ".sqlitecap-tmp"
                 with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as fh: fh.write(new)
