@@ -98,6 +98,7 @@ operations-delivery/01-specialist/how-to.md
 operations-delivery/operations/01-specialist/how-to.md
 aim-apparel/01-specialist/how-to.md
 web-funnel/01-specialist/how-to.md
+master-orchestrator/media/how-to.md
 EOF
 run "$B" "$T/r5a-gaps.txt"
 if [ "$RC" = 0 ]; then ok "(a) shipped-name stubs + gaps report -> rc 0"; else bad "(a) rc=$RC, want 0"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
@@ -164,6 +165,18 @@ run "$B" "$T/r5d-gaps.txt"
 if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then
   ok "(d) non-stub failure (no director) still FAILs rc 1 even with marks"
 else bad "(d) rc=$RC, want 1 + directors FAIL"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+
+# ---- case (d2): bare ROUTED stub in a shipped department still FAILs -------
+# Standalone gate (no frontdoor mark): a ROUTED notice alone in a shipped
+# department is not gaps evidence. test_onb_stubclean pins this contract
+# (edited ROUTED stubs fail); the front door's gaps mark is the downgrade.
+B="$T/r5d2"; build_good "$B"
+one_dept "$B" billing-finance routed
+run "$B"
+if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files: FAIL' \
+   && printf '%s' "$OUT" | /usr/bin/grep -q -F -- "billing-finance/01-specialist/how-to.md"; then
+  ok "(d2) shipped-department ROUTED stub without gaps mark still FAILs"
+else bad "(d2) rc=$RC, want 1 + placeholder-files FAIL naming the stub"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
 # ---- case (e): wired-but-unreadable mark channel is UNDETERMINED, never warn
 B="$T/r5e"; build_good "$B"

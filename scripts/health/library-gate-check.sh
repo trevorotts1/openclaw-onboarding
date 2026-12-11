@@ -5,18 +5,24 @@
 #   placeholder-files  0 role playbooks / SOP files that are empty, thin or still
 #                      installer placeholder text
 #   placeholder-files-custom  a placeholder FILE that the repair step already
-#                      left for a human -- a ROUTED hand-off notice on the file,
-#                      an open SOP-NEEDED.json record for the file/department,
-#                      or a frontdoor gaps-left-for-human mark naming the file
-#                      (R5: the actual Monique layout has shipped-name
-#                      departments content/finance/operations-delivery holding
-#                      stubs the repair left byte-identical as REVIEW, with no
-#                      ROUTED notice and no record naming the live file -- the
-#                      C6 custom-only rule never saw them) -- is a named
-#                      WARNING (every file listed), never a failure, in a custom
-#                      OR shipped department. An UNmarked placeholder still
-#                      FAILS in every department. The naming map only guards
-#                      the ROUTED/record marks: with no readable map nothing is
+#                      left for a human -- in a CUSTOM department: a ROUTED
+#                      hand-off notice on the file or an open SOP-NEEDED.json
+#                      record for the file/department (C6); in a SHIPPED
+#                      department: a frontdoor gaps-left-for-human mark naming
+#                      the file, or an open record naming the file itself
+#                      (exact path or stash-copy tail) (R5: the actual Monique
+#                      layout has shipped-name departments
+#                      content/finance/operations-delivery holding stubs the
+#                      repair left byte-identical as REVIEW, with no ROUTED
+#                      notice and no record naming the live file -- the C6
+#                      custom-only rule never saw them) -- is a named WARNING
+#                      (every file listed), never a failure. A ROUTED notice
+#                      alone in a shipped department still FAILS standalone
+#                      (test_onb_stubclean contract); it warns only via the
+#                      gaps mark the front door wires from this run's repair.
+#                      An UNmarked placeholder still FAILS in every
+#                      department. The naming map only guards the
+#                      ROUTED/record marks: with no readable map nothing is
 #                      downgraded on those marks alone; the frontdoor mark
 #                      channel needs no map.
 #   directors          every department has a director (the AI CEO department's
@@ -579,8 +585,9 @@ for _p, _why in sorted(files.items()):
     if not _why:
         continue
     _label = _file_dept.get(_p, "")
-    # R5: a marked stub warns in ANY department (shipped or custom). The
-    # frontdoor gaps-left-for-human mark needs no naming map; the ROUTED /
+    # R5: a marked stub warns -- custom departments on any mark (C6), shipped
+    # departments only on the gaps mark or a file-specific record (below).
+    # The frontdoor gaps-left-for-human mark needs no naming map; the ROUTED /
     # SOP-NEEDED marks keep the C6 map guard, so with no readable map a
     # shipped stub only warns on the frontdoor mark. An unmarked stub fails.
     _m = _marked_any(_p, _label)
@@ -591,21 +598,15 @@ for _p, _why in sorted(files.items()):
             _rel_p = str(_p)
         _in_gaps = _rel_p in (_GAPS_MARKS or set())
         _is_custom = bool(_label and _is_custom_dept(_label))
-        # Matches Monique's master-orchestrator/media ROUTED stub: _file_dept
-        # maps it to its owning department label (master-orchestrator, shipped),
-        # so C6's custom test on the label fails it. The ROUTED notice sits on
-        # the file itself inside its department folder, so a file-level ROUTED
-        # mark warns in any department -- same rule as the gaps mark. A
-        # file-specific SOP-NEEDED tail match (the stash-copy records) also
-        # warns in any department: the record names this exact file's tail.
-        # A department-level record alone still keeps the C6 map guard.
-        _routed = False
-        try:
-            _routed = "WORK HANDLED BY GENERAL-TASK" in head_text(_p, HEAD)
-        except OSError:
-            pass
+        # A file-specific SOP-NEEDED tail match (the stash-copy records) warns
+        # in any department: the record names this exact file's tail. A bare
+        # ROUTED notice in a shipped department does NOT warn standalone --
+        # test_onb_stubclean pins edited ROUTED stubs failing the gate; the
+        # Monique media ROUTED stub warns via its gaps mark when the front
+        # door wires this run's repair REVIEW lines. A department-level
+        # record alone keeps the C6 custom guard.
         _file_rec = _rel_p in (_RECORD_TAILS or {}) or str(_p) in (_OPEN_RECORDS or {})
-        if _in_gaps or _is_custom or _routed or _file_rec:
+        if _in_gaps or _is_custom or _file_rec:
             marked_warnings.append((_p, _why))
             continue
     elif _m is None:
