@@ -107,6 +107,17 @@ class NoMutation(unittest.TestCase):
                        # exercised by test_prompt_band_u15c and by the real run path
                        KIE_PROMPT_POLICY_TEST_OFF="1")
             env.pop("OC_CONFIG", None)
+            # Hermetic root pin (canary fix): the adapter resolves its durable
+            # root through shared-utils/resolve-oc-root.sh, whose precedence is
+            # $OPENCLAW_ROOT/$OC_ROOT, then /data/.openclaw, then $HOME/.openclaw.
+            # The updater exports OPENCLAW_ROOT=<real root> into every qc child,
+            # so HOME alone was overridden and data_root came back as the real
+            # box root instead of the temp home — a confident 1-test failure on
+            # an otherwise clean run. Pin the temp home explicitly; also drop
+            # any inherited OPENCLAW_DATA_ROOT the same way OC_CONFIG is dropped.
+            env.pop("OPENCLAW_DATA_ROOT", None)
+            env["OPENCLAW_ROOT"] = os.path.join(home, ".openclaw")
+            env.pop("OC_ROOT", None)
             cmds = [["health"], ["credits"], ["discover", "--modality", "image"], ["schema", "--model", MODEL],
                     ["validate", "--model", MODEL, "--payload", pay], ["upload", "--file", img],
                     ["submit", "--request", req, "--dry-run"], ["submit", "--request", req],

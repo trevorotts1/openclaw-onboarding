@@ -24,7 +24,10 @@ assert "Skill 26 folder present" "[ -d \"$SKILLS_DIR_DEFAULT/26-caption-creator\
 # without the other.
 assert "Transcript guard present (Scripts/lib-caption-guard.sh)" "[ -f \"$SKILLS_DIR_DEFAULT/26-caption-creator/Scripts/lib-caption-guard.sh\" ]"
 assert "FFmpeg installed" "command -v ffmpeg"
-assert "FFmpeg supports drawtext filter" "ffmpeg -filters 2>&1 | grep -qE 'drawtext'"
+# drawtext is needed only by the optional animated style (Scripts/animated_captions.py);
+# the default caption path is subtitles/ASS burn-in. Homebrew ffmpeg ships without
+# libfreetype, so gating the whole skill on drawtext failed healthy installs.
+warn_only "FFmpeg supports drawtext filter (animated style only)" "ffmpeg -filters 2>&1 | grep -qE 'drawtext'"
 warn_only "ffprobe available" "command -v ffprobe"
 echo ""
 echo "═══ Result: $PASS passed | $FAIL failed | $WARN warnings ═══"

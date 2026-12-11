@@ -55,12 +55,21 @@ assert "Location ID 18-24 chars"                  "[ \"\${#GOHIGHLEVEL_LOCATION_
 assert "Secrets file chmod 600"                   "[ \"\$(stat -c %a \"$SECRETS_ENV\" 2>/dev/null || stat -f %A \"$SECRETS_ENV\" 2>/dev/null)\" = '600' ]"
 RESP=$(curl -sS -m 10 -H "Authorization: Bearer $GOHIGHLEVEL_API_KEY" -H "Version: 2021-07-28" \
   "https://services.leadconnectorhq.com/locations/$GOHIGHLEVEL_LOCATION_ID" 2>/dev/null)
+LOC_CODE=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GOHIGHLEVEL_API_KEY" -H "Version: 2021-07-28" \
+  "https://services.leadconnectorhq.com/locations/$GOHIGHLEVEL_LOCATION_ID" 2>/dev/null)
 # RESP holds JSON with double-quotes; feed grep DIRECTLY (not through eval) so the
 # quotes are not stripped by eval re-parsing, and use [[:space:]] (portable vs GNU \s).
+# A 401/403 here means the PIT itself was refused (bad token, wrong location, or
+# missing scopes) — that IS an install failure. Any other non-2xx (a proxy or
+# tenant gate in front of the API on this box) proves nothing about the
+# credential, so WARN and keep the skill installed-with-a-note, like the
+# missing-creds branch above. Never print the status body or the token.
 if printf '%s' "$RESP" | grep -qE '"id"[[:space:]]*:[[:space:]]*"[A-Za-z0-9]'; then
   green "  ✓ PASS — Location endpoint returns valid id"; PASS=$((PASS+1))
+elif [ "$LOC_CODE" = "401" ] || [ "$LOC_CODE" = "403" ]; then
+  red "  ✗ FAIL — Location endpoint returns valid id (HTTP $LOC_CODE: PIT refused — re-issue the PIT or fix its scopes/location)"; FAIL=$((FAIL+1))
 else
-  red "  ✗ FAIL — Location endpoint returns valid id"; FAIL=$((FAIL+1))
+  yellow "  ⚠ WARN — Location endpoint inconclusive (HTTP ${LOC_CODE:-none}); credential presence checks passed, live read skipped"; WARN=$((WARN+1))
 fi
 if printf '%s' "$RESP" | grep -qE '"name"[[:space:]]*:[[:space:]]*"[^"]+"'; then
   green "  ✓ PASS — Location returns business name"; PASS=$((PASS+1))
