@@ -3010,6 +3010,15 @@ PYEOF
           NOOP=$((NOOP + 1))
           continue
         fi
+        # C2 (d): hash tools can miss (empty digest on an unreadable/odd
+        # file) -- never BACKUP/COPY a byte-identical file either. cmp is
+        # the byte-exact fallback; identical means skip BEFORE any backup.
+        # (canary-r3 F7: this fallback existed only in update-skills.sh, so
+        # an install-path rerun backed up byte-identical dept files.)
+        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
 
         # DIVERGENT: back it up (NEVER delete), preserve unique content into
         # this agent's OWN IDENTITY.md (additive only), then overwrite with
