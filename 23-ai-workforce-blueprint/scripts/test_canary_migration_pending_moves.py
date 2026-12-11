@@ -197,8 +197,10 @@ class TestCanaryMigrationPendingMoves(unittest.TestCase):
 
         def busy(root_path, moves):
             original(root_path, moves)
-            _write(Path(root_path) / ".sop-files-move.receipt.json", '{"busy":1}\n')
+            # v1-only writes, the exact canary shape (v2/v3/v4 unchanged):
+            # a runtime rewrite plus this tool's own receipt file appearing.
             _write(Path(root_path) / "creative" / "MEMORY.md", "rewritten by the gateway\n")
+            _write(Path(root_path) / "creative" / "memory" / "note.md", "note rewritten\n")
 
         with mock.patch.object(migrate, "_apply_moves", side_effect=busy):
             rc = migrate.migrate(
@@ -212,14 +214,36 @@ class TestCanaryMigrationPendingMoves(unittest.TestCase):
         self.assertTrue(receipt["ok"], receipt)
         self.assertIn("1", receipt.get("digestAbsorbed", {}).get("versions", []))
         # The concurrent write survived; nothing the client had is gone.
-        self.assertEqual((self.root / ".sop-files-move.receipt.json").read_text(),
-                         '{"busy":1}\n')
         self.assertEqual((self.root / "creative-media" / "creative" / "MEMORY.md").read_text(),
                          "rewritten by the gateway\n")
+        self.assertEqual(
+            receipt["digests"]["before"],
+            {v: receipt["digests"]["after"][v] for v in receipt["digests"]["after"]})
         count_after, hashes_after = _hashes(self.root)
         # One file overwritten in place; the General marker is the only add.
         self.assertEqual(count_after, count_before + 1)
         self.assertEqual(count_after, sum(hashes_after.values()))
+
+    def test_artifact_write_during_move_still_fails_rc3(self):
+        """A v3/v4 digest move is a real artifact change, not a busy box:
+        a concurrent edit to an artifact file keeps the rc=3 failure."""
+        original = migrate._apply_moves
+
+        def corrupting(root_path, moves):
+            original(root_path, moves)
+            _write(Path(root_path) / "creative-media" / "creative" / "roles" / "lead.md",
+                   "edited mid-move\n")
+
+        with mock.patch.object(migrate, "_apply_moves", side_effect=corrupting):
+            rc = migrate.migrate(
+                self.root, apply=True,
+                reindex_cmd="sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                 shlex.quote(str(self.log))),
+                health_cmd="sh %s" % shlex.quote(str(self.health)),
+                receipt_path=self.base / "receipt.json")
+        self.assertEqual(rc, 3)
+        receipt = json.loads((self.base / "receipt.json").read_text())
+        self.assertNotIn("digestAbsorbed", receipt)
 
     def test_losing_a_file_still_fails_rc3(self):
         """The absorb must never paper over a loss: a file that disappears

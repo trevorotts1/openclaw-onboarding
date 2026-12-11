@@ -1656,14 +1656,21 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                         or any(_left_rec)
                         or plan_repairs(root)
                         or _general_link_needed(root, left_plain))
+        # Absorb only a runtime-file digest (v1, or v2 which skips less):
+        # v3/v4 already exclude every file a live box rewrites, so a v3/v4
+        # move means a real artifact changed, not a busy box.
+        _absorbed_versions = sorted(
+            v for v in before
+            if before.get(v) != receipt["digests"]["after"].get(v))
+        if set(_absorbed_versions) - {"1", "2"}:
+            left_pending = True
         if left_pending:
             receipt["error"] = "completion digest changed after the real move"
             receipt["finishedAt"] = _now()
             _write_receipt(receipt_path, receipt)
             print("FAILED: %s" % receipt["error"], file=sys.stderr)
             return 3
-        absorbed = sorted(v for v in before
-                          if before.get(v) != receipt["digests"]["after"].get(v))
+        absorbed = _absorbed_versions
         receipt["digestAbsorbed"] = {
             "versions": absorbed,
             "reason": ("completion digest moved at version(s) %s while the move "
