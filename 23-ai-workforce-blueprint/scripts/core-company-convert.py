@@ -1245,6 +1245,38 @@ def _journal_clear(box, agent_ids):
         con.close()
 
 
+def _scrub_retired_from_backups(box, agent_ids):
+    """G4 (rerun3 items 4+7): drop retired ids from every restorable config copy.
+
+    OpenClaw's size-drop recovery restores openclaw.json.bak over the live
+    config when the live file shrinks vs openclaw.json.last-good, and the
+    gateway then refuses to start while a restored entry names a deleted
+    agent. The fold step must scrub the same ids from .bak and .last-good
+    in the same transaction as the retirement. Absent/unparsable copies are
+    left alone (nothing restorable to fix). Returns scrubbed ids.
+    """
+    wanted = {str(a).strip().lower() for a in agent_ids if str(a).strip()}
+    if not wanted:
+        return []
+    scrubbed = []
+    for suffix in (".bak", ".last-good"):
+        path = Path(str(box.config) + suffix)
+        if not path.is_file():
+            continue
+        try:
+            cfg = load_config_strict(path)
+        except ValueError:
+            continue
+        hit = [a for a in wanted if _entry(cfg, a) is not None]
+        if not hit:
+            continue
+        for agent_id in hit:
+            _del_entry(cfg, agent_id)
+        _write_json(path, cfg, sort_keys=False)
+        scrubbed.extend(hit)
+    return sorted(set(scrubbed))
+
+
 def _journal_finish_retirement(box, agent_id):
     """Finish retirement for one folded agent: drop its journal row."""
     hit = _journal_clear(box, [agent_id])
@@ -1277,6 +1309,8 @@ def _repair_retiring_for_live(box):
                 _del_entry(cfg, agent_id)
             return True
         _config_write(box, strip)
+        # G4: same step -- restorable copies must not resurrect them either.
+        _scrub_retired_from_backups(box, finish)
         removed = list(finish)
     cleared = _journal_clear(box, conflicts)
     return removed, cleared
@@ -2201,6 +2235,9 @@ def _fold_one(box, receipt, agent_id, head_id):
     # the config entry is already gone, so finish the retirement by clearing
     # the row before marking done. Atomic unit = this fold step + receipt.
     _journal_finish_retirement(box, agent_id)
+    # G4 (rerun3 items 4+7): same fold step, scrub the restorable copies so
+    # a size-drop restore can never resurrect this deleted agent.
+    _scrub_retired_from_backups(box, [agent_id])
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
