@@ -4947,6 +4947,15 @@ PYEOF
   return 0
 }
 
+# _oc_parity_refused_marker <openclaw.json>: true when the registry-parity
+# refusal marker written by _registry_parity_refuse is present next to the
+# config. G4 (rerun3 items 4+7): the updater must not run the
+# Docker recreate/restart proof into a known-bad registry.
+_oc_parity_refused_marker() {
+  local _cfg="$1"
+  [ -n "$_cfg" ] && [ -f "$(dirname "$_cfg")/.openclaw-registry-parity-refused" ]
+}
+
 # _oc_guard_before_registration: C2 (b) guard run immediately BEFORE any step
 # that writes agents.entries. (1) Half-converted box (receipt exists, not
 # consolidated): finish the converter FIRST; when it still is not
@@ -15565,7 +15574,14 @@ except Exception:
         echo "  ⚠ Cannot write the host-restart marker ($_GW_MARKER) — restart on the host: openclaw gateway restart"
       fi
     }
-    if [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
+    # G4 (rerun3 items 4+7): never run the Docker recreate/restart proof
+    # while the registry-parity refusal marker is present -- recreating
+    # into a known-bad registry resurrects stale .bak entries and crashes
+    # the gateway on boot. Defer with the named reason instead.
+    if _oc_parity_refused_marker "$OC_JSON"; then
+      echo "  ⏸ [registry-parity] Docker recreate/restart proof SKIPPED: registry-parity refusal marker present ($(dirname "$OC_JSON")/.openclaw-registry-parity-refused) — refusing to restart into a known-bad registry (G4 rerun3 items 4+7)"
+      _gw_defer_restart "registry-parity refusal marker present — Docker recreate/restart proof skipped (G4)"
+    elif [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
       _gw_defer_restart "running inside a container — host supervises the gateway"
     elif [ "${OPENCLAW_NO_GATEWAY_RESTART:-0}" = "1" ]; then
       _gw_defer_restart "OPENCLAW_NO_GATEWAY_RESTART=1"
