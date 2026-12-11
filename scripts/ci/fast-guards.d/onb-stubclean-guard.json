@@ -1,0 +1,31 @@
+{
+ "name": "onb-stubclean-guard",
+ "was": "onb-stubclean-guard.yml",
+ "script": "scripts/ci/fast-guards.d/onb-stubclean-guard.sh",
+ "python311": false,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "scripts/health/**",
+    "shared-utils/oct4_frontdoor.py",
+    "tests/unit/test_onb_stubclean.py",
+    "tests/unit/test_repair_placeholder_sops.py",
+    "scripts/ci/fast-guards.d/onb-stubclean-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "scripts/health/**",
+    "shared-utils/oct4_frontdoor.py",
+    "tests/unit/test_onb_stubclean.py",
+    "tests/unit/test_repair_placeholder_sops.py",
+    "scripts/ci/fast-guards.d/onb-stubclean-guard.sh"
+   ]
+  }
+ }
+}

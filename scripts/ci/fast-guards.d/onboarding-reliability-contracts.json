@@ -1,0 +1,17 @@
+{
+ "name": "onboarding-reliability-contracts",
+ "was": "onboarding-reliability-contracts.yml",
+ "script": "scripts/ci/fast-guards.d/onboarding-reliability-contracts.sh",
+ "python311": false,
+ "suite": "core",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": null
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": null
+  }
+ }
+}

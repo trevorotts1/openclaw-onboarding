@@ -1,0 +1,31 @@
+{
+ "name": "skill6-recipes-portability",
+ "was": "skill6-recipes-portability.yml",
+ "script": "scripts/ci/fast-guards.d/skill6-recipes-portability.sh",
+ "python311": true,
+ "suite": "node-skills",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "06-ghl-install-pages/tools/playwright_recipes/**",
+    "06-ghl-install-pages/tools/browser_manager.py",
+    "06-ghl-install-pages/tools/ghl_auth.py",
+    "06-ghl-install-pages/tools/ghl_auth_activation.py",
+    "06-ghl-install-pages/tests/*auth*.py",
+    "scripts/ci/fast-guards.d/skill6-recipes-portability.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "06-ghl-install-pages/tools/playwright_recipes/**",
+    "06-ghl-install-pages/tools/browser_manager.py",
+    "06-ghl-install-pages/tools/ghl_auth.py",
+    "06-ghl-install-pages/tools/ghl_auth_activation.py",
+    "06-ghl-install-pages/tests/*auth*.py",
+    "scripts/ci/fast-guards.d/skill6-recipes-portability.sh"
+   ]
+  }
+ }
+}

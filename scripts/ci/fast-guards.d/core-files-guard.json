@@ -1,0 +1,51 @@
+{
+ "name": "core-files-guard",
+ "was": "core-files-guard.yml",
+ "script": "scripts/ci/fast-guards.d/core-files-guard.sh",
+ "python311": true,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/scripts/core_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py",
+    "23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py",
+    "23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py",
+    "23-ai-workforce-blueprint/scripts/core_agent_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_agent_files.py",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "23-ai-workforce-blueprint/scripts/test_core_roster.py",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py",
+    "tests/unit/core-company-roll-hook.test.sh",
+    "shared-utils/agents-doctrine-blocks.sh",
+    "AGENTS.md",
+    "tests/unit/test_core14_every_agent_work_block.py",
+    "scripts/ci/fast-guards.d/core-files-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/scripts/core_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_files_ws19b.py",
+    "23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py",
+    "23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py",
+    "23-ai-workforce-blueprint/scripts/core_agent_files.py",
+    "23-ai-workforce-blueprint/scripts/test_core_agent_files.py",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "23-ai-workforce-blueprint/scripts/test_core_roster.py",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "23-ai-workforce-blueprint/scripts/test_wfc_core09_convert.py",
+    "tests/unit/core-company-roll-hook.test.sh",
+    "shared-utils/agents-doctrine-blocks.sh",
+    "AGENTS.md",
+    "tests/unit/test_core14_every_agent_work_block.py",
+    "scripts/ci/fast-guards.d/core-files-guard.sh"
+   ]
+  }
+ }
+}

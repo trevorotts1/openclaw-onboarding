@@ -1,0 +1,25 @@
+{
+ "name": "presentation-engine-pin-parity-tests",
+ "was": "presentation-engine-pin-parity.yml",
+ "script": "scripts/ci/fast-guards.d/presentation-engine-pin-parity-tests.sh",
+ "python311": false,
+ "suite": "installer-and-pins",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "scripts/check-presentation-engine-pin-parity.py",
+    "tests/unit/presentation-engine-pin-parity.test.py",
+    "scripts/ci/fast-guards.d/presentation-engine-pin-parity-tests.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "scripts/check-presentation-engine-pin-parity.py",
+    "tests/unit/presentation-engine-pin-parity.test.py",
+    "scripts/ci/fast-guards.d/presentation-engine-pin-parity-tests.sh"
+   ]
+  }
+ }
+}

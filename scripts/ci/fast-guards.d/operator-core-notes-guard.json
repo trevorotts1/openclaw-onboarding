@@ -1,0 +1,29 @@
+{
+ "name": "operator-core-notes-guard",
+ "was": "operator-core-notes-guard.yml",
+ "script": "scripts/ci/fast-guards.d/operator-core-notes-guard.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "scripts/operator-core-notes.sh",
+    "shared-utils/operator-notes-blocks.sh",
+    "scripts/apply-fleet-standards.sh",
+    "tests/unit/operator-core-notes.test.sh",
+    "scripts/ci/fast-guards.d/operator-core-notes-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "scripts/operator-core-notes.sh",
+    "shared-utils/operator-notes-blocks.sh",
+    "scripts/apply-fleet-standards.sh",
+    "tests/unit/operator-core-notes.test.sh",
+    "scripts/ci/fast-guards.d/operator-core-notes-guard.sh"
+   ]
+  }
+ }
+}

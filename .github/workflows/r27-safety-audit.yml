@@ -10,10 +10,9 @@ name: R27 safety audit (force-push, direct merge)
 # and it runs on a clock so the claim can never go stale again.
 #
 # WHAT RUNS
-#   guard     every PR / push to main: the offline discrimination suite. A checker
-#             that cannot go red is decoration, so the suite drives a fake `gh` and
-#             asserts RED on a force-push, RED on a lone direct merge, RED on an
-#             UNREAD feed, GREEN only on a read, clean window.
+#   (the offline discrimination suite that used to run on every PR is deleted: it policed
+#    our own build process, not a client box. tests/unit/check-force-push.test.py stays in
+#    the tree. Trevor, 2026-12-10: keep this daily audit, it runs once a day, not on updates.)
 #   audit     daily, and on demand: the LIVE read of GitHub for the three
 #             repositories over the window since the December 6 build started.
 #             It prints every force-push event and every direct merge, and fails
@@ -33,23 +32,6 @@ name: R27 safety audit (force-push, direct merge)
 # window starts 2026-12-06; past retention it will say UNREAD, never "clean".
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
-    paths:
-      - 'scripts/check-force-push.py'
-      - 'safety-r27.json'
-      - 'tests/unit/check-force-push.test.py'
-      - 'scripts/ci/fast-guards.d/r27-force-push-guard.sh'
-      - '.github/workflows/r27-safety-audit.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/check-force-push.py'
-      - 'safety-r27.json'
-      - 'tests/unit/check-force-push.test.py'
-      - 'scripts/ci/fast-guards.d/r27-force-push-guard.sh'
-      - '.github/workflows/r27-safety-audit.yml'
   schedule:
     # Daily off the :00 mark, 12 minutes past 4 in the morning Eastern-side.
     - cron: "12 8 * * *"
@@ -69,29 +51,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  guard:
-    # Batch/ PRs run every job; fix (non-batch/) PRs run the small set (2026-12-09).
-    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    name: The R27 checker must discriminate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Offline discrimination suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -I -B tests/unit/check-force-push.test.py
-          echo "✓ red on a force-push, red on a lone direct merge, red on UNREAD; green only on a read, clean window"
-
   audit:
     name: Live GitHub read (force-push, direct merge)
-    # The live read needs a token and a real remote; it is not a per-PR gate.
-    if: ${{ (startsWith(github.head_ref, 'batch/') || github.event_name != 'pull_request') && github.event_name != 'pull_request' }}
+    # The live read needs a token and a real remote; it runs once a day (and on demand), never on an update.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
