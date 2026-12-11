@@ -207,6 +207,129 @@ function gate(home, canonical, dist) {
   return checkSelectedTree({ home, skillDir: canonical, agentSelected: dist, agentSource: "canary C9 test", load: false });
 }
 
+/**
+ * The real fleet shape, which the minimized fixture hid: the canonical tree
+ * GENUINELY differs from its distribution on the scrubbed Brunson pack files
+ * (build-bundles.mjs strips private_scope items and scrubbed sentences into
+ * the staging copy, so the release archive's members differ from canonical
+ * on exactly those files). The re-vendored record must declare each scrubbed
+ * file by name, or the gate refuses the copy the refresh just wrote.
+ */
+function scrubbedCanaryFixture(t) {
+  const home = fixtureHome(t);
+  const canonical = makeCopy(join(home, "wired", "council-of-wise-elders"), "1.0.91");
+  // The canonical Brunson pack carries a private_scope item; the distribution
+  // staging copy drops it (the real-world scrub build-bundles.mjs performs).
+  mkdirSync(join(canonical, "advisors", "russell-brunson"), { recursive: true });
+  writeFileSync(
+    join(canonical, "advisors", "russell-brunson", "frameworks.json"),
+    JSON.stringify({ items: [{ id: "pub-1", scope: "public" }, { id: "priv-1", scope: "private_scope" }] }) + "\n",
+  );
+  writeFileSync(
+    join(canonical, "advisors", "russell-brunson", "decision-rules.json"),
+    JSON.stringify({ items: [{ id: "pub-2", note: "See item priv-1 for the private rule." }] }) + "\n",
+  );
+
+  const stage = join(home, "stage", "council-of-wise-elders");
+  cpSync(canonical, stage, { recursive: true });
+  writeFileSync(
+    join(stage, "advisors", "russell-brunson", "frameworks.json"),
+    JSON.stringify({ items: [{ id: "pub-1", scope: "public" }] }) + "\n",
+  );
+  writeFileSync(
+    join(stage, "advisors", "russell-brunson", "decision-rules.json"),
+    JSON.stringify({ items: [{ id: "pub-2", note: "See the private rule." }] }) + "\n",
+  );
+  restamp(stage, { archive: { file: "council-of-wise-elders.skill", status: "extracted_distribution" } });
+  const zip = buildZip(stageEntries(stage));
+  writeFileSync(join(canonical, "council-of-wise-elders.skill"), zip);
+  const archiveSha = sha(zip);
+
+  const witness = {
+    kinds: [...DISTRIBUTION_KINDS],
+    files: manifestEntries(stage),
+    runtime_dist: manifestEntries(stage, { includeRuntimeDist: true }).filter((f) => f.path.startsWith("runtime/dist/")),
+    added_paths: ["DISTRIBUTION-RECONCILIATION.json"],
+  };
+  const canonicalManifest = restamp(canonical, {
+    archive: { file: "council-of-wise-elders.skill", sha256: archiveSha },
+    distribution: witness,
+  });
+
+  const dist = join(home, ".agents", "skills", "council-of-wise-elders");
+  const old = makeCopy(dist, "1.0.80");
+  writeFileSync(join(old, "council-of-wise-elders.skill"), "PK\u0003\u0004 the 1.0.80 release archive\n");
+  writeFileSync(
+    join(old, "DISTRIBUTION-RECONCILIATION.json"),
+    JSON.stringify(
+      {
+        artifact: "council-of-wise-elders 999 distribution reconciliation",
+        canonical_source: {
+          canonical_aggregate_sha256: "0a02f1b26c96fc6d3d5f3f2979df09ece247e610e34b4fdb3cfab307ef17fc02",
+          canonical_file_count: 864,
+          skill_version: "1.0.80",
+        },
+        intentional_distribution_differences: [
+          { kind: "file_added", file: "DISTRIBUTION-RECONCILIATION.json" },
+          { kind: "manifest_regenerated", file: "manifest.json" },
+          { kind: "generated_archive_not_vendored", file: "council-of-wise-elders.skill", archive_sha256: sha("PK\u0003\u0004 the 1.0.80 release archive\n") },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+  restamp(old, {
+    canonical_aggregate_sha256: "0a02f1b26c96fc6d3d5f3f2979df09ece247e610e34b4fdb3cfab307ef17fc02",
+    canonical_file_count: 864,
+  });
+  return { home, canonical, dist, canonicalManifest, archiveSha };
+}
+
+test("(canary C9) a scrubbed distribution is re-vendored with file-by-file declarations and the SAME gate then passes", (t) => {
+  const { home, canonical, dist, canonicalManifest, archiveSha } = scrubbedCanaryFixture(t);
+  const before = gate(home, canonical, dist);
+  assert.equal(before.ok, false, "the gate must refuse the stale selected copy before the upgrade");
+
+  const refresh = refreshSelectedTree({ sourceDir: canonical, selectedDir: dist });
+  assert.equal(refresh.status, "refreshed", `${refresh.reason ?? ""} ${refresh.problems.join(" | ")}`);
+  assert.equal(refresh.mode, "distribution-revendor");
+  assert.equal(refresh.archive, archiveSha, "the selected copy carries the shipped release archive");
+
+  // The scrubbed files are declared by name, in the exact sets the canonical
+  // and distribution maps differ on — nothing unnamed, nothing unchanged.
+  const record = JSON.parse(readFileSync(join(dist, "DISTRIBUTION-RECONCILIATION.json"), "utf8"));
+  const named = new Set();
+  for (const d of record.intentional_distribution_differences) {
+    if (d.file) named.add(d.file);
+    for (const i of d.items ?? []) named.add(i.file);
+    for (const i of d.fields ?? []) named.add(i.file);
+  }
+  const canonicalByPath = new Map(canonicalManifest.files.map((f) => [f.path, f.sha256]));
+  const expectedDiffs = canonicalManifest.distribution.files
+    .filter((f) => canonicalByPath.get(f.path) !== f.sha256)
+    .map((f) => f.path)
+    .sort();
+  assert.deepEqual(expectedDiffs, [
+    "advisors/russell-brunson/decision-rules.json",
+    "advisors/russell-brunson/frameworks.json",
+  ]);
+  for (const p of expectedDiffs) {
+    assert.ok(named.has(p), `the record must name the scrubbed file ${p}`);
+  }
+
+  assert.equal(readFileSync(join(dist, "version"), "utf8").trim(), "1.0.91");
+  const distManifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
+  assert.equal(distManifest.canonical_aggregate_sha256, canonicalManifest.aggregate_sha256);
+
+  const after = gate(home, canonical, dist);
+  assert.equal(after.ok, true, after.problems.join(" | "));
+  assert.match(after.warnings.join("\n"), /SAME RELEASE: distribution .* is the 999 packaging of canonical aggregate/);
+
+  const again = refreshSelectedTree({ sourceDir: canonical, selectedDir: dist });
+  assert.equal(again.status, "already-current", again.reason ?? "");
+});
+
 test("(canary C9) an older selected distribution is upgraded and the SAME gate then passes", (t) => {
   const { home, canonical, dist, canonicalManifest, archiveSha } = canaryFixture(t);
   const before = gate(home, canonical, dist);

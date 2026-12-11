@@ -342,6 +342,26 @@ function revendorDistribution(result, { sourceManifest, sourceDir, selectedDir, 
 
   const canonicalAggregate = sourceManifest.aggregate_sha256;
   try {
+    // The record must name every file whose content actually moved, file by
+    // file: the gate refuses a kind-level declaration that names no files
+    // (and refuses a file named that did not change). The canonical-vs-
+    // distribution content diffs are computed from the shipped manifest's own
+    // per-file maps — the canonical digests against the distribution contract
+    // digests for this release — never guessed.
+    const canonicalByPath = new Map(
+      (Array.isArray(sourceManifest.files) ? sourceManifest.files : [])
+        .filter((f) => f && typeof f.path === "string")
+        .map((f) => [f.path, f.sha256]),
+    );
+    const contentDiffs = [...contract.files]
+      .filter((f) => canonicalByPath.has(f.path) && canonicalByPath.get(f.path) !== f.sha256)
+      .map((f) => ({
+        kind: "sentences_scrubbed",
+        file: f.path,
+        canonical_sha256: canonicalByPath.get(f.path),
+        distribution_sha256: f.sha256,
+      }))
+      .sort((a, b) => (a.file < b.file ? -1 : 1));
     // The reconciliation record is written FIRST, then the manifest is
     // restamped over the finished tree: the record is a file of the tree, so
     // stamping before writing it would record an aggregate the tree does not
@@ -358,8 +378,7 @@ function revendorDistribution(result, { sourceManifest, sourceDir, selectedDir, 
         skill_version: sourceManifest.skill_version,
       },
       intentional_distribution_differences: [
-        { kind: "private_scope_items_dropped", rule: "CWE-012 acceptance condition 3: material tagged scope private_scope is barred from every distributable artifact." },
-        { kind: "sentences_scrubbed", rule: "Sentences referencing a dropped item id or a private evidence id are removed from pack JSON string fields; a field left empty is removed." },
+        ...contentDiffs,
         { kind: "generated_archive_not_vendored", file: ARCHIVE, archive_sha256: result.archiveExpected, rule: "The canonical tree's generated distributable archive is a sibling artifact of the same tree; the vendored folder is itself the distribution of this release." },
         ...addedPaths.map((p) => ({ kind: "file_added", file: p })),
         { kind: "manifest_regenerated", file: "manifest.json", rule: "Regenerated over the distribution tree with the canonical hash method; the canonical aggregate it derives from is recorded above and inside manifest.json." },
