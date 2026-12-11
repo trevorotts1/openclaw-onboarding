@@ -3476,6 +3476,13 @@ PYEOF
           NOOP=$((NOOP + 1))
           continue
         fi
+        # C2 (d): hash tools can miss (empty digest on an unreadable/odd
+        # file) -- never BACKUP/COPY a byte-identical file either. cmp is
+        # the byte-exact fallback; identical means skip BEFORE any backup.
+        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
 
         # DIVERGENT: back it up (NEVER delete), preserve unique content into
         # this agent's OWN IDENTITY.md (additive only), then overwrite with
@@ -4172,9 +4179,29 @@ agents_list_gate() {
         "Nothing was changed. Run a normal update-skills.sh roll first -- it delivers scripts/ to this box -- then re-run with --agents-list-migrate."
       return 3
     fi
+    # C2 (e): refuse the OpenClaw upgrade on a >64-agent-database box when
+    # the store cap could not be raised -- 2026.12.6+ would strand it at 64.
+    _cap_root="$(dirname "$ocjson")"
+    _OC_CAP_BEFORE="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true)"
+    _OC_AGENT_DB_COUNT="$(_oc_agent_db_count "$_cap_root")"
+    _cap_dbs="$_OC_AGENT_DB_COUNT"
+    _cap_before="$_OC_CAP_BEFORE"
+    _cap_raised_ok=1
+    _OC_CAP_RC=0
+    printf '%s' "$_cap_before" | grep -q "REFUSED" && _cap_raised_ok=0
+    if [ "$_cap_raised_ok" != "1" ]; then _OC_CAP_RC=2; fi
+    if [ "${_cap_dbs:-0}" -gt 64 ] && [ "$_cap_raised_ok" != "1" ]; then
+      _OC_UPGRADE_REFUSED=1
+      _agents_list_refuse_banner "$box" "$ocjson" \
+        "REFUSING OpenClaw upgrade: this box holds ${_cap_dbs} agent databases (>64) and the store cap could not be raised to 200 on the live install. Upgrading would hit the stock 64-store cap (2026.12.6+). Consolidate below 64 or raise the cap first; nothing was changed." \
+        "Detail: ${_cap_before:-<no cap output>}"
+      return 3
+    fi
     echo "  [agents-list] delegating to the atomic upgrade procedure: $atomic --upgrade"
     _al_rc=0
     bash "$atomic" --upgrade || _al_rc=$?
+    # C2 (e): re-apply after the upgrade installed a fresh stock dist.
+    _oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true
     if [ "$_al_rc" -eq 0 ]; then
       echo "  [agents-list] atomic upgrade COMPLETED -- this box is migrated and running."
       rm -f "$marker" 2>/dev/null || true
@@ -4480,7 +4507,24 @@ _REGISTRY_PARITY_PRE_VERDICT=""
 _REGISTRY_PARITY_PRE_COUNT=""
 _REGISTRY_PARITY_PRE_IDS=""
 _REGISTRY_PARITY_PRE_DIRCOUNT=""
+# C2: converter-retired + journal-deleted ids are EXPECTED absences at the
+# 'post' gate and must never be written back into agents.entries. Both lists
+# are comma-separated, lower-case-normalised, captured at 'pre' (the journal
+# list re-read at the registration guard, so a deletion this run also counts).
+_REGISTRY_PARITY_PRE_RETIRED=""
+_OC_JOURNAL_DELETED_IDS=""
+_OC_HALF_CONVERTED=""
+_OC_GUARD_CFG=""
+_OC_GUARD_CONVERTER_RAN=""
+_OC_GW_START_FAILS=""
+_OC_GW_CONFIG_WROTE=""
+_OC_CONFIG_HASH_AFTER=""
+_OC_CAP_BEFORE=""
+_OC_CAP_RC=""
+_OC_AGENT_DB_COUNT=""
+_OC_UPGRADE_REFUSED=""
 
+# _oc_root_dir: /data layout wins when present, else $HOME/.openclaw.
 _registry_parity_ocjson() {
   local p="$HOME/.openclaw/openclaw.json"
   [ -f "/data/.openclaw/openclaw.json" ] && p="/data/.openclaw/openclaw.json"
@@ -4568,6 +4612,370 @@ PYEOF
     return 0
   fi
   printf '%s\n' "$out"
+  return 0
+}
+
+_oc_root_dir() {
+  local p="$HOME/.openclaw"
+  [ -d "/data/.openclaw" ] && p="/data/.openclaw"
+  printf '%s' "$p"
+}
+
+# _oc_receipt_path: the converter's receipt (core-company-convert.py writes
+# <root>/workspace/.core-company-convert.receipt.json).
+_oc_receipt_path() {
+  printf '%s/workspace/.core-company-convert.receipt.json' "$(_oc_root_dir)"
+}
+
+# _oc_retired_ids: ids the convert receipt records as retired AND done
+# (row shape {"id": ..., "done": bool, ...}; materialize-dept-agents.sh
+# blocks a row on the id alone, this gate requires done so a half-folded
+# agent that the converter RESTORED still counts as a loss when it vanishes).
+# Prints a comma list, or nothing when there is no receipt / no python3.
+_oc_retired_ids() {
+  local _rc_file py out rc
+  _rc_file="$(_oc_receipt_path)"
+  [ -f "$_rc_file" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-ids.XXXXXX")" || return 0
+  cat > "$py" <<'PYEOF'
+import json, sys
+try:
+    with open(sys.argv[1], encoding='utf-8') as fh:
+        rec = json.load(fh)
+except Exception:
+    raise SystemExit(0)
+ids = set()
+rows = rec.get('retired') if isinstance(rec, dict) else None
+if isinstance(rows, list):
+    for row in rows:
+        if isinstance(row, dict) and row.get('id') and row.get('done'):
+            ids.add(str(row['id']).strip().lower())
+print(','.join(sorted(ids)))
+PYEOF
+  rc=0
+  out="$(python3 "$py" "$_rc_file" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] && printf '%s' "$out"
+  return 0
+}
+
+# _oc_journal_deleted_ids: agent ids in state/openclaw.sqlite table
+# agent_deletion_journal (agent_id PRIMARY KEY; measured live 2026-12-10).
+# A row there means OpenClaw deleted that agent: writing the id back into
+# agents.entries makes the gateway fail every boot ("agent database is
+# unavailable while agent <id> is deleted"). Read-only (mode=ro). Prints a
+# comma list, or nothing when the table/file is absent.
+_oc_journal_deleted_ids() {
+  local _db py out rc
+  _db="$(_oc_root_dir)/state/openclaw.sqlite"
+  [ -f "$_db" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-journal-ids.XXXXXX")" || return 0
+  cat > "$py" <<'PYEOF'
+import sqlite3, sys
+db = sys.argv[1]
+try:
+    con = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=10)
+    try:
+        has = con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='agent_deletion_journal'").fetchone()[0]
+        ids = []
+        if has:
+            ids = [str(r[0]).strip().lower() for r in
+                   con.execute('SELECT agent_id FROM agent_deletion_journal')]
+    finally:
+        con.close()
+except Exception:
+    ids = []
+print(','.join(sorted(set(x for x in ids if x))))
+PYEOF
+  rc=0
+  out="$(python3 "$py" "$_db" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] && printf '%s' "$out"
+  return 0
+}
+
+# _oc_half_converted: "yes" when a convert receipt exists but the build state
+# is not consolidated (marker rosterModel=core-v1 + coreCompanyPhase=retired
+# -- the converter's own consolidated_now test). Prints "no" otherwise.
+_oc_half_converted() {
+  local _rc_file py out rc
+  _rc_file="$(_oc_receipt_path)"
+  [ -f "$_rc_file" ] || { printf 'no'; return 0; }
+  command -v python3 >/dev/null 2>&1 || { printf 'unknown'; return 0; }
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-half-converted.XXXXXX")" || { printf 'unknown'; return 0; }
+  cat > "$py" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+def load(p):
+    try:
+        with open(p, encoding='utf-8') as fh:
+            v = json.load(fh)
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+rec = load(os.path.join(root, 'workspace', '.core-company-convert.receipt.json'))
+if not rec:
+    print('no'); raise SystemExit(0)
+st = load(os.path.join(root, 'workspace', '.workforce-build-state.json'))
+print('no' if (st.get('rosterModel') == 'core-v1'
+               and str(st.get('coreCompanyPhase') or '') == 'retired') else 'yes')
+PYEOF
+  rc=0
+  out="$(_OC_ROOT_DIR="$(_oc_root_dir)" python3 "$py" "$(_oc_root_dir)" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then printf 'unknown'; return 0; fi
+  printf '%s' "$out"
+  return 0
+}
+
+# _oc_strip_journal_deleted <openclaw.json>: remove any agents.entries key /
+# agents.list id the deletion journal marks deleted (C2 (b)). NEVER re-adds.
+# Atomic same-dir write, mode preserved, backup kept next to the config.
+# Prints the stripped ids (comma list) or nothing. No-op when nothing matches.
+_oc_strip_journal_deleted() {
+  local _cfg="$1" py out rc
+  [ -n "$_cfg" ] && [ -f "$_cfg" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-strip-journal.XXXXXX")" || return 0
+  cat > "$py" <<'PYEOF'
+import json, os, shutil, sqlite3, sys, tempfile, time
+cfg_path = sys.argv[1]
+root = os.path.dirname(cfg_path)
+db = os.path.join(root, 'state', 'openclaw.sqlite')
+deleted = set()
+try:
+    con = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=10)
+    try:
+        has = con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='agent_deletion_journal'").fetchone()[0]
+        if has:
+            deleted = set(str(r[0]).strip().lower() for r in
+                          con.execute('SELECT agent_id FROM agent_deletion_journal')
+                          if str(r[0]).strip())
+    finally:
+        con.close()
+except Exception:
+    deleted = set()
+if not deleted:
+    raise SystemExit(0)
+try:
+    with open(cfg_path, encoding='utf-8') as fh:
+        cfg = json.load(fh)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(cfg, dict):
+    raise SystemExit(0)
+agents = cfg.get('agents')
+if not isinstance(agents, dict):
+    raise SystemExit(0)
+stripped = []
+entries = agents.get('entries')
+if isinstance(entries, dict):
+    for k in list(entries.keys()):
+        if str(k).strip().lower() in deleted:
+            stripped.append(str(k)); del entries[k]
+lst = agents.get('list')
+if isinstance(lst, list):
+    keep = []
+    for item in lst:
+        if isinstance(item, dict) and str(item.get('id') or '').strip().lower() in deleted:
+            stripped.append(str(item.get('id')))
+        else:
+            keep.append(item)
+    agents['list'] = keep
+if not stripped:
+    raise SystemExit(0)
+mode = 0o600
+try:
+    mode = os.stat(cfg_path).st_mode & 0o7777
+except OSError:
+    pass
+bak = '%s.bak-journal-strip-%s' % (cfg_path, time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
+shutil.copy2(cfg_path, bak)
+fd, tmp = tempfile.mkstemp(prefix='.openclaw-journal-strip-', dir=root)
+try:
+    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+        json.dump(cfg, fh, indent=2, ensure_ascii=False)
+        fh.write('\n'); fh.flush(); os.fsync(fh.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, cfg_path)
+except BaseException:
+    try: os.unlink(tmp)
+    except OSError: pass
+    raise
+print(','.join(sorted(set(stripped))))
+PYEOF
+  rc=0
+  out="$(python3 -I "$py" "$_cfg" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] && printf '%s' "$out"
+  return 0
+}
+
+# _oc_guard_before_registration: C2 (b) guard run immediately BEFORE any step
+# that writes agents.entries. (1) Half-converted box (receipt exists, not
+# consolidated): finish the converter FIRST; when it still is not
+# consolidated, refuse the registration pass (return 1) so a second pass can
+# never re-register retired ids. (2) Strip journal-deleted ids the step may
+# have just written. $1 = openclaw.json path. Fail-open only when no receipt
+# exists at all (ordinary pre-consolidation box: unchanged behaviour).
+_oc_guard_before_registration() {
+  local _cfg="$1" _stripped=""
+  _OC_GUARD_CFG="$_cfg"
+  _OC_GUARD_CONVERTER_RAN=""
+  [ -n "$_cfg" ] && [ -f "$_cfg" ] || return 0
+  _OC_JOURNAL_DELETED_IDS="$(_oc_journal_deleted_ids)"
+  _OC_HALF_CONVERTED="$(_oc_half_converted)"
+  if [ "$_OC_HALF_CONVERTED" = "yes" ]; then
+    echo "  [consolidation-guard] half-converted box (convert receipt present, not consolidated) -- finishing the converter before any agents.entries write"
+    _OC_GUARD_CONVERTER_RAN=1
+    oc_convert_core_company convert || true
+    _OC_HALF_CONVERTED="$(_oc_half_converted)"
+    if [ "$_OC_HALF_CONVERTED" = "yes" ]; then
+      echo "  [consolidation-guard] REFUSING registration pass: box is still half-converted after the converter ran -- a second registration pass must not re-add retired agents" >&2
+      return 1
+    fi
+  fi
+  _stripped="$(_oc_strip_journal_deleted "$_cfg")"
+  if [ -n "$_stripped" ]; then
+    echo "  [consolidation-guard] removed journal-deleted id(s) from agents registry (never re-added): [${_stripped}]"
+  fi
+  return 0
+}
+
+# _oc_apply_store_cap_inline <root>: C2 (e) minimal inline replica of C5's
+# script semantics (scripts/oc-sqlite-store-cap.py is C5-owned; do not edit
+# it here). Raises 64 -> 200 by exact pattern on the LIVE install dist:
+# MAX_STORES=<n>;, maxStores:<n>}, reserveSqliteWorkerClient(...,<n>, ,
+# maxPendingOpens:<n>} -- including the 2026.12.6+ maxStores:64 site in
+# shared-worker-host-sqlite-worker-store-*.mjs. Live-install candidates in
+# order: $OC_SQLITECAP_PREFIX, running-gateway prefix (ps), ~/.npm-global,
+# /home/node/.openclaw/npm-global, /data/.npm-global, ~/.openclaw/git-install/
+# openclaw (dist at <prefix>/lib/node_modules/openclaw/dist OR
+# <prefix>/dist for git installs). All-or-none per file scan: a file with an
+# unaccounted form is left untouched and reported. Returns 0 when the cap
+# reads >=200 afterwards (or no install found = nothing to raise), 2 refused.
+_oc_apply_store_cap_inline() {
+  local _root="$1" py out rc
+  command -v python3 >/dev/null 2>&1 || return 2
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-store-cap-inline.XXXXXX")" || return 2
+  cat > "$py" <<'PYEOF'
+import glob, os, re, sys
+root = sys.argv[1]
+STOCK, TARGET = 64, 200
+pats = [
+    re.compile(r"(?<![\w$])MAX_STORES\s*=\s*(\d+)\s*;"),
+    re.compile(r"maxStores:\s*(\d+)\s*\}"),
+    re.compile(r"reserveSqliteWorkerClient\(this\.clients,\s*this\.stores\.values\(\),\s*(\d+)\s*,"),
+    re.compile(r"maxPendingOpens:\s*(\d+)\s*\}"),
+]
+def dists():
+    cands = []
+    env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
+    # Explicit env prefix wins outright (test + operator override); running
+    # gateway next; known prefixes last. Order == C5 resolve_prefix.
+    prefixes = []
+    if env: prefixes.append(env)
+    home = os.path.expanduser("~")
+    # C5/C2 order: explicit env first, then the RUNNING gateway's prefix
+    # (ps line-match like C5 resolve_prefix), then known prefixes. The
+    # running prefix must NOT be shadowed by a stale ~/.npm-global install.
+    try:
+        import subprocess
+        _ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=10).stdout or ""
+        for _line in _ps.splitlines():
+            if "gateway" in _line and "openclaw" in _line:
+                _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
+                if _m and _m.group(1) not in prefixes: prefixes.append(_m.group(1))
+    except Exception:
+        pass
+    prefixes += [os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
+                 "/data/.npm-global", os.path.join(home, ".openclaw", "git-install"),
+                 "/data/.openclaw/git-install"]
+    for p in prefixes:
+        for d in (os.path.join(p, "lib", "node_modules", "openclaw", "dist"),
+                  os.path.join(p, "openclaw", "dist"), os.path.join(p, "dist")):
+            if os.path.isdir(d) and os.path.isfile(os.path.join(d, "..", "package.json")) or \
+               os.path.isdir(d) and glob.glob(os.path.join(d, "shared-worker-host-sqlite-worker-store-*.mjs")):
+                if d not in cands: cands.append(d)
+        # git-install layout: <root>/git-install/openclaw/dist
+        for d in glob.glob(os.path.join(p, "openclaw", "dist")):
+            if d not in cands: cands.append(d)
+    # explicit root git-install
+    for base in (os.path.join(root, "git-install", "openclaw", "dist"),
+                 os.path.join(root, "git-install", "dist")):
+        if os.path.isdir(base) and base not in cands: cands.insert(0, base)
+    return cands
+found = dists()
+if not found:
+    print("sqlitecap-inline: no live OpenClaw dist found; nothing raised")
+    raise SystemExit(0)
+_vals = set(); _changed = 0; _refused = []
+for dist in found[:1]:
+    files = glob.glob(os.path.join(dist, "*.mjs")) + glob.glob(os.path.join(dist, "*.js")) + \
+            glob.glob(os.path.join(dist, "**", "*.mjs"), recursive=True) + \
+            glob.glob(os.path.join(dist, "**", "*.js"), recursive=True)
+    files = sorted(set(files))
+    for path in files:
+        # ponytail: dist lives under lib/node_modules/openclaw/dist -- a
+        # node_modules component skip would kill every real file. Only skip
+        # nested node_modules BELOW dist.
+        _rel = os.path.relpath(path, dist)
+        if "node_modules" in _rel.split(os.sep): continue
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if "maxStores" not in text and "MAX_STORES" not in text and "reserveSqliteWorkerClient" not in text:
+            continue
+        new = text; nfile = 0
+        for rx in pats:
+            def _repl(m):
+                global_vals = int(m.group(1))
+                _vals.add(global_vals)
+                if global_vals > STOCK: return m.group(0)
+                return m.group(0)[:m.start(1)-m.start()] + str(TARGET) + m.group(0)[m.end(1)-m.start():]
+            new2 = rx.sub(_repl, new)
+            if new2 != new: nfile += 1; new = new2
+        # 2026.12.6+ site is covered by maxStores pat above; verify no 64 left at a known site
+        for rx in pats:
+            for m in rx.finditer(new):
+                if int(m.group(1)) == STOCK:
+                    _refused.append(os.path.basename(path)); break
+        if nfile and new != text and os.path.basename(path) not in _refused:
+            try:
+                tmp = path + ".sqlitecap-tmp"
+                with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as fh: fh.write(new)
+                os.replace(tmp, path); _changed += 1
+            except OSError as e:
+                _refused.append("%s (%s)" % (os.path.basename(path), e))
+print("sqlitecap-inline: dist=%s changed_files=%d values_before=%s" % (found[0], _changed, sorted(_vals)))
+if _refused:
+    print("sqlitecap-inline: REFUSED left-at-64 in: %s" % ", ".join(sorted(set(_refused))[:4]))
+    raise SystemExit(2)
+raise SystemExit(0)
+PYEOF
+  rc=0
+  out="$(_OC_CAP_ROOT="$_root" python3 -I "$py" "$_root" 2>&1)" || rc=$?
+  rm -f "$py"
+  printf '%s\n' "$out"
+  return "$rc"
+}
+
+# _oc_agent_db_count <root>: agent databases on disk (agents/<id>/agent/
+# openclaw-agent.sqlite) -- the >64 refusal input for C2 (e).
+_oc_agent_db_count() {
+  local _root="$1" n=0 f
+  for f in "$_root"/agents/*/agent/openclaw-agent.sqlite; do
+    [ -f "$f" ] && n=$((n + 1))
+  done
+  printf '%s' "$n"
   return 0
 }
 
@@ -4741,6 +5149,25 @@ registry_parity_gate() {
   case "$sverdict" in ABSENT|NO-CONFIG) scount=0 ;; esac
 
   # ---- CHECK 1: ABSOLUTE FLOOR (every phase) ----
+  # C2 (a): converter-retired dirs stay on disk by design. Count live dirs.
+  local _floor_dirs="$dircount"
+  if [ "$phase" = "post" ]; then
+    local _fr_ids="" _fr_id _fr_ifs _fr_live_n=0
+    _fr_ids="$(_oc_retired_ids)"
+    if [ -z "$_fr_ids" ] && [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then _fr_ids="$_REGISTRY_PARITY_PRE_RETIRED"; fi
+    _fr_ifs="$IFS"; IFS=','
+    for _fr_id in $dirnames; do
+      IFS="$_fr_ifs"; [ -z "$_fr_id" ] && continue
+      case ",${_fr_ids}," in
+        *",$(printf '%s' "$_fr_id" | tr '[:upper:]' '[:lower:]'),"*) : ;;
+        *) _fr_live_n=$((_fr_live_n + 1)) ;;
+      esac
+      IFS=','
+    done
+    IFS="$_fr_ifs"
+    _floor_dirs="$_fr_live_n"
+  fi
+  if [ "$phase" = "post" ]; then dircount="$_floor_dirs"; fi
   if [ "$scount" -le 1 ] && [ "$dircount" -gt 2 ]; then
     _registry_parity_refuse "$box" "$ocjson" "$phase" \
       "ABSOLUTE FLOOR: the registry declares only $scount agent(s) (ids=[${sids:-<none>}]) while $agentsdir holds $dircount agent subdirectories (names=[${dirnames:-<none>}])." \
@@ -4753,6 +5180,9 @@ registry_parity_gate() {
     _REGISTRY_PARITY_PRE_COUNT="$scount"
     _REGISTRY_PARITY_PRE_IDS="$sids"
     _REGISTRY_PARITY_PRE_DIRCOUNT="$dircount"
+    _REGISTRY_PARITY_PRE_RETIRED="$(_oc_retired_ids)"
+    _OC_JOURNAL_DELETED_IDS="$(_oc_journal_deleted_ids)"
+    _OC_HALF_CONVERTED="$(_oc_half_converted)"
     return 0
   fi
 
@@ -4762,7 +5192,34 @@ registry_parity_gate() {
     return 0
   fi
 
-  if [ "$scount" -lt "$_REGISTRY_PARITY_PRE_COUNT" ]; then
+  # C2: ids the converter retired (receipt, done) are expected absences --
+  # re-read at 'post' so retirements DURING this run count too. Count check
+  # compares against the pre count minus those expected retirements.
+  local _expected_gone=""
+  _expected_gone="$(_oc_retired_ids)"
+  local _OcExpectedCount="$_REGISTRY_PARITY_PRE_COUNT"
+  if [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then
+    if [ -z "$_expected_gone" ]; then _expected_gone="$_REGISTRY_PARITY_PRE_RETIRED";
+    else _expected_gone="$_expected_gone,$_REGISTRY_PARITY_PRE_RETIRED"; fi
+  fi
+  if [ -n "$_expected_gone" ]; then
+    local _eg_pre_n=0 _eg_id _eg_save_ifs
+    _eg_save_ifs="$IFS"; IFS=','
+    for _eg_id in $_REGISTRY_PARITY_PRE_IDS; do
+      IFS="$_eg_save_ifs"
+      [ -z "$_eg_id" ] && continue
+      case ",${_expected_gone}," in
+        *",$(printf '%s' "$_eg_id" | tr '[:upper:]' '[:lower:]'),"*) _eg_pre_n=$((_eg_pre_n + 1)) ;;
+      esac
+      IFS=','
+    done
+    IFS="$_eg_save_ifs"
+    _OcExpectedCount=$((_REGISTRY_PARITY_PRE_COUNT - _eg_pre_n))
+    [ "$_OcExpectedCount" -lt 0 ] && _OcExpectedCount=0
+    echo "  [registry-parity:post] converter-retired ids are expected absences (not IDENTITY LOSS): [${_expected_gone}]"
+  fi
+
+  if [ "$scount" -lt "$_OcExpectedCount" ]; then
     _registry_parity_refuse "$box" "$ocjson" "post" \
       "REGRESSION: the registry held $_REGISTRY_PARITY_PRE_COUNT agent(s) at the START of this run and holds only $scount now." \
       "pre ids=[${_REGISTRY_PARITY_PRE_IDS:-<none>}]  post ids=[${sids:-<none>}]. This run's own writes are not trusted; nothing after this point in the run proceeds."
@@ -4772,12 +5229,18 @@ registry_parity_gate() {
   # Identity check: every id present at 'pre' must still be present at
   # 'post', even if the count happens to match -- a drop-one/add-one swap is
   # not a loss by count, but it IS a loss of that specific agent.
+  # C2: an id recorded retired in the convert receipt is an expected absence.
   local missing="" id_pre save_ifs
   save_ifs="$IFS"
   IFS=','
   for id_pre in $_REGISTRY_PARITY_PRE_IDS; do
     IFS="$save_ifs"
     [ -z "$id_pre" ] && continue
+    local _id_lc
+    _id_lc="$(printf '%s' "$id_pre" | tr '[:upper:]' '[:lower:]')"
+    case ",${_expected_gone}," in
+      *",${_id_lc},"*) continue ;;
+    esac
     case ",${sids}," in
       *",${id_pre},"*) : ;;
       *)
@@ -7462,11 +7925,19 @@ main() {
   # Report only: python3 oc-sqlite-store-cap.py --check
   _SQLITE_CAP="$_OC_SCRIPTS_DEST/oc-sqlite-store-cap.py"
   [ -f "$_SQLITE_CAP" ] || _SQLITE_CAP="$ONBOARDING_DIR/scripts/oc-sqlite-store-cap.py"
+  # C2 (e): APPLY (not report-only). Prefer C5's script when present; always
+  # run the inline replica too so a box whose bundled script predates
+  # 2026.12.6 still gets maxStores:64 -> 200 on the live install. Before AND
+  # after any OpenClaw upgrade this roll performs (the atomic path re-applies
+  # after install; this roll applies before delegating and after return).
+  _SQLITE_CAP_RC=0
+  _oc_apply_store_cap_inline "${OC_CONFIG:-$HOME/.openclaw}" 2>&1 | tee -a "$LOG_FILE" || _SQLITE_CAP_RC=$?
   if [ -f "$_SQLITE_CAP" ] && command -v python3 >/dev/null 2>&1; then
-    python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || true
+    python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || _SQLITE_CAP_RC=$?
   else
-    echo "sqlitecap: ADVISORY oc-sqlite-store-cap.py not in bundle (or no python3) — skipped"
+    echo "sqlitecap: inline replica applied; C5 script not in bundle (or no python3) — skipped"
   fi
+  [ "$_SQLITE_CAP_RC" -ne 0 ] && echo "sqlitecap: WARNING cap could not be fully raised (rc=$_SQLITE_CAP_RC) -- see lines above; an OpenClaw upgrade on a >64-agent box will be refused" >&2
   # WS20 step 1 record: the 200 limit step has now run (it is the first step).
   # QC2 fix: the advisory check above is "ran, outcome in log", never a proof
   # the cap is raised; the 200-store work is the atomic-upgrade step's.
@@ -11979,7 +12450,14 @@ else:
   # computable floor.
   # ----------------------------------------------------------
   _D5_MATERIALIZE="$SKILLS_DIR/32-command-center-setup/scripts/materialize-dept-agents.sh"
+  # C2 (b): consolidation guard BEFORE this registration pass writes
+  # agents.entries -- finish a half-converted box's converter first, refuse
+  # the pass when it is still half-converted, never re-add a journal-deleted id.
+  _D5_CONSOLIDATION_SKIP=0
   if [ -f "$_D5_MATERIALIZE" ]; then
+    _oc_guard_before_registration "${OC_JSON:-}" || _D5_CONSOLIDATION_SKIP=1
+  fi
+  if [ -f "$_D5_MATERIALIZE" ] && [ "$_D5_CONSOLIDATION_SKIP" = "0" ]; then
     echo ""
     echo "  [D5] Pre-stamp dept-agent activation check (materialize-dept-agents.sh)..."
     if _D5_OUT="$(bash "$_D5_MATERIALIZE" 2>&1)"; then _D5_RC=0; else _D5_RC=$?; fi
@@ -12096,6 +12574,11 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
         echo "  ✓ [D5] dept agents registered (${_D5_AGENT_COUNT} agents in ${_D5_ROSTER_LABEL}; department-floor.py unavailable -- wiring-only check)"
       fi
     fi
+  elif [ "$_D5_CONSOLIDATION_SKIP" = "1" ]; then
+    _D5_ACTIVATION_PASS=0
+    _D5_DEPT_STATE="fail"
+    _D5_NOTLIVE_DETAIL="consolidation guard refused the registration pass (half-converted box; converter run first)"
+    echo "  ✗ [D5] registration pass REFUSED by the consolidation guard -- box still half-converted after the converter ran; no agents.entries write this pass"
   else
     echo "  (materialize-dept-agents.sh not found -- Skill 32 not yet installed on this box; D5 pre-stamp activation check SKIPPED, benign)"
   fi
@@ -14028,7 +14511,18 @@ PY
   # Skipped silently when Skill 32 is not yet installed on this box.
   # ----------------------------------------------------------
   _MATERIALIZE="$SKILLS_DIR/32-command-center-setup/scripts/materialize-dept-agents.sh"
+  # C2 (b): same consolidation guard before the main registration pass --
+  # converter first on a half-converted box, refuse when still half-converted,
+  # strip journal-deleted ids afterwards so the output config never carries one.
+  _MAT_CONSOLIDATION_SKIP=0
   if [ -f "$_MATERIALIZE" ]; then
+    _oc_guard_before_registration "${OC_JSON:-}" || _MAT_CONSOLIDATION_SKIP=1
+    if [ "$_MAT_CONSOLIDATION_SKIP" = "0" ] && [ -n "${OC_JSON:-}" ]; then
+      _mat_stripped="$(_oc_strip_journal_deleted "${OC_JSON:-}")"
+      [ -n "$_mat_stripped" ] && echo "  [consolidation-guard] removed journal-deleted id(s) after registration guard: [${_mat_stripped}]"
+    fi
+  fi
+  if [ -f "$_MATERIALIZE" ] && [ "$_MAT_CONSOLIDATION_SKIP" = "0" ]; then
     echo ""
     echo "  Registering dept agents in openclaw.json (materialize-dept-agents)..."
     if bash "$_MATERIALIZE" >/dev/null 2>&1; then
@@ -14125,6 +14619,15 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       echo "  ⚠ WIRING-ASSERT FAIL: materialize-dept-agents.sh exited non-zero — dept agents NOT registered"
       echo "  ⚠ Check that Skill 32 is installed and build-workforce.py has produced department folders"
     fi
+  if [ "$_MAT_CONSOLIDATION_SKIP" = "1" ]; then
+    echo "  ✗ [consolidation-guard] registration pass REFUSED -- box still half-converted after the converter ran; no agents.entries write this pass"
+  fi
+  # C2 (b): post-pass strip -- materialize may have re-added a journal-deleted
+  # id from a folder still on disk; the output config must never contain one.
+  if [ -n "${OC_JSON:-}" ] && [ -f "${OC_JSON:-}" ]; then
+    _mat_post_stripped="$(_oc_strip_journal_deleted "${OC_JSON:-}")"
+    [ -n "$_mat_post_stripped" ] && echo "  [consolidation-guard] removed journal-deleted id(s) after registration: [${_mat_post_stripped}]"
+  fi
 
   # U006 — Co-locate the canonical presentation entry script + guard into the
   # materialized department's scripts/ directory.
@@ -14868,7 +15371,22 @@ except Exception:
     elif [ "${OPENCLAW_NO_GATEWAY_RESTART:-0}" = "1" ]; then
       _gw_defer_restart "OPENCLAW_NO_GATEWAY_RESTART=1"
     elif command -v openclaw >/dev/null 2>&1; then
-      openclaw gateway restart >/dev/null 2>&1         && echo "  ✓ Gateway restarted (routing config now live)"         || echo "  ⚠ Gateway restart failed — restart manually: openclaw gateway restart"
+      # C2 (c): two failed starts after this run wrote config = stop and
+      # report. NEVER rewrite config again in this run -- a crash loop fed by
+      # fresh writes tripped the restart breaker on the canary (problem 10).
+      _GW_RESTART_OK=0
+      openclaw gateway restart >/dev/null 2>&1 && _GW_RESTART_OK=1 || true
+      if [ "$_GW_RESTART_OK" != "1" ]; then
+        echo "  ⚠ Gateway restart failed (attempt 1) -- retrying once"
+        openclaw gateway restart >/dev/null 2>&1 && _GW_RESTART_OK=1 || true
+      fi
+      if [ "$_GW_RESTART_OK" = "1" ]; then
+        echo "  ✓ Gateway restarted (routing config now live)"
+      else
+        echo "  ✗ [gateway-twice-failed] gateway failed to start TWICE after this run wrote openclaw.json -- STOPPING this run. Config will NOT be rewritten again this run. Report: gateway logs + openclaw.json hash ${_OC_CONFIG_HASH_AFTER:-unknown}; a human must fix the config before any re-run." >&2
+        echo "  [gateway-twice-failed] exit 2 (infrastructure needs attention; content state unchanged by this stop)" >&2
+        exit 2
+      fi
     elif [ "$OC_PLATFORM" = "vps" ]; then
       _gw_defer_restart "openclaw CLI not on PATH — host supervises the gateway"
     else
