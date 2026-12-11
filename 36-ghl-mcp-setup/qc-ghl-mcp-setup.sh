@@ -345,7 +345,9 @@ echo "── Section E: Core .md files wired ──"
 # pointerized (lean) box — the healthy state. Accept the rule text in EITHER
 # the workspace file OR its pointer target: the BEGIN marker names the
 # reference file, and the REF block there must carry the text. A pointer
-# whose REF is missing fails (that is the dangling-pointer defect).
+# whose REF is missing fails (that is the dangling-pointer defect). The
+# shipped CORE_UPDATES.md payload is NOT a tier: grepping it proves the repo
+# shipped the text, not that this box is wired, so it is never consulted.
 S36_REF_AGENTS=""
 S36_REF_TOOLS=""
 if [ -n "$MASTER_FILES_DIR" ]; then
@@ -353,17 +355,28 @@ if [ -n "$MASTER_FILES_DIR" ]; then
   S36_REF_TOOLS="$MASTER_FILES_DIR/bootstrap-references/TOOLS.md"
 fi
 s36_has() { # s36_has <pattern> <workspace-file> <ref-file> ; pattern is an egrep
+  # PASS requires the pattern in the workspace file OR its pointer ref target.
+  # No payload tier: $SKILL_DIR/CORE_UPDATES.md ships in this repo, so a hit
+  # there proves the payload exists, never that this box is wired.
+  # Dangling pointer: the workspace file carries a REF marker naming a ref
+  # zone, but the ref file is missing or has no zone for this skill — that is
+  # a FAIL whose reason names the zone, not a pass via the shipped payload.
   local _pat="$1" _ws="$2" _ref="$3"
   if [ -f "$_ws" ] && grep -qE "$_pat" "$_ws" 2>/dev/null; then return 0; fi
   if [ -n "$_ref" ] && [ -f "$_ref" ] && grep -qE "$_pat" "$_ref" 2>/dev/null; then return 0; fi
-  # Pointerized boxes: the workspace block is a pointer whose ref target is
-  # resolved at read time; when the ref file has no zone for this skill the
-  # pointer dangles. The shipped CORE_UPDATES payload is the source the roll
-  # pointerizes from, so a pattern present there proves the wiring payload is
-  # correct; the dangling pointer itself is a wiring defect reported as a
-  # warning below, not a silent pass.
-  local _core="$SKILL_DIR/CORE_UPDATES.md"
-  if [ -f "$_core" ] && grep -qE "$_pat" "$_core" 2>/dev/null; then return 0; fi
+  S36_HAS_REASON="pattern not in workspace file"
+  if [ -n "$_ref" ] && [ -f "$_ws" ] && grep -qE 'REF|bootstrap-references' "$_ws" 2>/dev/null; then
+    local _zone=""
+    _zone=$(grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.md|bootstrap-references/[A-Za-z0-9_.-]+' "$_ws" 2>/dev/null | head -1)
+    [ -z "$_zone" ] && _zone="bootstrap-references zone"
+    if [ ! -f "$_ref" ]; then
+      S36_HAS_REASON="dangling pointer: workspace points at $_zone but ref file $_ref is missing"
+    else
+      S36_HAS_REASON="dangling pointer: workspace points at $_zone but ref file $_ref carries no matching zone for this pattern"
+    fi
+  elif [ -n "$_ref" ] && [ ! -f "$_ref" ] && [ -f "$_ws" ]; then
+    S36_HAS_REASON="pattern not in workspace file and ref file $_ref is missing (dangling pointer: no ref zone)"
+  fi
   return 1
 }
 assert "AGENTS.md has Tier Escalation Protocol (relocated from SOUL.md)" "s36_has 'Tier Escalation Protocol' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
