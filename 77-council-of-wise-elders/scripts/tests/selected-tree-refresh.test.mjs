@@ -159,18 +159,20 @@ test("(resolver copy) a stale release archive is converged, and the SAME gate th
   assert.match(after.warnings.join("\n"), /SAME RELEASE: distribution .* is the 999 packaging of canonical aggregate/);
 });
 
-test("(resolver copy) a distribution of ANOTHER release is left alone, never given a foreign archive", (t) => {
+test("(resolver copy) a distribution of ANOTHER release without a proven archive is left alone", (t) => {
   const { canonical, dist } = staleDistributionFixture(t);
   // A copy vendored from an older release: it packages a different canonical
   // aggregate, so its stale archive is that release's own. Swapping in the new
-  // archive would be a worse lie than the one it already carries.
+  // archive alone would be a worse lie than the one it already carries, and
+  // this fixture's shipped tree carries no readable release archive to prove
+  // the re-vendor against, so the copy must be left exactly as found.
   const manifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
   manifest.canonical_aggregate_sha256 = "b".repeat(64);
   writeFileSync(join(dist, "manifest.json"), JSON.stringify(manifest, null, 2));
   const before = sha(readFileSync(join(dist, "council-of-wise-elders.skill")));
   const refresh = refreshSelectedTree({ sourceDir: canonical, selectedDir: dist });
   assert.equal(refresh.status, "skipped");
-  assert.match(refresh.reason, /ANOTHER release/);
+  assert.match(refresh.reason, /cannot be re-vendored/);
   assert.deepEqual(refresh.written, []);
   assert.equal(sha(readFileSync(join(dist, "council-of-wise-elders.skill"))), before);
 });
