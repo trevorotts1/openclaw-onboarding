@@ -781,8 +781,36 @@ def _shared_template(box):
     return None
 
 
+def _shared_reference(box):
+    """The folder the heads proof compares against: the CEO workspace.
+
+    CANARY-RERUN R1 made ``_shared_template`` fall back to the CEO workspace
+    for the create-only copies, but the proof kept comparing against the
+    first agent folder holding all three files -- on the canary Mac that is
+    ``main/AGENTS.md`` (58,165 bytes) while the live core every head
+    actually reads is the CEO workspace (``~/clawd``, 130,188 bytes). A kept
+    head whose agentDir stub differs from that older template could never
+    pass. The reference is the CEO workspace when it holds a shared file;
+    per-file fallback keeps boxes with no CEO workspace on the old template.
+    """
+    ceo_ws = _ceo_workspace(box)
+    template = _shared_template(box)
+    return ceo_ws, template
+
+
 def _proof_heads(box, state, plan=None):
-    """Every head is on the roster with its folder and byte-identical copies."""
+    """Every registered head reads the shared core (F2: resolved layout).
+
+    The box really uses the shared-core layout: each entry's ``workspace``
+    is a department folder (often behind a symlink) holding the shared
+    AGENTS/TOOLS/USER, and the CEO workspace is the canonical core. A kept
+    head therefore proves when the file it actually reads in its workspace
+    resolves to the same content as the CEO core -- even when its
+    ``agentDir`` copy is a stale stub the create-only converter never
+    overwrites (rerun2 item 3: dept-general-task). A head pointing at
+    different content still fails. When the workspace holds no copy, the
+    agentDir copy is the fallback and must match, as before.
+    """
     cfg = box.cfg()
     rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
@@ -790,7 +818,8 @@ def _proof_heads(box, state, plan=None):
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
     if not heads:
         return False, "no heads planned (roster empty)"
-    canonical = _shared_template(box) or (box.agents / CEO_ID)
+    ceo_ws, template = _shared_reference(box)
+    canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
@@ -807,11 +836,22 @@ def _proof_heads(box, state, plan=None):
         if not workspace.is_dir() or not agent_dir.is_dir():
             return False, "head folder missing: %s" % agent_id
         for name in SHARED_FILES:
-            mine = agent_dir / name
-            if not mine.is_file() or not mine.read_bytes():
-                return False, "shared copy missing for %s: %s" % (agent_id, name)
-            theirs = canonical / name
-            if theirs.is_file() and theirs.read_bytes() != mine.read_bytes():
+            ref = None
+            for source in (ceo_ws, canonical):
+                if source is not None and (source / name).is_file():
+                    ref = (source / name).read_bytes()
+                    break
+            if ref is None:
+                continue  # no reference copy anywhere: nothing to compare
+            effective = workspace / name
+            if effective.is_file() and effective.read_bytes():
+                mine = effective.read_bytes()
+            else:
+                mine_path = agent_dir / name
+                if not mine_path.is_file() or not mine_path.read_bytes():
+                    return False, "shared copy missing for %s: %s" % (agent_id, name)
+                mine = mine_path.read_bytes()
+            if mine != ref:
                 return False, "shared copy differs from the CEO's: %s/%s" % (agent_id, name)
     return True, "heads complete"
 
@@ -2120,6 +2160,13 @@ def do_convert(box):
             flush_receipt(box, receipt)
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
+        # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
+        # a run whose fresh settings proof passes against the live config.
+        # The stale "settings agents.defaults changed" value kept printing
+        # on boxes whose live value was byte-equal all along, hiding the
+        # real blocker. Clear it here, before any later failure path.
+        if "refused" in receipt:
+            receipt.pop("refused", None)
     receipt["peak_live"] = peak
     # No-op plan (live already equals expected, nothing folded or added this
     # run): recompute the before proofs so a finished box reaches
