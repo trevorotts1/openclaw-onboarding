@@ -587,10 +587,15 @@ def plan_add(box, state, plan=None):
     if rows is None:
         return [], {"heads": [], "custom": [], "depts_root": str(departments_root(box, state))}
     live_ids = {rid.lower() for rid in _live_ids(cfg)}
+    _journal_all = set(_journal_ids(box)[1])
     depts_root = departments_root(box, state)
     adds = []
     for head in rows.get("heads", []) + rows.get("custom_heads", []):
         agent_id = str(head.get("id") or "")
+        # F1: never re-register retired id; pre-repair clears live rows, but
+        # a row with no live entry here blocks the add until repair runs.
+        if agent_id.lower() in _journal_all:
+            continue
         if not agent_id or agent_id.lower() in live_ids or agent_id in ADD_GUARD:
             continue
         folder = head_folder(depts_root, str(head.get("department") or ""))
@@ -1177,6 +1182,104 @@ def retire_proofs(box, state):
         "config-validate": _validate(),
     }
     return proofs
+
+
+def _journal_db(box):
+    return Path(box.root) / "state" / "openclaw.sqlite"
+
+
+def _journal_ids(box):
+    """Configured live ids filtered against journal on this box, or ()."""
+    import sqlite3
+    db = _journal_db(box)
+    if not db.is_file():
+        return (), ()
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        try:
+            has = con.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                "AND name='agent_deletion_journal'").fetchone()[0]
+            rows = [str(r[0]).strip().lower() for r in con.execute(
+                "SELECT agent_id FROM agent_deletion_journal")] if has else []
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001 - unreadable journal is no journal
+        return (), ()
+    live = {i.lower() for i in _live_ids(box.maybe_cfg())}
+    return tuple(sorted(set(rows) & live)), tuple(sorted(set(rows)))
+
+
+def _journal_clear(box, agent_ids):
+    """Delete journal rows for ids. Returns cleared ids (lowercase)."""
+    import sqlite3
+    db = _journal_db(box)
+    wanted = {str(a).strip().lower() for a in agent_ids if str(a).strip()}
+    if not wanted or not db.is_file():
+        return []
+    con = sqlite3.connect(str(db), timeout=10)
+    try:
+        has = con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='agent_deletion_journal'").fetchone()[0]
+        if not has:
+            return []
+        found = {str(r[0]).strip().lower() for r in con.execute(
+            "SELECT agent_id FROM agent_deletion_journal")}
+        hit = sorted(wanted & found)
+        if hit:
+            con.execute("BEGIN IMMEDIATE")
+            for agent_id in hit:
+                con.execute(
+                    "DELETE FROM agent_deletion_journal "
+                    "WHERE lower(agent_id)=?", (agent_id,))
+            con.commit()
+        return hit
+    except Exception:  # noqa: BLE001
+        try:
+            con.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    finally:
+        con.close()
+
+
+def _journal_finish_retirement(box, agent_id):
+    """Finish retirement for one folded agent: drop its journal row."""
+    hit = _journal_clear(box, [agent_id])
+    return bool(hit), "journal row cleared for %s" % agent_id if hit else ""
+
+
+def _repair_retiring_for_live(box):
+    """Clear journal rows for agents the plan keeps configured.
+
+    A row for a RECORDED retired+done id whose config entry survives is a
+    finished retirement whose config removal never landed: finish it by
+    removing the config entry (via _config_write) in the same step, then
+    clearing the row. A row for any other live id (kept heads dept-* in
+    KEPT_THREE/desk/CEO, custom agents) is stale: clear row only.
+    ponytail: receipt done-retired is the only authority for "finished";
+    an agent with no such record is treated live, never deleted blind.
+    """
+    conflicts, _all = _journal_ids(box)
+    if not conflicts:
+        return [], []
+    receipt = box.rc()
+    done = {str(r.get("id") or "").lower() for r in (receipt.get("retired") or [])
+            if isinstance(r, dict) and r.get("done") and r.get("id")}
+    finish = [a for a in conflicts if a in done]
+    clear_only = [a for a in conflicts if a not in done]
+    removed = []
+    if finish:
+        def strip(cfg, ids=finish):
+            for agent_id in ids:
+                _del_entry(cfg, agent_id)
+            return True
+        _config_write(box, strip)
+        removed = list(finish)
+    cleared = _journal_clear(box, conflicts)
+    return removed, cleared
 
 
 def gateway_delete(agent_id):
@@ -1778,6 +1881,10 @@ def do_add(box):
     canary_refusal = _canary_gate(box)
     if canary_refusal:
         return _emit(box, "refused", reason=canary_refusal)
+    try:
+        _repair_retiring_for_live(box)
+    except Exception as exc:  # noqa: BLE001
+        return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     state = box.st()
     refusal = preconditions(box, state)
     if refusal in ("interview not complete", "departments tree missing"):
@@ -2089,6 +2196,11 @@ def _fold_one(box, receipt, agent_id, head_id):
         # failed — the agent's entry comes back, its bindings come back.
         _restore_fold(box, row, agent_id, moved_b, moved_j)
         return "failed", "%s %s (restored)" % (agent_id, detail)
+    # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
+    # The gateway refuses to start while that row exists for a configured id;
+    # the config entry is already gone, so finish the retirement by clearing
+    # the row before marking done. Atomic unit = this fold step + receipt.
+    _journal_finish_retirement(box, agent_id)
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
@@ -2111,6 +2223,12 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _config_write(box, back)
     except (Failed, ValueError):
         return
+    # F1: entry is live again; a leftover retiring row would crash-loop the
+    # gateway on next start. Clear it (row-only) before jobs move back.
+    try:
+        _journal_clear(box, [agent_id])
+    except Exception:  # noqa: BLE001 - restore proof below still reports
+        pass
     for moved in moved_j or []:
         key = moved.get("id") if isinstance(moved, dict) else None
         if key:
@@ -2166,6 +2284,15 @@ def do_convert(box):
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
+    # F1: repair split journal/config state before any fold/add touches the
+    # roster, so a gateway restart mid-run never sees retiring+configured.
+    try:
+        _removed, _cleared = _repair_retiring_for_live(box)
+        if _cleared:
+            print("%s journal repair: cleared retiring row(s) for configured agent(s): %s"
+                  % (P, ",".join(_cleared)))
+    except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
+        return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     cfg = box.cfg()
     jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
@@ -2457,6 +2584,10 @@ def do_retire(box, only=None):
         print("%s retire-pending: add phase has not run (%s != %s)"
               % (P, MARKER_KEY, MARKER))
         return _emit(box, "retire-pending", reason="add phase has not run")
+    try:
+        _repair_retiring_for_live(box)
+    except Exception as exc:  # noqa: BLE001
+        return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     proofs = retire_proofs(box, state)
     failed = {key: detail for key, (ok, detail) in proofs.items() if not ok}
     receipt = box.rc()

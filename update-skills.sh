@@ -4817,6 +4817,136 @@ PYEOF
   return 0
 }
 
+# _oc_repair_retiring_conflicts <openclaw.json>: F1 rerun2 item 1 self-heal.
+# Split state = id in agents registry AND a row in agent_deletion_journal:
+# gateway refuses every boot ("agent database is unavailable while agent
+# <id> is deleted"). Receipt authority (same as converter): id retired+done
+# in convert receipt -> finish retirement (strip config entry, keep row
+# until strip lands, then clear row); any other live id -> stale row only
+# (clear row, keep config). One python unit: config write (atomic replace,
+# backup kept) happens before the journal DELETE, never the reverse window
+# where a restart sees row-without-config for a live agent. Prints cleared
+# ids. No-op (no output) when no conflict / no journal.
+_oc_repair_retiring_conflicts() {
+  local _cfg="$1" py out rc
+  [ -n "$_cfg" ] && [ -f "$_cfg" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-repair-retiring.XXXXXX")" || return 0
+  cat > "$py" <<'PYEOF'
+import json, os, shutil, sqlite3, sys, tempfile, time
+cfg_path = sys.argv[1]
+root = os.path.dirname(cfg_path)
+db = os.path.join(root, 'state', 'openclaw.sqlite')
+receipt_path = os.path.join(root, 'workspace', '.core-company-convert.receipt.json')
+done_retired = set()
+try:
+    with open(receipt_path, encoding='utf-8') as fh:
+        rec = json.load(fh)
+    if isinstance(rec, dict):
+        for row in rec.get('retired') or []:
+            if isinstance(row, dict) and row.get('id') and row.get('done'):
+                done_retired.add(str(row['id']).strip().lower())
+except Exception:
+    done_retired = set()
+deleted = set()
+try:
+    con = sqlite3.connect('file:%s?mode=ro' % db, uri=True, timeout=10)
+    try:
+        has = con.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='agent_deletion_journal'").fetchone()[0]
+        if has:
+            deleted = set(str(r[0]).strip().lower() for r in
+                          con.execute('SELECT agent_id FROM agent_deletion_journal')
+                          if str(r[0]).strip())
+    finally:
+        con.close()
+except Exception:
+    deleted = set()
+if not deleted:
+    raise SystemExit(0)
+try:
+    with open(cfg_path, encoding='utf-8') as fh:
+        cfg = json.load(fh)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(cfg, dict):
+    raise SystemExit(0)
+agents = cfg.get('agents')
+if not isinstance(agents, dict):
+    raise SystemExit(0)
+finish = set(i for i in deleted if i in done_retired)
+clear_only = set(i for i in deleted if i not in done_retired)
+stripped = []
+entries = agents.get('entries')
+if isinstance(entries, dict):
+    for k in list(entries.keys()):
+        if str(k).strip().lower() in finish:
+            stripped.append(str(k)); del entries[k]
+lst = agents.get('list')
+if isinstance(lst, list):
+    keep = []
+    for item in lst:
+        if isinstance(item, dict) and str(item.get('id') or '').strip().lower() in finish:
+            stripped.append(str(item.get('id')))
+        else:
+            keep.append(item)
+    agents['list'] = keep
+live = set()
+if isinstance(entries, dict):
+    live = set(str(k).strip().lower() for k in entries)
+for item in (agents.get('list') or []):
+    if isinstance(item, dict) and item.get('id'):
+        live.add(str(item['id']).strip().lower())
+conflicts = set(i for i in deleted if i in live or i in finish)
+if not conflicts:
+    raise SystemExit(0)
+if stripped:
+    mode = 0o600
+    try:
+        mode = os.stat(cfg_path).st_mode & 0o7777
+    except OSError:
+        pass
+    bak = '%s.bak-journal-repair-%s' % (cfg_path, time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
+    shutil.copy2(cfg_path, bak)
+    fd, tmp = tempfile.mkstemp(prefix='.openclaw-journal-repair-', dir=root)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            json.dump(cfg, fh, indent=2, ensure_ascii=False)
+            fh.write('\n'); fh.flush(); os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, cfg_path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+cleared = []
+try:
+    con = sqlite3.connect(db, timeout=10)
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        for agent_id in sorted(conflicts):
+            cur = con.execute(
+                'DELETE FROM agent_deletion_journal WHERE lower(agent_id)=?',
+                (agent_id,))
+            if cur.rowcount:
+                cleared.append(agent_id)
+        con.commit()
+    except BaseException:
+        con.rollback(); raise
+    finally:
+        con.close()
+except Exception:
+    cleared = []
+print(','.join(sorted(set(cleared))))
+PYEOF
+  rc=0
+  out="$(python3 -I "$py" "$_cfg" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] && printf '%s' "$out"
+  return 0
+}
+
 # _oc_guard_before_registration: C2 (b) guard run immediately BEFORE any step
 # that writes agents.entries. (1) Half-converted box (receipt exists, not
 # consolidated): finish the converter FIRST; when it still is not
@@ -15407,6 +15537,16 @@ except Exception:
   _OC_CONFIG_HASH_AFTER=""
   if [ -f "$OC_JSON" ]; then
     _OC_CONFIG_HASH_AFTER=$(python3 -c "import hashlib; print(hashlib.md5(open('$OC_JSON','rb').read()).hexdigest())" 2>/dev/null || true)
+  fi
+  # F1: never restart into retiring+configured split state. Repair first
+  # (receipt-authoritative, one unit); a repair that changed config makes
+  # the hash-after stale, so recompute before the restart decision below.
+  _oc_repaired="$(_oc_repair_retiring_conflicts "$OC_JSON" 2>/dev/null || true)"
+  if [ -n "$_oc_repaired" ]; then
+    echo "  [journal-repair] cleared retiring row(s), finished/kept config atomically: [${_oc_repaired}]"
+    if [ -f "$OC_JSON" ]; then
+      _OC_CONFIG_HASH_AFTER=$(python3 -c "import hashlib; print(hashlib.md5(open('$OC_JSON','rb').read()).hexdigest())" 2>/dev/null || true)
+    fi
   fi
   if [ -n "$_OC_CONFIG_HASH_BEFORE" ] && [ -n "$_OC_CONFIG_HASH_AFTER" ]       && [ "$_OC_CONFIG_HASH_BEFORE" != "$_OC_CONFIG_HASH_AFTER" ]; then
     echo ""
