@@ -1779,6 +1779,9 @@ def _ensure_head_folder(box, row, shared_src):
             mine.write_bytes((shared_src / name).read_bytes())
 
 
+_CUSTOM_HEAD_SKIPPED = ["<custom-head-skipped>"]
+
+
 def _head_files_warn(agent_id, detail):
     """A head with no own files is named on stdout; the caller logs the run."""
     print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
@@ -1789,6 +1792,11 @@ class HeadFilesFailed(Exception):
 
 
 def _require_head_files(agent_id, written):
+    # G1: the custom-head sentinel means "skipped cleanly" (no table row),
+    # not a CORE-05 failure. Normalize to [] so callers proceed to register
+    # the head without recording any moved files inside the custom folder.
+    if written == _CUSTOM_HEAD_SKIPPED:
+        return []
     if not written:
         raise HeadFilesFailed(
             "head files not written for %s: CORE-05 wrote none" % agent_id)
@@ -1964,8 +1972,15 @@ def _head_own_files(box, row):
         dept = next((d for d in departments.values()
                      if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
     if not isinstance(dept, dict):
+        # G1 (rerun3 item 1): a custom department has no row in
+        # department-groups.json by design. Never fail the whole convert
+        # for it: skip its head files with a named warning and return a
+        # sentinel the caller treats as "skipped, not failed". Derived-row
+        # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
+        # client-owned custom folder, so skip is the only no-touch option.
+        # Shipped heads keep strict behaviour below (_require_head_files).
         _head_files_warn(row["id"], "no department row for %r" % slug)
-        return []
+        return _CUSTOM_HEAD_SKIPPED
     try:
         written = agent_files.write_head_files(
             dept, Path(str(row["workspace"])), row["name"])
