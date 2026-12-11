@@ -2966,6 +2966,26 @@ PYEOF
         continue
       fi
 
+      # canary-r4 G6: identical real files skip ENTIRELY -- no prune, no
+      # backup, no copy. The backlog prune below still runs for every
+      # non-identical branch (symlink, divergent, absent): a role folder
+      # whose AGENTS.md was deleted (U053) still carries thousands of
+      # backups and takes the absent path, so it must still be bounded.
+      # A backup written further down prunes again, so a divergent set
+      # still lands on exactly $UNIFY_BAK_KEEP.
+      if [ -f "$LINKPATH" ] && [ ! -L "$LINKPATH" ]; then
+        local _CUR_HASH_EARLY
+        _CUR_HASH_EARLY="$(_lsc_sha256 "$LINKPATH")"
+        if [ -n "$_CUR_HASH_EARLY" ] && [ "$_CUR_HASH_EARLY" = "$TARGET_HASH" ]; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
+        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
+      fi
+
       # BACKLOG PRUNE. Bound this target's existing .bak-unify set on EVERY
       # run, before deciding what to do with the file itself. Pruning only
       # after writing a NEW backup would never reach the case that actually
