@@ -21,6 +21,34 @@ warn_only(){ if eval "$2" >/dev/null 2>&1; then green "  PASS -- $1"; PASS=$((PA
 
 if [ -f "$SECRETS_ENV" ]; then set +u; set -a; . "$SECRETS_ENV" 2>/dev/null || true; set +a; set -u; fi
 : "${CLIENT_ID:=}"
+# Operator-box detection (canary fix): HARD GATE 6 is a CLIENT-box-only rule.
+# The shipped string IS_OPERATOR_BOX is never set anywhere on the operator
+# Mac, so this box was judged as a client box and failed for carrying the
+# operator roster it is supposed to carry. Judge the box the same way
+# scripts/operator-core-notes.sh _is_operator_box() does: env marker, or the
+# EDDOE_MAC_MINI_* connection names in the box's own secrets env (names only,
+# never values). Keep these two definitions in step.
+_oc15_is_operator_box() {
+  case "${OPERATOR_BOX:-}${IS_OPERATOR_BOX:-}" in *1*|*true*|*TRUE*|*yes*|*YES*) return 0 ;; esac
+  local _f _n
+  for _f in "$HOME/.openclaw/secrets/.env" "$HOME/.openclaw/.env" "/data/.openclaw/secrets/.env" "/data/.openclaw/.env"; do
+    [ -f "$_f" ] || continue
+    while IFS= read -r _line || [ -n "$_line" ]; do
+      _line="${_line#"${_line%%[![:space:]]*}"}"
+      case "$_line" in ''|'#'*) continue ;; esac
+      _line="${_line#export }"
+      _n="${_line%%=*}"; _n="${_n%"${_n##*[![:space:]]}"}"
+      case "$_n" in EDDOE_MAC_MINI_*|CF_ACCESS_EDDIE_OTTS_*) return 0 ;; esac
+      if [ "$_n" = "OPERATOR_BOX" ] || [ "$_n" = "IS_OPERATOR_BOX" ]; then
+        _v="${_line#*=}"; _v="${_v%%#*}"; _v="${_v%"${_v##*[![:space:]]}"}"
+        case "$_v" in 1|true|TRUE|yes|YES) return 0 ;; esac
+      fi
+    done < "$_f"
+  done
+  return 1
+}
+if _oc15_is_operator_box; then IS_OPERATOR_BOX=1; export IS_OPERATOR_BOX; fi
+unset _line _n _v _f 2>/dev/null || true
 
 # RR-032: resolve the VERIFIED root (Docker /data/.openclaw wins over HOME) so a
 # container box is not inspected through a stale HOME copy of the config.
@@ -42,8 +70,13 @@ echo "=== Skill 15 - BlackCEO Team Management - Install QC ==="
 echo ""
 
 assert "Skill 15 folder present" "[ -d \"$SKILLS_DIR_DEFAULT/15-blackceo-team-management\" ]"
-assert "CLIENT_ID env OR stored in MEMORY.md" \
-  "[ -n \"$CLIENT_ID\" ] || grep -qE 'CLIENT_ID|owner.*telegram|telegram.*owner' \"$WORKSPACE/MEMORY.md\" 2>/dev/null"
+if [ "${IS_OPERATOR_BOX:-0}" = "1" ]; then
+  green "  PASS -- CLIENT_ID not required on the operator box (operator identity, not a client)"
+  PASS=$((PASS+1))
+else
+  assert "CLIENT_ID env OR stored in MEMORY.md" \
+    "[ -n \"$CLIENT_ID\" ] || grep -qE 'CLIENT_ID|owner.*telegram|telegram.*owner' \"$WORKSPACE/MEMORY.md\" 2>/dev/null"
+fi
 warn_only "TEAM_MEMBER_*_ID values present (not placeholders)" \
   "env | grep -E '^TEAM_MEMBER_[0-9]+_ID=[0-9]{7,}' | grep -vE '_ID=1234567890|_ID=0000' | head -1 | grep -q ."
 warn_only "AGENTS.md references team management" "grep -qiE 'team management|TEAM_MEMBER' \"$WORKSPACE/AGENTS.md\" 2>/dev/null"

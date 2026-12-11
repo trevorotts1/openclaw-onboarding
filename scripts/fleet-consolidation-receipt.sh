@@ -44,8 +44,37 @@ export LC_ALL
 
 PROG=$(basename "$0")
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
-LAYOUT_PY="${FCR_LAYOUT:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/department_layout.py}"
-MIGRATE_PY="${FCR_MIGRATE:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py}"
+# Blueprint resolution (C4): try, in order, <root>/23-ai-workforce-blueprint,
+# <root>/skills/23-ai-workforce-blueprint, <root>/onboarding/23-ai-workforce-blueprint,
+# where <root> is this script's tree first, then the box root candidates.
+# Docker /data boxes ship only the second and third layouts.
+resolve_blueprint() {
+  local cand
+  for cand in \
+    "$SELF_DIR/../23-ai-workforce-blueprint" \
+    "$SELF_DIR/../skills/23-ai-workforce-blueprint" \
+    "$SELF_DIR/../onboarding/23-ai-workforce-blueprint" \
+    "/data/.openclaw/23-ai-workforce-blueprint" \
+    "/data/.openclaw/skills/23-ai-workforce-blueprint" \
+    "/data/.openclaw/onboarding/23-ai-workforce-blueprint" \
+    "$HOME/.openclaw/23-ai-workforce-blueprint" \
+    "$HOME/.openclaw/skills/23-ai-workforce-blueprint" \
+    "$HOME/.openclaw/onboarding/23-ai-workforce-blueprint"; do
+    [ -d "$cand" ] && { printf '%s\n' "$cand"; return 0; }
+  done
+  return 1
+}
+BLUEPRINT_DIR=$(resolve_blueprint || true)
+[ -n "$BLUEPRINT_DIR" ] && printf '%s: blueprint: %s\n' "$PROG" "$BLUEPRINT_DIR" >&2
+if [ -n "$BLUEPRINT_DIR" ]; then
+  LAYOUT_PY="${FCR_LAYOUT:-$BLUEPRINT_DIR/scripts/department_layout.py}"
+  MIGRATE_PY="${FCR_MIGRATE:-$BLUEPRINT_DIR/scripts/migrate-departments-to-ten.py}"
+  CONVERT_PY="${FCR_CONVERT:-$BLUEPRINT_DIR/scripts/core-company-convert.py}"
+else
+  LAYOUT_PY="${FCR_LAYOUT:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/department_layout.py}"
+  MIGRATE_PY="${FCR_MIGRATE:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py}"
+  CONVERT_PY="${FCR_CONVERT:-$SELF_DIR/../23-ai-workforce-blueprint/scripts/core-company-convert.py}"
+fi
 
 usage() {
   cat <<'EOF'
@@ -130,6 +159,9 @@ if [ "$MODE" = done ]; then
   [ "$WS_EXPLICIT" = 0 ] || die "--workspace cannot be combined with --done"
   BD="$SELF_DIR/box-done.py"
   [ -f "$BD" ] || die "box-done.py not found beside this script: $BD"
+  # box-done.py reads FCR_BD_CONVERT; point it at the resolved blueprint so a
+  # /data-layout box does not fail UNREAD on the converter path.
+  export FCR_BD_CONVERT="${FCR_BD_CONVERT:-$CONVERT_PY}"
   if [ -n "$DONE_SLUG" ]; then
     python3 -I "$BD" --root "$DONE_ROOT" --slug "$DONE_SLUG"
   else
@@ -311,15 +343,27 @@ CC_DB=$(first_file "${FCR_CC_DB:-}" "${DATABASE_PATH:-}" \
 
 GROUPS_PATH=$(first_file "${FCR_GROUPS:-}" \
   "$WS/skills/23-ai-workforce-blueprint/department-groups.json" \
+  "$WS/onboarding/23-ai-workforce-blueprint/department-groups.json" \
   "$WS/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json" \
+  "$WS/.openclaw/onboarding/23-ai-workforce-blueprint/department-groups.json" \
   "$WS/23-ai-workforce-blueprint/department-groups.json" \
-  $( [ "$HOME_OK" = 1 ] && printf '%s\n' "$HOME/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json" ) || true)
+  $( [ "$HOME_OK" = 1 ] && printf '%s\n' "$HOME/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json" \
+     "$HOME/.openclaw/onboarding/23-ai-workforce-blueprint/department-groups.json" ) || true)
+if [ -z "$GROUPS_PATH" ] && [ -n "$BLUEPRINT_DIR" ]; then
+  GROUPS_PATH=$(first_file "${FCR_GROUPS:-}" "$BLUEPRINT_DIR/department-groups.json" || true)
+fi
 if [ -z "$GROUPS_PATH" ]; then
   GROUPS_PATH=$(first_dir "${FCR_GROUPS:-}" \
     "$WS/skills/23-ai-workforce-blueprint/department-groups.d" \
+    "$WS/onboarding/23-ai-workforce-blueprint/department-groups.d" \
     "$WS/.openclaw/skills/23-ai-workforce-blueprint/department-groups.d" \
+    "$WS/.openclaw/onboarding/23-ai-workforce-blueprint/department-groups.d" \
     "$WS/23-ai-workforce-blueprint/department-groups.d" \
-    $( [ "$HOME_OK" = 1 ] && printf '%s\n' "$HOME/.openclaw/skills/23-ai-workforce-blueprint/department-groups.d" ) || true)
+    $( [ "$HOME_OK" = 1 ] && printf '%s\n' "$HOME/.openclaw/skills/23-ai-workforce-blueprint/department-groups.d" \
+       "$HOME/.openclaw/onboarding/23-ai-workforce-blueprint/department-groups.d" ) || true)
+fi
+if [ -z "$GROUPS_PATH" ] && [ -n "$BLUEPRINT_DIR" ]; then
+  GROUPS_PATH=$(first_dir "${FCR_GROUPS:-}" "$BLUEPRINT_DIR/department-groups.d" || true)
 fi
 
 # ---------- emit ----------

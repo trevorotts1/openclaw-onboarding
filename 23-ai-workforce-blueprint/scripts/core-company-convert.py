@@ -50,6 +50,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,6 +102,18 @@ STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d 
                "kept=%d reason=%s")
 EXIT = {"consolidated": 0, "not-applicable": 0, "work": 1, "refused": 2,
         "retire-pending": 3, "failed": 4, "added": 0, "retired": 0}
+
+
+def _env_seconds(name, default, floor):
+    try:
+        return max(float(os.environ.get(name) or default), floor)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+DELETE_TIMEOUT_SECONDS = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120, 0.05)
+DELETE_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60, 0.05)
+DELETE_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2, 0.05)
 
 
 class Refused(Exception):
@@ -958,6 +971,13 @@ def gateway_delete(agent_id):
 
     OpenClaw 2026.12.5 registers the gateway method but does not print it in
     ``gateway call --help``; that is why the proof reads the subcommand too.
+
+    Canary problem 3: on a loaded box the gateway needs ~30s to answer, so the
+    CLI call times out while the delete still completes server-side. A failed
+    or timed-out call is therefore PENDING, not failed: poll ``agents list``
+    for up to ``DELETE_POLL_SECONDS``. Gone from the list (or from the config
+    roster, which the gateway rewrites on delete) proves the delete. Only a
+    full poll budget with the id still present returns ``(False, ...)``.
     """
     exe = _openclaw()
     if not exe:
@@ -966,10 +986,25 @@ def gateway_delete(agent_id):
     # defaults deleteFiles to TRUE; "id" is rejected and files would be
     # purged. Always send agentId and deleteFiles:false (files are kept).
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
-                      json.dumps({"agentId": agent_id, "deleteFiles": False})])
+                      json.dumps({"agentId": agent_id, "deleteFiles": False})],
+                     timeout=DELETE_TIMEOUT_SECONDS)
     if code == 0:
         return True, (out or "agents.delete")[-300:]
-    return False, (out or "agents.delete")[-300:]
+    detail = (out or "agents.delete")[-300:]
+    deadline = time.monotonic() + DELETE_POLL_SECONDS
+    last = detail
+    while True:
+        agents = _gateway_agents()
+        if agents is not None:
+            if agent_id not in agents:
+                return True, "delete confirmed by agents list after %s" % detail
+            last = "still on the gateway list; last error: %s" % detail
+        else:
+            last = "gateway list unreadable; last error: %s" % detail
+        if time.monotonic() >= deadline:
+            return False, last
+        time.sleep(min(DELETE_POLL_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
 
 
 def _gateway_agents():
@@ -1220,13 +1255,127 @@ def _ensure_head_folder(box, row, shared_src):
         return
     for name in SHARED_FILES:
         mine = agent_dir / name
-        if not mine.exists():
+        if not mine.exists() or not mine.read_bytes():
             mine.write_bytes((shared_src / name).read_bytes())
 
 
 def _head_files_warn(agent_id, detail):
     """A head with no own files is named on stdout; the caller logs the run."""
     print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
+
+
+def _rel_keys(text, depts_root, agents_dir):
+    """``memory_hashes`` keys for one absolute path: full text plus rel keys."""
+    out = {text}
+    path = Path(text)
+    for base in (depts_root, agents_dir):
+        if not base:
+            continue
+        try:
+            out.add(str(path.relative_to(Path(base))))
+        except ValueError:
+            continue
+    return out
+
+
+def _moved_hash_at(path, depts_root, agents_dir):
+    """Hash of one moved file right after this run wrote it, or None."""
+    try:
+        return _sha(path)
+    except OSError:
+        return None
+
+
+def _record_moved(receipt, written, depts_root, agents_dir):
+    """Record each just-written file's hash at write time (QC C1 fix).
+
+    ``moved_hashes`` maps the ``memory_hashes`` relative key to the sha256
+    seen immediately after ``_head_own_files`` returned. The memory proof
+    compares ``mem_after`` against this post-move hash, so a later outside
+    overwrite of a moved file fails instead of being masked by path.
+    Returns the list of absolute path strings (``files_moved`` entries).
+    """
+    moved_hashes = receipt.get("moved_hashes")
+    if not isinstance(moved_hashes, dict):
+        moved_hashes = {}
+        receipt["moved_hashes"] = moved_hashes
+    moved = []
+    for raw in written or ():
+        text = str(raw)
+        moved.append(text)
+        digest = _moved_hash_at(text, depts_root, agents_dir)
+        if digest is None:
+            continue
+        for key in _rel_keys(text, depts_root, agents_dir):
+            moved_hashes[key] = digest
+    return moved
+
+
+def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
+                     depts_root=None, agents_dir=None):
+    """True when memory survived, allowing only this run's own moved files.
+
+    Non-moved before-paths must match ``mem_before`` exactly. A moved path
+    must match its ``moved_hashes`` post-write hash exactly in ``mem_after``
+    (any later change fails; a moved path with no recorded hash fails).
+    Legacy receipts carry ``files_moved`` paths but no ``moved_hashes``:
+    those moved keys in ``mem_before`` fail closed rather than passing by
+    path alone. New paths (never in ``mem_before``) that were moved are
+    checked against their recorded hash when one exists.
+    """
+    mem_before = mem_before or {}
+    mem_after = mem_after or {}
+    moved_hashes = moved_hashes if isinstance(moved_hashes, dict) else {}
+    if depts_root:
+        keys = set()
+        for raw in moved or ():
+            keys |= _rel_keys(str(raw), depts_root, agents_dir)
+        keys |= set(moved_hashes)
+    else:
+        keys = {str(p) for p in moved or ()} | set(moved_hashes)
+    for key, value in mem_before.items():
+        if key in keys:
+            if key not in moved_hashes:
+                return False
+            if key in mem_before and key not in mem_after:
+                # Counted before but gone now: a moved file that vanished
+                # (or was re-keyed out of memory_hashes) fails below via
+                # the direct disk check; here the missing key is a change.
+                if key not in moved_hashes:
+                    return False
+                # Disk check decides; fall through to it.
+                pass
+            elif mem_after.get(key) != moved_hashes[key]:
+                return False
+            continue
+        if mem_after.get(key) != value:
+            return False
+    # Direct disk check for every recorded moved path. memory_hashes skips
+    # dept-root HEAD_FILES under a container (CORE-07 state), so a moved
+    # MEMORY.md there never appears in mem_before/mem_after; comparing only
+    # those maps would mask a later overwrite of the very file CORE-05 wrote
+    # (QC C1 adversarial). Hash the absolute path now; any drift fails.
+    checked = set()
+    for raw in moved or ():
+        text = str(raw)
+        if text in checked:
+            continue
+        checked.add(text)
+        if text in moved_hashes:
+            try:
+                now = _sha(text)
+            except OSError:
+                return False
+            if now != moved_hashes[text]:
+                return False
+    # Rel-key-only moved entries (legacy/hand-built receipts): enforce
+    # against mem_after when the key is counted there.
+    for key, digest in moved_hashes.items():
+        if key in mem_before:
+            continue
+        if key in mem_after and mem_after.get(key) != digest:
+            return False
+    return True
 
 
 def _head_own_files(box, row):
@@ -1334,17 +1483,21 @@ def do_add(box):
     })
     flush_receipt(box, receipt)
     added_ids = {r.get("id") for r in receipt["added"]}
-    created_files = receipt.get("files") or []
+    created_files = list(receipt.get("files") or [])
+    moved_files = list(receipt.get("files_moved") or [])
     shared_src = _shared_template(box)
     for row in (adds if pending else []):
         _ensure_head_folder(box, row, shared_src)
         if row["id"] in added_ids:
             continue  # a killed run left it registered; resume past it
-        created_files += _head_own_files(box, row)
+        written = _head_own_files(box, row)
+        created_files += written
+        moved_files += _record_moved(receipt, written, depts_root, box.agents)
         entry = head_entry(row)
         _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
         receipt["added"].append({"id": row["id"], "entry": entry})
         receipt["files"] = created_files
+        receipt["files_moved"] = moved_files
         flush_receipt(box, receipt)
     recorded = {r.get("id") for r in receipt["added"]}
     final_cfg = box.cfg()
@@ -1375,7 +1528,8 @@ def do_add(box):
     mem_after = memory_hashes(depts_root, box.agents)
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
-    ok_memory = all(mem_after.get(key) == value for key, value in mem_before.items())
+    ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
+                                 receipt.get("moved_hashes"), depts_root, box.agents)
     receipt["memory_hashes_after"] = mem_after
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
@@ -1579,7 +1733,9 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not good:
         return "failed", "%s: %s" % (agent_id, detail)
     if isinstance(_entry(box.cfg(), agent_id), dict):
-        return "failed", "%s still on the roster" % agent_id
+        # The gateway list confirmed the delete but the config roster still
+        # names the agent: it is pending there, never a blind success.
+        return "retire-pending", "%s still on the roster after delete" % agent_id
     good, detail = _bindings_prove(box, head_id, moved_b)
     if not good:
         # Item 5: a binding lost after the delete is restored and reported
@@ -1616,10 +1772,14 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
     row["restored"] = True
 
 
-def _add_head(box, receipt, row):
+def _add_head(box, receipt, row, depts_root=None):
     shared_src = _shared_template(box)
     _ensure_head_folder(box, row, shared_src)
-    _head_own_files(box, row)
+    moved = _head_own_files(box, row)
+    if moved:
+        root = depts_root or row.get("workspace")
+        receipt.setdefault("files_moved", []).extend(
+            _record_moved(receipt, moved, root, box.agents))
     entry = head_entry(row)
     _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
     receipt.setdefault("added", []).append({"id": row["id"], "entry": entry})
@@ -1689,11 +1849,23 @@ def do_convert(box):
     # fact about this conversion, not about the retire phase, so the one phase
     # the updater runs must record them. Check A3 reads exactly this field.
     receipt["kept"] = [row for row in (plan.get("kept") or []) if row.get("id")]
-    if not receipt.get("verdict_before"):
+    # Canary problem 4: a receipt written by an earlier killed run carries a
+    # stale before-proof. Reusing it made every later run fail "memory hash
+    # changed" even on a no-op plan (live == expected). Only a resumable
+    # receipt (heads added or agents folded) keeps its before-proofs; a fresh
+    # run recomputes them and starts files_moved empty, so only files THIS
+    # run moves are accounted.
+    resumable = bool(receipt.get("added") or receipt.get("retired"))
+    if not resumable:
         receipt["verdict_before"] = verdict(state)
+        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents)
+        receipt["files_moved"] = []
+        receipt["moved_hashes"] = {}
+        receipt.pop("refused", None)
     mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
     receipt["memory_hashes_before"] = mem_before
-    before_verdict = receipt["verdict_before"]
+    before_verdict = receipt.get("verdict_before") or verdict(state)
+    receipt["verdict_before"] = before_verdict
     _before_copy(box, receipt)
     # A killed run removes an agent AFTER flushing its receipt row, so a row
     # whose entry is gone from the roster but still says done: false was folded.
@@ -1735,9 +1907,18 @@ def do_convert(box):
         head_id = str(head.get("id") or "")
         folder = head_folder(depts_root, dept_id)
         if isinstance(_entry(box.cfg(), head_id), dict):
-            return "exists"  # the client's own entry: never rewritten, never re-recorded
-        if folder is None:
-            return "folder missing"
+            # The entry stands (never rewritten, never re-recorded), but its
+            # shared copies may be missing (canary problem 4, the
+            # dept-creative-media case). Create only what is missing or
+            # empty from the CEO's folder; existing copies are never touched.
+            if folder is not None:
+                entry = _entry(box.cfg(), head_id) or {}
+                agent_dir = Path(str(entry.get("agentDir") or box.agents / head_id))
+                _ensure_head_folder(
+                    box,
+                    {"id": head_id, "agentDir": str(agent_dir)},
+                    _shared_template(box))
+            return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
         row = {"id": head_id, "name": str(head.get("name") or head_id),
@@ -1748,7 +1929,7 @@ def do_convert(box):
             # the entry erased whatever had been set on the head since the first
             # conversion (heartbeat, description) and doubled `added`.
             return "ok"
-        _add_head(box, receipt, row)
+        _add_head(box, receipt, row, depts_root)
         added += 1
         peak = max(peak, _depth(box.cfg()))
         return "ok"
@@ -1800,6 +1981,21 @@ def do_convert(box):
             if failure:
                 break
 
+    # Canary problem 4: a head registered by an earlier killed run may hold no
+    # shared copies; pass 1 never calls add_head_now for it, so the heads
+    # proof failed forever. Heal every registered head's missing shared
+    # copies here (create-only; existing bytes are never touched).
+    shared_src = _shared_template(box)
+    if shared_src is not None:
+        for head in plan.get("heads", []) + plan.get("custom_heads", []):
+            head_id = str(head.get("id") or "")
+            entry = _entry(box.cfg(), head_id)
+            if not isinstance(entry, dict):
+                continue
+            agent_dir = Path(str(entry.get("agentDir") or box.agents / head_id))
+            _ensure_head_folder(box, {"id": head_id, "agentDir": str(agent_dir)},
+                                shared_src)
+
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
@@ -1822,9 +2018,25 @@ def do_convert(box):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
     receipt["peak_live"] = peak
+    # No-op plan (live already equals expected, nothing folded or added this
+    # run): recompute the before proofs so a finished box reaches
+    # consolidated instead of failing forever on a stale receipt (problem 4).
+    plan_now = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
+    noop = (not failure and not pending and added == 0 and folded == 0
+            and set(_live_ids(box.cfg()))
+            == set((plan_now or {}).get("expected_agents") or []))
+    if noop:
+        mem_before = memory_hashes(depts_root, box.agents)
+        receipt["memory_hashes_before"] = mem_before
+        before_verdict = verdict(box.st())
+        receipt["verdict_before"] = before_verdict
+        receipt["files_moved"] = []
+        receipt["moved_hashes"] = {}
+        receipt.pop("refused", None)
     mem_after = memory_hashes(depts_root, box.agents)
     receipt["memory_hashes_after_convert"] = mem_after
-    ok_memory = all(mem_after.get(k) == v for k, v in mem_before.items())
+    ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
+                                 receipt.get("moved_hashes"), depts_root, box.agents)
     ok_verdict = verdict(box.st()) == before_verdict
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:

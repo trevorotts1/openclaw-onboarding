@@ -74,6 +74,14 @@ even though its 8,000-character budget is the tightest of the three.
 IDENTITY.md, USER.md, SOUL.md and HEARTBEAT.md receive nothing. Installing a sending-platform
 skill does not change identity, personality, heartbeat behaviour or durable owner facts.
 
+## Sentinel contract (canary fix)
+
+The verification gate (obs_verify_skill) counts this skill installed only when
+the core-update sentinel for this folder appears in a core file. The pointer
+block alone never wrote that sentinel, so a correctly wired box reported
+core-updates:sentinel-missing on every roll. The wiring step must write the
+sentinel next to the pointer block it applies (same file, in place).
+
 ## Report instead of a receipt
 
 After applying the pointer, report in conversation only - never inside a core file: which core

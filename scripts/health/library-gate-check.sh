@@ -4,6 +4,14 @@
 # A box passes only when ALL of these hold (each prints its own verdict line):
 #   placeholder-files  0 role playbooks / SOP files that are empty, thin or still
 #                      installer placeholder text
+#   placeholder-files-custom  a placeholder FILES in a client's CUSTOM department
+#                      (a folder the shipped naming map department-groups.json
+#                      does not know) that the repair step already left for a
+#                      human -- a ROUTED hand-off notice, or an open
+#                      SOP-NEEDED.json record for the file/department -- is a
+#                      named WARNING (every file listed), never a failure. A
+#                      placeholder in a SHIPPED library department still FAILS,
+#                      and with no readable naming map nothing is downgraded.
 #   directors          every department has a director (the AI CEO department's
 #                      director is the AI CEO)
 #   user-md-links      0 broken USER.md symlinks under the departments tree
@@ -23,6 +31,7 @@
 #
 # Exit: 0 = pass (warnings allowed)  1 = at least one item failed
 #       2 = bad usage               5 = cannot tell (no departments tree / no python3 /
+#                                       authoring record for a custom stub unreadable)
 #                                       general-task check could not give a verdict)
 #       "cannot tell" is never a pass; a failed item (1) wins over cannot-tell (5).
 #
@@ -76,6 +85,7 @@ ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
 CORE = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md", "DREAMS.md", "ROSTER.md"}
 DIRECTOR = re.compile(r"director|head-of|chief-.+-officer|ai-ceo", re.IGNORECASE)
 SHOW = 15
+CUSTOM_WARN_SHOW = 50   # custom-department stub warnings: name every file (Monique's 6), never truncate quietly
 
 ap = argparse.ArgumentParser(prog="library-gate-check.sh")
 ap.add_argument("--departments-dir")
@@ -134,7 +144,12 @@ dd = _where["departments_dir"]
 #   * the container's own role folders (00-director-of-<department>/...) stay its roles.
 # A flat (pre-consolidation) box walks exactly as before.
 def _load_layout_map():
-    """{specialty-or-alias: department id} from department-groups.json, or {} if unreadable."""
+    """{specialty-or-alias: department id} plus '__ids__' and '__known__' sets from
+    department-groups.json, or {'__ids__': set(), '__known__': set()} if unreadable.
+    '__ids__' is every shipped department id; '__known__' is every shipped id,
+    specialty, industry, library_only and compatibility name (all normalised).
+    An empty known set means the map could not be read: nothing may be called
+    custom then, because that would turn every shipped stub into a warning."""
     here = os.environ.get("LGC_HERE", "")
     override = os.environ.get("WORKFORCE_DEPARTMENT_GROUPS")
     cands = [override] if override is not None else []   # set => ONLY that file ("none" = no map)
@@ -151,18 +166,120 @@ def _load_layout_map():
         except (OSError, ValueError):
             continue
         out = {}
+        known = set()
         for dep_id, dep in (data.get("departments") or {}).items():
             if not isinstance(dep, dict):
                 continue
             out[dep_id] = dep_id
+            known.add(_normalise(dep_id))
             for key in ("specialties", "industry", "library_only", "compatibility"):
                 for n in dep.get(key) or []:
                     out.setdefault(str(n), dep_id)
+                    known.add(_normalise(str(n)))
         for alias, target in (data.get("aliases") or {}).items():
             if target in out:
                 out.setdefault(alias, out[target])
+                known.add(_normalise(str(alias)))
+        out["__ids__"] = set(out.keys()) - {"__ids__", "__known__"}
+        out["__known__"] = known
         return out
-    return {}
+    return {"__ids__": set(), "__known__": set()}
+
+
+def _normalise(name):
+    """department_groups.normalise_identity: case/'_'/'dept-' spelling insensitive."""
+    s = str(name).strip().lower().replace("_", "-")
+    if s.endswith("-dept"):
+        s = s[:-len("-dept")]
+    if s.startswith("dept-"):
+        s = s[len("dept-"):]
+    return s
+
+
+_KNOWN_LAYOUT = _load_layout_map()
+
+
+def _is_custom_dept(label):
+    """True when a department label (e.g. 'finance-legal/billing-finance' or
+    'aim-apparel') is a client CUSTOM department: its last segment is in no
+    shipped list. department_of() would say 'custom' for it. False when the
+    naming map is unreadable (fail closed: a shipped stub must keep failing)."""
+    known = _KNOWN_LAYOUT.get("__known__") or set()
+    if not known:
+        return False
+    last = str(label).split("/")[-1]
+    return _normalise(last) not in known
+
+
+def _load_open_sop_records():
+    """Open SOP-NEEDED.json records ('gaps-left-for-human' authoring gaps), or None
+    when a manifest that must exist cannot be read (fail closed, never a warning).
+    Locations mirror repair-placeholder-sops.py / author-missing-sops.py: explicit
+    env, <company_root>/SOP-NEEDED.json, <departments_dir>/../SOP-NEEDED.json.
+    Absent everywhere = no records ({}), not unreadable."""
+    paths = []
+    env = os.environ.get("SOP_NEEDED_JSON") or os.environ.get("WORKFORCE_SOP_NEEDED")
+    if env:
+        paths.append(Path(env))
+    if isinstance(company_root, str) and os.path.isabs(company_root):
+        paths.append(Path(company_root) / "SOP-NEEDED.json")
+    paths.append(dd.parent / "SOP-NEEDED.json")
+    seen = set()
+    out = {}
+    found_any = False
+    for p in paths:
+        try:
+            rp = str(p.resolve())
+        except OSError:
+            rp = str(p)
+        if rp in seen:
+            continue
+        seen.add(rp)
+        if not p.is_file():
+            continue
+        found_any = True
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        for r in data.get("records") or []:
+            if isinstance(r, dict) and r.get("status") != "authored":
+                out.setdefault(str(r.get("how_to_path", "")), []).append(r)
+                out.setdefault("dept:" + str(r.get("department", "")), []).append(r)
+    return out if found_any else {}
+
+
+_OPEN_RECORDS = _load_open_sop_records()
+
+
+def _marked_for_human(path, dept_label):
+    """True when the repair/authoring step already left this placeholder for a
+    human: the file itself is the ROUTED hand-off notice, or an open
+    SOP-NEEDED.json record names this file or its department. None = the
+    manifest a custom stub relies on could not be read (fail closed)."""
+    try:
+        if "WORK HANDLED BY GENERAL-TASK" in head_text(path, HEAD):
+            return True
+    except OSError:
+        pass
+    if _OPEN_RECORDS is None:
+        return None
+    if str(path) in _OPEN_RECORDS:
+        return True
+    try:
+        rp = str(path.resolve())
+    except OSError:
+        rp = str(path)
+    if rp in _OPEN_RECORDS:
+        return True
+    # role stubs recorded by role folder: <dept>/<role>/how-to.md
+    parts = Path(path).parts
+    if len(parts) >= 2 and parts[-1] == "how-to.md":
+        role_dir = str(Path(*parts[:-1]))
+        if role_dir in _OPEN_RECORDS:
+            return True
+    return (("dept:" + str(dept_label).split("/")[-1]) in _OPEN_RECORDS
+            or ("dept:" + str(dept_label)) in _OPEN_RECORDS)
 
 
 def _visible(p):
@@ -337,7 +454,36 @@ for label, dept, specialty_kids in depts:
     elif not any(DIRECTOR.search(n) for n in names):   # a container still needs its own director
         no_director.append(label)
 
-placeholders = sorted((p, why) for p, why in files.items() if why)
+# Which department label owns each examined file (last label segment decides
+# custom-vs-shipped). The department rows above already resolved the layout;
+# this is only an ownership lookup for the files dict.
+_file_dept = {}
+for _label, _dept, _kids in depts:
+    for _p in files:
+        try:
+            _p.relative_to(_dept)
+        except ValueError:
+            continue
+        _rel = _p.relative_to(_dept)
+        if _rel.parts and _rel.parts[0] in _kids:
+            continue  # a specialty inside a container is its own department row
+        _file_dept[_p] = _label
+
+placeholders = []
+custom_warnings = []
+custom_unreadable = []
+for _p, _why in sorted(files.items()):
+    if not _why:
+        continue
+    _label = _file_dept.get(_p, "")
+    if _label and _is_custom_dept(_label):
+        _marked = _marked_for_human(_p, _label)
+        if _marked is True:
+            custom_warnings.append((_p, _why))
+            continue
+        if _marked is None:
+            custom_unreadable.append(_p)
+    placeholders.append((_p, _why))
 
 # ---- 3. broken USER.md links ----
 links = broken = 0
@@ -422,8 +568,20 @@ if placeholders:
     failed += 1
     line("placeholder-files", "FAIL", "%d of %d role playbooks / SOP files are empty, thin or placeholder" % (len(placeholders), len(files)))
     show(placeholders, lambda x: "%s (%s)" % (rel(x[0]), x[1]))
+elif custom_warnings:
+    line("placeholder-files", "PASS", "0 shipped role playbooks / SOP files are placeholders (%d custom-department stub(s) reported below)" % len(custom_warnings))
 else:
     line("placeholder-files", "PASS", "0 of %d role playbooks / SOP files are placeholders" % len(files))
+# Custom-department stubs left for a human (CANARY C6, problem 14): named
+# WARNING, never a failure. A custom stub nobody marked stays a failure above.
+if custom_warnings:
+    warned += 1
+    line("placeholder-files-custom", "WARN",
+         "%d placeholder file(s) in custom departments left for a human (gaps-left-for-human; warning only, update passes)" % len(custom_warnings))
+    for _p, _why in custom_warnings[:CUSTOM_WARN_SHOW]:
+        print("    - %s (%s)" % (rel(_p), _why))
+    if len(custom_warnings) > CUSTOM_WARN_SHOW:
+        print("    ... and %d more" % (len(custom_warnings) - CUSTOM_WARN_SHOW))
 if no_director:
     failed += 1
     line("directors", "FAIL", "%d of %d departments have no director" % (len(no_director), len(depts)))
@@ -459,6 +617,14 @@ if residue:
     warned += 1
     line("placeholder-residue", "WARN", "%d other department files still carry placeholder text (warning only)" % len(residue))
     show(residue, rel)
+# A custom-department stub whose authoring record could not be read cannot be
+# called "left for a human": never a warning, never a pass. Exit 5 (cannot tell)
+# unless a hard failure already decided the run.
+if custom_unreadable:
+    undetermined += 1
+    line("placeholder-files-custom", "UNDETERMINED",
+         "%d custom-department placeholder file(s) cannot be verified against SOP-NEEDED.json (unreadable -- cannot tell, never a warning)" % len(custom_unreadable))
+    show(custom_unreadable, rel)
 if failed:
     print("[library-gate-check] RESULT: FAIL (%d item%s failed, %d warning%s)" % (failed, "" if failed == 1 else "s", warned, "" if warned == 1 else "s"))
     sys.exit(1)

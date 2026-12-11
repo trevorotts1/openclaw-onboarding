@@ -3,7 +3,7 @@
 
 PROBLEM
     OpenClaw admits at most 64 open SQLite stores through its worker broker
-    (SqliteWorkerBroker) on every version this fleet runs (2026.11.3 through 2026.12.5). Every
+    (SqliteWorkerBroker) on every version this fleet runs (2026.11.3 through 2026.12.8). Every
     agent has its own agents/<id>/agent/openclaw-agent.sqlite, and this fleet gives every box
     ~54 department agents plus main and others (the operator Mac has 70; LeAnne Dolce's box has
     84). A model-runtime reload for all agents re-opens every agent database while the
@@ -20,7 +20,7 @@ WHAT THIS DOES (in this order)
     2. Otherwise it raises the cap in the installed dist by EXACT pattern match only, to a
        budget of exactly 200 (Trevor's order, Dec 8 2026, 2:15 PM Eastern: "Raise it to 200.").
        It works on EVERY OpenClaw version in the fleet (2026.11.3, .11.4, .11.5, .11.8,
-       .11.10, .11.13, .12.1, .12.2, .12.4, .12.5), not one: what it patches is derived from
+       .11.10, .11.13, .12.1, .12.2, .12.4, .12.5, .12.6, .12.7, .12.8), not one: what it patches is derived from
        THAT BOX'S OWN DIST. It finds every store-cap site -- `MAX_STORES = <n>;` (spaced or
        minified), `maxStores:<n>}`, `reserveSqliteWorkerClient(this.clients,this.stores.values(),<n>,`,
        `maxPendingOpens:<n>}`, and the minified alias forms (a per-file `yF=64`-style constant used
@@ -45,6 +45,8 @@ VERSION_SITE_COUNTS for the per-version totals and the ticket for file:line rang
     2026.11.8 13 files  31 sites (6 const + 1 alias + 6 maxStores + 12 reserve + 6 pending)
     2026.11.10/11.13 17 files 50 sites (6 const + 11 maxStores + 22 reserve + 11 pending)
     2026.12.1/.2/.4/.5 15 files 45 sites (5 const + 10 maxStores + 20 reserve + 10 pending)
+    2026.12.6/.7/.8 13 files 40 sites (4 const + 9 maxStores + 18 reserve + 9 pending), including
+       `infra/shared-worker-host-sqlite-worker-store-*.mjs` (maxStores:64 literal)
     3. A changed cap needs one gateway restart. It restarts ONLY when something changed, the
        box's normal way, and the gateway must answer /healthz 200 within 5 minutes or the
        files are put back and the gateway is restarted again (Big Fleet Roll SKILL section 7).
@@ -54,9 +56,11 @@ VERSION_SITE_COUNTS for the per-version totals and the ticket for file:line rang
 USAGE
     python3 oc-sqlite-store-cap.py            # apply
     python3 oc-sqlite-store-cap.py --check    # report only (add --json for machine output)
-    options: --prefix DIR (the npm prefix the RUNNING gateway uses; default: read from the
-             running gateway process, then ~/.npm-global, /home/node/.openclaw/npm-global,
-             /data/.npm-global, `npm prefix -g`), --root DIR (OpenClaw state root),
+    options: --prefix DIR (a wrapper for an npm prefix OR a git-install package dir
+             `~/.openclaw/git-install/openclaw`; default: read from the RUNNING gateway process
+             first -- git-install wins over any stale npm-global install -- then
+             ~/.npm-global, /home/node/.openclaw/npm-global, /data/.npm-global, `npm prefix -g`),
+             --git-install DIR (explicit git-install package dir), --root DIR (OpenClaw state root),
              --agents N (override the agent count), --no-restart.
 
 EXIT CODES
@@ -82,7 +86,7 @@ import tempfile
 import time
 import urllib.request
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 MARKER_NAME = ".onboarding-sqlite-cap.json"
 SETTING_KEY = "database.sqlite.maxStores"
 STOCK_CAP = 64
@@ -164,6 +168,11 @@ VERSION_SITE_COUNTS = {
     "2026.12.2": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
     "2026.12.4": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
     "2026.12.5": {"files": 15, "sites": {"const": 5, "alias": 0, "max_stores": 10, "reserve": 20, "pending": 10}},
+    # Measured Dec 10 2026 from the npm tarballs (and the live git-install 2026.12.8 dist):
+    # 13 files, 40 sites -- 4 const-form + 9 literal-form broker copies.
+    "2026.12.6": {"files": 13, "sites": {"const": 4, "alias": 0, "max_stores": 9, "reserve": 18, "pending": 9}},
+    "2026.12.7": {"files": 13, "sites": {"const": 4, "alias": 0, "max_stores": 9, "reserve": 18, "pending": 9}},
+    "2026.12.8": {"files": 13, "sites": {"const": 4, "alias": 0, "max_stores": 9, "reserve": 18, "pending": 9}},
 }
 FLEET_VERSIONS = tuple(VERSION_SITE_COUNTS)
 
@@ -191,26 +200,57 @@ def _run(cmd, timeout=20):
 
 
 _PREFIX_IN_CMD = re.compile(r"(/\S*?)/lib/node_modules/openclaw/")
+_DIST_IN_CMD = re.compile(r"(/\S*?)/dist/index\.js\b")
+_GIT_LAUNCHER = re.compile(r"(/\S*?)/openclaw-launcher\.mjs\b")
 
 
 def running_gateway():
-    """[(pid, prefix)] of running gateway processes, read from the process list."""
-    rc, out, _ = _run(["ps", "-axo", "pid=,command="])
+    """[(pid, kind, value)] of running gateways, read from the process list.
+
+    kind is "npm" (value is the npm prefix) or "git" (value is the git-install
+    package dir, e.g. ~/.openclaw/git-install/openclaw). 2026.12.6+ gateways run
+    from the git-install, so the old npm-only match found nothing and the fixer
+    silently patched a stale npm-global install instead.
+    """
+    rc, out, _ = _run(["ps", "-axww", "-o", "pid=,command="])
     found = []
     if rc != 0:
         return found
+    seen = set()
     for line in out.splitlines():
         line = line.strip()
         if "gateway" not in line or "openclaw" not in line:
-            continue
-        m = _PREFIX_IN_CMD.search(line)
-        if not m:
             continue
         try:
             pid = int(line.split(None, 1)[0])
         except ValueError:
             continue
-        found.append((pid, m.group(1)))
+        if pid == os.getpid():
+            continue
+        hit = None
+        m = _DIST_IN_CMD.search(line)
+        if m:
+            pkg = m.group(1)
+            if os.path.isfile(os.path.join(pkg, "package.json")):
+                hit = ("git", pkg)
+        if hit is None:
+            m = _GIT_LAUNCHER.search(line)
+            if m:
+                pkgdir = os.path.join(m.group(1), "openclaw")
+                if os.path.isfile(os.path.join(pkgdir, "package.json")):
+                    hit = ("git", pkgdir)
+        if hit is None:
+            m = _PREFIX_IN_CMD.search(line)
+            if m:
+                hit = ("npm", m.group(1))
+        if hit is None or hit in seen:
+            continue
+        seen.add(hit)
+        found.append((pid, hit[0], hit[1]))
+    # The live git-install gateway is the truth; an npm hit is only kept when it is
+    # the same process tree (launcher + fork). Drop npm hits a git hit supersedes.
+    if any(k == "git" for _p, k, _v in found):
+        found = [f for f in found if f[1] == "git"]
     return found
 
 
@@ -218,24 +258,81 @@ def has_openclaw(prefix):
     return os.path.isfile(os.path.join(prefix, "lib", "node_modules", "openclaw", "package.json"))
 
 
-def resolve_prefix(explicit=None):
-    """The npm prefix the RUNNING gateway uses; first match wins. Returns (prefix, how)."""
+def has_git_openclaw(pkgdir):
+    return os.path.isfile(os.path.join(pkgdir, "package.json"))
+
+
+def normalize_install(explicit=None, git_explicit=None):
+    """(kind, value, how) for an explicit install, or None.
+
+    --git-install takes a package dir (or its parent with openclaw/ inside).
+    --prefix keeps accepting an npm prefix, and also a git-install package dir.
+    """
+    if git_explicit:
+        cand = git_explicit
+        if has_git_openclaw(cand):
+            return "git", cand, "--git-install"
+        inner = os.path.join(cand, "openclaw")
+        if has_git_openclaw(inner):
+            return "git", inner, "--git-install"
+        return "git", cand, "--git-install"
     if explicit:
-        return explicit, "--prefix"
+        if has_openclaw(explicit):
+            return "npm", explicit, "--prefix"
+        if has_git_openclaw(explicit):
+            return "git", explicit, "--prefix"
+        inner = os.path.join(explicit, "openclaw")
+        if has_git_openclaw(inner) and os.path.basename(explicit) == "git-install":
+            return "git", inner, "--prefix"
+        return "npm", explicit, "--prefix"
+    return None
+
+
+def resolve_install(explicit=None, git_explicit=None):
+    """The install the RUNNING gateway uses; first match wins. Returns (kind, value, how).
+
+    Order: explicit flags, env, running gateway (git-install first), known
+    git-installs, known npm prefixes, npm prefix -g. Dec 10 lesson: a box can
+    hold a stale npm-global 2026.12.5 next to a live git-install 2026.12.8 --
+    never patch the stale one.
+    """
+    hit = normalize_install(explicit, git_explicit)
+    if hit:
+        return hit
+    env = os.environ.get("OC_SQLITECAP_GIT_INSTALL")
+    if env:
+        return normalize_install(None, env) or ("git", env, "environment")
     env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
     if env:
-        return env, "environment"
-    for _pid, prefix in running_gateway():
-        if has_openclaw(prefix):
-            return prefix, "running gateway process"
+        return normalize_install(env) or ("npm", env, "environment")
+    for _pid, kind, value in running_gateway():
+        if kind == "git" and has_git_openclaw(value):
+            return "git", value, "running gateway process (git-install)"
+        if kind == "npm" and has_openclaw(value):
+            return "npm", value, "running gateway process"
     home = os.path.expanduser("~")
+    for cand in (os.path.join(home, ".openclaw", "git-install", "openclaw"),
+                 "/home/node/.openclaw/git-install/openclaw",
+                 "/data/.openclaw/git-install/openclaw"):
+        if has_git_openclaw(cand):
+            return "git", cand, "known git-install"
     for cand in (os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global", "/data/.npm-global"):
         if has_openclaw(cand):
-            return cand, "known prefix"
+            return "npm", cand, "known prefix"
     rc, out, _ = _run(["npm", "prefix", "-g"])
     if rc == 0 and out.strip() and has_openclaw(out.strip()):
-        return out.strip(), "npm prefix -g"
-    return None, "not found"
+        return "npm", out.strip(), "npm prefix -g"
+    return None, None, "not found"
+
+
+def resolve_prefix(explicit=None):
+    """Backward-compatible wrapper: (npm_prefix_or_None, how)."""
+    kind, value, how = resolve_install(explicit)
+    if kind == "npm":
+        return value, how
+    if kind == "git":
+        return value, how + " (git-install package dir)"
+    return None, how
 
 
 def resolve_root(prefix, explicit=None):
@@ -252,6 +349,11 @@ def resolve_root(prefix, explicit=None):
             return "/data/.openclaw"
         parent = os.path.dirname(prefix)
         if os.path.basename(prefix) == "npm-global" and os.path.basename(parent) == ".openclaw":
+            return parent
+        # git-install package dir ~/.openclaw/git-install/openclaw -> ~/.openclaw
+        if os.path.basename(prefix) == "openclaw" and os.path.basename(parent) == "git-install":
+            return os.path.dirname(parent)
+        if os.path.basename(prefix) == "git-install":
             return parent
     return os.path.join(os.path.expanduser("~"), ".openclaw")
 
@@ -669,10 +771,18 @@ def setting_supported(dist, broker_rels):
 
 # --------------------------------------------------------------------------- gateway
 
-def find_openclaw_cli(prefix):
-    cand = os.path.join(prefix, "bin", "openclaw")
-    if os.access(cand, os.X_OK):
+def find_openclaw_cli(prefix, pkg=None):
+    cand = os.path.join(prefix, "bin", "openclaw") if prefix else ""
+    if cand and os.access(cand, os.X_OK):
         return cand
+    if pkg:
+        c = os.path.join(pkg, "openclaw.mjs")
+        if os.access(c, os.X_OK):
+            return c
+        # git-install: <root>/git-install/openclaw-launcher.mjs (sibling of package dir)
+        launcher = os.path.join(os.path.dirname(pkg), "openclaw-launcher.mjs")
+        if os.access(launcher, os.X_OK):
+            return launcher
     for d in os.environ.get("PATH", "").split(os.pathsep):
         c = os.path.join(d, "openclaw")
         if os.access(c, os.X_OK):
@@ -733,7 +843,7 @@ def defer_host_restart(root, reason):
         return None
 
 
-def restart_gateway(prefix, root):
+def restart_gateway(prefix, root, pkg=None):
     """Restart the box's normal way. Returns ('restarted'|'deferred'|'failed', detail)."""
     override = os.environ.get("OC_SQLITECAP_RESTART_CMD")
     if override:
@@ -745,7 +855,7 @@ def restart_gateway(prefix, root):
     if os.environ.get("OPENCLAW_NO_GATEWAY_RESTART") == "1":
         marker = defer_host_restart(root, "OPENCLAW_NO_GATEWAY_RESTART=1")
         return "deferred", "OPENCLAW_NO_GATEWAY_RESTART=1 (marker %s)" % (marker or "NOT WRITABLE")
-    cli = find_openclaw_cli(prefix)
+    cli = find_openclaw_cli(prefix, pkg)
     if cli:
         rc, _o, _e = _run([cli, "gateway", "restart"], timeout=180)
         if rc == 0:
@@ -789,10 +899,17 @@ def gateway_started_before(epoch):
 # --------------------------------------------------------------------------- state
 
 def build_state(args):
-    prefix, how = resolve_prefix(args.prefix)
-    if not prefix or not has_openclaw(prefix):
-        return {"status": "no-openclaw", "prefix": prefix, "prefix_source": how}
-    pkg = os.path.join(prefix, "lib", "node_modules", "openclaw")
+    kind, value, how = resolve_install(getattr(args, "prefix", None), getattr(args, "git_install", None))
+    if not value or (kind == "npm" and not has_openclaw(value)) or (kind == "git" and not has_git_openclaw(value)):
+        return {"status": "no-openclaw", "prefix": value, "prefix_source": how, "install_kind": kind}
+    if kind == "git":
+        pkg = value
+        # ~/.openclaw/git-install/openclaw -> prefix ~/.openclaw (two levels up from pkg:
+        # pkg -> git-install -> .openclaw). resolve_root() derives the same from pkg.
+        prefix = os.path.dirname(os.path.dirname(pkg)) if os.path.basename(os.path.dirname(pkg)) == "git-install" else pkg
+    else:
+        prefix = value
+        pkg = os.path.join(prefix, "lib", "node_modules", "openclaw")
     dist = os.path.join(pkg, "dist")
     with open(os.path.join(pkg, "package.json"), encoding="utf-8") as fh:
         version = json.load(fh).get("version", "unknown")
@@ -800,7 +917,7 @@ def build_state(args):
     agents, agents_how = count_agents(root, args.agents)
     need = budget(agents)
     scan = scan_dist(dist) if os.path.isdir(dist) else {}
-    state = {"prefix": prefix, "prefix_source": how, "package": pkg, "dist": dist, "version": version,
+    state = {"prefix": prefix, "prefix_source": how, "install_kind": kind, "package": pkg, "dist": dist, "version": version,
              "root": root, "agents": agents, "agents_source": agents_how, "needed": need,
              "formula": "fixed %d" % TARGET_CAP, "real_need": real_need(agents),
              "need_over_200": real_need(agents) > TARGET_CAP, "scan": scan,
@@ -836,7 +953,7 @@ def summarize(state):
         return state
     scan = state["scan"]
     need = state["needed"]
-    cli = find_openclaw_cli(state["prefix"])
+    cli = find_openclaw_cli(state["prefix"], state.get("package"))
     state["cli"] = cli
     if state["setting_supported"]:
         cur = setting_value(cli, state["root"])
@@ -882,7 +999,7 @@ def summarize(state):
 
 
 def public(state):
-    keep = ("status", "mode", "version", "prefix", "prefix_source", "root", "agents", "agents_source", "cap",
+    keep = ("status", "mode", "version", "prefix", "prefix_source", "install_kind", "package", "root", "agents", "agents_source", "cap",
             "needed", "formula", "real_need", "need_over_200", "reason", "note", "setting_supported",
             "restart_pending", "result", "values", "patchable", "drift")
     out = {k: state[k] for k in keep if k in state}
@@ -1056,7 +1173,7 @@ def finish_restart(args, state, need, prev, health_url, window, rollback):
         say("applied cap %d; --no-restart given, the gateway keeps the old cap until it restarts" % need)
         _final_json(args, state)
         return 0
-    how, detail = restart_gateway(state["prefix"], state["root"])
+    how, detail = restart_gateway(state["prefix"], state["root"], state.get("package"))
     if how == "deferred":
         say("applied cap %d; restart deferred -- %s" % (need, detail))
         _final_json(args, state)
@@ -1072,7 +1189,7 @@ def finish_restart(args, state, need, prev, health_url, window, rollback):
         say("WARNING: could not restart the gateway (%s)" % detail)
     say("putting the files back and restarting the gateway again")
     restored = rollback()
-    how2, detail2 = restart_gateway(state["prefix"], state["root"])
+    how2, detail2 = restart_gateway(state["prefix"], state["root"], state.get("package"))
     ok2 = False
     if how2 == "restarted":
         ok2, waited2 = wait_healthz(health_url, window)
@@ -1092,7 +1209,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Raise OpenClaw's 64 SQLite store cap (see the file header).")
     ap.add_argument("--check", action="store_true", help="report only; change nothing")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
-    ap.add_argument("--prefix", help="npm prefix the running gateway uses")
+    ap.add_argument("--prefix", help="npm prefix OR git-install package dir the running gateway uses")
+    ap.add_argument("--git-install", help="git-install package dir (or its git-install parent)")
     ap.add_argument("--root", help="OpenClaw state root (agents/, openclaw.json)")
     ap.add_argument("--agents", type=int, help="override the agent count")
     ap.add_argument("--no-restart", action="store_true", help="apply but do not restart the gateway")

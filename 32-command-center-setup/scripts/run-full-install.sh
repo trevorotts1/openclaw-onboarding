@@ -1814,7 +1814,8 @@ cc_route_update_through_canonical_path() {
     # Post-check + manual revert (tier 3 only — tiers 1/2 already health-check +
     # auto-rollback internally via atomic-deploy.sh).
     build_id_mtime=0; [[ -f "$build_id_file" ]] && build_id_mtime="$(_cc_mtime "$build_id_file")"
-    health_code="$(curl -fsS -o /dev/null -w '%{http_code}' "http://localhost:${DASHBOARD_PORT}/api/health" 2>/dev/null || echo "000")"
+    health_code="$(curl -fsS -o /dev/null -w '%{http_code}' "$(cc_health_url)" 2>/dev/null || echo "000")"
+    log "INFO" "phase=6 (update-only): health read $(cc_health_url) -> $health_code"
     # Item 02: a fresh BUILD_ID timestamp is NOT deploy proof. Require the served
     # content to verify against this tree (the oracle cc-start.sh enforces).
     if cc_served_build_current && [[ "$build_id_mtime" -gt "$pull_ts" && "$health_code" == "200" ]]; then
@@ -1863,7 +1864,8 @@ cc_route_update_through_canonical_path() {
   # NOT take the update — it must stamp false, not true, or the stamp lies
   # about the one thing it exists to answer.
   build_id_mtime=0; [[ -f "$build_id_file" ]] && build_id_mtime="$(_cc_mtime "$build_id_file")"
-  health_code="$(curl -fsS -o /dev/null -w '%{http_code}' "http://localhost:${DASHBOARD_PORT}/api/health" 2>/dev/null || echo "000")"
+  health_code="$(curl -fsS -o /dev/null -w '%{http_code}' "$(cc_health_url)" 2>/dev/null || echo "000")"
+  log "INFO" "phase=6 (update-only): health read $(cc_health_url) -> $health_code"
   # Item 02: the timestamp+HTTP verdict alone can no longer declare a fresh build
   # — the content must verify too (a fresh BUILD_ID beside a mismatched or
   # hand-written manifest is exactly the item-02 failure).
@@ -1895,11 +1897,24 @@ cc_route_update_through_canonical_path() {
   return 1
 }
 
+# cc_health_url — the ONE local health address every installer health read uses.
+# Always the numeric loopback on the Command Center port (4000 on Docker, where
+# the container port is 4000): `localhost` can resolve to ::1 first on some
+# boxes, and the public name/hostname reaches the same app through the
+# Cloudflare Access / tenant gate, which answers 403 to a box-local probe while
+# loopback answers 200 — a bare status code with no address named made that
+# failure undiagnosable (canary 2026-12-10: roll recorded cc_health=403 while
+# an independent loopback read returned 200). Every caller logs the exact
+# address it read and the status it got.
+cc_health_url() {
+  printf 'http://127.0.0.1:%s/api/health' "${DASHBOARD_PORT:-4000}"
+}
+
 # cc_live_health_ok — the RUNNING CC answers the repo's existing /api/health
 # with HTTP 200 (curl -f), status "ok", and zero pending migrations (the route
 # reports status=ok only when migrations.pending is empty; 503 on a failed one).
 cc_live_health_ok() {
-  curl -fsS --max-time 10 "http://localhost:${DASHBOARD_PORT}/api/health" 2>/dev/null \
+  curl -fsS --max-time 10 "$(cc_health_url)" 2>/dev/null \
     | python3 -c 'import json,sys
 d=json.load(sys.stdin); m=d.get("migrations") or {}
 sys.exit(0 if d.get("status")=="ok" and m.get("gap")==0 and not m.get("pending") else 1)' 2>/dev/null
@@ -3042,7 +3057,8 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       pm2 save >>"$LOG_FILE" 2>&1 || true
       _ra_health="000"
       for _ in $(seq 1 60); do
-        _ra_health="$(curl -fsS -o /dev/null -w '%{http_code}' "http://localhost:${DASHBOARD_PORT}/api/health" 2>/dev/null || echo "000")"
+        _ra_health="$(curl -fsS -o /dev/null -w '%{http_code}' "$(cc_health_url)" 2>/dev/null || echo "000")"
+        log "INFO" "health read $(cc_health_url) -> $_ra_health"
         [[ "$_ra_health" == "200" ]] && break
         sleep 2
       done
@@ -4022,32 +4038,41 @@ REMOTE_OK=0
 if [[ "$UPDATE_ONLY" == "true" ]]; then
   # Quick health check: the app's own health JSON decides (exit 0 = answering,
   # 1 = not answering, 2 = the check itself could not run), never a status code
-  # fished out of a response with grep (CC-005).
+  # fished out of a response with grep (CC-005). The verdict JSON is kept, not
+  # discarded: its evidence names the exact address read and the HTTP status
+  # answered (empty evidence on a dead port), so the log line below can name
+  # both instead of a bare port.
   _cc_truth_rc=0
-  python3 "$SKILL_DIR/scripts/cc_truth_check.py" http --port "$DASHBOARD_PORT" >/dev/null 2>&1 || _cc_truth_rc=$?
+  _cc_truth_out="$(python3 "$SKILL_DIR/scripts/cc_truth_check.py" http --port "$DASHBOARD_PORT" --host 127.0.0.1 2>/dev/null)" || _cc_truth_rc=$?
+  _cc_truth_json="$(printf '%s' "$_cc_truth_out" | tail -1)"
   case "$_cc_truth_rc" in
     0) LOCAL_OK=1
-       log "INFO" "phase=7 (update-only): dashboard answering on :$DASHBOARD_PORT" ;;
-    1) log "WARN" "phase=7 (update-only): dashboard not answering on :$DASHBOARD_PORT — check: pm2 logs blackceo-command-center" ;;
-    *) log "WARN" "phase=7 (update-only): could not check the dashboard on :$DASHBOARD_PORT — run: python3 $SKILL_DIR/scripts/cc_truth_check.py http --port $DASHBOARD_PORT" ;;
+       log "INFO" "phase=7 (update-only): dashboard answering at $(cc_health_url) — $_cc_truth_json" ;;
+    1) log "WARN" "phase=7 (update-only): dashboard not answering at $(cc_health_url) — $_cc_truth_json; check: pm2 logs blackceo-command-center" ;;
+    *) log "WARN" "phase=7 (update-only): could not check the dashboard at $(cc_health_url) — $_cc_truth_json; run: python3 $SKILL_DIR/scripts/cc_truth_check.py http --port $DASHBOARD_PORT" ;;
   esac
 else
   # Local check (Next.js dev/start server on :4000)
   _cc_truth_rc=0
-  python3 "$SKILL_DIR/scripts/cc_truth_check.py" http --port "$DASHBOARD_PORT" >/dev/null 2>&1 || _cc_truth_rc=$?
+  _cc_truth_out="$(python3 "$SKILL_DIR/scripts/cc_truth_check.py" http --port "$DASHBOARD_PORT" --host 127.0.0.1 2>/dev/null)" || _cc_truth_rc=$?
+  _cc_truth_json="$(printf '%s' "$_cc_truth_out" | tail -1)"
   case "$_cc_truth_rc" in
     0) LOCAL_OK=1
-       log "INFO" "phase=7: local dashboard answering on :$DASHBOARD_PORT" ;;
-    1) log "WARN" "phase=7: local dashboard not answering on :$DASHBOARD_PORT — check pm2 logs blackceo-command-center" ;;
-    *) log "WARN" "phase=7: could not check the local dashboard on :$DASHBOARD_PORT — run: python3 $SKILL_DIR/scripts/cc_truth_check.py http --port $DASHBOARD_PORT" ;;
+       log "INFO" "phase=7: local dashboard answering at $(cc_health_url) — $_cc_truth_json" ;;
+    1) log "WARN" "phase=7: local dashboard not answering at $(cc_health_url) — $_cc_truth_json; check pm2 logs blackceo-command-center" ;;
+    *) log "WARN" "phase=7: could not check the local dashboard at $(cc_health_url) — $_cc_truth_json; run: python3 $SKILL_DIR/scripts/cc_truth_check.py http --port $DASHBOARD_PORT" ;;
   esac
 
   # Remote check (cloudflared tunnel subdomain). 2xx, 302 and 403 all count as
   # "answering": a 403 is a locked dashboard behind Cloudflare Access, which is
-  # up, not down.
+  # up, not down. INFORMATIONAL only — a 403 here (the public name behind the
+  # Access/tenant gate) must never override the loopback verdict above: the
+  # local read is the health decision, and both addresses are named in the log
+  # so a public-name 403 is diagnosable instead of a bare status code.
   REMOTE_URL=$(state_get '.commandCenterUrl')
   if [[ -n "$REMOTE_URL" && "$REMOTE_URL" != "null" && "$REMOTE_URL" != "http://127.0.0.1:4000/" ]]; then
     REMOTE_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$REMOTE_URL" 2>/dev/null || echo "000")
+    log "INFO" "phase=7: health read remote $REMOTE_URL -> $REMOTE_CODE (local $(cc_health_url) is the health decision)"
     if [[ "$REMOTE_CODE" =~ ^2 || "$REMOTE_CODE" == "302" || "$REMOTE_CODE" == "403" ]]; then
       REMOTE_OK=1
       log "INFO" "phase=7: remote dashboard responding $REMOTE_CODE at $REMOTE_URL"
@@ -4093,13 +4118,19 @@ if [[ -z "$ZHE_PROVER" ]]; then
   [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"prover-missing\" | .zheGateCheckedAt = \"$(now_iso)\""
 else
   ZHE_OUT="$(python3 "$ZHE_PROVER" --local "$OC_ROOT" 2>&1)"; ZHE_RC=$?
+  # The install log ($LOG_FILE) always carries the FULL prover output. The roll
+  # job log does not — on failure only the [FAIL]/OVERALL grep below reaches it,
+  # so a prover that dies before its summary (traceback, no [FAIL] line) leaves
+  # the roll log with a bare "prove-zhe rc 1" and no named check (canary
+  # 2026-12-10 VPS phase 7z). The failure branch mirrors the full output.
   printf '%s\n' "$ZHE_OUT" >> "$LOG_FILE"
   if [[ "$ZHE_RC" -eq 0 ]]; then
     log "INFO" "phase=7z zhe-gate: PASS — full ZERO HUMAN EXPERIENCE landed (or box exempt)"
     [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"pass\" | .zheGateCheckedAt = \"$(now_iso)\""
   else
     log "ERROR" "phase=7z zhe-gate: FAIL — a ZHE step did not land (prove-zhe rc=$ZHE_RC)"
-    printf '%s\n' "$ZHE_OUT" | grep -E '\[FAIL\]|OVERALL' | sed 's/^/  [zhe] /'
+    printf '%s\n' "$ZHE_OUT"
+    printf '%s\n' "$ZHE_OUT" | grep -E '\[FAIL\]|OVERALL' | sed 's/^/  [zhe] /' || true
     [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"failed\" | .zheGateRc = $ZHE_RC | .zheGateCheckedAt = \"$(now_iso)\""
     # Blocking BY DEFAULT (Issue #6): ZHE_ENFORCE unset behaves as =1. The only way
     # to reach the FINAL block with a failed ZHE gate is the explicit ZHE_ENFORCE=0
