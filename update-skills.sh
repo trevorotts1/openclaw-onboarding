@@ -4956,10 +4956,13 @@ for dist in found[:1]:
         # numeric + MAX_STORES-ref + alias-ref, and each alias identifier
         # must have exactly one numeric binding in this file. Any miss is
         # REFUSED with the file untouched (all-or-none per file).
+        # C5 count_sites: const def counted separately, never in FORMS;
+        # excluding pats[0] here keeps const-only/refs/guard shapes green.
+        # _vals still records it and the rewrite loop below still raises it.
         accounted = 0
-        for rx in pats:
+        for _i, rx in enumerate(pats):
             for m in rx.finditer(text):
-                accounted += 1
+                if _i: accounted += 1
                 _vals.add(int(m.group(1)))
         for rx in (re.compile(r"maxStores:\s*MAX_STORES\b"),
                    re.compile(r"this\.stores\.values\(\),\s*MAX_STORES\b"),

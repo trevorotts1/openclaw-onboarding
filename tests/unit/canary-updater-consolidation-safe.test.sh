@@ -282,6 +282,122 @@ if printf '%s' "$capout10" | grep -q "CRC=2" && printf '%s' "$capout10" | grep -
   ok "inline unknown-form: REFUSED rc2 untouched"
 else bad "inline unknown-form failed out=$capout10"; fi
 
+echo "== T11 inline cap const-only =="
+prefix11="$WORK/prefix11"
+dist11="$prefix11/lib/node_modules/openclaw/dist"
+mkdir -p "$dist11"
+printf '{"version":"2026.11.8"}' > "$prefix11/lib/node_modules/openclaw/package.json"
+printf 'const MAX_STORES=64;' > "$dist11/shared-worker-host-sqlite-worker-store-const.mjs"
+capout11="$(
+  HOME="$WORK/caphome11"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix11"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout11" | sed 's/^/    /'
+if grep -q 'MAX_STORES=200' "$dist11/shared-worker-host-sqlite-worker-store-const.mjs" && printf '%s' "$capout11" | grep -q "CRC=0"; then
+  ok "inline const-only: MAX_STORES 64 to 200"
+else bad "inline const-only failed file=$(cat "$dist11/shared-worker-host-sqlite-worker-store-const.mjs" 2>/dev/null)"; fi
+
+echo "== T12 inline cap const+refs =="
+prefix12="$WORK/prefix12"
+dist12="$prefix12/lib/node_modules/openclaw/dist"
+mkdir -p "$dist12"
+printf '{"version":"2026.11.8"}' > "$prefix12/lib/node_modules/openclaw/package.json"
+printf 'const MAX_STORES=64;x({maxStores:MAX_STORES});reserveSqliteWorkerClient(this.clients,this.stores.values(),MAX_STORES,c);y({maxPendingOpens:MAX_STORES})' > "$dist12/shared-worker-host-sqlite-worker-store-refs.mjs"
+capout12="$(
+  HOME="$WORK/caphome12"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix12"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout12" | sed 's/^/    /'
+if grep -q 'MAX_STORES=200' "$dist12/shared-worker-host-sqlite-worker-store-refs.mjs" && printf '%s' "$capout12" | grep -q "CRC=0"; then
+  ok "inline const+refs: MAX_STORES 64 to 200"
+else bad "inline const+refs failed file=$(cat "$dist12/shared-worker-host-sqlite-worker-store-refs.mjs" 2>/dev/null)"; fi
+
+echo "== T13 inline cap const+guard =="
+prefix13="$WORK/prefix13"
+dist13="$prefix13/lib/node_modules/openclaw/dist"
+mkdir -p "$dist13"
+printf '{"version":"2026.11.8"}' > "$prefix13/lib/node_modules/openclaw/package.json"
+printf 'const MAX_STORES=64;if(this.clients.size>=MAX_STORES){}' > "$dist13/shared-worker-host-sqlite-worker-store-guard.mjs"
+capout13="$(
+  HOME="$WORK/caphome13"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix13"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout13" | sed 's/^/    /'
+if grep -q 'MAX_STORES=200' "$dist13/shared-worker-host-sqlite-worker-store-guard.mjs" && printf '%s' "$capout13" | grep -q "CRC=0"; then
+  ok "inline const+guard: MAX_STORES 64 to 200"
+else bad "inline const+guard failed file=$(cat "$dist13/shared-worker-host-sqlite-worker-store-guard.mjs" 2>/dev/null)"; fi
+
+echo "== T14 inline cap mixed literal+alias =="
+prefix14="$WORK/prefix14"
+dist14="$prefix14/lib/node_modules/openclaw/dist"
+mkdir -p "$dist14"
+printf '{"version":"2026.11.8"}' > "$prefix14/lib/node_modules/openclaw/package.json"
+printf 'var yF=64;x({maxStores:64});reserveSqliteWorkerClient(this.clients,this.stores.values(),yF,c);y({maxPendingOpens:yF})' > "$dist14/shared-worker-host-sqlite-worker-store-mixed.mjs"
+capout14="$(
+  HOME="$WORK/caphome14"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix14"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout14" | sed 's/^/    /'
+if grep -q 'yF=200' "$dist14/shared-worker-host-sqlite-worker-store-mixed.mjs" && grep -q 'maxStores:200' "$dist14/shared-worker-host-sqlite-worker-store-mixed.mjs" && printf '%s' "$capout14" | grep -q "CRC=0"; then
+  ok "inline mixed: literal+alias 64 to 200"
+else bad "inline mixed failed file=$(cat "$dist14/shared-worker-host-sqlite-worker-store-mixed.mjs" 2>/dev/null)"; fi
+
+echo "== T15 inline cap already-200 alias untouched =="
+prefix15="$WORK/prefix15"
+dist15="$prefix15/lib/node_modules/openclaw/dist"
+mkdir -p "$dist15"
+printf '{"version":"2026.11.8"}' > "$prefix15/lib/node_modules/openclaw/package.json"
+printf 'var yF=200;x({maxStores:yF})' > "$dist15/shared-worker-host-sqlite-worker-store-200.mjs"
+cp "$dist15/shared-worker-host-sqlite-worker-store-200.mjs" "$WORK/already200-before.mjs"
+capout15="$(
+  HOME="$WORK/caphome15"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix15"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout15" | sed 's/^/    /'
+if printf '%s' "$capout15" | grep -q "CRC=0" && cmp -s "$WORK/already200-before.mjs" "$dist15/shared-worker-host-sqlite-worker-store-200.mjs"; then
+  ok "inline already-200 alias: untouched crc0"
+else bad "inline already-200 failed out=$capout15"; fi
+
+echo "== T16 inline cap duplicate-binding refused =="
+prefix16="$WORK/prefix16"
+dist16="$prefix16/lib/node_modules/openclaw/dist"
+mkdir -p "$dist16"
+printf '{"version":"2026.11.8"}' > "$prefix16/lib/node_modules/openclaw/package.json"
+printf 'var yF=64;var yF=64;x({maxStores:yF})' > "$dist16/shared-worker-host-sqlite-worker-store-dup.mjs"
+cp "$dist16/shared-worker-host-sqlite-worker-store-dup.mjs" "$WORK/dup-before.mjs"
+capout16="$(
+  HOME="$WORK/caphome16"; export HOME
+  OC_SQLITECAP_PREFIX="$prefix16"
+  export OC_SQLITECAP_PREFIX
+  mkdir -p "$HOME/.openclaw"
+  source "$WORK/gate.inc"
+  _oc_apply_store_cap_inline "$HOME/.openclaw"; echo "CRC=$?"
+)" 2>&1
+echo "$capout16" | sed 's/^/    /'
+if printf '%s' "$capout16" | grep -q "CRC=2" && printf '%s' "$capout16" | grep -q "REFUSED" && cmp -s "$WORK/dup-before.mjs" "$dist16/shared-worker-host-sqlite-worker-store-dup.mjs"; then
+  ok "inline duplicate-binding: REFUSED rc2 untouched"
+else bad "inline duplicate-binding failed out=$capout16"; fi
+
 echo ""
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
