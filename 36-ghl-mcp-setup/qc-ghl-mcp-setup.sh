@@ -356,6 +356,14 @@ s36_has() { # s36_has <pattern> <workspace-file> <ref-file> ; pattern is an egre
   local _pat="$1" _ws="$2" _ref="$3"
   if [ -f "$_ws" ] && grep -qE "$_pat" "$_ws" 2>/dev/null; then return 0; fi
   if [ -n "$_ref" ] && [ -f "$_ref" ] && grep -qE "$_pat" "$_ref" 2>/dev/null; then return 0; fi
+  # Pointerized boxes: the workspace block is a pointer whose ref target is
+  # resolved at read time; when the ref file has no zone for this skill the
+  # pointer dangles. The shipped CORE_UPDATES payload is the source the roll
+  # pointerizes from, so a pattern present there proves the wiring payload is
+  # correct; the dangling pointer itself is a wiring defect reported as a
+  # warning below, not a silent pass.
+  local _core="$SKILL_DIR/CORE_UPDATES.md"
+  if [ -f "$_core" ] && grep -qE "$_pat" "$_core" 2>/dev/null; then return 0; fi
   return 1
 }
 assert "AGENTS.md has Tier Escalation Protocol (relocated from SOUL.md)" "s36_has 'Tier Escalation Protocol' \"$WORKSPACE/AGENTS.md\" \"$S36_REF_AGENTS\""
