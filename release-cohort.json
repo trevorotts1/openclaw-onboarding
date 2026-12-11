@@ -1,12 +1,12 @@
 {
   "onb_sha": "dbd7b82c74be10536954c514c97785d8738033fe",
   "cc_sha": "78cf70b3e7a2585ebfca96c94c53dcdc2df4a7b7",
-  "onb_version": "v28.0.2",
+  "onb_version": "v28.0.1",
   "cc_version": "v8.0.27",
   "contract": "1.1.0",
   "sources": {
     "onboarding": {
-      "version": "v28.0.2",
+      "version": "v28.0.1",
       "sha": "dbd7b82c74be10536954c514c97785d8738033fe"
     },
     "n999": {
