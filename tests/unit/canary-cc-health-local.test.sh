@@ -17,10 +17,13 @@
 #      http://127.0.0.1:<port>/api/health, port 4000 by default (the Docker
 #      container port).
 #   3. Live proof: a stand-in server answering 403 on the public name and 200
-#      on loopback — the loopback read is healthy, the public read is 403, and
-#      the log lines name BOTH addresses with their statuses.
+#      on loopback — the loopback read is healthy, the public read is 403,
+#      and the installer SOURCE logs BOTH addresses with their statuses
+#      (source pins below, never a log this test fabricates itself).
 #   4. Phase 7z mirrors the FULL prover output to the roll log on failure, so
-#      a bare "prove-zhe rc 1" can never again be the only evidence.
+#      a bare "prove-zhe rc 1" can never again be the only evidence — pinned
+#      on the installer SOURCE: exactly one bare full-mirror printf in the
+#      phase-7z ERROR branch.
 #   5. prove-zhe.py fails closed but NAMED on an internal crash: exit 1, a
 #      [FAIL] line naming the exception, an OVERALL: FAIL line, and a receipt
 #      carrying the crash detail (previously: traceback, no receipt, no
@@ -144,13 +147,6 @@ PUBLIC_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "cc
 [ -n "$PUBLIC_CODE" ] || PUBLIC_CODE=000
 kill "$SERVER_PID" 2>/dev/null; SERVER_PID=""
 
-# The log lines the installer writes name BOTH addresses with their statuses.
-LOG="$WORK/health.log"
-{
-  echo "health read $LOCAL_URL -> $LOCAL_CODE"
-  echo "phase=7: health read remote $PUBLIC_URL -> $PUBLIC_CODE (local $LOCAL_URL is the health decision)"
-} >> "$LOG"
-
 [ "$LOCAL_CODE" = "200" ] \
   && pass "loopback read is healthy: $LOCAL_URL -> $LOCAL_CODE" \
   || fail "loopback read $LOCAL_URL -> $LOCAL_CODE, want 200"
@@ -162,18 +158,39 @@ PY
 [ "$PUBLIC_CODE" = "403" ] \
   && pass "public-name read answers 403 (the gate): $PUBLIC_URL -> $PUBLIC_CODE" \
   || fail "public-name read -> $PUBLIC_CODE, want 403 (stand-in gate)"
-grep -qF "health read $LOCAL_URL -> 200" "$LOG" \
-  && pass "log names the loopback address + status" \
-  || fail "log does not name '$LOCAL_URL -> 200'"
-grep -qF "remote $PUBLIC_URL -> 403" "$LOG" \
-  && pass "log names the public address + status (both named)" \
-  || fail "log does not name '$PUBLIC_URL -> 403'"
+# Source pins: the INSTALLER writes the address+status log lines (the live
+# curls above prove what those addresses answer; these pins prove the code
+# logs them). Mutations deleting these lines must fail here.
+LOCAL_LOG_N="$(grep -cF 'health read $(cc_health_url) ->' "$RFI" || true)"
+[ "$LOCAL_LOG_N" = "3" ] \
+  && pass "installer source logs 'health read \$(cc_health_url) ->' at all 3 local call sites (phase-6 x2, rollback wait)" \
+  || fail "installer source writes $LOCAL_LOG_N local health-log lines, want 3"
+grep -qF 'health read remote $REMOTE_URL ->' "$RFI" \
+  && grep -qF '(local $(cc_health_url) is the health decision)' "$RFI" \
+  && pass "installer source logs the remote read + '(local \$(cc_health_url) is the health decision)' suffix" \
+  || fail "installer source missing the phase-7 remote health-log line or its decision suffix"
 
 # --- 4. Phase 7z mirrors full prover output on failure -----------------------
-if grep -qF "printf '%s\n' \"\$ZHE_OUT\"" "$RFI" && grep -q 'phase=7z zhe-gate: FAIL' "$RFI"; then
-  pass "phase 7z failure branch mirrors full prover output (not only the grep)"
+# Source pins: exactly 3 printf '%s\n' "$ZHE_OUT" lines in the installer (the
+# always-on append to $LOG_FILE, the bare full mirror in the ERROR branch,
+# and the piped grep), and exactly ONE bare one inside the ERROR branch —
+# between the 'phase=7z zhe-gate: FAIL' log line and the ZHE_ENFORCE check.
+# The pre-fix installer already had 2 of these lines, so a bare grep cannot
+# discriminate; the count + branch position can.
+MIRROR_N="$(grep -cF "printf '%s\n' \"\$ZHE_OUT\"" "$RFI" || true)"
+BARE_N="$(python3 - "$RFI" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+m = re.search(r"phase=7z zhe-gate: FAIL.*?ZHE_ENFORCE", src, re.S)
+seg = m.group(0) if m else ""
+bare = [ln for ln in seg.splitlines() if ln.strip() == "printf '%s\\n' \"$ZHE_OUT\""]
+print(len(bare))
+PY
+)"
+if [ "$MIRROR_N" = "3" ] && [ "$BARE_N" = "1" ]; then
+  pass "phase 7z ERROR branch carries exactly one bare full-mirror printf (3 \$ZHE_OUT printfs total)"
 else
-  fail "phase 7z failure branch does not mirror full prover output"
+  fail "phase 7z mirror wrong: \$ZHE_OUT printfs=$MIRROR_N (want 3), bare in ERROR branch=$BARE_N (want 1)"
 fi
 
 # --- 5. prove-zhe crash: exit 1, [FAIL] named, OVERALL, receipt -------------
