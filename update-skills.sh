@@ -2258,10 +2258,24 @@ if not pattern.search(original):
     sys.exit(1)
 candidate = re.sub(r'\n{3,}', '\n\n', pattern.sub("", original)) + flag
 date = re.compile(r'((?:update-skills\.sh|update applied) on )\d{4}-\d{2}-\d{2}')
-# Blank-line runs are not content: the strip/append pair leaves one blank line
-# before the notice the first time and two afterwards, and that alone must not
-# count as a change.
-norm = lambda t: re.sub(r'\n{3,}', '\n\n', date.sub(r'\1DATE', t))
+# canary-r4 G6: the "What changed" block is pass-volatile at the SAME version.
+# Pass 1 (previous version -> new) stamps the releases-since list, the changed
+# skills and the new-skills csv; pass 2 (stamp already current, old==new)
+# stamps none of them. Treating that as a change rewrote canonical AGENTS.md
+# and sent every department copy back out for BACKUP+COPY (Monique pass 2).
+# Ignore the skills csv value, the whole summary block between that line and
+# the next "### How to process" heading, and the trailing "Skills activated:"
+# list. The version itself (heading + "- Onboarding version:") still counts,
+# so a real version change still reports changed.
+_skills_line = re.compile(r'(?m)^(- New skills installed \(require ACTIVATION \+ GATE\):)[^\n]*')
+_summary_blk = re.compile(r'(?m)^(- New skills installed[^\n]*\n)(?:.*\n)*?(?=\n### How to process)')
+_activated = re.compile(r'(Skills activated: )[^.\n]*(\.)')
+def norm(t):
+    t = date.sub(r'\1DATE', t)
+    t = _skills_line.sub(r'\1X', t)
+    t = _summary_blk.sub(r'\1', t)
+    t = _activated.sub(r'\1X\2', t)
+    return re.sub(r'\n{3,}', '\n\n', t)
 sys.exit(0 if norm(candidate) == norm(original) else 1)
 PYEOF
 }
@@ -3430,6 +3444,26 @@ PYEOF
       esac
       if [ -z "$TARGET_HASH" ]; then
         continue
+      fi
+
+      # canary-r4 G6: identical real files skip ENTIRELY -- no prune, no
+      # backup, no copy. The backlog prune below still runs for every
+      # non-identical branch (symlink, divergent, absent): a role folder
+      # whose AGENTS.md was deleted (U053) still carries thousands of
+      # backups and takes the absent path, so it must still be bounded.
+      # A backup written further down prunes again, so a divergent set
+      # still lands on exactly $UNIFY_BAK_KEEP.
+      if [ -f "$LINKPATH" ] && [ ! -L "$LINKPATH" ]; then
+        local _CUR_HASH_EARLY
+        _CUR_HASH_EARLY="$(_lsc_sha256 "$LINKPATH")"
+        if [ -n "$_CUR_HASH_EARLY" ] && [ "$_CUR_HASH_EARLY" = "$TARGET_HASH" ]; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
+        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
       fi
 
       # BACKLOG PRUNE. Bound this target's existing .bak-unify set on EVERY
@@ -4627,11 +4661,17 @@ _oc_receipt_path() {
   printf '%s/workspace/.core-company-convert.receipt.json' "$(_oc_root_dir)"
 }
 
-# _oc_retired_ids: ids the convert receipt records as retired AND done
-# (row shape {"id": ..., "done": bool, ...}; materialize-dept-agents.sh
-# blocks a row on the id alone, this gate requires done so a half-folded
-# agent that the converter RESTORED still counts as a loss when it vanishes).
-# Prints a comma list, or nothing when there is no receipt / no python3.
+# _oc_retired_ids: ids the convert receipt records as planned retirements.
+# _fold_one flushes the row ({"id","entry","head"}) BEFORE removing the agent
+# and flips done=true only after the delete proves out, so a run killed or
+# failed mid-fold (phase=convert, completed=false -- Monique roll-4) leaves
+# already-gone agents as done=false rows. A done=true-only gate counted
+# those converter folds as IDENTITY LOSS (rc=78) on Docker. A row excuses a
+# loss only when it records the planned fold (entry+head present) and was
+# not restored (_restore_fold sets restored=true and puts the entry back);
+# a bare id-only row is not evidence. gone-but-live-now rows healed done=true
+# by a later convert run qualify the same way. Prints a comma list, or
+# nothing when there is no receipt / no python3.
 _oc_retired_ids() {
   local _rc_file py out rc
   _rc_file="$(_oc_receipt_path)"
@@ -4649,7 +4689,13 @@ ids = set()
 rows = rec.get('retired') if isinstance(rec, dict) else None
 if isinstance(rows, list):
     for row in rows:
-        if isinstance(row, dict) and row.get('id') and row.get('done'):
+        if not isinstance(row, dict) or not row.get('id'):
+            continue
+        if row.get('restored'):
+            continue
+        if row.get('done'):
+            ids.add(str(row['id']).strip().lower())
+        elif isinstance(row.get('entry'), dict) and row.get('head'):
             ids.add(str(row['id']).strip().lower())
 print(','.join(sorted(ids)))
 PYEOF
@@ -4945,6 +4991,15 @@ PYEOF
   rm -f "$py"
   [ "$rc" -eq 0 ] && printf '%s' "$out"
   return 0
+}
+
+# _oc_parity_refused_marker <openclaw.json>: true when the registry-parity
+# refusal marker written by _registry_parity_refuse is present next to the
+# config. G4 (rerun3 items 4+7): the updater must not run the
+# Docker recreate/restart proof into a known-bad registry.
+_oc_parity_refused_marker() {
+  local _cfg="$1"
+  [ -n "$_cfg" ] && [ -f "$(dirname "$_cfg")/.openclaw-registry-parity-refused" ]
 }
 
 # _oc_guard_before_registration: C2 (b) guard run immediately BEFORE any step
@@ -5343,7 +5398,20 @@ registry_parity_gate() {
   if [ "$phase" = "post" ]; then
     local _fr_ids="" _fr_id _fr_ifs _fr_live_n=0
     _fr_ids="$(_oc_retired_ids)"
-    if [ -z "$_fr_ids" ] && [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then _fr_ids="$_REGISTRY_PARITY_PRE_RETIRED"; fi
+    local _fr_journal=""
+    _fr_journal="$(_oc_journal_deleted_ids)"
+    if [ -n "$_fr_journal" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_fr_journal";
+      else _fr_ids="$_fr_ids,$_fr_journal"; fi
+    fi
+    if [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_REGISTRY_PARITY_PRE_RETIRED";
+      else _fr_ids="$_fr_ids,$_REGISTRY_PARITY_PRE_RETIRED"; fi
+    fi
+    if [ -n "${_OC_JOURNAL_DELETED_IDS:-}" ]; then
+      if [ -z "$_fr_ids" ]; then _fr_ids="$_OC_JOURNAL_DELETED_IDS";
+      else _fr_ids="$_fr_ids,$_OC_JOURNAL_DELETED_IDS"; fi
+    fi
     _fr_ifs="$IFS"; IFS=','
     for _fr_id in $dirnames; do
       IFS="$_fr_ifs"; [ -z "$_fr_id" ] && continue
@@ -5381,15 +5449,27 @@ registry_parity_gate() {
     return 0
   fi
 
-  # C2: ids the converter retired (receipt, done) are expected absences --
-  # re-read at 'post' so retirements DURING this run count too. Count check
-  # compares against the pre count minus those expected retirements.
+  # C2/G3: ids the converter recorded as planned retirements (receipt rows
+  # with entry+head, done or not-yet-done mid-fold) and ids the deletion
+  # journal records are expected absences -- re-read at 'post' so
+  # retirements DURING this run count too. Count check compares against
+  # the pre count minus those expected retirements.
   local _expected_gone=""
   _expected_gone="$(_oc_retired_ids)"
+  local _journal_gone=""
+  _journal_gone="$(_oc_journal_deleted_ids)"
+  if [ -n "$_journal_gone" ]; then
+    if [ -z "$_expected_gone" ]; then _expected_gone="$_journal_gone";
+    else _expected_gone="$_expected_gone,$_journal_gone"; fi
+  fi
   local _OcExpectedCount="$_REGISTRY_PARITY_PRE_COUNT"
   if [ -n "${_REGISTRY_PARITY_PRE_RETIRED:-}" ]; then
     if [ -z "$_expected_gone" ]; then _expected_gone="$_REGISTRY_PARITY_PRE_RETIRED";
     else _expected_gone="$_expected_gone,$_REGISTRY_PARITY_PRE_RETIRED"; fi
+  fi
+  if [ -n "${_OC_JOURNAL_DELETED_IDS:-}" ]; then
+    if [ -z "$_expected_gone" ]; then _expected_gone="$_OC_JOURNAL_DELETED_IDS";
+    else _expected_gone="$_expected_gone,$_OC_JOURNAL_DELETED_IDS"; fi
   fi
   if [ -n "$_expected_gone" ]; then
     local _eg_pre_n=0 _eg_id _eg_save_ifs
@@ -15565,7 +15645,14 @@ except Exception:
         echo "  ⚠ Cannot write the host-restart marker ($_GW_MARKER) — restart on the host: openclaw gateway restart"
       fi
     }
-    if [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
+    # G4 (rerun3 items 4+7): never run the Docker recreate/restart proof
+    # while the registry-parity refusal marker is present -- recreating
+    # into a known-bad registry resurrects stale .bak entries and crashes
+    # the gateway on boot. Defer with the named reason instead.
+    if _oc_parity_refused_marker "$OC_JSON"; then
+      echo "  ⏸ [registry-parity] Docker recreate/restart proof SKIPPED: registry-parity refusal marker present ($(dirname "$OC_JSON")/.openclaw-registry-parity-refused) — refusing to restart into a known-bad registry (G4 rerun3 items 4+7)"
+      _gw_defer_restart "registry-parity refusal marker present — Docker recreate/restart proof skipped (G4)"
+    elif [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
       _gw_defer_restart "running inside a container — host supervises the gateway"
     elif [ "${OPENCLAW_NO_GATEWAY_RESTART:-0}" = "1" ]; then
       _gw_defer_restart "OPENCLAW_NO_GATEWAY_RESTART=1"

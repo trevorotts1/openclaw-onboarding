@@ -62,7 +62,7 @@ extract_function() {
     p && $0 == "}" { exit }
   ' "$INNER"
 }
-FUNCS="oc_registry_snapshot oc_registry_dir_count oc_registry_parity_check"
+FUNCS="oc_registry_snapshot oc_registry_dir_count oc_retired_ids oc_journal_deleted_ids oc_registry_parity_check"
 GATE="$WORK/gate.inc"
 : > "$GATE"
 for fn in $FUNCS; do

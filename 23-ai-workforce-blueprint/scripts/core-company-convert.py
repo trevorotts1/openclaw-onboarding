@@ -114,6 +114,12 @@ def _env_seconds(name, default, floor):
 DELETE_TIMEOUT_SECONDS = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120, 0.05)
 DELETE_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60, 0.05)
 DELETE_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2, 0.05)
+# G5 (roll-4 item 5): mid-restart the gateway answers nothing for minutes.
+# Each agents-list CLI call can itself burn 30s, so the delete-poll budget
+# above is consumed by 2 unreadable reads. Wait bounded for readability
+# before folds and inside delete confirmation; fail honestly named after.
+GATEWAY_WAIT_SECONDS = _env_seconds("OC_CONVERT_GATEWAY_WAIT_SECONDS", 300, 0.05)
+GATEWAY_WAIT_INTERVAL = _env_seconds("OC_CONVERT_GATEWAY_WAIT_INTERVAL", 5, 0.05)
 
 
 class Refused(Exception):
@@ -394,6 +400,24 @@ def _ceo_tools_only(before, after):
             return False
     return True
 
+def _additive_only(before, after):
+    """True when ``after`` only ADDS keys/values to ``before``, never changes one.
+
+    Recursive: dicts recurse key-by-key; lists must be deep-equal (no
+    element added/removed/changed); scalars must be deep-equal. A key
+    present before must survive with an equal (or recursively additive)
+    value; a brand-new key may hold anything the gateway materialized.
+    """
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in before:
+            if key not in after:
+                return False
+            if not _additive_only(before[key], after[key]):
+                return False
+        return True
+    return before == after
+
+
 def _gateway_channels_only(before, after):
     """True when the only ``channels`` change is the gateway's own materialization.
 
@@ -401,36 +425,35 @@ def _gateway_channels_only(before, after):
     the channels section during a convert run (telegram account defaults
     materialize into openclaw.json), and the whole-file proof failed every
     run with ``settings section changed: channels`` — then the caller
-    restored the before-bytes over the gateway's write. The gateway is the
-    owner of this section, so a change is accepted only when every key that
-    existed before survives deep-equal and the accounts object gains at
-    most the materialized defaults (``defaultAccount`` and
-    ``telegram.mediaMaxMb``): existing values never change or vanish, and a
-    real user edit (a changed or deleted value) still fails the proof.
+    restored the before-bytes over the gateway's write.
+
+    G5 (roll-4 item 5, live=55 expected=26): F5's proof allowed only
+    top-level ``telegram.defaultAccount``/``mediaMaxMb``. The real gateway
+    materializes the whole nested account shape instead (repo-proven in
+    ``configure-operator-telegram.sh`` / ``diagnose-telegram-config.sh``):
+    ``accounts.default.{botToken,allowFrom,dmPolicy,mediaMaxMb}`` copied
+    from the legacy top-level telegram fields, ``defaultAccount``,
+    ``mediaMaxMb``, ``streaming``/``network`` channel defaults. F5 rejected
+    every ``accounts.*`` addition, so Monique still failed identically.
+
+    The gateway owns this section, so the proof is now: every value that
+    existed before survives (deep-equal, or recursively additive inside a
+    dict the gateway extended); the gateway may only ADD keys at any depth
+    under ``channels``. A changed scalar (``enabled`` flip), a deleted key
+    or section, or a changed list element is a real hand edit and still
+    fails — F5's adversarial cases (section delete, enabled flip) preserved.
+    ponytail: additive-only at any depth, no per-field allowlist; ceiling
+    is a NEW top-level channel the gateway invents mid-run being accepted
+    as churn — acceptable, the gateway is the section owner, and a hand
+    edit that only adds a whole channel is indistinguishable from it.
     """
     b = before.get("channels") if isinstance(before.get("channels"), dict) else {}
     a = after.get("channels") if isinstance(after.get("channels"), dict) else {}
     if not isinstance(before.get("channels"), dict) and not isinstance(after.get("channels"), dict):
         return before.get("channels") == after.get("channels")
-    for key in set(b) | set(a):
-        if key == "telegram":
-            continue
-        if b.get(key) != a.get(key):
-            return False
-    b_tg = b.get("telegram") if isinstance(b.get("telegram"), dict) else {}
-    a_tg = a.get("telegram") if isinstance(a.get("telegram"), dict) else {}
-    if not isinstance(a.get("telegram"), dict):
+    if not isinstance(after.get("channels"), dict):
         return False
-    for key in set(b_tg) | set(a_tg):
-        if key in ("defaultAccount", "mediaMaxMb"):
-            continue
-        if b_tg.get(key) != a_tg.get(key):
-            return False
-    if "defaultAccount" in b_tg and b_tg.get("defaultAccount") != a_tg.get("defaultAccount"):
-        return False
-    if "mediaMaxMb" in b_tg and b_tg.get("mediaMaxMb") != a_tg.get("mediaMaxMb"):
-        return False
-    return True
+    return _additive_only(b, a)
 
 
 def _prove_settings(before, after, allowed_ids):
@@ -989,6 +1012,124 @@ def _proof_heads(box, state, plan=None):
     return True, "heads complete"
 
 
+def _is_lagging_copy(mine, ref):
+    """True when ``mine`` is an older revision of the shared core copy.
+
+    A lagging copy is the canonical core truncated at an older point: a
+    strict prefix of the CEO bytes, or the core minus trailing whitespace.
+    Anything else is divergent custom content and is never healed over.
+    """
+    if not mine or mine == ref:
+        return False
+    if ref.startswith(mine):
+        return True
+    stripped = mine.rstrip()
+    return bool(stripped) and ref.rstrip().startswith(stripped)
+
+
+def _heal_stale_shared_copies(box, state):
+    """Refresh lagging head shared copies from the CEO core (G2 self-heal).
+
+    F2 (#4377) accepted a head whose ``workspace`` copy resolves to the CEO
+    core while its ``agentDir`` stub lags. Roll 4 (Mac blackceomacmini)
+    showed the remaining shape still blocking CONSOLIDATED forever:
+    ``dept-creative-media/AGENTS.md`` -- the head's department-folder
+    ``workspace`` copy itself is a lagging older revision of the core, so
+    F2's workspace shortcut never fires and the proof reads the lagging
+    workspace bytes. The create-only ``_ensure_head_folder`` only fills
+    missing/empty ``agentDir`` copies, so nothing ever refreshed it.
+
+    A lagging copy (see ``_is_lagging_copy``) in either the workspace or
+    the agentDir is rewritten from the CEO/workspace core, the heal is
+    recorded under ``heads_healed`` in the receipt (agent id, file, sha256
+    of the refreshed bytes), and the refreshed path joins ``files_moved``
+    accounting. Divergent custom content is never touched -- including a
+    symlink to divergent content, which stays a proof failure (F2's
+    adversarial property). Returns the list of healed rows.
+    """
+    cfg = box.cfg()
+    rows = plan_roster(state, cfg)
+    if rows is None:
+        return []
+    heads = rows.get("heads", []) + rows.get("custom_heads", [])
+    ceo_ws, template = _shared_reference(box)
+    canonical = template or (box.agents / CEO_ID)
+    depts_root = departments_root(box, state)
+    receipt = {}
+    healed = []
+    healed_by_id = {}
+    try:
+        receipt = box.rc()
+    except Exception:  # noqa: BLE001 - heal still applies without a receipt
+        receipt = {}
+    moved_paths = []
+    for head in heads:
+        agent_id = str(head.get("id") or "")
+        entry = _entry(cfg, agent_id)
+        if not isinstance(entry, dict):
+            continue
+        workspace = Path(str(entry.get("workspace") or ""))
+        agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
+        if not workspace.is_dir() or not agent_dir.is_dir():
+            continue
+        for name in SHARED_FILES:
+            ref = None
+            for source in (ceo_ws, canonical):
+                if source is not None and (source / name).is_file():
+                    ref = (source / name).read_bytes()
+                    break
+            if ref is None:
+                continue
+            for target in (workspace / name, agent_dir / name):
+                if target.is_symlink() or not target.is_file():
+                    continue
+                try:
+                    mine = target.read_bytes()
+                except OSError:
+                    continue
+                if mine == ref or not _is_lagging_copy(mine, ref):
+                    continue
+                try:
+                    target.write_bytes(ref)
+                except OSError:
+                    continue
+                digest = hashlib.sha256(ref).hexdigest()
+                row = healed_by_id.get(agent_id)
+                if row is None:
+                    row = {"id": agent_id, "files": {}}
+                    healed_by_id[agent_id] = row
+                    healed.append(row)
+                row["files"][name] = digest
+                moved_paths.append(str(target))
+    if healed:
+        existing = receipt.get("heads_healed")
+        merged = {}
+        if isinstance(existing, list):
+            for row in existing:
+                if isinstance(row, dict) and row.get("id"):
+                    merged[str(row["id"])] = row
+        for row in healed:
+            prior = merged.get(str(row["id"]))
+            if isinstance(prior, dict):
+                files = prior.get("files") if isinstance(prior.get("files"), dict) else {}
+                files.update(row["files"])
+                prior["files"] = files
+            else:
+                merged[str(row["id"])] = row
+        receipt["heads_healed"] = list(merged.values())
+        if moved_paths:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, moved_paths, depts_root, box.agents))
+        try:
+            flush_receipt(box, receipt)
+        except Exception:  # noqa: BLE001 - recorded best-effort; proof decides
+            pass
+        for row in healed:
+            print("%s heads heal: refreshed %s shared copy from CEO core: %s"
+                  % (P, row["id"], ", ".join(sorted(row["files"]))))
+    return healed
+
+
 def _proof_gateway_health(box, state):
     exe = _openclaw()
     if not exe:
@@ -1174,6 +1315,10 @@ def retire_proofs(box, state):
     A box with 100 old sessions and one agent busy 5 minutes ago folds every
     other agent; only that one agent is left as retire-pending.
     """
+    # G2: refresh lagging head shared copies before proving, so a stale
+    # revision never blocks the retire proofs forever. Divergent content
+    # is untouched and still fails the proof below.
+    _heal_stale_shared_copies(box, state)
     proofs = {
         "heads-complete": _proof_heads(box, state),
         "gateway-health": _proof_gateway_health(box, state),
@@ -1245,6 +1390,38 @@ def _journal_clear(box, agent_ids):
         con.close()
 
 
+def _scrub_retired_from_backups(box, agent_ids):
+    """G4 (rerun3 items 4+7): drop retired ids from every restorable config copy.
+
+    OpenClaw's size-drop recovery restores openclaw.json.bak over the live
+    config when the live file shrinks vs openclaw.json.last-good, and the
+    gateway then refuses to start while a restored entry names a deleted
+    agent. The fold step must scrub the same ids from .bak and .last-good
+    in the same transaction as the retirement. Absent/unparsable copies are
+    left alone (nothing restorable to fix). Returns scrubbed ids.
+    """
+    wanted = {str(a).strip().lower() for a in agent_ids if str(a).strip()}
+    if not wanted:
+        return []
+    scrubbed = []
+    for suffix in (".bak", ".last-good"):
+        path = Path(str(box.config) + suffix)
+        if not path.is_file():
+            continue
+        try:
+            cfg = load_config_strict(path)
+        except ValueError:
+            continue
+        hit = [a for a in wanted if _entry(cfg, a) is not None]
+        if not hit:
+            continue
+        for agent_id in hit:
+            _del_entry(cfg, agent_id)
+        _write_json(path, cfg, sort_keys=False)
+        scrubbed.extend(hit)
+    return sorted(set(scrubbed))
+
+
 def _journal_finish_retirement(box, agent_id):
     """Finish retirement for one folded agent: drop its journal row."""
     hit = _journal_clear(box, [agent_id])
@@ -1277,9 +1454,32 @@ def _repair_retiring_for_live(box):
                 _del_entry(cfg, agent_id)
             return True
         _config_write(box, strip)
+        # G4: same step -- restorable copies must not resurrect them either.
+        _scrub_retired_from_backups(box, finish)
         removed = list(finish)
     cleared = _journal_clear(box, conflicts)
     return removed, cleared
+
+
+def _wait_gateway_readable():
+    """Poll ``agents list`` until readable or GATEWAY_WAIT_SECONDS elapses.
+
+    G5 (roll-4 item 5): the second converter call in a run hit a gateway
+    mid-restart (``OpenClaw took too long to respond``) and failed the fold
+    at once. Returns (agents_map_or_None, detail). None after the full
+    bounded wait means honestly unreadable — callers fail named, never
+    fold blind on a guess.
+    """
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    last = "gateway list unreadable"
+    while True:
+        agents = _gateway_agents()
+        if agents is not None:
+            return agents, ""
+        if time.monotonic() >= deadline:
+            return None, last
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
 
 
 def gateway_delete(agent_id):
@@ -1313,8 +1513,17 @@ def gateway_delete(agent_id):
     if code == 0:
         return True, (out or "agents.delete")[-300:]
     detail = (out or "agents.delete")[-300:]
+    # G5: a mid-restart gateway burns the whole DELETE_POLL budget on
+    # unreadable reads (each list call can take 30s). Wait bounded for
+    # readability first; an unreadable-after-timeout fails honestly named.
+    agents, wait_why = _wait_gateway_readable()
+    if agents is None:
+        return False, "gateway list unreadable after %ds wait; last error: %s" % (
+            int(GATEWAY_WAIT_SECONDS), detail)
+    if agent_id not in agents:
+        return True, "delete confirmed by agents list after %s" % detail
     deadline = time.monotonic() + DELETE_POLL_SECONDS
-    last = detail
+    last = "still on the gateway list; last error: %s" % detail
     while True:
         agents = _gateway_agents()
         if agents is not None:
@@ -1657,6 +1866,9 @@ def _ensure_head_folder(box, row, shared_src):
             mine.write_bytes((shared_src / name).read_bytes())
 
 
+_CUSTOM_HEAD_SKIPPED = ["<custom-head-skipped>"]
+
+
 def _head_files_warn(agent_id, detail):
     """A head with no own files is named on stdout; the caller logs the run."""
     print("%s warn: %s head files not written: %s" % (P, agent_id, detail))
@@ -1667,6 +1879,11 @@ class HeadFilesFailed(Exception):
 
 
 def _require_head_files(agent_id, written):
+    # G1: the custom-head sentinel means "skipped cleanly" (no table row),
+    # not a CORE-05 failure. Normalize to [] so callers proceed to register
+    # the head without recording any moved files inside the custom folder.
+    if written == _CUSTOM_HEAD_SKIPPED:
+        return []
     if not written:
         raise HeadFilesFailed(
             "head files not written for %s: CORE-05 wrote none" % agent_id)
@@ -1842,8 +2059,15 @@ def _head_own_files(box, row):
         dept = next((d for d in departments.values()
                      if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
     if not isinstance(dept, dict):
+        # G1 (rerun3 item 1): a custom department has no row in
+        # department-groups.json by design. Never fail the whole convert
+        # for it: skip its head files with a named warning and return a
+        # sentinel the caller treats as "skipped, not failed". Derived-row
+        # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
+        # client-owned custom folder, so skip is the only no-touch option.
+        # Shipped heads keep strict behaviour below (_require_head_files).
         _head_files_warn(row["id"], "no department row for %r" % slug)
-        return []
+        return _CUSTOM_HEAD_SKIPPED
     try:
         written = agent_files.write_head_files(
             dept, Path(str(row["workspace"])), row["name"])
@@ -2201,6 +2425,9 @@ def _fold_one(box, receipt, agent_id, head_id):
     # the config entry is already gone, so finish the retirement by clearing
     # the row before marking done. Atomic unit = this fold step + receipt.
     _journal_finish_retirement(box, agent_id)
+    # G4 (rerun3 items 4+7): same fold step, scrub the restorable copies so
+    # a size-drop restore can never resurrect this deleted agent.
+    _scrub_retired_from_backups(box, [agent_id])
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
@@ -2305,6 +2532,17 @@ def do_convert(box):
     fold_supported = ok_delete
     if not ok_delete:
         print("%s retire-pending: %s" % (P, why_delete))
+    # G5: before ANY fold (and before the second converter call's folds),
+    # wait bounded for the gateway to be readable. Mid-restart reads burn
+    # 30s each; without this the first fold fails "gateway list
+    # unreadable ... took too long" even though the gateway recovers
+    # seconds later. Unreadable after the wait fails honestly named.
+    if fold_supported and (plan.get("retire_allow_list") or []):
+        _gw, gw_why = _wait_gateway_readable()
+        if _gw is None:
+            return _emit(box, "failed",
+                         reason="gateway list unreadable after %ds wait" % int(GATEWAY_WAIT_SECONDS),
+                         plan=plan)
     expected = plan.get("expected_agents") or []
     if not expected:
         return _emit(box, "refused", reason="planner has no expected_agents", plan=plan)
@@ -2532,6 +2770,17 @@ def do_convert(box):
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
                                  receipt.get("moved_hashes"), depts_root, box.agents)
     ok_verdict = verdict(box.st()) == before_verdict
+    # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
+    # is refreshed from the CEO core and recorded before the proof, so it
+    # never blocks CONSOLIDATED forever. Divergent content stays a failure.
+    healed_rows = _heal_stale_shared_copies(box, box.st())
+    if healed_rows:
+        receipt = box.rc()
+        mem_after = memory_hashes(depts_root, box.agents)
+        receipt["memory_hashes_after_convert"] = mem_after
+        ok_memory = _memory_moved_ok(
+            mem_before, mem_after, receipt.get("files_moved"),
+            receipt.get("moved_hashes"), depts_root, box.agents)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
@@ -2589,6 +2838,12 @@ def do_retire(box, only=None):
     except Exception as exc:  # noqa: BLE001
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     proofs = retire_proofs(box, state)
+    # G5: gateway-health proof can fail mid-restart; wait bounded for a
+    # readable list once before declaring the proof failed.
+    if not proofs.get("gateway-health", (True,))[0]:
+        _gw, _gw_why = _wait_gateway_readable()
+        if _gw is not None:
+            proofs["gateway-health"] = (True, "gateway readable after wait")
     failed = {key: detail for key, (ok, detail) in proofs.items() if not ok}
     receipt = box.rc()
     receipt.setdefault("version", 1)
