@@ -95,12 +95,54 @@ def skill_dir():
     return Path(__file__).resolve().parent.parent
 
 
+BLUEPRINT_CANDIDATES = ("23-ai-workforce-blueprint",
+                        "skills/23-ai-workforce-blueprint",
+                        "onboarding/23-ai-workforce-blueprint")
+
+
+def blueprint_dir():
+    """(path-or-None, how) -- the blueprint folder, tried in a fixed order.
+
+    First the checkout beside this script (<root>/23-...), then the installed
+    layouts under the box root (<root>/skills/23-..., then
+    <root>/onboarding/23-...). Docker /data boxes ship the second and third
+    only; asking only for the first made every tool UNREAD there. `how`
+    names the layout that won so a run can print it. Nothing wins -> None.
+    """
+    here = Path(__file__).resolve().parent.parent
+    for rel in BLUEPRINT_CANDIDATES:
+        cand = here / rel
+        if cand.is_dir():
+            return cand, rel
+    for rel in BLUEPRINT_CANDIDATES:
+        cand = openclaw_root() / rel
+        if cand.is_dir():
+            return cand, rel
+    return None, "none"
+
+
 def repo_root():
     """The checkout this script ran from, when it lives in one."""
     here = Path(__file__).resolve().parent
     if (here.parent / "23-ai-workforce-blueprint").is_dir():
         return here.parent
     return None
+
+
+def skills_root():
+    """The tree holding the shipped siblings (22-..., shared-utils, ...).
+
+    The blueprint's neighbours. On a /data box that tree is
+    <box-root>/skills, reached through wherever the blueprint was found;
+    in a checkout, or beside this script, it is repo_root() / skill_dir().
+    """
+    bp, _how = blueprint_dir()
+    if bp is not None:
+        return bp.parent
+    root = repo_root()
+    if root is not None:
+        return root
+    return skill_dir()
 
 
 def sha_bytes(b):
@@ -122,6 +164,9 @@ def sha_text(s):
 def department_table():
     """The shipped department table, from the checkout or the installed tree."""
     candidates = []
+    bp, _how = blueprint_dir()
+    if bp is not None:
+        candidates.append(bp / "department-groups.json")
     root = repo_root()
     if root:
         candidates.append(root / "23-ai-workforce-blueprint" / "department-groups.json")
@@ -420,8 +465,11 @@ def load_config_strict(path):
 
 def department_tool():
     """(path, how) for migrate-departments-to-ten.py, or (None, reason)."""
-    root = repo_root()
+    bp, how = blueprint_dir()
     candidates = []
+    if bp is not None:
+        candidates.append(bp / "scripts" / "migrate-departments-to-ten.py")
+    root = repo_root()
     if root:
         candidates.append(root / "23-ai-workforce-blueprint" / "scripts"
                           / "migrate-departments-to-ten.py")
@@ -429,7 +477,7 @@ def department_tool():
                       / "migrate-departments-to-ten.py")
     for path in candidates:
         if path.is_file():
-            return path, "checkout"
+            return path, how
     # Installed on a box under <root>/scripts/
     installed = openclaw_root() / "scripts" / "migrate-departments-to-ten.py"
     if installed.is_file():
@@ -833,7 +881,7 @@ def p2_queries(db, table):
 
 def persona_set(table_path=None):
     """(folders, categories, manifest, reason) for R1."""
-    base = skill_dir() / "22-book-to-persona-coaching-leadership-system"
+    base = skills_root() / "22-book-to-persona-coaching-leadership-system"
     root = repo_root()
     if root:
         base = root / "22-book-to-persona-coaching-leadership-system"
@@ -870,8 +918,11 @@ def persona_set(table_path=None):
 
 
 def selector_tool():
-    root = repo_root()
+    bp, _how = blueprint_dir()
     candidates = []
+    if bp is not None:
+        candidates.append(bp / "scripts" / "persona-selector-v2.py")
+    root = repo_root()
     if root:
         candidates.append(root / "23-ai-workforce-blueprint" / "scripts"
                           / "persona-selector-v2.py")
@@ -969,6 +1020,10 @@ def do_snapshot(args):
         "read": {}, "checks": {},
     }
     problems = []
+
+    _bp, _bp_how = blueprint_dir()
+    snap["blueprint"] = {"path": str(_bp) if _bp else None, "layout": _bp_how}
+    print("blueprint: %s (%s)" % (_bp if _bp else "not found", _bp_how), file=sys.stderr)
 
     # departments trees, through the tool's own resolver
     tool, why = department_tool()
@@ -1303,7 +1358,8 @@ def check_stability(before, results, state):
     selftest = None
     for candidate in ((repo_root() or skill_dir()) / "shared-utils"
                       / "owner_approval_selftest.py",
-                      skill_dir() / "shared-utils" / "owner_approval_selftest.py"):
+                      skill_dir() / "shared-utils" / "owner_approval_selftest.py",
+                      skills_root() / "shared-utils" / "owner_approval_selftest.py"):
         if candidate.is_file():
             selftest = candidate
             break
@@ -1383,7 +1439,8 @@ def check_embeddings(before, results):
     tool = None
     for candidate in ((repo_root() or skill_dir()) / "shared-utils"
                       / "embedding_health.py",
-                      skill_dir() / "shared-utils" / "embedding_health.py"):
+                      skill_dir() / "shared-utils" / "embedding_health.py",
+                      skills_root() / "shared-utils" / "embedding_health.py"):
         if candidate.is_file():
             tool = candidate
             break
@@ -2057,8 +2114,11 @@ def check_procedures(before, results):
 
 def converter_tool():
     """(path, reason) for core-company-convert.py, or (None, reason)."""
-    root = repo_root()
+    bp, _how = blueprint_dir()
     candidates = []
+    if bp is not None:
+        candidates.append(bp / "scripts" / "core-company-convert.py")
+    root = repo_root()
     if root:
         candidates.append(root / "23-ai-workforce-blueprint" / "scripts"
                           / "core-company-convert.py")
@@ -2070,8 +2130,11 @@ def converter_tool():
     return None, "core-company-convert.py not on this box"
 
 def roster_tool():
-    root = repo_root()
+    bp, _how = blueprint_dir()
     candidates = []
+    if bp is not None:
+        candidates.append(bp / "scripts" / "core_roster.py")
+    root = repo_root()
     if root:
         candidates.append(root / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py")
     candidates.append(skill_dir() / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py")
@@ -2634,6 +2697,8 @@ def not_applicable(before):
 
 def do_verify(args):
     """Read the box, compare with the snapshot, print the one verdict line."""
+    _bp, _bp_how = blueprint_dir()
+    print("blueprint: %s (%s)" % (_bp if _bp else "not found", _bp_how), file=sys.stderr)
     before_path = Path(args.before)
     try:
         before = json.loads(before_path.read_text(encoding="utf-8"))
