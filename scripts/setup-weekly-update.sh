@@ -474,6 +474,31 @@ oc_registry_dir_count() {
     printf '%s' "$n"
 }
 
+# C2 (a): ids recorded retired+done in the convert receipt are expected
+# absences. Root: /data layout wins, else $HOME/.openclaw (OC_ROOT_DIR above).
+oc_retired_ids() {
+    local rcfile py out rc
+    rcfile="$OC_ROOT_DIR/workspace/.core-company-convert.receipt.json"
+    [ -f "$rcfile" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-ids.XXXXXX")" || return 0
+    cat > "$py" <<'PYRET'
+import json, sys
+try:
+    with open(sys.argv[1], encoding='utf-8') as fh: rec = json.load(fh)
+except Exception: raise SystemExit(0)
+ids = set()
+rows = rec.get('retired') if isinstance(rec, dict) else None
+if isinstance(rows, list):
+    for row in rows:
+        if isinstance(row, dict) and row.get('id') and row.get('done'):
+            ids.add(str(row['id']).strip().lower())
+print(','.join(sorted(ids)))
+PYRET
+    rc=0; out="$(python3 "$py" "$rcfile" 2>/dev/null)" || rc=$?
+    rm -f "$py"; [ "$rc" -eq 0 ] && printf '%s' "$out"; return 0
+}
+
 oc_registry_parity_check() {
     # $1 = "pre" or "post". Sets OC_GATE_BLOCK and returns non-zero on a
     # parity violation. Reads OC_REG_PRE_COUNT/OC_REG_PRE_IDS globals when
@@ -493,6 +518,26 @@ oc_registry_parity_check() {
     fi
     case "$verdict" in ABSENT|NO-CONFIG) count=0 ;; esac
 
+    # C2 (a): retired dirs stay on disk by design; strip signal is a registry
+    # collapse vs LIVE (non-retired) dirs only. Post re-reads the receipt.
+    local floor_dirs="$dircount"
+    if [ "$phase" = "post" ]; then
+        local fr_ids="" fr_id fr_ifs fr_live=0 fr_dir
+        fr_ids="$(oc_retired_ids)"
+        if [ -n "${OC_REG_PRE_RETIRED:-}" ]; then
+            if [ -z "$fr_ids" ]; then fr_ids="$OC_REG_PRE_RETIRED"; else fr_ids="$fr_ids,$OC_REG_PRE_RETIRED"; fi
+        fi
+        for fr_dir in "$OC_AGENTS_DIR"/*/; do
+            [ -d "$fr_dir" ] || continue
+            fr_id="$(basename "$fr_dir")"
+            case ",${fr_ids}," in
+                *",$(printf '%s' "$fr_id" | tr '[:upper:]' '[:lower:]'),"*) : ;;
+                *) fr_live=$((fr_live + 1)) ;;
+            esac
+        done
+        floor_dirs="$fr_live"
+    fi
+    if [ "$phase" = "post" ]; then dircount="$floor_dirs"; fi
     if [ "$count" -le 1 ] && [ "$dircount" -gt 2 ]; then
         OC_GATE_BLOCK="registry-parity ABSOLUTE FLOOR ($phase): the registry declares only $count agent(s) while $OC_AGENTS_DIR holds $dircount agent subdirectories -- the exact signature of the 2026-08-11 registry-strip incident. This is the single most consequential gate in the fleet, because this cron is what actually moves a box's OpenClaw version -- refusing here, unattended at 23:59, is deliberately more conservative than the roll's own report-only detector."
         return 78
@@ -500,6 +545,7 @@ oc_registry_parity_check() {
 
     if [ "$phase" = "pre" ]; then
         OC_REG_PRE_VERDICT="$verdict"; OC_REG_PRE_COUNT="$count"; OC_REG_PRE_IDS="$ids"
+        OC_REG_PRE_RETIRED="$(oc_retired_ids)"
         return 0
     fi
 
@@ -507,7 +553,29 @@ oc_registry_parity_check() {
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] [registry-parity:post] no usable pre snapshot -- regression check skipped" >> "$OC_LOG"
         return 0
     fi
-    if [ "$count" -lt "$OC_REG_PRE_COUNT" ]; then
+    # C2 (a): converter-retired (done) ids are expected absences, re-read here.
+    local expected_gone=""
+    expected_gone="$(oc_retired_ids)"
+    if [ -n "${OC_REG_PRE_RETIRED:-}" ]; then
+        if [ -z "$expected_gone" ]; then expected_gone="$OC_REG_PRE_RETIRED";
+        else expected_gone="$expected_gone,$OC_REG_PRE_RETIRED"; fi
+    fi
+    local expected_count="$OC_REG_PRE_COUNT"
+    if [ -n "$expected_gone" ]; then
+        local eg_n=0 eg_id eg_ifs
+        eg_ifs="$IFS"; IFS=','
+        for eg_id in $OC_REG_PRE_IDS; do
+            IFS="$eg_ifs"; [ -z "$eg_id" ] && continue
+            case ",${expected_gone}," in
+                *",$(printf '%s' "$eg_id" | tr '[:upper:]' '[:lower:]'),"*) eg_n=$((eg_n + 1)) ;;
+            esac
+            IFS=','
+        done
+        IFS="$eg_ifs"
+        expected_count=$((OC_REG_PRE_COUNT - eg_n)); [ "$expected_count" -lt 0 ] && expected_count=0
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] [registry-parity:post] converter-retired ids are expected absences (not IDENTITY LOSS): [$expected_gone]" >> "$OC_LOG"
+    fi
+    if [ "$count" -lt "$expected_count" ]; then
         OC_GATE_BLOCK="registry-parity REGRESSION (post): the registry held $OC_REG_PRE_COUNT agent(s) before this upgrade and holds only $count now (pre ids=[${OC_REG_PRE_IDS:-<none>}] post ids=[${ids:-<none>}]). The binary version may already have changed -- this box needs a human, not an automated retry."
         return 78
     fi
@@ -516,6 +584,10 @@ oc_registry_parity_check() {
     for id_pre in $OC_REG_PRE_IDS; do
         IFS="$save_ifs"
         [ -z "$id_pre" ] && continue
+        local id_lc; id_lc="$(printf '%s' "$id_pre" | tr '[:upper:]' '[:lower:]')"
+        case ",${expected_gone}," in
+            *",${id_lc},"*) IFS=','; continue ;;
+        esac
         case ",${ids}," in
             *",${id_pre},"*) : ;;
             *) if [ -z "$missing" ]; then missing="$id_pre"; else missing="$missing,$id_pre"; fi ;;
