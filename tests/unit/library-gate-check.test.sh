@@ -55,9 +55,12 @@ B="$T/good"; build_box "$B"; run "$B"
 expect "good box passes with all four items PASS" 0 'RESULT: PASS \(0 warnings\)'
 printf '%s' "$OUT" | /usr/bin/grep -q 'revenue-goal: PASS' || bad "good box revenue-goal should PASS"
 
-# 2. placeholder text in a role playbook -> fail
+# 2. placeholder text in a role playbook -> WARN only (canary round 3 F4:
+#    any placeholder stub warns, never a blocker; thin/empty/missing below
+#    still FAIL)
 B="$T/ph"; build_box "$B"; printf '# Role\n\n[PENDING — FILL FROM LIBRARY]\n' > "$B/departments/sales/01-specialist/how-to.md"; run "$B"
-expect "placeholder playbook fails" 1 'sales/01-specialist/how-to.md \(placeholder text\)'
+expect "placeholder playbook warns, gate passes" 0 'placeholder-files-custom: WARN.*1 placeholder'
+expect "placeholder playbook named with its reason" 0 'sales/01-specialist/how-to.md \(placeholder text\)'
 
 # 3. thin playbook -> fail
 B="$T/thin"; build_box "$B"; echo "short" > "$B/departments/sales/01-specialist/how-to.md"; run "$B"
@@ -67,9 +70,9 @@ expect "thin playbook fails" 1 'thin \(6 bytes\)'
 B="$T/empty"; build_box "$B"; : > "$B/departments/support/01-specialist/how-to.md"; run "$B"
 expect "empty playbook fails" 1 'support/01-specialist/how-to.md \(empty\)'
 
-# 5. placeholder SOP file -> fail
+# 5. placeholder SOP file -> WARN only (round 3 F4, same rule as case 2)
 B="$T/sop"; build_box "$B"; echo "[Step 1 - to be personalized based on research]" > "$B/departments/sales/sops/handle-request.md"; run "$B"
-expect "placeholder SOP fails" 1 'handle-request.md \(placeholder text\)'
+expect "placeholder SOP warns, gate passes" 0 'handle-request.md \(placeholder text\)'
 
 # 6. role folder with no how-to.md -> fail
 B="$T/nohowto"; build_box "$B"; rm "$B/departments/sales/01-specialist/how-to.md"; echo "id" > "$B/departments/sales/01-specialist/IDENTITY.md"; run "$B"
@@ -143,13 +146,13 @@ for mode in map none; do
 
   B="$T/ten-ph-$mode"; build_ten_box "$B"
   printf '# Role\n\n[PENDING — FILL FROM LIBRARY]\n' > "$B/departments/customer-success/account-management/01-specialist/how-to.md"; run "$B"
-  expect "[$mode] a nested placeholder is reported ONCE" 1 'placeholder-files: FAIL - 1 of [0-9]+ '
-  expect "[$mode] ... under its real path" 1 '    - customer-success/account-management/01-specialist/how-to.md \(placeholder text\)'
+  expect "[$mode] a nested placeholder warns once (round 3 F4)" 0 'placeholder-files-custom: WARN - 1 placeholder stub'
+  expect "[$mode] ... under its real path" 0 '    - customer-success/account-management/01-specialist/how-to.md \(placeholder text\)'
 
   B="$T/ten-sop-$mode"; build_ten_box "$B"
   echo "[Step 1 - to be personalized based on research]" > "$B/departments/customer-success/customer-support/sops/handle-request.md"; run "$B"
-  expect "[$mode] a nested placeholder SOP is reported once" 1 'placeholder-files: FAIL - 1 of [0-9]+ '
-  expect "[$mode] ... under its real path" 1 '    - customer-success/customer-support/sops/handle-request.md \(placeholder text\)'
+  expect "[$mode] a nested placeholder SOP warns once" 0 'placeholder-files-custom: WARN - 1 placeholder stub'
+  expect "[$mode] ... under its real path" 0 '    - customer-success/customer-support/sops/handle-request.md \(placeholder text\)'
 
   B="$T/ten-nohowto-$mode"; build_ten_box "$B"
   rm "$B/departments/customer-success/customer-support/01-specialist/how-to.md"

@@ -14,15 +14,15 @@
 #   front-door log said exactly that for both placeholder-sops and
 #   author-missing-sops.
 #
-# Fixed behaviour (option 1): the gate downgrades to WARNING (named in the
-# log/receipt, updater continues rc=0 on this item alone) any placeholder stub
-# that the repair step already reported gaps-left-for-human -- via the
-# front-door mark file ($WORKFORCE_GAPS_FILE, written by oct4_frontdoor.py
-# from the repair runner's REVIEW lines) or an open SOP-NEEDED record matched
-# by tail -- regardless of whether the department folder name is shipped
-# (content, finance, operations-delivery) or custom. Unmarked stubs still FAIL;
-# every non-stub failure still FAILs. Never writes client SOP content.
-# Never touches a real box: every run points at a temp folder.
+# Fixed behaviour (R5 option 1, then superseded by canary round 3 F4,
+# Trevor decision 2026-12-11): ANY placeholder stub is a WARNING (named in
+# the log/receipt, updater continues rc=0 on this item alone) in any
+# department, shipped or custom, marked or unmarked -- the gaps-mark /
+# ROUTED precondition below is removed, because R5 still FAILed Monique's
+# 11 unmarked stubs on the 2026-12-11 rerun. Cases (b), (d2) and (e) now
+# assert the round-3 decision. Non-placeholder failures still FAIL.
+# Never writes client SOP content. Never touches a real box: every run
+# points at a temp folder.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -137,14 +137,14 @@ if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q -F -- "content/01-spec
   ok "(a2) shipped stubs + stash-tail SOP-NEEDED records -> rc 0, all named"
 else bad "(a2) rc=$RC, want 0 with all three named"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
-# ---- case (b): stub WITHOUT gaps-left-for-human evidence still FAILs -------
+# ---- case (b): stub WITHOUT gaps evidence warns (round 3 F4) --------------
 B="$T/r5b"; build_good "$B"
 one_dept "$B" content stub
 one_dept "$B" finance stub
 run "$B"
-if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files: FAIL'; then
-  ok "(b) unmarked shipped stubs still FAIL (gate rc 1)"
-else bad "(b) rc=$RC, want 1 + placeholder-files FAIL"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files-custom: WARN'; then
+  ok "(b) unmarked shipped stubs warn, gate rc 0 (round 3 F4)"
+else bad "(b) rc=$RC, want 0 + WARN"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
 # ---- case (c): C6 custom-department ROUTED case still warns ----------------
 B="$T/r5c"; build_good "$B"
@@ -166,25 +166,26 @@ if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; the
   ok "(d) non-stub failure (no director) still FAILs rc 1 even with marks"
 else bad "(d) rc=$RC, want 1 + directors FAIL"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
-# ---- case (d2): bare ROUTED stub in a shipped department still FAILs -------
-# Standalone gate (no frontdoor mark): a ROUTED notice alone in a shipped
-# department is not gaps evidence. test_onb_stubclean pins this contract
-# (edited ROUTED stubs fail); the front door's gaps mark is the downgrade.
+# ---- case (d2): bare ROUTED stub in a shipped department warns -------------
+# Round 3 F4 supersedes the old test_onb_stubclean contract: a ROUTED stub
+# is placeholder text, so it warns standalone with no gaps mark.
 B="$T/r5d2"; build_good "$B"
 one_dept "$B" billing-finance routed
 run "$B"
-if [ "$RC" = 1 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files: FAIL' \
+if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files-custom: WARN' \
    && printf '%s' "$OUT" | /usr/bin/grep -q -F -- "billing-finance/01-specialist/how-to.md"; then
-  ok "(d2) shipped-department ROUTED stub without gaps mark still FAILs"
-else bad "(d2) rc=$RC, want 1 + placeholder-files FAIL naming the stub"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+  ok "(d2) shipped ROUTED stub without gaps mark warns, rc 0 (round 3 F4)"
+else bad "(d2) rc=$RC, want 0 + WARN naming the stub"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
-# ---- case (e): wired-but-unreadable mark channel is UNDETERMINED, never warn
+# ---- case (e): unreadable gaps channel no longer matters -------------------
+# The mark channel is gone: an unwired/unreadable gaps file cannot block a
+# placeholder stub warning (round 3 F4).
 B="$T/r5e"; build_good "$B"
 one_dept "$B" content stub
 run "$B" "$T/no-such-gaps-file.txt"
-if [ "$RC" = 5 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'UNDETERMINED'; then
-  ok "(e) unreadable gaps mark -> exit 5 (cannot tell), never a warning"
-else bad "(e) rc=$RC, want 5 + UNDETERMINED"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+if [ "$RC" = 0 ] && printf '%s' "$OUT" | /usr/bin/grep -q 'placeholder-files-custom: WARN'; then
+  ok "(e) unreadable gaps file ignored -> stub warns, rc 0 (round 3 F4)"
+else bad "(e) rc=$RC, want 0 + WARN"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "canary-rerun-r5-library-gate: all tests passed"; exit 0; fi

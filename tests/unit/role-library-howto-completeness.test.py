@@ -202,7 +202,8 @@ def main():
             failures.append("the gate demands a how-to.md in devils-advocate/, intake/ or a container: " + out)
         (box / "how-to.md").write_text("# Old how-to\n[Step 1 - to be personalized based on research]\n" + "x\n" * 10)
         out = gate_lines()
-        if "placeholder-files: FAIL" not in out or "roles--from-old/how-to.md (placeholder text)" not in out:
+        # round 3 F4: a placeholder-text stub warns (never a blocker) but is still named
+        if "placeholder-files-custom: WARN" not in out or "roles--from-old/how-to.md (placeholder text)" not in out:
             failures.append("the gate does not check a how-to.md inside a roles--from-* container: " + out)
         (box / "how-to.md").unlink()
         (da / "SOP.md").write_text("too short\n")
