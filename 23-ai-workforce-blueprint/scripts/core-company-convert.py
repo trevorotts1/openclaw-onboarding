@@ -989,6 +989,124 @@ def _proof_heads(box, state, plan=None):
     return True, "heads complete"
 
 
+def _is_lagging_copy(mine, ref):
+    """True when ``mine`` is an older revision of the shared core copy.
+
+    A lagging copy is the canonical core truncated at an older point: a
+    strict prefix of the CEO bytes, or the core minus trailing whitespace.
+    Anything else is divergent custom content and is never healed over.
+    """
+    if not mine or mine == ref:
+        return False
+    if ref.startswith(mine):
+        return True
+    stripped = mine.rstrip()
+    return bool(stripped) and ref.rstrip().startswith(stripped)
+
+
+def _heal_stale_shared_copies(box, state):
+    """Refresh lagging head shared copies from the CEO core (G2 self-heal).
+
+    F2 (#4377) accepted a head whose ``workspace`` copy resolves to the CEO
+    core while its ``agentDir`` stub lags. Roll 4 (Mac blackceomacmini)
+    showed the remaining shape still blocking CONSOLIDATED forever:
+    ``dept-creative-media/AGENTS.md`` -- the head's department-folder
+    ``workspace`` copy itself is a lagging older revision of the core, so
+    F2's workspace shortcut never fires and the proof reads the lagging
+    workspace bytes. The create-only ``_ensure_head_folder`` only fills
+    missing/empty ``agentDir`` copies, so nothing ever refreshed it.
+
+    A lagging copy (see ``_is_lagging_copy``) in either the workspace or
+    the agentDir is rewritten from the CEO/workspace core, the heal is
+    recorded under ``heads_healed`` in the receipt (agent id, file, sha256
+    of the refreshed bytes), and the refreshed path joins ``files_moved``
+    accounting. Divergent custom content is never touched -- including a
+    symlink to divergent content, which stays a proof failure (F2's
+    adversarial property). Returns the list of healed rows.
+    """
+    cfg = box.cfg()
+    rows = plan_roster(state, cfg)
+    if rows is None:
+        return []
+    heads = rows.get("heads", []) + rows.get("custom_heads", [])
+    ceo_ws, template = _shared_reference(box)
+    canonical = template or (box.agents / CEO_ID)
+    depts_root = departments_root(box, state)
+    receipt = {}
+    healed = []
+    healed_by_id = {}
+    try:
+        receipt = box.rc()
+    except Exception:  # noqa: BLE001 - heal still applies without a receipt
+        receipt = {}
+    moved_paths = []
+    for head in heads:
+        agent_id = str(head.get("id") or "")
+        entry = _entry(cfg, agent_id)
+        if not isinstance(entry, dict):
+            continue
+        workspace = Path(str(entry.get("workspace") or ""))
+        agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
+        if not workspace.is_dir() or not agent_dir.is_dir():
+            continue
+        for name in SHARED_FILES:
+            ref = None
+            for source in (ceo_ws, canonical):
+                if source is not None and (source / name).is_file():
+                    ref = (source / name).read_bytes()
+                    break
+            if ref is None:
+                continue
+            for target in (workspace / name, agent_dir / name):
+                if target.is_symlink() or not target.is_file():
+                    continue
+                try:
+                    mine = target.read_bytes()
+                except OSError:
+                    continue
+                if mine == ref or not _is_lagging_copy(mine, ref):
+                    continue
+                try:
+                    target.write_bytes(ref)
+                except OSError:
+                    continue
+                digest = hashlib.sha256(ref).hexdigest()
+                row = healed_by_id.get(agent_id)
+                if row is None:
+                    row = {"id": agent_id, "files": {}}
+                    healed_by_id[agent_id] = row
+                    healed.append(row)
+                row["files"][name] = digest
+                moved_paths.append(str(target))
+    if healed:
+        existing = receipt.get("heads_healed")
+        merged = {}
+        if isinstance(existing, list):
+            for row in existing:
+                if isinstance(row, dict) and row.get("id"):
+                    merged[str(row["id"])] = row
+        for row in healed:
+            prior = merged.get(str(row["id"]))
+            if isinstance(prior, dict):
+                files = prior.get("files") if isinstance(prior.get("files"), dict) else {}
+                files.update(row["files"])
+                prior["files"] = files
+            else:
+                merged[str(row["id"])] = row
+        receipt["heads_healed"] = list(merged.values())
+        if moved_paths:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, moved_paths, depts_root, box.agents))
+        try:
+            flush_receipt(box, receipt)
+        except Exception:  # noqa: BLE001 - recorded best-effort; proof decides
+            pass
+        for row in healed:
+            print("%s heads heal: refreshed %s shared copy from CEO core: %s"
+                  % (P, row["id"], ", ".join(sorted(row["files"]))))
+    return healed
+
+
 def _proof_gateway_health(box, state):
     exe = _openclaw()
     if not exe:
@@ -1174,6 +1292,10 @@ def retire_proofs(box, state):
     A box with 100 old sessions and one agent busy 5 minutes ago folds every
     other agent; only that one agent is left as retire-pending.
     """
+    # G2: refresh lagging head shared copies before proving, so a stale
+    # revision never blocks the retire proofs forever. Divergent content
+    # is untouched and still fails the proof below.
+    _heal_stale_shared_copies(box, state)
     proofs = {
         "heads-complete": _proof_heads(box, state),
         "gateway-health": _proof_gateway_health(box, state),
@@ -2532,6 +2654,17 @@ def do_convert(box):
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
                                  receipt.get("moved_hashes"), depts_root, box.agents)
     ok_verdict = verdict(box.st()) == before_verdict
+    # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
+    # is refreshed from the CEO core and recorded before the proof, so it
+    # never blocks CONSOLIDATED forever. Divergent content stays a failure.
+    healed_rows = _heal_stale_shared_copies(box, box.st())
+    if healed_rows:
+        receipt = box.rc()
+        mem_after = memory_hashes(depts_root, box.agents)
+        receipt["memory_hashes_after_convert"] = mem_after
+        ok_memory = _memory_moved_ok(
+            mem_before, mem_after, receipt.get("files_moved"),
+            receipt.get("moved_hashes"), depts_root, box.agents)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
