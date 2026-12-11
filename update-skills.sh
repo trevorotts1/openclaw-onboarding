@@ -2258,10 +2258,24 @@ if not pattern.search(original):
     sys.exit(1)
 candidate = re.sub(r'\n{3,}', '\n\n', pattern.sub("", original)) + flag
 date = re.compile(r'((?:update-skills\.sh|update applied) on )\d{4}-\d{2}-\d{2}')
-# Blank-line runs are not content: the strip/append pair leaves one blank line
-# before the notice the first time and two afterwards, and that alone must not
-# count as a change.
-norm = lambda t: re.sub(r'\n{3,}', '\n\n', date.sub(r'\1DATE', t))
+# canary-r4 G6: the "What changed" block is pass-volatile at the SAME version.
+# Pass 1 (previous version -> new) stamps the releases-since list, the changed
+# skills and the new-skills csv; pass 2 (stamp already current, old==new)
+# stamps none of them. Treating that as a change rewrote canonical AGENTS.md
+# and sent every department copy back out for BACKUP+COPY (Monique pass 2).
+# Ignore the skills csv value, the whole summary block between that line and
+# the next "### How to process" heading, and the trailing "Skills activated:"
+# list. The version itself (heading + "- Onboarding version:") still counts,
+# so a real version change still reports changed.
+_skills_line = re.compile(r'(?m)^(- New skills installed \(require ACTIVATION \+ GATE\):)[^\n]*')
+_summary_blk = re.compile(r'(?m)^(- New skills installed[^\n]*\n)(?:.*\n)*?(?=\n### How to process)')
+_activated = re.compile(r'(Skills activated: )[^.\n]*(\.)')
+def norm(t):
+    t = date.sub(r'\1DATE', t)
+    t = _skills_line.sub(r'\1X', t)
+    t = _summary_blk.sub(r'\1', t)
+    t = _activated.sub(r'\1X\2', t)
+    return re.sub(r'\n{3,}', '\n\n', t)
 sys.exit(0 if norm(candidate) == norm(original) else 1)
 PYEOF
 }
@@ -3430,6 +3444,26 @@ PYEOF
       esac
       if [ -z "$TARGET_HASH" ]; then
         continue
+      fi
+
+      # canary-r4 G6: identical real files skip ENTIRELY -- no prune, no
+      # backup, no copy. The backlog prune below still runs for every
+      # non-identical branch (symlink, divergent, absent): a role folder
+      # whose AGENTS.md was deleted (U053) still carries thousands of
+      # backups and takes the absent path, so it must still be bounded.
+      # A backup written further down prunes again, so a divergent set
+      # still lands on exactly $UNIFY_BAK_KEEP.
+      if [ -f "$LINKPATH" ] && [ ! -L "$LINKPATH" ]; then
+        local _CUR_HASH_EARLY
+        _CUR_HASH_EARLY="$(_lsc_sha256 "$LINKPATH")"
+        if [ -n "$_CUR_HASH_EARLY" ] && [ "$_CUR_HASH_EARLY" = "$TARGET_HASH" ]; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
+        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+          NOOP=$((NOOP + 1))
+          continue
+        fi
       fi
 
       # BACKLOG PRUNE. Bound this target's existing .bak-unify set on EVERY

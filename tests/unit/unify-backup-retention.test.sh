@@ -20,9 +20,12 @@
 #   T5  ANTI-FALSE-POSITIVE: the pruner touches ONLY this target's own
 #       .bak-unify-* files (a sibling file's backups and a non-unify backup
 #       both survive)
-#   T8  BACKLOG: a roll prunes an existing backlog even when it writes no new
-#       backup -- the target absent (deleted by the U053 pass) or unchanged.
-#       This is the shape that holds the fleet's 4.3 GB.
+#   T8  BACKLOG: a roll prunes an existing backlog when the file is gone
+#       (canary-r4 G6: an already-identical file skips entirely -- no prune;
+#        its backlog is bounded by the end-of-roll global reclaim)
+#       backup -- the target absent (deleted by the U053 pass). This is the
+#       shape that holds the fleet's 4.3 GB. An unchanged identical target
+#       is skipped entirely under G6 (see below).
 #   T6  PARITY: update-skills.sh carries the same helper AND calls it
 #   T7  the python department-tree writer de-dupes and prunes the same way
 #
@@ -175,7 +178,7 @@ N4B="$(count_baks)"
                  || bad "T4: garbage UNIFY_BAK_KEEP -> expected 3, got $N4B"
 
 # -----------------------------------------------------------------------------
-hdr "T8 -- BACKLOG: a roll prunes leftovers even when the file is gone or unchanged"
+hdr "T8 -- BACKLOG: prunes leftovers when the file is gone; identical files skip entirely (G6)"
 # This is the shape that actually holds the fleet's 4.3 GB. A role folder's
 # AGENTS.md is deleted by the U053 disposition pass, so the unify step takes
 # the "absent -> leave absent" branch and writes no new backup -- yet the
@@ -201,8 +204,11 @@ for t in 20250101-000001 20250101-000002 20250101-000003 20250101-000004 2025010
 done
 run_unify
 N8B="$(count_baks)"
-[ "$N8B" = "3" ] && ok "T8: backlog pruned to 3 on the unchanged (no-op) path" \
-                 || bad "T8: no-op path kept its backlog (expected 3, got $N8B)"
+# canary-r4 G6: an already-identical target skips ENTIRELY (no prune). Its
+# backlog is bounded by the end-of-roll global reclaim instead, which runs
+# once per roll over the whole tree rather than per-file per-roll.
+[ "$N8B" = "5" ] && ok "T8: identical path untouched (no prune; backlog left to global reclaim)" \
+                 || bad "T8: identical path was pruned (expected backlog untouched at 5, got $N8B)"
 
 # -----------------------------------------------------------------------------
 hdr "T6 -- PARITY: update-skills.sh carries the same helper and calls it"
@@ -212,8 +218,8 @@ grep -q '_lsc_prune_baks() {' "$US" \
   && ok "T6: update-skills.sh defines _lsc_prune_baks" \
   || bad "T6: update-skills.sh has NO _lsc_prune_baks (the two copies drifted)"
 grep -q '_NBACKLOG="$(_lsc_prune_baks "$LINKPATH")"' "$US" \
-  && ok "T6: update-skills.sh prunes the backlog on every target" \
-  || bad "T6: update-skills.sh has no backlog prune"
+  && ok "T6: update-skills.sh prunes the backlog on non-identical targets" \
+  || bad "T6: update-skills.sh has no backlog prune (non-identical targets)"
 grep -q '_NPRUNED="$(_lsc_prune_baks "$LINKPATH")"' "$US" \
   && ok "T6: update-skills.sh calls the pruner after a backup" \
   || bad "T6: update-skills.sh never calls _lsc_prune_baks"
