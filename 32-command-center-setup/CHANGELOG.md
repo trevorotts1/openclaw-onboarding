@@ -1,5 +1,12 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.98 - 2026-12-11 - fix(32): canary R3 F3 — CC provisioning phases 6d/6e2/tenant stop failing on consolidated boxes
+
+- 6d (`sync-md-content-to-db.py`): fall back to the live `workspace/departments` tree when the canonical company dir has no `departments/` inside it (the rerun rc=4). Still rc=4 when no tree exists anywhere.
+- 6e2 (`guard-department-runtime-parity.py`): retirement evidence (convert receipt / deletion journal) enables the CORE-06 department-head pass when the `rosterModel=core-v1` marker was never stamped; head must still be registered, custom rows still need their own agent.
+- tenant (`verify-tenant-readiness.py`): a public 401 JSON front-door answer falls back to the on-box receiver probe (exact identity checks unchanged); JSON refusal bodies on any error status are reported with the receiver's own names instead of a bare HTTPError. 403/503 JSON refusals never fall back.
+- Test: `tests/unit/canary-r3-f3-cc-phases.test.py` (per-phase before/after, incl. honest-fail controls).
+
 ## v13.1.96 - 2026-12-09 - fix(32): skill-version bump for the A6+A16 merge (QC round 2)
 
 - Version-only bump so the G3 guard sees skill 32 content changes (Head Of titles, unconditional client-name guard) carry a version.txt change against current main, which already held v13.1.95.

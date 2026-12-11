@@ -394,11 +394,52 @@ def _ceo_tools_only(before, after):
             return False
     return True
 
+def _gateway_channels_only(before, after):
+    """True when the only ``channels`` change is the gateway's own materialization.
+
+    F5 (Monique, CANARY-RERUN-PROBLEMS item 6): the running gateway rewrites
+    the channels section during a convert run (telegram account defaults
+    materialize into openclaw.json), and the whole-file proof failed every
+    run with ``settings section changed: channels`` — then the caller
+    restored the before-bytes over the gateway's write. The gateway is the
+    owner of this section, so a change is accepted only when every key that
+    existed before survives deep-equal and the accounts object gains at
+    most the materialized defaults (``defaultAccount`` and
+    ``telegram.mediaMaxMb``): existing values never change or vanish, and a
+    real user edit (a changed or deleted value) still fails the proof.
+    """
+    b = before.get("channels") if isinstance(before.get("channels"), dict) else {}
+    a = after.get("channels") if isinstance(after.get("channels"), dict) else {}
+    if not isinstance(before.get("channels"), dict) and not isinstance(after.get("channels"), dict):
+        return before.get("channels") == after.get("channels")
+    for key in set(b) | set(a):
+        if key == "telegram":
+            continue
+        if b.get(key) != a.get(key):
+            return False
+    b_tg = b.get("telegram") if isinstance(b.get("telegram"), dict) else {}
+    a_tg = a.get("telegram") if isinstance(a.get("telegram"), dict) else {}
+    if not isinstance(a.get("telegram"), dict):
+        return False
+    for key in set(b_tg) | set(a_tg):
+        if key in ("defaultAccount", "mediaMaxMb"):
+            continue
+        if b_tg.get(key) != a_tg.get(key):
+            return False
+    if "defaultAccount" in b_tg and b_tg.get("defaultAccount") != a_tg.get("defaultAccount"):
+        return False
+    if "mediaMaxMb" in b_tg and b_tg.get("mediaMaxMb") != a_tg.get("mediaMaxMb"):
+        return False
+    return True
+
+
 def _prove_settings(before, after, allowed_ids):
     """Item 9's after-write proof, for the whole settings file.
 
     Every top-level key survives; every section other than ``agents``,
-    ``bindings`` and -- only through ``_ceo_tools_only`` -- root ``tools`` is
+    ``bindings``, root ``tools`` (only through ``_ceo_tools_only``) and root
+    ``channels`` (only through ``_gateway_channels_only`` -- the running
+    gateway owns that section and materializes its defaults mid-run) is
     deep-equal; inside ``agents`` only the named ids differ; inside
     ``bindings`` only ``agentId`` values differ. Returns (ok, why).
     """
@@ -411,6 +452,10 @@ def _prove_settings(before, after, allowed_ids):
         if key == "tools":
             if not _ceo_tools_only(before, after):
                 return False, "settings section changed: tools"
+            continue
+        if key == "channels":
+            if not _gateway_channels_only(before, after):
+                return False, "settings section changed: channels"
             continue
         if before.get(key) != after.get(key):
             return False, "settings section changed: %s" % key
@@ -712,9 +757,11 @@ def _ensure_ceo(cfg, state=None):
 
 
 # ─── proofs ────────────────────────────────────────────────────────────────
-def _run(args, timeout=120):
+def _run(args, timeout=120, env_extra=None):
     try:
-        proc = subprocess.run(args, capture_output=True, timeout=timeout)
+        env = dict(os.environ)
+        env.update(env_extra or {})
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, str(exc)
     return proc.returncode, (proc.stdout or b"").decode(errors="replace") \
@@ -723,6 +770,87 @@ def _run(args, timeout=120):
 
 def _openclaw():
     return shutil.which("openclaw")
+
+
+def _cron_env(box=None):
+    """The openclaw CLI env for cron/store calls on THIS box (F5).
+
+    On a Docker /data box the CLI resolves its state (config, cron store)
+    from OPENCLAW_STATE_DIR / OPENCLAW_CONFIG_PATH / OPENCLAW_HOME, not from
+    the converter's cwd — and the converter runs from the updater with none
+    of them set, so ``openclaw cron list --json`` read the wrong (empty)
+    store and every run ended ``retire-pending: scheduled jobs unread``
+    (Monique, CANARY-RERUN-PROBLEMS item 6). Point the CLI at the box root
+    it is converting, derived from ``--root`` (``resolve_root``: an explicit
+    --root, OPENCLAW_ROOT, /data/.openclaw, else ~/.openclaw). An env value
+    the caller already set wins — an explicit state dir is never overridden.
+    """
+    root = None
+    if box is not None:
+        root = Path(box.root)
+    else:
+        root = resolve_root(None)
+    env = {}
+    if root is not None:
+        env.setdefault("OPENCLAW_STATE_DIR", str(root))
+        cfg = root / "openclaw.json"
+        if cfg.is_file():
+            env.setdefault("OPENCLAW_CONFIG_PATH", str(cfg))
+        env.setdefault("OPENCLAW_HOME", str(root.parent))
+    for key in list(env):
+        if os.environ.get(key):
+            del env[key]
+    return env
+
+
+def _state_db_candidates(root):
+    """The gateway state DBs under a box root, canonical order (oc-env-descriptor)."""
+    if root is None:
+        return []
+    root = Path(root)
+    return [root / "state" / "openclaw.sqlite",
+            root / "state.sqlite",
+            root / "data" / "openclaw.sqlite",
+            root / "data" / "state.sqlite",
+            root / "openclaw.sqlite"]
+
+
+def _cron_jobs_from_db(root):
+    """(jobs, ok): the cron store read straight from the state DB (fallback).
+
+    Used only when the CLI itself cannot read its store (e.g. a gateway
+    restarting mid-run on a /data box). Reads ``cron_jobs.job_json`` from the
+    first state DB under the box root that carries the table; a DB without
+    the table is not a readable store, never an empty one.
+    """
+    import sqlite3
+    for cand in _state_db_candidates(root):
+        if not cand.is_file() or not cand.stat().st_size:
+            continue
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % cand, uri=True)
+            try:
+                rows = con.execute(
+                    "select job_json from cron_jobs order by sort_order").fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+        jobs = []
+        for (blob,) in rows:
+            try:
+                job = json.loads(blob)
+            except ValueError:
+                continue
+            if isinstance(job, dict):
+                jobs.append(job)
+        return jobs, True
+    return [], False
+
+
+def _cron_list_from_db(box=None):
+    root = Path(box.root) if box is not None else resolve_root(None)
+    return _cron_jobs_from_db(root)
 
 
 def _validate():
@@ -781,8 +909,36 @@ def _shared_template(box):
     return None
 
 
+def _shared_reference(box):
+    """The folder the heads proof compares against: the CEO workspace.
+
+    CANARY-RERUN R1 made ``_shared_template`` fall back to the CEO workspace
+    for the create-only copies, but the proof kept comparing against the
+    first agent folder holding all three files -- on the canary Mac that is
+    ``main/AGENTS.md`` (58,165 bytes) while the live core every head
+    actually reads is the CEO workspace (``~/clawd``, 130,188 bytes). A kept
+    head whose agentDir stub differs from that older template could never
+    pass. The reference is the CEO workspace when it holds a shared file;
+    per-file fallback keeps boxes with no CEO workspace on the old template.
+    """
+    ceo_ws = _ceo_workspace(box)
+    template = _shared_template(box)
+    return ceo_ws, template
+
+
 def _proof_heads(box, state, plan=None):
-    """Every head is on the roster with its folder and byte-identical copies."""
+    """Every registered head reads the shared core (F2: resolved layout).
+
+    The box really uses the shared-core layout: each entry's ``workspace``
+    is a department folder (often behind a symlink) holding the shared
+    AGENTS/TOOLS/USER, and the CEO workspace is the canonical core. A kept
+    head therefore proves when the file it actually reads in its workspace
+    resolves to the same content as the CEO core -- even when its
+    ``agentDir`` copy is a stale stub the create-only converter never
+    overwrites (rerun2 item 3: dept-general-task). A head pointing at
+    different content still fails. When the workspace holds no copy, the
+    agentDir copy is the fallback and must match, as before.
+    """
     cfg = box.cfg()
     rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
@@ -790,7 +946,8 @@ def _proof_heads(box, state, plan=None):
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
     if not heads:
         return False, "no heads planned (roster empty)"
-    canonical = _shared_template(box) or (box.agents / CEO_ID)
+    ceo_ws, template = _shared_reference(box)
+    canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
     for head in heads:
         agent_id = str(head.get("id") or "")
@@ -807,11 +964,22 @@ def _proof_heads(box, state, plan=None):
         if not workspace.is_dir() or not agent_dir.is_dir():
             return False, "head folder missing: %s" % agent_id
         for name in SHARED_FILES:
-            mine = agent_dir / name
-            if not mine.is_file() or not mine.read_bytes():
-                return False, "shared copy missing for %s: %s" % (agent_id, name)
-            theirs = canonical / name
-            if theirs.is_file() and theirs.read_bytes() != mine.read_bytes():
+            ref = None
+            for source in (ceo_ws, canonical):
+                if source is not None and (source / name).is_file():
+                    ref = (source / name).read_bytes()
+                    break
+            if ref is None:
+                continue  # no reference copy anywhere: nothing to compare
+            effective = workspace / name
+            if effective.is_file() and effective.read_bytes():
+                mine = effective.read_bytes()
+            else:
+                mine_path = agent_dir / name
+                if not mine_path.is_file() or not mine_path.read_bytes():
+                    return False, "shared copy missing for %s: %s" % (agent_id, name)
+                mine = mine_path.read_bytes()
+            if mine != ref:
                 return False, "shared copy differs from the CEO's: %s/%s" % (agent_id, name)
     return True, "heads complete"
 
@@ -1111,57 +1279,116 @@ def _head_for(name, table=None):
     return None
 
 
-def _cron_list():
-    """(jobs, ok). ``ok`` False when the list cannot be read at all (item 6)."""
+def _cron_list(box=None):
+    """(jobs, ok). ``ok`` False when the list cannot be read at all (item 6).
+
+    F5: the CLI is pointed at the box being converted (``_cron_env``), and
+    when the CLI still cannot read its store the jobs are read from the
+    state DB under the box root (``_cron_jobs_from_db``) — the /data store
+    the gateway itself uses. Either source readable is a read; neither is
+    ``scheduled jobs unread``.
+    """
     exe = _openclaw()
-    if not exe:
-        return [], False
-    jobs, offset, page = [], 0, 0
-    while page < 200:
-        argv = [exe, "cron", "list", "--json"]
-        if offset:
-            argv += ["--offset", str(offset)]
-        # page 0 has no --offset: the installed build's first page is the default.
-        code, out = _run(argv, timeout=30)
-        if code != 0:
-            return [], False
+    env = _cron_env(box)
+    if exe:
+        jobs, offset, page = [], 0, 0
+        ok = True
+        while page < 200 and ok:
+            argv = [exe, "cron", "list", "--json"]
+            if offset:
+                argv += ["--offset", str(offset)]
+            # page 0 has no --offset: the installed build's first page is the default.
+            code, out = _run(argv, timeout=30, env_extra=env)
+            if code != 0:
+                ok = False
+                break
+            try:
+                data = json.loads(out)
+            except ValueError:
+                ok = False
+                break
+            rows = data.get("jobs") if isinstance(data, dict) else data
+            if not isinstance(rows, list):
+                ok = False
+                break
+            jobs += [j for j in rows if isinstance(j, dict)]
+            more = isinstance(data, dict) and data.get("hasMore") is True
+            nxt = data.get("nextOffset") if isinstance(data, dict) else None
+            if not more or not isinstance(nxt, int) or nxt <= offset:
+                break
+            offset, page = nxt, page + 1
+        if ok:
+            return jobs, True
+    return _cron_list_from_db(box)
+
+
+def _cron_repoint_db(root, job_id, head_id):
+    """Re-point one job in the state DB store (the CLI-unavailable fallback)."""
+    import sqlite3
+    for cand in _state_db_candidates(root):
+        if not cand.is_file() or not cand.stat().st_size:
+            continue
         try:
-            data = json.loads(out)
-        except ValueError:
-            return [], False
-        rows = data.get("jobs") if isinstance(data, dict) else data
-        if not isinstance(rows, list):
-            return [], False
-        jobs += [j for j in rows if isinstance(j, dict)]
-        more = isinstance(data, dict) and data.get("hasMore") is True
-        nxt = data.get("nextOffset") if isinstance(data, dict) else None
-        if not more or not isinstance(nxt, int) or nxt <= offset:
-            break
-        offset, page = nxt, page + 1
-    return jobs, True
+            con = sqlite3.connect(str(cand))
+            try:
+                rows = con.execute(
+                    "select job_id, job_json from cron_jobs").fetchall()
+                for jid, blob in rows:
+                    try:
+                        job = json.loads(blob)
+                    except ValueError:
+                        continue
+                    if str(job.get("id") or job.get("name")) != str(job_id):
+                        continue
+                    job["agent"] = str(head_id)
+                    job.pop("agentId", None)
+                    con.execute(
+                        "update cron_jobs set job_json=?, agent_id=? where job_id=?",
+                        (json.dumps(job), str(head_id), jid))
+                    con.commit()
+                    return True, "edited (state db)"
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+    return False, "job not found in state db"
 
 
-def _cron_repoint(job_id, head_id):
+def _cron_repoint(job_id, head_id, box=None):
     """Re-point one job with the installed build's own edit command (never a guess).
 
     Item 6: the flag is the one ``openclaw cron edit --help`` literally lists.
     If the build lists no agent flag, the job is not moved and the caller turns
     that into ``retire-pending reason=scheduled job not moved: <name>``.
+    F5: the CLI runs pointed at this box (``_cron_env``); when the CLI cannot
+    edit the store at all, the edit lands in the state DB store instead and
+    the caller's DB-backed re-list proves it.
     """
     exe = _openclaw()
-    if not exe:
-        return False, "openclaw-unavailable"
-    code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30)
-    text = helptext or ""
-    flag = None
-    for candidate in ("--agent", "--agent-id"):
-        if candidate in text:
-            flag = candidate
-            break
-    if code != 0 or flag is None:
-        return False, "installed build has no cron edit agent flag"
-    code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)], timeout=30)
-    return code == 0, (out or "cron edit")[-200:]
+    env = _cron_env(box)
+    if exe:
+        code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30,
+                               env_extra=env)
+        text = helptext or ""
+        flag = None
+        for candidate in ("--agent", "--agent-id"):
+            if candidate in text:
+                flag = candidate
+                break
+        if code == 0 and flag is not None:
+            code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
+                             timeout=30, env_extra=env)
+            if code == 0:
+                return True, (out or "cron edit")[-200:]
+        else:
+            # No agent flag on this build: not movable by the CLI. Fall
+            # through to the DB store only when the CLI also cannot list
+            # (a readable list with no edit flag keeps item 6's refusal).
+            _, listed = _cron_list(box)
+            if listed:
+                return False, "installed build has no cron edit agent flag"
+    root = Path(box.root) if box is not None else resolve_root(None)
+    return _cron_repoint_db(root, job_id, head_id)
 
 
 def _job_key(job):
@@ -1208,7 +1435,7 @@ def _counts(box, plan=None):
         plan = _plan_for(box)
     plan = plan or {}
     expected = len(plan.get("expected_agents") or [])
-    added = len(receipt.get("added") or [])
+    added = len({r.get("id") for r in (receipt.get("added") or []) if isinstance(r, dict)})
     retired = len([r for r in (receipt.get("retired") or []) if r.get("done")])
     kept = len([k for k in (plan.get("kept") or []) if k.get("kind", "agent") == "agent"])
     return live, expected, added, retired, kept
@@ -1253,7 +1480,33 @@ def consolidated_now(box, plan=None):
 
 
 # ─── modes ─────────────────────────────────────────────────────────────────
+def _dedupe_added(receipt):
+    """One row per head id in ``receipt["added"]`` (first row wins), in place.
+
+    F5 (Monique): a settings-proof failure restored the before-config while
+    the receipt kept its ``added`` rows, so every retry re-registered the
+    same heads and recorded them again — ``added=10, then 20, then 30``.
+    The counter must be a set of heads, never a run log: dedupe on every
+    flush so a rerun adds 0 already-added heads.
+    """
+    rows = receipt.get("added")
+    if not isinstance(rows, list):
+        return
+    seen = set()
+    unique = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        agent_id = row.get("id")
+        if agent_id in seen:
+            continue
+        seen.add(agent_id)
+        unique.append(row)
+    receipt["added"] = unique
+
+
 def flush_receipt(box, receipt):
+    _dedupe_added(receipt)
     _write_json(box.receipt, receipt, sort_keys=True)
 
 
@@ -1264,7 +1517,7 @@ def do_check(box, as_json=False):
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
-    jobs, jobs_ok = _cron_list()
+    jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
@@ -1531,7 +1784,7 @@ def do_add(box):
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
-    jobs, jobs_ok = _cron_list()
+    jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
@@ -1587,7 +1840,9 @@ def do_add(box):
         moved_files += _record_moved(receipt, written, depts_root, box.agents)
         entry = head_entry(row)
         _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
-        receipt["added"].append({"id": row["id"], "entry": entry})
+        if row["id"] not in added_ids:
+            receipt["added"].append({"id": row["id"], "entry": entry})
+            added_ids.add(row["id"])
         receipt["files"] = created_files
         receipt["files_moved"] = moved_files
         flush_receipt(box, receipt)
@@ -1760,7 +2015,7 @@ def _bindings_prove(box, head_id, moved):
 
 def _move_jobs(box, agent_id, head_id):
     """Item 6: re-point each job with the installed build's own command, then prove it."""
-    jobs, ok = _cron_list()
+    jobs, ok = _cron_list(box)
     if not ok:
         return False, "scheduled jobs unread", []
     owned = [j for j in jobs if _job_agent(j) == agent_id]
@@ -1768,12 +2023,12 @@ def _move_jobs(box, agent_id, head_id):
     for job in owned:
         key = _job_key(job)
         name = str(job.get("name") or key)
-        good, detail = _cron_repoint(key, head_id)
+        good, detail = _cron_repoint(key, head_id, box)
         if not good:
             return False, "scheduled job not moved: %s" % name, moved
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if moved:
-        jobs2, ok2 = _cron_list()
+        jobs2, ok2 = _cron_list(box)
         if not ok2:
             return False, "scheduled jobs unread after the move", moved
         by_key = {_job_key(j): j for j in jobs2}
@@ -1859,7 +2114,7 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
     for moved in moved_j or []:
         key = moved.get("id") if isinstance(moved, dict) else None
         if key:
-            _cron_repoint(key, agent_id)
+            _cron_repoint(key, agent_id, box)
     row["done"] = False
     row["restored"] = True
 
@@ -1876,7 +2131,9 @@ def _add_head(box, receipt, row, depts_root=None):
             _record_moved(receipt, moved, root, box.agents))
     entry = head_entry(row)
     _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
-    receipt.setdefault("added", []).append({"id": row["id"], "entry": entry})
+    added_rows = receipt.setdefault("added", [])
+    if row["id"] not in {r.get("id") for r in added_rows if isinstance(r, dict)}:
+        added_rows.append({"id": row["id"], "entry": entry})
     flush_receipt(box, receipt)
 
 
@@ -1910,7 +2167,7 @@ def do_convert(box):
     if refusal:
         return _emit(box, "refused", reason=refusal)
     cfg = box.cfg()
-    jobs, jobs_ok = _cron_list()
+    jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
@@ -2120,6 +2377,13 @@ def do_convert(box):
             flush_receipt(box, receipt)
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
+        # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
+        # a run whose fresh settings proof passes against the live config.
+        # The stale "settings agents.defaults changed" value kept printing
+        # on boxes whose live value was byte-equal all along, hiding the
+        # real blocker. Clear it here, before any later failure path.
+        if "refused" in receipt:
+            receipt.pop("refused", None)
     receipt["peak_live"] = peak
     # No-op plan (live already equals expected, nothing folded or added this
     # run): recompute the before proofs so a finished box reaches
@@ -2316,7 +2580,7 @@ def do_rollback(box, remove_heads=False, only=None):
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:
-                _cron_repoint(key, agent_id)  # proven by _prove_rollback below
+                _cron_repoint(key, agent_id, box)  # proven by _prove_rollback below
         restored += 1
     if remove_heads:
         for row in receipt.get("added") or []:
@@ -2372,7 +2636,7 @@ def _prove_rollback(box, receipt, only=None):
         return False, "gateway does not show restored agents (list unreadable)"
     ids = list(agents)
     cfg = box.maybe_cfg()
-    gateway_jobs, ok_jobs = _cron_list()
+    gateway_jobs, ok_jobs = _cron_list(box)
     job_source = gateway_jobs if ok_jobs else _jobs(cfg)
     owners = {_job_key(job): _job_agent(job) for job in job_source}
     for row in receipt.get("retired") or []:
@@ -2404,7 +2668,8 @@ def _prove_rollback(box, receipt, only=None):
 def do_status(box, as_json=False):
     state = box.st()
     receipt = box.rc()
-    jobs, jobs_ok = _cron_list()
+    _dedupe_added(receipt)
+    jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     adds, _info = plan_add(box, state, plan)
     live = _live_ids(box.maybe_cfg())

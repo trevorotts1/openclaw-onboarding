@@ -94,6 +94,16 @@ outside the shipped eleven, is a custom row and still needs its own agent.
 The two passes are counted separately ("N by own agent, M by department
 head"). With no marker every line of the behaviour below is unchanged.
 
+CANARY R3 (F3, 2026-12-11): the marker is stamped only when the converter
+reaches CONSOLIDATED, which a half-converted box never does — so the head
+pass stayed off on exactly the boxes consolidation already reshaped, and
+live head-covered departments failed parity forever. Retirement evidence
+(convert receipt `retired` rows and/or the gateway deletion journal — the
+same sources load_retired_ids() already trusts) proves consolidation
+happened, so it enables the same head pass. The head must still be a
+REGISTERED runtime id; custom rows still need their own agent. No evidence
+of either kind -> behaviour unchanged.
+
 EXIT CODES:
   0 — every department (workspaces row) has a matching runtime entry, or
       there were zero departments to check (DB/table absent or empty).
@@ -720,8 +730,7 @@ def main(argv=None):
         return EX_OK
 
     # CORE-06: the roster marker decides whether a row may pass through its
-    # department head. No marker -> core_head_map stays None and every count
-    # below is exactly today's.
+    # department head.
     build_state = read_build_state(args.state, config_path)
     core_v1 = is_core_v1(build_state)
     core_head_map = load_core_head_map(args.groups_json) if core_v1 else None
@@ -737,6 +746,14 @@ def main(argv=None):
         return EX_CONFIG_UNREADABLE
 
     retired_ids = load_retired_ids(config_path, args.receipt)
+    # CANARY R3 (F3): no rosterModel marker, but retirement evidence proves
+    # consolidation already reshaped this box — enable the same head pass
+    # (head must still be registered; see check_parity). Reported honestly
+    # as its own roster_model below, never as the stamped marker.
+    receipt_head_pass = bool(retired_ids) and core_head_map is None
+    if receipt_head_pass:
+        core_head_map = load_core_head_map(args.groups_json)
+        core_v1 = True
     checked, mismatches = check_parity(departments, agent_ids, core_head_map=core_head_map,
                                        retired_ids=retired_ids)
 
@@ -749,7 +766,7 @@ def main(argv=None):
                  if str(d.get("_match") or "").startswith("department-head:")]
     if core_v1:
         core_counts.update({
-            "roster_model": "core-v1",
+            "roster_model": "consolidation-receipt" if receipt_head_pass else "core-v1",
             "by_own_agent": by_own,
             "by_department_head": by_head,
             "department_head_matches": head_rows,
