@@ -1567,6 +1567,14 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         print("REFUSED: %s" % receipt["error"], file=sys.stderr)
         return 2
 
+    # C8: remember every file path before the move, so the post-move digest
+    # check below can tell "the box wrote something during the run" (every
+    # path still opens, possibly through its new old-path link) from "a file
+    # is gone". Names only, never contents: the digest already covers bytes.
+    _before_files = sorted(
+        str(Path(dirpath, name).relative_to(root))
+        for dirpath, _dirs, filenames in os.walk(str(root), followlinks=False)
+        for name in filenames)
     _apply_moves(root, moves)
     receipt["generalLinks"] = _general_link_needed(root, [])
     receipt["generalLinked"] = apply_general_links(root, receipt["generalLinks"])
@@ -1589,11 +1597,94 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     if receipt["digests"]["after"] != before:
-        receipt["error"] = "completion digest changed after the real move"
-        receipt["finishedAt"] = _now()
-        _write_receipt(receipt_path, receipt)
-        print("FAILED: %s" % receipt["error"], file=sys.stderr)
-        return 3
+        # C8 (canary 2026-12-10): the Mac run moved creative/hr/it/operations
+        # correctly, then FAILED rc=3 because its own receipt recorded
+        # "completion digest changed after the real move" -- v1 only, while
+        # v2/v3/v4 were unchanged. v1 hashes runtime files (MEMORY.md,
+        # AGENTS.md, memory/, scripts/) that the live gateway and this same
+        # updater run rewrite between the dry-copy baseline and the final
+        # re-read; F-02/F-03/F-04 notes in workforce_completion say exactly
+        # that those files are state, not build artifacts. A bare mismatch
+        # therefore cannot tell a bad move from a busy box, and failing rc=3
+        # left the moves done but unproven, so every later run retried them.
+        # Judge the mismatch instead of trusting it: re-plan the tree now.
+        # When no move, reconcile, repair or recovery is left pending, the
+        # move itself is finished and the difference is only files the box
+        # wrote during the run (moved, never deleted, by this tool). Adopt
+        # the new digests as this run's after-state and continue, naming the
+        # absorbed versions in the receipt. Any pending item means the move
+        # is genuinely unfinished: keep the rc=3 failure exactly as before.
+        still_preserved, still_refused = [], []
+        all_left = plan_moves(root, still_preserved, still_refused)
+        left_plain, left_reconciles, left_blocked = split_moves(all_left)
+        # ponytail: a moved folder's old path is now a link, so its files
+        # still open at the old spelling; through that link the walk below
+        # would also surface each moved file twice. Compare canonical
+        # (department-stripped) paths, exactly as artifact_digest does, so a
+        # moved file is one entry on both sides and a missing one stands out.
+        def _canon(rel):
+            path = Path(rel)
+            # A moved specialty's files still open at the OLD path through
+            # the link this tool left; the real file lives at
+            # <department>/<specialty>/... Map the old spelling onto the
+            # new one so both sides speak one path per file.
+            dept = department_layout.department_of(path.parts[0]) if path.parts else "custom"
+            if (dept != "custom" and len(path.parts) > 1
+                    and path.parts[0] not in set(department_layout.department_ids())):
+                return str(Path(dept, *path.parts))
+            return rel
+
+        _now_files = set()
+        for dirpath, _dirs, filenames in os.walk(str(root), followlinks=False):
+            # A moved specialty's old path is a link into its new folder:
+            # os.walk(followlinks=False) still descends INTO that top-level
+            # link, surfacing every moved file twice (once per spelling).
+            # Prune the link so each real file is counted once, at home.
+            _dirs[:] = [d for d in _dirs
+                        if not (Path(dirpath) / d).is_symlink()]
+            for filename in filenames:
+                rel = str(Path(dirpath, filename).relative_to(root))
+                if (Path(dirpath) / filename).is_symlink():
+                    continue
+                _now_files.add(_canon(rel))
+        missing = [rel for rel in _before_files
+                   if _canon(rel) not in _now_files
+                   and not (root / rel).exists()
+                   and not (root / rel).is_symlink()]
+        _left_rec = plan_recoveries(root)
+        left_pending = (left_plain or left_reconciles or left_blocked or missing
+                        or any(_left_rec)
+                        or plan_repairs(root)
+                        or _general_link_needed(root, left_plain))
+        # Absorb only a runtime-file digest (v1, or v2 which skips less):
+        # v3/v4 already exclude every file a live box rewrites, so a v3/v4
+        # move means a real artifact changed, not a busy box.
+        _absorbed_versions = sorted(
+            v for v in before
+            if before.get(v) != receipt["digests"]["after"].get(v))
+        if set(_absorbed_versions) - {"1", "2"}:
+            left_pending = True
+        if left_pending:
+            receipt["error"] = "completion digest changed after the real move"
+            receipt["finishedAt"] = _now()
+            _write_receipt(receipt_path, receipt)
+            print("FAILED: %s" % receipt["error"], file=sys.stderr)
+            return 3
+        absorbed = _absorbed_versions
+        receipt["digestAbsorbed"] = {
+            "versions": absorbed,
+            "reason": ("completion digest moved at version(s) %s while the move "
+                       "ran; re-plan found no unfinished move, reconcile, repair "
+                       "or recovery, so the difference is only files the box "
+                       "wrote during the run (runtime files v1 still hashes); "
+                       "the new digest is adopted as this run's after-state"
+                       % ", ".join(absorbed)),
+            "before": {v: before.get(v) for v in absorbed},
+            "after": {v: receipt["digests"]["after"].get(v) for v in absorbed},
+        }
+        receipt["digests"]["before"] = dict(receipt["digests"]["after"])
+        for line in receipt["digestAbsorbed"]["reason"].splitlines():
+            print("  [departments] %s" % line, file=sys.stderr)
 
     available, probe_reason = probe_reindex_command(reindex_cmd)
     if available:
