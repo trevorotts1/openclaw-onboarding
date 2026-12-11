@@ -4,6 +4,9 @@
 # ::error:: annotation naming the guard and the step, so blame stays exact.
 set -e
 cd "${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+  echo "skip: needs a pull request range"; exit 0
+fi
 ( # step: Control suite (asserts an exact exit code per case)
 echo "--- step: Control suite (asserts an exact exit code per case)"
 set -e

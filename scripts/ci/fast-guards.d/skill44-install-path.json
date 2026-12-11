@@ -1,0 +1,21 @@
+{
+ "name": "skill44-install-path",
+ "was": "skill44-install-path.yml",
+ "script": "scripts/ci/fast-guards.d/skill44-install-path.sh",
+ "python311": false,
+ "suite": "skill-44-ghl-operator",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "44-convert-and-flow-operator/**"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "44-convert-and-flow-operator/**"
+   ]
+  }
+ }
+}

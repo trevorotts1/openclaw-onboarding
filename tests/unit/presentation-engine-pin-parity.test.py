@@ -26,7 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "scripts" / "check-presentation-engine-pin-parity.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "presentation-engine-pin-parity.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "external-parity.yml"
+FOLDED_TESTS = ROOT / "scripts" / "ci" / "fast-guards.d" / "presentation-engine-pin-parity-tests.sh"
 
 PKG = "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job"
 SELECTOR = "persona_service/resources/scripts/persona-selector-v2.py"
@@ -250,28 +251,22 @@ class PinParity(unittest.TestCase):
         after = {p: sha256(p.read_bytes()) for p in self.fx.cc.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
 
-    # 8. The workflow that is supposed to run this check really names it, so
-    #    the guard cannot land dead. It must also keep the cross-repo verdict
-    #    OFF the pull request path: that verdict is red until the Command
-    #    Center re-syncs, and a PR gate that can never go green is a gate
-    #    everybody turns off. The tests, which prove the check discriminates,
-    #    run on every event.
+    # 8. The daily external-parity workflow really names the check, so the guard cannot land dead. The
+    #    cross-repo verdict stays OFF the pull request path (it is red until the Command Center re-syncs, and a PR
+    #    gate that can never go green is a gate everybody turns off): external-parity.yml runs only on a clock or
+    #    by hand. The checker's own tests, which prove it discriminates, run as the fast-guards test
+    #    presentation-engine-pin-parity-tests.
     def test_workflow_runs_the_check(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("check-presentation-engine-pin-parity.py", text)
         self.assertIn("blackceo-command-center", text)
         self.assertIn("999-setup", text)
-        self.assertIn("presentation-engine-pin-parity.test.py", text)
         self.assertIn("cron:", text)
-        # The verdict step is conditional on a non-PR event or an explicit label.
-        verdict = [i for i, l in enumerate(text.splitlines())
-                   if "scripts/check-presentation-engine-pin-parity.py \\" in l]
-        self.assertTrue(verdict, "the workflow never runs the check")
-        window = "\n".join(text.splitlines()[verdict[0] - 6:verdict[0]])
-        self.assertIn("if:", window)
-        self.assertIn("github.event_name != 'pull_request'", window)
-        self.assertIn("cross-repo-verdict", window)
-
+        self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn("pull_request", text)
+        self.assertNotIn("push:", text)
+        folded = FOLDED_TESTS.read_text(encoding="utf-8")
+        self.assertIn("presentation-engine-pin-parity.test.py", folded)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

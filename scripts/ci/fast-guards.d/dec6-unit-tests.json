@@ -1,0 +1,17 @@
+{
+ "name": "dec6-unit-tests",
+ "was": "dec6-unit-tests.yml",
+ "script": "scripts/ci/fast-guards.d/dec6-unit-tests.sh",
+ "python311": true,
+ "suite": "core",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": null
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": null
+  }
+ }
+}

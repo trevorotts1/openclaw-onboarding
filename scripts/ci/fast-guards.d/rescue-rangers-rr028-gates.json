@@ -1,0 +1,41 @@
+{
+ "name": "rescue-rangers-rr028-gates",
+ "was": "rescue-rangers-rr028-gates.yml",
+ "script": "scripts/ci/fast-guards.d/rescue-rangers-rr028-gates.sh",
+ "python311": false,
+ "suite": "rescue-rangers",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "shared-utils/rr-readiness.sh",
+    "65-rescue-receiver/wire.sh",
+    "65-rescue-receiver/rr-readiness.sh",
+    "65-rescue-receiver/rr-intake-auth-check.sh",
+    "65-rescue-receiver/tests/**",
+    "65-rescue-receiver/skill-version.txt",
+    "update-skills.sh",
+    "tests/rescue/RR-028/**",
+    "tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh",
+    "tests/unit/rr027-*.test.sh",
+    "scripts/ci/fast-guards.d/rescue-rangers-rr028-gates.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "shared-utils/rr-readiness.sh",
+    "65-rescue-receiver/wire.sh",
+    "65-rescue-receiver/rr-readiness.sh",
+    "65-rescue-receiver/rr-intake-auth-check.sh",
+    "65-rescue-receiver/tests/**",
+    "65-rescue-receiver/skill-version.txt",
+    "update-skills.sh",
+    "tests/rescue/RR-028/**",
+    "tests/rescue/RRX-WIRE/test_wire_unreadable_cron_list.sh",
+    "tests/unit/rr027-*.test.sh",
+    "scripts/ci/fast-guards.d/rescue-rangers-rr028-gates.sh"
+   ]
+  }
+ }
+}

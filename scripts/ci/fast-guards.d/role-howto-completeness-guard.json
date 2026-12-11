@@ -1,0 +1,31 @@
+{
+ "name": "role-howto-completeness-guard",
+ "was": "role-howto-completeness-guard.yml",
+ "script": "scripts/ci/fast-guards.d/role-howto-completeness-guard.sh",
+ "python311": false,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "scripts/health/library-gate-check.sh",
+    "scripts/health/departments_tree.py",
+    "tests/unit/role-library-howto-completeness.test.py",
+    "tests/unit/test_repair_placeholder_sops.py",
+    "scripts/ci/fast-guards.d/role-howto-completeness-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "scripts/health/library-gate-check.sh",
+    "scripts/health/departments_tree.py",
+    "tests/unit/role-library-howto-completeness.test.py",
+    "tests/unit/test_repair_placeholder_sops.py",
+    "scripts/ci/fast-guards.d/role-howto-completeness-guard.sh"
+   ]
+  }
+ }
+}

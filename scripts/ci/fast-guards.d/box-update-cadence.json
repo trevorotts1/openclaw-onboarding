@@ -1,0 +1,27 @@
+{
+ "name": "box-update-cadence",
+ "was": "box-update-cadence.yml",
+ "script": "scripts/ci/fast-guards.d/box-update-cadence.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "shared-utils/cron-lib.sh",
+    "scripts/box-update-cadence.py",
+    "tests/unit/box-update-cadence.test.py",
+    "scripts/ci/fast-guards.d/box-update-cadence.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "shared-utils/cron-lib.sh",
+    "scripts/box-update-cadence.py",
+    "tests/unit/box-update-cadence.test.py",
+    "scripts/ci/fast-guards.d/box-update-cadence.sh"
+   ]
+  }
+ }
+}

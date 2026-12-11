@@ -1,0 +1,35 @@
+{
+ "name": "wfc-consolidation-e2e",
+ "was": "wfc-consolidation-guard.yml",
+ "script": "scripts/ci/fast-guards.d/wfc-consolidation-e2e.sh",
+ "python311": false,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "universal-sops/**",
+    "shared-utils/**",
+    "scripts/**",
+    "tests/**",
+    "install.sh",
+    "update-skills.sh",
+    "lib-*.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/**",
+    "universal-sops/**",
+    "shared-utils/**",
+    "scripts/**",
+    "tests/**",
+    "install.sh",
+    "update-skills.sh",
+    "lib-*.sh"
+   ]
+  }
+ }
+}
