@@ -896,6 +896,28 @@ class TestUnreadIsNeverAPass(Base):
         self.assertEqual(rc, 2)
         self.assertIn("different box", last_line(out))
 
+    def test_own_snapshot_under_other_spelling_is_not_refused(self):
+        # C5: a snapshot taken on this box records machine_identity();
+        # an older snapshot may carry the raw nodename spelling
+        # ("Trevelyns-Mac-mini-2.local") or the generic default "Mac".
+        # Neither may read as a different box; a genuinely different
+        # box still refuses (test above).
+        built = self.box()
+        snap = self.tmp / "snap.json"
+        run_tool(self.tmp, ["snapshot", "--out", str(snap)])
+        data = json.loads(snap.read_text(encoding="utf-8"))
+        for spelling in ("Mac", "Trevelyns-Mac-mini-2.local",
+                         "trevelyns-mac-mini-2", data["machine"]):
+            trial = dict(data, machine=spelling)
+            trial_path = self.tmp / "snap-spelling.json"
+            trial_path.write_text(json.dumps(trial), encoding="utf-8")
+            rc, out, err = run_tool(self.tmp, ["verify", "--before", str(trial_path),
+                                               "--only", "departments"])
+            self.assertNotIn("snapshot from a different box", out,
+                             "spelling %r refused: %s" % (spelling, out))
+            self.assertNotEqual(last_line(out),
+                                "CONSOLIDATION-PROOF: UNREAD (snapshot from a different box: %s)" % spelling)
+
     def test_a_broken_snapshot_is_unread(self):
         snap = self.tmp / "snap.json"
         snap.write_text("{not json", encoding="utf-8")

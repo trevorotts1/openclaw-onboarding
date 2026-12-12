@@ -1123,13 +1123,45 @@ def memory_manifest(roots):
 
 # ---------------------------------------------------------------- snapshot ---
 
+def machine_identity():
+    """Box identity recorded in a snapshot and compared at verify.
+
+    One function for both, so snapshot and verify can never disagree on what
+    "this box" is called. Canonical form: the short local host name --
+    lower-case, trailing ".local" stripped, whitespace collapsed to "-",
+    everything except [a-z0-9-] dropped, "-" runs collapsed, edge "-"
+    stripped. A Mac reports nodename "Trevelyns-Mac-mini-2.local" while its
+    box/slug name is "trevelyns-mac-mini-2"; comparing the raw nodename made
+    verify read the box's own snapshot as UNREAD (different box: Mac).
+    Generic defaults ("mac", "localhost") carry no identity and normalize
+    to "" (unknown), so an old snapshot recorded under one is not refused
+    for a name that never identified a box.
+    """
+    raw = os.uname().nodename if hasattr(os, "uname") else ""
+    return normalize_machine(raw)
+
+
+_GENERIC_MACHINE = frozenset({"mac", "localhost", "local", "unknown"})
+
+
+def normalize_machine(value):
+    """Canonical box identity, or "" when value carries no identity."""
+    key = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    key = re.sub(r"-{2,}", "-", key)
+    if key.endswith("-local"):
+        key = key[: -len("-local")]
+    if key in _GENERIC_MACHINE:
+        return ""
+    return key
+
+
 def do_snapshot(args):
     """Write the before-state the checks compare against. Read-only otherwise."""
     snap = {
         "tool": TOOL, "version": VERSION, "mode": "snapshot",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "root": str(openclaw_root()),
-        "machine": os.uname().nodename if hasattr(os, "uname") else "",
+        "machine": machine_identity(),
         "read": {}, "checks": {},
     }
     problems = []
@@ -2979,8 +3011,9 @@ def do_verify(args):
     if not isinstance(before, dict) or before.get("tool") != TOOL:
         print("CONSOLIDATION-PROOF: UNREAD (not a %s snapshot)" % TOOL)
         return 2
-    here = os.uname().nodename if hasattr(os, "uname") else ""
-    if before.get("machine") and here and before["machine"] != here:
+    here = machine_identity()
+    recorded = normalize_machine(before.get("machine"))
+    if recorded and here and recorded != here:
         print("CONSOLIDATION-PROOF: UNREAD (snapshot from a different box: %s)"
               % before["machine"])
         return 2
