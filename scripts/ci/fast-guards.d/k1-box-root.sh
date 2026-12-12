@@ -2,7 +2,7 @@
 # K1 guard: the departments step must honour the box root it is given.
 #
 # Proven bug (Dec 12 copy test): update-skills.sh's departments step resolved
-# the LIVE /Users/<operator>/.openclaw/workspace/departments even when HOME
+# the LIVE operator-home .openclaw/workspace/departments even when HOME
 # pointed at a copy shim, because (1) OC_CONFIG was never exported to the
 # python substeps, (2) migrate-departments-to-ten.py --resolve unconditionally
 # added the real-home workspace and /data, and (3) _qc_paths trusted an
