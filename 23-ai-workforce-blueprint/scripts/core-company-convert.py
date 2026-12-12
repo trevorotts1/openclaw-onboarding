@@ -1012,6 +1012,22 @@ def _shared_reference(box):
     return ceo_ws, template
 
 
+def _custom_head_ids(rows):
+    """Registered ids of roster custom heads (origin client), lower-cased.
+
+    TOP1 (rerun5): a custom department's own files are never written by the
+    converter or link-shared -- Trevor's rule. The roster is the evidence:
+    ``custom_heads`` come from core_roster._custom_departments (build-state
+    custom rows whose slug is outside every shipped name). Shipped heads
+    (``heads``) are untouched by this guard.
+    """
+    out = set()
+    for head in (rows or {}).get("custom_heads") or ():
+        if isinstance(head, dict) and head.get("id"):
+            out.add(str(head["id"]).lower())
+    return out
+
+
 def _proof_heads(box, state, plan=None):
     """Every registered head reads the shared core (F2: resolved layout).
 
@@ -1035,8 +1051,15 @@ def _proof_heads(box, state, plan=None):
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
+    custom_ids = _custom_head_ids(rows)
     for head in heads:
         agent_id = str(head.get("id") or "")
+        # TOP1: a custom head's own files are the client's, never compared
+        # against the CEO core -- divergent custom content is correct, not
+        # a proof failure, and must never be healed over (rerun5 overwrite).
+        if agent_id.lower() in custom_ids:
+            print("%s heads proof skip custom head (own files never touched): %s" % (P, agent_id))
+            continue
         # G8: a placeholder head (no-custom-teams) or an entry with no valid
         # workspace is skipped with a note, never a proof failure. Divergent
         # content on a REAL head still fails below (F2/G2 kept).
@@ -1100,7 +1123,7 @@ def _is_lagging_copy(mine, ref):
     return bool(stripped) and ref.rstrip().startswith(stripped)
 
 
-def _heal_stale_shared_copies(box, state):
+def _heal_stale_shared_copies(box, state, plan=None):
     """Refresh lagging head shared copies from the CEO core (G2 self-heal).
 
     F2 (#4377) accepted a head whose ``workspace`` copy resolves to the CEO
@@ -1119,12 +1142,19 @@ def _heal_stale_shared_copies(box, state):
     accounting. Divergent custom content is never touched -- including a
     symlink to divergent content, which stays a proof failure (F2's
     adversarial property). Returns the list of healed rows.
+
+    TOP1 (rerun5): a custom head's WORKSPACE copy is the client's own file
+    and is never healed -- not even when it merely lags the CEO core,
+    because a custom file that happens to be a prefix shape is still
+    custom content. Only the converter-owned ``agentDir`` copy of a custom
+    head is healed. Shipped heads keep both targets exactly as before.
     """
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
+    rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
         return []
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
+    custom_ids = _custom_head_ids(rows)
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
@@ -1158,7 +1188,8 @@ def _heal_stale_shared_copies(box, state):
                     break
             if ref is None:
                 continue
-            for target in (workspace / name, agent_dir / name):
+            targets = (agent_dir / name,) if agent_id.lower() in custom_ids else (workspace / name, agent_dir / name)
+            for target in targets:
                 if target.is_symlink() or not target.is_file():
                     continue
                 try:
@@ -1933,7 +1964,13 @@ def do_check(box, as_json=False):
     return _emit(box, "work", plan=plan)
 
 
-def _ensure_head_folder(box, row, shared_src):
+def _ensure_head_folder(box, row, shared_src, custom=False):
+    """Create-only shared copies in the converter-owned agentDir (never workspace)."""
+    # TOP1: custom heads never get workspace writes from any path. This
+    # helper only ever wrote agentDir copies; keep it that way explicitly
+    # so a future workspace target cannot sneak in. `custom` is accepted
+    # so callers stay honest about which heads they pass.
+    _ = custom
     agent_dir = Path(row["agentDir"])
     agent_dir.mkdir(parents=True, exist_ok=True)
     if shared_src is None:
@@ -2918,7 +2955,7 @@ def do_convert(box):
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
     # never blocks CONSOLIDATED forever. Divergent content stays a failure.
-    healed_rows = _heal_stale_shared_copies(box, box.st())
+    healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()
         mem_after = memory_hashes(depts_root, box.agents)
