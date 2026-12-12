@@ -4885,15 +4885,49 @@ _OC_CAP_RC=""
 _OC_AGENT_DB_COUNT=""
 _OC_UPGRADE_REFUSED=""
 
-# _oc_root_dir: /data layout wins when present, else $HOME/.openclaw.
+# K4 (Dec 12 mac4): capture a GIVEN box-root pin at load, before any step
+# exports a RESOLVED root into OPENCLAW_ROOT/OC_ROOT/OC_CONFIG (oc_root_pin
+# does exactly that, even unpinned). Reading the env at call time would
+# widen an unpinned live run into "pin" behaviour (e.g. the GHL check below
+# skipping its live CLI read). _OC_GIVEN_BOX_PIN is empty on every unpinned
+# run; the env fallback only serves extracted-function test harnesses.
+_OC_GIVEN_BOX_PIN="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+
+# _oc_bound_pin: the given pin (load-time capture, env fallback for tests).
+_oc_bound_pin() {
+  printf '%s' "${_OC_GIVEN_BOX_PIN:-${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}}"
+}
+
+# K4: honour a GIVEN pin exactly like agents_list_gate (~4425) and
+# link-shared (~3194): <pin>/openclaw.json first, then
+# <pin>/.openclaw/openclaw.json. First-existing wins on purpose -- sniffing
+# content for a registry-bearing file could mask a genuine registry strip
+# (the incident this gate exists to catch) behind a stale second file.
+# Unpinned: unchanged ($HOME/.openclaw, /data override).
 _registry_parity_ocjson() {
-  local p="$HOME/.openclaw/openclaw.json"
+  local _pin p
+  _pin="$(_oc_bound_pin)"
+  if [ -n "$_pin" ]; then
+    if [ -f "$_pin/openclaw.json" ]; then p="$_pin/openclaw.json"
+    elif [ -f "$_pin/.openclaw/openclaw.json" ]; then p="$_pin/.openclaw/openclaw.json"
+    else p="$_pin/openclaw.json"; fi
+    printf '%s' "$p"; return 0
+  fi
+  p="$HOME/.openclaw/openclaw.json"
   [ -f "/data/.openclaw/openclaw.json" ] && p="/data/.openclaw/openclaw.json"
   printf '%s' "$p"
 }
 
 _registry_parity_agentsdir() {
-  local p="$HOME/.openclaw/agents"
+  local _pin p
+  _pin="$(_oc_bound_pin)"
+  if [ -n "$_pin" ]; then
+    if [ -d "$_pin/agents" ]; then p="$_pin/agents"
+    elif [ -d "$_pin/.openclaw/agents" ]; then p="$_pin/.openclaw/agents"
+    else p="$_pin/agents"; fi
+    printf '%s' "$p"; return 0
+  fi
+  p="$HOME/.openclaw/agents"
   [ -d "/data/.openclaw/agents" ] && p="/data/.openclaw/agents"
   printf '%s' "$p"
 }
@@ -4977,7 +5011,20 @@ PYEOF
 }
 
 _oc_root_dir() {
-  local p="$HOME/.openclaw"
+  # K4: under a GIVEN pin the parity gate's receipt/journal readers must look
+  # under the pin (same root _registry_parity_* resolve), never $HOME's live
+  # tree. Unpinned: unchanged (/data wins, else $HOME/.openclaw).
+  local _pin _j p
+  _pin="$(_oc_bound_pin)"
+  if [ -n "$_pin" ]; then
+    _j="$(_registry_parity_ocjson)"
+    case "$_j" in
+      "$_pin"/.openclaw/openclaw.json) printf '%s' "$_pin/.openclaw" ;;
+      *) printf '%s' "$_pin" ;;
+    esac
+    return 0
+  fi
+  p="$HOME/.openclaw"
   [ -d "/data/.openclaw" ] && p="/data/.openclaw"
   printf '%s' "$p"
 }
@@ -6342,15 +6389,32 @@ wire_ghl_mcp() {
       # The official GHL MCP (Tier 1) registration must survive retirement.
       # "ghl-community-mcp" does NOT contain the token "ghl-mcp", so this
       # check can never pass on the retired entry alone.
-      local _OCROOT_FOR_MCP="${OC_PERSISTENT_CONFIG_DIR:-${OC_CONFIG:-$HOME/.openclaw}}"
-      if command -v openclaw >/dev/null 2>&1; then
-        openclaw mcp list 2>/dev/null | grep -q 'ghl-mcp' || \
-          _MISSING="$_MISSING official-ghl-mcp-registration"
-      elif [ -f "$_OCROOT_FOR_MCP/openclaw.json" ]; then
-        grep -q '"ghl-mcp"' "$_OCROOT_FOR_MCP/openclaw.json" 2>/dev/null || \
+      # K4 (Dec 12 mac4): under a GIVEN pin the copy's config is the subject,
+      # exactly like _registry_parity_ocjson -- `openclaw mcp list` reads the
+      # LIVE registry, so evaluating it under a pin answered for the wrong
+      # box (retirement blocked on a copy whose pin config HAS the
+      # registration only because the live CLI lacked it, or vice versa).
+      # So: pin present -> grep the pin config (redacted copy values still
+      # pass: the check is the registration NAME token, not a secret value;
+      # a redacted pin file that lost the mcpServers.ghl-mcp key itself
+      # still fails closed, never a silent pass). Unpinned: unchanged --
+      # CLI read first, file fallback, missing config fails closed.
+      local _OCROOT_FOR_MCP=""
+      if [ -n "$(_oc_bound_pin)" ]; then
+        _OCROOT_FOR_MCP="$(_registry_parity_ocjson)"
+        grep -q '"ghl-mcp"' "$_OCROOT_FOR_MCP" 2>/dev/null || \
           _MISSING="$_MISSING official-ghl-mcp-registration"
       else
-        _MISSING="$_MISSING official-ghl-mcp-registration"
+        _OCROOT_FOR_MCP="${OC_PERSISTENT_CONFIG_DIR:-${OC_CONFIG:-$HOME/.openclaw}}"
+        if command -v openclaw >/dev/null 2>&1; then
+          openclaw mcp list 2>/dev/null | grep -q 'ghl-mcp' || \
+            _MISSING="$_MISSING official-ghl-mcp-registration"
+        elif [ -f "$_OCROOT_FOR_MCP/openclaw.json" ]; then
+          grep -q '"ghl-mcp"' "$_OCROOT_FOR_MCP/openclaw.json" 2>/dev/null || \
+            _MISSING="$_MISSING official-ghl-mcp-registration"
+        else
+          _MISSING="$_MISSING official-ghl-mcp-registration"
+        fi
       fi
       unset _OCROOT_FOR_MCP
 
@@ -14676,8 +14740,17 @@ PY
     if command -v bp_mode >/dev/null 2>&1 && [ "$(bp_mode)" != "full" ]; then
       for _bp_f in AGENTS.md TOOLS.md MEMORY.md; do
         [ -f "$OC_WS_RESOLVED/$_bp_f" ] || continue
+        # K4 (Dec 12 mac4): skill-70's wire owns its OWN block (full text,
+        # rewritten every roll while its cron installer keeps failing --
+        # that rewrite is exactly what made the canonical AGENTS.md diverge
+        # from its department copies and rotate .bak-unify backups). The
+        # sweep must not pointerize a block another writer rewrites full:
+        # pointerize -> wire-expands -> link-shared sees divergence every
+        # roll. Skip it here; wire.sh itself accepts the pointer form as
+        # current when the REF zone carries the desired text (see wire.sh).
         python3 "$_SCRIPT_DIR/scripts/bootstrap-pointerize.py" sweep \
           --bootstrap "$OC_WS_RESOLVED/$_bp_f" \
+          --skip 'skill:70-lean-core-file-system:' \
           --ref-file "$(bp_reference_for "$_bp_f")" >/dev/null 2>&1 \
           && echo "  ✓ lean-bootstrap: $_bp_f pointerized (full text in $(bp_reference_for "$_bp_f"))" \
           || true
