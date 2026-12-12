@@ -5918,6 +5918,14 @@ wire_ghl_mcp() {
   fi
   _GHL_MCP_RETIREMENT_CHECKED=1
 
+  # ponytail: R14 reap reads /tmp/ghl-mcp-autostart.log at end of main. The
+  # VERIFIED_OFF branch below never rewrote it, so a stale MIGRATION_FAILED
+  # from a prior roll survived and reap re-reported it (canary6 Mac line 563:
+  # wire ✓ VERIFIED_OFF, reap ✗ stale replacement-incomplete). Truncate at
+  # entry so reap can only report THIS run; every branch that decides state
+  # writes its STATUS below. Upgrade path: reap reads GHL_MCP_RUNTIME_DETAIL.
+  : > /tmp/ghl-mcp-autostart.log 2>/dev/null || true
+
   # Locate the DELIVERED retirement tool (same resolver order as before).
   local AUTOSTART="" _as_cand
   for _as_cand in \
@@ -5949,6 +5957,7 @@ wire_ghl_mcp() {
   case "$_ST" in
     *"=RETIRED_VERIFIED_OFF"*)
       echo "    ✓ GHL MCP: community MCP already RETIRED (VERIFIED_OFF) — nothing changed"
+      printf '%s\n' "$_ST" > /tmp/ghl-mcp-autostart.log 2>/dev/null || true
       ;;
     *"=RETIRE_RECEIPT_PENDING"*)
       # Nothing is running, so no caller can lose Tier 2: stage 2 does not
