@@ -1,5 +1,14 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.102 - 2026-12-12 - fix(32): blocker B7 — reload live MC_API_TOKEN from .env.local so tenantReadiness passes on healthy boxes
+
+- Cause (final2 Mac, both passes): state fresh-stamped v28.0.2 with 6d/6e2 true and `commandCenterTenantReady=false`; receipt `live Command Center token mismatch (loopback HTTP 401)`; `/api/health` 200. Hash proof (values never printed): pm2 token hash != `.env.local` token hash; `verify()` with the `.env.local` token fails loopback 401, with the pm2 token passes exact identity (`ready=true`). `pm2 restart --update-env` merges the caller shell env and keeps the persisted token, and the at-pin update-only path skips the deploy restart entirely, so a rotated `.env.local` token never reached the running process.
+- Fix (`run-full-install.sh`): `cc_live_token_matches_env_local` (hash compare in-process) + `cc_reload_live_token_from_env_local` (delete + canonical ecosystem start with `MC_API_TOKEN` exported from `.env.local`, health-gated). Reloads only on proven mismatch. Wired at the at-pin return and as one bounded reload+reprobe after a failed FINAL tenant probe. A genuine receiver refusal (403/503 missing names, wrong tenant) never reloads into a pass: the reprobe still runs the exact identity checks in `verify-tenant-readiness.py`.
+- Test: `tests/unit/blocker-b7-cc-tenant-reload.test.py` (before degraded fixture, after fresh pass with stub pm2, genuine-mismatch still degraded).
+- Claim gate: VPS `BEHIND` in final2 is the updater rc=2 consequence (B1 ZHE gate), not tenant logic; Mac verify after the roll was `claim_gate=CURRENT`. No claim-gate semantics change in this PR.
+
+## v13.1.101 - 2026-12-12 - version-only bump (carried on main)
+
 ## v13.1.100 - 2026-12-12 - fix(32): canary FINAL C17 — every roll restamps CC provisioning phases
 
 - `run-full-install.sh` FINAL: each run that reaches the stamp block writes `commandCenterStamps` (per required phase: value, checkedAt, rollId) plus `info.rollId`/`info.stampedAt`, so a stamp can never outlive its roll. A genuinely failed phase keeps its false/`script-missing` value and still stamps `done-degraded` naming it.
