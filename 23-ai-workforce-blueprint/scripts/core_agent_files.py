@@ -116,6 +116,32 @@ def library(dept, dept_dir=None):
     names.extend(name for name in physical if name not in names)
     return names
 
+# ponytail: inline library names capped at 180 chars; overflow names stay
+# whole in the head's MEMORY.md index (same library() list, one row each).
+# Without the cap the two longest heads stack past IDENTITY_LIMIT once
+# core_files appends its role card (marketing-growth 1232, operations-
+# delivery 1306 on the Mac). Upgrade path: budget-aware cap if a third
+# head ever crosses it.
+LIBRARY_INLINE_LIMIT = 180
+
+def _library_line(dept, dept_dir=None):
+    """The My-library line: inline names within the cap, overflow in MEMORY.md."""
+    names = library(dept, dept_dir)
+    if not names:
+        return "My library: none yet."
+    joined = ", ".join(names)
+    if len(joined) <= LIBRARY_INLINE_LIMIT:
+        return "My library: %s." % joined
+    kept, total = [], 0
+    for name in names:
+        add = len(name) + (2 if kept else 0)
+        if total + add > LIBRARY_INLINE_LIMIT:
+            break
+        kept.append(name)
+        total += add
+    return "My library: %s, +%d more in MEMORY.md." % (
+        ", ".join(kept), len(names) - len(kept))
+
 def render_identity(display_name, dept, company="the company", dept_dir=None):
     """Fable 12.2: who I am. First line is the roster name."""
     lines = [
@@ -125,7 +151,7 @@ def render_identity(display_name, dept, company="the company", dept_dir=None):
         % (str(dept.get("label") or dept.get("id") or "").strip(), company),
         "",
         "I own: %s." % str(dept.get("charter") or "").strip(),
-        "My library: %s." % (", ".join(library(dept, dept_dir)) or "none yet"),
+        _library_line(dept, dept_dir),
         "My line: %s." % str(dept.get("boundary") or "").strip(),
         "",
         "I do not: start work that has no task card. Guess when there is no procedure.",
