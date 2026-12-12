@@ -6880,8 +6880,111 @@ oc_dec8_core_files_step() {
 
 # -- step 9: embeddings (WS14 order: re-import, backfill missing, re-index,
 #            then the health verdict; a non-pass is a WARNING with the reason)
+# H7 (2026-12-11): SOP gap -> run the CC checkout's own
+# scripts/backfill-sop-embeddings.ts (missing-only by its own contract: a
+# normal run skips rows already on the active model; --force is never passed).
+# Mac canary had 1 SOP without a vector, Monique 688; the step used to only
+# report that gap. Detection reads the health JSON's cc_sop index
+# (live_sops_without_vector / missing_ids + cc_db_path/cc_db_state from the
+# one resolver); a stale/unread DB is named, never backfilled. Invocation is
+# bounded (run-bounded.sh) and runs from the resolved CC checkout with
+# DATABASE_PATH pinned to the health-resolved DB (the CC scripts refuse to
+# guess a DB). Failure is named once and never stops the roll.
+oc_dec8_sop_backfill_step() {
+  # $1 = health JSON already read by the caller. Prints one outcome word:
+  #   ok | sop-backfill-failed | sop-backfill-unavailable
+  local _json="$1" _sop_gap _cc_db _cc_state _cc_dir _bf _bounded _sprc=0 _keys
+  _sop_gap="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+m=v.get("live_sops_without_vector")
+if isinstance(m,int): print(m)
+elif isinstance(v.get("missing_ids"),list): print(len(v["missing_ids"]))
+else: print("")' 2>/dev/null || echo "")"
+  case "$_sop_gap" in ''|0|*[!0-9]*) printf 'ok'; return 0 ;; esac
+  _cc_db="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+print(v.get("cc_db_path") or d.get("cc_db_path") or "")' 2>/dev/null || echo "")"
+  _cc_state="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+print(v.get("cc_db_state") or d.get("cc_db_state") or "")' 2>/dev/null || echo "")"
+  case "$_cc_state" in
+    stale|unread)
+      oc_run_warn embeddings sop-backfill-failed "SOP gap $_sop_gap but the resolved CC database is $_cc_state; nothing backfilled"
+      printf 'sop-backfill-failed'; return 0 ;;
+  esac
+  [ -n "$_cc_db" ] && [ -f "$_cc_db" ] || {
+    oc_run_warn embeddings sop-backfill-unavailable "SOP gap $_sop_gap but no resolved CC database path in the health report"
+    printf 'sop-backfill-unavailable'; return 0
+  }
+  _cc_dir=""
+  for _p in "${CC_APP_DIR:-}" "${BLACKCEO_COMMAND_CENTER_ROOT:-}" \
+            "${SKILLS_DIR:-}/.command-center-state" "$(dirname "$_cc_db")" \
+            "$HOME/projects/command-center" "/data/projects/command-center" \
+            "$HOME/projects/mission-control" "$HOME/blackceo-command-center" \
+            "${OC_CONFIG:-$HOME/.openclaw}/command-center" "/opt/mission-control" "/app"; do
+    case "$_p" in */.command-center-state)
+      [ -f "$_p" ] && _p="$(sed -n 's/^dir=//p' "$_p" | head -1)" ;;
+    "$(dirname "$_cc_db")") : ;;
+    esac
+    [ -n "$_p" ] && [ -f "$_p/scripts/backfill-sop-embeddings.ts" ] && { _cc_dir="$_p"; break; }
+  done
+  if [ -z "$_cc_dir" ]; then
+    oc_run_warn embeddings sop-backfill-unavailable "SOP gap $_sop_gap; no Command Center checkout with scripts/backfill-sop-embeddings.ts on this box"
+    printf 'sop-backfill-unavailable'; return 0
+  fi
+  _bounded="$(oc_dec8_script 32-command-center-setup/scripts/run-bounded.sh 2>/dev/null || true)"
+  # Keys reach the CC script through its own process env only (never logged):
+  # inherit what is already exported, else read presence from this box's
+  # openclaw.json env.vars / gateway env file into THIS shell's env. The CC
+  # script itself also hydrates Google keys from the OpenClaw secret stores.
+  for _k in GOOGLE_API_KEY GEMINI_API_KEY GOOGLE_AI_STUDIO_API_KEY OPENAI_API_KEY SOP_EMBEDDING_PROVIDER; do
+    eval "[ -n \"\${$_k:-}\" ]" && continue
+    _keys="${OC_JSON:-${OC_CONFIG:-$HOME/.openclaw}/openclaw.json}"
+    [ -f "$_keys" ] && _v="$(OC_KEYS="$_keys" OC_K="$_k" python3 -I -c 'import json,os
+try:
+    d=json.load(open(os.environ["OC_KEYS"]))
+    v=((d.get("env") or {}).get("vars") or {}).get(os.environ["OC_K"],"")
+except Exception:
+    v=""
+print(v if isinstance(v,str) else "")' 2>/dev/null || echo "")" && [ -n "$_v" ] && export "$_k=$_v" && continue
+    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env"; do
+      [ -f "$_f" ] || continue
+      _v="$(sed -n "s/^export ${_k}=//p; s/^${_k}=//p" "$_f" | head -1 | tr -d '\"'"'"'')"
+      [ -n "$_v" ] && export "$_k=$_v" && break
+    done
+  done
+  _sprc=0
+  if [ -n "$_bounded" ] && [ -f "$_bounded" ]; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" bash "$_bounded" 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  elif command -v timeout >/dev/null 2>&1; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" timeout 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  elif command -v perl >/dev/null 2>&1; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" perl -e 'alarm shift; exec @ARGV or exit 127' 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  else
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  fi
+  if [ "$_sprc" -eq 0 ]; then
+    printf 'ok'
+  else
+    oc_run_warn embeddings sop-backfill-failed "SOP gap $_sop_gap; backfill-sop-embeddings.ts rc=$_sprc (see log; rerun fills the rest)"
+    printf 'sop-backfill-failed'
+  fi
+  return 0
+}
 oc_dec8_embeddings_step() {
-  local _health _rc=0 _out _overall _gap _engine _gap_word="" _gap_detail=""
+  local _health _rc=0 _out _overall _gap _engine _gap_word="" _gap_detail="" _sop_word="" _sop_detail=""
   _health="$(oc_dec8_script shared-utils/embedding_health.py)" || {
     oc_dec8_step embeddings missing "embedding_health.py not on this box"
     return 0
@@ -6912,6 +7015,13 @@ else: print("")' 2>/dev/null || echo "")"
       fi ;;
     esac
   fi
+  # H7: SOP vectors missing -> backfill missing only (bounded, idempotent),
+  # then re-read the verdict below so ok means the gap actually closed.
+  _out="$(python3 "$_health" --json 2>/dev/null)" || true
+  case "$(oc_dec8_sop_backfill_step "$_out")" in
+    ok) : ;;
+    *) _sop_word="sop-backfill-failed"; _sop_detail="SOP backfill did not complete (see warnings; rerun fills the rest)" ;;
+  esac
   _rc=0
   _out="$(python3 "$_health" --json 2>&1)" || _rc=$?
   printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
@@ -6922,11 +7032,15 @@ except Exception:
     print("")' 2>/dev/null || echo "")"
   # QC2 fix: a persona gap that failed to fill outranks a later pass line.
   if [ -n "$_gap_word" ]; then
-    oc_dec8_step embeddings "$_gap_word" "$_gap_detail"
+    oc_dec8_step embeddings "$_gap_word" "${_gap_detail}${_sop_detail:+; $_sop_detail}"
+    return 0
+  fi
+  if [ -n "$_sop_word" ] && [ "$_overall" != "pass" ]; then
+    oc_dec8_step embeddings "$_sop_word" "$_sop_detail"
     return 0
   fi
   if [ "$_overall" = "pass" ] && [ "$_rc" -eq 0 ]; then
-    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}"
+    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}${_sop_word:+; $_sop_detail}"
   else
     # Never hidden: the verdict and its first cause go into the record.
     oc_dec8_step embeddings "not-pass" "overall=${_overall:-unread} rc=$_rc: $(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
