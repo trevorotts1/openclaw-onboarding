@@ -4185,6 +4185,39 @@ if [[ -f "$STATE_FILE" ]]; then
     log "WARN" "Tenant readiness pending. Configure this client's own IDs and enrollment per TENANT-CONFIGURATION.md; recovery remains enabled."
     state_set '.commandCenterTenantReady = false'
   fi
+  # C17-BEGIN (extracted verbatim by tests/unit/final-c17-cc-restamp.test.py)
+  # Every roll that reaches FINAL restamps each required phase with this
+  # roll's identity and timestamp, so a stamp can never again outlive the
+  # roll that should have re-proven it (roll-5 Mac: Dec 10 pre-F3 stamps
+  # reported degraded on Dec 11 because no roll re-ran the phases). A phase
+  # that genuinely failed keeps its false/"script-missing" value here and
+  # still degrades below — the stamp records WHAT this roll measured.
+  _CC_ROLL_TS="$(now_iso)"
+  _CC_ROLL_ID="${ONBOARDING_VERSION:-}"
+  if [[ -z "$_CC_ROLL_ID" ]]; then
+    _CC_ROLL_ID="$(jq -r '.info.onboardingVersion // .onboardingVersion // ""' "$STATE_FILE" 2>/dev/null || echo "")"
+  fi
+  if [[ -n "$_CC_ROLL_ID" ]]; then
+    _CC_STAMPS_JSON="$(jq -n --arg ts "$_CC_ROLL_TS" --arg roll "$_CC_ROLL_ID" '
+      { commandCenterBuildFresh:            {value: $STATE.commandCenterBuildFresh,            checkedAt: $ts, rollId: $roll},
+        commandCenterWorkspacesSeeded:      {value: $STATE.commandCenterWorkspacesSeeded,      checkedAt: $ts, rollId: $roll},
+        commandCenterDepartmentsSynced:     {value: $STATE.commandCenterDepartmentsSynced,     checkedAt: $ts, rollId: $roll},
+        commandCenterMdContentSynced:       {value: $STATE.commandCenterMdContentSynced,       checkedAt: $ts, rollId: $roll},
+        commandCenterDashboardContentSeeded:{value: $STATE.commandCenterDashboardContentSeeded,checkedAt: $ts, rollId: $roll},
+        commandCenterDeptRuntimeParity:     {value: $STATE.commandCenterDeptRuntimeParity,     checkedAt: $ts, rollId: $roll},
+        commandCenterTenantReady:           {value: $STATE.commandCenterTenantReady,           checkedAt: $ts, rollId: $roll} }' \
+      --argjson STATE "$(cat "$STATE_FILE")" 2>/dev/null || echo "")"
+    if [[ -n "$_CC_STAMPS_JSON" ]]; then
+      _CC_STAMPS_PAYLOAD="$(printf '%s' "$_CC_STAMPS_JSON" | jq -c --arg ts "$_CC_ROLL_TS" --arg roll "$_CC_ROLL_ID" '{stamps:., ts:$ts, roll:$roll}' 2>/dev/null || echo "")"
+      if [[ -n "$_CC_STAMPS_PAYLOAD" ]]; then
+        jq --argjson payload "$_CC_STAMPS_PAYLOAD" \
+          '.commandCenterStamps = $payload.stamps | .info.rollId = $payload.roll | .info.stampedAt = $payload.ts' \
+          "$STATE_FILE" > "$STATE_FILE.tmp" 2>/dev/null \
+          && mv "$STATE_FILE.tmp" "$STATE_FILE" || true
+      fi
+    fi
+  fi
+  # C17-END
   DEGRADED_PHASES="$(jq -r '
     [ {k:"ccBuildFresh(6)",            v:.commandCenterBuildFresh},
       {k:"workspacesSeeded(6b)",       v:.commandCenterWorkspacesSeeded},
