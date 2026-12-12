@@ -1085,19 +1085,49 @@ def _proof_heads(box, state, plan=None):
     return True, "heads complete"
 
 
+import re as _re
+
+# The updater's own transient UPDATE PENDING notice (update-skills.sh
+# link-shared strip template, ONB-UNIFYORDER): a copy carrying yesterday's
+# notice dates is the same shipped revision with a mid-file date change.
+_UPDATE_PENDING_RE = _re.compile(
+    r"(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n"
+    r"(?:(?!^## UPDATE PENDING)[\s\S])*?"
+    r"^### When the GATE passes\n"
+    r"- This section is removed AUTOMATICALLY by the next update-skills\.sh run\. Leave it alone\.\n"
+    r"- Optional: add one line to MEMORY\.md under \"## System Updates\":\n"
+    r"  \"[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*\"(?:\n|\Z)")
+
+
+def _strip_update_pending(raw):
+    try:
+        text = raw.decode("utf-8")
+    except (UnicodeDecodeError, AttributeError):
+        return raw
+    stripped = _UPDATE_PENDING_RE.sub("", text)
+    return stripped.encode("utf-8") if stripped != text else raw
+
+
 def _is_lagging_copy(mine, ref):
     """True when ``mine`` is an older revision of the shared core copy.
 
     A lagging copy is the canonical core truncated at an older point: a
     strict prefix of the CEO bytes, or the core minus trailing whitespace.
-    Anything else is divergent custom content and is never healed over.
+    A copy byte-equal to the CEO core once each side's transient UPDATE
+    PENDING notice is stripped is the same shipped revision with a
+    mid-file notice-date difference (canary6 dept-creative-media: the
+    head copy differed from the CEO core only in the notice dates, so
+    the prefix-only G2 heal missed it forever). Anything else is
+    divergent custom content and is never healed over.
     """
     if not mine or mine == ref:
         return False
     if ref.startswith(mine):
         return True
     stripped = mine.rstrip()
-    return bool(stripped) and ref.rstrip().startswith(stripped)
+    if bool(stripped) and ref.rstrip().startswith(stripped):
+        return True
+    return _strip_update_pending(mine) == _strip_update_pending(ref)
 
 
 def _heal_stale_shared_copies(box, state):
