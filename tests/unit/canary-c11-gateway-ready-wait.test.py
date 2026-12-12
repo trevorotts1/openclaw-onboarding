@@ -31,6 +31,10 @@ restart window, then readable; run with fast-clock env budgets):
                       the restart): the session read waits for readiness
                       first, then defers that one agent retire-pending
                       instead of folding it blind on an empty read.
+  sessions_never_ready  sessions never readable within budget: every
+                      candidate stays retire-pending kept, named reason,
+                      never consolidated rc0. Transient-readable case
+                      above still defers busy alone then proceeds.
 
 Run: python3 -I tests/unit/canary-c11-gateway-ready-wait.test.py
 """
@@ -237,6 +241,33 @@ class C11GatewayReadyWait(unittest.TestCase):
         cfg = json.loads((Path(root) / "openclaw.json").read_text())
         entries = (cfg.get("agents") or {}).get("entries") or {}
         self.assertIn("dept-video", entries, proc.stdout + proc.stderr)
+
+    def test_sessions_never_ready_keeps_busy_dept_named(self):
+        # QC C11-FIX1 adversarial: sessions unreadable for whole budget
+        # (STUB_SESSIONS_FAILS=99999, 3s budget). Old code mapped None
+        # to empty set -> folded dept-video blind rc0 consolidated.
+        # Fixed: _active_recently returns (all, unreadable=True);
+        # _fold_one returns retire-pending named sessions unreadable,
+        # dept-video kept, never consolidated.
+        import datetime
+        root = self.fresh("sessnever")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        busy = (now - datetime.timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        sessions = [{"agentId": "dept-video", "updatedAt": busy}]
+        proc = self.run_conv(root, {"OPENCLAW_STATE_DIR": str(root),
+                                    "STUB_RESTART_FAILS": "0",
+                                    "STUB_SESSIONS_FAILS": "99999",
+                                    "STUB_SESSIONS": json.dumps(sessions),
+                                    "OC_CONVERT_GATEWAY_WAIT_SECONDS": "3",
+                                    "OC_CONVERT_GATEWAY_WAIT_INTERVAL": "0.2"})
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 3, out)
+        self.assertIn("STATUS=retire-pending", proc.stdout)
+        self.assertNotIn("STATUS=consolidated", proc.stdout)
+        self.assertIn("sessions unreadable", out)
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        entries = (cfg.get("agents") or {}).get("entries") or {}
+        self.assertIn("dept-video", entries, out)
 
     def test_ready_immediately_converts(self):
         root = self.fresh("ready")
