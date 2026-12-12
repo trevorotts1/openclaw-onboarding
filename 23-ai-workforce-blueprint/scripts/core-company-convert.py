@@ -1453,6 +1453,47 @@ def _heal_stale_shared_copies(box, state):
     return healed
 
 
+def _gateway_health_ok():
+    """True when one ``gateway call health`` answers rc=0 (single probe)."""
+    exe = _openclaw()
+    if not exe:
+        return False
+    code, _out = _run([exe, "gateway", "call", "health"], timeout=30)
+    return code == 0
+
+
+def _gateway_list_ok():
+    """True when one ``agents list`` read parses (single probe)."""
+    return _gateway_agents() is not None
+
+
+def _wait_gateway_ready(what="gateway"):
+    """Poll until the gateway answers, bounded by GATEWAY_WAIT_SECONDS.
+
+    C11 (rerun3 item 5, rerun4 item 3): the roll's own Docker restart (and
+    any config-write reload mid-run) leaves the gateway unreadable for
+    minutes while the converter lists agents. Ready means the health
+    probe succeeds OR the list read succeeds (either proves the gateway
+    is answering); both are polled each round so a slow list cannot hide
+    a healthy gateway and a failed health call cannot hide a readable
+    list. Callers wait BEFORE the first list and BEFORE every relist
+    after a restart point (config writes, failed deletes); a gateway
+    still unreadable after the budget fails honestly named by the
+    caller, never folds blind. Budget/interval reuse the G5 constants
+    (env ``OC_CONVERT_GATEWAY_WAIT_SECONDS`` / ``_INTERVAL``).
+    """
+    if not _openclaw():
+        return False, "openclaw-unavailable"
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    while True:
+        if _gateway_health_ok() or _gateway_list_ok():
+            return True, ""
+        if time.monotonic() >= deadline:
+            return False, "gateway not ready after %ds wait" % int(GATEWAY_WAIT_SECONDS)
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
+
+
 def _proof_gateway_health(box, state):
     exe = _openclaw()
     if not exe:
@@ -1550,6 +1591,13 @@ def _proof_agents_delete(box, state):
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
+    # C11: probe is a gateway round-trip; wait for readiness first so a
+    # mid-restart gateway cannot masquerade as an unsupported build.
+    # Not-ready keeps its own honest reason (no ``unsupported:`` prefix):
+    # callers must not fold heads on an unreadable gateway.
+    ready, why = _wait_gateway_ready()
+    if not ready:
+        return False, why
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
                      timeout=30)
     low = (out or "").lower()
@@ -1590,9 +1638,29 @@ def _session_last_activity():
     exe = _openclaw()
     if not exe:
         return None
-    code, out = _run([exe, "sessions", "list", "--json"])
-    if code != 0:
-        return None
+    # C11: sessions list is a gateway read. Wait for readiness BEFORE
+    # the first read and poll the read itself until it parses (bounded
+    # by the same G5 budget): a restart window landing mid-fold must
+    # never settle as unreadable/empty and fold a busy agent blind.
+    # ``_wait_gateway_ready`` alone is not enough here — health/list
+    # can answer while sessions still fails — so readiness for THIS
+    # read means this read parses.
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    while True:
+        code, out = _run([exe, "sessions", "list", "--json"])
+        if code == 0:
+            try:
+                doc = json.loads(out)
+            except ValueError:
+                doc = None
+            rows = doc if isinstance(doc, list) else (
+                doc.get("sessions") if isinstance(doc, dict) else None)
+            if isinstance(rows, list):
+                break
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
     try:
         doc = json.loads(out)
     except ValueError:
@@ -1623,13 +1691,16 @@ def _session_last_activity():
 
 
 def _active_recently(agent_ids):
-    """The subset of ``agent_ids`` active inside the window; empty when unread."""
+    """(active_set, unreadable). ``None`` sessions = unreadable, never empty.
+
+    C11-FIX1: unbounded/never-readable sessions must NOT map to nobody
+    active. Callers treat unreadable as retire-pending for that agent.
+    """
     newest = _session_last_activity()
     if newest is None:
-        return set()
-    import time
+        return set(agent_ids), True
     cutoff = time.time() - SESSION_WINDOW_SECONDS
-    return {a for a in agent_ids if newest.get(a, 0) >= cutoff}
+    return {a for a in agent_ids if newest.get(a, 0) >= cutoff}, False
 
 
 def retire_proofs(box, state):
@@ -1789,10 +1860,15 @@ def _wait_gateway_readable():
 
     G5 (roll-4 item 5): the second converter call in a run hit a gateway
     mid-restart (``OpenClaw took too long to respond``) and failed the fold
-    at once. Returns (agents_map_or_None, detail). None after the full
-    bounded wait means honestly unreadable — callers fail named, never
-    fold blind on a guess.
+    at once. C11: readiness (health OR list) is waited for FIRST, so the
+    list poll never starts during a restart window; the poll itself is
+    the G5 bounded wait. Returns (agents_map_or_None, detail). None after
+    the full bounded wait means honestly unreadable — callers fail named,
+    never fold blind on a guess.
     """
+    ready, _why = _wait_gateway_ready()
+    if not ready:
+        return None, "gateway list unreadable"
     deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
     last = "gateway list unreadable"
     while True:
@@ -1848,7 +1924,12 @@ def gateway_delete(agent_id):
     deadline = time.monotonic() + DELETE_POLL_SECONDS
     last = "still on the gateway list; last error: %s" % detail
     while True:
-        agents = _gateway_agents()
+        # C11: relist after the failed/timed-out delete (a restart point:
+        # the delete may have landed while the gateway restarted). Wait
+        # for readiness first; a still-unready gateway stays pending
+        # inside the delete-poll budget, never a blind confirm.
+        ready, _why = _wait_gateway_ready()
+        agents = _gateway_agents() if ready else None
         if agents is not None:
             if agent_id not in agents:
                 return True, "delete confirmed by agents list after %s" % detail
@@ -2948,7 +3029,10 @@ def _move_jobs(box, agent_id, head_id):
 
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
-    if agent_id in _active_recently({agent_id}):
+    active, unreadable = _active_recently({agent_id})
+    if unreadable:
+        return "retire-pending", "sessions unreadable; activity unknown, kept: %s" % agent_id
+    if agent_id in active:
         return "retire-pending", "agent active in the last 15 minutes: %s" % agent_id
     cfg = box.cfg()
     entry = _entry(cfg, agent_id)
@@ -3130,6 +3214,14 @@ def do_convert(box):
     ok_delete, why_delete = _proof_agents_delete(box, state)
     fold_supported = ok_delete
     if not ok_delete:
+        # C11: a never-ready gateway (wait burned) fails honestly named
+        # before ANY head is added or agent folded. A genuinely
+        # unsupported build keeps the historical retire-pending path
+        # (heads may still go in; folds wait).
+        if not str(why_delete).startswith("unsupported"):
+            return _emit(box, "failed",
+                         reason="gateway list unreadable after %ds wait" % int(GATEWAY_WAIT_SECONDS),
+                         plan=plan)
         print("%s retire-pending: %s" % (P, why_delete))
     # G5: before ANY fold (and before the second converter call's folds),
     # wait bounded for the gateway to be readable. Mid-restart reads burn
@@ -3550,13 +3642,18 @@ def do_convert(box):
         reason = why_delete
     elif not jobs_ok:
         reason = "scheduled jobs unread"
+    elif pending:
+        # REPAIR4 seam (C11 x C3): a fold deferral (sessions unreadable /
+        # agent active) is the actionable blocker and must name the head
+        # reason first. The heads proof still blocked `done` above and is
+        # printed on its own line; C3's marker naming applies when no
+        # fold is pending.
+        reason = pending
     elif not ok_heads:
         # FINAL C3: name the heads proof that blocked the marker. The old
         # fallthrough printed only "N live, N expected", hiding why a
         # finished roster never consolidated (canary6 lines 326-328).
         reason = "heads proof: %s" % (why_heads or "failed")
-    elif pending:
-        reason = pending
     elif not expected_now:
         reason = "planner has no expected_agents"
     else:
@@ -3768,7 +3865,9 @@ def do_rollback(box, remove_heads=False, only=None):
 
 def _prove_rollback(box, receipt, only=None):
     """Item 14: the gateway's own list shows every restored id, binding and job."""
-    agents = _gateway_agents()
+    # C11: rollback restores config (a restart point); wait ready first.
+    ready, _why = _wait_gateway_ready()
+    agents = _gateway_agents() if ready else None
     if agents is None:
         return False, "gateway does not show restored agents (list unreadable)"
     ids = list(agents)
