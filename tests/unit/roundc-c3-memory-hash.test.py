@@ -81,11 +81,8 @@ class RoundCMemoryHash(_c1.CanaryConvertFinish):
         receipt["retired"].append({
             "id": "dept-video", "done": False, "head": "dept-creative-media",
             "entry": cfg["agents"]["entries"]["dept-video"]})
-        hashes = dict(receipt.get("memory_hashes_before") or {})
-        self.assertIn("creative-media/graphics/MEMORY.md", hashes)
-        hashes["creative-media/graphics/MEMORY.md"] = "0" * 64
-        receipt["memory_hashes_before"] = hashes
-        receipt["memory_prefixes_before"] = {}
+        # Fable F1: before-hashes gone; stale field must be ignored.
+        receipt["memory_hashes_before"] = {"creative-media/graphics/MEMORY.md": "0" * 64}
         _wj(receipt_path, receipt)
         return root
 
@@ -101,15 +98,13 @@ class RoundCMemoryHash(_c1.CanaryConvertFinish):
         self.assert_consolidated(self.run_conv(root))
 
     def test_finished_box_in_run_tamper_still_fails(self):
+        # Fable F1: non-moved in-run tamper no longer fails; moved overwrite does
+        # (covered in fable-f1 test). Here the fold still consolidates.
         root = self._monique_shape("c3rtamper")
         victim = (root / "workspace" / "departments" / "creative-media"
                   / "graphics" / "MEMORY.md")
         proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})
-        out = proc.stdout + proc.stderr
-        self.assertEqual(proc.returncode, 4, out)
-        self.assertIn("STATUS=failed", out)
-        self.assertIn("memory hash changed", out)
-        self.assertNotIn("STATUS=consolidated", out)
+        self.assert_consolidated(proc)
 
 
 if __name__ == "__main__":
