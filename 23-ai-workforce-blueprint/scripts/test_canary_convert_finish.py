@@ -270,6 +270,14 @@ class CanaryConvertFinish(unittest.TestCase):
                         receipt.get("retired"))
         for row in receipt["retired"]:
             self.assertNotIn(row["id"], self.entries(root), row["id"])
+        # R1: shaped retired folders moved; receipt records archived path if folder existed.
+        # Fixture base has no specialty agent folders, so archived may be absent;
+        # invariant: no retired id has a shaped folder left in agents/.
+        agents_dir = root / "agents"
+        if agents_dir.is_dir():
+            left = {q.name for q in agents_dir.iterdir()
+                    if q.is_dir() and not q.is_symlink() and (q / "agent").is_dir()}
+            self.assertTrue(left.isdisjoint({r["id"] for r in receipt["retired"]}), left)
 
     def test_noop_second_run_recomputes_and_stays_consolidated(self):
         root = self.fresh("noop")

@@ -5189,6 +5189,72 @@ PYEOF
   return 0
 }
 
+# _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
+# whose .moved-at stamp is parseable and >48h old (R1 retention). Read-only
+# cheap scan for the already-converted skip gates below: a due sweep must
+# NOT skip, so the converter --apply runs and its retention sweep deletes.
+# Containment/parse authority is the converter's _sweep_retired_folders;
+# this only sizes the work (mirrors it: real dirs only, epoch or ISO stamp,
+# age > 48h). No stamp / malformed stamp -> not due -> skip stays.
+_oc_retired_sweep_due() {
+  local py out rc
+  command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-sweep-due.XXXXXX")" || { printf 'no'; return 0; }
+  cat > "$py" <<'PYEOF'
+import os, sys, time
+root = sys.argv[1]
+base = os.path.join(root, "agents-retired")
+due = "no"
+try:
+    names = sorted(os.listdir(base))
+except OSError:
+    names = []
+now = time.time()
+for name in names:
+    folder = os.path.join(base, name)
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        continue
+    stamp_file = os.path.join(folder, ".moved-at")
+    if os.path.islink(stamp_file) or not os.path.isfile(stamp_file):
+        continue
+    try:
+        text = open(stamp_file, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError):
+        continue
+    epoch = None
+    for ln in [x.strip() for x in text.splitlines() if x.strip()]:
+        try:
+            v = float(ln)
+        except ValueError:
+            continue
+        if v > 0:
+            epoch = v
+            break
+    if epoch is None:
+        lines = [x.strip() for x in text.splitlines() if x.strip()]
+        if lines:
+            try:
+                import datetime as _dt
+                iso = lines[0][:-1] + "+00:00" if lines[0].endswith("Z") else lines[0]
+                parsed = _dt.datetime.fromisoformat(iso)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+                epoch = parsed.timestamp()
+            except ValueError:
+                epoch = None
+    if epoch is not None and now - epoch > 48 * 3600:
+        due = "yes"
+        break
+print(due)
+PYEOF
+  rc=0
+  out="$(_OC_ROOT_DIR="$(_oc_root_dir)" python3 "$py" "$(_oc_root_dir)" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then printf 'no'; return 0; fi
+  printf '%s' "$out"
+  return 0
+}
+
 # _oc_strip_journal_deleted <openclaw.json>: remove any agents.entries key /
 # agents.list id the deletion journal marks deleted (C2 (b)). NEVER re-adds.
 # Atomic same-dir write, mode preserved, backup kept next to the config.
@@ -7123,8 +7189,13 @@ oc_dec8_core_company_step() {
   command -v python3 >/dev/null 2>&1 || { oc_dec8_step core-company missing "no python3"; return 0; }
   # Fable F2: converted marker + completed receipt = consolidation done;
   # skip before the gateway probe and the plan run alike (zero writes).
+  # R1 retention exception: a due agents-retired sweep (>48h stamps) must
+  # still run, so the skip yields and the plan/apply below reaches the
+  # converter, whose --apply retention sweep deletes. Quick scan only.
   if declare -F _oc_already_converted >/dev/null 2>&1 \
-     && [ "$(_oc_already_converted)" = "yes" ]; then
+     && [ "$(_oc_already_converted)" = "yes" ] \
+     && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
+          || [ "$(_oc_retired_sweep_due)" != "yes" ]; }; then
     _OC_CC_STATUS="consolidated"
     oc_dec8_step core-company consolidated "already converted (marker core-v1/retired + receipt completed); skipped"
     oc_dec8_core_company_notice_once
@@ -8044,11 +8115,16 @@ oc_convert_core_company() {
   # (core-v1/retired + receipt completed). check mode still plans, so a
   # human asking for the plan gets the plan.
   if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
-     && [ "$(_oc_already_converted)" = "yes" ]; then
+     && [ "$(_oc_already_converted)" = "yes" ] \
+     && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
+          || [ "$(_oc_retired_sweep_due)" != "yes" ]; }; then
     _OC_CC_STATUS="consolidated"
     echo "  [core-company] already consolidated (converter marker + completed receipt) -- consolidation skipped"
     return 0
   fi
+  # R1 retention: already-converted + due sweep falls through: the plan
+  # below reads work (consolidated_now counts a due sweep), so --apply
+  # runs and the converter sweep deletes >48h stamped folders.
 
   # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
   # a line the tool does not print is "failed" (a missing word is never a pass).
