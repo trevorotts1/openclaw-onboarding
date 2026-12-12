@@ -479,14 +479,14 @@ PRESERVED_BLOCKS = re.compile(r"blocks=([0-9a-f,]+)")
 def verified_preserved_tail(text):
     """(head, tail) when every PRESERVED segment is provably an old append.
 
-    Fable item 8 / F2 seam: the pre-A15 writer hashed each appended block
-    (sha256 of the stripped block, first 16 hex) into its ``blocks=`` marker
-    list. A segment counts as appended only when every block under its marker
-    hashes into that segment's own list. Grown boxes carry such tails whose
-    blocks match neither today's shared set nor surviving .bak-unify
-    siblings, so the shared/archived rules alone stay over forever. A fake or
-    bare marker, or any unverified block, returns the text whole -- own text
-    is never cut on a guess.
+    The pre-A15 writer hashed each appended block (sha256 of the stripped
+    block, first 16 hex) into its ``blocks=`` marker list. A segment counts
+    as appended only when every block under its marker hashes into that
+    segment's own list. Fable F2 (2026-12-12): grown boxes carry such tails
+    whose blocks match neither today's shared set nor surviving .bak-unify
+    siblings (pruned to 3), so the shared/archived rules alone stay over
+    forever. A fake or bare marker, or any unverified block, returns the
+    text whole -- own text is never cut on a guess.
     """
     first = PRESERVED_MARKER.search(str(text))
     if not first:
@@ -512,13 +512,14 @@ def verified_preserved_tail(text):
 
 
 def move_verified_tail(text, ws, stamp):
-    """Copy a verified append tail to a reference file beside the agent.
+    """Cut a verified append tail to a reference file beside the agent.
 
-    Returns the reference path when a tail was moved, else None. The caller
-    still archives the whole original byte-for-byte before any write, so
-    nothing is lost either way. ``ponytail:`` F2's move_verified_tail seam,
-    carried here because F8 builds on main before F2 merges; drop this copy
-    when the F2 branch lands and reuse its function instead.
+    Returns the reference path when a tail was moved, else None. ``text``
+    is the in-memory candidate (shared blocks already removed in memory);
+    the caller still cuts from that same candidate, so the bytes moved
+    are exactly the bytes the cut removes. The whole original is already
+    archived byte-for-byte by _archive_one before any write, so nothing
+    is lost either way.
     """
     _head, tail = verified_preserved_tail(text)
     if not tail:
@@ -1391,9 +1392,9 @@ def run_apply(args):
                 continue
             stripped, _removed = remove_shared_blocks(text, shared)
             stripped = dedupe_marker_blocks(stripped)
-            # Fable item 8 (F2 seam): a hash-verified append tail moves to a
-            # reference file beside the agent (no loss) first; unverified
-            # tails stay whole under the shared/archived rules below.
+            # Fable F2: a hash-verified append tail moves to a reference
+            # file beside the agent (no loss) before the shared/archived
+            # rules run; unverified tails stay whole.
             _moved_tail = None
             _vhead, _vtail = verified_preserved_tail(stripped)
             if _vtail and len(text) > IDENTITY_LIMIT:
