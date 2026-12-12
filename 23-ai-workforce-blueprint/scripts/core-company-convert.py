@@ -3896,15 +3896,26 @@ def do_rollback(box, remove_heads=False, only=None):
                 continue
             _config_write(box, lambda cfg, agent_id=agent_id: _del_entry(cfg, agent_id))
             removed += 1
-        # The converter also widened the CEO entry (_ensure_ceo); put it back as it was.
+        # The converter also widened the CEO entry (_ensure_ceo) and refreshed
+        # existing-head memory paths (H3 _refresh_head_memory_paths); put every
+        # pre-existing entry back deep-equal from the before copy, or a refreshed
+        # head that was never retired/added keeps its new memory.search forever.
         before_copy = box.receipt.with_suffix(".config.before.json")
-        if before_copy.is_file() and (not only or only == CEO_ID):
+        if before_copy.is_file():
             try:
-                ceo_before = _entry(load_config_strict(before_copy), CEO_ID)
+                before_cfg = load_config_strict(before_copy)
             except (Failed, ValueError):
-                ceo_before = None
-            if isinstance(ceo_before, dict):
-                _config_write(box, lambda cfg, e=ceo_before: _put_entry(cfg, CEO_ID, e))
+                before_cfg = None
+            if isinstance(before_cfg, dict):
+                added_ids = {str(r.get("id") or "") for r in receipt.get("added") or []}
+                def _restore_existing(cfg, _before=before_cfg, _added=added_ids, _only=only):
+                    for aid, bent in (_entries(_before) or {}).items():
+                        if str(aid) in _added or (_only and str(aid) != _only):
+                            continue
+                        if isinstance(bent, dict):
+                            _put_entry(cfg, str(aid), bent)
+                    return True
+                _config_write(box, _restore_existing)
 
         def clear(st):
             st.pop(MARKER_KEY, None)
