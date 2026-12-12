@@ -349,6 +349,68 @@ def rebuild(lines, preamble_end, blocks, removed):
 
 
 # ---------------------------------------------------------------------------
+# Hygiene: ONE shared detector+fixer (Fable F3 item 3c)
+# ponytail: detector counts only what fixer removes. Duplicate single-token
+# marker LINES beyond the first are removed (line only, bodies kept); orphan
+# BEGIN/END lines beyond the balanced count are removed. Exact-dup blocks
+# above still collapse whole. Upgrade: none needed unless a marker legitimately
+# repeats per-block (then scope token to its heading in hygiene_counts).
+# ---------------------------------------------------------------------------
+
+def hygiene_counts(text: str):
+    markers, begins, ends = {}, {}, {}
+    for ln in text.splitlines():
+        m = MARKER_RE.match(ln)
+        if m:
+            markers[m.group(1)] = markers.get(m.group(1), 0) + 1
+            continue
+        m = BEGIN_RE.match(ln)
+        if m:
+            k = (m.group(1), m.group(2)); begins[k] = begins.get(k, 0) + 1; continue
+        m = END_RE.match(ln)
+        if m:
+            k = (m.group(1), m.group(2)); ends[k] = ends.get(k, 0) + 1
+    dup = sum(1 for v in markers.values() if v > 1)
+    orphan = sum(1 for k in set(begins) | set(ends) if begins.get(k, 0) != ends.get(k, 0))
+    return dup, orphan
+
+
+def hygiene_fix(text: str) -> str:
+    """Remove dup marker lines (keep first per token) + surplus orphan lines."""
+    # surplus per BEGIN/END key: keep min(begins, ends) of each, drop extras (last ones)
+    begins, ends = {}, {}
+    for ln in text.splitlines():
+        m = BEGIN_RE.match(ln)
+        if m: begins[(m.group(1), m.group(2))] = begins.get((m.group(1), m.group(2)), 0) + 1
+        m = END_RE.match(ln)
+        if m: ends[(m.group(1), m.group(2))] = ends.get((m.group(1), m.group(2)), 0) + 1
+    keep_b = {k: min(begins.get(k, 0), ends.get(k, 0)) for k in set(begins) | set(ends)}
+    keep_e = dict(keep_b)
+    seen_m, seen_b, seen_e, out = set(), {}, {}, []
+    for ln in text.splitlines(keepends=True):
+        bare = ln.rstrip("\r\n")
+        m = MARKER_RE.match(bare)
+        if m:
+            if m.group(1) in seen_m:
+                continue
+            seen_m.add(m.group(1)); out.append(ln); continue
+        m = BEGIN_RE.match(bare)
+        if m:
+            k = (m.group(1), m.group(2)); seen_b[k] = seen_b.get(k, 0) + 1
+            if seen_b[k] > keep_b.get(k, 0):
+                continue
+            out.append(ln); continue
+        m = END_RE.match(bare)
+        if m:
+            k = (m.group(1), m.group(2)); seen_e[k] = seen_e.get(k, 0) + 1
+            if seen_e[k] > keep_e.get(k, 0):
+                continue
+            out.append(ln); continue
+        out.append(ln)
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------
 # BEGIN/END skill-wiring balance check
 # ---------------------------------------------------------------------------
 
@@ -409,7 +471,23 @@ def main(argv=None) -> int:
         default=None,
         help="Override the truncation-risk threshold (default: env FLEET_CORE_BOOTSTRAP_HARD_CAP_CHARS or 380000)",
     )
+    ap.add_argument("--hygiene-check", action="store_true",
+                    help="Read-only detector (shared hygiene_counts): exit 1 + state=dirty when dup markers/orphans remain, else 0 state=clean")
     args = ap.parse_args(argv)
+    if args.hygiene_check:
+        _p, _rf = resolve_agents_md(args.agent_id, args.file)
+        if _p is None or not _p.is_file():
+            print(f"state=clean file={_p} (absent — nothing to flag)")
+            return 0
+        try:
+            _t = _p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            print("error"); return 0
+        _dup, _orph = hygiene_counts(_t)
+        if _dup or _orph:
+            print(f"state=dirty duplicate-marker-tokens={_dup} orphan-BEGIN/END-pairs={_orph} file={_p}")
+            return 1
+        print(f"state=clean file={_p}"); return 0
 
     apply_mode = bool(args.apply) and not args.dry_run
     if args.apply and args.dry_run:
@@ -441,10 +519,12 @@ def main(argv=None) -> int:
     blocks_removed_total = sum(per_heading_removed.values())
     near_dup_count = len(near_dup_headings)
 
-    output_text = rebuild(lines, preamble_end, blocks, removed)
+    _rebuilt = rebuild(lines, preamble_end, blocks, removed)
+    output_text = _rebuilt if blocks_removed_total else hygiene_fix(_rebuilt)  # ponytail: hygiene-fix only with no block collapse, else balance guard owns refusal
     after_bytes = len(output_text.encode("utf-8", errors="surrogateescape"))
     saved = before_bytes - after_bytes
     after_chars = len(output_text)
+    _hyg_removed = saved > 0 and blocks_removed_total == 0
 
     print(f"[dedup-agents-md] file: {path} (resolved_from={resolved_from})")
     print(f"[dedup-agents-md] headings found: {len(blocks)}")
@@ -471,10 +551,16 @@ def main(argv=None) -> int:
             f"trimming is needed."
         )
 
-    if blocks_removed_total == 0:
+    if blocks_removed_total == 0 and not _hyg_removed:
         print(
             f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved=0 blocks_removed=0 "
             f"near_dups={near_dup_count} — already deduplicated (idempotent no-op)"
+        )
+        return 0
+    if blocks_removed_total == 0 and _hyg_removed and not apply_mode:
+        print(
+            f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
+            f"blocks_removed=0 near_dups={near_dup_count} — DRY-RUN (hygiene-only fix; pass --apply to write)"
         )
         return 0
 

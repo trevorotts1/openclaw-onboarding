@@ -9560,58 +9560,35 @@ sys.exit(0 if any(j.get("name") == "weekly-onboarding-update" for j in jobs) els
       return 0
     fi
 
+    # Fable F3 (3c): ONE shared detector+fixer. scripts/dedup-agents-md.py
+    # --hygiene-check is the detector; its --apply (hygiene_fix) is the fixer.
+    # ponytail: no inline regex copy here; if the checker is absent on an old
+    # bundle the probe stays advisory (state=unknown, return 0).
+    local _amh_py="" _amh_cand
+    for _amh_cand in "${EXTRACTED_DIR:-}/scripts/dedup-agents-md.py" \
+                     "${SKILLS_DIR:-$HOME/.openclaw/skills}/../scripts/dedup-agents-md.py" \
+                     "$HOME/.openclaw/scripts/dedup-agents-md.py"; do
+      [ -n "$_amh_cand" ] && [ -f "$_amh_cand" ] && { _amh_py="$_amh_cand"; break; }
+    done
+    if [ -z "$_amh_py" ]; then
+      echo "  — [AGENTS.MD HYGIENE] state=unknown — dedup-agents-md.py not found — not forcing a pass."
+      return 0
+    fi
     local _amh_report="" _amh_rc=0
-    if _amh_report="$(python3 -c '
-import re, sys
-path = sys.argv[1]
-try:
-    text = open(path, encoding="utf-8", errors="replace").read()
-except Exception:
-    print("error")
-    sys.exit(0)
-marker_re = re.compile(r"^<!--\s*(\S+)\s*-->\s*$")
-begin_re  = re.compile(r"^<!--\s*BEGIN\s+skill:(.+?):(.+?)\s*-->\s*$")
-end_re    = re.compile(r"^<!--\s*END\s+skill:(.+?):(.+?)\s*-->\s*$")
-markers = {}
-begins = {}
-ends = {}
-for ln in text.splitlines():
-    m = marker_re.match(ln)
-    if m:
-        markers[m.group(1)] = markers.get(m.group(1), 0) + 1
-        continue
-    m = begin_re.match(ln)
-    if m:
-        k = (m.group(1), m.group(2))
-        begins[k] = begins.get(k, 0) + 1
-        continue
-    m = end_re.match(ln)
-    if m:
-        k = (m.group(1), m.group(2))
-        ends[k] = ends.get(k, 0) + 1
-dup_markers = sum(1 for v in markers.values() if v > 1)
-orphan_pairs = sum(1 for k in set(begins) | set(ends) if begins.get(k, 0) != ends.get(k, 0))
-print(f"{dup_markers} {orphan_pairs}")
-' "$_amh_file" 2>/dev/null)"; then
-      :
+    if _amh_report="$(python3 "$_amh_py" --hygiene-check --file "$_amh_file" 2>/dev/null)"; then
+      _amh_rc=0
     else
       _amh_rc=$?
     fi
-
+    if [ "$_amh_rc" -eq 1 ]; then
+      echo "  ✗ [AGENTS.MD HYGIENE] $_amh_report"
+      return 1
+    fi
     if [ "$_amh_rc" -ne 0 ] || [ -z "$_amh_report" ] || [ "$_amh_report" = "error" ]; then
       echo "  — [AGENTS.MD HYGIENE] state=unknown — could not parse $_amh_file — not forcing a pass."
       return 0
     fi
-
-    local _amh_dup _amh_orphan
-    _amh_dup="$(printf '%s' "$_amh_report" | awk '{print $1}')"
-    _amh_orphan="$(printf '%s' "$_amh_report" | awk '{print $2}')"
-
-    if [ "${_amh_dup:-0}" -gt 0 ] 2>/dev/null || [ "${_amh_orphan:-0}" -gt 0 ] 2>/dev/null; then
-      echo "  ✗ [AGENTS.MD HYGIENE] state=dirty duplicate-marker-tokens=${_amh_dup:-0} orphan-BEGIN/END-pairs=${_amh_orphan:-0} file=$_amh_file"
-      return 1
-    fi
-    echo "  ✓ [AGENTS.MD HYGIENE] state=clean file=$_amh_file"
+    echo "  ✓ [AGENTS.MD HYGIENE] $_amh_report"
     return 0
   }
 
@@ -10206,6 +10183,16 @@ EOF
       echo "  ✗ [CONTENT RECHECK] skills content is current, but these convergence step(s) are OUTSTANDING: ${_CONVERGENCE_TRIGGERS}"
       echo "    Proceeding with a full pass so they run — the version/content stamp is not a signal for any of them."
       # <<< CONTENT-RECHECK-CONVERGENCE-GATE-END
+    fi
+    # Fable F3 (3b): empty drift list triggers NOTHING. Content is current
+    # (drift computed empty above) and the fast path already ran; falling
+    # through here printed a bare "DRIFTED:" then full-synced + recorded a
+    # rollback for no reason (Mac pass2 final4). Empty/whitespace-only drift
+    # exits via the single content-current gate instead. Genuine drift and
+    # sentinel-only drift are non-empty strings and still fall through.
+    if [ -z "$(printf '%s' "${_RECHECK_DRIFT:-}" | tr -d '[:space:]')" ]; then
+      echo "  ✓ [CONTENT RECHECK] stamp current, no trees drifted — nothing to do (empty drift list triggers no sync)."
+      _content_current_exit
     fi
     echo "  ✗ [CONTENT RECHECK] stamp is current but these trees DRIFTED:${_RECHECK_DRIFT}"
     if [ "$_RC_SENTINEL_ONLY" = "1" ]; then

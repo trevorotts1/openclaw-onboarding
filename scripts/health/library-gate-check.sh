@@ -248,6 +248,8 @@ def department_folders(root):
     link_targets = {_real(e) for e in top if e.is_symlink()}
 
     def specialty_child(container, child):
+        if child.name.lower() == "memory":
+            return False  # runtime memory store under creative-media, never a specialty department
         if layout.get(child.name) == container.name and child.name != container.name:
             return True
         # no naming map: a linked child that holds role folders is a specialty, while a
@@ -258,6 +260,8 @@ def department_folders(root):
     for e in top:
         if e.is_symlink():
             continue
+        if e.name.lower() == "memory":
+            continue  # runtime memory store (dreaming/…), not a department: never demands a director
         kids = [c for c in sorted(e.iterdir()) if c.is_dir() and _visible(c)]
         spec = [c for c in kids if specialty_child(e, c)] \
             if ((e / ".department-container").is_file() or kids) else []
@@ -275,6 +279,8 @@ def department_folders(root):
     for e in top:
         if not e.is_symlink():
             continue
+        if e.name.lower() == "memory":
+            continue  # melody alias of the runtime memory store above
         real = _real(e)
         # an alias of a folder already examined (a specialty, or a container's role folder)
         if real in seen or real in covered or not real.is_dir():
