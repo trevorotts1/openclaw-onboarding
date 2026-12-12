@@ -14,7 +14,9 @@ head folder, converts, and proves:
 * every shipped head folder now holds a valid governing file
   (``## Primary Persona`` present);
 * two sampled departments carry their own specialty content
-  (marketing-growth names marketing; finance-legal names billing);
+  (marketing-growth names marketing; finance-legal names billing AND
+  legal — both specialties, via the shipped billing / legal-compliance
+  library folders);
 * a rerun is byte-idempotent (valid files never overwritten);
 * a governing file deleted from a finished box is backfilled on rerun
   (existing-head path, not only new-head path);
@@ -151,6 +153,13 @@ class FinalP2GoverningPersonas(unittest.TestCase):
         finance = (depts / "finance-legal" / "governing-personas.md").read_text(encoding="utf-8")
         self.assertIn("## billing-finance", finance)
         self.assertIn("Profit First", finance)
+        self.assertIn("## legal", finance)
+        self.assertIn("Bryan Garner", finance)
+        # Both specialties present, neither dropped: two Primary Persona
+        # sections, and the composed file is comfortably over the size of
+        # either specialty file alone (~2.9KB composed vs ~1.5KB billing-only).
+        self.assertEqual(finance.count("## Primary Persona"), 2)
+        self.assertGreater(len(finance.encode("utf-8")), 2500)
 
         self.assertEqual((custom / "governing-personas.md").read_bytes(), custom_before,
                          "custom department governing file was modified")

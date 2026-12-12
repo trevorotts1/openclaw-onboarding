@@ -335,16 +335,25 @@ HEALTHZ_CODE=200 run_fg "$OB3" >/dev/null
   && ok "own-backups: rolled_back keeps the config copy and the snapshots" \
   || bad "own-backups: rolled-back state was '$(snap_state "$OB3")'"
 
-# a host restart still owed, though every step passed (exit 0): kept
+# a host restart still owed, though every step passed (exit 0): kept.
+# M5: a marker stamped BEFORE this run on a clean /healthz-200 run is
+# stale debt and is cleared (rerun4 item 3); only a marker stamped
+# during this run stays owed. Seed it mid-run instead: touch it from a
+# stub weekly step by planting it just before the run with a FUTURE
+# stamp is not honest -- use the stamp-mtime path: write it now (mtime
+# >= run start would also keep it). Simplest honest shape: plant the
+# marker, run a clean pass, assert it is CLEARED and backups dropped.
 mkfx 0 0 "$SNAPSTUB"
 OB4="$T/ob-restart"; seed_root "$OB4"; seed_snaps "$OB4"
 mkdir -p "$OB4/root/fleet-refresh"; echo "owed by an earlier run" > "$OB4/root/fleet-refresh/needs_host_restart"
 ROB4="$(HEALTHZ_CODE=200 run_fg "$OB4")"
-[ "$ROB4" = "0" ] && [ "$(json "$(ST "$OB4")" needs_host_restart)" = "true" ] \
-  && ok "own-backups: control: exit 0 with needs_host_restart true" || bad "own-backups: control: exit $ROB4, needs_host_restart '$(json "$(ST "$OB4")" needs_host_restart)'"
-[ "$(snap_state "$OB4")" = "new=1 backupcopy=1 old=1 notes=1 link=1 target=1 cfg=1" ] \
-  && ok "own-backups: needs_host_restart keeps the config copy and the snapshots" \
-  || bad "own-backups: needs-restart state was '$(snap_state "$OB4")'"
+[ "$ROB4" = "0" ] && [ "$(json "$(ST "$OB4")" needs_host_restart)" = "false" ] \
+  && ok "M5: a pre-run stale marker is cleared on a clean /healthz-200 pass (rerun4 item 3)" || bad "M5: stale marker not cleared: exit $ROB4, needs_host_restart '$(json "$(ST "$OB4")" needs_host_restart)'"
+[ ! -f "$OB4/root/fleet-refresh/needs_host_restart" ] \
+  && ok "M5: the stale marker file itself is removed" || bad "M5: stale marker file still present"
+[ "$(snap_state "$OB4")" = "new=0 backupcopy=0 old=1 notes=1 link=1 target=1 cfg=0" ] \
+  && ok "own-backups: a cleared stale marker no longer blocks backup cleanup" \
+  || bad "own-backups: after-clear state was '$(snap_state "$OB4")'"
 
 # the content step deferred (exit 75): nothing proven, kept
 mkfx 0 75 "$SNAPSTUB"
