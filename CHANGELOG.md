@@ -1,3 +1,7 @@
+## [v28.0.2]  -  2026-12-11  -  Batch release of #4415, #4418, #4420 and #4421 (custom department files never written; converter waits for gateway readiness; box-identity compare reads own snapshot; skills 36/85 verify)
+
+- Version markers moved v28.0.1 -> v28.0.2 by the batch merger (`version` and the markers `scripts/bump-version.sh --check` verifies). Annotated tag `v28.0.2` cut on the batch merge commit `0d39786d7` (Merge pull request #4436). The `Unreleased` entries between this header and the `v28.0.1` header below shipped between `v28.0.1` and this tag. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-09  -  ROW C8: nothing shrinks on the box's own tree, proved before and after
 
 - The zero-loss gate (`sop_zero_loss.py`) proves the SHIPPED tree against the frozen baseline; the box's own `departments/` trees had no before-and-after proof at all (audit status C8, evidence P6#A13). New `23-ai-workforce-blueprint/scripts/tree_shrink_proof.py` closes that: `snapshot` records every directory and every file's sha256, byte size and `^### SOP` heading count in each tree (`--departments`, repeatable, or `--resolve` for every tree the migration resolver prints); `verify` re-walks the same trees and fails on ANY shrink -- a path gone, a file changed, a dropped SOP section, a file or directory count below before. Last line `SHRINK-PROOF: NO SHRINK|SHRUNK (k reasons)|UNREAD`; exit 0/1/2. Unread is never a pass and a snapshot from another machine is refused.
