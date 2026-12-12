@@ -7186,7 +7186,9 @@ else: print("")' 2>/dev/null || echo "")"
     *) _sop_word="sop-backfill-failed"; _sop_detail="SOP backfill did not complete (see warnings; rerun fills the rest)" ;;
   esac
   _rc=0
-  _out="$(python3 "$_health" --json 2>&1)" || _rc=$?
+  # H10: --json writes JSON to stdout and diagnostics to stderr (embedding_health.py).
+  # Merging 2>&1 made the record parse fail (overall=unread) on every box.
+  _out="$(python3 "$_health" --json 2>>"${LOG_FILE:-/dev/null}")" || _rc=$?
   printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
   _overall="$(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
 try:
@@ -7484,6 +7486,12 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
+  # H10: snapshot the status-file length so the run-record word below only
+  # ever describes THIS run. The status file is append-only history (rows
+  # from Dec 6 refused/failed trees read as this run's failure forever).
+  _OC_D8_DEPT_STATUS_FROM=0
+  [ -f "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" ] && \
+    _OC_D8_DEPT_STATUS_FROM=$(wc -l < "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" 2>/dev/null | tr -d ' ') || _OC_D8_DEPT_STATUS_FROM=0
   local py dept_root cand out rc trees tree source extra atomic
   # A roll may name the re-index / health commands for its box (a client whose
   # embedding helper lives elsewhere). Defaults are the migration's own.
@@ -10849,7 +10857,8 @@ X11EOF
   _OC_D8_DEPT_FILE="${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status"
   _OC_D8_DEPT_WORD="unknown"; _OC_D8_DEPT_DETAIL=""
   if [ -f "$_OC_D8_DEPT_FILE" ]; then
-    _OC_D8_DEPT_DETAIL="$(cut -f2 "$_OC_D8_DEPT_FILE" 2>/dev/null | paste -sd, -)"
+    # H10: only rows THIS run appended (see oc_migrate_departments_to_ten).
+    _OC_D8_DEPT_DETAIL="$(tail -n +$((_OC_D8_DEPT_STATUS_FROM + 1)) "$_OC_D8_DEPT_FILE" 2>/dev/null | cut -f2 | paste -sd, -)"
     if printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'failed'; then _OC_D8_DEPT_WORD="failed"
     elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'refused'; then _OC_D8_DEPT_WORD="refused"
     elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'workspace-rebind-pending'; then _OC_D8_DEPT_WORD="workspace-rebind-pending"
