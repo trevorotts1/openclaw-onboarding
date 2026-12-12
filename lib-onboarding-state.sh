@@ -774,25 +774,30 @@ oc_core_sentinel_present() {
   local core="$OC_SKILLS_DIR/$folder/CORE_UPDATES.md"
   [ -f "$core" ] || return 0   # nothing to verify
   local ws="${OC_WORKSPACE_DEFAULT:-$OC_CONFIG/workspace}"
-  CORE="$core" WS="$ws" python3 - <<'PYEOF' 2>/dev/null
+  CORE="$core" WS="$ws" FOLDER="$folder" python3 - <<'PYEOF' 2>/dev/null
 import re, os, sys
 core=open(os.environ["CORE"]).read()
 ws=os.environ["WS"]
-sections=re.split(r'\n(?=## )', core)
-sentinels=[]
-for s in sections:
-    m=re.match(r'## (AGENTS|TOOLS|MEMORY|SOUL)\.md', s)
-    if not m: continue
-    if 'NO UPDATE NEEDED' in s.split('\n')[0]: continue
-    body=s.split('\n',1)
-    if len(body)<2: continue
-    b=body[1].strip()
-    if not b: continue
-    sm=re.search(r'^##\s+.+', b, re.MULTILINE)
-    sent=sm.group(0).strip() if sm else b.split('\n')[0].strip()
-    if sent: sentinels.append(sent)
-if not sentinels:
-    sys.exit(0)   # CORE_UPDATES had no actionable section
+folder=os.environ["FOLDER"]
+# The merger stamps <!-- skill:<folder>:core-update-applied --> unconditionally
+# (update-skills.sh SENTINEL block). Accept that literal, or the exact payload
+# heading line a section contributes: first non-directive line of the section
+# body, skipping a wrapping fence opener. Prose instruction lines ("Search
+# TOOLS.md first...", "Add only when...") are not payload and never appear in
+# a wired box, so they must never be the sentinel (skill 85 canary6).
+sentinels=["<!-- skill:%s:core-update-applied -->" % folder]
+_want=False; _inf=False
+for _ln in core.splitlines():
+    _st=_ln.strip()
+    _m=re.match(r'## (AGENTS|TOOLS|MEMORY|SOUL)\.md', _ln)
+    if _m:
+        _want=('NO UPDATE' not in _ln and 'OPTIONAL' not in _ln)
+        _inf=False; continue
+    if _want and _st.startswith('```'):
+        if not _inf: _inf=True; continue
+        _inf=False; _want=False; continue
+    if _want and _inf and _st:
+        sentinels.append(_st); _want=False; _inf=False
 present=0
 for fn in ("AGENTS.md","TOOLS.md","MEMORY.md","SOUL.md"):
     p=os.path.join(ws,fn)

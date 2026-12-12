@@ -672,5 +672,94 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         loose = self.root / "governing-personas.md"
         self.assertTrue(loose.is_file() and not loose.is_symlink())
         self.assertEqual(loose.read_text(), "governs\n")
+class TestH9MergeDiffering(unittest.TestCase):
+    """H9: --merge-differing zero-loss merge of differing old/new pairs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = pathlib.Path(self.tmp.name)
+        self.root = self.base / "departments"
+        old = self.root / "marketing"
+        new = self.root / "marketing-growth" / "marketing"
+        _write(old / "same.md", "same\n")
+        _write(old / "only-old.md", "old only\n")
+        _write(old / "clash.md", "old version\n")
+        _write(old / "roles" / "cmo.md", "old cmo\n")
+        _write(new / "same.md", "same\n")
+        _write(new / "only-new.md", "new only\n")
+        _write(new / "clash.md", "new version\n")
+        _write(new / "roles" / "cmo.md", "new cmo\n")
+        os.symlink(pathlib.Path("..", "..", "marketing-growth", "marketing", "roles", "alias.md"),
+                   str(old / "roles" / "alias.md"))
+        _write(new / "roles" / "alias.md", "new cmo\n")
+        (old / "empty-old").mkdir(parents=True, exist_ok=True)
+        self.log = self.base / "reindexed.log"
+        self.reindex = self.base / "fake_reindex.sh"
+        self.reindex.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$2"\n', encoding="utf-8")
+        self.health = self.base / "fake_health.sh"
+        self.health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.receipt = self.base / "receipt.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *args):
+        cmd = [sys.executable, SCRIPT, "--departments", str(self.root),
+               "--merge-differing",
+               "--reindex-cmd", "sh %s {path} %s" % (shlex.quote(str(self.reindex)),
+                                                       shlex.quote(str(self.log))),
+               "--embedding-health-cmd", "sh %s" % shlex.quote(str(self.health)),
+               "--receipt", str(self.receipt)] + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_merge_keeps_both_clash_contents_hash_verifiable(self):
+        import hashlib
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        new = self.root / "marketing-growth" / "marketing"
+        self.assertEqual((new / "clash.md").read_text(), "new version\n")
+        old_hash = hashlib.sha256(b"old version\n").hexdigest()
+        renamed = new / ("clash.from-old-%s.md" % old_hash[:12])
+        self.assertTrue(renamed.is_file(), "deterministic clash name missing: %s" % list(new.iterdir()))
+        self.assertEqual(hashlib.sha256(renamed.read_bytes()).hexdigest(), old_hash)
+        self.assertEqual(hashlib.sha256((new / "roles" / "cmo.md").read_bytes()).hexdigest(),
+                         hashlib.sha256(b"new cmo\n").hexdigest())
+        cmo_hash = hashlib.sha256(b"old cmo\n").hexdigest()
+        self.assertEqual((new / "roles" / ("cmo.from-old-%s.md" % cmo_hash[:12])).read_text(), "old cmo\n")
+        self.assertEqual((new / "only-old.md").read_text(), "old only\n")
+        self.assertEqual((new / "only-new.md").read_text(), "new only\n")
+        self.assertEqual((new / "same.md").read_text(), "same\n")
+        self.assertTrue((new / "empty-old").is_dir())
+        self.assertTrue((self.root / "marketing").is_symlink())
+        receipt = json.loads(self.receipt.read_text())
+        self.assertTrue(receipt["mergeProof"]["ok"], receipt.get("mergeProof"))
+        self.assertEqual(receipt["notConsolidated"], [])
+
+    def test_merge_rerun_is_idempotent(self):
+        self.assertEqual(self._run("--apply").returncode, 0)
+        snapshot = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*") if not p.is_symlink())
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*") if not p.is_symlink()),
+                         snapshot)
+
+    def test_without_flag_differing_pair_still_refused(self):
+        cmd = [sys.executable, SCRIPT, "--departments", str(self.root),
+               "--reindex-cmd", "true {path}", "--embedding-health-cmd", "true",
+               "--receipt", str(self.base / "r2.json"), "--apply"]
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertTrue((self.root / "marketing" / "clash.md").is_file())
+
+    def test_unclassifiable_link_refuses_all_before_touching(self):
+        os.symlink("same.md", str(self.root / "marketing" / "bad-link"))
+        (self.root / "marketing-growth" / "marketing" / "bad-link").write_text("file\n")
+        before = (self.root / "marketing" / "only-old.md").read_text()
+        out = self._run("--apply")
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertEqual((self.root / "marketing" / "only-old.md").read_text(), before)
+        self.assertFalse((self.root / "marketing").is_symlink())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -103,10 +103,17 @@ def run(app, oc_root, check_only=False):
     if root:
         root = Path(root)
     else:
+        # H10: a box whose company root IS the workspace (company-config.json
+        # at the workspace root, no zero-human-company/<slug> folder) read as
+        # "0 candidates" forever. Accept exactly that one unambiguous shape;
+        # anything else still refuses (never guess a folder).
         found = [p for p in (ws / "zero-human-company").glob("*") if p.is_dir()] if (ws / "zero-human-company").is_dir() else []
-        if len(found) != 1:
+        if len(found) == 1:
+            root = found[0]
+        elif not found and (ws / "company-config.json").is_file():
+            root = ws
+        else:
             return 3, "company root undetermined (set ZERO_HUMAN_COMPANY_DIR): %d candidates" % len(found)
-        root = found[0]
     root = root.resolve()
     conf = root / "company-config.json"
     catalog = oc_root / "workspace/data/coaching-personas/persona-categories.json"

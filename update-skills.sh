@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.1"
+ONBOARDING_VERSION="v28.0.2"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2681,7 +2681,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.1 - safe_json_edit
+# v28.0.2 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -3392,6 +3392,162 @@ PYEOF
       (cd "$_rw" 2>/dev/null && pwd -P) >> "$REG_REAL_FILE" || true
     fi
   done < "$REG_LIST_FILE"
+
+  # TOP1 (rerun5): a CUSTOM department folder is never a link-shared
+  # candidate -- its own files are the client's and are never written
+  # (backup, copy, migrate, create, prune all skipped). Detection is
+  # evidence-conservative and NARROW: only folders that resolve from an
+  # explicit build-state custom row (customDepartments / customKeeps /
+  # departments rows whose slug is outside the shipped pool read from
+  # department-groups.json) are excluded. Resolution mirrors the roster:
+  # literal, <slug>-dept, singular-dept, then a decor-stripped key match --
+  # at a departments root AND one level below it (the Mac shape
+  # leadership-planning/daily-briefing-dept). Shipped folders, shipped
+  # specialty role folders and unregistered legacy folders are untouched
+  # by this guard and keep prior sync behavior exactly. When the shipped
+  # table cannot be read, no folder is excluded here (fail-open; the
+  # converter roster guard still protects custom heads).
+  local CUSTOM_LIST_FILE
+  CUSTOM_LIST_FILE="$(mktemp 2>/dev/null || echo "/tmp/link-shared-custom-$$.txt")"
+  : > "$CUSTOM_LIST_FILE"
+  if command -v python3 >/dev/null 2>&1; then
+    LSC_CUSTOM_OUT="$CUSTOM_LIST_FILE" LSC_CANON="$CANON_REAL" LSC_OC_ROOT="$OC_ROOT" \
+    LSC_SKILLS_DIR="${SKILLS_DIR:-}" \
+    python3 -I - <<'PYEOF' || true
+import json, os, re
+def _key(name):
+    v = re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower())
+    return re.sub(r"-{2,}", "-", v.replace("_", "-")).strip("-")
+def _load_table():
+    cands = []
+    skills = os.environ.get("LSC_SKILLS_DIR", "")
+    if skills:
+        cands.append(os.path.join(skills, "23-ai-workforce-blueprint", "department-groups.json"))
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    if oc_root:
+        cands.append(os.path.join(oc_root, "skills", "23-ai-workforce-blueprint", "department-groups.json"))
+    cands.append(os.path.expanduser("~/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json"))
+    cands.append("/data/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json")
+    for p in cands:
+        try:
+            data = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("departments"), dict):
+            return data
+    return None
+def _shipped_pool(table):
+    pool = set()
+    for dept_id, dept in (table.get("departments") or {}).items():
+        pool.add(_key(dept_id))
+        for k in ("specialties", "industry", "library_only", "compatibility"):
+            for n in dept.get(k) or ():
+                pool.add(_key(n))
+    for a, b in (table.get("aliases") or {}).items():
+        pool.add(_key(a)); pool.add(_key(b))
+    pool.discard("")
+    return pool
+PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
+def _load_state():
+    canon = os.environ.get("LSC_CANON", "")
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    for d in (canon, os.path.join(oc_root, "workspace") if oc_root else "", os.path.expanduser("~/.openclaw/workspace"), "/data/.openclaw/workspace"):
+        p = os.path.join(d, ".workforce-build-state.json") if d else ""
+        if p and os.path.isfile(p):
+            try:
+                data = json.load(open(p))
+            except (OSError, ValueError):
+                return {}
+            return data if isinstance(data, dict) else {}
+    return {}
+def _custom_slugs(state, pool):
+    out = set()
+    for key in ("customDepartments", "customKeeps"):
+        for item in state.get(key) or ():
+            slug = (item.get("slug") or item.get("id")) if isinstance(item, dict) else item
+            slug = str(slug or "").strip()
+            if slug and _key(slug) not in pool and _key(slug) not in PLACEHOLDER:
+                out.add(slug)
+    for row in state.get("departments") or ():
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("status", "")).lower() == "removed":
+            continue
+        slug = str(row.get("slug") or row.get("id") or "").strip()
+        if slug and _key(slug) not in pool and _key(slug) not in PLACEHOLDER:
+            out.add(slug)
+    return out
+def _resolve_folder(tree, slug):
+    if not slug or _key(slug) in PLACEHOLDER:
+        return None
+    literal = os.path.join(tree, slug)
+    if os.path.isdir(literal):
+        return literal
+    key = _key(slug)
+    cands = [os.path.join(tree, slug + "-dept")]
+    if key.endswith("s") and len(key) > 1:
+        cands.append(os.path.join(tree, key[:-1] + "-dept"))
+        cands.append(os.path.join(tree, key[:-1]))
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    targets = {key}
+    if key.endswith("s") and len(key) > 1:
+        targets.add(key[:-1])
+    try:
+        entries = sorted(os.listdir(tree))
+    except OSError:
+        return None
+    for entry in entries:
+        if _key(entry) in targets:
+            cand = os.path.join(tree, entry)
+            if os.path.isdir(cand):
+                return cand
+    return None
+table = _load_table()
+if table is not None:
+    pool = _shipped_pool(table)
+    state = _load_state()
+    custom = set()
+    roots = []
+    canon = os.environ.get("LSC_CANON", "")
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    for cand in (os.path.join(canon, "departments") if canon else "",
+                 os.path.join(oc_root, "workspace", "departments") if oc_root else "",
+                 os.path.join(oc_root, "departments") if oc_root else ""):
+        if cand and os.path.isdir(cand) and cand not in roots:
+            roots.append(cand)
+    croot = state.get("companyRoot")
+    if isinstance(croot, str) and os.path.isabs(croot):
+        cand = os.path.join(croot, "departments")
+        if os.path.isdir(cand) and cand not in roots:
+            roots.append(cand)
+    slug_env = os.environ.get("COMPANY_SLUG", "")
+    if slug_env:
+        for mf in (os.environ.get("MASTER_FILES_DIR", ""), os.path.expanduser("~/Downloads/openclaw-master-files"), "/data/openclaw-master-files"):
+            if mf:
+                cand = os.path.join(mf, "zero-human-company", slug_env, "departments")
+                if os.path.isdir(cand) and cand not in roots:
+                    roots.append(cand)
+    for slug in _custom_slugs(state, pool):
+        for root in roots:
+            hit = _resolve_folder(root, slug)
+            if hit:
+                custom.add(os.path.realpath(hit))
+            try:
+                children = sorted(os.listdir(root))
+            except OSError:
+                children = []
+            for child in children:
+                parent = os.path.join(root, child)
+                if os.path.isdir(parent):
+                    hit2 = _resolve_folder(parent, slug)
+                    if hit2:
+                        custom.add(os.path.realpath(hit2))
+    with open(os.environ["LSC_CUSTOM_OUT"], "a") as fh:
+        fh.write("".join(p + "\n" for p in sorted(custom)))
+PYEOF
+  fi
   # <<< LSC-CANDIDATES-END
 
   local COPIED=0 MIGRATED=0 BACKED_UP=0 PRESERVED=0 SKIPPED_ANT=0 NOOP=0 FAILED=0 PRUNED=0 CREATED=0 CREATE_FAILED=0
@@ -3420,6 +3576,13 @@ PYEOF
         continue
         ;;
     esac
+
+    # TOP1: never write into a custom department folder (see candidate block).
+    if [ -s "$CUSTOM_LIST_FILE" ] && grep -Fxq -- "$W_REAL" "$CUSTOM_LIST_FILE" 2>/dev/null; then
+      echo "  [link-shared] SKIP (custom department, own files never touched): $W_REAL" >&2
+      SKIPPED_ANT=$((SKIPPED_ANT + 1))
+      continue
+    fi
 
     # Registered (agents.entries / agents.list / agents.defaults) workspaces are
     # the box's real agents. A department ROLE folder (departments/<dept>/<role>)
@@ -3688,7 +3851,7 @@ PYEOF
     done
   done < <(sort -u "$WS_LIST_FILE")
 
-  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" 2>/dev/null || true
+  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" "$CUSTOM_LIST_FILE" 2>/dev/null || true
 
   echo "  [link-shared] done: copied=$COPIED migrated=$MIGRATED backed-up=$BACKED_UP preserved=$PRESERVED workflow-agent-skipped=$SKIPPED_ANT pruned=$PRUNED created=$CREATED create-failed=$CREATE_FAILED already-ok=$NOOP failed=$FAILED"
   echo "  [link-shared] IDENTITY/SOUL/MEMORY/HEARTBEAT left as each agent's OWN files (per-agent, not shared)."
@@ -6880,8 +7043,111 @@ oc_dec8_core_files_step() {
 
 # -- step 9: embeddings (WS14 order: re-import, backfill missing, re-index,
 #            then the health verdict; a non-pass is a WARNING with the reason)
+# H7 (2026-12-11): SOP gap -> run the CC checkout's own
+# scripts/backfill-sop-embeddings.ts (missing-only by its own contract: a
+# normal run skips rows already on the active model; --force is never passed).
+# Mac canary had 1 SOP without a vector, Monique 688; the step used to only
+# report that gap. Detection reads the health JSON's cc_sop index
+# (live_sops_without_vector / missing_ids + cc_db_path/cc_db_state from the
+# one resolver); a stale/unread DB is named, never backfilled. Invocation is
+# bounded (run-bounded.sh) and runs from the resolved CC checkout with
+# DATABASE_PATH pinned to the health-resolved DB (the CC scripts refuse to
+# guess a DB). Failure is named once and never stops the roll.
+oc_dec8_sop_backfill_step() {
+  # $1 = health JSON already read by the caller. Prints one outcome word:
+  #   ok | sop-backfill-failed | sop-backfill-unavailable
+  local _json="$1" _sop_gap _cc_db _cc_state _cc_dir _bf _bounded _sprc=0 _keys
+  _sop_gap="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+m=v.get("live_sops_without_vector")
+if isinstance(m,int): print(m)
+elif isinstance(v.get("missing_ids"),list): print(len(v["missing_ids"]))
+else: print("")' 2>/dev/null || echo "")"
+  case "$_sop_gap" in ''|0|*[!0-9]*) printf 'ok'; return 0 ;; esac
+  _cc_db="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+print(v.get("cc_db_path") or d.get("cc_db_path") or "")' 2>/dev/null || echo "")"
+  _cc_state="$(printf '%s' "$_json" | python3 -I -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit(0)
+v=((d.get("indexes") or {}).get("cc_sop") or {})
+print(v.get("cc_db_state") or d.get("cc_db_state") or "")' 2>/dev/null || echo "")"
+  case "$_cc_state" in
+    stale|unread)
+      oc_run_warn embeddings sop-backfill-failed "SOP gap $_sop_gap but the resolved CC database is $_cc_state; nothing backfilled"
+      printf 'sop-backfill-failed'; return 0 ;;
+  esac
+  [ -n "$_cc_db" ] && [ -f "$_cc_db" ] || {
+    oc_run_warn embeddings sop-backfill-unavailable "SOP gap $_sop_gap but no resolved CC database path in the health report"
+    printf 'sop-backfill-unavailable'; return 0
+  }
+  _cc_dir=""
+  for _p in "${CC_APP_DIR:-}" "${BLACKCEO_COMMAND_CENTER_ROOT:-}" \
+            "${SKILLS_DIR:-}/.command-center-state" "$(dirname "$_cc_db")" \
+            "$HOME/projects/command-center" "/data/projects/command-center" \
+            "$HOME/projects/mission-control" "$HOME/blackceo-command-center" \
+            "${OC_CONFIG:-$HOME/.openclaw}/command-center" "/opt/mission-control" "/app"; do
+    case "$_p" in */.command-center-state)
+      [ -f "$_p" ] && _p="$(sed -n 's/^dir=//p' "$_p" | head -1)" ;;
+    "$(dirname "$_cc_db")") : ;;
+    esac
+    [ -n "$_p" ] && [ -f "$_p/scripts/backfill-sop-embeddings.ts" ] && { _cc_dir="$_p"; break; }
+  done
+  if [ -z "$_cc_dir" ]; then
+    oc_run_warn embeddings sop-backfill-unavailable "SOP gap $_sop_gap; no Command Center checkout with scripts/backfill-sop-embeddings.ts on this box"
+    printf 'sop-backfill-unavailable'; return 0
+  fi
+  _bounded="$(oc_dec8_script 32-command-center-setup/scripts/run-bounded.sh 2>/dev/null || true)"
+  # Keys reach the CC script through its own process env only (never logged):
+  # inherit what is already exported, else read presence from this box's
+  # openclaw.json env.vars / gateway env file into THIS shell's env. The CC
+  # script itself also hydrates Google keys from the OpenClaw secret stores.
+  for _k in GOOGLE_API_KEY GEMINI_API_KEY GOOGLE_AI_STUDIO_API_KEY OPENAI_API_KEY SOP_EMBEDDING_PROVIDER; do
+    eval "[ -n \"\${$_k:-}\" ]" && continue
+    _keys="${OC_JSON:-${OC_CONFIG:-$HOME/.openclaw}/openclaw.json}"
+    [ -f "$_keys" ] && _v="$(OC_KEYS="$_keys" OC_K="$_k" python3 -I -c 'import json,os
+try:
+    d=json.load(open(os.environ["OC_KEYS"]))
+    v=((d.get("env") or {}).get("vars") or {}).get(os.environ["OC_K"],"")
+except Exception:
+    v=""
+print(v if isinstance(v,str) else "")' 2>/dev/null || echo "")" && [ -n "$_v" ] && export "$_k=$_v" && continue
+    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env"; do
+      [ -f "$_f" ] || continue
+      _v="$(sed -n "s/^export ${_k}=//p; s/^${_k}=//p" "$_f" | head -1 | tr -d '\"'"'"'')"
+      [ -n "$_v" ] && export "$_k=$_v" && break
+    done
+  done
+  _sprc=0
+  if [ -n "$_bounded" ] && [ -f "$_bounded" ]; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" bash "$_bounded" 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  elif command -v timeout >/dev/null 2>&1; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" timeout 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  elif command -v perl >/dev/null 2>&1; then
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" perl -e 'alarm shift; exec @ARGV or exit 127' 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  else
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+  fi
+  if [ "$_sprc" -eq 0 ]; then
+    printf 'ok'
+  else
+    oc_run_warn embeddings sop-backfill-failed "SOP gap $_sop_gap; backfill-sop-embeddings.ts rc=$_sprc (see log; rerun fills the rest)"
+    printf 'sop-backfill-failed'
+  fi
+  return 0
+}
 oc_dec8_embeddings_step() {
-  local _health _rc=0 _out _overall _gap _engine _gap_word="" _gap_detail=""
+  local _health _rc=0 _out _overall _gap _engine _gap_word="" _gap_detail="" _sop_word="" _sop_detail=""
   _health="$(oc_dec8_script shared-utils/embedding_health.py)" || {
     oc_dec8_step embeddings missing "embedding_health.py not on this box"
     return 0
@@ -6912,8 +7178,17 @@ else: print("")' 2>/dev/null || echo "")"
       fi ;;
     esac
   fi
+  # H7: SOP vectors missing -> backfill missing only (bounded, idempotent),
+  # then re-read the verdict below so ok means the gap actually closed.
+  _out="$(python3 "$_health" --json 2>/dev/null)" || true
+  case "$(oc_dec8_sop_backfill_step "$_out")" in
+    ok) : ;;
+    *) _sop_word="sop-backfill-failed"; _sop_detail="SOP backfill did not complete (see warnings; rerun fills the rest)" ;;
+  esac
   _rc=0
-  _out="$(python3 "$_health" --json 2>&1)" || _rc=$?
+  # H10: --json writes JSON to stdout and diagnostics to stderr (embedding_health.py).
+  # Merging 2>&1 made the record parse fail (overall=unread) on every box.
+  _out="$(python3 "$_health" --json 2>>"${LOG_FILE:-/dev/null}")" || _rc=$?
   printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
   _overall="$(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
 try:
@@ -6922,11 +7197,15 @@ except Exception:
     print("")' 2>/dev/null || echo "")"
   # QC2 fix: a persona gap that failed to fill outranks a later pass line.
   if [ -n "$_gap_word" ]; then
-    oc_dec8_step embeddings "$_gap_word" "$_gap_detail"
+    oc_dec8_step embeddings "$_gap_word" "${_gap_detail}${_sop_detail:+; $_sop_detail}"
+    return 0
+  fi
+  if [ -n "$_sop_word" ] && [ "$_overall" != "pass" ]; then
+    oc_dec8_step embeddings "$_sop_word" "$_sop_detail"
     return 0
   fi
   if [ "$_overall" = "pass" ] && [ "$_rc" -eq 0 ]; then
-    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}"
+    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}${_sop_word:+; $_sop_detail}"
   else
     # Never hidden: the verdict and its first cause go into the record.
     oc_dec8_step embeddings "not-pass" "overall=${_overall:-unread} rc=$_rc: $(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
@@ -6977,7 +7256,7 @@ oc_dec8_plain_stop_stamp() {
   }
   _agents="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/AGENTS.md"
   [ -f "$_agents" ] || { oc_dec8_step personas-stamp missing "no canonical AGENTS.md"; return 0; }
-  if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null; then
+  if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null || grep -qF '<!-- PLAIN_STOP_MESSAGE_V1 -->' "$_agents" 2>/dev/null; then
     oc_dec8_step personas-stamp already "PLAIN_STOP_MESSAGE_V1 present"
     return 0
   fi
@@ -7207,6 +7486,12 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
+  # H10: snapshot the status-file length so the run-record word below only
+  # ever describes THIS run. The status file is append-only history (rows
+  # from Dec 6 refused/failed trees read as this run's failure forever).
+  _OC_D8_DEPT_STATUS_FROM=0
+  [ -f "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" ] && \
+    _OC_D8_DEPT_STATUS_FROM=$(wc -l < "${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status" 2>/dev/null | tr -d ' ') || _OC_D8_DEPT_STATUS_FROM=0
   local py dept_root cand out rc trees tree source extra atomic
   # A roll may name the re-index / health commands for its box (a client whose
   # embedding helper lives elsewhere). Defaults are the migration's own.
@@ -10142,6 +10427,21 @@ PYEOF
   echo "  Installing skills to $SKILLS_DIR..."
   NEW_SKILLS_CSV=""
   SKIPPED_COUNT=0
+  # ponytail: legacy nested skill folders (repo skills/<NN>-*) ship beside the
+  # top-level ones. Promote them into the extracted root so the [0-9]*/ copy
+  # loop, the content hash and oc_skill_is_client_made all see one layout.
+  # Upgrade path: delete this block once no skills/<NN>-* folder remains.
+  if [ -d "$EXTRACTED_DIR/skills" ]; then
+    for _nested_skill in "$EXTRACTED_DIR/skills"/[0-9]*/; do
+      [ -d "$_nested_skill" ] || continue
+      _nested_name="$(basename "$_nested_skill")"
+      case "$_nested_name" in *ARCHIVED*) continue ;; esac
+      if [ ! -e "$EXTRACTED_DIR/$_nested_name" ]; then
+        cp -R "${_nested_skill%/}" "$EXTRACTED_DIR/" 2>/dev/null || true
+      fi
+    done
+    unset _nested_skill _nested_name
+  fi
   for SKILL_DIR in "$EXTRACTED_DIR"/[0-9]*/; do
     [ -d "$SKILL_DIR" ] || continue
     SKILL_NAME=$(basename "$SKILL_DIR")
@@ -10557,7 +10857,8 @@ X11EOF
   _OC_D8_DEPT_FILE="${OC_CONFIG:-$HOME/.openclaw}/departments-migration.status"
   _OC_D8_DEPT_WORD="unknown"; _OC_D8_DEPT_DETAIL=""
   if [ -f "$_OC_D8_DEPT_FILE" ]; then
-    _OC_D8_DEPT_DETAIL="$(cut -f2 "$_OC_D8_DEPT_FILE" 2>/dev/null | paste -sd, -)"
+    # H10: only rows THIS run appended (see oc_migrate_departments_to_ten).
+    _OC_D8_DEPT_DETAIL="$(tail -n +$((_OC_D8_DEPT_STATUS_FROM + 1)) "$_OC_D8_DEPT_FILE" 2>/dev/null | cut -f2 | paste -sd, -)"
     if printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'failed'; then _OC_D8_DEPT_WORD="failed"
     elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'refused'; then _OC_D8_DEPT_WORD="refused"
     elif printf '%s\n' "$_OC_D8_DEPT_DETAIL" | grep -q 'workspace-rebind-pending'; then _OC_D8_DEPT_WORD="workspace-rebind-pending"
@@ -11709,7 +12010,37 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     # skill still short-circuits; an orphan re-merges (the merge is idempotent
     # per target via that BEGIN guard, so a re-merge cannot duplicate a block).
     local SENTINEL="<!-- skill:${SKILL_FOLDER}:core-update-applied -->"
-    if { grep -qF "$SENTINEL" "$AGENTS_FILE" 2>/dev/null || \
+    local _cu_proot="" CU_MASTER_FILES_DIR="${OPENCLAW_MASTER_FILES_DIR:-${MASTER_FILES_DIR:-}}"
+    if [ -z "$CU_MASTER_FILES_DIR" ]; then
+      if [ -f /data/.openclaw/openclaw.json ]; then
+        CU_MASTER_FILES_DIR="/data/.openclaw/master-files"
+      elif _cu_proot="$(oc_persist_root 2>/dev/null)"; then
+        CU_MASTER_FILES_DIR="$_cu_proot/openclaw-master-files"
+      else
+        CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
+      fi
+    fi
+    # DANGLING-POINTER leg (canary6 skill 36): a BEGIN pointer whose REF zone
+    # is missing from the bootstrap-references file is short-circuited forever
+    # by the check below, and the sweep likewise skips already-pointer blocks,
+    # so the payload text is reachable nowhere. Detect that state here: any
+    # BEGIN skill:<folder>: pointer block naming a ref file with no matching
+    # REF zone forces a re-merge (BEGIN guard below stays idempotent per
+    # target once the pointer is expanded by the sweep from the fresh text).
+    local _dangling=0 _wsf _reftxt=""
+    for _wsf in "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" "$SOUL_FILE"; do
+      [ -f "$_wsf" ] || continue
+      grep -qF "<!-- BEGIN skill:${SKILL_FOLDER}:" "$_wsf" 2>/dev/null || continue
+      grep -qF '**Full text:**' "$_wsf" 2>/dev/null || continue
+      _reftxt="$(grep -oE 'bootstrap-references/(AGENTS|TOOLS|MEMORY|SOUL)\.md' "$_wsf" 2>/dev/null | head -1)"
+      [ -n "$_reftxt" ] || continue
+      local _refpath="${CU_MASTER_FILES_DIR:-}/$_reftxt"
+      if [ ! -f "$_refpath" ] || ! grep -qF "<!-- BEGIN REF skill:${SKILL_FOLDER}:" "$_refpath" 2>/dev/null; then
+        _dangling=1; break
+      fi
+    done
+    unset _wsf _reftxt _refpath
+    if [ "$_dangling" = "0" ] && { grep -qF "$SENTINEL" "$AGENTS_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$TOOLS_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$MEMORY_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$SOUL_FILE" 2>/dev/null; } && \
@@ -11717,6 +12048,9 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
          "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" "$SOUL_FILE" \
          "$IDENTITY_FILE" "$USER_FILE" 2>/dev/null; then
       return 0
+    fi
+    if [ "$_dangling" = "1" ]; then
+      echo "    [CORE_UPDATES] $SKILL_FOLDER pointers dangle (no REF zone) — re-merging payload"
     fi
 
     # Parse CORE_UPDATES.md with the format-robust normalising parser.
@@ -11738,17 +12072,6 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     # is written. An unfilled variable shipped to a live box as the literal text
     # `[MASTER_FILES_FOLDER]/64-agnes-video/agnes-video-full.md` — a pointer to a
     # path that exists nowhere. Same platform rule the skill installers use.
-    local _cu_proot="" CU_MASTER_FILES_DIR="${OPENCLAW_MASTER_FILES_DIR:-${MASTER_FILES_DIR:-}}"
-    if [ -z "$CU_MASTER_FILES_DIR" ]; then
-      if [ -f /data/.openclaw/openclaw.json ]; then
-        CU_MASTER_FILES_DIR="/data/.openclaw/master-files"
-      elif _cu_proot="$(oc_persist_root 2>/dev/null)"; then
-        # D04: Contabo -- the OpenClaw root is the only volume, $HOME is throwaway.
-        CU_MASTER_FILES_DIR="$_cu_proot/openclaw-master-files"
-      else
-        CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
-      fi
-    fi
 
     python3 - \
         "$CU_FILE" "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" \
@@ -12105,7 +12428,24 @@ for (m, target, directive) in real_sections:
         existing = ''
 
     if begin_marker in existing:
-        # Already merged for this target — skip
+        # Dangling pointer: BEGIN present but its body is only a pointer whose
+        # REF zone is missing. Replace the pointer body with the fresh payload
+        # so the end-of-roll sweep re-pointerizes it WITH a REF zone. A healthy
+        # pointer (zone present) or full-text block keeps the skip.
+        _blk = existing[existing.index(begin_marker):existing.index(end_marker)+len(end_marker)] if end_marker in existing else ''
+        _refname = {'agents':'AGENTS.md','tools':'TOOLS.md','memory':'MEMORY.md','soul':'SOUL.md'}.get(target,'')
+        _refpath = os.path.join(master_files_dir, 'bootstrap-references', _refname) if (master_files_dir and _refname) else ''
+        _zone = ('<!-- BEGIN REF skill:%s:%s -->' % (skill_folder, target))
+        if '**Full text:**' in _blk and (not _refpath or not os.path.isfile(_refpath) or _zone not in open(_refpath, encoding='utf-8', errors='replace').read()):
+            print(f'[CORE_UPDATES] dangling pointer for skill:{skill_folder}:{target} — expanding in place', file=sys.stderr)
+            _newblk = begin_marker + '\n' + block + '\n' + end_marker
+            _i0 = existing.index(begin_marker); _i1 = existing.index(end_marker)+len(end_marker)
+            try:
+                with open(target_file, 'w', encoding='utf-8') as fh:
+                    fh.write(existing[:_i0] + _newblk + existing[_i1:])
+                merged_count += 1
+            except OSError as _e:
+                _oc_write_failed(target_file, _e)
         continue
 
     # SELF-HEAL an orphan END (END present, BEGIN absent).
