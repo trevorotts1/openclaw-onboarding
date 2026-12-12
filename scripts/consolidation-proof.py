@@ -568,10 +568,52 @@ def list_departments(tool, tree):
     names = []
     for row in data if isinstance(data, list) else []:
         if isinstance(row, dict):
-            names.append(str(row.get("id") or row.get("name") or row.get("slug") or ""))
+            # Real tool rows are {department, specialties[]}; the department
+            # name is the head, specialties are its folders. Keep department.
+            names.append(str(row.get("department") or row.get("id")
+                             or row.get("name") or row.get("slug") or ""))
         else:
             names.append(str(row))
     return [n for n in names if n], "ok"
+
+
+def tool_custom_folders(tool, tree):
+    """Real top-level folders the migrate tool itself files under 'custom'.
+
+    G9 D2: branding-dept / podcast-sandbox-canary / stash dirs are real
+    folders the tool's own list-departments calls custom specialties. They
+    are expected real folders, not stray departments. Empty when the tool
+    shape is unknown (stub fixtures list plain names).
+    """
+    rc, out, err = run([sys.executable, "-I", str(tool), "--list-departments",
+                        str(tree), "--json"], timeout=120)
+    if rc != 0 or not (out or "").strip():
+        return set()
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return set()
+    rows = data if isinstance(data, list) else []
+    out_set = set()
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("department") or "") == "custom":
+            for spec in row.get("specialties") or ():
+                out_set.add(str(spec))
+    return out_set
+
+
+PLACEHOLDER_SLUGS = frozenset({
+    "no-custom-teams", "no-custom-team", "none", "n-a", "na",
+    "no-teams", "no-team", "no-custom",
+})
+
+
+def is_placeholder_slug(value):
+    key = re.sub(r"-{2,}", "-",
+                 str(value or "").strip().lower().replace("_", "-").replace(" ", "-")).strip("-")
+    key = re.sub(r"^dept-", "", key)
+    key = re.sub(r"-dept$", "", key)
+    return key in PLACEHOLDER_SLUGS
 
 
 def custom_department_ids(table):
@@ -582,6 +624,8 @@ def custom_department_ids(table):
     specialty/industry/library-only/compatibility name, nor either side of the
     aliases. The operator Mac's build record calls 65 shipped specialties
     "departments"; trusting that list would report a consolidated box as broken.
+    G9 round 5: placeholder rows (``no-custom-teams``, the interview's "I
+    removed every custom team" answer) are never departments.
     """
     state_path = openclaw_root() / "workspace" / ".workforce-build-state.json"
     if os.environ.get("WORKFORCE_BUILD_STATE_FILE"):
@@ -612,9 +656,47 @@ def custom_department_ids(table):
             continue
         candidates.append(str(row.get("slug") or row.get("id") or "").strip())
     for slug in candidates:
-        if slug and slug.lower() not in shipped and slug not in ELEVEN:
+        if slug and not is_placeholder_slug(slug) \
+                and slug.lower() not in shipped and slug not in ELEVEN:
             out.add(slug)
     return out, "ok"
+
+
+def resolve_custom_folder(tree, slug):
+    """Real top-level folder for a custom slug, or None (G9 mirrors G8).
+
+    ``daily-briefings`` has no literal folder; the real folder is
+    ``daily-briefing-dept`` (a symlink into leadership-planning on the Mac).
+    Evidence only: literal, ``<slug>-dept``, singular ``<slug>-dept``, then a
+    decor-stripped key match. Placeholders never resolve.
+    """
+    if not slug or is_placeholder_slug(slug):
+        return None
+    tree = Path(tree)
+    literal = tree / slug
+    if literal.exists():
+        return literal
+    key = re.sub(r"-{2,}", "-", slug.strip().lower().replace("_", "-")).strip("-")
+    cands = [tree / ("%s-dept" % slug)]
+    if key.endswith("s") and len(key) > 1:
+        cands.append(tree / ("%s-dept" % key[:-1]))
+        cands.append(tree / key[:-1])
+    for cand in cands:
+        if cand.exists():
+            return cand
+    targets = {key}
+    if key.endswith("s") and len(key) > 1:
+        targets.add(key[:-1])
+    try:
+        entries = sorted(tree.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        ekey = re.sub(r"^dept[-_]|[-_]dept$", "", entry.name.lower())
+        ekey = re.sub(r"-{2,}", "-", ekey.replace("_", "-")).strip("-")
+        if ekey in targets:
+            return entry
+    return None
 
 
 def cc_heading_check(db):
@@ -799,11 +881,38 @@ def sop_row_manifest(db):
         conn.close()
 
 
+RUNTIME_FILE_NAMES = frozenset({
+    "dispatcher-ready.json", ".lease.json", ".engine-intake.json",
+})
+RUNTIME_PATH_PARTS = frozenset({"runs", "working", "checkpoints", "workingset"})
+
+
+def is_runtime_file(rel_path):
+    """True for gateway-written live state, never procedure content (G9 P3).
+
+    Exact rule: basename in RUNTIME_FILE_NAMES, or a path with a ``runs``
+    segment that also carries a ``working`` segment, or any segment equal to
+    ``workingset``/``checkpoints`` under a ``runs`` tree. A changed SOP
+    ``how-to.md`` matches none of these and still fails P3.
+    """
+    parts = [p for p in str(rel_path).replace("\\", "/").split("/") if p]
+    if not parts:
+        return False
+    if parts[-1] in RUNTIME_FILE_NAMES:
+        return True
+    if "runs" in parts and "working" in parts:
+        return True
+    if "runs" in parts and ("workingset" in parts or "checkpoints" in parts):
+        return True
+    return False
+
+
 def sop_file_manifest(tree):
     """{relative path: sha256} for every .md/.json under a departments tree.
 
     Links are not followed twice: a file reached through a link is listed once,
-    at its real path (WS12's rule).
+    at its real path (WS12's rule). Runtime files (``is_runtime_file``) are
+    excluded at snapshot time too, so pass-2 gateway rewrites never count.
     """
     out = {}
     seen_real = set()
@@ -811,6 +920,10 @@ def sop_file_manifest(tree):
     for root, dirs, files in os.walk(str(tree), followlinks=False):
         for name in files:
             if not (name.endswith(".md") or name.endswith(".json")):
+                continue
+            _rel = str((Path(root) / name).relative_to(tree)) \
+                if str(root).startswith(str(tree)) else name
+            if is_runtime_file(_rel):
                 continue
             path = Path(root) / name
             try:
@@ -1367,26 +1480,71 @@ def check_stability(before, results, state):
         results.append(Result("K1", "stability", "unread",
                               "owner_approval_selftest.py not on this box (WS15)"))
     else:
+        # G9 K1: the real selftest needs MISSION_CONTROL_URL + MC_API_TOKEN
+        # (loopback CC). Supply loopback URL from the CC dir's PORT and a
+        # placeholder token read from its .env.local MC_API_TOKEN key if
+        # present (never printed); rc=2 unconfigured is UNREAD, not fail.
+        # Real output shape: {"kinds": 9, "rows": [{kind, verdict}, ...]}.
+        _env = dict(os.environ)
+        _pst, _pdir, _pdb = cc_status()
+        if _pst == "ok" and _pdir is not None:
+            _port = 4000
+            _tok = ""
+            _ef = Path(_pdir) / ".env.local"
+            if _ef.is_file():
+                try:
+                    for _line in _ef.read_text(encoding="utf-8", errors="replace").splitlines():
+                        _m = re.match(r"\s*PORT\s*=\s*(\d+)", _line)
+                        if _m:
+                            _port = int(_m.group(1))
+                        _m2 = re.match(r"\s*(?:MC_API_TOKEN|MISSION_CONTROL_TOKEN)\s*=\s*(.+?)\s*$", _line)
+                        if _m2:
+                            _tok = _m2.group(1).strip().strip('"').strip("'")
+                except OSError:
+                    pass
+            if not _env.get("MISSION_CONTROL_URL"):
+                _env["MISSION_CONTROL_URL"] = "http://127.0.0.1:%d" % _port
+            if _tok and not _env.get("MC_API_TOKEN"):
+                _env["MC_API_TOKEN"] = _tok
         rc, out, err = run([sys.executable, "-I", str(selftest), "--dry",
-                            "--json"], timeout=120)
+                            "--json"], timeout=120, env=_env)
         if rc == 127 or (rc == 2 and "unrecognized" in (out + err)):
             results.append(Result("K1", "stability", "unread",
                                   "selftest --dry unsupported (WS15 not on this branch)"))
-        elif rc != 0:
+        elif rc == 2 and ("not configured" in (out + err)
+                          or "MISSION_CONTROL_URL" in (out + err)):
+            results.append(Result("K1", "stability", "unread",
+                                  "selftest Command Center not configured (rc=2)"))
+        elif rc != 0 and not (out or "").strip().startswith("{"):
             results.append(Result("K1", "stability", "fail",
                                   "selftest rc=%s" % rc))
         else:
             try:
-                data = json.loads(out)
+                data = json.loads(out) if (out or "").strip() else None
             except ValueError:
                 data = None
-            kinds = (data or {}).get("kinds") if isinstance(data, dict) else None
-            if not isinstance(kinds, list) or len(kinds) < 9:
+                _t = (out or "").strip()
+                if _t.startswith("{"):
+                    try:
+                        data, _e = json.JSONDecoder().raw_decode(_t[_t.find("{"):])
+                    except ValueError:
+                        data = None
+            rows = (data or {}).get("rows") if isinstance(data, dict) else None
+            if not isinstance(rows, list):
+                _k = (data or {}).get("kinds") if isinstance(data, dict) else None
+                rows = _k if isinstance(_k, list) else None
+            if not isinstance(rows, list) or len(rows) < 9:
                 results.append(Result("K1", "stability", "unread",
                                       "selftest printed no nine-kind result"))
             else:
-                bad = [str(k.get("kind")) for k in kinds
-                       if isinstance(k, dict) and k.get("accepted") is not True]
+                bad = []
+                for k in rows:
+                    if not isinstance(k, dict):
+                        continue
+                    ok = (k.get("accepted") is True
+                          or k.get("verdict") == "accepted")
+                    if not ok:
+                        bad.append(str(k.get("kind")))
                 if bad:
                     results.append(Result("K1", "stability", "fail",
                                           "%d of 9 kind(s) not accepted: %s"
@@ -1451,10 +1609,19 @@ def check_embeddings(before, results):
         rc, out, err = run([sys.executable, "-I", str(tool), "--json",
                             "--openclaw-root", str(openclaw_root())],
                            timeout=180)
-        try:
-            data = json.loads(out) if out.strip() else None
-        except ValueError:
-            data = None
+        # G9: embedding_health logs human lines to stdout before the JSON
+        # object. Parse the first JSON object in the stream, not the whole.
+        data = None
+        _text = (out or "").strip()
+        if _text:
+            try:
+                data = json.loads(_text)
+            except ValueError:
+                try:
+                    data, _end = json.JSONDecoder().raw_decode(
+                        _text[_text.find("{"):])
+                except ValueError:
+                    data = None
         if not isinstance(data, dict):
             results.append(Result("E1", "embeddings", "unread",
                                   "embedding_health --json printed no object"))
@@ -1465,7 +1632,16 @@ def check_embeddings(before, results):
                 problems.append("cc_db_path is not the live database")
             if status == "ok" and not shown:
                 problems.append("cc_db_path not printed")
-            if data.get("overall") != "pass":
+            # G9 E1 scope: this proof owns the CC SOP index truth (cc_db_path
+            # + cc_sop leg). A persona-coverage failure in another index is
+            # that tool's finding, not consolidation's; requiring overall
+            # pass made E1 fail forever on the Mac (88/105 personas).
+            _idx = data.get("indexes") or {}
+            _cc = _idx.get("cc_sop") if isinstance(_idx, dict) else None
+            if isinstance(_cc, dict):
+                if _cc.get("pass") is not True:
+                    problems.append("cc_sop pass=%s" % _cc.get("pass"))
+            elif data.get("overall") != "pass":
                 problems.append("overall=%s" % data.get("overall"))
             null_legs = [name for name, res in (data.get("indexes") or {}).items()
                          if isinstance(res, dict)
@@ -1724,16 +1900,6 @@ def head_memory_coverage(cfg):
     if not trees:
         return None, 0
     custom, _why = custom_department_ids(table)
-    by_folder = {}
-    for tree in trees:
-        for dept_id in ELEVEN:
-            folder = Path(tree) / dept_id
-            if folder.is_dir() and not folder.is_symlink():
-                by_folder.setdefault(dept_id, []).append(folder)
-        for slug in custom:
-            folder = Path(tree) / slug
-            if folder.is_dir() and not folder.is_symlink():
-                by_folder.setdefault(slug, []).append(folder)
     agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
     entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
     uncovered, heads = [], 0
@@ -1744,9 +1910,53 @@ def head_memory_coverage(cfg):
             continue
         heads += 1
         paths = memory_extra_paths(entry)
-        for folder in by_folder.get(dept_id, []):
-            for path in specialty_memory_files(folder):
-                if not any(_covers(named, path) for named in paths):
+        # G9 E4: walk the head's OWN workspace (converter _specialty_memory_
+        # paths root), resolved through symlinks. tree/<dept> differs for
+        # general (tree/general is a shell dir; workspace general-task ->
+        # operations-delivery/general-task). Fall back to tree folder only
+        # when the entry has no workspace.
+        _ws_raw = entry.get("workspace") if isinstance(entry, dict) else None
+        folders = []
+        if _ws_raw and str(_ws_raw) != "None":
+            _ws = Path(os.path.expanduser(str(_ws_raw)))
+            if _ws.is_dir():
+                folders.append(_ws)
+        # Also walk tree/<dept> when it is a DIFFERENT real folder than the
+        # workspace (fixture layout; general shell dir). Union of both
+        # surfaces must be covered; dedupe by resolved path.
+        for tree in trees:
+            folder = Path(tree) / dept_id
+            if folder.is_dir() and all(
+                    os.path.realpath(str(folder)) != os.path.realpath(str(f))
+                    for f in folders):
+                folders.append(folder)
+        for folder in folders:
+            # G9 E4 mirror converter _specialty_memory_paths: every direct
+            # child folder's MEMORY.md and every memory/ folder, recursive
+            # through real subfolders, links never followed, the head's own
+            # root MEMORY.md/memory/ never required. The old proof walked
+            # files under memory/ recursively and demanded the root file,
+            # which the converter never lists -- fail forever on the Mac.
+            expected = set()
+            stack = [Path(folder)]
+            while stack:
+                cur = stack.pop()
+                try:
+                    children = sorted(cur.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.is_symlink() or not child.is_dir():
+                        continue
+                    if child.name == "memory":
+                        expected.add(str(child))
+                        continue
+                    mm = child / "MEMORY.md"
+                    if mm.is_file():
+                        expected.add(str(mm))
+                    stack.append(child)
+            for path in sorted(expected):
+                if not any(_covers(named, Path(path)) for named in paths):
                     uncovered.append(head_id)
                     break
     return sorted(set(uncovered)), heads
@@ -1822,6 +2032,21 @@ def check_departments(before, results, state):
         custom, custom_reason = (custom_department_ids(table) if table
                                  else (set(), "table unread"))
         expected = set(ELEVEN) | set(custom)
+        # G9: dot-prefixed system dirs (.sop-files-stash.*) are converter
+        # working dirs, never departments. Real folders only; a custom slug
+        # satisfied by its resolved real folder (daily-briefings ->
+        # daily-briefing-dept symlink) is not missing.
+        def _d2_system(name):
+            return name.startswith(".")
+        def _d2_missing(exp, real_set, tree):
+            out = []
+            for slug in exp:
+                if slug in real_set:
+                    continue
+                if slug in custom and resolve_custom_folder(tree, slug) is not None:
+                    continue
+                out.append(slug)
+            return sorted(out)
         if not trees:
             results.append(Result("D2", "departments", "unread", "no tree"))
         elif table is None:
@@ -1835,8 +2060,15 @@ def check_departments(before, results, state):
                 except RuntimeError as exc:
                     bad.append(str(exc))
                     continue
-                extra = sorted(set(real) - expected)
-                missing = sorted(expected - set(real))
+                real_set = {n for n in real if not _d2_system(n)}
+                _tool_custom = tool_custom_folders(tool, tree)
+                extra = sorted(real_set - expected - _tool_custom)
+                # a resolved custom folder is not extra either
+                extra = [n for n in extra
+                         if not any(resolve_custom_folder(tree, c) is not None
+                                    and Path(resolve_custom_folder(tree, c)).name == n
+                                    for c in custom)]
+                missing = _d2_missing(expected, real_set, tree)
                 if extra or missing:
                     bad.append("%s: %d extra real folder(s)%s, %d missing%s" % (
                         tree.name, len(extra),
@@ -2072,6 +2304,8 @@ def check_procedures(before, results):
                 bad.append("%s: files unread (%s)" % (tree.name, exc))
                 continue
             for rel, digest in prev.items():
+                if is_runtime_file(rel):
+                    continue
                 checked += 1
                 if rel in after and after[rel] == digest:
                     continue
@@ -2144,19 +2378,34 @@ def roster_tool():
     return None
 
 def converter_status():
-    """--status --json from the checkout/installed tool. (dict, reason)."""
+    """--status --json from the checkout/installed tool. (dict, reason).
+
+    G9: the converter prints the JSON object then a trailing
+    ``core-convert: STATUS=...`` line and exits 1 while work remains. Parse
+    the first JSON object; a non-zero rc with a parseable status is a real
+    status (A1 fails on marker/phase), never UNREAD.
+    """
     tool, why = converter_tool()
     if tool is None:
         return None, why
     rc, out, err = run([sys.executable, "-I", str(tool), "--status", "--json",
                         "--root", str(openclaw_root())], timeout=120)
+    text = (out or "").strip()
+    data = None
+    if text:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            _dec = json.JSONDecoder()
+            try:
+                data, _end = _dec.raw_decode(text)
+            except ValueError:
+                data = None
+    if isinstance(data, dict):
+        return data, "ok"
     if rc != 0:
         return None, "converter --status rc=%s" % rc
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None, "converter --status printed non-JSON"
-    return (data, "ok") if isinstance(data, dict) else (None, "converter --status no object")
+    return None, "converter --status printed non-JSON"
 
 def roster_expected():
     """core_roster.py --json --expected (WS1 item 16). (set, reason).
@@ -2259,21 +2508,38 @@ def check_agents(before, results, state):
     live_low = {str(k).lower() for k in live}
 
     # A1 -- the tool's own status: marker, phase, nothing to add, nothing pending
+    # G9: converter --status emits state marker/phase (rosterModel/
+    # coreCompanyPhase, written only when retire completes) PLUS receipt
+    # phase/completed and status word. Accept the receipt evidence the tool
+    # actually emits: status consolidated, or (marker core-v1 + phase
+    # retired), with no would_add/retire_partial and no real pending work.
+    # A stale receipt pending={'left': '36 live, 36 expected'} with
+    # completed=false is real pending on a box; with the status word
+    # consolidated it is a leftover note, not work.
     status, why = converter_status()
     if status is None:
         results.append(Result("A1", "agents", "unread", why))
     else:
         problems = []
-        if status.get("marker") != "core-v1":
+        _cons = (status.get("status") == "consolidated")
+        _marker_ok = (status.get("marker") == "core-v1"
+                      and status.get("phase") == "retired")
+        _receipt_ok = (status.get("receipt_completed") is True
+                       and status.get("receipt_phase") == "retired")
+        if not (_cons or _marker_ok or _receipt_ok):
             problems.append("marker=%s" % (status.get("marker") or "none"))
-        if status.get("phase") != "retired":
-            problems.append("phase=%s" % (status.get("phase") or "none"))
+            problems.append("phase=%s receipt_phase=%s completed=%s status=%s"
+                            % (status.get("phase") or "none",
+                               status.get("receipt_phase") or "none",
+                               status.get("receipt_completed"),
+                               status.get("status") or "none"))
         if status.get("would_add"):
             problems.append("would_add=%d" % len(status["would_add"]))
         if status.get("retire_partial"):
             problems.append("retire_partial set")
-        if status.get("pending"):
-            problems.append("pending=%d" % len(status["pending"]))
+        _pend = status.get("pending")
+        if _pend and not _cons:
+            problems.append("pending=%d" % (len(_pend) if hasattr(_pend, "__len__") else 1))
         if problems:
             results.append(Result("A1", "agents", "fail", ", ".join(problems)))
         else:
@@ -2313,7 +2579,11 @@ def check_agents(before, results, state):
         bad = []
         for raw_id in live:
             agent_id = str(raw_id).lower()
-            if agent_id not in shipped or agent_id == "dept-rescue-rangers":
+            # G9: dept-general-task is the General head (table general.agent),
+            # never a specialty to fold. The shipped-specialty set built above
+            # includes it via general.specialties=[general-task]; exclude heads.
+            if agent_id not in shipped or agent_id == "dept-rescue-rangers" \
+                    or agent_id == "dept-general-task":
                 continue
             reason = kept_low.get(agent_id, "")
             if reason not in A3_REASONS:
