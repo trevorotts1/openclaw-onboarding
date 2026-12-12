@@ -461,14 +461,42 @@ obs_verify_skill() {
   fi
 
   # (b) CORE_UPDATES sentinel present (only if the skill ships CORE_UPDATES.md)
+  # Accept the literal stamp the merger writes, or the exact payload heading
+  # line of a mergeable section (first non-directive body line, fence skipped).
+  # Prose lines and OPTIONAL sections are never payload. Mirrors
+  # oc_core_sentinel_present in lib-onboarding-state.sh.
   if [ -f "$skill_path/CORE_UPDATES.md" ]; then
-    local sentinel="<!-- skill:${folder}:core-update-applied -->"
     local found_sentinel=0
-    for wf in AGENTS.md TOOLS.md MEMORY.md SOUL.md; do
-      if [ -f "$OBS_WORKSPACE/$wf" ] && grep -qF "$sentinel" "$OBS_WORKSPACE/$wf" 2>/dev/null; then
-        found_sentinel=1; break
-      fi
-    done
+    local _sents=""
+    _sents="$(OBS_CORE="$skill_path/CORE_UPDATES.md" OBS_FOLDER="$folder" python3 - <<'PYEOF' 2>/dev/null
+import os, re
+core=open(os.environ["OBS_CORE"]).read()
+print("<!-- skill:%s:core-update-applied -->" % os.environ["OBS_FOLDER"])
+_want=False; _inf=False
+for _ln in core.splitlines():
+    _st=_ln.strip()
+    if re.match(r'## (AGENTS|TOOLS|MEMORY|SOUL)\.md', _ln):
+        _want=('NO UPDATE' not in _ln and 'OPTIONAL' not in _ln)
+        _inf=False; continue
+    if _want and _st.startswith('```'):
+        if not _inf: _inf=True; continue
+        _inf=False; _want=False; continue
+    if _want and _inf and _st:
+        print(_st); _want=False; _inf=False
+PYEOF
+)"
+    local _sent
+    while IFS= read -r _sent; do
+      [ -n "$_sent" ] || continue
+      for wf in AGENTS.md TOOLS.md MEMORY.md SOUL.md; do
+        if [ -f "$OBS_WORKSPACE/$wf" ] && grep -qF "$_sent" "$OBS_WORKSPACE/$wf" 2>/dev/null; then
+          found_sentinel=1; break
+        fi
+      done
+      [ "$found_sentinel" -eq 1 ] && break
+    done <<EOF
+$_sents
+EOF
     [ "$found_sentinel" -eq 0 ] && reasons="${reasons}core-updates:sentinel-missing; "
   fi
 

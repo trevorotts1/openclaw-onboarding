@@ -516,6 +516,45 @@ def _sentinel_blocks(text: str) -> list[tuple[str, int, int, int]]:
     return out
 
 
+def _dangling_pointer_heal(text: str, ref_file: Path) -> str:
+    """Expand pointer bodies whose REF zone is missing, from the shipped payload.
+
+    A pointer block (POINTER_SENTINEL present) normally means the verbatim text
+    lives in ref_file under REF <marker>. When that zone is absent the text
+    lives nowhere (canary6 skill 36). The CORE_UPDATES merger now expands a
+    dangling block in place before this sweep runs; this leg covers stamp()
+    callers and any pointer written without a zone: recover the text from the
+    skill folder's CORE_UPDATES payload when findable beside the ref file's
+    master-files root, else leave the block untouched (still reported by QC).
+    """
+    ref_text = _read(ref_file)
+    out = text
+    for name in [m.group(1).strip() for m in _PAIR_RE.finditer(text)]:
+        if name.startswith("REF "):
+            continue
+        body = extract_block(out, name)
+        if body is None or POINTER_SENTINEL not in body:
+            continue
+        if f"<!-- BEGIN REF {name} -->" in ref_text:
+            continue
+        # skill:<folder>:<target> -> <master>/../<folder>/CORE_UPDATES.md
+        m = re.match(r"skill:([^:]+):", name)
+        if not m:
+            continue
+        payload = None
+        for cand in (ref_file.parent.parent / m.group(1) / "CORE_UPDATES.md",
+                     ref_file.parent.parent.parent / m.group(1) / "CORE_UPDATES.md"):
+            if cand.is_file():
+                payload = _read(cand)
+                break
+        if not payload:
+            continue
+        # ponytail: whole-payload expansion; per-section extraction is the
+        # upgrade path if a payload ever carries multiple targets inline.
+        out = replace_block(out, name, payload.strip())
+    return out
+
+
 def sweep(bootstrap: Path, ref_file: Path, mode: str, min_chars: int,
           skip: list[str], dry_run: bool) -> dict:
     """Pointerize every managed block on this box that is still full text."""
@@ -524,6 +563,12 @@ def sweep(bootstrap: Path, ref_file: Path, mode: str, min_chars: int,
         return {"status": "skipped", "reason": "bootstrap file empty or unreadable",
                 "bootstrap": str(bootstrap)}
     text = original
+    if mode != "full":
+        healed = _dangling_pointer_heal(text, ref_file)
+        if healed != text and not dry_run:
+            text = healed
+        elif healed != text:
+            text = healed
     acted, skipped = [], []
     skip_res = [re.compile(s) for s in skip]
 

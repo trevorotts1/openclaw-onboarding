@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.1"
+ONBOARDING_VERSION="v28.0.2"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2681,7 +2681,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.1 - safe_json_edit
+# v28.0.2 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -10305,6 +10305,21 @@ PYEOF
   echo "  Installing skills to $SKILLS_DIR..."
   NEW_SKILLS_CSV=""
   SKIPPED_COUNT=0
+  # ponytail: legacy nested skill folders (repo skills/<NN>-*) ship beside the
+  # top-level ones. Promote them into the extracted root so the [0-9]*/ copy
+  # loop, the content hash and oc_skill_is_client_made all see one layout.
+  # Upgrade path: delete this block once no skills/<NN>-* folder remains.
+  if [ -d "$EXTRACTED_DIR/skills" ]; then
+    for _nested_skill in "$EXTRACTED_DIR/skills"/[0-9]*/; do
+      [ -d "$_nested_skill" ] || continue
+      _nested_name="$(basename "$_nested_skill")"
+      case "$_nested_name" in *ARCHIVED*) continue ;; esac
+      if [ ! -e "$EXTRACTED_DIR/$_nested_name" ]; then
+        cp -R "${_nested_skill%/}" "$EXTRACTED_DIR/" 2>/dev/null || true
+      fi
+    done
+    unset _nested_skill _nested_name
+  fi
   for SKILL_DIR in "$EXTRACTED_DIR"/[0-9]*/; do
     [ -d "$SKILL_DIR" ] || continue
     SKILL_NAME=$(basename "$SKILL_DIR")
@@ -11872,7 +11887,37 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     # skill still short-circuits; an orphan re-merges (the merge is idempotent
     # per target via that BEGIN guard, so a re-merge cannot duplicate a block).
     local SENTINEL="<!-- skill:${SKILL_FOLDER}:core-update-applied -->"
-    if { grep -qF "$SENTINEL" "$AGENTS_FILE" 2>/dev/null || \
+    local _cu_proot="" CU_MASTER_FILES_DIR="${OPENCLAW_MASTER_FILES_DIR:-${MASTER_FILES_DIR:-}}"
+    if [ -z "$CU_MASTER_FILES_DIR" ]; then
+      if [ -f /data/.openclaw/openclaw.json ]; then
+        CU_MASTER_FILES_DIR="/data/.openclaw/master-files"
+      elif _cu_proot="$(oc_persist_root 2>/dev/null)"; then
+        CU_MASTER_FILES_DIR="$_cu_proot/openclaw-master-files"
+      else
+        CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
+      fi
+    fi
+    # DANGLING-POINTER leg (canary6 skill 36): a BEGIN pointer whose REF zone
+    # is missing from the bootstrap-references file is short-circuited forever
+    # by the check below, and the sweep likewise skips already-pointer blocks,
+    # so the payload text is reachable nowhere. Detect that state here: any
+    # BEGIN skill:<folder>: pointer block naming a ref file with no matching
+    # REF zone forces a re-merge (BEGIN guard below stays idempotent per
+    # target once the pointer is expanded by the sweep from the fresh text).
+    local _dangling=0 _wsf _reftxt=""
+    for _wsf in "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" "$SOUL_FILE"; do
+      [ -f "$_wsf" ] || continue
+      grep -qF "<!-- BEGIN skill:${SKILL_FOLDER}:" "$_wsf" 2>/dev/null || continue
+      grep -qF '**Full text:**' "$_wsf" 2>/dev/null || continue
+      _reftxt="$(grep -oE 'bootstrap-references/(AGENTS|TOOLS|MEMORY|SOUL)\.md' "$_wsf" 2>/dev/null | head -1)"
+      [ -n "$_reftxt" ] || continue
+      local _refpath="${CU_MASTER_FILES_DIR:-}/$_reftxt"
+      if [ ! -f "$_refpath" ] || ! grep -qF "<!-- BEGIN REF skill:${SKILL_FOLDER}:" "$_refpath" 2>/dev/null; then
+        _dangling=1; break
+      fi
+    done
+    unset _wsf _reftxt _refpath
+    if [ "$_dangling" = "0" ] && { grep -qF "$SENTINEL" "$AGENTS_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$TOOLS_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$MEMORY_FILE" 2>/dev/null || \
          grep -qF "$SENTINEL" "$SOUL_FILE" 2>/dev/null; } && \
@@ -11880,6 +11925,9 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
          "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" "$SOUL_FILE" \
          "$IDENTITY_FILE" "$USER_FILE" 2>/dev/null; then
       return 0
+    fi
+    if [ "$_dangling" = "1" ]; then
+      echo "    [CORE_UPDATES] $SKILL_FOLDER pointers dangle (no REF zone) — re-merging payload"
     fi
 
     # Parse CORE_UPDATES.md with the format-robust normalising parser.
@@ -11901,17 +11949,6 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     # is written. An unfilled variable shipped to a live box as the literal text
     # `[MASTER_FILES_FOLDER]/64-agnes-video/agnes-video-full.md` — a pointer to a
     # path that exists nowhere. Same platform rule the skill installers use.
-    local _cu_proot="" CU_MASTER_FILES_DIR="${OPENCLAW_MASTER_FILES_DIR:-${MASTER_FILES_DIR:-}}"
-    if [ -z "$CU_MASTER_FILES_DIR" ]; then
-      if [ -f /data/.openclaw/openclaw.json ]; then
-        CU_MASTER_FILES_DIR="/data/.openclaw/master-files"
-      elif _cu_proot="$(oc_persist_root 2>/dev/null)"; then
-        # D04: Contabo -- the OpenClaw root is the only volume, $HOME is throwaway.
-        CU_MASTER_FILES_DIR="$_cu_proot/openclaw-master-files"
-      else
-        CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
-      fi
-    fi
 
     python3 - \
         "$CU_FILE" "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" \
@@ -12268,7 +12305,24 @@ for (m, target, directive) in real_sections:
         existing = ''
 
     if begin_marker in existing:
-        # Already merged for this target — skip
+        # Dangling pointer: BEGIN present but its body is only a pointer whose
+        # REF zone is missing. Replace the pointer body with the fresh payload
+        # so the end-of-roll sweep re-pointerizes it WITH a REF zone. A healthy
+        # pointer (zone present) or full-text block keeps the skip.
+        _blk = existing[existing.index(begin_marker):existing.index(end_marker)+len(end_marker)] if end_marker in existing else ''
+        _refname = {'agents':'AGENTS.md','tools':'TOOLS.md','memory':'MEMORY.md','soul':'SOUL.md'}.get(target,'')
+        _refpath = os.path.join(master_files_dir, 'bootstrap-references', _refname) if (master_files_dir and _refname) else ''
+        _zone = ('<!-- BEGIN REF skill:%s:%s -->' % (skill_folder, target))
+        if '**Full text:**' in _blk and (not _refpath or not os.path.isfile(_refpath) or _zone not in open(_refpath, encoding='utf-8', errors='replace').read()):
+            print(f'[CORE_UPDATES] dangling pointer for skill:{skill_folder}:{target} — expanding in place', file=sys.stderr)
+            _newblk = begin_marker + '\n' + block + '\n' + end_marker
+            _i0 = existing.index(begin_marker); _i1 = existing.index(end_marker)+len(end_marker)
+            try:
+                with open(target_file, 'w', encoding='utf-8') as fh:
+                    fh.write(existing[:_i0] + _newblk + existing[_i1:])
+                merged_count += 1
+            except OSError as _e:
+                _oc_write_failed(target_file, _e)
         continue
 
     # SELF-HEAL an orphan END (END present, BEGIN absent).
