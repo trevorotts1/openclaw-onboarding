@@ -390,12 +390,29 @@ def classify(tree, real, rel):
 
 
 def plan(tree):
-    """[(rel, state, home)] for every procedure file, in rel-path order."""
+    """[(rel, state, home)] for every procedure file, in rel-path order.
+
+    H10: a straggler whose target already holds byte-identical content is
+    already home. The old path stays a real file beside its identical twin;
+    apply refuses nothing and moves nothing for it. (A real file is kept,
+    never replaced by a link -- the link path is only for a genuine move.)
+    """
     rows = []
     for real, rel in walk_files(tree):
         if not is_procedure(Path(real)):
             continue
         state, home = classify(tree, real, rel)
+        if state == "to_move":
+            dst = os.path.join(str(tree), target_rel(rel, home))
+            try:
+                if os.path.islink(dst) and os.path.realpath(dst) == os.path.realpath(real):
+                    # The move already stands: the home path links here.
+                    state = "in_home"
+                elif os.path.isfile(dst) and not os.path.islink(dst) \
+                        and sha256_file(real) == sha256_file(dst):
+                    state = "in_home"
+            except OSError:
+                pass
         rows.append((rel, state, home))
     return rows
 
@@ -722,6 +739,16 @@ def do_apply(tree):
             print("REFUSED owner procedure %s" % rel, file=sys.stderr)
             return 2
         if os.path.exists(dst) or os.path.islink(dst):
+            # H10 safety net: the home path already links here, or holds
+            # identical bytes -- either way there is nothing to move.
+            try:
+                if os.path.islink(dst) and os.path.realpath(dst) == os.path.realpath(src):
+                    continue
+                if os.path.isfile(dst) and not os.path.islink(dst) \
+                        and sha256_file(src) == sha256_file(dst):
+                    continue
+            except OSError:
+                pass
             print("REFUSED target already exists: %s -> %s" % (rel, target), file=sys.stderr)
             return 2
 

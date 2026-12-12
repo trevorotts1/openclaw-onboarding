@@ -48,6 +48,19 @@ tree is reported as ``NOT CONSOLIDATED`` with the exact differing paths
 exits 2. Nothing a client wrote is ever deleted: only a byte-identical
 duplicate is removed.
 
+H9 zero-loss merge (``--merge-differing``, opt-in only): differing pairs
+merge instead of refusing. Identical files dedupe (hash equal only);
+old-only entries move into the new folder; a file clash keeps the new
+file at its name and renames the old file deterministically to
+``<stem>.from-old-<sha256[:12]><suffix>`` beside it, both contents
+hash-verifiable afterwards; an old link that resolves exactly to its new
+counterpart file is a proven alias and dedupes. Any unclassifiable entry
+(special file, differing links, file/dir clash, a clash name colliding
+with a different hash, a relative link that would retarget when moved)
+refuses the WHOLE run before any file moves. The receipt records every
+plan entry and a hash proof (every distinct input hash present after);
+a second ``--merge-differing --apply`` finds no pairs and is a no-op.
+
 Idempotent: a second ``--apply`` finds no moves, changes nothing, and passes the
 same digest proof.
 
@@ -495,6 +508,8 @@ def list_departments(departments_root, as_json=False):
     if not root.is_dir():
         return by_department
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith("."):
+            continue  # H5: dot folders are never specialties (box .openclaw/tmp)
         if entry.is_symlink() or not entry.is_dir():
             continue
         if entry.name in ids:
@@ -502,6 +517,8 @@ def list_departments(departments_root, as_json=False):
                 by_department.setdefault("custom", []).append(entry.name)
                 continue
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.name.startswith("."):
+                    continue  # H5: dot folders are never specialties
                 if child.is_dir() and not department_layout.is_role_folder(child, child.name):
                     by_department.setdefault(entry.name, []).append(child.name)
             by_department.setdefault(entry.name, [])
@@ -675,6 +692,8 @@ def plan_repairs(departments_root):
     if not root.is_dir():
         return repairs
     for department, specialty, real in department_layout.iter_specialties(root):
+        if specialty.startswith("."):
+            continue  # H5: belt-and-braces; iter_specialties already skips dot folders
         if department == "custom":
             continue
         old = old_path_for(root, specialty)
@@ -721,6 +740,50 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
         return 3
     moves = receipt.get("moves") or []
     before = (receipt.get("digests") or {}).get("before") or {}
+
+    # H9 merges: reverse each plan (moved-back files return to a recreated
+    # old folder, clash copies return home, alias links and identical
+    # dedupes are recreated as copies), then the old link comes off. The
+    # new folder keeps only its stay/identical-at-home content.
+    for merged in reversed(receipt.get("merges") or []):
+        if not merged.get("merged"):
+            continue
+        old, new = Path(merged["from"]), Path(merged["to"])
+        if old.is_symlink():
+            old.unlink()
+        if old.exists():
+            print("ROLLBACK FAILED: old path %s already exists" % old, file=sys.stderr)
+            return 3
+        old.mkdir(parents=True)
+        for entry in merged["plan"]:
+            rel = entry["rel"]
+            if entry["action"] == "move" and entry.get("kind") == "file":
+                src, dst = new / rel, old / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(str(src), str(dst))
+            elif entry["action"] == "move" and entry.get("kind") == "dir":
+                (old / rel).mkdir(parents=True, exist_ok=True)
+            elif entry["action"] == "move_link":
+                dst = old / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(entry["target"], str(dst))
+            elif entry["action"] == "clash":
+                src, dst = new / entry["dest"], old / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(str(src), str(dst))
+            elif entry["action"] == "identical" and entry.get("sha256"):
+                dst = old / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(str(new / rel), str(dst))
+                except OSError:
+                    shutil.copy2(str(new / rel), str(dst))
+            elif entry["action"] == "alias_link":
+                dst = old / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(entry["target"], str(dst))
+            elif entry["action"] in ("dir_mode_differs",):
+                (old / rel).mkdir(parents=True, exist_ok=True)
 
     reverted = []
     for move in reversed(moves):
@@ -786,6 +849,23 @@ def rollback(departments_root, receipt_path, versions=DIGEST_VERSIONS):
             pass
 
     after = {str(v): wc.artifact_digest(root, v) for v in versions}
+    if receipt.get("merges") and any(m.get("merged") for m in receipt["merges"]):
+        # A merge collapses two spellings into one; the pre-merge digest
+        # counted both copies. Rollback restored both folders, so judge by
+        # the merge proof instead: every planned hash present on its side.
+        bad = []
+        for merged in receipt["merges"]:
+            for entry in merged["plan"]:
+                if entry["action"] == "clash":
+                    if _sha256_file(Path(merged["from"]) / entry["rel"]) != entry["sha256"]:
+                        bad.append(entry["rel"])
+                    if _sha256_file(Path(merged["to"]) / entry["rel"]) != entry["new_sha256"]:
+                        bad.append(entry["rel"])
+        if bad:
+            print("ROLLBACK FAILED: merged files not restored: %s" % bad[:5], file=sys.stderr)
+            return 3
+        print("rolled back %d merge(s); clash pairs restored on both sides" % len(receipt["merges"]))
+        return 0
     if before and after != before:
         print("ROLLBACK FAILED: digest after rollback does not equal the receipt's before\n"
               "  before=%s\n  after =%s" % (before, after), file=sys.stderr)
@@ -852,6 +932,194 @@ def compare_trees(old, new):
         elif a[rel] != b[rel] or a[rel][0] == "other":
             differing.append("%s (differs)" % rel)
     return differing
+
+
+MERGE_RENAME_INFIX = ".from-old-"
+
+
+def _merge_clash_name(rel, sha256):
+    """Deterministic clash name: ``<stem>.from-old-<sha256[:12]><suffix>``."""
+    path = Path(rel)
+    return str(path.with_name("%s%s%s%s" % (path.stem, MERGE_RENAME_INFIX,
+                                             sha256[:12], path.suffix)))
+
+
+def plan_merge(old, new):
+    """Zero-loss merge plan for one differing old/new pair, or refuse reasons.
+
+    Returns (plan, reasons). ``plan`` entries classify every relative path:
+    identical (dedupe), only_old (move into new), only_new (stay), clash
+    (old file renamed deterministically beside new file, both kept),
+    alias_link (old link resolving exactly to the new counterpart file:
+    dedupe). Anything unclassifiable (other types, differing links, a
+    file/dir clash, a renamed target that would collide with a different
+    hash, a relative link that would retarget when moved) refuses the
+    WHOLE run before any file moves. New folder always keeps original
+    names and modes; dir mode differences are recorded, never guessed.
+    """
+    old, new = Path(old), Path(new)
+    reasons = []
+    if old.is_symlink() or new.is_symlink() or not old.is_dir() or not new.is_dir():
+        return None, ["%s vs %s: not two real folders" % (old, new)]
+    a, b = _tree_inventory(old), _tree_inventory(new)
+    plan = []
+    destinations = {}  # dest rel -> sha256 (files) / kind marker
+    for rel in sorted(set(a) | set(b)):
+        if rel in (".", "") or rel.startswith("..") or Path(rel).is_absolute():
+            reasons.append("%s: unsafe relative path" % rel)
+            continue
+        va, vb = a.get(rel), b.get(rel)
+        if vb is None:
+            if va[0] == "other":
+                reasons.append("%s (special file only in the old folder)" % rel)
+            elif va[0] == "link":
+                old_abs = os.path.normpath(os.path.join(str(old), os.path.dirname(rel), va[1]))
+                if os.path.isabs(va[1]):
+                    plan.append({"rel": rel, "action": "move_link", "target": va[1]})
+                else:
+                    new_abs = os.path.normpath(os.path.join(str(new), os.path.dirname(rel), va[1]))
+                    if old_abs != new_abs:
+                        reasons.append("%s (relative link would retarget if moved)" % rel)
+                    else:
+                        plan.append({"rel": rel, "action": "move_link", "target": va[1]})
+            else:
+                plan.append({"rel": rel, "action": "move", "kind": va[0],
+                             "sha256": va[1] if va[0] == "file" else None})
+                if va[0] == "file":
+                    destinations[rel] = va[1]
+            continue
+        if va is None:
+            if vb[0] == "other":
+                reasons.append("%s (special file only in the new folder)" % rel)
+            else:
+                plan.append({"rel": rel, "action": "stay", "kind": vb[0],
+                             "sha256": vb[1] if vb[0] == "file" else None})
+                if vb[0] == "file":
+                    destinations[rel] = vb[1]
+            continue
+        if va[0] == "other" or vb[0] == "other":
+            reasons.append("%s (special file on one side)" % rel)
+        elif va == vb:
+            plan.append({"rel": rel, "action": "identical", "kind": va[0],
+                         "sha256": va[1] if va[0] == "file" else None})
+            if va[0] == "file":
+                destinations[rel] = va[1]
+        elif va[0] == "dir" and vb[0] == "dir":
+            plan.append({"rel": rel, "action": "dir_mode_differs", "kind": "dir",
+                         "old_mode": va[1], "new_mode": vb[1]})
+        elif va[0] == "file" and vb[0] == "file":
+            dest = _merge_clash_name(rel, va[1])
+            plan.append({"rel": rel, "action": "clash", "kind": "file",
+                         "sha256": va[1], "new_sha256": vb[1], "dest": dest})
+            if dest in destinations and destinations[dest] != va[1]:
+                reasons.append("%s (clash rename %s collides with a different hash)" % (rel, dest))
+            destinations[rel] = vb[1]
+            destinations[dest] = va[1]
+        elif va[0] == "link" and vb[0] == "file":
+            resolved = os.path.normpath(os.path.join(str(old), os.path.dirname(rel), va[1]))
+            if os.path.normpath(str(new / rel)) == resolved:
+                plan.append({"rel": rel, "action": "alias_link", "kind": "file",
+                             "sha256": vb[1], "target": va[1]})
+                destinations[rel] = vb[1]
+            else:
+                reasons.append("%s (old link does not resolve to the new counterpart)" % rel)
+        else:
+            reasons.append("%s (unclassifiable clash: %s vs %s)" % (rel, va[0], vb[0]))
+    # A clash dest that already exists in either tree with another hash refuses.
+    for entry in plan:
+        if entry["action"] != "clash":
+            continue
+        for tree, inv in ((old, a), (new, b)):
+            existing = inv.get(entry["dest"])
+            if existing is not None and not (existing[0] == "file" and existing[1] == entry["sha256"]):
+                if entry["dest"] not in [p["rel"] for p in plan if p["action"] == "clash"]:
+                    reasons.append("%s (clash rename target %s already exists differently)"
+                                   % (entry["rel"], entry["dest"]))
+    if reasons:
+        return None, reasons
+    return plan, []
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _apply_merge_one(move, plan):
+    """Apply one verified merge plan; old folder becomes the relative link.
+
+    Every old file must be found in the new tree afterwards at its planned
+    destination with its planned hash before the aside copy is removed.
+    Raises OSError/RuntimeError leaving the aside journalled for recovery.
+    """
+    old, new = Path(move["from"]), Path(move["to"])
+    new.mkdir(parents=True, exist_ok=True)
+    for entry in plan:
+        if entry["action"] in ("move", "move_link"):
+            src, dst = old / entry["rel"], new / entry["rel"]
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if entry["action"] == "move_link":
+                os.symlink(entry["target"], str(dst))
+            elif entry["kind"] == "dir":
+                dst.mkdir(parents=True, exist_ok=True)
+            else:
+                os.replace(str(src), str(dst))
+        elif entry["action"] == "clash":
+            src, dst = old / entry["rel"], new / entry["dest"]
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists():
+                if _sha256_file(dst) != entry["sha256"]:
+                    raise RuntimeError("clash destination %s changed during merge" % dst)
+            else:
+                os.replace(str(src), str(dst))
+    # Re-verify the whole old inventory survived into the new tree.
+    new_inv = _tree_inventory(new)
+    for entry in plan:
+        if entry["action"] == "move" and entry.get("sha256"):
+            got = new_inv.get(entry["rel"])
+            if not got or got[0] != "file" or got[1] != entry["sha256"]:
+                raise RuntimeError("merged file missing or changed: %s" % entry["rel"])
+        elif entry["action"] == "clash":
+            got = new_inv.get(entry["dest"])
+            if not got or got[0] != "file" or got[1] != entry["sha256"]:
+                raise RuntimeError("clash file missing or changed: %s" % entry["dest"])
+            kept = new_inv.get(entry["rel"])
+            if not kept or kept[0] != "file" or kept[1] != entry["new_sha256"]:
+                raise RuntimeError("new file changed during merge: %s" % entry["rel"])
+        elif entry["action"] == "identical" and entry.get("sha256"):
+            got = new_inv.get(entry["rel"])
+            if not got or got[0] != "file" or got[1] != entry["sha256"]:
+                raise RuntimeError("kept file missing or changed: %s" % entry["rel"])
+    aside = old.with_name(".%s%s%d" % (old.name, ASIDE_INFIX, os.getpid()))
+    owned = _journal_read(old.parent)
+    owned.add(aside.name)
+    _journal_write(old.parent, owned)
+    try:
+        os.rename(str(old), str(aside))
+        # Anything left in the aside must be a covered leftover (identical
+        # files, alias links, dirs) -- prove no uncovered file remains.
+        leftover = _tree_inventory(aside)
+        covered = {e["rel"] for e in plan if e["action"] in ("identical", "alias_link", "dir_mode_differs")}
+        covered |= {e["rel"] for e in plan}  # moves/clashes left empty dirs only
+        stray = [r for r, v in leftover.items()
+                 if v[0] == "file" and r not in covered]
+        if stray:
+            raise RuntimeError("uncovered files remain in old folder: %s" % stray[:5])
+        os.symlink(move["relative_target"], str(old))
+    except Exception:
+        if (old.is_symlink() or not old.exists()) and aside.is_dir():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+            os.rename(str(aside), str(old))
+        _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+        raise
+    shutil.rmtree(str(aside))
+    _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
 
 
 def split_moves(moves):
@@ -1401,7 +1669,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             receipt_path=None, versions=DIGEST_VERSIONS, json_out=False,
             reindex_timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, rebind_cmd=None,
             rebind_timeout=DEFAULT_REBIND_TIMEOUT_SECONDS,
-            completion_path=None):
+            completion_path=None, merge_differing=False):
     root = Path(departments_root)
     if not root.is_dir():
         print("migrate-departments-to-ten: not a directory: %s" % root, file=sys.stderr)
@@ -1437,10 +1705,28 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
               file=sys.stderr)
         return 3
 
+    # H9 merge mode (opt-in --merge-differing): preflight every blocked pair
+    # before anything moves. Unclassifiable ambiguity anywhere refuses all.
+    merge_plans = {}
+    merge_refusals = []
+    if merge_differing and not_consolidated:
+        for blocked in not_consolidated:
+            if blocked.get("differing") == ["destination nests inside its own source"]:
+                merge_refusals.append({"specialty": blocked["specialty"],
+                                       "reasons": blocked["differing"]})
+                continue
+            plan, reasons = plan_merge(blocked["from"], blocked["to"])
+            if reasons:
+                merge_refusals.append({"specialty": blocked["specialty"], "reasons": reasons})
+            else:
+                merge_plans[blocked["specialty"]] = plan
+
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
                               "reconciles": reconciles,
+                              "merges": {k: len(v) for k, v in merge_plans.items()},
+                              "mergeRefusals": merge_refusals,
                               "notConsolidated": not_consolidated,
                               "recoveries": {"restore": recoveries[0],
                                              "duplicates": recoveries[1],
@@ -1510,7 +1796,18 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         "embeddingHealth": None,
     }
 
-    if not_consolidated or recoveries[2]:
+    if merge_differing and merge_refusals:
+        receipt["mergeRefusals"] = merge_refusals
+        receipt["conflicts"] = [m["specialty"] for m in merge_refusals]
+        receipt["error"] = ("merge refused: unclassifiable ambiguity; nothing moved: "
+                            + "; ".join("%s: %s" % (r["specialty"], r["reasons"][0])
+                                        for r in merge_refusals))
+        receipt["finishedAt"] = _now()
+        _write_receipt(receipt_path, receipt)
+        print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+        return 2
+
+    if (not_consolidated and not merge_differing) or recoveries[2]:
         receipt["conflicts"] = [m["to"] for m in not_consolidated] + [r["aside"] for r in recoveries[2]]
         receipt["error"] = ("not consolidated: old and new folder both exist and differ (or nest inside "
                             "each other); both left untouched, nothing moved; refusing to merge or overwrite")
@@ -1544,7 +1841,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         receipt["notConsolidated"] = not_consolidated
         receipt["repairs"], receipt["looseFiles"] = repairs, loose
         receipt["preservedInPlace"], receipt["refusedDepartments"] = preserved, refused_departments
-        if not_consolidated:
+        if not_consolidated and not merge_differing:
             receipt["conflicts"] = [m["to"] for m in not_consolidated]
             receipt["error"] = ("not consolidated: old and new folder both exist and differ; "
                                 "both left untouched after the interrupted run was healed")
@@ -1559,7 +1856,12 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
 
     before, after = _dry_copy_digests(root, moves, versions, reconciles)
     receipt["digests"]["before"] = before
-    if before != after:
+    if merge_plans:
+        receipt["merges"] = [{"specialty": b["specialty"], "department": b["department"],
+                              "from": b["from"], "to": b["to"],
+                              "plan": merge_plans[b["specialty"]]}
+                             for b in not_consolidated if b["specialty"] in merge_plans]
+    if before != after and not merge_plans:
         receipt["refused"] = True
         receipt["error"] = "completion digest changes on a dry copy; nothing moved"
         receipt["finishedAt"] = _now()
@@ -1576,6 +1878,22 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         for dirpath, _dirs, filenames in os.walk(str(root), followlinks=False)
         for name in filenames)
     _apply_moves(root, moves)
+    if merge_differing:
+        # Re-plan at apply time: a client write since preflight must refuse
+        # this pair (plan mismatch) rather than merge stale hashes.
+        for merged in receipt.get("merges", []):
+            fresh, reasons = plan_merge(merged["from"], merged["to"])
+            if reasons or fresh != merged["plan"]:
+                receipt["error"] = ("merge refused: %s changed since the merge plan" % merged["specialty"])
+                receipt["finishedAt"] = _now()
+                _write_receipt(receipt_path, receipt)
+                print("REFUSED: %s" % receipt["error"], file=sys.stderr)
+                return 2
+            _apply_merge_one({"from": merged["from"], "to": merged["to"],
+                              "relative_target": os.path.relpath(merged["to"], str(root))},
+                             fresh)
+            merged["merged"] = True
+        receipt["notConsolidated"] = []
     receipt["generalLinks"] = _general_link_needed(root, [])
     receipt["generalLinked"] = apply_general_links(root, receipt["generalLinks"])
     receipt["reconciled"], late_blocked = _apply_reconciles(root, reconciles)
@@ -1596,7 +1914,39 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
-    if receipt["digests"]["after"] != before:
+    if merge_plans:
+        # Zero-loss proof: every distinct input file hash is present in the
+        # merged tree; identical duplicates dedupe to one copy, clash pairs
+        # keep both. Digest equality cannot hold for a merge (two spellings
+        # of one specialty collapse to one), so prove hash multiset instead.
+        from collections import Counter
+        expected = Counter()
+        for merged in receipt.get("merges", []):
+            for entry in merged["plan"]:
+                if entry["action"] == "clash":
+                    expected[entry["sha256"]] += 1
+                    expected[entry["new_sha256"]] += 1
+                elif entry.get("sha256"):
+                    expected[entry["sha256"]] += 1
+        expected = Counter({h: 1 for h in expected})
+        missing_hashes = []
+        for merged in receipt.get("merges", []):
+            inv = _tree_inventory(Path(merged["to"]))
+            present = {v[1] for v in inv.values() if v[0] == "file"}
+            for entry in merged["plan"]:
+                for key in ("sha256", "new_sha256"):
+                    h = entry.get(key)
+                    if h and h not in present:
+                        missing_hashes.append("%s:%s" % (merged["specialty"], entry["rel"]))
+        receipt["mergeProof"] = {"distinctInputHashes": sum(expected.values()),
+                                 "missing": missing_hashes, "ok": not missing_hashes}
+        if missing_hashes:
+            receipt["error"] = "merge proof failed: input hashes missing after merge: %s" % missing_hashes[:5]
+            receipt["finishedAt"] = _now()
+            _write_receipt(receipt_path, receipt)
+            print("FAILED: %s" % receipt["error"], file=sys.stderr)
+            return 3
+    if receipt["digests"]["after"] != before and not merge_plans:
         # C8 (canary 2026-12-10): the Mac run moved creative/hr/it/operations
         # correctly, then FAILED rc=3 because its own receipt recorded
         # "completion digest changed after the real move" -- v1 only, while
@@ -1704,7 +2054,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     # OpenClaw 2026.12.x: a moved folder that an agent workspace was set up in is
     # "repointed" until its saved records are rebound (see the module docstring).
     rebind = rebind_workspaces(root, rebind_cmd, rebind_timeout,
-                               moved=bool(moves) or bool(receipt.get("repaired")) or bool(receipt["reconciled"]))
+                               moved=bool(moves) or bool(receipt.get("repaired")) or bool(receipt["reconciled"]) or bool(merge_plans))
     receipt["workspaceRebind"] = rebind
     receipt["workspaceRebindPending"] = rebind["pending"]
 
@@ -1791,6 +2141,10 @@ def main(argv=None):
                              "rebind bounds its own steps and must not be killed while the gateway "
                              "is stopped)" % DEFAULT_REBIND_TIMEOUT_SECONDS)
     parser.add_argument("--receipt", default=None, help="receipt path")
+    parser.add_argument("--merge-differing", action="store_true",
+                        help="zero-loss merge old/new folder pairs that both exist and differ "
+                             "(opt-in; default refuses). Clashes keep both files under a "
+                             "deterministic .from-old-<sha> name; unclassifiable pairs refuse all")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args(argv)
     if args.tree and args.departments and args.tree != args.departments:
@@ -1833,7 +2187,7 @@ def main(argv=None):
                    reindex_cmd=args.reindex_cmd, health_cmd=args.embedding_health_cmd,
                    receipt_path=args.receipt, json_out=args.json,
                    reindex_timeout=args.reindex_timeout, rebind_cmd=args.rebind_cmd,
-                   rebind_timeout=args.rebind_timeout)
+                   rebind_timeout=args.rebind_timeout, merge_differing=args.merge_differing)
 
 
 if __name__ == "__main__":

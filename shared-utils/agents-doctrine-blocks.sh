@@ -19,6 +19,10 @@
 # Each stamper is idempotent (no-op when its marker is already present) and
 # ADDITIVE — it only appends its block; it never edits or deletes existing
 # AGENTS.md content. Returns 0 on success/no-op, 1 only on a write failure.
+# Exception: stamp_plain_stop_message guards on the section HEADING and
+# collapses verbatim duplicate stamp blocks to one copy (H4) — repo-shaped
+# sections carry the heading with no HTML marker line, so a marker-only
+# guard re-appended the block on every run (3 copies on the VPS canary).
 #
 # To inspect a body without writing a file (for tests / diffing):
 #   emit_full_context_handoff_block
@@ -366,7 +370,52 @@ PSMEOF
 }
 
 stamp_plain_stop_message() {
-    _adb_stamp_block "$1" "$PLAIN_STOP_MESSAGE_MARKER" \
+    local _file="$1"
+    [ -n "$_file" ] || { echo "  [agents-doctrine] no AGENTS.md path given for PLAIN STOP MESSAGE — skipping" >&2; return 0; }
+    local _dir; _dir="$(dirname "$_file")"
+    [ -d "$_dir" ] || mkdir -p "$_dir" 2>/dev/null || { echo "  [agents-doctrine] cannot create dir $_dir for PLAIN STOP MESSAGE — skipping" >&2; return 1; }
+    [ -e "$_file" ] || touch "$_file" 2>/dev/null || { echo "  [agents-doctrine] cannot create $_file for PLAIN STOP MESSAGE — skipping" >&2; return 1; }
+    # H4: guard on the heading, not only the HTML marker. The repository
+    # AGENTS.md section has the heading and no marker line, and older inline
+    # stamps shipped heading-only fragments; a marker-only guard appended a
+    # fresh copy on every run (3 copies on the VPS canary, proof K2).
+    if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_file" 2>/dev/null; then
+        # Collapse verbatim duplicate copies of THIS stamp block to one
+        # (keep first). ponytail: byte-identical copies only (the observed
+        # 3x failure); divergent hand-edited copies stay untouched.
+        local _blk _tmp _beforesum _aftersum
+        _blk="$(mktemp -t plain-stop-blk 2>/dev/null)" || _blk=""
+        if [ -n "$_blk" ] && emit_plain_stop_message_block > "$_blk" 2>/dev/null && [ -s "$_blk" ]; then
+            _tmp="$(mktemp -t plain-stop-agents 2>/dev/null)" || _tmp=""
+            if [ -n "$_tmp" ] && command -v python3 >/dev/null 2>&1; then
+                _beforesum="$(shasum -a 256 "$_file" 2>/dev/null | awk '{print $1}')"
+                if PLAIN_STOP_BLK="$_blk" PLAIN_STOP_FILE="$_file" PLAIN_STOP_TMP="$_tmp" python3 -I -c '
+import os
+blk = open(os.environ["PLAIN_STOP_BLK"], encoding="utf-8", errors="replace").read()
+src = open(os.environ["PLAIN_STOP_FILE"], encoding="utf-8", errors="replace").read()
+out = os.environ["PLAIN_STOP_TMP"]
+if blk and src.count(blk) > 1:
+    first = src.find(blk)
+    head, tail = src[:first], src[first + len(blk):]
+    rest = tail.replace(blk, "")
+    open(out, "w", encoding="utf-8").write(head + blk + rest)
+else:
+    open(out, "w", encoding="utf-8").write(src)
+' 2>/dev/null; then
+                    _aftersum="$(shasum -a 256 "$_tmp" 2>/dev/null | awk '{print $1}')"
+                    # ponytail: shasum needed; if unavailable, trust python rc.
+                    if [ -z "$_beforesum" ] || [ -z "$_aftersum" ] || [ "$_beforesum" != "$_aftersum" ]; then
+                        cat "$_tmp" > "$_file" 2>/dev/null || true
+                    fi
+                fi
+                rm -f "$_tmp"
+            fi
+        fi
+        [ -n "$_blk" ] && rm -f "$_blk"
+        echo "  [agents-doctrine] PLAIN STOP MESSAGE heading already present in $_file — no-op"
+        return 0
+    fi
+    _adb_stamp_block "$_file" "$PLAIN_STOP_MESSAGE_MARKER" \
         emit_plain_stop_message_block "PLAIN STOP MESSAGE"
 }
 

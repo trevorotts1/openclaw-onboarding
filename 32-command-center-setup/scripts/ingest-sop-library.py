@@ -128,6 +128,37 @@ CRAFT_CLUSTER_DEPARTMENTS = {
 }
 
 
+def _sop_department_fields(department):
+    """File one written identity through the shipped department table.
+
+    Mirrors src/lib/sop-departments.ts sopDepartmentFields(): the vendored
+    department-groups.json is the single source. ponytail: read the JSON
+    directly (no canonical-slug port) — craft identities are exact shipped
+    spellings; add alias handling when a second cluster needs it.
+    """
+    here = Path(__file__).resolve()
+    for base in (here.parent.parent.parent, here.parent.parent.parent.parent):
+        cand = base / "23-ai-workforce-blueprint" / "department-groups.json"
+        if cand.is_file():
+            groups = json.loads(cand.read_text(encoding="utf-8"))
+            break
+    else:
+        return {"department": department, "department_original": department,
+                "specialty": department, "home_department": "custom"}
+    aliases = groups.get("aliases", {})
+    identity = aliases.get(department, department)
+    if identity in groups.get("departments", {}):
+        return {"department": identity, "department_original": department,
+                "specialty": identity, "home_department": identity}
+    for dept_id, frag in groups.get("departments", {}).items():
+        for lst in ("specialties", "industry", "library_only", "compatibility"):
+            if identity in frag.get(lst, []):
+                return {"department": dept_id, "department_original": department,
+                        "specialty": identity, "home_department": dept_id}
+    return {"department": department, "department_original": department,
+            "specialty": department, "home_department": "custom"}
+
+
 def _resolve_universal_sops(explicit=None):
     """universal-sops/ lives beside the numbered skill dirs, in the repo and in
     an installed skills tree alike, so relative resolution works in both."""
@@ -176,12 +207,16 @@ def _craft_sop_row(md_path, department, cluster):
     slug = md_path.stem
     if not title:
         title = slug
+    fields = _sop_department_fields(department)
     return {
         "slug": slug,
         "name": title[:300],
         "description": description[:1000],
         "version": 1,
-        "department": department,
+        "department": fields["department"],
+        "home_department": fields["home_department"],
+        "specialty": fields["specialty"],
+        "department_original": fields["department_original"],
         "cadence": None,
         "source_role": None,
         "confidence": None,
