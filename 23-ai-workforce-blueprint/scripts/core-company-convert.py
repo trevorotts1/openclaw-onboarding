@@ -456,6 +456,50 @@ def _gateway_channels_only(before, after):
     return _additive_only(b, a)
 
 
+def _memory_only_ids(before, after):
+    """Ids whose before->after delta is only added memory.search.extraPaths.
+
+    E4 refresh (H3) may have run in an earlier apply while this run's
+    refresh is a no-op; the once-per-conversion before-copy still lacks
+    those paths, so the settings proof must allow that exact delta (and
+    nothing else) for head ids. Any other field change still fails.
+    """
+    def _entries(cfg):
+        a = (cfg or {}).get("agents") if isinstance(cfg, dict) else None
+        e = a.get("entries") if isinstance(a, dict) else None
+        return e if isinstance(e, dict) else {}
+    b, a = _entries(before), _entries(after)
+    out = set()
+    for aid in set(b) | set(a):
+        if aid not in b or aid not in a:
+            continue
+        be, ae = b[aid], a[aid]
+        if be == ae or not isinstance(be, dict) or not isinstance(ae, dict):
+            continue
+        def _strip(e):
+            c = json.loads(json.dumps(e))
+            mem = c.get("memory") if isinstance(c.get("memory"), dict) else {}
+            srch = mem.get("search") if isinstance(mem.get("search"), dict) else {}
+            srch.pop("extraPaths", None)
+            # head_entry defaults added alongside extraPaths by the refresh
+            # are part of the same E4 delta, not a settings change.
+            if srch.get("multimodal") == {"enabled": False, "modalities": []}:
+                srch.pop("multimodal", None)
+            if srch.get("fallback") == "openai":
+                srch.pop("fallback", None)
+            if not srch:
+                mem.pop("search", None)
+            if not mem:
+                c.pop("memory", None)
+            return c
+        if _strip(be) != _strip(ae):
+            continue
+        bpaths = (((be.get("memory") or {}).get("search") or {}).get("extraPaths") or []) if isinstance(be.get("memory"), dict) else []
+        apaths = (((ae.get("memory") or {}).get("search") or {}).get("extraPaths") or []) if isinstance(ae.get("memory"), dict) else []
+        if isinstance(bpaths, list) and isinstance(apaths, list) and all(p in apaths for p in bpaths):
+            out.add(aid)
+    return out
+
 def _prove_settings(before, after, allowed_ids):
     """Item 9's after-write proof, for the whole settings file.
 
@@ -736,6 +780,63 @@ def preconditions(box, state):
     return None
 
 
+def _refresh_head_memory_paths(box, state, plan):
+    """BOX-HOTFIX E4 H3: re-run specialty memory cover for EXISTING heads.
+
+    head_entry only runs when a head is added, so a head registered by an
+    earlier run keeps a stale/empty extraPaths forever. Every apply
+    (convert + add phases) now recomputes _specialty_memory_paths for each
+    live head and merges missing paths (never removes client-added paths;
+    settings proof already allows these ids via `added`/touched set).
+    General shell folder departments/general is covered when it exists:
+    dept-general-task workspace may be departments/general-task while its
+    specialties also live under departments/general (Mac E4: 17 + 1).
+    Returns list of head ids changed. No write when nothing missing.
+    """
+    if plan is None:
+        return []
+    depts_root = departments_root(box, state)
+    general_shell = Path(depts_root) / "general"
+    changed = []
+    for head in (plan.get("heads") or []) + (plan.get("custom_heads") or []):
+        hid = str(head.get("id") or "")
+        if not hid or _placeholder_slug(str(head.get("department") or "")) \
+                or _placeholder_slug(str(head.get("label") or "")):
+            continue
+        entry = _entry(box.cfg(), hid)
+        if not isinstance(entry, dict) or not _valid_workspace(entry.get("workspace")):
+            continue
+        want_row = {"workspace": str(entry.get("workspace"))}
+        want = _specialty_memory_paths(want_row)
+        if hid == "dept-general-task" and general_shell.is_dir():
+            want = want + _specialty_memory_paths({"workspace": str(general_shell)})
+        have = []
+        mem = entry.get("memory") if isinstance(entry.get("memory"), dict) else {}
+        search = mem.get("search") if isinstance(mem.get("search"), dict) else {}
+        if isinstance(search.get("extraPaths"), list):
+            have = [str(x) for x in search["extraPaths"]]
+        missing = [p for p in dict.fromkeys(want) if p not in have]
+        if not missing:
+            continue
+        def _merge(cfg, _hid=hid, _missing=missing):
+            ent = _entry(cfg, _hid)
+            if not isinstance(ent, dict):
+                return False
+            mem2 = ent.get("memory") if isinstance(ent.get("memory"), dict) else {}
+            search2 = mem2.get("search") if isinstance(mem2.get("search"), dict) else {}
+            cur = search2.get("extraPaths") if isinstance(search2.get("extraPaths"), list) else []
+            merged = list(cur) + [p for p in _missing if p not in cur]
+            search2 = dict(search2)
+            search2["extraPaths"] = merged
+            search2.setdefault("multimodal", {"enabled": False, "modalities": []})
+            search2.setdefault("fallback", "openai")
+            mem2 = dict(mem2); mem2["search"] = search2
+            ent["memory"] = mem2
+            return True
+        _config_write(box, _merge)
+        changed.append(hid)
+    return changed
+
 def head_entry(row):
     """A head's entry; item 13 writes each specialty's memory into its search.
 
@@ -883,6 +984,11 @@ def _run(args, timeout=120, env_extra=None):
         return 127, str(exc)
     out = (proc.stdout or b"").decode(errors="replace")
     err = (proc.stderr or b"").decode(errors="replace")
+    # BOX-HOTFIX 20261211 H3: drop the CLI retry notice even when stderr is
+    # merged as the failure tail (a failed JSON call kept it and poisoned
+    # json.loads). 2-tuple contract unchanged (M1).
+    err = "\n".join(line for line in err.splitlines()
+                     if not line.startswith("openclaw: Retrying with"))
     if err and (proc.returncode != 0 or not out):
         return proc.returncode, (out + err) if out else err
     return proc.returncode, out
@@ -1303,6 +1409,35 @@ def _is_lagging_copy(mine, ref):
     return _strip_update_pending(mine) == _strip_update_pending(ref)
 
 
+def _is_shared_canon(box, state, name, mine):
+    """BOX-HOTFIX 20261211c H3: True when `mine` is byte-identical in 3+
+    sibling department folders under the departments tree (the shipped
+    shared-core older revision, not custom content). Custom folders are
+    excluded by the caller; TOP1 guard composes (custom never healed in
+    workspace, agentDir-only there)."""
+    root = departments_root(box, state)
+    if not root.is_dir() or not mine:
+        return False
+    hits = 0
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return False
+    for child in children:
+        if child.is_symlink() or not child.is_dir():
+            continue
+        cand = child / name
+        if cand.is_symlink() or not cand.is_file():
+            continue
+        try:
+            if cand.read_bytes() == mine:
+                hits += 1
+                if hits >= 3:
+                    return True
+        except OSError:
+            continue
+    return False
+
 def _heal_stale_shared_copies(box, state, plan=None):
     """Refresh lagging head shared copies from the CEO core (G2 self-heal).
 
@@ -1376,7 +1511,9 @@ def _heal_stale_shared_copies(box, state, plan=None):
                     mine = target.read_bytes()
                 except OSError:
                     continue
-                if mine == ref or not _is_lagging_copy(mine, ref):
+                if mine == ref:
+                    continue
+                if not _is_lagging_copy(mine, ref) and not _is_shared_canon(box, state, name, mine):
                     continue
                 try:
                     target.write_bytes(ref)
@@ -2796,6 +2933,9 @@ def do_add(box):
     for row in adds:
         if row["id"] not in recorded and isinstance(_entry(final_cfg, row["id"]), dict):
             receipt["added"].append({"id": row["id"], "entry": _entry(final_cfg, row["id"])})
+    _mem_changed_add = _refresh_head_memory_paths(box, state, plan)
+    if _mem_changed_add:
+        print("%s memory paths refreshed for existing head(s): %s" % (P, ",".join(_mem_changed_add)))
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
@@ -2805,7 +2945,7 @@ def do_add(box):
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
-        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID}
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed)
         if not ok_settings:
@@ -3027,6 +3167,20 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not ok:
         row["done"] = False
         return "retire-pending", detail
+    # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
+    # not provably moved. _move_jobs proved the move; re-list now and refuse
+    # the delete if any job still names this agent (a cascade delete would
+    # take the jobs with it -- exactly the 38 lost on Monique).
+    _jobs_now, _jobs_ok_now = _cron_list(box)
+    if not _jobs_ok_now:
+        row["done"] = False
+        flush_receipt(box, receipt)
+        return "retire-pending", "scheduled jobs unread before delete: %s" % agent_id
+    _still = [j for j in _jobs_now if _job_agent(j) == agent_id]
+    if _still:
+        row["done"] = False
+        flush_receipt(box, receipt)
+        return "retire-pending", "scheduled job not moved: %s" % str(_still[0].get("name") or _job_key(_still[0]))
     good, detail = gateway_delete(agent_id)
     if not good:
         return "failed", "%s: %s" % (agent_id, detail)
@@ -3474,6 +3628,9 @@ def do_convert(box):
                 _record_moved(receipt, [_gov_path], depts_root, box.agents))
             flush_receipt(box, receipt)
 
+    _mem_changed = _refresh_head_memory_paths(box, state, plan)
+    if _mem_changed:
+        print("%s memory paths refreshed for existing head(s): %s" % (P, ",".join(_mem_changed)))
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
@@ -3485,7 +3642,7 @@ def do_convert(box):
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
         touched = {r.get("id") for r in receipt.get("added") or []} | \
-            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID}
+            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
         if not ok_settings:
             Path(box.config).write_bytes(
@@ -3562,6 +3719,7 @@ def do_convert(box):
     if done:
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
+        receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
         receipt["finished_phase"] = "convert"
         client_note(box, receipt)
         flush_receipt(box, receipt)
@@ -3765,15 +3923,26 @@ def do_rollback(box, remove_heads=False, only=None):
                 continue
             _config_write(box, lambda cfg, agent_id=agent_id: _del_entry(cfg, agent_id))
             removed += 1
-        # The converter also widened the CEO entry (_ensure_ceo); put it back as it was.
+        # The converter also widened the CEO entry (_ensure_ceo) and refreshed
+        # existing-head memory paths (H3 _refresh_head_memory_paths); put every
+        # pre-existing entry back deep-equal from the before copy, or a refreshed
+        # head that was never retired/added keeps its new memory.search forever.
         before_copy = box.receipt.with_suffix(".config.before.json")
-        if before_copy.is_file() and (not only or only == CEO_ID):
+        if before_copy.is_file():
             try:
-                ceo_before = _entry(load_config_strict(before_copy), CEO_ID)
+                before_cfg = load_config_strict(before_copy)
             except (Failed, ValueError):
-                ceo_before = None
-            if isinstance(ceo_before, dict):
-                _config_write(box, lambda cfg, e=ceo_before: _put_entry(cfg, CEO_ID, e))
+                before_cfg = None
+            if isinstance(before_cfg, dict):
+                added_ids = {str(r.get("id") or "") for r in receipt.get("added") or []}
+                def _restore_existing(cfg, _before=before_cfg, _added=added_ids, _only=only):
+                    for aid, bent in (_entries(_before) or {}).items():
+                        if str(aid) in _added or (_only and str(aid) != _only):
+                            continue
+                        if isinstance(bent, dict):
+                            _put_entry(cfg, str(aid), bent)
+                    return True
+                _config_write(box, _restore_existing)
 
         def clear(st):
             st.pop(MARKER_KEY, None)
