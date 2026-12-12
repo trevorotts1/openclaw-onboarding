@@ -192,7 +192,7 @@ fi
 T2_TESTS="$SKILL_DIR/tests"
 if command -v pytest >/dev/null 2>&1 && [ -f "$T2_TESTS/test_guard_ghl_auth_fallback.py" ]; then
   warn_only "Tier-2 auth-fallback pytest suite passes (mock-only)" \
-    "( cd \"$SKILL_DIR\" && pytest -q tests/test_ghl_auth_orchestrator.py tests/test_ghl_auth_fallback_gates.py tests/test_ghl_auth_fallback_happy_and_selfheal.py tests/test_guard_ghl_auth_fallback.py tests/test_ghl_secret_hygiene.py )"
+    "( cd \"$SKILL_DIR\" && pytest -q -p no:cacheprovider tests/test_ghl_auth_orchestrator.py tests/test_ghl_auth_fallback_gates.py tests/test_ghl_auth_fallback_happy_and_selfheal.py tests/test_guard_ghl_auth_fallback.py tests/test_ghl_secret_hygiene.py )"
 fi
 
 # B8 ENFORCEMENT GUARDS (2026-06-26): CI-time static checks that no fake-pass
@@ -273,7 +273,7 @@ assert "SKILL.md documents the non-blocking GitHub archive + reconciliation swee
   "grep -q 'ghl_github_archive' \"$SK/SKILL.md\" && grep -q 'ghl_github_reconcile' \"$SK/SKILL.md\""
 if command -v pytest >/dev/null 2>&1; then
   assert "GitHub archival + reconciliation + run_pipeline wiring pytest suites pass (mock-only)" \
-    "( cd \"$SK\" && pytest -q tests/test_ghl_github_archive.py tests/test_ghl_github_reconcile.py tests/test_ghl_vercel.py )"
+    "( cd \"$SK\" && pytest -q -p no:cacheprovider tests/test_ghl_github_archive.py tests/test_ghl_github_reconcile.py tests/test_ghl_vercel.py )"
 else
   warn_only "pytest available to run the GitHub archival test suites" "command -v pytest"
 fi

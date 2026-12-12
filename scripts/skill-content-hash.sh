@@ -280,6 +280,19 @@ _should_exclude() {
     # */node_modules/* above.  Genuine shipped skill content (.md/.py/.sh) is
     # never placed in a working/ dir, so this exclusion does not weaken the gate.
     */working/*) return 0 ;;
+    # B6 PYTEST-CACHE FIX: Skill 06's install QC (qc-ghl-install-pages.sh)
+    # runs pytest INSIDE the installed skill dir during the verification
+    # gate (after A3/stamp). pytest writes .pytest_cache/{README.md,
+    # CACHEDIR.TAG,.gitignore,v/cache/{nodeids,lastfailed}} into the hashed
+    # tree, so the next roll's CONTENT RECHECK always read DEST!=SRC and
+    # reported "trees DRIFTED: 06-ghl-install-pages" — re-copy deleted the
+    # cache, wiring+QC recreated it, loop every run (final2 Mac pass 2).
+    # Same class as */__pycache__/* and */working/*: ephemeral test-runner
+    # state, absent from the clean source tree, never shipped content.
+    # Exclude the subtree on BOTH sides; every shipped .py/.sh/.md stays
+    # in scope so tamper-detection is unchanged. The QC script also passes
+    # -p no:cacheprovider now, so new boxes stop writing it at all.
+    */.pytest_cache/*) return 0 ;;
     # A3 CROSS-SKILL EXTENSION FIX (v16.2.11): Skill 39 (Real-Estate Playbook)
     # installs an ADDITIVE extension file INTO Skill 38's installed protocols/ dir at
     # install time — 39-real-estate-playbook/scripts/05-install-sales-brain-extension.sh
