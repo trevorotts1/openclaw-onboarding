@@ -635,7 +635,21 @@ def verdict(state):
     }
 
 
-def memory_hashes(depts_root, agents_dir):
+def _live_prefix_entry(path, digest_hex):
+    """Receipt size record paired with the full hash in memory_hashes.
+
+    R6-M2: a live session grows memory files by appending. The full hash
+    alone cannot tell append from rewrite, so each non-dated memory file
+    also records its byte length. The after-proof rehashes the file's
+    first len bytes against the before full hash: equal and longer
+    means the old bytes survived intact (append-only). ponytail: no
+    file copy kept on the receipt; the prefix rehash costs one read of
+    the before-length, which is the whole file only when it grew.
+    """
+    return {"len": path.stat().st_size, "sha": digest_hex}
+
+
+def memory_hashes(depts_root, agents_dir, prefixes=None):
     out = {}
     for base in (depts_root, agents_dir):
         base = Path(base) if base else None
@@ -653,7 +667,13 @@ def memory_hashes(depts_root, agents_dir):
             if (path.name in HEAD_FILES and len(parts) == 2
                     and _is_container(base / parts[0])):
                 continue
-            out[str(rel)] = _sha(path)
+            key = str(rel)
+            out[key] = _sha(path)
+            if prefixes is not None and not _is_live_daily_memory(key):
+                try:
+                    prefixes[key] = _live_prefix_entry(path, out[key])
+                except OSError:
+                    pass
     return out
 
 
@@ -844,14 +864,28 @@ def _ensure_ceo(cfg, state=None):
 
 # ─── proofs ────────────────────────────────────────────────────────────────
 def _run(args, timeout=120, env_extra=None):
+    """(rc, text): stdout verbatim; stderr appended only as a tail on failure.
+
+    M1 (roll-5 Monique, ``gateway list unreadable after 300s wait`` rc=4):
+    on Docker the CLI wrapper prints ``openclaw: Retrying with "...cached
+    OpenClaw runtime..."`` to STDERR before the JSON body on STDOUT.
+    Merging stderr into stdout made every ``json.loads`` fail, so a healthy
+    gateway read as unreadable for the full 300s wait and the convert
+    aborted having folded nobody. JSON callers get clean stdout; text
+    callers keep stderr in the tail when the command failed (the error
+    lives there), and a short stderr note when stdout came back empty.
+    """
     try:
         env = dict(os.environ)
         env.update(env_extra or {})
         proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, str(exc)
-    return proc.returncode, (proc.stdout or b"").decode(errors="replace") \
-        + (proc.stderr or b"").decode(errors="replace")
+    out = (proc.stdout or b"").decode(errors="replace")
+    err = (proc.stderr or b"").decode(errors="replace")
+    if err and (proc.returncode != 0 or not out):
+        return proc.returncode, (out + err) if out else err
+    return proc.returncode, out
 
 
 def _openclaw():
@@ -1012,6 +1046,187 @@ def _shared_reference(box):
     return ceo_ws, template
 
 
+def _derived_custom_dept(row):
+    """A shipped-shaped table row derived from the roster row itself (C1F).
+
+    Custom heads have no row in department-groups.json, so CORE-05 never
+    wrote their IDENTITY/SOUL/MEMORY and the head folder kept the tiny
+    placeholder identity the G1 sentinel stamped. Derive the minimal row
+    CORE-05 needs from the planned head (label, charter from the state
+    department row, soul standards naming the folder specialties) so
+    write_head_files creates the missing files without touching client
+    text already in the folder (core_agent_files.apply keeps marker-free
+    files byte-identical).
+    """
+    label = str(row.get("label") or row.get("department") or row.get("id") or "")
+    slug = str(row.get("department") or "")
+    if not slug and str(row.get("id") or "").startswith("dept-"):
+        slug = str(row.get("id"))[5:]
+    return {
+        "id": slug,
+        "label": label.replace("-", " ").title() if label else slug,
+        "agent": str(row.get("id") or ""),
+        "charter": "Daily briefings for the company." if slug == "daily-briefings"
+        else "%s for the company." % (label or slug),
+        "boundary": "Hand other departments' work to the CEO or General.",
+        "specialties": [],
+        "industry": [],
+        "library_only": [],
+        "compatibility": [],
+        "soul": {
+            "standards": [
+                "Name the owner, the first step and the finish line.",
+                "Decide with the best evidence on hand.",
+            ],
+            "voice": "Direct and structured: the answer first.",
+        },
+    }
+
+
+def _repair_phantom_heads(box, state, receipt):
+    """Retire or repair already-registered phantom heads (C1F, round 6).
+
+    G8 stopped NEW phantoms; a box that already registered them keeps
+    workspace ``"None"`` entries forever: ``dept-no-custom-teams`` (the
+    interview placeholder, never a department) and ``dept-daily-briefings``
+    (a real custom department whose folder is ``daily-briefing-dept``,
+    identity 603 bytes against the real folder's 98,163, no SOUL/MEMORY).
+    The heads proof then fails or skips forever and the converter ends
+    retire-pending, so the box never consolidates (canary6 lines 42/535/635).
+
+    - Placeholder phantom (workspace invalid, slug is a placeholder):
+      removed from the roster, recorded ``placeholder_phantom`` done.
+      Independent of gateway delete support: it never had a folder, a
+      binding target or a job owner worth moving.
+    - Real custom phantom (workspace invalid, real folder resolves):
+      workspace repaired to the real folder, shared core healed
+      create-only into the folder, own files written from a derived row.
+      Recorded in receipt ``added`` once, so the settings proof allows it.
+    Returns the ids repaired/retired. Never touches a valid entry.
+    """
+    cfg = box.cfg()
+    rows = plan_roster(state, cfg)
+    if rows is None:
+        return []
+    depts_root = departments_root(box, state)
+    done = []
+    # Placeholder phantoms are never roster heads (core_roster excludes them
+    # from custom_heads and puts them on the fold list instead), so sweep
+    # live placeholder entries directly from the roster.
+    for _live_id in list(_live_ids(box.cfg())):
+        if not _live_id.startswith("dept-") or not _placeholder_slug(_live_id[5:]):
+            continue
+        _ph_entry = _entry(box.cfg(), _live_id)
+        if not isinstance(_ph_entry, dict) or _valid_workspace(_ph_entry.get("workspace")):
+            continue
+        _config_write(box, lambda c, a=_live_id: _del_entry(c, a))
+        _row = {"id": _live_id, "done": True, "head": "",
+                "placeholder_phantom": True, "entry": _ph_entry}
+        _existing = [r for r in receipt.setdefault("retired", [])
+                     if isinstance(r, dict) and r.get("id") == _live_id]
+        if _existing:
+            _existing[0].update(_row)
+        else:
+            receipt["retired"].append(_row)
+        _agent_dir = Path(str(_ph_entry.get("agentDir") or box.agents / _live_id))
+        if _agent_dir.is_dir():
+            try:
+                _agent_dir.rmdir()
+            except OSError:
+                pass
+        done.append(_live_id)
+    for head in rows.get("heads", []) + rows.get("custom_heads", []):
+        agent_id = str(head.get("id") or "")
+        entry = _entry(box.cfg(), agent_id)
+        if not isinstance(entry, dict) or _valid_workspace(entry.get("workspace")):
+            continue
+        slug = str(head.get("department") or "")
+        if not slug and agent_id.startswith("dept-"):
+            slug = agent_id[5:]
+        if _placeholder_slug(slug) or _placeholder_slug(str(head.get("label") or "")) \
+                or _placeholder_slug(agent_id[5:] if agent_id.startswith("dept-") else ""):
+            _config_write(box, lambda c, a=agent_id: _del_entry(c, a))
+            row = {"id": agent_id, "done": True, "head": "",
+                   "placeholder_phantom": True, "entry": entry}
+            existing = [r for r in receipt.setdefault("retired", [])
+                        if isinstance(r, dict) and r.get("id") == agent_id]
+            if existing:
+                existing[0].update(row)
+            else:
+                receipt["retired"].append(row)
+            agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
+            if agent_dir.is_dir():
+                try:
+                    agent_dir.rmdir()
+                except OSError:
+                    pass
+            done.append(agent_id)
+            continue
+        folder = head_folder(depts_root, slug)
+        if folder is None:
+            continue
+        fix_ws = str(folder)
+
+        def _repair_ws(c, _hid=agent_id, _ws=fix_ws):
+            ent = _entry(c, _hid)
+            if isinstance(ent, dict):
+                ent["workspace"] = _ws
+                return True
+            return False
+
+        _config_write(box, _repair_ws)
+        repaired = _entry(box.cfg(), agent_id) or {}
+        added_rows = receipt.setdefault("added", [])
+        if agent_id not in {r.get("id") for r in added_rows if isinstance(r, dict)}:
+            added_rows.append({"id": agent_id, "entry": repaired,
+                               "repaired_workspace": fix_ws})
+        shared_src = _shared_template(box)
+        if shared_src is not None:
+            _ensure_head_folder(
+                box, {"id": agent_id,
+                      "agentDir": str(repaired.get("agentDir") or box.agents / agent_id)},
+                shared_src)
+            # C1F: this phantom never had a real folder behind it, so its
+            # folder copy is the G1 sentinel stub, not client content. The
+            # proof compares the folder against the CEO core, so refresh a
+            # differing folder copy from the same reference the proof uses
+            # (CEO workspace, then template) scoped to the repaired phantom
+            # only. Missing copies are created.
+            _ceo_ws, _template = _shared_reference(box)
+            _canonical = _template or (box.agents / CEO_ID)
+            for name in SHARED_FILES:
+                target = folder / name
+                if target.is_symlink():
+                    continue
+                ref = None
+                for _source in (_ceo_ws, _canonical):
+                    if _source is not None and (_source / name).is_file():
+                        ref = (_source / name).read_bytes()
+                        break
+                if ref is None:
+                    continue
+                if not target.is_file() or target.read_bytes() != ref:
+                    target.write_bytes(ref)
+        try:
+            written = agent_files.write_head_files(
+                _derived_custom_dept(head), folder,
+                str(head.get("name") or agent_id))
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            _head_files_warn(agent_id, exc)
+            written = []
+        if isinstance(written, dict):
+            written = [str(p) for p in written]
+        if written:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, written, depts_root, box.agents))
+        flush_receipt(box, receipt)
+        print("%s phantom head repaired: %s workspace -> %s" % (P, agent_id, fix_ws))
+        done.append(agent_id)
+    if done:
+        flush_receipt(box, receipt)
+    return done
+
+
 def _proof_heads(box, state, plan=None):
     """Every registered head reads the shared core (F2: resolved layout).
 
@@ -1085,19 +1300,49 @@ def _proof_heads(box, state, plan=None):
     return True, "heads complete"
 
 
+import re as _re
+
+# The updater's own transient UPDATE PENDING notice (update-skills.sh
+# link-shared strip template, ONB-UNIFYORDER): a copy carrying yesterday's
+# notice dates is the same shipped revision with a mid-file date change.
+_UPDATE_PENDING_RE = _re.compile(
+    r"(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n"
+    r"(?:(?!^## UPDATE PENDING)[\s\S])*?"
+    r"^### When the GATE passes\n"
+    r"- This section is removed AUTOMATICALLY by the next update-skills\.sh run\. Leave it alone\.\n"
+    r"- Optional: add one line to MEMORY\.md under \"## System Updates\":\n"
+    r"  \"[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*\"(?:\n|\Z)")
+
+
+def _strip_update_pending(raw):
+    try:
+        text = raw.decode("utf-8")
+    except (UnicodeDecodeError, AttributeError):
+        return raw
+    stripped = _UPDATE_PENDING_RE.sub("", text)
+    return stripped.encode("utf-8") if stripped != text else raw
+
+
 def _is_lagging_copy(mine, ref):
     """True when ``mine`` is an older revision of the shared core copy.
 
     A lagging copy is the canonical core truncated at an older point: a
     strict prefix of the CEO bytes, or the core minus trailing whitespace.
-    Anything else is divergent custom content and is never healed over.
+    A copy byte-equal to the CEO core once each side's transient UPDATE
+    PENDING notice is stripped is the same shipped revision with a
+    mid-file notice-date difference (canary6 dept-creative-media: the
+    head copy differed from the CEO core only in the notice dates, so
+    the prefix-only G2 heal missed it forever). Anything else is
+    divergent custom content and is never healed over.
     """
     if not mine or mine == ref:
         return False
     if ref.startswith(mine):
         return True
     stripped = mine.rstrip()
-    return bool(stripped) and ref.rstrip().startswith(stripped)
+    if bool(stripped) and ref.rstrip().startswith(stripped):
+        return True
+    return _strip_update_pending(mine) == _strip_update_pending(ref)
 
 
 def _heal_stale_shared_copies(box, state):
@@ -2041,14 +2286,49 @@ def _is_live_daily_memory(key):
     return rest == "" or rest.startswith("-")
 
 
+def _live_append_ok(key, before_entry, after_entry, depts_root=None, agents_dir=None):
+    """True only for proven append-only growth of a non-moved memory file.
+
+    The after file must be strictly longer than the before record and its
+    first before.len bytes must hash to the before full hash. The path
+    is resolved from the memory_hashes relative key against each base;
+    the first existing file wins. No record, no roots, shrink, rewrite, or
+    unreadable file all fail closed.
+    """
+    if not isinstance(before_entry, dict) or not isinstance(after_entry, dict):
+        return False
+    before_len = before_entry.get("len")
+    before_sha = before_entry.get("sha")
+    new_len = after_entry.get("len")
+    if not isinstance(before_len, int) or before_len <= 0 or not before_sha:
+        return False
+    if not isinstance(new_len, int) or new_len <= before_len:
+        return False
+    for base in (depts_root, agents_dir):
+        if not base:
+            continue
+        path = Path(base) / key
+        if not path.is_file():
+            continue
+        try:
+            with open(path, "rb") as handle:
+                head = handle.read(before_len)
+        except OSError:
+            return False
+        return len(head) == before_len and hashlib.sha256(head).hexdigest() == before_sha
+    return False
+
+
 def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
-                     depts_root=None, agents_dir=None):
+                     depts_root=None, agents_dir=None, prefixes_before=None,
+                     prefixes_after=None):
     """True when memory survived, allowing only this run's own moved files.
 
     Non-moved before-paths must match ``mem_before`` exactly, except dated
-    daily logs under ``memory/`` (see ``_is_live_daily_memory``): live
-    sessions append those during a run, and R2 requires such writes alone
-    never fail the run. A moved path must match its ``moved_hashes``
+    daily logs under ``memory/`` (see ``_is_live_daily_memory``) and proven
+    append-only growth of any other memory file in this run (R6-M2, see
+    ``_live_append_ok``): live sessions append ``MEMORY.md`` indexes too,
+    and the Monique canary aborted on exactly that. A moved path must match its ``moved_hashes``
     post-write hash exactly in ``mem_after`` (any later change fails; a
     moved path with no recorded hash fails) -- the C1 moved-files rule,
     preserved exactly. Legacy receipts carry ``files_moved`` paths but no
@@ -2084,6 +2364,14 @@ def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
         if _is_live_daily_memory(key):
             continue
         if mem_after.get(key) != value:
+            # R6-M2: a live session appending to a specialty MEMORY.md (or
+            # a memory/ note) mid-run is churn, not loss. Pass only on a
+            # prefix proof recorded THIS run; rewrites, shrinks, deletes
+            # and legacy receipts without prefix records still fail here.
+            before_entry = (prefixes_before or {}).get(key)
+            after_entry = (prefixes_after or {}).get(key)
+            if _live_append_ok(key, before_entry, after_entry, depts_root, agents_dir):
+                continue
             return False
     # Direct disk check for every recorded moved path. memory_hashes skips
     # dept-root HEAD_FILES under a container (CORE-07 state), so a moved
@@ -2113,6 +2401,159 @@ def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
     return True
 
 
+# ─── P2: governing-personas.md per head (row P2, Both boxes) ───────────────
+# The ten core heads shipped with no governing-personas.md: the generator
+# (generate-governing-personas.sh) ran only in the Skill 23 build, never in
+# the converter, so a converted box's heads could not read a department
+# persona list from their own folder. The file is composed here from shipped
+# role-library specialty files (the same composition the builder uses in
+# create_role_workspaces.department_governing_personas_text), with the
+# shell generator as fallback for a department with no shipped specialty
+# file. Create-only when missing or stub; a valid existing file is never
+# overwritten, so reruns are byte-idempotent.
+_GOVERNING_NAME = "governing-personas.md"
+_GOVERNING_ALIASES = {"billing-finance": "billing", "legal": "legal-compliance"}
+_GOVERNING_SPEC_ALIASES = {"billing-finance": "billing", "legal": "legal-compliance"}
+
+
+def _governing_valid(path):
+    try:
+        return Path(path).is_file() and "## Primary Persona" in Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _persona_categories_path(box):
+    """persona-categories.json beside this converter (shipped catalog).
+
+    The composed specialty files carry author names, not catalog ids, so
+    this is only needed to pass PERSONA_CATEGORIES to the shell generator
+    fallback. None when no catalog ships beside the converter.
+    """
+    cand = HERE.parent.parent / "22-book-to-persona-coaching-leadership-system/persona-categories.json"
+    return cand if cand.is_file() else None
+
+
+def _governing_composed_text(dept_id, dept):
+    """Compose a head governing file from shipped specialty files.
+
+    Mirrors create_role_workspaces.department_governing_personas_text:
+    canonical <dept> copy first, else specialty files joined under one
+    heading. ``billing-finance`` and ``legal`` resolve to the shipped
+    ``billing`` / ``legal-compliance`` library folders (their specialty
+    aliases, mirroring create_role_workspaces._LIBRARY_DEPT_ALIASES).
+    Returns None when nothing ships.
+    """
+    label = str((dept or {}).get("label") or dept_id)
+    library = HERE.parent / "templates" / "role-library"
+    canon_slug = _GOVERNING_ALIASES.get(dept_id, dept_id)
+    canon = library / canon_slug / _GOVERNING_NAME
+    if canon.is_file():
+        return canon.read_text(encoding="utf-8"), "canonical"
+    parts = []
+    for specialty in ((dept or {}).get("specialties") or []):
+        spec_slug = _GOVERNING_SPEC_ALIASES.get(str(specialty), str(specialty))
+        path = library / spec_slug / _GOVERNING_NAME
+        if path.is_file():
+            parts.append("## %s\n\n%s" % (specialty, path.read_text(encoding="utf-8").strip()))
+    if not parts:
+        return None
+    head = ("# Governing Personas — %s\n\n"
+            "Built from this department's specialties' own files, which stay "
+            "where they are. A task routed to this department sees the same "
+            "personas its specialties see; the selector still picks one per "
+            "task.\n\n" % label)
+    return head + "\n\n".join(parts) + "\n", "composed"
+
+
+def _governing_generator_text(box, dept_id, dept_dir):
+    """Fallback: run generate-governing-personas.sh for this one folder.
+
+    The generator scans every folder under DEPARTMENTS_DIR and exits 1 if
+    any folder lacks a valid file, so it must never be pointed at a whole
+    box tree. Point it at a one-folder temp departments dir holding only
+    this head folder (symlinked), read the result back. Returns None on
+    any failure; the caller then writes a minimal valid file itself.
+    """
+    script = HERE / "generate-governing-personas.sh"
+    if not script.is_file():
+        return None
+    dept_dir = Path(dept_dir)
+    tmp = None
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix=".p2govgen-", dir=str(dept_dir.parent)))
+        link = tmp / dept_dir.name
+        try:
+            link.symlink_to(dept_dir, target_is_directory=True)
+        except OSError:
+            return None
+        env = dict(os.environ)
+        env["DEPARTMENTS_DIR"] = str(tmp)
+        cat = _persona_categories_path(box)
+        if cat is not None:
+            env["PERSONA_CATEGORIES"] = str(cat)
+        rc, _out = _run(["bash", str(script)], timeout=60, env_extra=env)
+        # The generator hard-fails (exit 1) when any other folder is missing;
+        # our one-folder tree has only this head, so rc 0 is expected, but a
+        # written valid file is accepted even on rc 1 (other folders in a
+        # real tree are out of scope here).
+        written = dept_dir / _GOVERNING_NAME
+        if _governing_valid(written):
+            return written.read_text(encoding="utf-8")
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _ensure_governing_personas(box, dept_id, dept, dept_dir):
+    """Create governing-personas.md in a head folder when missing/stub.
+
+    Returns the path string when written, else None. Never overwrites a
+    valid existing file (byte-idempotent rerun); a stub without
+    ``## Primary Persona`` is replaced. Custom departments (no table row)
+    never reach here.
+    """
+    dept_dir = Path(dept_dir)
+    target = dept_dir / _GOVERNING_NAME
+    if _governing_valid(target):
+        return None
+    dept_dir.mkdir(parents=True, exist_ok=True)
+    composed = _governing_composed_text(dept_id, dept)
+    if composed is not None:
+        text, _kind = composed
+        target.write_text(text, encoding="utf-8")
+        return str(target)
+    generated = _governing_generator_text(box, dept_id, dept_dir)
+    if generated is not None and "## Primary Persona" in generated:
+        target.write_text(generated, encoding="utf-8")
+        return str(target)
+    # Last resort: minimal valid file, so the head always has a readable
+    # list. The selector still picks per task (full library fallback).
+    # ponytail: composed specialty files cover all 11 shipped departments
+    # today; this stub only fires if a future dept ships no specialty file.
+    # Upgrade path: resolve its pool via persona-selector-v2 tags then.
+    label = str((dept or {}).get("label") or dept_id)
+    text = ("# Governing Personas — %s\n\n"
+            "## Primary Persona\n"
+            "- **Name:** (selected per task by persona-selector-v2.py)\n"
+            "- **Why This Fits:** Pre-qualified for the %s department.\n\n"
+            "## Available Persona Pool\n"
+            "- *(no pre-qualified list shipped for this department; the selector falls back to the full library)*\n\n"
+            "## Runtime Selection\n"
+            "Run persona selection at task time:\n"
+            "```bash\n"
+            "python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/persona-selector-v2.py \\\n"
+            "    --task \"<describe the task here>\" \\\n"
+            "    --department %s \\\n"
+            "    --format json\n"
+            "```\n" % (label, label, dept_id))
+    target.write_text(text, encoding="utf-8")
+    return str(target)
+
+
 def _head_own_files(box, row):
     """CORE-05's writer, only when it exists. Never overwrites anything.
 
@@ -2136,6 +2577,8 @@ def _head_own_files(box, row):
         # -> the `general` department); resolve it that way before giving up.
         dept = next((d for d in departments.values()
                      if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
+        if isinstance(dept, dict):
+            slug = str(dept.get("id") or slug)
     if not isinstance(dept, dict):
         # G1 (rerun3 item 1): a custom department has no row in
         # department-groups.json by design. Never fail the whole convert
@@ -2144,6 +2587,22 @@ def _head_own_files(box, row):
         # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
         # client-owned custom folder, so skip is the only no-touch option.
         # Shipped heads keep strict behaviour below (_require_head_files).
+        # C1F: a kept custom head gets its own files from a row derived from
+        # the roster row, written into its real folder only. CORE-05's
+        # apply() keeps marker-free client text byte-identical, so the
+        # folder's client content survives; missing SOUL/MEMORY are created.
+        workspace = str(row.get("workspace") or "")
+        folder = Path(workspace) if _valid_workspace(workspace) else None
+        if folder is not None and folder.is_dir():
+            try:
+                written = agent_files.write_head_files(
+                    _derived_custom_dept(row), folder, row["name"])
+            except Exception as exc:  # noqa: BLE001 - named, never silent
+                _head_files_warn(row["id"], exc)
+                return []
+            if isinstance(written, dict):
+                return [str(p) for p in written]
+            return [str(p) for p in written or []]
         _head_files_warn(row["id"], "no department row for %r" % slug)
         return _CUSTOM_HEAD_SKIPPED
     try:
@@ -2152,9 +2611,19 @@ def _head_own_files(box, row):
     except Exception as exc:  # noqa: BLE001 - named, never silent
         _head_files_warn(row["id"], exc)
         return []
-    if isinstance(written, dict):
-        return [str(p) for p in written]
-    return [str(p) for p in written or []]
+    paths = [str(p) for p in written] if isinstance(written, dict) else [str(p) for p in written or []]
+    # P2: the head's governing persona list lives beside its own files.
+    # Policy mirrored from the row: convert after head files. A failure
+    # here is named but never fails the convert (the head already has its
+    # CORE-05 files; the selector falls back to the full library).
+    try:
+        gov = _ensure_governing_personas(box, slug, dept, Path(str(row["workspace"])))
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        _head_files_warn(row["id"], "governing-personas: %s" % exc)
+        gov = None
+    if gov:
+        paths.append(gov)
+    return paths
 
 
 def _before_copy(box, receipt):
@@ -2193,6 +2662,19 @@ def do_add(box):
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
+    # C1F: retire/repair already-registered phantoms in the add phase too,
+    # before planning. See _repair_phantom_heads.
+    try:
+        _pre_receipt = box.rc()
+        _pre_receipt.setdefault("version", 1)
+        _pre_receipt.setdefault("added", [])
+        _pre_receipt.setdefault("retired", [])
+        _repaired = _repair_phantom_heads(box, state, _pre_receipt)
+        if _repaired:
+            print("%s phantom heads repaired/retired: %s"
+                  % (P, ",".join(_repaired)))
+    except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
+        return _emit(box, "failed", reason="phantom repair failed: %s" % exc)
     jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
@@ -2209,7 +2691,14 @@ def do_add(box):
             receipt.setdefault("added", []).append({"id": agent_id, "entry": entry,
                                                     "recovered": True})
             recorded_ids.add(agent_id)
-    pending = [row for row in adds if row["id"] not in recorded_ids]
+    # C12 (Monique 54/10/1): the receipt alone never decides the work list.
+    # A failed proof or a roll restart restores the pre-add config while the
+    # receipt keeps its added rows, so receipt-listed heads can be missing
+    # from the live registry. plan_add already yields exactly the heads with
+    # no live entry; every one of them is pending work. Counting stays the
+    # receipt's job (dedupe on flush), so re-registering a listed head adds
+    # no row and a rerun adds none.
+    pending = list(adds)
     if receipt.get("added"):
         flush_receipt(box, receipt)
     if not pending and state.get(MARKER_KEY) == MARKER:
@@ -2217,13 +2706,15 @@ def do_add(box):
         return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
-    mem_before = memory_hashes(depts_root, box.agents)
+    prefixes_before = {}
+    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
     config_sha = _sha(box.config) if box.config.is_file() else ""
     _before_copy(box, receipt)
     receipt.update({
         "version": 1, "phase": "add", "completed": False,
         "verdict_before": before_verdict,
         "memory_hashes_before": mem_before,
+        "memory_prefixes_before": prefixes_before,
         "config_sha256_before": receipt.get("config_sha256_before") or config_sha,
         "added": receipt.get("added") or [],
     })
@@ -2238,8 +2729,8 @@ def do_add(box):
                 {"id": row.get("id"), "reason": "no workspace (placeholder or folder missing)"})
             continue
         _ensure_head_folder(box, row, shared_src)
-        if row["id"] in added_ids:
-            continue  # a killed run left it registered; resume past it
+        if isinstance(_entry(box.cfg(), row["id"]), dict):
+            continue  # live in the registry: genuinely registered, resume past it
         # R2: same gate as _add_head -- never register a head with no files.
         try:
             written = _require_head_files(row["id"], _head_own_files(box, row))
@@ -2285,12 +2776,15 @@ def do_add(box):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
-    mem_after = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents,
+                                 prefixes_before, prefixes_after)
     receipt["memory_hashes_after"] = mem_after
+    receipt["memory_prefixes_after"] = prefixes_after
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _restore_config(box, receipt)
@@ -2611,6 +3105,20 @@ def do_convert(box):
                   % (P, ",".join(_cleared)))
     except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
+    # C1F: retire/repair already-registered phantoms before planning, so
+    # expected_agents and the folds below see the repaired box. Runs on
+    # every convert, independent of gateway delete support.
+    try:
+        _pre_receipt = box.rc()
+        _pre_receipt.setdefault("version", 1)
+        _pre_receipt.setdefault("added", [])
+        _pre_receipt.setdefault("retired", [])
+        _repaired = _repair_phantom_heads(box, state, _pre_receipt)
+        if _repaired:
+            print("%s phantom heads repaired/retired: %s"
+                  % (P, ",".join(_repaired)))
+    except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
+        return _emit(box, "failed", reason="phantom repair failed: %s" % exc)
     cfg = box.cfg()
     jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
@@ -2663,13 +3171,19 @@ def do_convert(box):
     # run recomputes them and starts files_moved empty, so only files THIS
     # run moves are accounted.
     resumable = bool(receipt.get("added") or receipt.get("retired"))
+    prefixes_before = receipt.get("memory_prefixes_before") if resumable else None
     if not resumable:
+        prefixes_before = {}
         receipt["verdict_before"] = verdict(state)
-        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents)
+        receipt["memory_prefixes_before"] = prefixes_before
+        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents, prefixes_before)
         receipt["files_moved"] = []
         receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
-    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
+    if receipt.get("memory_hashes_before") and not prefixes_before:
+        prefixes_before = {}
+        memory_hashes(depts_root, box.agents, prefixes_before)
+    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents, prefixes_before)
     receipt["memory_hashes_before"] = mem_before
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
@@ -2739,9 +3253,13 @@ def do_convert(box):
                     return True
                 return False
             _config_write(box, _repair_ws)
-            receipt.setdefault("added", []).append(
-                {"id": head_id, "entry": _entry(box.cfg(), head_id),
-                 "repaired_workspace": _fix_ws})
+            # C12: same guard as _add_head -- a repaired head already on the
+            # receipt is never recorded twice.
+            if head_id not in {r.get("id") for r in receipt.get("added") or []
+                               if isinstance(r, dict)}:
+                receipt.setdefault("added", []).append(
+                    {"id": head_id, "entry": _entry(box.cfg(), head_id),
+                     "repaired_workspace": _fix_ws})
             receipt.setdefault("skipped_heads", []).append(
                 {"id": head_id, "reason": "repaired workspace None -> %s" % _fix_ws})
             flush_receipt(box, receipt)
@@ -2758,6 +3276,28 @@ def do_convert(box):
                     box,
                     {"id": head_id, "agentDir": str(agent_dir)},
                     _shared_template(box))
+                # C1F: a kept custom head registered by an earlier run may
+                # still lack SOUL/MEMORY (G1 sentinel wrote none). Write its
+                # own files into the real folder; shipped heads already
+                # carry theirs and marker-free client text is kept.
+                _is_custom = dept_id not in (_table().get("departments") or {})
+                if _is_custom:
+                    try:
+                        _written = agent_files.write_head_files(
+                            _derived_custom_dept(
+                                {"id": head_id, "department": dept_id,
+                                 "label": str(head.get("label") or dept_id),
+                                 "name": str(head.get("name") or head_id)}),
+                            folder, str(head.get("name") or head_id))
+                    except Exception as exc:  # noqa: BLE001 - named
+                        _head_files_warn(head_id, exc)
+                        _written = []
+                    if isinstance(_written, dict):
+                        _written = [str(p) for p in _written]
+                    if _written:
+                        receipt.setdefault("files_moved", []).extend(
+                            _record_moved(receipt, _written, depts_root, box.agents))
+                        flush_receipt(box, receipt)
             return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
@@ -2866,6 +3406,42 @@ def do_convert(box):
             _ensure_head_folder(box, {"id": head_id, "agentDir": str(agent_dir)},
                                 shared_src)
 
+    # P2 backfill: a head registered by an earlier run already holds its
+    # CORE-05 files, so add_head_now never reaches _head_own_files for it
+    # and it would keep lacking governing-personas.md forever. Create the
+    # missing/stub file for every registered shipped head here, before the
+    # memory proof, and record it as moved this run. Custom heads (no
+    # table row) are untouched; valid files are untouched (idempotent).
+    _gov_table = _table().get("departments") or {}
+    for head in plan.get("heads", []) + plan.get("custom_heads", []):
+        head_id = str(head.get("id") or "")
+        dept_id = str(head.get("department") or "")
+        if _placeholder_slug(dept_id) or _placeholder_slug(str(head.get("label") or "")):
+            continue
+        dept_row = _gov_table.get(dept_id)
+        if not isinstance(dept_row, dict):
+            dept_row = next((d for d in _gov_table.values()
+                             if isinstance(d, dict) and str(d.get("agent") or "") == head_id), None)
+            if isinstance(dept_row, dict):
+                dept_id = str(dept_row.get("id") or dept_id)
+        if not isinstance(dept_row, dict):
+            continue  # custom department: client-owned folder, never stamped
+        entry = _entry(box.cfg(), head_id)
+        if not isinstance(entry, dict) or not _valid_workspace(entry.get("workspace")):
+            continue
+        folder = head_folder(depts_root, dept_id)
+        if folder is None:
+            continue
+        try:
+            _gov_path = _ensure_governing_personas(box, dept_id, dept_row, folder)
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            _head_files_warn(head_id, "governing-personas: %s" % exc)
+            continue
+        if _gov_path:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, [_gov_path], depts_root, box.agents))
+            flush_receipt(box, receipt)
+
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
@@ -2903,17 +3479,29 @@ def do_convert(box):
             and set(_live_ids(box.cfg()))
             == set((plan_now or {}).get("expected_agents") or []))
     if noop:
-        mem_before = memory_hashes(depts_root, box.agents)
+        # P2: a no-op roster run may still have written governing files in
+        # the backfill above. Keep those moved hashes so the memory proof
+        # accounts for this run's own writes; only a truly untouched run
+        # resets to empty (byte-idempotent rerun). Batch 4402: reset the
+        # before prefixes alongside the before hashes.
+        _gov_moved = list(receipt.get("files_moved") or [])
+        _gov_hashes = dict(receipt.get("moved_hashes") or {})
+        prefixes_before = {}
+        mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
+        receipt["memory_prefixes_before"] = prefixes_before
         receipt["memory_hashes_before"] = mem_before
         before_verdict = verdict(box.st())
         receipt["verdict_before"] = before_verdict
-        receipt["files_moved"] = []
-        receipt["moved_hashes"] = {}
+        receipt["files_moved"] = _gov_moved
+        receipt["moved_hashes"] = _gov_hashes
         receipt.pop("refused", None)
-    mem_after = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
     receipt["memory_hashes_after_convert"] = mem_after
+    receipt["memory_prefixes_after_convert"] = prefixes_after
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents,
+                                 prefixes_before, prefixes_after)
     ok_verdict = verdict(box.st()) == before_verdict
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
@@ -2921,19 +3509,24 @@ def do_convert(box):
     healed_rows = _heal_stale_shared_copies(box, box.st())
     if healed_rows:
         receipt = box.rc()
-        mem_after = memory_hashes(depts_root, box.agents)
+        prefixes_before = receipt.get("memory_prefixes_before") or prefixes_before
+        prefixes_after = {}
+        mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
         receipt["memory_hashes_after_convert"] = mem_after
+        receipt["memory_prefixes_after_convert"] = prefixes_after
         ok_memory = _memory_moved_ok(
             mem_before, mem_after, receipt.get("files_moved"),
-            receipt.get("moved_hashes"), depts_root, box.agents)
+            receipt.get("moved_hashes"), depts_root, box.agents,
+            prefixes_before, prefixes_after)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
-    done = (not failure and ok_memory and ok_verdict and jobs_ok and fold_supported
-            and ok_heads and bool(expected_now) and set(live_now) == expected_now)
+    done = (not failure and not pending and ok_memory and ok_verdict and jobs_ok
+            and fold_supported and ok_heads and bool(expected_now)
+            and set(live_now) == expected_now)
     if done:
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
@@ -2957,8 +3550,17 @@ def do_convert(box):
         reason = why_delete
     elif not jobs_ok:
         reason = "scheduled jobs unread"
+    elif not ok_heads:
+        # FINAL C3: name the heads proof that blocked the marker. The old
+        # fallthrough printed only "N live, N expected", hiding why a
+        # finished roster never consolidated (canary6 lines 326-328).
+        reason = "heads proof: %s" % (why_heads or "failed")
+    elif pending:
+        reason = pending
+    elif not expected_now:
+        reason = "planner has no expected_agents"
     else:
-        reason = pending or "%d live, %d expected" % (len(live_now), len(expected_now))
+        reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
     for agent_id, why in pending_detail:
         if agent_id:
@@ -3010,9 +3612,11 @@ def do_retire(box, only=None):
                      else ", ".join(sorted(failed)))
     cfg = box.cfg()
     depts_root = departments_root(box, state)
-    mem_before = memory_hashes(depts_root, box.agents)
+    prefixes_before = {}
+    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
     receipt.update({"phase": "retire", "completed": False,
                     "memory_hashes_before_retire": mem_before,
+                    "memory_prefixes_before_retire": prefixes_before,
                     "pending": {}})
     flush_receipt(box, receipt)
     allow, kept = _retire_candidates(box, state)
@@ -3064,12 +3668,14 @@ def do_retire(box, only=None):
     _state_update(box, lambda st: st.update({PHASE_KEY: "retired"}))
     receipt["completed"] = True
     receipt["finished_phase"] = "retire"
-    receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents, prefixes_after)
+    receipt["memory_prefixes_after_retire"] = prefixes_after
     # R2: a live session's daily-log append during retire is not a loss.
     ok_retire_memory = _memory_moved_ok(
         mem_before, receipt["memory_hashes_after_retire"],
         receipt.get("files_moved"), receipt.get("moved_hashes"),
-        depts_root, box.agents)
+        depts_root, box.agents, prefixes_before, prefixes_after)
     if not ok_retire_memory:
         receipt["completed"] = False
         receipt["refused"] = "memory hash changed during retire"

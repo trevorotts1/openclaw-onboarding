@@ -843,12 +843,24 @@ def defer_host_restart(root, reason):
         return None
 
 
+def clear_host_restart_marker(root):
+    """M5: a restart completed in-process pays any marker debt, stale or fresh."""
+    marker = os.path.join(root, "fleet-refresh", "needs_host_restart")
+    try:
+        os.remove(marker)
+    except OSError:
+        pass
+
+
 def restart_gateway(prefix, root, pkg=None):
     """Restart the box's normal way. Returns ('restarted'|'deferred'|'failed', detail)."""
     override = os.environ.get("OC_SQLITECAP_RESTART_CMD")
     if override:
         rc = subprocess.run(override, shell=True, capture_output=True, timeout=180).returncode  # nosec - operator/test supplied
-        return ("restarted", "override command") if rc == 0 else ("failed", "override command exit %d" % rc)
+        if rc == 0:
+            clear_host_restart_marker(root)
+            return "restarted", "override command"
+        return "failed", "override command exit %d" % rc
     if in_container():
         marker = defer_host_restart(root, "sqlite store cap changed -- host supervises the gateway")
         return "deferred", "container: the host supervises the gateway (marker %s)" % (marker or "NOT WRITABLE")
@@ -859,6 +871,7 @@ def restart_gateway(prefix, root, pkg=None):
     if cli:
         rc, _o, _e = _run([cli, "gateway", "restart"], timeout=180)
         if rc == 0:
+            clear_host_restart_marker(root)
             return "restarted", "openclaw gateway restart"
     if sys.platform == "darwin":
         label = "ai.openclaw.gateway"
@@ -869,6 +882,7 @@ def restart_gateway(prefix, root, pkg=None):
                 break
         rc, _o, _e = _run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), label)], timeout=60)
         if rc == 0:
+            clear_host_restart_marker(root)
             return "restarted", "launchctl kickstart -k %s" % label
     return "failed", "no restart path worked (openclaw CLI: %s)" % (cli or "not found")
 

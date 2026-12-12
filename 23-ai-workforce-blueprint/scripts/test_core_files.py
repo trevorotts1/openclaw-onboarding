@@ -267,6 +267,93 @@ class TestShrink(unittest.TestCase):
         self.assertEqual(out.count("<!-- REPEATED_RULE_V1 -->"), 1)
         self.assertIn("Mine.", out)
 
+    def test_p1_older_shared_tail_cut_kept_agent_covered(self):
+        """FINAL P1: a head whose over-limit words are only an appended
+        older shared copy (PRESERVED tail, blocks in a .bak-unify sibling),
+        and a KEPT_THREE non-head (dept-presentations, roster ``kept``)
+        with the same shape. Both end at or under 1,200 with the unique
+        persona line intact, the whole original archived byte-identical,
+        and --check clean on IDENTITY. A genuine own-text tail and a
+        custom head stay whole (i2/i3)."""
+        old_shared = ("## OLD SHARED RULE v1\n\nOld shared paragraph one.\n\n"
+                      "## OLD SHARED RULE v2\n\nOld shared paragraph two.\n")
+        marker = ("<!-- PRESERVED FROM %s AGENTS.md "
+                  "(unification 20260101T000000Z) blocks=abc123 -->\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            box = Box(Path(tmp) / "box")
+            head_ws = box.root / "departments" / "marketing-growth"
+            head_ws.mkdir(parents=True)
+            (head_ws / "IDENTITY.md").write_text(
+                "# Head\n\nUnique persona line HEAD-111.\n\n"
+                + (marker % "marketing-growth") + (old_shared * 40) + "\n",
+                encoding="utf-8")
+            (head_ws / "AGENTS.md.bak-unify-20260101-000000").write_text(
+                old_shared, encoding="utf-8")
+            head_original = (head_ws / "IDENTITY.md").read_bytes()
+            box.add_agent("dept-marketing-growth", workspace=head_ws)
+
+            kept_ws = box.root / "departments" / "creative-media" / "presentations"
+            kept_ws.mkdir(parents=True)
+            (kept_ws / "IDENTITY.md").write_text(
+                "# Pres\n\nUnique persona line KEPT-222.\n\n"
+                + (marker % "presentations") + (old_shared * 30) + "\n",
+                encoding="utf-8")
+            (kept_ws / "AGENTS.md.bak-unify-20260101-000000").write_text(
+                old_shared, encoding="utf-8")
+            kept_original = (kept_ws / "IDENTITY.md").read_bytes()
+            box.add_agent("dept-presentations", workspace=kept_ws)
+
+            result = box.run("--apply")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            for ws, original, line in (
+                    (head_ws, head_original, "Unique persona line HEAD-111."),
+                    (kept_ws, kept_original, "Unique persona line KEPT-222.")):
+                after = (ws / "IDENTITY.md").read_text(encoding="utf-8")
+                self.assertLessEqual(len(after), 1200)
+                self.assertIn(line, after)
+                self.assertNotIn("<!-- PRESERVED FROM", after)
+                self.assertNotIn("Old shared paragraph", after)
+                receipt = json.loads(
+                    (box.root / ".core-files.receipt.json").read_text())
+                row = receipt["files"][str(ws / "IDENTITY.md")]
+                self.assertEqual(Path(row["archive"]).read_bytes(), original,
+                                 "archive holds the whole original byte for byte")
+            check = box.run("--check", "--json")
+            data = json_body(check.stdout)
+            ident = [r for r in data["rows"] if r["file"] == "IDENTITY.md"]
+            self.assertTrue(all(r["state"] == "OK" for r in ident),
+                            "every IDENTITY.md at or under the limit after apply")
+            # Second apply changes nothing.
+            first = (kept_ws / "IDENTITY.md").read_bytes()
+            self.assertEqual(box.run("--apply").returncode, 0)
+            self.assertEqual((kept_ws / "IDENTITY.md").read_bytes(), first)
+            # Rollback restores both originals byte for byte.
+            self.assertEqual(box.run("--rollback").returncode, 0)
+            self.assertEqual((head_ws / "IDENTITY.md").read_bytes(), head_original)
+            self.assertEqual((kept_ws / "IDENTITY.md").read_bytes(), kept_original)
+
+    def test_p1_own_text_preserved_tail_is_never_cut(self):
+        """A PRESERVED tail carrying genuine own text (no archived block,
+        not wholly today's shared blocks) stays whole even over the limit."""
+        with tempfile.TemporaryDirectory() as tmp:
+            box = Box(Path(tmp) / "box")
+            ws = box.root / "departments" / "marketing-growth"
+            ws.mkdir(parents=True)
+            own_tail = "\n\n".join(
+                "Unique persona passage number %d." % i for i in range(60))
+            (ws / "IDENTITY.md").write_text(
+                "# Head\n\n<!-- PRESERVED FROM marketing-growth AGENTS.md "
+                "(unification 20260101T000000Z) blocks=abc123 -->\n"
+                + own_tail + "\n", encoding="utf-8")
+            original = (ws / "IDENTITY.md").read_bytes()
+            box.add_agent("dept-marketing-growth", workspace=ws)
+            self.assertEqual(box.run("--apply").returncode, 0)
+            after = (ws / "IDENTITY.md").read_text(encoding="utf-8")
+            self.assertIn("Unique persona passage number 59.", after)
+            self.assertIn("<!-- PRESERVED FROM", after)
+            check = box.run("--check")
+            self.assertIn("OVER (own text", check.stdout)
+
     def test_a_clean_file_is_never_renormalised(self):
         """A real defect measured on three operator-Mac IDENTITY files: a second
         --apply rewrote 12 bytes per extra blank line (363,396 -> 363,384)."""

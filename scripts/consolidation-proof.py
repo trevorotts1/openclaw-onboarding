@@ -1561,12 +1561,17 @@ def check_stability(before, results, state):
         results.append(Result("F1", "stability", "unread",
                               "openclaw.json unread, so no own file can be named"))
     else:
-        over = [(aid, name, n, limit) for (aid, name, n, limit) in lengths if n > limit]
+        over = [row for row in lengths if row[2] > row[3]]
         if over:
+            parts = []
+            for aid, name, n, limit, own in over[:6]:
+                part = "%s/%s %d>%d" % (aid, name, n, limit)
+                if own is not None:
+                    part += " (own text %d)" % own
+                parts.append(part)
             results.append(Result("F1", "stability", "fail",
                                   "%d own file(s) over the limit: %s"
-                                  % (len(over), "; ".join(
-                                      "%s/%s %d>%d" % row for row in over[:6]))))
+                                  % (len(over), "; ".join(parts))))
         else:
             results.append(Result("F1", "stability", "pass",
                                   "%d own file(s), every one within its limit" % len(lengths)))
@@ -1795,9 +1800,40 @@ def entry_workspace(entry, agent_id):
 
 LIMITS = {"IDENTITY.md": 1200, "SOUL.md": 1800}
 
+CEO_RULE_REGION = re.compile(
+    r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
+    re.S)
+ROLE_CARD_BEGIN = "<!-- CORE-FILES:BEGIN ROLE-CARD -->"
+ROLE_CARD_END = "<!-- CORE-FILES:END ROLE-CARD -->"
+
+
+def own_text_size(text):
+    """Length outside core_files' own generated role-card span (P1 semantics).
+
+    core_files --apply archives the whole file, strips only shared-file
+    blocks, and keeps own text whole even when it stays over --check's
+    limit. The F1 verdict still uses whole-file size; this only classifies
+    how much of an over-limit IDENTITY.md is text no shrink may cut.
+    """
+    start = text.find(ROLE_CARD_BEGIN)
+    stop = text.find(ROLE_CARD_END, start) if start >= 0 else -1
+    if start < 0 or stop < 0:
+        return len(text.strip())
+    return len((text[:start] + text[stop + len(ROLE_CARD_END):]).strip())
+
+
+def measured_size(agent_id, name, text):
+    """F1 size under core_files rules: CEO SOUL excludes its rule block."""
+    if agent_id == "main" and name == "SOUL.md":
+        return len(CEO_RULE_REGION.sub("", text))
+    return len(text)
+
 
 def own_file_lengths(cfg, table):
-    """[(agent_id, file, size, limit)] for the CEO, every head and General."""
+    """[(agent_id, file, measured_size, limit, own_text_size_or_None)].
+
+    Measured size matches core_files size_of; the own-text figure is
+    classification only and never passes an over-limit file."""
     if not isinstance(cfg, dict):
         return None
     live = []
@@ -1820,15 +1856,15 @@ def own_file_lengths(cfg, table):
             if not path.is_file():
                 continue
             try:
-                size = len(path.read_text(encoding="utf-8", errors="replace"))
+                text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             this_limit = limit
             if name == "SOUL.md" and agent_id == "main":
-                # CEO SOUL: 3,000 outside its CEO rule block. Measured on the
-                # whole file, a stricter reading.
                 this_limit = 3000
-            out.append((agent_id, name, size, this_limit))
+            out.append((agent_id, name, measured_size(agent_id, name, text),
+                        this_limit,
+                        own_text_size(text) if name == "IDENTITY.md" else None))
     return out
 
 
@@ -2533,8 +2569,17 @@ def check_agents(before, results, state):
                                status.get("receipt_phase") or "none",
                                status.get("receipt_completed"),
                                status.get("status") or "none"))
-        if status.get("would_add"):
-            problems.append("would_add=%d" % len(status["would_add"]))
+        # C4: plan_add proposes custom heads the roster deliberately keeps
+        # out of expected_agents until live (core_roster: a custom head
+        # joins expected only once live). Counting those phantoms made A1
+        # fail a box the converter itself reports consolidated with
+        # live == expected. A would_add id inside expected is real work
+        # (A2 also fails then); outside expected it is converter plan noise.
+        _exp = {str(x).lower() for x in (status.get("expected_agents") or [])}
+        _real_adds = [a for a in (status.get("would_add") or [])
+                      if not _exp or str(a).lower() in _exp]
+        if _real_adds:
+            problems.append("would_add=%d" % len(_real_adds))
         if status.get("retire_partial"):
             problems.append("retire_partial set")
         _pend = status.get("pending")
