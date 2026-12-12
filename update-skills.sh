@@ -4902,6 +4902,43 @@ PYEOF
   return 0
 }
 
+# _oc_already_converted: "yes" when the converter already finished on this
+# box -- build-state marker rosterModel=core-v1 + coreCompanyPhase=retired
+# AND receipt completed=true (both written by the converter itself at the
+# end of a successful convert; no new marker invented here). Prints "no"
+# otherwise, "unknown" when the state cannot be read. Fable F2 (plan item
+# 2): consolidation is a one-time migration; on a converted box every
+# later run skips the converter entirely, so pass 2 on a converted box
+# changes nothing (no re-plan, no snapshot, no heal writes).
+_oc_already_converted() {
+  local py out rc
+  command -v python3 >/dev/null 2>&1 || { printf 'unknown'; return 0; }
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-already-converted.XXXXXX")" || { printf 'unknown'; return 0; }
+  cat > "$py" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+def load(p):
+    try:
+        with open(p, encoding='utf-8') as fh:
+            v = json.load(fh)
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+rec = load(os.path.join(root, 'workspace', '.core-company-convert.receipt.json'))
+st = load(os.path.join(root, 'workspace', '.workforce-build-state.json'))
+done = (st.get('rosterModel') == 'core-v1'
+        and str(st.get('coreCompanyPhase') or '') == 'retired'
+        and rec.get('completed') is True)
+print('yes' if done else 'no')
+PYEOF
+  rc=0
+  out="$(_OC_ROOT_DIR="$(_oc_root_dir)" python3 "$py" "$(_oc_root_dir)" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then printf 'unknown'; return 0; fi
+  printf '%s' "$out"
+  return 0
+}
+
 # _oc_strip_journal_deleted <openclaw.json>: remove any agents.entries key /
 # agents.list id the deletion journal marks deleted (C2 (b)). NEVER re-adds.
 # Atomic same-dir write, mode preserved, backup kept next to the config.
@@ -6817,6 +6854,15 @@ oc_dec8_core_company_step() {
     return 0
   fi
   command -v python3 >/dev/null 2>&1 || { oc_dec8_step core-company missing "no python3"; return 0; }
+  # Fable F2: converted marker + completed receipt = consolidation done;
+  # skip before the gateway probe and the plan run alike (zero writes).
+  if declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _OC_CC_STATUS="consolidated"
+    oc_dec8_step core-company consolidated "already converted (marker core-v1/retired + receipt completed); skipped"
+    oc_dec8_core_company_notice_once
+    return 0
+  fi
   if ! oc_dec8_gateway_up; then
     oc_dec8_step core-company gateway-stopped "gateway not answering; nothing changed"
     return 0
@@ -7685,6 +7731,17 @@ oc_convert_core_company() {
     [ -n "$cand" ] && [ -f "$cand" ] && { py="$cand"; break; }
   done
   [ -n "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+
+  # Fable F2: already-converted boxes skip consolidation entirely -- no
+  # plan run, no snapshot, no convert. The marker is the converter's own
+  # (core-v1/retired + receipt completed). check mode still plans, so a
+  # human asking for the plan gets the plan.
+  if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _OC_CC_STATUS="consolidated"
+    echo "  [core-company] already consolidated (converter marker + completed receipt) -- consolidation skipped"
+    return 0
+  fi
 
   # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
   # a line the tool does not print is "failed" (a missing word is never a pass).

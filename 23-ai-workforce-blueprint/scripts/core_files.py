@@ -448,6 +448,71 @@ def strip_preserved_tail(text, shared, archived_blocks):
     return (body + "\n" if body else ""), len(blocks_of(tail))
 
 
+PRESERVED_BLOCKS = re.compile(r"blocks=([0-9a-f,]+)")
+
+
+def verified_preserved_tail(text):
+    """(head, tail) when every PRESERVED segment is provably an old append.
+
+    The pre-A15 writer hashed each appended block (sha256 of the stripped
+    block, first 16 hex) into its ``blocks=`` marker list. A segment counts
+    as appended only when every block under its marker hashes into that
+    segment's own list. Fable F2 (2026-12-12): grown boxes carry such tails
+    whose blocks match neither today's shared set nor surviving .bak-unify
+    siblings (pruned to 3), so the shared/archived rules alone stay over
+    forever. A fake or bare marker, or any unverified block, returns the
+    text whole -- own text is never cut on a guess.
+    """
+    first = PRESERVED_MARKER.search(str(text))
+    if not first:
+        return text, ""
+    segments = list(PRESERVED_MARKER.finditer(str(text)))
+    for pos, marker in enumerate(segments):
+        listed = PRESERVED_BLOCKS.search(marker.group(0))
+        if not listed:
+            return text, ""
+        allowed = set(listed.group(1).split(","))
+        if not allowed:
+            return text, ""
+        stop = (segments[pos + 1].start() if pos + 1 < len(segments)
+                else len(text))
+        for block in blocks_of(text[marker.end():stop]):
+            if not block.strip():
+                continue
+            digest = hashlib.sha256(
+                block.strip().encode("utf-8")).hexdigest()[:16]
+            if digest not in allowed:
+                return text, ""
+    return text[:first.start()], text[first.start():]
+
+
+def move_verified_tail(text, ws, stamp):
+    """Cut a verified append tail to a reference file beside the agent.
+
+    Returns the reference path when a tail was moved, else None. ``text``
+    is the in-memory candidate (shared blocks already removed in memory);
+    the caller still cuts from that same candidate, so the bytes moved
+    are exactly the bytes the cut removes. The whole original is already
+    archived byte-for-byte by _archive_one before any write, so nothing
+    is lost either way.
+    """
+    _head, tail = verified_preserved_tail(text)
+    if not tail:
+        return None
+    archive_dir = Path(ws) / "identity-archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    target = archive_dir / ("PRESERVED-tail.%s.md" % stamp)
+    n = 1
+    while target.exists() and target.read_bytes() != tail.encode("utf-8"):
+        target = archive_dir / ("PRESERVED-tail.%s-%d.md" % (stamp, n))
+        n += 1
+    if not target.exists():
+        target.write_bytes(tail.encode("utf-8"))
+        if target.read_bytes() != tail.encode("utf-8"):
+            raise Failed("reference copy is not byte-identical: %s" % target)
+    return target
+
+
 def archived_block_set(workspace):
     """Blocks of this workspace's ``.bak-unify-<ts>`` siblings: the older
     divergent shared copies the box itself kept. Only archival files named
@@ -1293,6 +1358,16 @@ def run_apply(args):
                 continue
             stripped, _removed = remove_shared_blocks(text, shared)
             stripped = dedupe_marker_blocks(stripped)
+            # Fable F2: a hash-verified append tail moves to a reference
+            # file beside the agent (no loss) before the shared/archived
+            # rules run; unverified tails stay whole.
+            _moved_tail = None
+            _vhead, _vtail = verified_preserved_tail(stripped)
+            if _vtail and len(text) > IDENTITY_LIMIT:
+                _moved_tail = move_verified_tail(stripped, ws, stamp)
+                if _moved_tail is not None:
+                    _body = _vhead.rstrip("\n")
+                    stripped = (_body + "\n" if _body else "")
             stripped, _dropped = strip_preserved_tail(
                 stripped, shared, archived_block_set(ws))
             if stripped == text:
@@ -1301,6 +1376,8 @@ def run_apply(args):
             receipt["files"][str(identity)] = {
                 "archive": str(archive), "sha256": digest,
                 "size_before": len(original), "size_after": len(stripped)}
+            if _moved_tail is not None:
+                receipt["files"][str(identity)]["preserved_tail"] = str(_moved_tail)
             identity.write_text(stripped, encoding="utf-8")
             if identity.read_bytes() != stripped.encode("utf-8"):
                 identity.write_bytes(original)
@@ -1338,6 +1415,16 @@ def run_apply(args):
             # first PRESERVED marker) BEFORE the role card is put back, so
             # the card never sits inside the cut span. The whole original
             # is archived below before any write.
+            # Fable F2: hash-verified append tail -> reference file beside
+            # the agent first (no loss); the shared/archived rule below
+            # still governs unverified tails exactly as before.
+            _moved_tail = None
+            _vhead, _vtail = verified_preserved_tail(stripped)
+            if _vtail and len(text) > IDENTITY_LIMIT:
+                _moved_tail = move_verified_tail(stripped, ws, stamp)
+                if _moved_tail is not None:
+                    _body = _vhead.rstrip("\n")
+                    stripped = (_body + "\n" if _body else "")
             stripped, _dropped = strip_preserved_tail(
                 stripped, shared, archived_block_set(ws))
             updated = put_section(stripped, workspace_card)
@@ -1362,6 +1449,8 @@ def run_apply(args):
                                                    "sha256": digest,
                                                    "size_before": len(original),
                                                    "size_after": after}
+                if _moved_tail is not None:
+                    receipt["files"][str(identity)]["preserved_tail"] = str(_moved_tail)
                 identity.write_text(updated, encoding="utf-8")
                 if identity.read_bytes() != updated.encode("utf-8"):
                     identity.write_bytes(original)
