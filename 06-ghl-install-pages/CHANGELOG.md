@@ -1,3 +1,7 @@
+## [v27.1.117] - 2026-12-12 - install QC no longer dirties the skill tree (pass-2 drift loop)
+
+- `qc-ghl-install-pages.sh` ran pytest inside the installed skill dir during the updater verification gate; pytest wrote `.pytest_cache/` into the hashed tree, so every next roll's CONTENT RECHECK reported `06-ghl-install-pages` DRIFTED, re-copied the skill, and QC recreated the cache — loop every run (final2 Mac pass 2). The QC pytest calls now pass `-p no:cacheprovider`, and `scripts/skill-content-hash.sh` excludes `*/.pytest_cache/*` on both sides (same class as `*/__pycache__/*` and `*/working/*`). Shipped content stays fully hashed; tamper still detected. Repo-locked version markers (`skill-version.txt`, `SKILL.md`) unchanged — batch merger owns the onboarding version bump.
+
 ## [v27.1.116] - 2026-12-07 - the maintenance-cron installers read a full cron list on Docker boxes
 
 - On Docker client boxes `openclaw cron list --all --json` is over 200 KB. The four maintenance-cron installers, `lib-cron-presence.sh` and `check-agent-browser-reaper-schedule.sh` handed that JSON to Python in an environment variable, and Linux refuses one environment string over 128 KB ("Argument list too long"). Every job read as unknown, the aggregate installer exited 3, and the roll withheld the skill's sentinel on every roll. The list now travels on file descriptor 3. No schedule or behaviour change otherwise.
