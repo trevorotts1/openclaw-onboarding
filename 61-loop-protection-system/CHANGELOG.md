@@ -3,6 +3,18 @@
 All notable changes to this skill. The skill versions independently of the repo
 line (its own `skill-version.txt`), like Skill 60.
 
+## [1.1.7] - 2026-12-11
+
+- **Cron cadence bound now honors day/month fields (RR-261210-015, RR-261211-032 landed).**
+  `fires_per_day_bound()` read only minute×hour, so `0 3 * * 0` (weekly) and
+  `0 5 1 * *` (monthly) both returned 1.0/day and the D4 silence test alarmed at
+  2×24h on healthy jobs. Rescue Rangers patched the installed file on boxes twice
+  (backups `loop_common.py.bak-RR-261210-015-…`, `…bak-rr-261211-032-…`); the patch
+  now lives in the repo. Restricted dom/dow/mon scale the per-day rate by the
+  classic-cron day fraction (OR semantics when both day fields restricted, an
+  upper bound); open fields keep the pre-fix value byte-identical for
+  daily/sub-daily crons.
+
 ## [1.1.6] - 2026-12-09
 
 - **D4 gains the UNDER-FIRE face (LP-D4): a dead loop now alarms.** Order R4 ("the process never stops"). Every
