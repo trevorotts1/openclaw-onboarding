@@ -128,10 +128,10 @@ CAUSE = {
             "shared file's unique blocks into that agent's own IDENTITY.md; ROW A15 "
             "archives them to identity-archive/PRESERVED.<stamp>.md instead",
     "rule": "repo AGENTS.md rule N29",
-    "update-skills.sh": "shared-files PRESERVE block, lines 3500-3606 "
+    "update-skills.sh": "shared-files PRESERVE block, lines 3704-3818 "
                         "(it used to append '<!-- PRESERVED FROM ... -->' to IDENTITY.md; "
                         "ROW A15 makes it archive to identity-archive/PRESERVED.<stamp>.md instead)",
-    "install.sh": "the same block, lines 3034-3117 (fixed the same way by ROW A15)",
+    "install.sh": "the same block, lines 3226-3317 (fixed the same way by ROW A15)",
     "measured_operator_mac": "dept-ai-ceo/IDENTITY.md: 386,546 characters; 13 PRESERVED "
                              "markers; 384,451 characters follow the first one",
 }
@@ -377,6 +377,97 @@ def remove_shared_blocks(text, shared):
     if not removed:
         return text, 0
     return "\n\n".join(kept) + ("\n" if kept else ""), removed
+
+
+# FINAL P1: an OLDER copy of a shared file appended into IDENTITY.md by a
+# pre-A15 updater roll. The append block is the only provenance ever recorded;
+# everything from the first PRESERVED marker to EOF is that appended copy
+# (ROW A15: the real own identity sits above it). Written shapes, both from
+# the updater's own code: the live marker carries ``blocks=<hash>`` (the
+# pre-A15 writer hashed only blocks not already in the THEN canonical file,
+# so OLDER shared blocks sit here verbatim, unmatchable against TODAY's
+# shared set), and a bare marker with no hash list. A tail whose blocks are
+# byte-identical to TODAY's shared set is the plain-copy shape ROW A15
+# measured (one 127,000-character append per roll) and needs no marker rule:
+# remove_shared_blocks already drops those blocks, marker line included.
+PRESERVED_MARKER = re.compile(r"^[ \t]*<!-- PRESERVED FROM [^\n]*-->[ \t]*$", re.M)
+
+
+def preserved_tail(text, shared):
+    """(head, tail) split at the first PRESERVED marker, or (text, "").
+
+    The tail is returned only when it carries older shared text: blocks
+    byte-identical to a block in a ``.bak-unify-<ts>`` sibling (a divergent
+    shared copy this box backed up before overwriting it with canonical --
+    the exact bytes the old writer appended from), or when the file is
+    over the identity limit and every non-blank block of the tail is
+    byte-identical to a block in TODAY's shared set. Anything else is the
+    agent's own text: the file is returned whole, so nothing is ever cut
+    on a guess.
+    """
+    match = PRESERVED_MARKER.search(str(text))
+    if not match:
+        return text, ""
+    head, tail = text[:match.start()], text[match.start():]
+    blocks = [b.strip() for b in blocks_of(tail) if b.strip()]
+    if not blocks:
+        return text, ""
+    if any(block in shared for block in blocks):
+        return head, tail
+    if len(text) <= IDENTITY_LIMIT:
+        return text, ""
+    non_shared = [b for b in blocks if b not in shared]
+    if non_shared and all(b in shared for b in non_shared):
+        return head, tail
+    return text, ""
+
+
+def strip_preserved_tail(text, shared, archived_blocks):
+    """Head before the first PRESERVED marker, when the tail is an older
+    shared copy. ``shared`` is today's canonical block set; ``archived_blocks``
+    is the set from this workspace's .bak-unify siblings. The tail goes only
+    when a non-marker block is byte-identical to an archived (older) block,
+    or -- over the limit -- when every tail block is in today's set. Nothing
+    removed means the input back byte for byte."""
+    match = PRESERVED_MARKER.search(str(text))
+    if not match:
+        return text, 0
+    head, tail = text[:match.start()], text[match.start():]
+    blocks = [b.strip() for b in blocks_of(tail)
+              if b.strip() and not PRESERVED_MARKER.fullmatch(b.strip())]
+    if not blocks:
+        return text, 0
+    older = set(archived_blocks)
+    if any(block in older for block in blocks):
+        pass
+    elif len(text) > IDENTITY_LIMIT and all(block in shared for block in blocks):
+        pass
+    else:
+        return text, 0
+    body = head.rstrip("\n")
+    return (body + "\n" if body else ""), len(blocks_of(tail))
+
+
+def archived_block_set(workspace):
+    """Blocks of this workspace's ``.bak-unify-<ts>`` siblings: the older
+    divergent shared copies the box itself kept. Only archival files named
+    <SHARED>.bak-unify-<digits>-<digits> count; a live shared file never
+    matches that shape."""
+    out = set()
+    workspace = Path(workspace)
+    if not workspace.is_dir():
+        return out
+    pattern = re.compile(r"^(?:AGENTS|TOOLS|USER)\.md\.bak-unify-\d{8}-\d{6}(?:-\d+)?$")
+    for path in sorted(workspace.glob("*.bak-unify-*")):
+        if not pattern.match(path.name) or not path.is_file():
+            continue
+        text = read_text(path)
+        if text is None:
+            continue
+        for block in blocks_of(text):
+            if block.strip():
+                out.add(block.strip())
+    return out
 
 
 def dedupe_marker_blocks(text):
@@ -774,7 +865,15 @@ def measure_agent(agent_id, kind, dept, workspace, shared):
                "path": str(path)}
         if state == "OVER" and name == "IDENTITY.md":
             # How much of it is the agent's own text: what --apply can never cut.
-            row["own_text"] = len(own_text_of(text))
+            # FINAL P1: a tail that is only older shared copies is not own
+            # text -- report it apart, so --check never calls it persona loss.
+            own_text = own_text_of(text)
+            row["own_text"] = len(own_text)
+            _head, _tail = preserved_tail(
+                text, set(shared) | archived_block_set(workspace))
+            if _tail:
+                row["preserved_tail_chars"] = len(_tail.strip())
+                row["own_text"] = len(_head.strip())
         rows.append(row)
     return rows, over, missing
 
@@ -1165,9 +1264,53 @@ def run_apply(args):
     changes.extend(chain_changes)
 
     # Own files. Only the CEO, each head and General are ever changed.
+    # FINAL P1: KEPT_THREE are kept non-head agents inside expected_agents
+    # (core_roster ``kept``, kind agent, reason kept by name) -- their
+    # bloated IDENTITY files are covered too, under strip-only rules.
+    # Operator desk is excluded below by id and by folder, always.
+    kept_ids = {row.get("id") for row in (plan.get("kept") or ())
+                if isinstance(row, dict) and row.get("kind") == "agent"
+                and row.get("reason") == "kept by name"}
     for agent_id in sorted(kinds):
         kind, head, entry = kinds[agent_id]
         if kind not in ("ceo", "head"):
+            # FINAL P1 strip-only pass for kept non-head agents (below the
+            # head loop's shared-workspace guard); custom/other/desk never.
+            if kind != "other" or agent_id not in kept_ids:
+                continue
+            ws = workspace_of(entry)
+            if ws is None or _roster().is_operator_desk(agent_id) \
+                    or is_desk_folder(ws):
+                continue
+            if str(ws) in shared_workspaces_of(live):
+                continue
+            identity = ws / "IDENTITY.md"
+            if not identity.is_file():
+                continue
+            original = identity.read_bytes()
+            text = original.decode("utf-8", "replace")
+            if len(text) <= IDENTITY_LIMIT:
+                continue
+            stripped, _removed = remove_shared_blocks(text, shared)
+            stripped = dedupe_marker_blocks(stripped)
+            stripped, _dropped = strip_preserved_tail(
+                stripped, shared, archived_block_set(ws))
+            if stripped == text:
+                continue
+            archive, digest = _archive_one(identity, ws, stamp)
+            receipt["files"][str(identity)] = {
+                "archive": str(archive), "sha256": digest,
+                "size_before": len(original), "size_after": len(stripped)}
+            identity.write_text(stripped, encoding="utf-8")
+            if identity.read_bytes() != stripped.encode("utf-8"):
+                identity.write_bytes(original)
+                raise Failed("write could not be verified: %s" % identity)
+            changes.append({"agent": agent_id, "file": "IDENTITY.md",
+                            "action": "shrunk-kept",
+                            "size_before": len(text),
+                            "size_after": len(stripped),
+                            "over_own_text": len(stripped) > IDENTITY_LIMIT,
+                            "own_text": len(own_text_of(stripped))})
             continue
         ws = workspace_of(entry)
         if ws is None:
@@ -1191,6 +1334,12 @@ def run_apply(args):
             size = size_of(kind, "IDENTITY.md", text)
             stripped, _removed = remove_shared_blocks(text, shared)
             stripped = dedupe_marker_blocks(stripped)
+            # FINAL P1: drop an appended older-shared-copy tail (from the
+            # first PRESERVED marker) BEFORE the role card is put back, so
+            # the card never sits inside the cut span. The whole original
+            # is archived below before any write.
+            stripped, _dropped = strip_preserved_tail(
+                stripped, shared, archived_block_set(ws))
             updated = put_section(stripped, workspace_card)
             own = own_text_of(updated)
             after = len(updated)

@@ -37,6 +37,19 @@ OPENMONTAGE_PINNED_SHA="${OPENCLAW_OPENMONTAGE_SHA:-ce11f6a24f5c92e97d1461ffe1cd
 # are missing AND this box cannot install them (Linux; no apt-get, or no rights to run it,
 # or apt-get update itself fails, e.g. a container). Exit 1 in every other case, so a real
 # failure on a box that CAN install them is still a failure.
+# M5 (rerun4 item 3): a container whose apt network is OFFLINE (Monique:
+# "apt-get update offline in container") is the same platform limitation,
+# not a transient mirror blip: the box has no apt network by construction
+# and every roll would retry and fail forever. Container shape is proven
+# structurally (/.dockerenv, /run/.containerenv, or the /data/.openclaw
+# container root) -- never guessed from the apt error alone. Bare metal
+# keeps the honest rule: a transient apt failure stays a real failure (1).
+skill47_in_container() {
+  [ -f /.dockerenv ] && return 0
+  [ -f /run/.containerenv ] && return 0
+  [ -d /data/.openclaw ] && return 0
+  return 1
+}
 skill47_render_libs_not_installable_here() {
   [ "$(uname -s 2>/dev/null)" = "Linux" ] || return 1
   # libasound is the library the live container lacked; if it is present the cause is something else.
@@ -51,6 +64,11 @@ skill47_render_libs_not_installable_here() {
   # The package lists must be refreshable. A DETERMINISTIC refusal (no rights / cannot lock) means
   # nothing can ever be installed here. Any other failure (mirror down, DNS, timeout) is TRANSIENT:
   # retry, and if it still fails report a normal failure (return 1) -- never a permanent limitation.
+  # EXCEPTION (M5): inside a container (structural proof above) a repeated
+  # apt-get update failure is the container's permanent offline shape, so
+  # the retries still run (a slow-starting network gets its chance) and
+  # only then is it classified a limitation. Off-container, identical
+  # output stays a transient failure (return 1 below).
   local _try _out
   for _try in 1 2 3; do
     if _out="$($_sudo apt-get update -y 2>&1)"; then return 1; fi
@@ -59,6 +77,7 @@ skill47_render_libs_not_installable_here() {
     esac
     [ "$_try" -lt 3 ] && sleep "${SKILL47_APT_RETRY_SLEEP:-5}"
   done
+  if skill47_in_container; then return 0; fi
   return 1
 }
 # <<< SKILL47-PLATFORM-LIMIT-END
@@ -169,7 +188,7 @@ else
       # of that succeeded. Any other failure still exits non-zero.
       RENDER_LIMITATION=1
       yellow "Skill 47 is NOT fully installed: the headless-Chromium system libraries cannot be installed on this box"
-      yellow "(Linux without apt rights, e.g. a container: apt-get update/install is not possible here)."
+      yellow "(Linux without apt rights or with apt offline, e.g. a Docker container: apt-get update/install is not possible here -- skip-with-warning, not a failure)."
       yellow "The Remotion / HyperFrames render paths will NOT work on this box. This is a platform limitation,"
       yellow "not a failed install. Steps 4-8 (Kie adapters, manifest, .env, budget cap, routing, QC) still run."
       yellow "To enable renders: build the image with the libraries (see Dockerfile) or run install.sh on a box with apt rights."

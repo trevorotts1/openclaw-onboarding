@@ -167,7 +167,16 @@ class G8PhantomHeads(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, out)
         self.assertIn("STATUS=consolidated", out)
         self.assertNotIn("head folder missing: dept-daily-briefings", out)
-        self.assertEqual(tree_hashes(folder), before, "real custom folder modified")
+        # C1F: a registered phantom's folder gains the head's own
+        # SOUL/MEMORY; every pre-existing client file stays byte-identical.
+        after = tree_hashes(folder)
+        for rel, digest in before.items():
+            if rel in ("SOUL.md", "MEMORY.md", "IDENTITY.md"):
+                continue
+            self.assertEqual(after.get(rel), digest,
+                             "client file changed: %s" % rel)
+        self.assertTrue((folder / "SOUL.md").is_file())
+        self.assertTrue((folder / "MEMORY.md").is_file())
         entries = json.loads((Path(root) / "openclaw.json").read_text())["agents"]["entries"]
         self.assertNotIn("dept-no-custom-teams", entries,
                          "placeholder phantom must be dropped, never re-registered")

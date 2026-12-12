@@ -64,16 +64,59 @@ def head_display_name(label, given_name=None):
 def department_table():
     return json.loads(GROUPS_JSON.read_text(encoding="utf-8"))
 
-def library(dept):
-    """Every specialty the department owns, in one list."""
-    names = []
+def library(dept, dept_dir=None):
+    """Every specialty folder the box actually has, in one list.
+
+    P4: the generic ``department-groups.json`` union named folders the box
+    never had (``accounting`` for finance-legal) and missed real ones
+    (``billing``, ``legal-compliance``; every custom department). When
+    ``dept_dir`` (the head's own department folder) exists on disk, the
+    list is its real child folders: shipped names first in table order,
+    then remaining real folders sorted -- custom departments included,
+    named by no shipped row. Director (``00-director-of-*``) and
+    ``identity-archive`` folders are not library entries. With no
+    directory on disk the table union stands, so a fresh build that has
+    not laid its folders yet still renders its planned list.
+    ``aliases`` in the table maps a real folder to its shipped name
+    (``billing`` -> ``billing-finance``); the real folder name wins on
+    disk, so the alias is only a fallback key, never printed.
+    """
+    shipped = []
     for key in ("specialties", "industry", "library_only", "compatibility"):
         for name in dept.get(key) or ():
-            if str(name) not in names:
-                names.append(str(name))
+            if str(name) not in shipped:
+                shipped.append(str(name))
+    if dept_dir is None:
+        return shipped
+    root = Path(dept_dir)
+    if not root.is_dir():
+        return shipped
+    try:
+        physical = sorted(
+            entry.name for entry in root.iterdir()
+            if entry.is_dir() and not entry.name.startswith(".")
+            and not entry.name.startswith("00-director-of-")
+            and entry.name != "identity-archive")
+    except OSError:
+        return shipped
+    if not physical:
+        return shipped
+    aliases = {}
+    try:
+        table = department_table()
+        if isinstance(table, dict):
+            aliases = {str(k): str(v) for k, v in (table.get("aliases") or {}).items()}
+    except (OSError, ValueError):
+        pass
+    present = set(physical)
+    names = [name for name in shipped if name in present]
+    for alias, shipped_name in aliases.items():
+        if shipped_name in present and alias not in names and shipped_name not in names:
+            names.append(shipped_name)
+    names.extend(name for name in physical if name not in names)
     return names
 
-def render_identity(display_name, dept, company="the company"):
+def render_identity(display_name, dept, company="the company", dept_dir=None):
     """Fable 12.2: who I am. First line is the roster name."""
     lines = [
         "# %s" % display_name,
@@ -82,7 +125,7 @@ def render_identity(display_name, dept, company="the company"):
         % (str(dept.get("label") or dept.get("id") or "").strip(), company),
         "",
         "I own: %s." % str(dept.get("charter") or "").strip(),
-        "My library: %s." % (", ".join(library(dept)) or "none yet"),
+        "My library: %s." % (", ".join(library(dept, dept_dir)) or "none yet"),
         "My line: %s." % str(dept.get("boundary") or "").strip(),
         "",
         "I do not: start work that has no task card. Guess when there is no procedure.",
@@ -119,7 +162,7 @@ def render_head_soul(display_name, dept, owner_goal=None):
 def render_memory_index(dept, dept_dir):
     """A new head's MEMORY.md: an index, not a copy (13.5)."""
     rows = []
-    for name in library(dept):
+    for name in library(dept, dept_dir):
         path = Path(dept_dir) / name / "MEMORY.md"
         if path.is_file():
             stat = path.stat()
@@ -249,7 +292,7 @@ def head_files(dept, dept_dir, display_name, owner_goal=None):
     dept_dir = Path(dept_dir)
     return [
         (dept_dir / "IDENTITY.md", IDENTITY_BLOCK,
-         render_identity(display_name, dept), IDENTITY_LIMIT),
+         render_identity(display_name, dept, dept_dir=dept_dir), IDENTITY_LIMIT),
         (dept_dir / "SOUL.md", SOUL_BLOCK,
          render_head_soul(display_name, dept, owner_goal), HEAD_SOUL_LIMIT),
         (dept_dir / "MEMORY.md", MEMORY_BLOCK,
