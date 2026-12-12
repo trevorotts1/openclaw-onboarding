@@ -7687,7 +7687,11 @@ _oc_proof_snapshot_before_convert() {
   elif [ -d /data/.openclaw ]; then _root="/data/.openclaw"
   else _root="$HOME/.openclaw"; fi
   _dir="$_root/state-snapshots"
-  _out="$_dir/consolidation-before-$(date -u +%Y%m%d).json"
+  # C2R: a roll passes its tag (status-<tag> names the job). Snapshot under
+  # that tag so PROOFVERIFY/box-done find consolidation-before-<tag>.json.
+  # ponytail: env tag only; date-name fallback stays for manual updater runs.
+  # Upgrade: pass roll tag as an updater argument when env wiring breaks.
+  if [ -n "${BFR_ROLL_TAG:-}" ]; then _out="$_dir/consolidation-before-${BFR_ROLL_TAG}.json"; else _out="$_dir/consolidation-before-$(date -u +%Y%m%d).json"; fi
   _oc_proof_valid "$_out" && return 0
   command -v python3 >/dev/null 2>&1 || return 1
   for _cand in "$_root/scripts/consolidation-proof.py" \
@@ -7699,7 +7703,7 @@ _oc_proof_snapshot_before_convert() {
   [ -n "$_py" ] || return 1
   mkdir -p "$_dir" 2>/dev/null || return 1
   _rc=0
-  python3 "$_py" snapshot --out "$_out" >>"${LOG_FILE:-/dev/null}" 2>&1 || _rc=$?
+  OC_CONFIG="$_root" python3 -I "$_py" snapshot --out "$_out" >>"${LOG_FILE:-/dev/null}" 2>&1 || _rc=$?
   [ "$_rc" -eq 0 ] || return 1
   _oc_proof_valid "$_out"
 }
@@ -7744,6 +7748,16 @@ oc_convert_core_company() {
         echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- recorded failed; roll continues" >&2
         _OC_CC_STATUS="failed"
       else
+        # C2R: already consolidated still needs this roll's before snapshot
+        # or PROOFVERIFY/box-done can never bind (final3: roll snapshot at
+        # START is the only copy; a date-named updater copy never matches).
+        # ponytail: snapshot only, no convert. Upgrade: drop when roll START
+        # snapshot is proven to always land (installed-tool lag guard).
+        if declare -F _oc_proof_snapshot_before_convert >/dev/null 2>&1; then
+          if ! _oc_proof_snapshot_before_convert; then
+            oc_run_warn core-company "proof-snapshot-failed" "consolidation-proof snapshot before convert failed; convert NOT applied (verify would stay UNREAD)"
+          fi
+        fi
         echo "  [core-company] ${word}"
       fi
       return 0 ;;
