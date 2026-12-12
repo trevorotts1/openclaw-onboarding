@@ -2916,6 +2916,161 @@ PYEOF
       (cd "$_rw" 2>/dev/null && pwd -P) >> "$REG_REAL_FILE" || true
     fi
   done < "$REG_LIST_FILE"
+  # TOP1 (rerun5): a CUSTOM department folder is never a link-shared + HOTFIX-H2 at/under loop skip
+  # candidate -- its own files are the client's and are never written
+  # (backup, copy, migrate, create, prune all skipped). Detection is
+  # evidence-conservative and NARROW: only folders that resolve from an
+  # explicit build-state custom row (customDepartments / customKeeps /
+  # departments rows whose slug is outside the shipped pool read from
+  # department-groups.json) are excluded. Resolution mirrors the roster:
+  # literal, <slug>-dept, singular-dept, then a decor-stripped key match --
+  # at a departments root AND one level below it (the Mac shape
+  # leadership-planning/daily-briefing-dept). Shipped folders, shipped
+  # specialty role folders and unregistered legacy folders are untouched
+  # by this guard and keep prior sync behavior exactly. When the shipped
+  # table cannot be read, no folder is excluded here (fail-open; the
+  # converter roster guard still protects custom heads).
+  local CUSTOM_LIST_FILE
+  CUSTOM_LIST_FILE="$(mktemp 2>/dev/null || echo "/tmp/link-shared-custom-$$.txt")"
+  : > "$CUSTOM_LIST_FILE"
+  if command -v python3 >/dev/null 2>&1; then
+    LSC_CUSTOM_OUT="$CUSTOM_LIST_FILE" LSC_CANON="$CANON_REAL" LSC_OC_ROOT="$OC_ROOT" \
+    LSC_SKILLS_DIR="${SKILLS_DIR:-}" \
+    python3 -I - <<'PYEOF' || true
+import json, os, re
+def _key(name):
+    v = re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower())
+    return re.sub(r"-{2,}", "-", v.replace("_", "-")).strip("-")
+def _load_table():
+    cands = []
+    skills = os.environ.get("LSC_SKILLS_DIR", "")
+    if skills:
+        cands.append(os.path.join(skills, "23-ai-workforce-blueprint", "department-groups.json"))
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    if oc_root:
+        cands.append(os.path.join(oc_root, "skills", "23-ai-workforce-blueprint", "department-groups.json"))
+    cands.append(os.path.expanduser("~/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json"))
+    cands.append("/data/.openclaw/skills/23-ai-workforce-blueprint/department-groups.json")
+    for p in cands:
+        try:
+            data = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("departments"), dict):
+            return data
+    return None
+def _shipped_pool(table):
+    pool = set()
+    for dept_id, dept in (table.get("departments") or {}).items():
+        pool.add(_key(dept_id))
+        for k in ("specialties", "industry", "library_only", "compatibility"):
+            for n in dept.get(k) or ():
+                pool.add(_key(n))
+    for a, b in (table.get("aliases") or {}).items():
+        pool.add(_key(a)); pool.add(_key(b))
+    pool.discard("")
+    return pool
+PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
+def _load_state():
+    canon = os.environ.get("LSC_CANON", "")
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    for d in (canon, os.path.join(oc_root, "workspace") if oc_root else "", os.path.expanduser("~/.openclaw/workspace"), "/data/.openclaw/workspace"):
+        p = os.path.join(d, ".workforce-build-state.json") if d else ""
+        if p and os.path.isfile(p):
+            try:
+                data = json.load(open(p))
+            except (OSError, ValueError):
+                return {}
+            return data if isinstance(data, dict) else {}
+    return {}
+def _custom_slugs(state, pool):
+    out = set()
+    for key in ("customDepartments", "customKeeps"):
+        for item in state.get(key) or ():
+            slug = (item.get("slug") or item.get("id")) if isinstance(item, dict) else item
+            slug = str(slug or "").strip()
+            if slug and _key(slug) not in pool and _key(slug) not in PLACEHOLDER:
+                out.add(slug)
+    for row in state.get("departments") or ():
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("status", "")).lower() == "removed":
+            continue
+        slug = str(row.get("slug") or row.get("id") or "").strip()
+        if slug and _key(slug) not in pool and _key(slug) not in PLACEHOLDER:
+            out.add(slug)
+    return out
+def _resolve_folder(tree, slug):
+    if not slug or _key(slug) in PLACEHOLDER:
+        return None
+    literal = os.path.join(tree, slug)
+    if os.path.isdir(literal):
+        return literal
+    key = _key(slug)
+    cands = [os.path.join(tree, slug + "-dept")]
+    if key.endswith("s") and len(key) > 1:
+        cands.append(os.path.join(tree, key[:-1] + "-dept"))
+        cands.append(os.path.join(tree, key[:-1]))
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    targets = {key}
+    if key.endswith("s") and len(key) > 1:
+        targets.add(key[:-1])
+    try:
+        entries = sorted(os.listdir(tree))
+    except OSError:
+        return None
+    for entry in entries:
+        if _key(entry) in targets:
+            cand = os.path.join(tree, entry)
+            if os.path.isdir(cand):
+                return cand
+    return None
+table = _load_table()
+if table is not None:
+    pool = _shipped_pool(table)
+    state = _load_state()
+    custom = set()
+    roots = []
+    canon = os.environ.get("LSC_CANON", "")
+    oc_root = os.environ.get("LSC_OC_ROOT", "")
+    for cand in (os.path.join(canon, "departments") if canon else "",
+                 os.path.join(oc_root, "workspace", "departments") if oc_root else "",
+                 os.path.join(oc_root, "departments") if oc_root else ""):
+        if cand and os.path.isdir(cand) and cand not in roots:
+            roots.append(cand)
+    croot = state.get("companyRoot")
+    if isinstance(croot, str) and os.path.isabs(croot):
+        cand = os.path.join(croot, "departments")
+        if os.path.isdir(cand) and cand not in roots:
+            roots.append(cand)
+    slug_env = os.environ.get("COMPANY_SLUG", "")
+    if slug_env:
+        for mf in (os.environ.get("MASTER_FILES_DIR", ""), os.path.expanduser("~/Downloads/openclaw-master-files"), "/data/openclaw-master-files"):
+            if mf:
+                cand = os.path.join(mf, "zero-human-company", slug_env, "departments")
+                if os.path.isdir(cand) and cand not in roots:
+                    roots.append(cand)
+    for slug in _custom_slugs(state, pool):
+        for root in roots:
+            hit = _resolve_folder(root, slug)
+            if hit:
+                custom.add(os.path.realpath(hit))
+            try:
+                children = sorted(os.listdir(root))
+            except OSError:
+                children = []
+            for child in children:
+                parent = os.path.join(root, child)
+                if os.path.isdir(parent):
+                    hit2 = _resolve_folder(parent, slug)
+                    if hit2:
+                        custom.add(os.path.realpath(hit2))
+    with open(os.environ["LSC_CUSTOM_OUT"], "a") as fh:
+        fh.write("".join(p + "\n" for p in sorted(custom)))
+PYEOF
+  fi
   # <<< LSC-CANDIDATES-END
 
   local COPIED=0 MIGRATED=0 BACKED_UP=0 PRESERVED=0 SKIPPED_ANT=0 NOOP=0 FAILED=0 PRUNED=0 CREATED=0 CREATE_FAILED=0
@@ -2940,6 +3095,15 @@ PYEOF
         continue
         ;;
     esac
+
+    # HOTFIX-H2/TOP1: never write into a custom department folder (skip at or under it).
+    if [ -s "$CUSTOM_LIST_FILE" ]; then
+      local _lsc_c
+      while IFS= read -r _lsc_c; do
+        [ -n "$_lsc_c" ] || continue
+        case "$W_REAL/" in "$_lsc_c"/*) echo "  [link-shared] SKIP (custom department, own files never touched): $W_REAL" >&2; SKIPPED_ANT=$((SKIPPED_ANT + 1)); continue 2 ;; esac
+      done < "$CUSTOM_LIST_FILE"
+    fi
 
     # Registered (agents.entries / agents.list / agents.defaults) workspaces are
     # the box's real agents. A department ROLE folder (departments/<dept>/<role>)
@@ -3187,7 +3351,7 @@ PYEOF
     done
   done < <(sort -u "$WS_LIST_FILE")
 
-  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" 2>/dev/null || true
+  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" "$CUSTOM_LIST_FILE" 2>/dev/null || true
 
   note "[link-shared] done: copied=$COPIED migrated=$MIGRATED backed-up=$BACKED_UP preserved=$PRESERVED workflow-agent-skipped=$SKIPPED_ANT pruned=$PRUNED created=$CREATED create-failed=$CREATE_FAILED already-ok=$NOOP failed=$FAILED"
   note "[link-shared] IDENTITY/SOUL/MEMORY/HEARTBEAT left as each agent's OWN files (per-agent, not shared)."
