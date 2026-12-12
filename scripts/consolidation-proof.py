@@ -946,6 +946,13 @@ def is_runtime_file(rel_path):
         return False
     if parts[-1] in RUNTIME_FILE_NAMES:
         return True
+    # B8: ROSTER.md is a generated disk-truth index (create_role_workspaces
+    # regenerate_department_roster stamps a fresh date footer on every
+    # regeneration), so a roll that regenerates rosters "alters" every one
+    # without losing a procedure file. Role-folder loss is caught by the
+    # digest search over the remaining files; the index itself is derived.
+    if parts[-1] == "ROSTER.md":
+        return True
     if "recovery-supervisor" in parts:
         if parts[-1] in SUPERVISOR_RUNTIME_NAMES:
             return True

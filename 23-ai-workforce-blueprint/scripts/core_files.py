@@ -1341,6 +1341,19 @@ def run_apply(args):
             stripped, _dropped = strip_preserved_tail(
                 stripped, shared, archived_block_set(ws))
             updated = put_section(stripped, workspace_card)
+            # B8 F1: a stale CORE-05 IDENTITY block (pre-H11 library line)
+            # keeps a head over 1,200 forever: the role card is the only
+            # span this tool refreshed. When still over, swap our own
+            # CORE-05 span for a fresh render (client text outside the
+            # span untouched; no span = client file, never touched).
+            if len(updated) > IDENTITY_LIMIT and dept is not None:
+                try:
+                    _fresh = templates.render_identity(display, dept, dept_dir=ws)
+                    _swap = templates._replace_between(updated, templates.IDENTITY_BLOCK, _fresh)
+                except Exception:
+                    _swap = None
+                if _swap is not None and len(_swap) < len(updated):
+                    updated = put_section(_swap, workspace_card)
             own = own_text_of(updated)
             after = len(updated)
             if updated != text:
@@ -1379,6 +1392,31 @@ def run_apply(args):
                 changes.append({"agent": agent_id, "file": "MEMORY.md", "action": "created",
                                 "size_after": len(rendered)})
 
+        # B8 F1: a head SOUL over 1,800 whose overage sits in our own
+        # CORE-05 span (stale template text) is healed by swapping only
+        # that span for a fresh render; client text outside stays, and a
+        # SOUL with no CORE-05 span is never touched.
+        if kind == "head" and dept is not None:
+            _soul = ws / "SOUL.md"
+            if _soul.is_file():
+                _stext = _soul.read_text(encoding="utf-8", errors="replace")
+                if len(_stext) > HEAD_SOUL_LIMIT:
+                    try:
+                        _fresh_soul = templates.render_head_soul(display, dept)
+                        _sswap = templates._replace_between(_stext, templates.SOUL_BLOCK, _fresh_soul)
+                    except Exception:
+                        _sswap = None
+                    if _sswap is not None and _sswap != _stext and len(_sswap) < len(_stext):
+                        _archive_one(_soul, ws, stamp)
+                        receipt["files"].setdefault(str(_soul), {})
+                        _soul.write_text(_sswap, encoding="utf-8")
+                        if _soul.read_text(encoding="utf-8") != _sswap:
+                            _soul.write_text(_stext, encoding="utf-8")
+                            raise Failed("write could not be verified: %s" % _soul)
+                        changes.append({"agent": agent_id, "file": "SOUL.md",
+                                        "action": "healed",
+                                        "size_before": len(_stext),
+                                        "size_after": len(_sswap)})
         # The CEO's SOUL carries the stamped block naming every department and
         # its head (requirement 5). Only our own span changes.
         if kind == "ceo":
