@@ -92,6 +92,22 @@ class TestDepartmentLayout(unittest.TestCase):
         rows = self._rows()
         self.assertEqual([(d, s) for d, s, _ in rows], [("creative-media", "video")])
 
+    def test_skips_dot_prefixed_folders(self):
+        # H5 box fixture: departments/quality-reliability/.openclaw/tmp was
+        # treated as specialty ".openclaw" (proof D1 "1 repair(s)").
+        _write(self.root / "quality-reliability" / "reliability" / "roles" / "r.md")
+        _write(self.root / "quality-reliability" / ".department-container", "")
+        _write(self.root / "quality-reliability" / ".openclaw" / "tmp" / "x.md")
+        _write(self.root / ".hidden-top" / "roles" / "h.md")
+        _write(self.root / "video" / "roles" / "v.md")
+        (self.root / ".hidden-file").write_text("x\n", encoding="utf-8")
+        rows = self._rows()
+        self.assertEqual([(d, s) for d, s, _ in rows],
+                         [("creative-media", "video"),
+                          ("quality-reliability", "reliability")])
+        for _, specialty, _ in rows:
+            self.assertFalse(specialty.startswith("."), specialty)
+
     def test_cli_json_and_list(self):
         _write(self.root / "marketing" / "roles" / "cmo.md")
         script = str(HERE / "department_layout.py")
