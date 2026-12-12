@@ -96,6 +96,7 @@ run_copyloop() {  # run_copyloop <skills-dir> <unchanged-list>
   SKILLS_DIR="$1" UNCH="$2" SKIPBLK="$SKIPBLK" bash -c '
     set -u
     _SAME_VERSION_RECHECK=1
+    _RC_UNCHANGED_READY=1
     _RC_UNCHANGED_SKILLS="$UNCH"
     obs_set_status() { echo "STATE status $1 $2"; }
     for SKILL_NAME in 30-alpha 31-beta 47-movie-producer 50-gamma; do
