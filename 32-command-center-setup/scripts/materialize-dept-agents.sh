@@ -1552,10 +1552,30 @@ if not os.path.isdir(role_lib):
 # SKILLS_CANDIDATES never include the canonical hashed dir), so this guard is pure
 # defense-in-depth: it does not change current behaviour, it only makes the "never
 # write into the hashed skill dir" invariant explicit and enforced.
+#
+# A3-GATE CANARY FIX (8aaf0c1a): the two roots above are only the DEFAULT
+# spellings of the canonical tree. update-skills.sh hashes
+# discover_skills_dir() = ${OC_SKILLS_DIR:-${OPENCLAW_ROOT:-${OC_CONFIG:-$HOME/.openclaw}}}/skills,
+# so on any box whose canonical tree lives anywhere else (copy/staged root,
+# container root, OC_SKILLS_DIR override) a ".openclaw-skills" candidate that
+# symlinks into that tree sailed past this guard: Phase 4 wrote
+# healer-<dept>.md (47 files on the canary proof) into the hashed tree AFTER
+# the A2.5 early gate passed and BEFORE A3, so DEST != SRC and the stamp was
+# withheld on both passes. Mirror discover_skills_dir()'s env chain here so
+# the guard covers the exact tree the updater hashes, whatever its spelling.
 _canon_roots = [
     os.path.realpath(os.path.join(os.path.expanduser("~"), ".openclaw", "skills")),
     os.path.realpath(os.path.join("/data", ".openclaw", "skills")),
 ]
+for _env_root in (os.environ.get("OC_SKILLS_DIR", ""),
+                  os.environ.get("OPENCLAW_ROOT", ""),
+                  os.environ.get("OC_ROOT", ""),
+                  os.environ.get("OC_CONFIG", ""),
+                  os.environ.get("OC_ROOT_PATH", "")):
+    if _env_root:
+        _canon_roots.append(os.path.realpath(
+            _env_root if _env_root.endswith(os.sep + "skills") or os.path.basename(_env_root) == "skills"
+            else os.path.join(_env_root, "skills")))
 _role_lib_real = os.path.realpath(role_lib)
 if any(_role_lib_real == r or _role_lib_real.startswith(r + os.sep) for r in _canon_roots):
     print("[materialize] Phase 4: role-library resolves under the A3-gated canonical "
