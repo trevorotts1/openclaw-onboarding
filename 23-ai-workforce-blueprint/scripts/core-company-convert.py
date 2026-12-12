@@ -1012,6 +1012,187 @@ def _shared_reference(box):
     return ceo_ws, template
 
 
+def _derived_custom_dept(row):
+    """A shipped-shaped table row derived from the roster row itself (C1F).
+
+    Custom heads have no row in department-groups.json, so CORE-05 never
+    wrote their IDENTITY/SOUL/MEMORY and the head folder kept the tiny
+    placeholder identity the G1 sentinel stamped. Derive the minimal row
+    CORE-05 needs from the planned head (label, charter from the state
+    department row, soul standards naming the folder specialties) so
+    write_head_files creates the missing files without touching client
+    text already in the folder (core_agent_files.apply keeps marker-free
+    files byte-identical).
+    """
+    label = str(row.get("label") or row.get("department") or row.get("id") or "")
+    slug = str(row.get("department") or "")
+    if not slug and str(row.get("id") or "").startswith("dept-"):
+        slug = str(row.get("id"))[5:]
+    return {
+        "id": slug,
+        "label": label.replace("-", " ").title() if label else slug,
+        "agent": str(row.get("id") or ""),
+        "charter": "Daily briefings for the company." if slug == "daily-briefings"
+        else "%s for the company." % (label or slug),
+        "boundary": "Hand other departments' work to the CEO or General.",
+        "specialties": [],
+        "industry": [],
+        "library_only": [],
+        "compatibility": [],
+        "soul": {
+            "standards": [
+                "Name the owner, the first step and the finish line.",
+                "Decide with the best evidence on hand.",
+            ],
+            "voice": "Direct and structured: the answer first.",
+        },
+    }
+
+
+def _repair_phantom_heads(box, state, receipt):
+    """Retire or repair already-registered phantom heads (C1F, round 6).
+
+    G8 stopped NEW phantoms; a box that already registered them keeps
+    workspace ``"None"`` entries forever: ``dept-no-custom-teams`` (the
+    interview placeholder, never a department) and ``dept-daily-briefings``
+    (a real custom department whose folder is ``daily-briefing-dept``,
+    identity 603 bytes against the real folder's 98,163, no SOUL/MEMORY).
+    The heads proof then fails or skips forever and the converter ends
+    retire-pending, so the box never consolidates (canary6 lines 42/535/635).
+
+    - Placeholder phantom (workspace invalid, slug is a placeholder):
+      removed from the roster, recorded ``placeholder_phantom`` done.
+      Independent of gateway delete support: it never had a folder, a
+      binding target or a job owner worth moving.
+    - Real custom phantom (workspace invalid, real folder resolves):
+      workspace repaired to the real folder, shared core healed
+      create-only into the folder, own files written from a derived row.
+      Recorded in receipt ``added`` once, so the settings proof allows it.
+    Returns the ids repaired/retired. Never touches a valid entry.
+    """
+    cfg = box.cfg()
+    rows = plan_roster(state, cfg)
+    if rows is None:
+        return []
+    depts_root = departments_root(box, state)
+    done = []
+    # Placeholder phantoms are never roster heads (core_roster excludes them
+    # from custom_heads and puts them on the fold list instead), so sweep
+    # live placeholder entries directly from the roster.
+    for _live_id in list(_live_ids(box.cfg())):
+        if not _live_id.startswith("dept-") or not _placeholder_slug(_live_id[5:]):
+            continue
+        _ph_entry = _entry(box.cfg(), _live_id)
+        if not isinstance(_ph_entry, dict) or _valid_workspace(_ph_entry.get("workspace")):
+            continue
+        _config_write(box, lambda c, a=_live_id: _del_entry(c, a))
+        _row = {"id": _live_id, "done": True, "head": "",
+                "placeholder_phantom": True, "entry": _ph_entry}
+        _existing = [r for r in receipt.setdefault("retired", [])
+                     if isinstance(r, dict) and r.get("id") == _live_id]
+        if _existing:
+            _existing[0].update(_row)
+        else:
+            receipt["retired"].append(_row)
+        _agent_dir = Path(str(_ph_entry.get("agentDir") or box.agents / _live_id))
+        if _agent_dir.is_dir():
+            try:
+                _agent_dir.rmdir()
+            except OSError:
+                pass
+        done.append(_live_id)
+    for head in rows.get("heads", []) + rows.get("custom_heads", []):
+        agent_id = str(head.get("id") or "")
+        entry = _entry(box.cfg(), agent_id)
+        if not isinstance(entry, dict) or _valid_workspace(entry.get("workspace")):
+            continue
+        slug = str(head.get("department") or "")
+        if not slug and agent_id.startswith("dept-"):
+            slug = agent_id[5:]
+        if _placeholder_slug(slug) or _placeholder_slug(str(head.get("label") or "")) \
+                or _placeholder_slug(agent_id[5:] if agent_id.startswith("dept-") else ""):
+            _config_write(box, lambda c, a=agent_id: _del_entry(c, a))
+            row = {"id": agent_id, "done": True, "head": "",
+                   "placeholder_phantom": True, "entry": entry}
+            existing = [r for r in receipt.setdefault("retired", [])
+                        if isinstance(r, dict) and r.get("id") == agent_id]
+            if existing:
+                existing[0].update(row)
+            else:
+                receipt["retired"].append(row)
+            agent_dir = Path(str(entry.get("agentDir") or box.agents / agent_id))
+            if agent_dir.is_dir():
+                try:
+                    agent_dir.rmdir()
+                except OSError:
+                    pass
+            done.append(agent_id)
+            continue
+        folder = head_folder(depts_root, slug)
+        if folder is None:
+            continue
+        fix_ws = str(folder)
+
+        def _repair_ws(c, _hid=agent_id, _ws=fix_ws):
+            ent = _entry(c, _hid)
+            if isinstance(ent, dict):
+                ent["workspace"] = _ws
+                return True
+            return False
+
+        _config_write(box, _repair_ws)
+        repaired = _entry(box.cfg(), agent_id) or {}
+        added_rows = receipt.setdefault("added", [])
+        if agent_id not in {r.get("id") for r in added_rows if isinstance(r, dict)}:
+            added_rows.append({"id": agent_id, "entry": repaired,
+                               "repaired_workspace": fix_ws})
+        shared_src = _shared_template(box)
+        if shared_src is not None:
+            _ensure_head_folder(
+                box, {"id": agent_id,
+                      "agentDir": str(repaired.get("agentDir") or box.agents / agent_id)},
+                shared_src)
+            # C1F: this phantom never had a real folder behind it, so its
+            # folder copy is the G1 sentinel stub, not client content. The
+            # proof compares the folder against the CEO core, so refresh a
+            # differing folder copy from the same reference the proof uses
+            # (CEO workspace, then template) scoped to the repaired phantom
+            # only. Missing copies are created.
+            _ceo_ws, _template = _shared_reference(box)
+            _canonical = _template or (box.agents / CEO_ID)
+            for name in SHARED_FILES:
+                target = folder / name
+                if target.is_symlink():
+                    continue
+                ref = None
+                for _source in (_ceo_ws, _canonical):
+                    if _source is not None and (_source / name).is_file():
+                        ref = (_source / name).read_bytes()
+                        break
+                if ref is None:
+                    continue
+                if not target.is_file() or target.read_bytes() != ref:
+                    target.write_bytes(ref)
+        try:
+            written = agent_files.write_head_files(
+                _derived_custom_dept(head), folder,
+                str(head.get("name") or agent_id))
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            _head_files_warn(agent_id, exc)
+            written = []
+        if isinstance(written, dict):
+            written = [str(p) for p in written]
+        if written:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, written, depts_root, box.agents))
+        flush_receipt(box, receipt)
+        print("%s phantom head repaired: %s workspace -> %s" % (P, agent_id, fix_ws))
+        done.append(agent_id)
+    if done:
+        flush_receipt(box, receipt)
+    return done
+
+
 def _proof_heads(box, state, plan=None):
     """Every registered head reads the shared core (F2: resolved layout).
 
@@ -2144,6 +2325,22 @@ def _head_own_files(box, row):
         # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
         # client-owned custom folder, so skip is the only no-touch option.
         # Shipped heads keep strict behaviour below (_require_head_files).
+        # C1F: a kept custom head gets its own files from a row derived from
+        # the roster row, written into its real folder only. CORE-05's
+        # apply() keeps marker-free client text byte-identical, so the
+        # folder's client content survives; missing SOUL/MEMORY are created.
+        workspace = str(row.get("workspace") or "")
+        folder = Path(workspace) if _valid_workspace(workspace) else None
+        if folder is not None and folder.is_dir():
+            try:
+                written = agent_files.write_head_files(
+                    _derived_custom_dept(row), folder, row["name"])
+            except Exception as exc:  # noqa: BLE001 - named, never silent
+                _head_files_warn(row["id"], exc)
+                return []
+            if isinstance(written, dict):
+                return [str(p) for p in written]
+            return [str(p) for p in written or []]
         _head_files_warn(row["id"], "no department row for %r" % slug)
         return _CUSTOM_HEAD_SKIPPED
     try:
@@ -2193,6 +2390,19 @@ def do_add(box):
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
+    # C1F: retire/repair already-registered phantoms in the add phase too,
+    # before planning. See _repair_phantom_heads.
+    try:
+        _pre_receipt = box.rc()
+        _pre_receipt.setdefault("version", 1)
+        _pre_receipt.setdefault("added", [])
+        _pre_receipt.setdefault("retired", [])
+        _repaired = _repair_phantom_heads(box, state, _pre_receipt)
+        if _repaired:
+            print("%s phantom heads repaired/retired: %s"
+                  % (P, ",".join(_repaired)))
+    except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
+        return _emit(box, "failed", reason="phantom repair failed: %s" % exc)
     jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
@@ -2611,6 +2821,20 @@ def do_convert(box):
                   % (P, ",".join(_cleared)))
     except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
+    # C1F: retire/repair already-registered phantoms before planning, so
+    # expected_agents and the folds below see the repaired box. Runs on
+    # every convert, independent of gateway delete support.
+    try:
+        _pre_receipt = box.rc()
+        _pre_receipt.setdefault("version", 1)
+        _pre_receipt.setdefault("added", [])
+        _pre_receipt.setdefault("retired", [])
+        _repaired = _repair_phantom_heads(box, state, _pre_receipt)
+        if _repaired:
+            print("%s phantom heads repaired/retired: %s"
+                  % (P, ",".join(_repaired)))
+    except Exception as exc:  # noqa: BLE001 - fail closed, never fold blind
+        return _emit(box, "failed", reason="phantom repair failed: %s" % exc)
     cfg = box.cfg()
     jobs, jobs_ok = _cron_list(box)
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
@@ -2758,6 +2982,28 @@ def do_convert(box):
                     box,
                     {"id": head_id, "agentDir": str(agent_dir)},
                     _shared_template(box))
+                # C1F: a kept custom head registered by an earlier run may
+                # still lack SOUL/MEMORY (G1 sentinel wrote none). Write its
+                # own files into the real folder; shipped heads already
+                # carry theirs and marker-free client text is kept.
+                _is_custom = dept_id not in (_table().get("departments") or {})
+                if _is_custom:
+                    try:
+                        _written = agent_files.write_head_files(
+                            _derived_custom_dept(
+                                {"id": head_id, "department": dept_id,
+                                 "label": str(head.get("label") or dept_id),
+                                 "name": str(head.get("name") or head_id)}),
+                            folder, str(head.get("name") or head_id))
+                    except Exception as exc:  # noqa: BLE001 - named
+                        _head_files_warn(head_id, exc)
+                        _written = []
+                    if isinstance(_written, dict):
+                        _written = [str(p) for p in _written]
+                    if _written:
+                        receipt.setdefault("files_moved", []).extend(
+                            _record_moved(receipt, _written, depts_root, box.agents))
+                        flush_receipt(box, receipt)
             return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
