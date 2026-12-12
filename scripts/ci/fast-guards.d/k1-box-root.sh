@@ -28,6 +28,14 @@
 # retargets a config workspace outside the bound root to its copy equivalent
 # under the pin, with sentinel E byte-identical.
 #
+# K4 follow-up (Dec 12 mac4): registry-parity resolved only $HOME/.openclaw
+# (read a defaults-only stub under the pin -> ABSENT -> REFUSED exit 78),
+# skill-70 wire expanded the sweep-pointerized agents block back to full
+# text on every retrying roll (canonical divergence -> .bak-unify rotation
+# in link-shared), and the GHL stage-2 check ran the live `openclaw mcp
+# list` CLI under a pin. Run 7 below proves all three against temp
+# fixtures only.
+#
 # This guard now proves, against temp fake boxes only (never a live home):
 #   - --resolve returns ONLY root A's tree (never B/C/D, never /data),
 #   - --apply with NO --reindex-cmd override never invokes the stub
@@ -492,7 +500,9 @@ src = open(sys.argv[1]).read().splitlines()
 out = []
 for name in ["agents_list_gate", "_agents_list_detect", "_agents_list_workspace",
              "_agents_list_restore", "_agents_list_refuse_banner"]:
-    s = next(i for i, l in enumerate(src) if re.match(r'^%s\(\) \{' % re.escape(name), l))
+    hits = [i for i, l in enumerate(src) if re.match(r'^%s\(\) \{' % re.escape(name), l)]
+    if not hits: continue
+    s = hits[0]
     e = next(j for j in range(s + 1, len(src)) if src[j] == "}")
     out.extend(src[s:e + 1]); out.append("")
 open(sys.argv[2], "w").write("\n".join(out) + "\n")
@@ -515,10 +525,134 @@ esac
 [ "$(manifest "$K3B/live")" = "$K3_LIVE_BEFORE" ] \
   || fail "D1/D2: live fixture changed during Run 6"
 
+# --- K4 (Dec 12 mac4): parity / skill-70 / GHL under a pin --------------------
+# D-A: _registry_parity_ocjson/_agentsdir + _oc_root_dir resolved only
+# $HOME/.openclaw: under pin $R they read a pass-1-created stub
+# $R/.openclaw/openclaw.json (agents.defaults only) instead of the real
+# $R/openclaw.json (entries intact) -> ABSENT -> REFUSED exit 78.
+# D-B: skill-70 wire rewrote the canonical AGENTS.md on the SECOND pass
+# (the sweep had pointerized its block at pass-1 end; wire expanded it
+# back to full text with a backup). Link-shared then saw the canonical
+# diverge from every department copy and rotated .bak-unify backups.
+# D-C: the GHL stage-2 check ran the LIVE `openclaw mcp list` CLI even
+# under a pin, answering for the wrong box.
+# Extracted verbatim (same harness style as Run 6), temp fixtures only.
+K4="$TMP/k4"
+mkdir -p "$K4/live/.openclaw/agents/main" "$K4/live/.openclaw/workspace" \
+         "$K4/pin/agents/main" "$K4/pin/agents/ops" "$K4/pin/workspace" \
+         "$K4/pin/.openclaw/agents/ghost"
+python3 - "$K4" <<'PY'
+import json, sys
+from pathlib import Path
+r = Path(sys.argv[1])
+(r / "live/.openclaw/openclaw.json").write_text(json.dumps(
+    {"agents": {"defaults": {"model": {"primary": "x/y"}}}}))
+(r / "pin/openclaw.json").write_text(json.dumps(
+    {"agents": {"entries": {"main": {}, "ops": {}}}}))
+(r / "pin/.openclaw/openclaw.json").write_text(json.dumps(
+    {"agents": {"defaults": {}}}))
+PY
+K4_LIVE_BEFORE="$(manifest "$K4/live")"
+K4_LIB="$TMP/k4-parity.sh"
+python3 - "$PWD/update-skills.sh" "$K4_LIB" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read().splitlines()
+out = []
+for name in ["_oc_bound_pin", "_registry_parity_ocjson", "_registry_parity_agentsdir",
+             "_registry_snapshot", "_registry_agent_dirs", "_oc_root_dir"]:
+    hits = [i for i, l in enumerate(src) if re.match(r'^%s\(\) \{' % re.escape(name), l)]
+    if not hits: continue
+    s = hits[0]
+    e = next(j for j in range(s + 1, len(src)) if src[j] == "}")
+    out.extend(src[s:e + 1]); out.append("")
+open(sys.argv[2], "w").write("\n".join(out) + "\n")
+PY
+K4_OUT="$(HOME="$K4/live" OPENCLAW_ROOT="$K4/pin" OC_ROOT="$K4/pin" OC_CONFIG="$K4/pin" \
+  bash -c '. "$1" || exit 99; printf "%s|%s|%s|%s\n" "$(_registry_parity_ocjson)" "$(_registry_parity_agentsdir)" "$(_oc_root_dir)" "$(_registry_snapshot "$(_registry_parity_ocjson)")"' _ "$K4_LIB" 2>&1)" \
+  || fail "D-A: pinned parity probe rc!=0: $K4_OUT"
+K4_WANT_PIN="$K4/pin/openclaw.json|$K4/pin/agents|$K4/pin|OK|2|main,ops"
+K4_GOT_PIN="$(printf '%s' "$K4_OUT" | head -c ${#K4_WANT_PIN})"
+[ "$K4_GOT_PIN" = "$K4_WANT_PIN" ] \
+  || fail "D-A: pinned parity resolved [$K4_OUT] (want pin config first-existing, entries count 2, never stub/live)"
+K4_OUT="$(HOME="$K4/live" OPENCLAW_ROOT= OC_ROOT= OC_CONFIG= \
+  bash -c '. "$1" || exit 99; printf "%s|%s|%s|%s" "$(_registry_parity_ocjson)" "$(_registry_parity_agentsdir)" "$(_oc_root_dir)" "$(_registry_snapshot "$(_registry_parity_ocjson)")"' _ "$K4_LIB" 2>&1)" \
+  || fail "D-A: unpinned parity probe rc!=0: $K4_OUT"
+K4_WANT_LIVE="$K4/live/.openclaw/openclaw.json|$K4/live/.openclaw/agents|$K4/live/.openclaw|ABSENT|0|"
+K4_GOT_LIVE="$(printf '%s' "$K4_OUT" | head -c ${#K4_WANT_LIVE})"
+[ "$K4_GOT_LIVE" = "$K4_WANT_LIVE" ] \
+  || fail "D-A: unpinned parity changed [$K4_OUT] (want HOME/.openclaw ABSENT/0)"
+python3 - "$PWD/update-skills.sh" "$K4" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+i = src.index("wire_ghl_mcp() {")
+nxt = src.find("\nwire_", i + 10)
+body = src[i:nxt if nxt > 0 else i + 12000]
+pin_at = body.find('if [ -n "$(_oc_bound_pin)" ]')
+cli_at = body.find("openclaw mcp list", pin_at if pin_at > 0 else 0)
+# the pin-branch comment names the CLI too; the code read is the next hit
+while cli_at > 0 and body[max(0, cli_at - 60):cli_at].lstrip().startswith("#"):
+    cli_at = body.find("openclaw mcp list", cli_at + 1)
+assert pin_at > 0, "D-C: pin branch missing from wire_ghl_mcp stage 2"
+assert pin_at < cli_at, "D-C: pin branch must precede the live CLI read"
+pin_slice = body[pin_at:cli_at]
+assert "_registry_parity_ocjson" in pin_slice, "D-C: pin branch must resolve the pin config"
+assert '"ghl-mcp"' in pin_slice, "D-C: pin branch must grep the registration token"
+assert "official-ghl-mcp-registration" in pin_slice, "D-C: pin branch must fail closed on a missing token"
+print("k4 D-C pin branch present")
+PY
+[ $? -eq 0 ] || fail "D-C: wire_ghl_mcp pin-awareness assertion failed"
+K4_W4="$TMP/k4-ws4"
+mkdir -p "$K4_W4/ws" "$K4_W4/mf/bootstrap-references" "$K4_W4/oc"
+printf '# rules\n' > "$K4_W4/ws/AGENTS.md"
+printf '# Memory\n' > "$K4_W4/ws/MEMORY.md"
+printf '{"agents":{"defaults":{}}}' > "$K4_W4/oc/openclaw.json"
+env OPENCLAW_WORKSPACE="$K4_W4/ws" OPENCLAW_MASTER_FILES_DIR="$K4_W4/mf" \
+  OPENCLAW_BACKUP_DIR="$K4_W4/bk" OPENCLAW_ROOT_DIR="$K4_W4/oc" \
+  bash "$PWD/70-lean-core-file-system/wire.sh" --no-cron >/dev/null 2>&1 \
+  || fail "D-B: fixture wire run 1 rc!=0"
+python3 - "$K4_W4" <<'PY'
+import re, sys
+from pathlib import Path
+r = Path(sys.argv[1])
+f = r / "ws/AGENTS.md"
+t = f.read_text()
+m = re.search(r"BEGIN skill:70-lean-core-file-system:agents -->\n(.*?)\n<!-- END", t, re.S)
+assert m, "fixture: agents block missing after wire run 1"
+body = "\n".join(l for l in m.group(1).split("\n") if "core-update-applied" not in l)
+head = t[:t.index("<!-- BEGIN skill:70-lean-core-file-system:agents -->")]
+ptr = ("<!-- BEGIN skill:70-lean-core-file-system:agents -->\n"
+       "## Lean Core File System (70)\nPointer summary.\n"
+       "**Full text:** " + str(r / "mf/bootstrap-references/AGENTS.md") + " read it BEFORE acting.\n"
+       "<!-- END skill:70-lean-core-file-system:agents -->\n\n"
+       "<!-- skill:70-lean-core-file-system:core-update-applied -->\n")
+f.write_text(head + ptr)
+ref = ("<!-- BEGIN REF skill:70-lean-core-file-system:agents -->\n"
+       "## skill:70-lean-core-file-system:agents\n\n" + body.strip("\n")
+       + "\n<!-- END REF skill:70-lean-core-file-system:agents -->\n")
+(r / "mf/bootstrap-references/AGENTS.md").write_text(ref)
+PY
+K4_H1="$(cksum < "$K4_W4/ws/AGENTS.md")"
+K4_BK1="$(find "$K4_W4/bk" -type f 2>/dev/null | wc -l | tr -d ' ')"
+K4_RC=0
+env OPENCLAW_WORKSPACE="$K4_W4/ws" OPENCLAW_MASTER_FILES_DIR="$K4_W4/mf" \
+  OPENCLAW_BACKUP_DIR="$K4_W4/bk" OPENCLAW_ROOT_DIR="$K4_W4/oc" \
+  bash "$PWD/70-lean-core-file-system/wire.sh" --no-cron >/dev/null 2>&1 || K4_RC=$?
+[ "$K4_RC" = 0 ] || fail "D-B: pointer-form wire run 2 rc=$K4_RC (want 0)"
+[ "$K4_H1" = "$(cksum < "$K4_W4/ws/AGENTS.md")" ] \
+  || fail "D-B: second wire run rewrote canonical AGENTS.md (pointer expanded)"
+[ "$(find "$K4_W4/bk" -type f 2>/dev/null | wc -l | tr -d ' ')" = "$K4_BK1" ] \
+  || fail "D-B: second wire run took a backup (canonical rewrite)"
+grep -qF '**Full text:**' "$K4_W4/ws/AGENTS.md" \
+  || fail "D-B: pointer form lost on second wire run"
+grep -qF -- "--skip 'skill:70-lean-core-file-system:'" "$PWD/update-skills.sh" \
+  || fail "D-B: lean-bootstrap sweep does not skip the skill-70 block"
+[ "$(manifest "$K4/live")" = "$K4_LIVE_BEFORE" ] \
+  || fail "D-A/D-C: live fixture changed during K4 runs"
+
 # --- Proof: 0 writes outside A/C pins -----------------------------------------
 AFTER_B="$(manifest "$B")"
 [ "$BEFORE_B" = "$AFTER_B" ] || fail "sentinel B changed (writes outside the given root)"
 [ "$(cat "$C/PIN.txt")" = "pin-marker" ] || fail "pinned copy marker C/PIN.txt changed"
 [ "$(manifest "$E")" = "$E_BEFORE" ] || fail "sentinel E changed (workspace writes outside the given root)"
 
-echo "k1-box-root: PASS (resolve honours given root; pinned reindex skipped unbound, unpinned runs; pinned linker targets C only, unpinned targets HOME; workspace/board retargeted under pin with E byte-identical, unpinned unchanged; B/D/E untouched: $(printf '%s\n' "$BEFORE_B" | wc -l | tr -d ' ')+$(printf '%s\n' "$E_BEFORE" | wc -l | tr -d ' ') sentinel files)"
+echo "k1-box-root: PASS (K4: pinned parity reads pin config entries>0 never stub/live, unpinned unchanged; wire accepts pointer form no-write; GHL pin branch greps pin config; resolve honours given root; pinned reindex skipped unbound, unpinned runs; pinned linker targets C only, unpinned targets HOME; workspace/board retargeted under pin with E byte-identical, unpinned unchanged; B/D/E untouched: $(printf '%s\n' "$BEFORE_B" | wc -l | tr -d ' ')+$(printf '%s\n' "$E_BEFORE" | wc -l | tr -d ' ') sentinel files)"
