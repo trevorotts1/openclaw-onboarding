@@ -898,16 +898,20 @@ class TestUnreadIsNeverAPass(Base):
 
     def test_own_snapshot_under_other_spelling_is_not_refused(self):
         # C5: a snapshot taken on this box records machine_identity();
-        # an older snapshot may carry the raw nodename spelling
-        # ("Trevelyns-Mac-mini-2.local") or the generic default "Mac".
+        # an older snapshot may carry the raw nodename spelling of THIS
+        # box or the generic default "Mac". Derive own spellings from
+        # the live identity so the case holds on any runner hostname.
         # Neither may read as a different box; a genuinely different
         # box still refuses (test above).
         built = self.box()
         snap = self.tmp / "snap.json"
         run_tool(self.tmp, ["snapshot", "--out", str(snap)])
         data = json.loads(snap.read_text(encoding="utf-8"))
-        for spelling in ("Mac", "Trevelyns-Mac-mini-2.local",
-                         "trevelyns-mac-mini-2", data["machine"]):
+        raw = os.uname().nodename if hasattr(os, "uname") else ""
+        bare = raw[:-6] if raw.lower().endswith(".local") else raw
+        own = {s for s in ("Mac", raw, raw.upper(), bare + ".local",
+                           data["machine"]) if s}
+        for spelling in sorted(own):
             trial = dict(data, machine=spelling)
             trial_path = self.tmp / "snap-spelling.json"
             trial_path.write_text(json.dumps(trial), encoding="utf-8")
