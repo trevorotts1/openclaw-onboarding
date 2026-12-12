@@ -87,5 +87,38 @@ mkdir -p "$ROOT/home"
 HOME="$ROOT/home" OPENCLAW_WORKSPACE="$ROOT/ws3" bash "$SKILL/wire.sh" --idempotent >/dev/null 2>&1; rc=$?
 [ "$rc" = "0" ] && [ "$(grep -c lean-core-file-system-weekly "$FAKE_JOBS_FILE")" = "1" ] && ok "non-DeepSeek box: wire.sh wires its weekly cron and exits 0" || bad "non-DeepSeek cron path (exit $rc)"
 
+# K4 (Dec 12 mac4): the pointerize sweep may have turned the agents block
+# into a compact POINTER with the verbatim text in the REF zone. Re-running
+# wire.sh must treat that form as current (no expansion, no backup, no
+# write) -- expanding it rewrote the canonical file on every retrying roll.
+# A pointer whose REF zone does NOT carry the desired text still heals.
+rm -rf "$ROOT/ws4"; mkdir -p "$ROOT/ws4" "$ROOT/mf/bootstrap-references"
+printf '# rules\n' > "$ROOT/ws4/AGENTS.md"
+printf '# Memory\n' > "$ROOT/ws4/MEMORY.md"
+OPENCLAW_WORKSPACE="$ROOT/ws4" bash "$SKILL/wire.sh" --no-cron >/dev/null 2>&1
+W4_BODY="$(python3 - "$ROOT/ws4/AGENTS.md" "$ROOT/mf/70-lean-core-file-system/lean-core-file-system-full.md" <<'PY'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"BEGIN skill:70-lean-core-file-system:agents -->\n(.*?)\n<!-- END", t, re.S)
+body = m.group(1) if m else ""
+# strip a stale sentinel line the sweep may have left inside the block
+body = "\n".join(l for l in body.split("\n") if "core-update-applied" not in l).strip("\n")
+open(sys.argv[1], "w").write(t[:t.index("<!-- BEGIN skill:70-lean-core-file-system:agents -->")]
+  + "<!-- BEGIN skill:70-lean-core-file-system:agents -->\n## Lean Core File System (70)\n"
+  + "Pointer summary.\n**Full text:** " + sys.argv[2] + " — read it BEFORE acting.\n"
+  + "<!-- END skill:70-lean-core-file-system:agents -->\n\n<!-- skill:70-lean-core-file-system:core-update-applied -->\n")
+ref = '<!-- BEGIN REF skill:70-lean-core-file-system:agents -->\n## skill:70-lean-core-file-system:agents\n\n' + body + '\n<!-- END REF skill:70-lean-core-file-system:agents -->\n'
+import os
+os.makedirs(os.path.dirname(sys.argv[2].replace("/70-lean-core-file-system/lean-core-file-system-full.md", "/bootstrap-references")), exist_ok=True)
+open(os.path.join(os.path.dirname(os.path.dirname(sys.argv[2])), "bootstrap-references", "AGENTS.md"), "w").write(ref)
+print(body[:40])
+PY
+)"
+A4="$(cksum < "$ROOT/ws4/AGENTS.md")"
+NB4="$(find "$ROOT/bk" -type f | wc -l | tr -d ' ')"
+OPENCLAW_WORKSPACE="$ROOT/ws4" bash "$SKILL/wire.sh" --no-cron >/dev/null 2>&1
+[ "$A4" = "$(cksum < "$ROOT/ws4/AGENTS.md")" ] && ok "pointer form with matching REF zone: re-run is a no-write/screen-identical" || bad "pointer form with matching REF zone was rewritten"
+[ "$(find "$ROOT/bk" -type f | wc -l | tr -d ' ')" = "$NB4" ] && ok "pointer form with matching REF zone: no backup taken" || bad "pointer form with matching REF zone took a backup"
+
 echo "wire.sh battery: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

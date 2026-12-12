@@ -8,6 +8,9 @@
 #        <master-files>/70-lean-core-file-system/lean-core-file-system-full.md
 #      (refreshed only when the skill's copy differs).
 #   2. Creates <master-files>/playbooks/ and its README.md master index if they
+#      (K4: a POINTER form of either block whose REF zone carries the desired
+#      text verbatim counts as current -- no expansion, no backup, no write.
+#      See write_block.)
 #      do not exist. An existing index is never touched.
 #   3. Writes the two CORE_UPDATES.md payloads (the AGENTS.md pointer and the
 #      MEMORY.md "core files" definition) between this skill's own
@@ -83,7 +86,8 @@ write_block() { # <file> <target: agents|memory>
   [ -f "$file" ] || : > "$file"
   tmp="$(mktemp)"
   CU="$SKILL_DIR/CORE_UPDATES.md" TARGET="$target" MFD="$MFD" FILE="$file" OUT="$tmp" \
-  SLUG="$SKILL_SLUG" python3 - <<'PY'
+  SLUG="$SKILL_SLUG" REF_FILE="$MFD/bootstrap-references/$(basename "$file")" \
+  python3 - <<'PY'
 import os, re, sys
 cu = open(os.environ["CU"], encoding="utf-8").read()
 target = os.environ["TARGET"]
@@ -95,6 +99,38 @@ body = fence.group(1).rstrip("\n").replace("[MASTER_FILES_FOLDER]", os.environ["
 begin = "<!-- BEGIN skill:%s:%s -->" % (os.environ["SLUG"], target)
 end = "<!-- END skill:%s:%s -->" % (os.environ["SLUG"], target)
 lines = open(os.environ["FILE"], encoding="utf-8", errors="surrogateescape").read().split("\n")
+# K4 (Dec 12 mac4): the end-of-roll pointerize sweep may have turned this
+# block into a compact POINTER whose verbatim text lives in the REF zone of
+# $MFD/bootstrap-references/<file>. That form IS current when the REF zone
+# carries exactly the desired body -- accept it (write the file back
+# unchanged) instead of expanding it to full text, which made this writer
+# rewrite the canonical file every retrying roll and rotate .bak-unify
+# backups downstream. A pointer whose REF zone is missing/stale/non-matching
+# is NOT current: fall through and expand (heal), as before.
+for _i, _ln in enumerate(lines):
+    if _ln.strip() == begin:
+        _j = _i + 1
+        while _j < len(lines) and lines[_j].strip() != end:
+            _j += 1
+        if _j < len(lines):
+            _blk = "\n".join(lines[_i + 1:_j])
+            if "**Full text:**" in _blk:
+                try:
+                    _ref = open(os.environ["REF_FILE"], encoding="utf-8", errors="replace").read()
+                except Exception:
+                    _ref = ""
+                _rb = "<!-- BEGIN REF skill:%s:%s -->" % (os.environ["SLUG"], target)
+                _re = "<!-- END REF skill:%s:%s -->" % (os.environ["SLUG"], target)
+                _zone = ""
+                if _rb in _ref and _re in _ref:
+                    _zone = _ref[_ref.index(_rb) + len(_rb):_ref.index(_re)].strip("\n")
+                    # write_reference wraps the text under a '## <marker>'
+                    # heading line; the payload itself follows it.
+                    _zone = re.sub(r"^## [^\n]*\n\n", "", _zone)
+                if _zone.strip() == body.strip():
+                    open(os.environ["OUT"], "w", encoding="utf-8", errors="surrogateescape").write("\n".join(lines))
+                    sys.exit(0)
+        break
 kept, first, i = [], None, 0
 while i < len(lines):
     if lines[i].strip() == begin:
