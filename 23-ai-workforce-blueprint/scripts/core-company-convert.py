@@ -189,11 +189,33 @@ def load_config_strict(path):
     return value
 
 
+def _write_bytes_if_changed(path, data):
+    """Write ``data`` only when it differs from disk; True when written.
+
+    B3 (fleet blockers): a second --apply must be a no-op. Every
+    unconditional rewrite moved mtimes (and, for receipts, could
+    re-stamp identical content) on already-converged boxes, so the
+    roll's pass-2 proof read churn where nothing had changed. An
+    equal-content target is left byte- and mtime-identical.
+    """
+    path = Path(path)
+    try:
+        if path.is_file() and path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return True
+
+
 def _write_json(path, value, sort_keys=False):
     """Atomic write that keeps the file's own indent, mode and owner (item 9).
 
     A settings file is written with ``sort_keys=False`` by ``_config_write``;
-    receipts and state keep their historical sorted form.
+    receipts and state keep their historical sorted form. Equal content
+    (deep-equal value at the file's own indent/sort) skips the write
+    entirely (B3 no-op rerun).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,6 +226,13 @@ def _write_json(path, value, sort_keys=False):
         uid, gid = path.stat().st_uid, path.stat().st_gid
     except OSError:
         indent, mode, uid, gid = 2, 0o600, os.getuid(), os.getgid()
+        raw = None
+    import io as _io
+    _buf = _io.StringIO()
+    json.dump(value, _buf, indent=indent, sort_keys=sort_keys, ensure_ascii=False)
+    _buf.write("\n")
+    if raw == _buf.getvalue().encode("utf-8"):
+        return
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -338,14 +367,16 @@ def _config_write(box, mutate):
         before = json.loads(json.dumps(cfg))
         if mutate(cfg) is False:
             return False
+        if cfg == before:
+            return True  # B3: equal-content no-op; no rewrite, no mtime churn
         _write_json(box.config, cfg, sort_keys=False)
         try:
             after = load_config_strict(box.config)
         except ValueError as exc:
-            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            _write_bytes_if_changed(box.config, json.dumps(before, indent=2).encode("utf-8"))
             raise Failed("settings write did not read back: %s" % exc)
         if after != cfg:
-            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            _write_bytes_if_changed(box.config, json.dumps(before, indent=2).encode("utf-8"))
             raise Failed("settings write did not read back")
         return True
 
@@ -567,7 +598,10 @@ def _state_update(box, mutate):
         workforce_state.update(str(box.state), mutate)
         return
     state = box.st()
+    before = json.loads(json.dumps(state))
     mutate(state)
+    if state == before:
+        return  # B3: marker already set; skip equal-content rewrite
     _write_json(box.state, state, sort_keys=True)
 
 
@@ -1573,7 +1607,12 @@ def _heal_stale_shared_copies(box, state, plan=None):
                     continue
                 if not _is_lagging_copy(mine, ref) and not _is_shared_canon(box, state, name, mine):
                     continue
+                # B3: equal-content guard -- a copy already holding the
+                # canonical bytes (race with link-shared) is never
+                # rewritten or counted as healed this run.
                 try:
+                    if target.read_bytes() == ref:
+                        continue
                     target.write_bytes(ref)
                 except OSError:
                     continue
@@ -1602,8 +1641,14 @@ def _heal_stale_shared_copies(box, state, plan=None):
                 merged[str(row["id"])] = row
         receipt["heads_healed"] = list(merged.values())
         if moved_paths:
-            receipt.setdefault("files_moved", []).extend(
-                _record_moved(receipt, moved_paths, depts_root, box.agents))
+            # B3: count only real changes -- de-dupe against paths this
+            # receipt already recorded, so a heal that re-fires on an
+            # unchanged copy cannot grow files_moved run over run.
+            seen_moved = {str(p) for p in (receipt.get("files_moved") or [])}
+            fresh = [p for p in moved_paths if str(p) not in seen_moved]
+            if fresh:
+                receipt.setdefault("files_moved", []).extend(
+                    _record_moved(receipt, fresh, depts_root, box.agents))
         try:
             flush_receipt(box, receipt)
         except Exception:  # noqa: BLE001 - recorded best-effort; proof decides
@@ -2435,7 +2480,7 @@ def _ensure_head_folder(box, row, shared_src, custom=False):
     for name in SHARED_FILES:
         mine = agent_dir / name
         if not mine.exists() or not mine.read_bytes():
-            mine.write_bytes((shared_src / name).read_bytes())
+            _write_bytes_if_changed(mine, (shared_src / name).read_bytes())
 
 
 _CUSTOM_HEAD_SKIPPED = ["<custom-head-skipped>"]
@@ -2879,7 +2924,7 @@ def _before_copy(box, receipt):
             receipt["config_sha256_before"] = _sha(before_copy)
         return before_copy
     if box.config.is_file():
-        before_copy.write_bytes(box.config.read_bytes())
+        _write_bytes_if_changed(before_copy, box.config.read_bytes())
         if not sha:
             receipt["config_sha256_before"] = _sha(box.config)
     return before_copy
@@ -3011,7 +3056,7 @@ def do_add(box):
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed)
         if not ok_settings:
-            Path(box.config).write_bytes(before_copy.read_bytes())
+            _write_bytes_if_changed(box.config, before_copy.read_bytes())
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
             receipt["completed"] = False
             receipt["refused"] = why
@@ -3050,7 +3095,7 @@ def _restore_config(box, receipt):
     sha = receipt.get("config_sha256_before") or ""
     backup = box.receipt.with_suffix(".config.before.json")
     if backup.is_file() and (not sha or _sha(backup) == sha):
-        Path(box.config).write_bytes(backup.read_bytes())
+        _write_bytes_if_changed(box.config, backup.read_bytes())
         return
 
     def strip(cfg):
@@ -3707,7 +3752,8 @@ def do_convert(box):
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
         if not ok_settings:
-            Path(box.config).write_bytes(
+            _write_bytes_if_changed(
+                box.config,
                 box.receipt.with_suffix(".config.before.json").read_bytes())
             receipt["completed"] = False
             receipt["refused"] = why
