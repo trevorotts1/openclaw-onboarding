@@ -2916,8 +2916,7 @@ PYEOF
       (cd "$_rw" 2>/dev/null && pwd -P) >> "$REG_REAL_FILE" || true
     fi
   done < "$REG_LIST_FILE"
-
-  # TOP1 (rerun5): a CUSTOM department folder is never a link-shared
+  # TOP1 (rerun5): a CUSTOM department folder is never a link-shared + HOTFIX-H2 at/under loop skip
   # candidate -- its own files are the client's and are never written
   # (backup, copy, migrate, create, prune all skipped). Detection is
   # evidence-conservative and NARROW: only folders that resolve from an
@@ -3097,11 +3096,13 @@ PYEOF
         ;;
     esac
 
-    # TOP1: never write into a custom department folder (see candidate block).
-    if [ -s "$CUSTOM_LIST_FILE" ] && grep -Fxq -- "$W_REAL" "$CUSTOM_LIST_FILE" 2>/dev/null; then
-      echo "  [link-shared] SKIP (custom department, own files never touched): $W_REAL" >&2
-      SKIPPED_ANT=$((SKIPPED_ANT + 1))
-      continue
+    # HOTFIX-H2/TOP1: never write into a custom department folder (skip at or under it).
+    if [ -s "$CUSTOM_LIST_FILE" ]; then
+      local _lsc_c
+      while IFS= read -r _lsc_c; do
+        [ -n "$_lsc_c" ] || continue
+        case "$W_REAL/" in "$_lsc_c"/*) echo "  [link-shared] SKIP (custom department, own files never touched): $W_REAL" >&2; SKIPPED_ANT=$((SKIPPED_ANT + 1)); continue 2 ;; esac
+      done < "$CUSTOM_LIST_FILE"
     fi
 
     # Registered (agents.entries / agents.list / agents.defaults) workspaces are
