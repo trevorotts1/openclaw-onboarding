@@ -1152,41 +1152,20 @@ def _shared_reference(box):
     return ceo_ws, template
 
 
-def _derived_custom_dept(row):
-    """A shipped-shaped table row derived from the roster row itself (C1F).
+def _custom_head_ids(rows):
+    """Registered ids of roster custom heads (origin client), lower-cased.
 
-    Custom heads have no row in department-groups.json, so CORE-05 never
-    wrote their IDENTITY/SOUL/MEMORY and the head folder kept the tiny
-    placeholder identity the G1 sentinel stamped. Derive the minimal row
-    CORE-05 needs from the planned head (label, charter from the state
-    department row, soul standards naming the folder specialties) so
-    write_head_files creates the missing files without touching client
-    text already in the folder (core_agent_files.apply keeps marker-free
-    files byte-identical).
+    TOP1 (rerun5): a custom department's own files are never written by the
+    converter or link-shared -- Trevor's rule. The roster is the evidence:
+    ``custom_heads`` come from core_roster._custom_departments (build-state
+    custom rows whose slug is outside every shipped name). Shipped heads
+    (``heads``) are untouched by this guard.
     """
-    label = str(row.get("label") or row.get("department") or row.get("id") or "")
-    slug = str(row.get("department") or "")
-    if not slug and str(row.get("id") or "").startswith("dept-"):
-        slug = str(row.get("id"))[5:]
-    return {
-        "id": slug,
-        "label": label.replace("-", " ").title() if label else slug,
-        "agent": str(row.get("id") or ""),
-        "charter": "Daily briefings for the company." if slug == "daily-briefings"
-        else "%s for the company." % (label or slug),
-        "boundary": "Hand other departments' work to the CEO or General.",
-        "specialties": [],
-        "industry": [],
-        "library_only": [],
-        "compatibility": [],
-        "soul": {
-            "standards": [
-                "Name the owner, the first step and the finish line.",
-                "Decide with the best evidence on hand.",
-            ],
-            "voice": "Direct and structured: the answer first.",
-        },
-    }
+    out = set()
+    for head in (rows or {}).get("custom_heads") or ():
+        if isinstance(head, dict) and head.get("id"):
+            out.add(str(head["id"]).lower())
+    return out
 
 
 def _repair_phantom_heads(box, state, receipt):
@@ -1195,19 +1174,24 @@ def _repair_phantom_heads(box, state, receipt):
     G8 stopped NEW phantoms; a box that already registered them keeps
     workspace ``"None"`` entries forever: ``dept-no-custom-teams`` (the
     interview placeholder, never a department) and ``dept-daily-briefings``
-    (a real custom department whose folder is ``daily-briefing-dept``,
-    identity 603 bytes against the real folder's 98,163, no SOUL/MEMORY).
+    (a real custom department whose folder is ``daily-briefing-dept``).
     The heads proof then fails or skips forever and the converter ends
     retire-pending, so the box never consolidates (canary6 lines 42/535/635).
 
+    TOP1 seam (REPAIR4): the TOP1 guard wins over C1F derived-row writes.
+    A custom folder's own files are the client's and are never written,
+    created, or healed over by the converter. So for a real custom
+    phantom this repair only: (a) points the invalid workspace at the
+    real folder, (b) fills converter-owned agentDir shared copies
+    create-only via _ensure_head_folder, and (c) records the repair so
+    _require_head_files treats the custom head as skipped-cleanly.
+    Placeholder phantoms are retired outright, as in C1F.
+
     - Placeholder phantom (workspace invalid, slug is a placeholder):
       removed from the roster, recorded ``placeholder_phantom`` done.
-      Independent of gateway delete support: it never had a folder, a
-      binding target or a job owner worth moving.
     - Real custom phantom (workspace invalid, real folder resolves):
-      workspace repaired to the real folder, shared core healed
-      create-only into the folder, own files written from a derived row.
-      Recorded in receipt ``added`` once, so the settings proof allows it.
+      workspace repaired to the real folder; no file in that folder is
+      written. Recorded in receipt ``added`` once.
     Returns the ids repaired/retired. Never touches a valid entry.
     """
     cfg = box.cfg()
@@ -1216,9 +1200,6 @@ def _repair_phantom_heads(box, state, receipt):
         return []
     depts_root = departments_root(box, state)
     done = []
-    # Placeholder phantoms are never roster heads (core_roster excludes them
-    # from custom_heads and puts them on the fold list instead), so sweep
-    # live placeholder entries directly from the roster.
     for _live_id in list(_live_ids(box.cfg())):
         if not _live_id.startswith("dept-") or not _placeholder_slug(_live_id[5:]):
             continue
@@ -1286,45 +1267,15 @@ def _repair_phantom_heads(box, state, receipt):
         if agent_id not in {r.get("id") for r in added_rows if isinstance(r, dict)}:
             added_rows.append({"id": agent_id, "entry": repaired,
                                "repaired_workspace": fix_ws})
+        # TOP1: _ensure_head_folder writes only the converter-owned
+        # agentDir copies (create-only). The custom workspace folder
+        # itself gets no write of any kind here.
         shared_src = _shared_template(box)
         if shared_src is not None:
             _ensure_head_folder(
                 box, {"id": agent_id,
                       "agentDir": str(repaired.get("agentDir") or box.agents / agent_id)},
                 shared_src)
-            # C1F: this phantom never had a real folder behind it, so its
-            # folder copy is the G1 sentinel stub, not client content. The
-            # proof compares the folder against the CEO core, so refresh a
-            # differing folder copy from the same reference the proof uses
-            # (CEO workspace, then template) scoped to the repaired phantom
-            # only. Missing copies are created.
-            _ceo_ws, _template = _shared_reference(box)
-            _canonical = _template or (box.agents / CEO_ID)
-            for name in SHARED_FILES:
-                target = folder / name
-                if target.is_symlink():
-                    continue
-                ref = None
-                for _source in (_ceo_ws, _canonical):
-                    if _source is not None and (_source / name).is_file():
-                        ref = (_source / name).read_bytes()
-                        break
-                if ref is None:
-                    continue
-                if not target.is_file() or target.read_bytes() != ref:
-                    target.write_bytes(ref)
-        try:
-            written = agent_files.write_head_files(
-                _derived_custom_dept(head), folder,
-                str(head.get("name") or agent_id))
-        except Exception as exc:  # noqa: BLE001 - named, never silent
-            _head_files_warn(agent_id, exc)
-            written = []
-        if isinstance(written, dict):
-            written = [str(p) for p in written]
-        if written:
-            receipt.setdefault("files_moved", []).extend(
-                _record_moved(receipt, written, depts_root, box.agents))
         flush_receipt(box, receipt)
         print("%s phantom head repaired: %s workspace -> %s" % (P, agent_id, fix_ws))
         done.append(agent_id)
@@ -1356,8 +1307,15 @@ def _proof_heads(box, state, plan=None):
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
+    custom_ids = _custom_head_ids(rows)
     for head in heads:
         agent_id = str(head.get("id") or "")
+        # TOP1: a custom head's own files are the client's, never compared
+        # against the CEO core -- divergent custom content is correct, not
+        # a proof failure, and must never be healed over (rerun5 overwrite).
+        if agent_id.lower() in custom_ids:
+            print("%s heads proof skip custom head (own files never touched): %s" % (P, agent_id))
+            continue
         # G8: a placeholder head (no-custom-teams) or an entry with no valid
         # workspace is skipped with a note, never a proof failure. Divergent
         # content on a REAL head still fails below (F2/G2 kept).
@@ -1451,14 +1409,6 @@ def _is_lagging_copy(mine, ref):
     return _strip_update_pending(mine) == _strip_update_pending(ref)
 
 
-def _custom_head_ids(rows):  # TOP1 held PR4421 semantics, reused for H3 heal guard
-    """Lower-cased ids of roster custom heads (client-owned folders)."""
-    out = set()
-    for head in (rows or {}).get("custom_heads") or ():
-        if isinstance(head, dict) and head.get("id"):
-            out.add(str(head["id"]).lower())
-    return out
-
 def _is_shared_canon(box, state, name, mine):
     """BOX-HOTFIX 20261211c H3: True when `mine` is byte-identical in 3+
     sibling department folders under the departments tree (the shipped
@@ -1488,7 +1438,7 @@ def _is_shared_canon(box, state, name, mine):
             continue
     return False
 
-def _heal_stale_shared_copies(box, state):
+def _heal_stale_shared_copies(box, state, plan=None):
     """Refresh lagging head shared copies from the CEO core (G2 self-heal).
 
     F2 (#4377) accepted a head whose ``workspace`` copy resolves to the CEO
@@ -1507,9 +1457,15 @@ def _heal_stale_shared_copies(box, state):
     accounting. Divergent custom content is never touched -- including a
     symlink to divergent content, which stays a proof failure (F2's
     adversarial property). Returns the list of healed rows.
+
+    TOP1 (rerun5): a custom head's WORKSPACE copy is the client's own file
+    and is never healed -- not even when it merely lags the CEO core,
+    because a custom file that happens to be a prefix shape is still
+    custom content. Only the converter-owned ``agentDir`` copy of a custom
+    head is healed. Shipped heads keep both targets exactly as before.
     """
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
+    rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
         return []
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
@@ -1598,6 +1554,47 @@ def _heal_stale_shared_copies(box, state):
             print("%s heads heal: refreshed %s shared copy from CEO core: %s"
                   % (P, row["id"], ", ".join(sorted(row["files"]))))
     return healed
+
+
+def _gateway_health_ok():
+    """True when one ``gateway call health`` answers rc=0 (single probe)."""
+    exe = _openclaw()
+    if not exe:
+        return False
+    code, _out = _run([exe, "gateway", "call", "health"], timeout=30)
+    return code == 0
+
+
+def _gateway_list_ok():
+    """True when one ``agents list`` read parses (single probe)."""
+    return _gateway_agents() is not None
+
+
+def _wait_gateway_ready(what="gateway"):
+    """Poll until the gateway answers, bounded by GATEWAY_WAIT_SECONDS.
+
+    C11 (rerun3 item 5, rerun4 item 3): the roll's own Docker restart (and
+    any config-write reload mid-run) leaves the gateway unreadable for
+    minutes while the converter lists agents. Ready means the health
+    probe succeeds OR the list read succeeds (either proves the gateway
+    is answering); both are polled each round so a slow list cannot hide
+    a healthy gateway and a failed health call cannot hide a readable
+    list. Callers wait BEFORE the first list and BEFORE every relist
+    after a restart point (config writes, failed deletes); a gateway
+    still unreadable after the budget fails honestly named by the
+    caller, never folds blind. Budget/interval reuse the G5 constants
+    (env ``OC_CONVERT_GATEWAY_WAIT_SECONDS`` / ``_INTERVAL``).
+    """
+    if not _openclaw():
+        return False, "openclaw-unavailable"
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    while True:
+        if _gateway_health_ok() or _gateway_list_ok():
+            return True, ""
+        if time.monotonic() >= deadline:
+            return False, "gateway not ready after %ds wait" % int(GATEWAY_WAIT_SECONDS)
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
 
 
 def _proof_gateway_health(box, state):
@@ -1697,6 +1694,13 @@ def _proof_agents_delete(box, state):
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
+    # C11: probe is a gateway round-trip; wait for readiness first so a
+    # mid-restart gateway cannot masquerade as an unsupported build.
+    # Not-ready keeps its own honest reason (no ``unsupported:`` prefix):
+    # callers must not fold heads on an unreadable gateway.
+    ready, why = _wait_gateway_ready()
+    if not ready:
+        return False, why
     code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
                      timeout=30)
     low = (out or "").lower()
@@ -1737,9 +1741,29 @@ def _session_last_activity():
     exe = _openclaw()
     if not exe:
         return None
-    code, out = _run([exe, "sessions", "list", "--json"])
-    if code != 0:
-        return None
+    # C11: sessions list is a gateway read. Wait for readiness BEFORE
+    # the first read and poll the read itself until it parses (bounded
+    # by the same G5 budget): a restart window landing mid-fold must
+    # never settle as unreadable/empty and fold a busy agent blind.
+    # ``_wait_gateway_ready`` alone is not enough here — health/list
+    # can answer while sessions still fails — so readiness for THIS
+    # read means this read parses.
+    deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    while True:
+        code, out = _run([exe, "sessions", "list", "--json"])
+        if code == 0:
+            try:
+                doc = json.loads(out)
+            except ValueError:
+                doc = None
+            rows = doc if isinstance(doc, list) else (
+                doc.get("sessions") if isinstance(doc, dict) else None)
+            if isinstance(rows, list):
+                break
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(min(GATEWAY_WAIT_INTERVAL,
+                       max(deadline - time.monotonic(), 0.0)))
     try:
         doc = json.loads(out)
     except ValueError:
@@ -1770,13 +1794,16 @@ def _session_last_activity():
 
 
 def _active_recently(agent_ids):
-    """The subset of ``agent_ids`` active inside the window; empty when unread."""
+    """(active_set, unreadable). ``None`` sessions = unreadable, never empty.
+
+    C11-FIX1: unbounded/never-readable sessions must NOT map to nobody
+    active. Callers treat unreadable as retire-pending for that agent.
+    """
     newest = _session_last_activity()
     if newest is None:
-        return set()
-    import time
+        return set(agent_ids), True
     cutoff = time.time() - SESSION_WINDOW_SECONDS
-    return {a for a in agent_ids if newest.get(a, 0) >= cutoff}
+    return {a for a in agent_ids if newest.get(a, 0) >= cutoff}, False
 
 
 def retire_proofs(box, state):
@@ -1936,10 +1963,15 @@ def _wait_gateway_readable():
 
     G5 (roll-4 item 5): the second converter call in a run hit a gateway
     mid-restart (``OpenClaw took too long to respond``) and failed the fold
-    at once. Returns (agents_map_or_None, detail). None after the full
-    bounded wait means honestly unreadable — callers fail named, never
-    fold blind on a guess.
+    at once. C11: readiness (health OR list) is waited for FIRST, so the
+    list poll never starts during a restart window; the poll itself is
+    the G5 bounded wait. Returns (agents_map_or_None, detail). None after
+    the full bounded wait means honestly unreadable — callers fail named,
+    never fold blind on a guess.
     """
+    ready, _why = _wait_gateway_ready()
+    if not ready:
+        return None, "gateway list unreadable"
     deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
     last = "gateway list unreadable"
     while True:
@@ -1995,7 +2027,12 @@ def gateway_delete(agent_id):
     deadline = time.monotonic() + DELETE_POLL_SECONDS
     last = "still on the gateway list; last error: %s" % detail
     while True:
-        agents = _gateway_agents()
+        # C11: relist after the failed/timed-out delete (a restart point:
+        # the delete may have landed while the gateway restarted). Wait
+        # for readiness first; a still-unready gateway stays pending
+        # inside the delete-poll budget, never a blind confirm.
+        ready, _why = _wait_gateway_ready()
+        agents = _gateway_agents() if ready else None
         if agents is not None:
             if agent_id not in agents:
                 return True, "delete confirmed by agents list after %s" % detail
@@ -2325,7 +2362,13 @@ def do_check(box, as_json=False):
     return _emit(box, "work", plan=plan)
 
 
-def _ensure_head_folder(box, row, shared_src):
+def _ensure_head_folder(box, row, shared_src, custom=False):
+    """Create-only shared copies in the converter-owned agentDir (never workspace)."""
+    # TOP1: custom heads never get workspace writes from any path. This
+    # helper only ever wrote agentDir copies; keep it that way explicitly
+    # so a future workspace target cannot sneak in. `custom` is accepted
+    # so callers stay honest about which heads they pass.
+    _ = custom
     agent_dir = Path(row["agentDir"])
     agent_dir.mkdir(parents=True, exist_ok=True)
     if shared_src is None:
@@ -2734,23 +2777,11 @@ def _head_own_files(box, row):
         # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
         # client-owned custom folder, so skip is the only no-touch option.
         # Shipped heads keep strict behaviour below (_require_head_files).
-        # C1F: a kept custom head gets its own files from a row derived from
-        # the roster row, written into its real folder only. CORE-05's
-        # apply() keeps marker-free client text byte-identical, so the
-        # folder's client content survives; missing SOUL/MEMORY are created.
-        workspace = str(row.get("workspace") or "")
-        folder = Path(workspace) if _valid_workspace(workspace) else None
-        if folder is not None and folder.is_dir():
-            try:
-                written = agent_files.write_head_files(
-                    _derived_custom_dept(row), folder, row["name"])
-            except Exception as exc:  # noqa: BLE001 - named, never silent
-                _head_files_warn(row["id"], exc)
-                return []
-            if isinstance(written, dict):
-                return [str(p) for p in written]
-            return [str(p) for p in written or []]
-        _head_files_warn(row["id"], "no department row for %r" % slug)
+        # TOP1 guard wins over the C1F derived-row write (REPAIR4 seam):
+        # a custom folder is never written, so no derived IDENTITY/SOUL/
+        # MEMORY is created there. _require_head_files treats the sentinel
+        # as skipped-cleanly and the head still registers.
+        _head_files_warn(row["id"], "no department row for %r (custom head: own files never written)" % slug)
         return _CUSTOM_HEAD_SKIPPED
     try:
         written = agent_files.write_head_files(
@@ -3098,7 +3129,10 @@ def _move_jobs(box, agent_id, head_id):
 
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
-    if agent_id in _active_recently({agent_id}):
+    active, unreadable = _active_recently({agent_id})
+    if unreadable:
+        return "retire-pending", "sessions unreadable; activity unknown, kept: %s" % agent_id
+    if agent_id in active:
         return "retire-pending", "agent active in the last 15 minutes: %s" % agent_id
     cfg = box.cfg()
     entry = _entry(cfg, agent_id)
@@ -3294,6 +3328,14 @@ def do_convert(box):
     ok_delete, why_delete = _proof_agents_delete(box, state)
     fold_supported = ok_delete
     if not ok_delete:
+        # C11: a never-ready gateway (wait burned) fails honestly named
+        # before ANY head is added or agent folded. A genuinely
+        # unsupported build keeps the historical retire-pending path
+        # (heads may still go in; folds wait).
+        if not str(why_delete).startswith("unsupported"):
+            return _emit(box, "failed",
+                         reason="gateway list unreadable after %ds wait" % int(GATEWAY_WAIT_SECONDS),
+                         plan=plan)
         print("%s retire-pending: %s" % (P, why_delete))
     # G5: before ANY fold (and before the second converter call's folds),
     # wait bounded for the gateway to be readable. Mid-restart reads burn
@@ -3440,28 +3482,8 @@ def do_convert(box):
                     box,
                     {"id": head_id, "agentDir": str(agent_dir)},
                     _shared_template(box))
-                # C1F: a kept custom head registered by an earlier run may
-                # still lack SOUL/MEMORY (G1 sentinel wrote none). Write its
-                # own files into the real folder; shipped heads already
-                # carry theirs and marker-free client text is kept.
-                _is_custom = dept_id not in (_table().get("departments") or {})
-                if _is_custom:
-                    try:
-                        _written = agent_files.write_head_files(
-                            _derived_custom_dept(
-                                {"id": head_id, "department": dept_id,
-                                 "label": str(head.get("label") or dept_id),
-                                 "name": str(head.get("name") or head_id)}),
-                            folder, str(head.get("name") or head_id))
-                    except Exception as exc:  # noqa: BLE001 - named
-                        _head_files_warn(head_id, exc)
-                        _written = []
-                    if isinstance(_written, dict):
-                        _written = [str(p) for p in _written]
-                    if _written:
-                        receipt.setdefault("files_moved", []).extend(
-                            _record_moved(receipt, _written, depts_root, box.agents))
-                        flush_receipt(box, receipt)
+                # TOP1: a kept custom head's own files are never written
+                # here either (C1F derived-row write removed at the seam).
             return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
@@ -3673,7 +3695,7 @@ def do_convert(box):
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
     # never blocks CONSOLIDATED forever. Divergent content stays a failure.
-    healed_rows = _heal_stale_shared_copies(box, box.st())
+    healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()
         prefixes_before = receipt.get("memory_prefixes_before") or prefixes_before
@@ -3718,13 +3740,18 @@ def do_convert(box):
         reason = why_delete
     elif not jobs_ok:
         reason = "scheduled jobs unread"
+    elif pending:
+        # REPAIR4 seam (C11 x C3): a fold deferral (sessions unreadable /
+        # agent active) is the actionable blocker and must name the head
+        # reason first. The heads proof still blocked `done` above and is
+        # printed on its own line; C3's marker naming applies when no
+        # fold is pending.
+        reason = pending
     elif not ok_heads:
         # FINAL C3: name the heads proof that blocked the marker. The old
         # fallthrough printed only "N live, N expected", hiding why a
         # finished roster never consolidated (canary6 lines 326-328).
         reason = "heads proof: %s" % (why_heads or "failed")
-    elif pending:
-        reason = pending
     elif not expected_now:
         reason = "planner has no expected_agents"
     else:
@@ -3947,7 +3974,9 @@ def do_rollback(box, remove_heads=False, only=None):
 
 def _prove_rollback(box, receipt, only=None):
     """Item 14: the gateway's own list shows every restored id, binding and job."""
-    agents = _gateway_agents()
+    # C11: rollback restores config (a restart point); wait ready first.
+    ready, _why = _wait_gateway_ready()
+    agents = _gateway_agents() if ready else None
     if agents is None:
         return False, "gateway does not show restored agents (list unreadable)"
     ids = list(agents)

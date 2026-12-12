@@ -267,7 +267,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
                      preview_url: str = "", skill: str = "", requested_by: str = "agent",
                      title: str = "", valid_until: str = "", owner_hours: int = 0,
                      attachments: list | None = None, view_urls: list | None = None,
-                     dry_run: bool = False) -> dict:
+                     dry_run: bool = False, cap_minor: int = 0, currency: str = "") -> dict:  # BOX-HOTFIX 20261211: paid_asset_budget needs a cap
     """Register a pending request (idempotent for the same plan) and return its record.
 
     dry_run=True sends the same body with `dry_run: true`: Command Center runs
@@ -291,6 +291,9 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
             "requested_by": requested_by}
     if pv:
         body["preview"] = pv
+    if cap_minor:  # BOX-HOTFIX 20261211: Command Center requires cap_minor + currency for paid_asset_budget and refuses them for every other kind
+        body["cap_minor"] = int(cap_minor)
+        body["currency"] = currency or "USD"
     if valid_until:
         body["valid_until"] = valid_until
     if owner_hours:

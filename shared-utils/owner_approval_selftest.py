@@ -50,6 +50,7 @@ def ask_one_kind(kind: str) -> dict:
             title=f"Selftest {kind}",
             requested_by="selftest",
             dry_run=True,
+            **({"cap_minor": 100, "currency": "USD"} if kind == "paid_asset_budget" else {}),  # BOX-HOTFIX 20261211
         )
     except oa.ApprovalHTTPError as exc:
         word = (exc.reason or "").split(":")[0].strip() or f"http_{exc.code}"

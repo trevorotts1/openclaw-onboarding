@@ -19,7 +19,7 @@ skill runs text-only.
 Install (from the onboarding repo root):
 
 ```bash
-cp -R skills/85-android-sms-system ~/.openclaw/skills/
+cp -R 85-android-sms-system ~/.openclaw/skills/
 ```
 
 Verify: `bash ~/.openclaw/skills/85-android-sms-system/qc-android-sms-system.sh`

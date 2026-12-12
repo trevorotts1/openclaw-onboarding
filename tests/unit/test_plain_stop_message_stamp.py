@@ -95,6 +95,44 @@ class PlainStopStampTests(unittest.TestCase):
             self.assertEqual(target.read_text(), before,
                              'second run must change nothing')
 
+    def test_heading_without_marker_is_not_restamped_h4(self):
+        """H4: repo-shaped section (heading, no HTML marker) must be a no-op."""
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / 'AGENTS.md'
+            src = '# CEO core\n\n' + AGENTS.read_text()
+            # repo AGENTS.md carries the section heading with no marker line
+            self.assertEqual(src.count(MARKER), 0)
+            target.write_text(src)
+            before = target.read_text()
+            for _ in range(3):
+                p = _bash('. "$1"; stamp_plain_stop_message "$2"',
+                          str(STAMPER), str(target), home=self.home)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(target.read_text(), before,
+                             'heading-present file must be byte-stable x3')
+            self.assertEqual(len(headings(target.read_text())), 1)
+
+    def test_triple_verbatim_blocks_collapse_to_one_h4(self):
+        """H4 dedupe: three identical stamp blocks collapse to one, x3 stable."""
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / 'AGENTS.md'
+            p = _emit(self.home)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            target.write_text('# CEO core\n' + p.stdout * 3)
+            self.assertEqual(len(headings(target.read_text())), 3)
+            for _ in range(3):
+                p = _bash('. "$1"; stamp_plain_stop_message "$2"',
+                          str(STAMPER), str(target), home=self.home)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            text = target.read_text()
+            self.assertEqual(len(headings(text)), 1)
+            self.assertEqual(text.count(MARKER), 1)
+            before = text
+            p = _bash('. "$1"; stamp_plain_stop_message "$2"',
+                      str(STAMPER), str(target), home=self.home)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(target.read_text(), before)
+
     def test_standalone_stamper_and_other_blocks_still_stamp(self):
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / 'AGENTS.md'

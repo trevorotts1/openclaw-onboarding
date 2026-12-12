@@ -128,20 +128,26 @@ for c in "$HOME/.openclaw/onboarding/config/ghl-mcp-pin.env" \
   [ -f "$c" ] && _S36_PIN="$c" && break
 done
 
-_S36_LIFECYCLE=""
-for c in "$HOME/.openclaw/onboarding/scripts/ghl-mcp-autostart.sh" \
-         "/data/.openclaw/onboarding/scripts/ghl-mcp-autostart.sh" \
-         "$SKILL_DIR/../scripts/ghl-mcp-autostart.sh" \
-         "$HOME/.openclaw/onboarding/scripts/ghl-mcp-probe.sh" \
-         "/data/.openclaw/onboarding/scripts/ghl-mcp-probe.sh" \
-         "$SKILL_DIR/../scripts/ghl-mcp-probe.sh" \
-         "$HOME/.openclaw/onboarding/scripts/ghl-mcp-assert-runtime.sh" \
-         "/data/.openclaw/onboarding/scripts/ghl-mcp-assert-runtime.sh" \
-         "$SKILL_DIR/../scripts/ghl-mcp-assert-runtime.sh" \
-         "$SKILL_DIR/../platform/vps/36-ghl-mcp-setup-scripts/start-ghl-mcp-server.sh"; do
-  [ -f "$c" ] && _S36_LIFECYCLE="$_S36_LIFECYCLE
-$c"
+# ponytail: scan only trees the roll delivers (repo scripts/ -> OC_CONFIG/scripts,
+# falling back to the onboarding checkout copy). The skills/scripts mirror is
+# never delivered, so its stale copies judged every box live (canary6).
+# Upgrade path: add a delivery for skills/scripts, then scan it too.
+_S36_SCRIPTS_DIR=""
+for _s36d in "${OC_PERSISTENT_SCRIPTS_DIR:-}" "${OC_CONFIG:-$HOME/.openclaw}/scripts" \
+             "$HOME/.openclaw/onboarding/scripts" "/data/.openclaw/scripts" \
+             "$HOME/.openclaw/scripts"; do
+  [ -n "$_s36d" ] && [ -d "$_s36d" ] && { _S36_SCRIPTS_DIR="$_s36d"; break; }
 done
+_S36_LIFECYCLE=""
+if [ -n "$_S36_SCRIPTS_DIR" ]; then
+  for c in "$_S36_SCRIPTS_DIR/ghl-mcp-autostart.sh" \
+           "$_S36_SCRIPTS_DIR/ghl-mcp-probe.sh" \
+           "$_S36_SCRIPTS_DIR/ghl-mcp-assert-runtime.sh" \
+           "$SKILL_DIR/../platform/vps/36-ghl-mcp-setup-scripts/start-ghl-mcp-server.sh"; do
+    [ -f "$c" ] && _S36_LIFECYCLE="$_S36_LIFECYCLE
+$c"
+  done
+fi
 if [ -z "$_S36_LIFECYCLE" ]; then
   assert "community MCP lifecycle scripts are retired (no start/probe/assert script ships)" "true"
 else
@@ -241,6 +247,15 @@ fi
 
 echo ""
 echo "── Section C: Tier 1 (Official MCP) ──"
+# PATH may lack the CLI under cron/launchd; find it in known install spots
+# before declaring unregistered (same rule as obs_verify_skill check (a)).
+if ! command -v openclaw >/dev/null 2>&1; then
+  for _s36oc in "$HOME/.local/bin/openclaw" "$HOME/.npm-global/bin/openclaw" \
+                /usr/local/bin/openclaw /opt/homebrew/bin/openclaw /usr/bin/openclaw; do
+    [ -x "$_s36oc" ] && { PATH="$(dirname "$_s36oc"):$PATH"; export PATH; break; }
+  done
+  unset _s36oc
+fi
 assert "ghl-mcp registered in openclaw mcp list" "command -v openclaw && openclaw mcp list 2>/dev/null | grep -q 'ghl-mcp$'"
 T1_TOOLS=$(curl -sS -m 10 -X POST "https://services.leadconnectorhq.com/mcp/" \
   -H "Authorization: Bearer $GOHIGHLEVEL_API_KEY" \
