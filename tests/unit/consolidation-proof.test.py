@@ -527,7 +527,9 @@ class TestOneFixturePerCheck(Base):
     def test_d4_workspace_without_a_group(self):
         built = self.box()
         conn = sqlite3.connect(str(self.tmp / "command-center" / "mission-control.db"))
-        conn.execute("insert into workspaces values ('wblank','',NULL)")
+        # NULL = never written = ungrouped (fail). '' explicitly = custom (pass,
+        # covered in roundc-c6-proof-reasons.test.py TestP3D4).
+        conn.execute("insert into workspaces values ('wblank',NULL,NULL)")
         conn.commit()
         conn.close()
         snap = self.tmp / "snap.json"
