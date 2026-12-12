@@ -11,8 +11,13 @@ Limits (7D.2, plan 12): IDENTITY 1,200; a head's SOUL 1,800; the CEO's SOUL
 3,000 not counting its existing CEO rule block; a new head's MEMORY.md 1,500.
 Create only if missing; later runs change only text between this module's own
 markers, so client text outside them is byte-identical. No block appears in two
-files. An over-limit file or card fails, naming the file. The name comes from
-``core_roster.head_display_name`` (CORE-04): imported, never copied.
+files. Fable item 8 (Trevor decision, Dec 12): those limits are warnings for
+shipped text -- an over-limit rendered card is written whole into its span and
+its overflow bytes are copied beside the file (never cut, never refused)
+unless the card alone passes the gateway's real per-file truncation limit
+(``agents.defaults.bootstrapMaxChars``, else 20,000), which alone may fail.
+The name comes from ``core_roster.head_display_name`` (CORE-04): imported,
+never copied.
 """
 
 import importlib.util
@@ -29,6 +34,12 @@ HEAD_SOUL_LIMIT = 1800
 CEO_SOUL_LIMIT = 3000
 MEMORY_LIMIT = 1500
 OWNER_GOALS_LIMIT = 500
+
+# Fable item 8: the only hard size line for shipped text. Upstream gateway
+# default per-file bootstrap truncation limit; fleet installs raise it in
+# config, but this module renders without a box config, so the conservative
+# default is the fail line. Soft-limit overage beside-files (see _overflow).
+GATEWAY_BOOTSTRAP_DEFAULT = 20000
 
 BLOCK = "<!-- CORE-05:BEGIN %s -->"
 END = "<!-- CORE-05:END %s -->"
@@ -248,10 +259,39 @@ def ceo_soul_size(text):
     return len(CEO_RULE_REGION.sub("", str(text)))
 
 def enforce(text, limit, path):
-    """Fail, naming the file, when a generated file or card is over its limit."""
-    if len(text) > limit:
-        raise AgentFileTooLarge(path, len(text), limit)
+    """Fail only above the gateway truncation limit; soft limits warn.
+
+    Fable item 8: ``limit`` (1,200/1,800/3,000/1,500) is a warning budget,
+    enforced by the caller writing overflow beside the file -- never by
+    raising here. A rendered card over ``GATEWAY_BOOTSTRAP_DEFAULT`` would
+    be cut unseen by the gateway, so that alone raises, naming the file.
+    """
+    if len(text) > GATEWAY_BOOTSTRAP_DEFAULT:
+        raise AgentFileTooLarge(path, len(text), GATEWAY_BOOTSTRAP_DEFAULT)
     return text
+
+
+def _overflow(path, rendered, limit, span=None):
+    """Shipped overflow bytes into a file beside the target; never cuts.
+
+    ponytail: the beside copy is the whole rendered card (the part after the
+    soft limit, verbatim) at ``<stem>.overflow.md`` next to the target, with
+    a header naming the soft limit. ``span`` is unused: shipped spans are
+    regenerated whole each run, so the rendered card IS the overflow source;
+    client text outside spans never passes through here. Returns the beside
+    path, or None at/under the soft limit. Idempotent: same bytes, same file.
+    """
+    if len(rendered) <= limit:
+        return None
+    path = Path(path)
+    beside = path.with_name(path.stem + ".overflow.md")
+    body = ("<!-- FABLE-F8 OVERFLOW: %s rendered %d chars over soft limit %d; "
+            "full rendered card, nothing cut -->\n%s"
+            % (path.name, len(rendered), limit, rendered))
+    if not beside.is_file() or beside.read_text(encoding="utf-8") != body:
+        beside.parent.mkdir(parents=True, exist_ok=True)
+        beside.write_text(body, encoding="utf-8")
+    return beside
 
 def first_line(text):
     """The first line that is neither blank nor one of our markers."""
@@ -300,6 +340,7 @@ def apply(path, block, rendered, limit):
     """
     path = Path(path)
     enforce(rendered, limit, path)
+    _overflow(path, rendered, limit)
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(rendered, encoding="utf-8")
@@ -330,6 +371,7 @@ def write_head_files(dept, dept_dir, display_name, owner_goal=None):
     plan = head_files(dept, dept_dir, display_name, owner_goal)
     for path, block, rendered, limit in plan:
         enforce(rendered, limit, path)
+        _overflow(path, rendered, limit)
         if block == IDENTITY_BLOCK and not identity_first_line_is_name(rendered, display_name):
             raise ValueError("%s first line is not the roster name %r" % (path, display_name))
     dupes = shared_text([(path.name, rendered) for path, _, rendered, _ in plan])

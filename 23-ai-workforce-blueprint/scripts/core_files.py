@@ -22,17 +22,24 @@ Limits (build document 7D.1 requirement 11, plan 12)::
 
 Counters, defined once so nobody has to guess:
 
-* ``over``       every own file over its limit, across EVERY registered agent.
-                 A non-department agent or a custom department's agent is
+* ``over``       every own file over its soft limit, across EVERY registered
+                 agent. WARNING ONLY (Fable item 8): never a ``--check``
+                 failure below the gateway limit, and never trimmed. A
+                 non-department agent or a custom department's agent is
                  measured and reported here but is NEVER changed.
+* ``over_hard``  own files over the gateway's real per-file truncation limit
+                 (``agents.defaults.bootstrapMaxChars``, else 20,000). These
+                 DO fail ``--check``: the gateway would cut them unseen.
 * ``missing``    a required own file absent for an agent this tool is
                  responsible for (the CEO, each department head, General).
                  Measured-only agents do not count: their gaps are the client's.
 * ``not_shared`` shared-file pairs (agent x AGENTS.md/TOOLS.md/USER.md) that are
                  not byte-identical to the box's canonical copy.
 
-Exit: 0 clean, 1 ``--check`` found work, 2 refused (a safety proof failed, nothing
-written), 4 failed (a write could not be verified; bytes put back where possible).
+Exit: 0 clean (a soft-limit overage alone is a warning, still 0), 1 ``--check``
+found work (missing/not_shared, or a file over the gateway limit), 2 refused
+(a safety proof failed, nothing written), 4 failed (a write could not be
+verified; bytes put back where possible).
 
 Shrinking a bloated IDENTITY.md (requirement 2), and nothing else::
 
@@ -79,6 +86,24 @@ IDENTITY_LIMIT = 1200
 HEAD_SOUL_LIMIT = 1800
 CEO_SOUL_LIMIT = 3000
 MEMORY_LIMIT = 1500
+
+# Fable item 8 (Trevor decision, Dec 12): IDENTITY_LIMIT / HEAD_SOUL_LIMIT are
+# warnings only -- reported, never a --check failure, never a reason to trim
+# anyone's own text. The only hard size line is the gateway's real per-file
+# bootstrap truncation limit: agents.defaults.bootstrapMaxChars from the box
+# config, else the upstream default 20,000 (fleet installs set 200,000).
+GATEWAY_BOOTSTRAP_DEFAULT = 20000
+
+
+def gateway_bootstrap_limit(config=None):
+    """The gateway's real per-file truncation limit, in characters."""
+    if isinstance(config, dict):
+        agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+        defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+        value = defaults.get("bootstrapMaxChars")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return GATEWAY_BOOTSTRAP_DEFAULT
 
 # The seven subagent tools every head (and General) must be able to use. The
 # same list build-workforce.py's CORE-08 writes; a hard per-agent allow list
@@ -446,6 +471,70 @@ def strip_preserved_tail(text, shared, archived_blocks):
         return text, 0
     body = head.rstrip("\n")
     return (body + "\n" if body else ""), len(blocks_of(tail))
+
+
+PRESERVED_BLOCKS = re.compile(r"blocks=([0-9a-f,]+)")
+
+
+def verified_preserved_tail(text):
+    """(head, tail) when every PRESERVED segment is provably an old append.
+
+    Fable item 8 / F2 seam: the pre-A15 writer hashed each appended block
+    (sha256 of the stripped block, first 16 hex) into its ``blocks=`` marker
+    list. A segment counts as appended only when every block under its marker
+    hashes into that segment's own list. Grown boxes carry such tails whose
+    blocks match neither today's shared set nor surviving .bak-unify
+    siblings, so the shared/archived rules alone stay over forever. A fake or
+    bare marker, or any unverified block, returns the text whole -- own text
+    is never cut on a guess.
+    """
+    first = PRESERVED_MARKER.search(str(text))
+    if not first:
+        return text, ""
+    segments = list(PRESERVED_MARKER.finditer(str(text)))
+    for pos, marker in enumerate(segments):
+        listed = PRESERVED_BLOCKS.search(marker.group(0))
+        if not listed:
+            return text, ""
+        allowed = set(listed.group(1).split(","))
+        if not allowed:
+            return text, ""
+        stop = (segments[pos + 1].start() if pos + 1 < len(segments)
+                else len(text))
+        for block in blocks_of(text[marker.end():stop]):
+            if not block.strip():
+                continue
+            digest = hashlib.sha256(
+                block.strip().encode("utf-8")).hexdigest()[:16]
+            if digest not in allowed:
+                return text, ""
+    return text[:first.start()], text[first.start():]
+
+
+def move_verified_tail(text, ws, stamp):
+    """Copy a verified append tail to a reference file beside the agent.
+
+    Returns the reference path when a tail was moved, else None. The caller
+    still archives the whole original byte-for-byte before any write, so
+    nothing is lost either way. ``ponytail:`` F2's move_verified_tail seam,
+    carried here because F8 builds on main before F2 merges; drop this copy
+    when the F2 branch lands and reuse its function instead.
+    """
+    _head, tail = verified_preserved_tail(text)
+    if not tail:
+        return None
+    archive_dir = Path(ws) / "identity-archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    target = archive_dir / ("PRESERVED-tail.%s.md" % stamp)
+    n = 1
+    while target.exists() and target.read_bytes() != tail.encode("utf-8"):
+        target = archive_dir / ("PRESERVED-tail.%s-%d.md" % (stamp, n))
+        n += 1
+    if not target.exists():
+        target.write_bytes(tail.encode("utf-8"))
+        if target.read_bytes() != tail.encode("utf-8"):
+            raise Failed("reference copy is not byte-identical: %s" % target)
+    return target
 
 
 def archived_block_set(workspace):
@@ -955,10 +1044,17 @@ def run_check(args):
                 shared_rows.append({"agent": real_id, "file": name, "state": "DIFFERS"})
 
     subagent_list, open_lists = subagent_rows(config)
+    # Fable item 8: soft-limit overage warns; only over the gateway's real
+    # per-file truncation limit fails --check. Measured size uses core_files
+    # rules (CEO SOUL excludes its rule block), same as row["size"].
+    hard_limit = gateway_bootstrap_limit(config)
+    over_hard = sum(1 for row in rows
+                    if row.get("size") is not None and row["size"] > hard_limit)
     result = {
         "mode": "check", "root": str(root) if root else None,
         "rows": rows, "shared_rows": shared_rows,
-        "over": over, "missing": missing, "not_shared": not_shared,
+        "over": over, "over_hard": over_hard, "gateway_limit": hard_limit,
+        "missing": missing, "not_shared": not_shared,
         "cause": CAUSE,
         "ceo_control": ceo_control_state(config),
         "subagents": subagent_list, "subagents_without_hard_list": open_lists,
@@ -1027,8 +1123,10 @@ def run_check(args):
         print("CEO-BLOCK-ON-BOX %s %s" % (
             block_state, block_path if block_path else "(no CEO workspace)"))
     print("CORE-FILES: chain_gen=%d chain_own=%d" % (chain_gen, chain_own))
-    print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
-    return 1 if (over or missing or not_shared or chain_gen or chain_own
+    print("CORE-FILES: over=%d over_hard=%d gateway_limit=%d missing=%d not_shared=%d"
+          % (over, over_hard, hard_limit, missing, not_shared))
+    # Fable item 8: `over` (soft 1,200/1,800) alone never fails --check.
+    return 1 if (over_hard or missing or not_shared or chain_gen or chain_own
                  or not ok_card) else 0
 
 
@@ -1293,6 +1391,16 @@ def run_apply(args):
                 continue
             stripped, _removed = remove_shared_blocks(text, shared)
             stripped = dedupe_marker_blocks(stripped)
+            # Fable item 8 (F2 seam): a hash-verified append tail moves to a
+            # reference file beside the agent (no loss) first; unverified
+            # tails stay whole under the shared/archived rules below.
+            _moved_tail = None
+            _vhead, _vtail = verified_preserved_tail(stripped)
+            if _vtail and len(text) > IDENTITY_LIMIT:
+                _moved_tail = move_verified_tail(stripped, ws, stamp)
+                if _moved_tail is not None:
+                    _body = _vhead.rstrip("\n")
+                    stripped = (_body + "\n" if _body else "")
             stripped, _dropped = strip_preserved_tail(
                 stripped, shared, archived_block_set(ws))
             if stripped == text:
@@ -1301,6 +1409,8 @@ def run_apply(args):
             receipt["files"][str(identity)] = {
                 "archive": str(archive), "sha256": digest,
                 "size_before": len(original), "size_after": len(stripped)}
+            if _moved_tail is not None:
+                receipt["files"][str(identity)]["preserved_tail"] = str(_moved_tail)
             identity.write_text(stripped, encoding="utf-8")
             if identity.read_bytes() != stripped.encode("utf-8"):
                 identity.write_bytes(original)
@@ -1334,6 +1444,16 @@ def run_apply(args):
             size = size_of(kind, "IDENTITY.md", text)
             stripped, _removed = remove_shared_blocks(text, shared)
             stripped = dedupe_marker_blocks(stripped)
+            # Fable item 8 (F2 seam): hash-verified append tail -> reference
+            # file beside the agent first (no loss); the shared/archived
+            # rule below still governs unverified tails exactly as before.
+            _moved_tail = None
+            _vhead, _vtail = verified_preserved_tail(stripped)
+            if _vtail and len(text) > IDENTITY_LIMIT:
+                _moved_tail = move_verified_tail(stripped, ws, stamp)
+                if _moved_tail is not None:
+                    _body = _vhead.rstrip("\n")
+                    stripped = (_body + "\n" if _body else "")
             # FINAL P1: drop an appended older-shared-copy tail (from the
             # first PRESERVED marker) BEFORE the role card is put back, so
             # the card never sits inside the cut span. The whole original
@@ -1362,6 +1482,8 @@ def run_apply(args):
                                                    "sha256": digest,
                                                    "size_before": len(original),
                                                    "size_after": after}
+                if _moved_tail is not None:
+                    receipt["files"][str(identity)]["preserved_tail"] = str(_moved_tail)
                 identity.write_text(updated, encoding="utf-8")
                 if identity.read_bytes() != updated.encode("utf-8"):
                     identity.write_bytes(original)
@@ -1608,11 +1730,15 @@ def _final_counters(args):
     shared = shared_block_set(shared_paths)
     kinds = classify(config, plan, heads, custom)
     over = missing = 0
+    hard_limit = gateway_bootstrap_limit(config)
+    over_hard = 0
     for agent_id in sorted(kinds):
         kind, head, entry = kinds[agent_id]
-        _rows, agent_over, agent_missing = measure_agent(
+        agent_rows, agent_over, agent_missing = measure_agent(
             agent_id, kind, department_row(table, head), workspace_of(entry), shared)
         over += agent_over
+        over_hard += sum(1 for row in agent_rows
+                         if row.get("size") is not None and row["size"] > hard_limit)
         missing += agent_missing
     canonical = {name: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                  for name, p in shared_paths.items()}
@@ -1626,7 +1752,8 @@ def _final_counters(args):
             if not path.is_file() or (canonical.get(name) and
                                       hashlib.sha256(path.read_bytes()).hexdigest() != canonical[name]):
                 not_shared += 1
-    print("CORE-FILES: over=%d missing=%d not_shared=%d" % (over, missing, not_shared))
+    print("CORE-FILES: over=%d over_hard=%d gateway_limit=%d missing=%d not_shared=%d"
+          % (over, over_hard, hard_limit, missing, not_shared))
     return 0
 
 

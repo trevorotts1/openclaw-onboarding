@@ -836,8 +836,15 @@ class TestOneFixturePerStabilityCheck(Base):
         self.assert_only("stability", "C1", *self.verify("stability", stuck_cards=2)[:3])
 
     def test_f1_an_identity_file_over_the_limit(self):
+        # Fable item 8: 5,000 > soft 1,200 but <= gateway 20,000 warns only
+        # (NOTE/listed, verdict still CONSOLIDATED); only over the gateway
+        # truncation limit fails F1.
+        rc, out, _err, _built = self.verify("stability", identity_size=5000)
+        self.assertEqual(failing_reasons(out), set(), out)
+        self.assertIn("NOTE F1:", out)
+        self.assertIn("warning:", out)
         self.assert_only("stability", "F1",
-                         *self.verify("stability", identity_size=5000)[:3])
+                         *self.verify("stability", identity_size=25000)[:3])
 
     def test_f2_a_shared_file_that_differs(self):
         built = self.box()

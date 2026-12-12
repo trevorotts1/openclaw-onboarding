@@ -1997,24 +1997,41 @@ def check_stability(before, results, state):
                                           "all nine approval kinds accepted"))
 
     # F1 -- own files short (measured; a file of a custom or non-department
-    # agent is reported, never shortened)
+    # agent is reported, never shortened). Fable item 8: over a soft limit is
+    # a warning (status "listed", never a failure); only a file over the
+    # gateway's real per-file truncation limit fails, because the gateway
+    # would cut it unseen. Own text is never trimmed to satisfy either line.
     table = department_table()
     lengths = own_file_lengths(cfg, table)
     if lengths is None:
         results.append(Result("F1", "stability", "unread",
                               "openclaw.json unread, so no own file can be named"))
     else:
+        hard = gateway_bootstrap_limit(cfg)
         over = [row for row in lengths if row[2] > row[3]]
-        if over:
+        blocking = [row for row in lengths if row[2] > hard]
+        soft = [row for row in over if row[2] <= hard]
+        if blocking:
             parts = []
-            for aid, name, n, limit, own in over[:6]:
-                part = "%s/%s %d>%d" % (aid, name, n, limit)
+            for aid, name, n, limit, own in blocking[:6]:
+                part = "%s/%s %d>gateway-%d (soft limit %d)" % (aid, name, n, hard, limit)
                 if own is not None:
                     part += " (own text %d)" % own
                 parts.append(part)
             results.append(Result("F1", "stability", "fail",
-                                  "%d own file(s) over the limit: %s"
-                                  % (len(over), "; ".join(parts))))
+                                  "%d own file(s) over the gateway truncation limit %d: %s"
+                                  % (len(blocking), hard, "; ".join(parts))))
+        elif soft:
+            parts = []
+            for aid, name, n, limit, own in soft[:6]:
+                part = "%s/%s %d>%d" % (aid, name, n, limit)
+                if own is not None:
+                    part += " (own text %d)" % own
+                parts.append(part)
+            results.append(Result("F1", "stability", "listed",
+                                  "warning: %d own file(s) over the soft limit "
+                                  "(gateway limit %d): %s"
+                                  % (len(soft), hard, "; ".join(parts))))
         else:
             results.append(Result("F1", "stability", "pass",
                                   "%d own file(s), every one within its limit" % len(lengths)))
@@ -2259,6 +2276,25 @@ def entry_workspace(entry, agent_id):
 
 
 LIMITS = {"IDENTITY.md": 1200, "SOUL.md": 1800}
+
+# Fable item 8 (Trevor decision, Dec 12): the 1,200/1,800 limits are warnings,
+# never a failure and never a reason to trim anyone's own text. The only hard
+# size line is the gateway's real per-file bootstrap truncation limit:
+# agents.defaults.bootstrapMaxChars from the box config, else the upstream
+# default 20,000. Fleet installs set 200,000 (install.sh); read, never inherit
+# it blindly. Nothing above the hard line reaches the agent whole.
+GATEWAY_BOOTSTRAP_DEFAULT = 20000
+
+
+def gateway_bootstrap_limit(cfg=None):
+    """The gateway's real per-file truncation limit, in characters."""
+    if isinstance(cfg, dict):
+        agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+        defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+        value = defaults.get("bootstrapMaxChars")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return GATEWAY_BOOTSTRAP_DEFAULT
 
 CEO_RULE_REGION = re.compile(
     r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
