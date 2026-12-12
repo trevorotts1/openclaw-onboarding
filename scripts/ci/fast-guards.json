@@ -5027,13 +5027,15 @@
     ],
     "paths": [
      "scripts/consolidation-proof.py",
+     "scripts/ready-check.py",
      "tests/unit/consolidation-proof.test.py",
      "tests/unit/consolidation-proof-cores.test.py",
      "scripts/ci/fast-guards.d/consolidation-proof.sh",
      "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
      "23-ai-workforce-blueprint/department-groups.json",
-     ".github/workflows/fast-guards.yml"
+     ".github/workflows/fast-guards.yml",
+     "tests/unit/fable-f4-ready-check.test.py"
     ]
    },
    "pull_request": {
@@ -5042,13 +5044,15 @@
     ],
     "paths": [
      "scripts/consolidation-proof.py",
+     "scripts/ready-check.py",
      "tests/unit/consolidation-proof.test.py",
      "tests/unit/consolidation-proof-cores.test.py",
      "scripts/ci/fast-guards.d/consolidation-proof.sh",
      "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
      "23-ai-workforce-blueprint/department-groups.json",
-     ".github/workflows/fast-guards.yml"
+     ".github/workflows/fast-guards.yml",
+     "tests/unit/fable-f4-ready-check.test.py"
     ]
    }
   }
