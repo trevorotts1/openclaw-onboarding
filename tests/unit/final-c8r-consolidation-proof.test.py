@@ -246,5 +246,100 @@ class TestP3TreeNaming(unittest.TestCase):
             print("P3 names trees: %s" % p3[0].detail[:220])
 
 
+class TestRound1DuplicateDigest(unittest.TestCase):
+    """QC round 1: identical before-files need identical now-counts."""
+
+    IDENT = "identical norm template\n"
+
+    def _tree(self, base):
+        tree = base / "departments"
+        (tree / "a").mkdir(parents=True)
+        (tree / "b").mkdir(parents=True)
+        (tree / "a" / "MEMORY.md").write_text(self.IDENT, encoding="utf-8")
+        (tree / "b" / "MEMORY.md").write_text(self.IDENT, encoding="utf-8")
+        (tree / "a" / "how-to.md").write_text(self.IDENT, encoding="utf-8")
+        (tree / "b" / "how-to.md").write_text(self.IDENT, encoding="utf-8")
+        return tree
+
+    def test_digest_shortage_counts(self):
+        d = proof.sha_text(self.IDENT)
+        self.assertEqual(proof._digest_shortage([d, d], [d]), {d: 1})
+        self.assertEqual(proof._digest_shortage([d, d], [d, d]), {})
+        self.assertEqual(proof._digest_shortage([d], []), {d: 1})
+        print("digest shortage: multiset counts before vs now")
+
+    def test_s3_duplicate_delete_fails_move_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            tree = self._tree(base)
+            before = {"memory": proof.memory_manifest([tree]),
+                      "departments_trees": [str(tree)]}
+            os.environ["OC_CONFIG"] = str(base / ".openclaw")
+            (base / ".openclaw" / "agents").mkdir(parents=True, exist_ok=True)
+            try:
+                # one identical duplicate deleted, twin survives: must fail
+                (tree / "b" / "MEMORY.md").unlink()
+                results = []
+                proof.check_stability(before, results, {"config": None})
+                s3 = [r for r in results if r.id == "S3"][0]
+                self.assertEqual(s3.status, "fail", s3.detail)
+                self.assertIn("1 memory file(s) gone", s3.detail)
+                # moved instead of deleted: pass (digest count unchanged)
+                (tree / "b" / "MEMORY.md").write_text(self.IDENT, encoding="utf-8")
+                (tree / "c").mkdir()
+                os.rename(tree / "b" / "MEMORY.md", tree / "c" / "MEMORY.md")
+                results = []
+                proof.check_stability(before, results, {"config": None})
+                s3 = [r for r in results if r.id == "S3"][0]
+                self.assertEqual(s3.status, "pass", s3.detail)
+            finally:
+                os.environ.pop("OC_CONFIG", None)
+            print("S3 duplicate: delete-one fails named, move passes")
+
+    def test_p3_duplicate_delete_fails_move_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            tree = self._tree(base)
+            before = {"departments_trees": [str(tree)],
+                      "sop_file_manifest": {str(tree): proof.sop_file_manifest(tree)}}
+            (tree / "b" / "how-to.md").unlink()
+            results = []
+            proof.check_procedures(before, results)
+            p3 = [r for r in results if r.id == "P3"][0]
+            self.assertEqual(p3.status, "fail", p3.detail)
+            self.assertIn("b/how-to.md", p3.detail)
+            (tree / "b" / "how-to.md").write_text(self.IDENT, encoding="utf-8")
+            (tree / "c").mkdir()
+            os.rename(tree / "b" / "how-to.md", tree / "c" / "how-to.md")
+            results = []
+            proof.check_procedures(before, results)
+            p3 = [r for r in results if r.id == "P3"][0]
+            self.assertEqual(p3.status, "pass", p3.detail)
+            print("P3 duplicate: delete-one fails named, move passes")
+
+    def test_only_begin_marker_is_not_generated_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            only = Path(td) / "MEMORY.md"
+            only.write_text("<!-- CORE-05:BEGIN MEMORY -->\nnotes\n",
+                            encoding="utf-8")
+            self.assertFalse(proof._is_generated_memory_index(only))
+            both = Path(td) / "pair" / "MEMORY.md"
+            both.parent.mkdir()
+            both.write_text("<!-- CORE-05:BEGIN MEMORY -->\nidx\n"
+                            "<!-- CORE-05:END MEMORY -->\n", encoding="utf-8")
+            self.assertTrue(proof._is_generated_memory_index(both))
+            print("CORE-05 guard: BEGIN alone guarded, BEGIN+END exempt")
+
+    def test_sop_manifest_includes_dot_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = Path(td) / "departments"
+            hidden = tree / ".archive" / "deep"
+            hidden.mkdir(parents=True)
+            (hidden / "how-to.md").write_text("### SOP hidden\n", encoding="utf-8")
+            man = proof.sop_file_manifest(tree)
+            self.assertIn(".archive/deep/how-to.md", man, man)
+            print("sop manifest: dot-dir files recorded (legacy-consistent)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

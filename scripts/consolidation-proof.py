@@ -1035,8 +1035,10 @@ def _shared_restamp(rel_or_path):
 
 def _is_generated_memory_index(path):
     """True only for the CORE-05 MEMORY index: basename MEMORY.md whose
-    text carries the CORE-05:BEGIN MEMORY stamp core_agent_files renders.
-    A specialty MEMORY.md with real notes never matches. Unreadable = False."""
+    text carries BOTH CORE-05 markers core_agent_files renders (BEGIN and
+    END MEMORY). A specialty MEMORY.md with real notes never matches, and
+    a file carrying only the BEGIN stamp (half-written, note-quoting) is
+    authored content, still guarded. Unreadable = False."""
     path = Path(path)
     if path.name != "MEMORY.md":
         return False
@@ -1044,7 +1046,27 @@ def _is_generated_memory_index(path):
         text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return False
-    return "CORE-05:BEGIN MEMORY" in text
+    return ("CORE-05:BEGIN MEMORY" in text
+            and "CORE-05:END MEMORY" in text)
+
+
+def _digest_shortage(prev_digests, now_values):
+    """Count-aware digest matching (C8R round 1): {digest: [count]} shortfall.
+
+    Two identical before-files need two identical now-files. The old
+    set-membership test passed when one duplicate was deleted and its twin
+    survived, masking genuine loss (S3 Monique norm templates, P3 how-to).
+    Moves still pass: counts are per digest, blind to path spelling."""
+    have = {}
+    for d in now_values:
+        have[d] = have.get(d, 0) + 1
+    short = {}
+    for d in prev_digests:
+        if have.get(d, 0) > 0:
+            have[d] -= 1
+        else:
+            short[d] = short.get(d, 0) + 1
+    return short
 
 
 def is_runtime_file(rel_path):
@@ -1115,7 +1137,11 @@ def sop_file_manifest(tree):
     out = {}
     seen_real = set()
     tree = Path(tree)
-    for root, dirs, files in _walk_follow(tree):
+    # skip_dot=False (C8R round 1): the legacy sop walk descended dot-dirs,
+    # so a fresh snapshot must too -- pruning them here reads every recorded
+    # dot-dir file as P3 loss. memory_manifest keeps the default (its legacy
+    # walk pruned dot-dirs).
+    for root, dirs, files in _walk_follow(tree, skip_dot=False):
         for name in files:
             if not (name.endswith(".md") or name.endswith(".json")):
                 continue
@@ -1670,13 +1696,16 @@ def check_stability(before, results, state):
         roots = [Path(p) for p in (before.get("departments_trees") or [])]
         roots.append(openclaw_root() / "agents")
         now = memory_manifest(roots)
-        now_digests = set(now.values())
         # C8R: judge a legacy snapshot by digest, not spelling. A file the
         # migrator moved behind a folder link is still at its old path;
         # shared restamps (AGENTS.md/TOOLS.md) and the generated MEMORY.md
         # index in an old snapshot never count. Exact-path partition:
-        # digest absent everywhere and path absent = gone; path present
-        # with a different digest = changed. Genuine delete/alter fails.
+        # path present with a different digest = changed; path absent and
+        # no spare copy of its digest = gone. Genuine delete/alter fails.
+        # C8R round 1: matching is COUNT-AWARE -- two identical before-files
+        # need two identical now-files, so deleting one duplicate fails
+        # named instead of hiding behind its surviving twin (set membership
+        # masked that loss). Exact-path matches consume first, then moves.
         index_reals = set()
         for _base in roots:
             if not Path(_base).is_dir():
@@ -1698,10 +1727,25 @@ def check_stability(before, results, state):
                 return False
         counted_prev = {pth: d for pth, d in prev_memory.items()
                         if not _shared_restamp(pth) and not _is_prev_index(pth)}
-        lost = sorted(pth for pth, d in counted_prev.items()
-                      if d not in now_digests and pth not in now)
-        changed = sorted(pth for pth, d in counted_prev.items()
-                         if d not in now_digests and pth in now)
+        spare = {}
+        for _d in now.values():
+            spare[_d] = spare.get(_d, 0) + 1
+        _leftover = []
+        for _pth, _d in counted_prev.items():
+            if now.get(_pth) == _d:
+                spare[_d] -= 1
+            else:
+                _leftover.append(_pth)
+        short = _digest_shortage([counted_prev[p] for p in _leftover],
+                                 [d for d, n in spare.items() for _ in range(n)])
+        lost, changed = [], sorted(p for p in _leftover if p in now)
+        for _pth in _leftover:
+            if _pth in now:
+                continue
+            _d = counted_prev[_pth]
+            if short.get(_d, 0) > 0:
+                short[_d] -= 1
+                lost.append(_pth)
         if lost or changed:
             results.append(Result("S3", "stability", "fail",
                                   "%d memory file(s) gone, %d changed"
@@ -2713,6 +2757,16 @@ def check_procedures(before, results):
                 bad.append("%s: files unread (%s)" % (label, exc))
                 tree_bad[label] = tree_bad.get(label, 0) + 1
                 continue
+            # Count-aware digest matching (C8R round 1): exact-path matches
+            # consume first, then digest counts are matched as a multiset --
+            # two identical before-files need two identical now-files, so
+            # deleting one duplicate fails named instead of hiding behind
+            # its twin. Moves still pass (digest counts are path-blind);
+            # a changed byte has no spare digest and fails with its path.
+            spare = {}
+            for _d in after.values():
+                spare[_d] = spare.get(_d, 0) + 1
+            leftover = []
             for rel, digest in prev.items():
                 if is_runtime_file(rel):
                     continue
@@ -2722,15 +2776,19 @@ def check_procedures(before, results):
                         _is_generated_memory_index(tree / rel):
                     continue
                 checked += 1
-                if rel in after and after[rel] == digest:
-                    continue
-                # Search by DIGEST, never by path: the same bytes under any
-                # top-level folder is a move, not a loss. A changed byte fails
-                # this comparison and is reported with its path.
-                if any(d == digest for d in after.values()):
-                    continue
-                bad.append("%s: %s" % (label, rel))
-                tree_bad[label] = tree_bad.get(label, 0) + 1
+                if after.get(rel) == digest:
+                    spare[digest] -= 1
+                else:
+                    leftover.append(rel)
+            short = _digest_shortage(
+                [prev[r] for r in leftover],
+                [d for d, n in spare.items() if n > 0 for _ in range(n)])
+            for rel in leftover:
+                digest = prev[rel]
+                if short.get(digest, 0) > 0:
+                    short[digest] -= 1
+                    bad.append("%s: %s" % (label, rel))
+                    tree_bad[label] = tree_bad.get(label, 0) + 1
         if bad:
             per_tree = ", ".join("%s=%d" % (k, v)
                                  for k, v in sorted(tree_bad.items()))
