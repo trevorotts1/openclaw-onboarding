@@ -153,10 +153,10 @@ CAUSE = {
             "shared file's unique blocks into that agent's own IDENTITY.md; ROW A15 "
             "archives them to identity-archive/PRESERVED.<stamp>.md instead",
     "rule": "repo AGENTS.md rule N29",
-    "update-skills.sh": "shared-files PRESERVE block, lines 3704-3818 "
+    "update-skills.sh": "shared-files PRESERVE block, lines 3926-3947 "
                         "(it used to append '<!-- PRESERVED FROM ... -->' to IDENTITY.md; "
                         "ROW A15 makes it archive to identity-archive/PRESERVED.<stamp>.md instead)",
-    "install.sh": "the same block, lines 3226-3317 (fixed the same way by ROW A15)",
+    "install.sh": "the same block, lines 3312-3333 (fixed the same way by ROW A15)",
     "measured_operator_mac": "dept-ai-ceo/IDENTITY.md: 386,546 characters; 13 PRESERVED "
                              "markers; 384,451 characters follow the first one",
 }
