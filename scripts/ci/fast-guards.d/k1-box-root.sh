@@ -452,6 +452,69 @@ case "$K3_OUT" in
   *) : ;;
 esac
 
+# --- Run 6 (K3 QC FAIL D1+D2): lib no-equivalent fails; gate honours pin -----
+# D1: lib-onboarding-state.sh under a pin with a pre-set ONBOARDING_STATE_FILE
+# outside the bound home and NO copy equivalent must fail sourcing (return 1),
+# never keep the live path. D2: agents_list_gate under a pin must read the
+# pinned config, write the legacy marker under the pin only, and
+# _agents_list_workspace extracted alone must retarget or fail closed (empty).
+# Temp fixtures only; HOME is a shim, the gate's live-config shape is sentinel.
+K3B="$TMP/k3d"
+mkdir -p "$K3B/live/.openclaw" "$K3B/pin-empty" "$K3B/pin-gate" "$K3B/live/clawd" "$K3B/pin-gate/clawd"
+printf 'live-state\n' > "$K3B/live/clawd/.onboarding-state.json"
+python3 - "$K3B" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+live, pin = root / "live", root / "pin-gate"
+(live / ".openclaw" / "openclaw.json").write_text(json.dumps(
+    {"agents": {"list": [{"id": "main", "workspace": str(live / "clawd")}]}}))
+(pin / "openclaw.json").write_text(json.dumps(
+    {"agents": {"entries": {"main": {"workspace": str(pin / "clawd")}}}}))
+PY
+K3_LIVE_BEFORE="$(manifest "$K3B/live")"
+# 6a D1: no copy equivalent under the pin -> sourcing the lib fails.
+K3_OUT="$(HOME="$K3B/live" OPENCLAW_ROOT="$K3B/pin-empty" OC_ROOT= OC_CONFIG="$K3B/pin-empty" \
+  ONBOARDING_STATE_FILE="$K3B/live/clawd/.onboarding-state.json" \
+  bash -c '. "$1"; _k3_src_rc=$?; [ "$_k3_src_rc" -ne 0 ] && exit "$_k3_src_rc"; printf "%s" "$ONBOARDING_STATE_FILE"' _ "$PWD/lib-onboarding-state.sh" 2>&1)"
+K3_RC=$?
+[ "$K3_RC" = 1 ] || fail "D1: lib with pinned no-equivalent state rc=$K3_RC (want 1): $K3_OUT"
+case "$K3_OUT" in
+  *"STATE="*) fail "D1: lib kept live state path after refusal: $K3_OUT" ;;
+  *) : ;;
+esac
+# 6b D2: gate extracted verbatim under pin (clean pin config) -> rc 0, no
+# legacy marker anywhere live, pin untouched-match (clean config reads ABSENT).
+K3_GATE_LIB="$TMP/k3-gate.sh"
+python3 - "$PWD/update-skills.sh" "$K3_GATE_LIB" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read().splitlines()
+out = []
+for name in ["agents_list_gate", "_agents_list_detect", "_agents_list_workspace",
+             "_agents_list_restore", "_agents_list_refuse_banner"]:
+    s = next(i for i, l in enumerate(src) if re.match(r'^%s\(\) \{' % re.escape(name), l))
+    e = next(j for j in range(s + 1, len(src)) if src[j] == "}")
+    out.extend(src[s:e + 1]); out.append("")
+open(sys.argv[2], "w").write("\n".join(out) + "\n")
+PY
+K3_OUT="$(HOME="$K3B/live" OPENCLAW_ROOT="$K3B/pin-gate" OC_ROOT="$K3B/pin-gate" OC_CONFIG="$K3B/pin-gate" \
+  bash -c '. "$1" || exit 99; agents_list_gate report' _ "$K3_GATE_LIB" 2>&1)" \
+  || fail "D2: pinned gate rc!=0: $K3_OUT"
+test ! -e "$K3B/live/.openclaw/.openclaw-agents-list-legacy" \
+  || fail "D2: pinned gate wrote legacy marker into LIVE home: $K3_OUT"
+# 6c D2: _agents_list_workspace extracted alone under pin -> empty (fail
+# closed), never the live clawd from the live config.
+K3_OUT="$(HOME="$K3B/live" OPENCLAW_ROOT="$K3B/pin-gate" bash -c '
+  . "$1" || exit 99
+  _agents_list_workspace "$HOME/.openclaw/openclaw.json"
+' _ "$K3_GATE_LIB" 2>&1)" || fail "D2: _agents_list_workspace probe rc!=0: $K3_OUT"
+case "$K3_OUT" in
+  ""|"$K3B/pin-gate"*) : ;;
+  *) fail "D2: _agents_list_workspace returned [$K3_OUT] under pin extracted-alone (want empty or under pin, never live)" ;;
+esac
+[ "$(manifest "$K3B/live")" = "$K3_LIVE_BEFORE" ] \
+  || fail "D1/D2: live fixture changed during Run 6"
+
 # --- Proof: 0 writes outside A/C pins -----------------------------------------
 AFTER_B="$(manifest "$B")"
 [ "$BEFORE_B" = "$AFTER_B" ] || fail "sentinel B changed (writes outside the given root)"

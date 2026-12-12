@@ -111,6 +111,8 @@ if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-}}" ]]; then
             export ONBOARDING_STATE_FILE
           else
             echo "  [workspace] pinned state file $ONBOARDING_STATE_FILE is outside bound home $_k3_bound with no copy equivalent under $_k3_given_root -- REFUSING to follow it (K3 pin containment)" >&2
+            unset _k3_given_root _k3_bound _k3_home_c _k3_bound_c _k3_state_c _k3_state_dir _k3_base _k3_found _k3_cand
+            return 1
           fi
           ;;
       esac

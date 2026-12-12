@@ -4418,8 +4418,23 @@ agents_list_gate() {
   local ocjson verdict detail box marker atomic _al_rc
 
   box="$(hostname 2>/dev/null || uname -n 2>/dev/null || echo 'unknown-box')"
-  ocjson="$HOME/.openclaw/openclaw.json"
-  [ -f "/data/.openclaw/openclaw.json" ] && ocjson="/data/.openclaw/openclaw.json"
+  # K3: under a GIVEN pin, read the pinned copy's config -- and write the
+  # legacy marker / delegate to the atomic script under the pin -- never
+  # $HOME's live config. Mirrors oc_resolve_workspace_announced above.
+  # Unpinned: unchanged ($HOME, then /data override).
+  local _al_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  if [ -n "$_al_pin" ]; then
+    if [ -f "$_al_pin/openclaw.json" ]; then
+      ocjson="$_al_pin/openclaw.json"
+    elif [ -f "$_al_pin/.openclaw/openclaw.json" ]; then
+      ocjson="$_al_pin/.openclaw/openclaw.json"
+    else
+      ocjson="$_al_pin/openclaw.json"
+    fi
+  else
+    ocjson="$HOME/.openclaw/openclaw.json"
+    [ -f "/data/.openclaw/openclaw.json" ] && ocjson="/data/.openclaw/openclaw.json"
+  fi
 
   if [ ! -f "$ocjson" ]; then
     echo "  [agents-list] no config at $ocjson (fresh box) -- nothing to inspect."
@@ -4686,15 +4701,28 @@ PYEOF
   rm -f "$py"
   # K3: under a given pin the proof value must be the retargeted path, so a
   # pinned run comparing before/after proves the copy workspace did not move.
+  # Inline the retarget (same shape as _oc_ws_pin_retarget) so this function
+  # stays correct when extracted alone: with no helper defined it must fail
+  # closed (empty) rather than return the live path under a pin.
   if [ -n "$out" ]; then
     local _al_given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
     if [ -n "$_al_given" ]; then
       local _al_ret=""
-      _al_ret="$out"
       if command -v _oc_ws_pin_retarget >/dev/null 2>&1; then
-        _al_ret="$(_oc_ws_pin_retarget "$out" "$_al_given" 2>/dev/null)" || _al_ret="$out"
+        _al_ret="$(_oc_ws_pin_retarget "$out" "$_al_given" 2>/dev/null)" || _al_ret=""
+      else
+        local _al_p="${out%/}" _al_bound="$_al_given"
+        case "$_al_given" in */.openclaw) _al_bound="${_al_given%/.openclaw}" ;; esac
+        case "$_al_p" in "$_al_given"|"$_al_given"/*) _al_ret="$_al_p" ;; esac
+        if [ -z "$_al_ret" ]; then
+          local _al_base _al_cand
+          _al_base="$(basename "$_al_p")"
+          for _al_cand in "$_al_given/$_al_base" "$_al_bound/$_al_base" "$_al_given/workspace" "$_al_bound/.openclaw/workspace"; do
+            if [ -d "$_al_cand" ]; then _al_ret="$_al_cand"; break; fi
+          done
+        fi
       fi
-      [ -n "$_al_ret" ] && out="$_al_ret"
+      out="$_al_ret"
     fi
   fi
   printf '%s' "$out"
