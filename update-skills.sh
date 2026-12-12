@@ -6114,6 +6114,56 @@ official-ghl-mcp-registration"
   fi
 }
 
+# M5 marker sweep (rerun4 item 3): clear a needs_host_restart marker older
+# than this run's start (debt from an earlier pass); keep and name a marker
+# stamped during THIS run; never clear on doubt. Caller must have reached a
+# proof-green point first: the full pass calls this only after the post
+# registry-parity gate; _content_current_exit calls it on the clean-rerun
+# path, where content currency (A3 digest match, no convergence triggers)
+# is the equivalent "nothing owed" proof. ponytail: one shared sweep fn --
+# the full pass previously inlined this block, so the content-current early
+# exit (clean rerun4 scenario) bypassed it and the stale marker survived.
+_m5_marker_sweep() {
+  local _M5_MARKER="${OC_ROOT:-$HOME/.openclaw}/fleet-refresh/needs_host_restart"
+  local _M5_RUN_START="${_OC_RUN_RECORD_STARTED_AT:-${STARTED:-}}"
+  [ -f "$_M5_MARKER" ] && [ -n "$_M5_RUN_START" ] || return 0
+  local _M5_STAMPED
+  _M5_STAMPED="$(sed -n 's/^stamped=//p' "$_M5_MARKER" 2>/dev/null | head -1)"
+  case "$_M5_STAMPED" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+      if [ "$_M5_STAMPED" \< "$_M5_RUN_START" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (stamped $_M5_STAMPED, before this run started $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      else
+        echo "  [needs-host-restart] marker present and stamped this run ($_M5_STAMPED) -- a real pending host restart; left in place for the host"
+      fi
+      ;;
+    "")
+      # Legacy marker shape (self-update.sh stamps a bare reason line, no
+      # stamped= field): fall back to file mtime vs this run's start. TZ=UTC
+      # is load-bearing: BSD date -j otherwise reads the UTC stamp as local
+      # time and inflates the epoch by the zone offset (+18000s on EST),
+      # falsely clearing a marker written during this run.
+      local _M5_START_EPOCH _M5_MARKER_EPOCH
+      _M5_START_EPOCH="$(TZ=UTC date -j -f '%Y-%m-%dT%H:%M:%SZ' "$_M5_RUN_START" +%s 2>/dev/null || date -d "$_M5_RUN_START" +%s 2>/dev/null || echo 0)"
+      _M5_MARKER_EPOCH="$(stat -c %Y "$_M5_MARKER" 2>/dev/null || stat -f %m "$_M5_MARKER" 2>/dev/null || echo 0)"
+      case "$_M5_START_EPOCH" in ''|*[!0-9]*) _M5_START_EPOCH=0 ;; esac
+      case "$_M5_MARKER_EPOCH" in ''|*[!0-9]*) _M5_MARKER_EPOCH=0 ;; esac
+      if [ "$_M5_START_EPOCH" -gt 0 ] && [ "$_M5_MARKER_EPOCH" -lt "$_M5_START_EPOCH" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (mtime predates this run $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      elif [ "$_M5_START_EPOCH" -gt 0 ]; then
+        echo "  [needs-host-restart] marker present from this run -- a real pending host restart; left in place for the host"
+      else
+        echo "  [needs-host-restart] marker present but run-start time unreadable ($_M5_RUN_START) -- left in place (never clear on doubt)"
+      fi
+      ;;
+    *)
+      echo "  [needs-host-restart] marker present with unparsable stamp '$_M5_STAMPED' -- left in place (never clear on doubt)"
+      ;;
+  esac
+}
+
 # B3: THE single content-current exit. BOTH early-exit paths in the content
 # recheck (plain clean rerun, and the convergence fast path) and the normal
 # full pass reach the SAME retirement/convergence check — wire_ghl_mcp, NOT a
@@ -6124,6 +6174,10 @@ official-ghl-mcp-registration"
 _content_current_exit() {
   # A roll with nothing new to install still moves backup folders out of the department tree.
   migrate_backups_out_of_departments || true
+  # M5: a clean rerun must not leave a stale needs_host_restart marker behind
+  # (rerun4 item 3) -- content currency here is the "nothing owed" proof the
+  # full-pass sweep gates on registry-parity for.
+  _m5_marker_sweep || true
   wire_ghl_mcp "36-ghl-mcp-setup"
   rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ]; then
@@ -15812,6 +15866,18 @@ except Exception:
         echo "  ⚠ Cannot write the host-restart marker ($_GW_MARKER) — restart on the host: openclaw gateway restart"
       fi
     }
+    # M5 (rerun4 item 3): the marker is a debt ledger, not a permanent flag.
+    # A restart THIS run completed (CLI or launchctl) pays the debt: remove
+    # any marker, including one stamped by an earlier run or earlier in this
+    # run. A deferred restart keeps the marker (written above). The Docker
+    # recreate/restart proof runs host-side after this updater exits; the
+    # host clears the marker when that proof passes, and a later clean
+    # in-container pass (proof green, no new config change) also clears a
+    # stale marker at the end-of-run sweep below -- never while a real
+    # restart is still owed.
+    _gw_clear_restart_marker() {
+      rm -f "$_GW_MARKER" 2>/dev/null || true
+    }
     # G4 (rerun3 items 4+7): never run the Docker recreate/restart proof
     # while the registry-parity refusal marker is present -- recreating
     # into a known-bad registry resurrects stale .bak entries and crashes
@@ -15834,6 +15900,7 @@ except Exception:
         openclaw gateway restart >/dev/null 2>&1 && _GW_RESTART_OK=1 || true
       fi
       if [ "$_GW_RESTART_OK" = "1" ]; then
+        _gw_clear_restart_marker
         echo "  ✓ Gateway restarted (routing config now live)"
       else
         echo "  ✗ [gateway-twice-failed] gateway failed to start TWICE after this run wrote openclaw.json -- STOPPING this run. Config will NOT be rewritten again this run. Report: gateway logs + openclaw.json hash ${_OC_CONFIG_HASH_AFTER:-unknown}; a human must fix the config before any re-run." >&2
@@ -15850,9 +15917,12 @@ except Exception:
       # the empty fallback on the next line already supplies the default label.
       GW_LABEL="$(launchctl list 2>/dev/null | awk '/openclaw.*gateway/{print $3; exit}' || true)"
       [ -z "$GW_LABEL" ] && GW_LABEL="ai.openclaw.gateway"
-      launchctl kickstart -k "gui/$(id -u)/$GW_LABEL" >/dev/null 2>&1 \
-        && echo "  ✓ Gateway restarted via launchctl (routing config now live)" \
-        || echo "  ⚠ launchctl restart failed — restart manually: openclaw gateway restart"
+      if launchctl kickstart -k "gui/$(id -u)/$GW_LABEL" >/dev/null 2>&1; then
+        _gw_clear_restart_marker
+        echo "  ✓ Gateway restarted via launchctl (routing config now live)"
+      else
+        echo "  ⚠ launchctl restart failed — restart manually: openclaw gateway restart"
+      fi
     fi
   else
     echo "  ℹ Routing config unchanged — no gateway restart needed"
@@ -16774,6 +16844,14 @@ BACKUP_BLOCK
     echo "       Skills content may already be current on disk, but the agent registry did not verify -- treat this box as UNVERIFIED, not updated." >&2
     exit 78
   fi
+
+  # M5 marker sweep (rerun4 item 3): this run reached the end with the
+  # registry-parity gate GREEN (post proof passed above). _m5_marker_sweep
+  # clears a marker older than this run's start and keeps (and names) one
+  # stamped during THIS run. _content_current_exit runs the same sweep on
+  # the clean-rerun path, whose content-currency check is the equivalent
+  # "nothing owed" proof.
+  _m5_marker_sweep
 
   if [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     {
