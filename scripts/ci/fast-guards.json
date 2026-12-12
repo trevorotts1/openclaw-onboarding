@@ -4514,6 +4514,38 @@
   }
  },
  {
+  "name": "k1-box-root-guard",
+  "was": "(new, K1 box-root honour 2026-12-12)",
+  "script": "scripts/ci/fast-guards.d/k1-box-root.sh",
+  "python311": false,
+  "suite": "updater",
+  "events": {
+   "push": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "lib-onboarding-state.sh",
+     "platform/common.sh",
+     "scripts/restore-dept-tools-md.py",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/_qc_paths.py",
+     "scripts/ci/fast-guards.d/k1-box-root.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": null,
+    "paths": [
+     "update-skills.sh",
+     "lib-onboarding-state.sh",
+     "platform/common.sh",
+     "scripts/restore-dept-tools-md.py",
+     "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
+     "23-ai-workforce-blueprint/scripts/_qc_paths.py",
+     "scripts/ci/fast-guards.d/k1-box-root.sh"
+    ]
+   }
+  }
+ }, {
   "name": "dept-tools-md-restore-guard",
   "was": "(new, FR2 dept TOOLS.md restore 2026-12-06)",
   "script": "scripts/ci/fast-guards.d/dept-tools-md-restore-guard.sh",

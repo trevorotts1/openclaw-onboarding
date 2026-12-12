@@ -235,6 +235,12 @@ def atomic_write(path: str, text: str, mode: int, owner: Optional[Tuple[int, int
 def resolve_oc_root(arg: Optional[str]) -> str:
     if arg:
         return os.path.abspath(os.path.expanduser(arg))
+    # K1: honour the given box root (env pin) before any live fallback, so
+    # a copy run never reads/writes the real home's config.
+    for key in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
+        pinned = os.environ.get(key, "").strip()
+        if pinned:
+            return os.path.abspath(os.path.expanduser(pinned))
     if os.path.isfile("/data/.openclaw/openclaw.json"):
         return "/data/.openclaw"
     return os.path.expanduser("~/.openclaw")
