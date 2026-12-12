@@ -2,6 +2,12 @@
 
 - Version markers moved v28.0.1 -> v28.0.2 by the batch merger (`version` and the markers `scripts/bump-version.sh --check` verifies). Annotated tag `v28.0.2` cut on the batch merge commit `0d39786d7` (Merge pull request #4436). The `Unreleased` entries between this header and the `v28.0.1` header below shipped between `v28.0.1` and this tag. Risk: LOW.
 
+## [Unreleased]  -  2026-12-12  -  BLOCKER B4: pre-H1 proof snapshots readable via live-DB fallback, fresh snapshots pin cc.db_path
+
+- `scripts/consolidation-proof.py`: verify no longer returns UNREAD `cc_db_path_missing` for every snapshot taken before the H1 pin existed. A pre-H1 snapshot (cc recorded, no `db_path`) resolves against this box's live resolved Command Center DB and prints a `NOTE cc_db_path_fallback` naming the path used; when no resolver exists, a unique known-location DB is used the same way, and zero/ambiguous candidates stay UNREAD with the reason named. Pinned snapshots keep the strict H1 behavior (missing/moved pin is UNREAD, never a silent mid-roll DB switch), and a snapshot from a different box is still refused before any DB check. Fresh snapshots already record `cc.db_path` automatically.
+- `update-skills.sh` (BC1 half): the snapshot-before-convert validity check now treats a same-day pre-H1 file (cc status ok, no `db_path`) as invalid and replaces it with a fresh pinned snapshot before the convert applies; a valid pinned snapshot is still kept idempotently.
+- Tests: `tests/unit/blocker-b4-proof-snapshot.test.py` (7 cases: fallback note, ambiguous/no-candidate UNREAD, pinned match/moved, absent box, wrong-box refusal order) and `final-bc1-proof-snapshot.test.sh` case B6.
+
 ## [Unreleased]  -  2026-12-09  -  ROW C8: nothing shrinks on the box's own tree, proved before and after
 
 - The zero-loss gate (`sop_zero_loss.py`) proves the SHIPPED tree against the frozen baseline; the box's own `departments/` trees had no before-and-after proof at all (audit status C8, evidence P6#A13). New `23-ai-workforce-blueprint/scripts/tree_shrink_proof.py` closes that: `snapshot` records every directory and every file's sha256, byte size and `^### SOP` heading count in each tree (`--departments`, repeatable, or `--resolve` for every tree the migration resolver prints); `verify` re-walks the same trees and fails on ANY shrink -- a path gone, a file changed, a dropped SOP section, a file or directory count below before. Last line `SHRINK-PROOF: NO SHRINK|SHRUNK (k reasons)|UNREAD`; exit 0/1/2. Unread is never a pass and a snapshot from another machine is refused.

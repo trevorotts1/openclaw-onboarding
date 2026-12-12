@@ -189,11 +189,33 @@ def load_config_strict(path):
     return value
 
 
+def _write_bytes_if_changed(path, data):
+    """Write ``data`` only when it differs from disk; True when written.
+
+    B3 (fleet blockers): a second --apply must be a no-op. Every
+    unconditional rewrite moved mtimes (and, for receipts, could
+    re-stamp identical content) on already-converged boxes, so the
+    roll's pass-2 proof read churn where nothing had changed. An
+    equal-content target is left byte- and mtime-identical.
+    """
+    path = Path(path)
+    try:
+        if path.is_file() and path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return True
+
+
 def _write_json(path, value, sort_keys=False):
     """Atomic write that keeps the file's own indent, mode and owner (item 9).
 
     A settings file is written with ``sort_keys=False`` by ``_config_write``;
-    receipts and state keep their historical sorted form.
+    receipts and state keep their historical sorted form. Equal content
+    (deep-equal value at the file's own indent/sort) skips the write
+    entirely (B3 no-op rerun).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,6 +226,13 @@ def _write_json(path, value, sort_keys=False):
         uid, gid = path.stat().st_uid, path.stat().st_gid
     except OSError:
         indent, mode, uid, gid = 2, 0o600, os.getuid(), os.getgid()
+        raw = None
+    import io as _io
+    _buf = _io.StringIO()
+    json.dump(value, _buf, indent=indent, sort_keys=sort_keys, ensure_ascii=False)
+    _buf.write("\n")
+    if raw == _buf.getvalue().encode("utf-8"):
+        return
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -338,14 +367,16 @@ def _config_write(box, mutate):
         before = json.loads(json.dumps(cfg))
         if mutate(cfg) is False:
             return False
+        if cfg == before:
+            return True  # B3: equal-content no-op; no rewrite, no mtime churn
         _write_json(box.config, cfg, sort_keys=False)
         try:
             after = load_config_strict(box.config)
         except ValueError as exc:
-            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            _write_bytes_if_changed(box.config, json.dumps(before, indent=2).encode("utf-8"))
             raise Failed("settings write did not read back: %s" % exc)
         if after != cfg:
-            Path(box.config).write_bytes(json.dumps(before, indent=2).encode("utf-8"))
+            _write_bytes_if_changed(box.config, json.dumps(before, indent=2).encode("utf-8"))
             raise Failed("settings write did not read back")
         return True
 
@@ -567,7 +598,10 @@ def _state_update(box, mutate):
         workforce_state.update(str(box.state), mutate)
         return
     state = box.st()
+    before = json.loads(json.dumps(state))
     mutate(state)
+    if state == before:
+        return  # B3: marker already set; skip equal-content rewrite
     _write_json(box.state, state, sort_keys=True)
 
 
@@ -808,8 +842,15 @@ def _refresh_head_memory_paths(box, state, plan):
             continue
         want_row = {"workspace": str(entry.get("workspace"))}
         want = _specialty_memory_paths(want_row)
-        if hid == "dept-general-task" and general_shell.is_dir():
-            want = want + _specialty_memory_paths({"workspace": str(general_shell)})
+        # B8 E4: proof E4 unions workspace + departments-tree/<dept> folder.
+        # Cover the same union here or tree-only specialties stay uncovered
+        # forever (refresh ran, proof still fails). General shell included.
+        _roots = [Path(depts_root) / str(head.get("department") or "")]
+        if hid == "dept-general-task":
+            _roots.append(general_shell)
+        for _r in _roots:
+            if _r.is_dir() and os.path.realpath(str(_r)) != os.path.realpath(str(entry.get("workspace") or "")):
+                want = want + _specialty_memory_paths({"workspace": str(_r)})
         have = []
         mem = entry.get("memory") if isinstance(entry.get("memory"), dict) else {}
         search = mem.get("search") if isinstance(mem.get("search"), dict) else {}
@@ -1168,6 +1209,64 @@ def _custom_head_ids(rows):
     return out
 
 
+def _ensure_custom_workspace_tree(box, state, plan=None):
+    """B2: a custom department is always present in the workspace tree.
+
+    Final2 (Monique VPS): ``dept-fish-audio`` exists and its folder holds
+    199 files under the master-files tree, but
+    ``<root>/workspace/departments/fish-audio`` is absent -- the converter
+    registers custom heads at their master folder and TOP1 then forbids
+    every workspace write, so nothing ever links the folder into the
+    workspace tree the proof (D2) and the client actually walk. The other
+    custom departments were already present there because their agents
+    were registered at workspace-tree folders from the start.
+
+    Create-only, TOP1-safe: for each roster custom head whose real folder
+    resolves under ``departments_root`` but NOT under the workspace tree
+    (``<root>/workspace/departments``), copy the folder byte-for-byte into
+    the workspace tree. An existing workspace folder (real dir or link)
+    is never touched -- no file is created, overwritten or deleted inside
+    it. Symlinks inside the source are recreated as symlinks; regular
+    files are copied. Returns the agent ids linked.
+    """
+    rows = plan if plan is not None else plan_roster(state, box.cfg())
+    if rows is None:
+        return []
+    ws_root = Path(box.root) / "workspace" / "departments"
+    src_root = Path(departments_root(box, state))
+    try:
+        same_tree = ws_root.resolve() == src_root.resolve()
+    except OSError:
+        same_tree = False
+    if same_tree or not src_root.is_dir():
+        return []
+    linked = []
+    for head in rows.get("custom_heads") or ():
+        if not isinstance(head, dict):
+            continue
+        slug = str(head.get("department") or "")
+        if not slug or _placeholder_slug(slug):
+            continue
+        src = head_folder(src_root, slug)
+        if src is None:
+            continue
+        try:
+            if src.resolve() == ws_root.resolve() or ws_root.resolve() in src.resolve().parents:
+                continue  # already inside the workspace tree
+        except OSError:
+            continue
+        dst = ws_root / src.name
+        if dst.exists() or dst.is_symlink():
+            continue  # TOP1: existing custom folder content is never overwritten
+        try:
+            ws_root.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(str(src), str(dst), symlinks=True)
+        except OSError:
+            continue
+        linked.append(str(head.get("id") or "dept-%s" % slug))
+    return linked
+
+
 def _repair_phantom_heads(box, state, receipt):
     """Retire or repair already-registered phantom heads (C1F, round 6).
 
@@ -1515,7 +1614,12 @@ def _heal_stale_shared_copies(box, state, plan=None):
                     continue
                 if not _is_lagging_copy(mine, ref) and not _is_shared_canon(box, state, name, mine):
                     continue
+                # B3: equal-content guard -- a copy already holding the
+                # canonical bytes (race with link-shared) is never
+                # rewritten or counted as healed this run.
                 try:
+                    if target.read_bytes() == ref:
+                        continue
                     target.write_bytes(ref)
                 except OSError:
                     continue
@@ -1544,8 +1648,14 @@ def _heal_stale_shared_copies(box, state, plan=None):
                 merged[str(row["id"])] = row
         receipt["heads_healed"] = list(merged.values())
         if moved_paths:
-            receipt.setdefault("files_moved", []).extend(
-                _record_moved(receipt, moved_paths, depts_root, box.agents))
+            # B3: count only real changes -- de-dupe against paths this
+            # receipt already recorded, so a heal that re-fires on an
+            # unchanged copy cannot grow files_moved run over run.
+            seen_moved = {str(p) for p in (receipt.get("files_moved") or [])}
+            fresh = [p for p in moved_paths if str(p) not in seen_moved]
+            if fresh:
+                receipt.setdefault("files_moved", []).extend(
+                    _record_moved(receipt, fresh, depts_root, box.agents))
         try:
             flush_receipt(box, receipt)
         except Exception:  # noqa: BLE001 - recorded best-effort; proof decides
@@ -1815,6 +1925,7 @@ def retire_proofs(box, state):
     # G2: refresh lagging head shared copies before proving, so a stale
     # revision never blocks the retire proofs forever. Divergent content
     # is untouched and still fails the proof below.
+    _ensure_custom_workspace_tree(box, state)
     _heal_stale_shared_copies(box, state)
     proofs = {
         "heads-complete": _proof_heads(box, state),
@@ -2376,7 +2487,7 @@ def _ensure_head_folder(box, row, shared_src, custom=False):
     for name in SHARED_FILES:
         mine = agent_dir / name
         if not mine.exists() or not mine.read_bytes():
-            mine.write_bytes((shared_src / name).read_bytes())
+            _write_bytes_if_changed(mine, (shared_src / name).read_bytes())
 
 
 _CUSTOM_HEAD_SKIPPED = ["<custom-head-skipped>"]
@@ -2820,7 +2931,7 @@ def _before_copy(box, receipt):
             receipt["config_sha256_before"] = _sha(before_copy)
         return before_copy
     if box.config.is_file():
-        before_copy.write_bytes(box.config.read_bytes())
+        _write_bytes_if_changed(before_copy, box.config.read_bytes())
         if not sha:
             receipt["config_sha256_before"] = _sha(box.config)
     return before_copy
@@ -2858,6 +2969,9 @@ def do_add(box):
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
     adds, info = plan_add(box, state, plan)
+    _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
+    if _linked_custom:
+        print("%s custom department(s) linked into workspace tree: %s" % (P, ",".join(_linked_custom)))
     receipt = box.rc()
     recorded_ids = {row.get("id") for row in receipt.get("added") or []}
     # A killed run may have registered a head it never recorded: recover it.
@@ -2949,7 +3063,7 @@ def do_add(box):
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed)
         if not ok_settings:
-            Path(box.config).write_bytes(before_copy.read_bytes())
+            _write_bytes_if_changed(box.config, before_copy.read_bytes())
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
             receipt["completed"] = False
             receipt["refused"] = why
@@ -2988,7 +3102,7 @@ def _restore_config(box, receipt):
     sha = receipt.get("config_sha256_before") or ""
     backup = box.receipt.with_suffix(".config.before.json")
     if backup.is_file() and (not sha or _sha(backup) == sha):
-        Path(box.config).write_bytes(backup.read_bytes())
+        _write_bytes_if_changed(box.config, backup.read_bytes())
         return
 
     def strip(cfg):
@@ -3645,7 +3759,8 @@ def do_convert(box):
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
         if not ok_settings:
-            Path(box.config).write_bytes(
+            _write_bytes_if_changed(
+                box.config,
                 box.receipt.with_suffix(".config.before.json").read_bytes())
             receipt["completed"] = False
             receipt["refused"] = why
@@ -3695,6 +3810,14 @@ def do_convert(box):
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
     # never blocks CONSOLIDATED forever. Divergent content stays a failure.
+    _linked_custom = _ensure_custom_workspace_tree(box, box.st(), plan=plan)
+    if _linked_custom:
+        _linked_rows = receipt.setdefault("custom_workspace_linked", [])
+        for _lid in _linked_custom:
+            if _lid not in _linked_rows:
+                _linked_rows.append(_lid)
+        flush_receipt(box, receipt)
+        print("%s custom department(s) linked into workspace tree: %s" % (P, ",".join(_linked_custom)))
     healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()

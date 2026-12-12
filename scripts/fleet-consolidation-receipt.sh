@@ -30,6 +30,13 @@
 # the box and exits 0 only when the box's own converter proves CONSOLIDATED (or the
 # interview never completed). Today's roll called a 70-agent box "updated"; this
 # makes "the update finished" unable to stand in for "the box is consolidated".
+# B5: DONE additionally requires the consolidation proof verdict CONSOLIDATED
+# and updater rc 0, both bound to the CURRENT roll (--roll-id / --roll-dir).
+# Proof/updater inputs come from --proof-output / --updater-receipt, else
+# FCR_BD_PROOF_OUTPUT / FCR_BD_UPDATER_RECEIPT, else the per-roll box defaults
+# (state-snapshots/consolidation-proof-<roll>.txt and
+# fleet-refresh/bfr/status-<roll>). A stale, paused, unfinished or missing
+# input is NOT DONE.
 #
 # Optional env overrides (paths only; no values are read or printed):
 #   FCR_WORKSPACE  FCR_STATE  FCR_CONFIG  FCR_ENV_FILES  FCR_CC_DB  FCR_GROUPS
@@ -81,6 +88,8 @@ usage() {
 usage: fleet-consolidation-receipt.sh --workspace <path> [--precheck <sha>]
        fleet-consolidation-receipt.sh --compare <before-receipt> <after-receipt>
        fleet-consolidation-receipt.sh --done <box-root> [--slug <name>]
+           [--roll-id <id>|--roll-dir <dir>]
+           [--proof-output <file>] [--updater-receipt <file>]
 
   --workspace <path>   box root holding zero-human-company/<company>/departments
                        (falls back to <path>/departments)
@@ -91,10 +100,21 @@ usage: fleet-consolidation-receipt.sh --workspace <path> [--precheck <sha>]
                        the after receipt is layout ten with zero dangling links,
                        exit 1 otherwise (nothing is written)
   --done <box-root>    the roll's stop condition: scripts/box-done.py asks the
-                       box's own converter; exit 0 only on DONE (consolidated,
-                       or the interview never completed), 1 NOT DONE, 2 UNREAD.
+                       box's own converter; exit 0 only on DONE (consolidated
+                       with proof CONSOLIDATED and updater rc 0, or the
+                       interview never completed), 1 NOT DONE, 2 UNREAD.
                        An unconsolidated box can never be called done.
   --slug <name>        with --done: the name printed on the BOX-DONE line
+  --roll-id <id>       with --done: current roll id the proof and updater
+                       receipts must belong to (required for DONE on a
+                       consolidated box; or pass --roll-dir)
+  --roll-dir <dir>     with --done: current roll folder (basename = roll id)
+  --proof-output <f>   with --done: saved consolidation-proof verify output
+                       for the current roll (default: FCR_BD_PROOF_OUTPUT or
+                       <root>/state-snapshots/consolidation-proof-<roll>.txt)
+  --updater-receipt <f> with --done: roll job status / JSON receipt with rc
+                       for the current roll (default: FCR_BD_UPDATER_RECEIPT
+                       or <root>/fleet-refresh/bfr/status-<roll>)
 
   FCR_REPO overrides owner/repo for --precheck; FCR_GH overrides the gh command.
 EOF
@@ -137,6 +157,10 @@ WS_EXPLICIT=0
 PRECHECK=""
 DONE_ROOT=""
 DONE_SLUG=""
+DONE_PROOF=""
+DONE_UPDATER=""
+DONE_ROLL_ID=""
+DONE_ROLL_DIR=""
 A=""; B=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -148,6 +172,14 @@ while [ $# -gt 0 ]; do
     --done=*) MODE=done; DONE_ROOT=${1#*=}; shift ;;
     --slug) [ $# -ge 2 ] || die "--slug needs a name"; DONE_SLUG=$2; shift 2 ;;
     --slug=*) DONE_SLUG=${1#*=}; shift ;;
+    --proof-output) [ $# -ge 2 ] || die "--proof-output needs a file"; DONE_PROOF=$2; shift 2 ;;
+    --proof-output=*) DONE_PROOF=${1#*=}; shift ;;
+    --updater-receipt) [ $# -ge 2 ] || die "--updater-receipt needs a file"; DONE_UPDATER=$2; shift 2 ;;
+    --updater-receipt=*) DONE_UPDATER=${1#*=}; shift ;;
+    --roll-id) [ $# -ge 2 ] || die "--roll-id needs an id"; DONE_ROLL_ID=$2; shift 2 ;;
+    --roll-id=*) DONE_ROLL_ID=${1#*=}; shift ;;
+    --roll-dir) [ $# -ge 2 ] || die "--roll-dir needs a dir"; DONE_ROLL_DIR=$2; shift 2 ;;
+    --roll-dir=*) DONE_ROLL_DIR=${1#*=}; shift ;;
     --compare) [ $# -ge 3 ] || die "--compare needs two receipt files"; MODE=compare; A=$2; B=$3; shift 3 ;;
     -h|--help) usage; exit 0 ;;
     *) printf '%s: unknown argument: %s\n' "$PROG" "$1" >&2; usage >&2; exit 2 ;;
@@ -162,11 +194,13 @@ if [ "$MODE" = done ]; then
   # box-done.py reads FCR_BD_CONVERT; point it at the resolved blueprint so a
   # /data-layout box does not fail UNREAD on the converter path.
   export FCR_BD_CONVERT="${FCR_BD_CONVERT:-$CONVERT_PY}"
-  if [ -n "$DONE_SLUG" ]; then
-    python3 -I "$BD" --root "$DONE_ROOT" --slug "$DONE_SLUG"
-  else
-    python3 -I "$BD" --root "$DONE_ROOT"
-  fi
+  set -- --root "$DONE_ROOT"
+  [ -n "$DONE_SLUG" ] && set -- "$@" --slug "$DONE_SLUG"
+  [ -n "$DONE_ROLL_ID" ] && set -- "$@" --roll-id "$DONE_ROLL_ID"
+  [ -n "$DONE_ROLL_DIR" ] && set -- "$@" --roll-dir "$DONE_ROLL_DIR"
+  [ -n "$DONE_PROOF" ] && set -- "$@" --proof-output "$DONE_PROOF"
+  [ -n "$DONE_UPDATER" ] && set -- "$@" --updater-receipt "$DONE_UPDATER"
+  python3 -I "$BD" "$@"
   exit $?
 fi
 

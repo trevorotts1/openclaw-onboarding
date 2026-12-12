@@ -382,6 +382,52 @@ def _load_qc_paths_module():
     return _qc_paths_module
 
 
+def _core_head_map():
+    """B1: old specialty slug -> consolidated head id, from department-groups.json.
+
+    Only consulted on rosterModel == "core-v1" boxes. Keys are normalized
+    (_norm: lowercase, non-alphanumerics stripped) spellings of every shipped
+    specialty / industry / compatibility name plus the head id + agent slug
+    itself; values are head ids. A missing/unreadable table yields {} (no
+    remap, fail closed like today). Sorted iteration keeps the first head
+    when a name appears in two heads (kept-three specialties map to their
+    own department; their dept-<spec> agent is also accepted by the checker).
+    """
+    global _core_head_map_cache
+    try:
+        cache = _core_head_map_cache
+    except NameError:
+        cache = _core_head_map_cache = None
+    if cache is not None:
+        return cache
+    out = {}
+    try:
+        import importlib.util
+        path = os.path.join(HERE, "core_roster.py")
+        spec = importlib.util.spec_from_file_location("core_roster_zhe", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        table = mod.department_table()
+        floor = _load_floor_module()
+        norm = floor._norm if floor is not None else (lambda s: re.sub(r"[^a-z0-9]", "", str(s).lower()))
+        aliases = {norm(k): v for k, v in ((table.get("aliases") or {}).items())}
+        for dept_id in sorted(table.get("departments") or {}):
+            dept = table["departments"][dept_id] or {}
+            names = [dept_id, str(dept.get("agent") or "").removeprefix("dept-")]
+            for key in ("specialties", "industry", "compatibility"):
+                names += [str(x) for x in (dept.get(key) or [])]
+            for raw in names:
+                if raw:
+                    out.setdefault(norm(raw), dept_id)
+                    if norm(raw) in aliases:
+                        out.setdefault(norm(aliases[norm(raw)]), dept_id)
+        _core_head_map_cache = out
+        return out
+    except Exception:
+        _core_head_map_cache = {}
+        return {}
+
+
 def _live_departments_dir(fs, ws, state):
     """The live departments folder from _qc_paths.resolve_live_departments_dir()
     (BU-103; BU-58 makes this prover consume it), or None when it names none.
@@ -771,18 +817,49 @@ def required_departments(fs, oc_root, ws, state, folders):
     floor = [c for c in df.mandatory_ids(nm) + df.universal_primary_vertical_departments(nm)
              if df._norm(c) not in declined]
 
+    # B1 (final2 phase 7z): a consolidated box (rosterModel core-v1) registers
+    # ONE head agent per department-groups.json head; the 26 old specialty
+    # slugs fold into their head. Remap each required specialty to its head
+    # so the agent + board gates demand the head roster, not dead specialty
+    # agents. A specialty with no head still fails by its own name below.
+    core_v1 = isinstance(state, dict) and state.get("rosterModel") == "core-v1"
+    head_map = _core_head_map() if core_v1 else {}
     required = {}
     for raw in list(chosen) + floor:
         k = key(raw)
-        if k:
+        if not k:
+            continue
+        head = head_map.get(k) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k))
+        if head:
+            # ponytail: collapse to {head} so only dept-<head> satisfies the
+            # agent gate and only the head lane satisfies the board gate.
+            # Keep label_of -> head join for folders below via alias_labels.
+            required.setdefault(head, set()).add(head)
+        else:
             required.setdefault(canon(k) or k, set()).add(canon(raw) or raw)
     label_of = {key(lbl): lbl for lbl in required}
+    if core_v1:
+        # Folder/stray join still maps every specialty spelling to its head,
+        # but required[head] stays {head} (see above) so agents/board demand
+        # the head, not any folded specialty spelling.
+        for raw in list(chosen) + floor:
+            k0 = key(raw)
+            h0 = head_map.get(k0) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k0))
+            if h0 and h0 in required:
+                label_of.setdefault(k0, h0)
+        for lbl in list(required):
+            label_of.setdefault(lbl, lbl)
     stray = []
     for name in sorted(folders):
         lbl = label_of.get(key(name))
         if lbl is None:
             stray.append(name)
-        else:
+        elif not core_v1:
+            # ponytail: on core-v1 the folder join must not mutate
+            # required[head] -- flat/nested specialty folders would re-add
+            # specialty spellings and false-green the agent/board gates.
+            # label_of specialty->head above serves stray detection only;
+            # required[head] stays {head} for agents + board aliases.
             required[lbl].add(name)
     return required, source, stray
 

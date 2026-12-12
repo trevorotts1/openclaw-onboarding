@@ -7573,7 +7573,7 @@ if os.path.realpath(str(data.get("departmentsRoot") or "")) != os.path.realpath(
 shutil.copyfile(src, dst)
 PY
     fi
-    out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
+    out="$(python3 "$py" --check --merge-differing --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
       1|4|6) : ;;  # moves pending, a re-index left pending, or OpenClaw workspace records left repointed
@@ -7590,7 +7590,7 @@ PY
     # trees on one box keep two receipts and neither overwrites the other. The
     # old shared path under $OC_CONFIG/logs made every tree share one receipt;
     # one tree's rollback was overwritten 9 seconds later by the second tree.
-    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
+    out="$(python3 "$py" --merge-differing --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
@@ -7657,7 +7657,8 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
 # because the roll never took one). Writes the same shape under the box root:
 # <root>/state-snapshots/consolidation-before-<YYYYMMDD>.json.
 # Idempotent: an existing VALID snapshot for today is kept and reused, never
-# overwritten mid-run; an invalid file is replaced by a fresh snapshot.
+# overwritten mid-run; an invalid file (incl. pre-H1 cc ok with no db_path pin,
+# B4) is replaced by a fresh snapshot that records cc.db_path.
 # Returns 1 when no valid snapshot exists afterwards (proof script missing,
 # snapshot rc!=0, written file not a proof snapshot); the caller then does
 # NOT apply the convert and records proof-snapshot-failed -- fail, not warn,
@@ -7675,7 +7676,8 @@ try:
     d = json.load(open(sys.argv[1], encoding='utf-8'))
 except Exception:
     raise SystemExit(1)
-ok = isinstance(d, dict) and d.get('tool') == 'consolidation-proof' and d.get('mode') == 'snapshot'
+cc = d.get('cc') if isinstance(d.get('cc'), dict) else {}
+ok = isinstance(d, dict) and d.get('tool') == 'consolidation-proof' and d.get('mode') == 'snapshot' and (cc.get('status') != 'ok' or bool(cc.get('db_path')))
 raise SystemExit(0 if ok else 1)
 PYEOF
 }
@@ -17178,7 +17180,12 @@ PY
   echo ""
   echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
   if link_shared_core_files; then
-    :
+    # B8 F2: core_files strips shared blocks appended into IDENTITY.md;
+    # running it only before unification leaves department copies made
+    # above divergent from the canonical ones made here. A second pass
+    # after unification restores AGENTS/TOOLS/USER identity (no-op when
+    # already unified). Guarded like every step: never stops the roll.
+    oc_core_files || true
   else
     echo "  ⚠ link_shared_core_files reported warnings"
     _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision

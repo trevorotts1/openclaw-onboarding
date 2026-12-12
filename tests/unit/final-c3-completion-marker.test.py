@@ -106,9 +106,21 @@ class FinalC3Marker(unittest.TestCase):
             capture_output=True, text=True, timeout=600, env=self.env(root))
 
     def run_box_done(self, root):
+        # B5 round1: consolidated DONE needs current-roll proof+updater.
+        # Seed the per-roll receipts for roll fixture-c3 beside the box.
+        roll = "fixture-c3"
+        snap = Path(root) / "state-snapshots"
+        snap.mkdir(parents=True, exist_ok=True)
+        (snap / ("consolidation-proof-%s.txt" % roll)).write_text(
+            "CONSOLIDATION-PROOF: CONSOLIDATED agents=1 expected=1 roll=%s\n" % roll,
+            encoding="utf-8")
+        job = Path(root) / "fleet-refresh" / "bfr"
+        job.mkdir(parents=True, exist_ok=True)
+        (job / ("status-%s" % roll)).write_text(
+            "updater_rc=0\nrc=0\nfinished=2026-12-12T00:00:00Z\n", encoding="utf-8")
         return subprocess.run(
             [sys.executable, "-I", str(BOX_DONE), "--root", str(root),
-             "--slug", "fixture"],
+             "--slug", "fixture", "--roll-id", roll],
             capture_output=True, text=True, timeout=600, env=self.env(root))
 
     def state(self, root):

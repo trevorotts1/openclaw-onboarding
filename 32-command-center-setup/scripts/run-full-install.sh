@@ -544,6 +544,79 @@ cc_pm2_start_canonical() {
   fi
 }
 
+# >>> CC-TOKEN-RELOAD-BEGIN (extracted verbatim by tests/unit/blocker-b7-cc-tenant-reload.test.py)
+# cc_live_token_matches_env_local — true only when the RUNNING pm2 Command
+# Center's MC_API_TOKEN equals .env.local's. Values compared in-process via
+# hashes; neither token is ever logged. This is the measured final2 Mac cause
+# (2026-12-12): loopback /api/auth/tenant-ready answered 401 and the receipt
+# stamped done-degraded tenantReadiness on every pass while /api/health was
+# 200 — the pm2 process held a rotated-away token because `pm2 restart
+# --update-env` MERGES the caller shell env (no MC_API_TOKEN in it) and keeps
+# the persisted process token, and the at-pin update-only path skips the
+# deploy restart entirely. Same class as DATABASE_PATH pinning in
+# atomic-deploy (1b'') — omitting a key never deletes it.
+cc_live_token_matches_env_local() {
+  local envf="$DASHBOARD_DIR/.env.local"
+  [[ -f "$envf" ]] || return 1
+  local want
+  want="$(cc_env_get "$envf" MC_API_TOKEN)"
+  [[ -n "$want" ]] || return 1
+  command -v pm2 >/dev/null 2>&1 || return 1
+  # Exported, not a pm2 prefix: the prefix reaches only pm2, never the python
+  # matcher on the right of the pipe (B7 test caught exactly this).
+  export CC_TOKEN_WANT="$want" CC_TOKEN_APP="$CC_PM2_NAME"
+  pm2 jlist 2>/dev/null | python3 -c '
+import hashlib,json,os,sys
+try: procs=json.load(sys.stdin)
+except Exception: sys.exit(1)
+want=os.environ.get("CC_TOKEN_WANT","")
+if not want: sys.exit(1)
+wh=hashlib.sha256(want.encode()).hexdigest()
+name=os.environ.get("CC_TOKEN_APP","")
+for p in procs if isinstance(procs,list) else []:
+    env=p.get("pm2_env") or {}
+    if env.get("name")!=name: continue
+    live=env.get("MC_API_TOKEN") or ""
+    sys.exit(0 if live and hashlib.sha256(live.encode()).hexdigest()==wh else 1)
+sys.exit(1)'
+}
+
+# cc_reload_live_token_from_env_local — reload the running CC process env
+# from .env.local through the CANONICAL ecosystem start (pm2 delete + start),
+# so ecosystem.config.cjs evaluates process.env.MC_API_TOKEN from the exported
+# .env.local value and bakes it into the new child env. Next.js .env.local
+# auto-load cannot shadow a pm2 child env token, and `pm2 restart
+# --update-env` cannot fix a key the caller shell does not carry — this is
+# the remediation verify-tenant-readiness.py names. Bounded: reloads ONLY on
+# a proven hash mismatch; requires the process to answer /api/health 200
+# after; any failure leaves the running process untouched and returns 1 so
+# FINAL stamps tenantReadiness honestly. Never logs either token.
+cc_reload_live_token_from_env_local() {
+  cc_live_token_matches_env_local && return 0
+  [[ -f "$DASHBOARD_DIR/ecosystem.config.cjs" ]] || return 1
+  command -v pm2 >/dev/null 2>&1 || return 1
+  local tok db
+  tok="$(cc_env_get "$DASHBOARD_DIR/.env.local" MC_API_TOKEN)"
+  db="$(cc_env_get "$DASHBOARD_DIR/.env.local" DATABASE_PATH)"
+  [[ -n "$tok" ]] || return 1
+  pm2 delete "$CC_PM2_NAME" >/dev/null 2>&1 || true
+  ( cd "$DASHBOARD_DIR" \
+      && CC_PORT="$DASHBOARD_PORT" \
+         DATABASE_PATH="${db:-}" \
+         CC_INSTALL_DIR="$DASHBOARD_DIR" \
+         MC_API_TOKEN="$tok" \
+         pm2 start "$DASHBOARD_DIR/ecosystem.config.cjs" --update-env >>"$LOG_FILE" 2>&1 ) || return 1
+  tok=""
+  local _i _ok=0
+  for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if cc_live_health_ok; then _ok=1; break; fi
+    sleep 2
+  done
+  [[ "$_ok" == "1" ]] || return 1
+  cc_live_token_matches_env_local
+}
+# <<< CC-TOKEN-RELOAD-END
+
 # _phase6_pm2_online — the CANONICAL app is online with a live pid.
 # `pm2 start` returning zero proves only that pm2 accepted the command; the
 # child may still be starting, may already have exited, or may never have bound.
@@ -1739,7 +1812,14 @@ cc_route_update_through_canonical_path() {
     # content oracle every other path uses: build-inventory.sh --verify);
     # otherwise fall through and rebuild through the canonical path below.
     if cc_served_build_current; then
-      log "INFO" "phase=6 (update-only): no Command Center deploy: the checkout already contains the pinned release and the served .next verifies against $DASHBOARD_DIR (build-inventory VERIFIED)"
+      # ponytail: at-pin skip must still reconcile the live token — .env.local
+      # can rotate without a code change, and skipping the deploy restart kept
+      # the stale pm2 token forever (final2: tenantReadiness every pass).
+      if cc_reload_live_token_from_env_local; then
+        log "INFO" "phase=6 (update-only): no Command Center deploy (build VERIFIED); live MC_API_TOKEN verified/reloaded from .env.local"
+      else
+        log "WARN" "phase=6 (update-only): no Command Center deploy (build VERIFIED) but the live MC_API_TOKEN does not match .env.local and reload did not verify — tenantReadiness will stamp degraded honestly"
+      fi
       [[ -f "$STATE_FILE" ]] && state_set '.commandCenterBuildFresh = true' 2>/dev/null || true
       return 0
     fi
@@ -4182,8 +4262,18 @@ if [[ -f "$STATE_FILE" ]]; then
   # --env-file: the client's own MC_* identity and token, parsed as data from the same .env.local the interview
   # calls pass, so this probe sees them whether or not this run loaded the launch environment.
   if ! "$WORKFORCE_PYTHON" "$SKILL_DIR/scripts/verify-tenant-readiness.py" "$STATE_FILE" --port "$DASHBOARD_PORT" --env-file "$DASHBOARD_DIR/.env.local" >>"$LOG_FILE" 2>&1; then
-    log "WARN" "Tenant readiness pending. Configure this client's own IDs and enrollment per TENANT-CONFIGURATION.md; recovery remains enabled."
-    state_set '.commandCenterTenantReady = false'
+    # ponytail: one bounded reload+reprobe here covers every path that reached
+    # FINAL without a token-matching restart (at-pin skip handled in phase 6;
+    # tier-1/2 atomic restart merges caller env and keeps the stale token).
+    # Upgrade path: fold the token into atomic-deploy's 1b'' pinning so the
+    # deploy itself exports MC_API_TOKEN from .env.local like DATABASE_PATH.
+    if cc_reload_live_token_from_env_local \
+       && "$WORKFORCE_PYTHON" "$SKILL_DIR/scripts/verify-tenant-readiness.py" "$STATE_FILE" --port "$DASHBOARD_PORT" --env-file "$DASHBOARD_DIR/.env.local" >>"$LOG_FILE" 2>&1; then
+      log "INFO" "Tenant readiness: live MC_API_TOKEN reloaded from .env.local and re-probe passed"
+    else
+      log "WARN" "Tenant readiness pending. Configure this client's own IDs and enrollment per TENANT-CONFIGURATION.md; recovery remains enabled."
+      state_set '.commandCenterTenantReady = false'
+    fi
   fi
   # C17-BEGIN (extracted verbatim by tests/unit/final-c17-cc-restamp.test.py)
   # Every roll that reaches FINAL restamps each required phase with this
