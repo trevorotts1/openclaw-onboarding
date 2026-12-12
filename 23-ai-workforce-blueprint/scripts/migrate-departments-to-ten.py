@@ -135,12 +135,56 @@ REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
 DEFAULT_REBIND_TIMEOUT_SECONDS = 0
 
 
+def _given_oc_root():
+    """The box root this run was GIVEN (env pin), or "" when none was given.
+
+    One resolution point (K1): OPENCLAW_ROOT, else OC_ROOT, else OC_CONFIG.
+    When a root is given, every search below stays inside it; when none is
+    given, the historical live-box search (real home + /data) is preserved.
+    """
+    for key in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _bound_home():
+    """The home the given root belongs to (the containment bound).
+
+    An OpenClaw root is <home>/.openclaw on every layout (Mac, VPS
+    /data/.openclaw, Docker /home/node/.openclaw), and company trees
+    legitimately live beside it under that home (~/Downloads master-files,
+    ~/clawd) — the wfc layouts. So a pinned .openclaw root bounds at its
+    parent; any other pinned root (a copy-test root) bounds at itself.
+    """
+    given = _given_oc_root()
+    if not given:
+        return Path.home()
+    p = Path(given)
+    return p.parent if p.name == ".openclaw" else p
+
+
+def _inside_bound(path):
+    try:
+        rp = os.path.realpath(str(path))
+        bp = os.path.realpath(str(_bound_home()))
+        return rp == bp or rp.startswith(bp + os.sep)
+    except OSError:
+        return False
+
+
 def _workspace_dirs():
     """Every OpenClaw workspace this box may hold a company tree under."""
+    given = _given_oc_root()
+    if given:
+        # ponytail: the given root's workspace is the only workspace a
+        # pinned run scans — a copy run must never also scan (and
+        # migrate) the live tree beside it. Company trees beside the
+        # root (Downloads/clawd/master-files) are found via steps 3/7/8
+        # under the bound home below.
+        return [Path(given) / "workspace"]
     dirs = []
-    explicit = os.environ.get("OC_CONFIG", "").strip()
-    if explicit:
-        dirs.append(Path(explicit) / "workspace")
     home = Path.home()
     dirs.append(home / ".openclaw" / "workspace")
     if Path("/data/.openclaw").is_dir():
@@ -220,6 +264,11 @@ def resolve_departments_trees():
         platform = "vps" if Path("/data/.openclaw").is_dir() else "mac"
         for workspace in _workspace_dirs():
             for root in detect_platform.known_company_roots(platform, workspace):
+                if _given_oc_root() and not (_inside_bound(root)
+                        or os.environ.get("MASTER_FILES_DIR", "").strip()
+                        or os.path.realpath(str(root)) == os.path.realpath(str(workspace / "zero-human-company"))):
+                    searched.append(str(root))
+                    continue
                 searched.append(str(root))
                 try:
                     companies = sorted(p for p in Path(root).iterdir() if p.is_dir())
@@ -252,7 +301,9 @@ def resolve_departments_trees():
             else:
                 add(base / "departments", source)
 
-    # 7 and 8. legacy clawd trees
+    # 7 and 8. legacy clawd trees (inside the bound home only, when pinned)
+    if _given_oc_root() and not _inside_bound(Path.home() / "clawd"):
+        return found, searched
     home = Path.home()
     for base, source in ((home / "clawd" / "zero-human-company", "~/clawd/zero-human-company/*"),
                          (home / "clawd" / "zhc", "~/clawd/zhc/*")):
@@ -1484,6 +1535,8 @@ def probe_reindex_command(template=None):
     template = template or DEFAULT_REINDEX_CMD
     if template != DEFAULT_REINDEX_CMD:
         return True, "caller-supplied"
+    if _reindex_skip_reason():
+        return False, _reindex_skip_reason()
     parts = shlex.split(template)
     executable = parts[0] if parts else "openclaw"
     if shutil.which(executable) is None:
@@ -1500,9 +1553,44 @@ def probe_reindex_command(template=None):
     return True, "probed"
 
 
+def _reindex_skip_reason():
+    """K1: why this pinned run must SKIP the default re-index, or "" to run it.
+
+    When a box root was GIVEN (OPENCLAW_ROOT / OC_ROOT / OC_CONFIG) and that
+    root's bound home is NOT the process home, the default
+    ``openclaw memory index --force`` carries no path/config binding: run
+    bare it indexes the LIVE home's store, never the given copy. So a
+    default-template re-index is skipped loudly (the caller records
+    reindexPending) unless the caller supplied its own command/template.
+    Unpinned live runs are unchanged.
+    """
+    given = _given_oc_root()
+    if not given:
+        return ""
+    try:
+        bound_real = os.path.realpath(str(_bound_home()))
+        home_real = os.path.realpath(str(Path.home()))
+    except OSError:
+        return ""
+    if bound_real == home_real:
+        return ""
+    return ("re-index SKIPPED: box root pin %s (bound home %s differs from "
+            "process HOME %s) with default command %r, which has no "
+            "path/config binding and would index the live home's store; "
+            "pass a copy-bound --reindex-cmd or re-run unpinned against "
+            "the live box to index" % (given, bound_real, home_real,
+                                      DEFAULT_REINDEX_CMD))
+
+
 def run_reindex_once(template=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, path=None):
     """Run the re-index ONCE, under one overall deadline. Returns (rc, reason)."""
-    parts = [p.replace("{path}", str(path)) for p in shlex.split(template or DEFAULT_REINDEX_CMD)]
+    template = template or DEFAULT_REINDEX_CMD
+    if template == DEFAULT_REINDEX_CMD:
+        skip = _reindex_skip_reason()
+        if skip:
+            print("  [departments] %s" % skip, file=sys.stderr)
+            return 127, skip
+    parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
     try:
         completed = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
         return completed.returncode, None
@@ -1545,11 +1633,12 @@ def _state_dbs(departments_root):
         if (parent / "state" / "openclaw.sqlite").is_file():
             roots.append(parent)
             break
-    oc = os.environ.get("OC_CONFIG", "").strip()
+    oc = _given_oc_root()
     if oc:
         roots.append(Path(oc))
-    roots.append(Path.home() / ".openclaw")
-    roots.append(Path("/data/.openclaw"))
+    else:
+        roots.append(Path.home() / ".openclaw")
+        roots.append(Path("/data/.openclaw"))
     seen, out = set(), []
     for root in roots:
         db = root / "state" / "openclaw.sqlite"

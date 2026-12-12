@@ -57,7 +57,11 @@ if [[ -n "${OPENCLAW_WORKSPACE_PATH:-}" && -n "${OPENCLAW_WORKSPACE_ROOT:-}" && 
   echo "Conflicting client workspace pins" >&2; return 1
 fi
 if [[ -n "${OPENCLAW_ROOT:-}" ]]; then
+  # Single resolution point (K1): OC_ROOT is an alias the substeps read;
+  # keep all three names on the given root and export them so python
+  # substeps (migrate-departments-to-ten.py) honour the same root.
   OC_CONFIG="$OPENCLAW_ROOT"
+  OC_ROOT="$OPENCLAW_ROOT"
 elif [[ -z "${OC_CONFIG:-}" ]]; then
   _ONBOARDING_COMMON="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/platform/common.sh"
   [[ -f "$_ONBOARDING_COMMON" ]] || _ONBOARDING_COMMON="$(dirname "$_ONBOARDING_COMMON")/../../platform/common.sh"
@@ -73,6 +77,9 @@ elif [[ -z "${OC_CONFIG:-}" ]]; then
   fi
 fi
 case "$OC_CONFIG" in /*) ;; *) echo "Onboarding client root must be absolute" >&2; return 1 ;; esac
+# K1: export the resolved root so every substep inherits the SAME root.
+OC_ROOT="${OC_ROOT:-$OC_CONFIG}"
+export OC_CONFIG OC_ROOT OPENCLAW_ROOT
 : "${OC_SKILLS_DIR:=$OC_CONFIG/skills}"
 ONBOARDING_STATE_FILE="${ONBOARDING_STATE_FILE:-$OC_CONFIG/.onboarding-state.json}"
 

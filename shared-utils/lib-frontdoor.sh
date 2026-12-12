@@ -134,6 +134,46 @@ frontdoor_update_999() {
     echo "[front-door] 999-setup: not a Mac — skipped (999 is Mac-only)"
     return 0
   fi
+  # K1 box-root pin: when a root was GIVEN (OPENCLAW_ROOT/OC_ROOT/OC_CONFIG)
+  # and that root's bound home differs from $HOME, every $HOME-based 999 path
+  # below (checkout discovery, nine-router guard home, skill-link roots,
+  # persist-home symlink) would write the LIVE home, never the given copy.
+  # Retarget _FD_HOME to the bound home for the whole step; when the bound
+  # home cannot be derived, skip loudly. Unpinned behaviour is unchanged.
+  local _fd_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  local _FD_HOME="$HOME"
+  if [ -n "$_fd_pin" ]; then
+    local _fd_bound=""
+    case "$_fd_pin" in
+      */.openclaw) _fd_bound="$(dirname "$_fd_pin")" ;;
+      *) _fd_bound="$_fd_pin" ;;
+    esac
+    # Canonicalise both spellings (symlinked copies) before comparing.
+    local _fd_bound_r _fd_home_r
+    _fd_bound_r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_fd_bound" 2>/dev/null)" \
+      && [ -n "$_fd_bound_r" ] || _fd_bound_r="$_fd_bound"
+    _fd_home_r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" \
+      && [ -n "$_fd_home_r" ] || _fd_home_r="$HOME"
+    if [ "$_fd_bound_r" != "$_fd_home_r" ]; then
+      echo "[front-door] 999-setup: box root pin $_fd_pin (bound home $_fd_bound differs from HOME $HOME) — retargeting 999 checkout/link homes under $_fd_bound"
+      _FD_HOME="$_fd_bound"
+      export HOME="$_fd_bound"
+      # CLAUDE_CONFIG_DIR (the claude-nine launcher sets it to the LIVE
+      # ~/.claude-nine) would otherwise make the link step's PRIMARY escape
+      # the retarget. When it points outside the bound home, drop it so
+      # PRIMARY derives from the bound HOME like every other path here.
+      if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+        local _fd_ccd_r
+        _fd_ccd_r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$CLAUDE_CONFIG_DIR" 2>/dev/null)" \
+          && [ -n "$_fd_ccd_r" ] || _fd_ccd_r="$CLAUDE_CONFIG_DIR"
+        case "$_fd_ccd_r" in
+          "$_fd_bound_r"|"$_fd_bound_r"/*) : ;;
+          *) echo "[front-door] 999-setup: CLAUDE_CONFIG_DIR $CLAUDE_CONFIG_DIR is outside the bound home — unsetting it for the retargeted link step"
+             unset CLAUDE_CONFIG_DIR ;;
+        esac
+      fi
+    fi
+  fi
   local _home canon cand real repo="" origin before after pull_out
   local _seen=" " _fail=0 _untouched="" _ffs _ffrc
   _home="$HOME"
@@ -281,11 +321,17 @@ FDEOF
     . "$T"
     declare -F link_one_skill >/dev/null 2>&1 || { echo "installer has no link_one_skill" >&2; exit 3; }
     REPO_ROOT="$R"; REPO_SKILL_DIR="$R/.claude/skills/nine-router-setup"
+    # K1: PRIMARY/ROOTS derive from the (possibly retargeted) HOME exported
+    # by frontdoor_update_999 above — never an unpinned live home when a
+    # box root pin pointed this step at a copy.
     PRIMARY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-    ROOTS="$PRIMARY"
-    [ -f "$HOME/.claude-nine/settings.json" ] && [ "$HOME/.claude-nine" != "$PRIMARY" ] && ROOTS="$ROOTS $HOME/.claude-nine"
+    # K1: keep the roots in an array — a space-joined ROOTS string word-splits
+    # on spaces, so a bound home containing a space (copy-test tmp dirs)
+    # broke into bogus roots. Single-word homes behave identically.
+    ROOTS_ARR=("$PRIMARY")
+    [ -f "$HOME/.claude-nine/settings.json" ] && [ "$HOME/.claude-nine" != "$PRIMARY" ] && ROOTS_ARR+=("$HOME/.claude-nine")
     rc=0
-    for root in $ROOTS; do
+    for root in "${ROOTS_ARR[@]}"; do
       mkdir -p "$root/skills"
       while IFS= read -r s; do
         [ -n "$s" ] || continue
