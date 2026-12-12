@@ -1046,41 +1046,20 @@ def _shared_reference(box):
     return ceo_ws, template
 
 
-def _derived_custom_dept(row):
-    """A shipped-shaped table row derived from the roster row itself (C1F).
+def _custom_head_ids(rows):
+    """Registered ids of roster custom heads (origin client), lower-cased.
 
-    Custom heads have no row in department-groups.json, so CORE-05 never
-    wrote their IDENTITY/SOUL/MEMORY and the head folder kept the tiny
-    placeholder identity the G1 sentinel stamped. Derive the minimal row
-    CORE-05 needs from the planned head (label, charter from the state
-    department row, soul standards naming the folder specialties) so
-    write_head_files creates the missing files without touching client
-    text already in the folder (core_agent_files.apply keeps marker-free
-    files byte-identical).
+    TOP1 (rerun5): a custom department's own files are never written by the
+    converter or link-shared -- Trevor's rule. The roster is the evidence:
+    ``custom_heads`` come from core_roster._custom_departments (build-state
+    custom rows whose slug is outside every shipped name). Shipped heads
+    (``heads``) are untouched by this guard.
     """
-    label = str(row.get("label") or row.get("department") or row.get("id") or "")
-    slug = str(row.get("department") or "")
-    if not slug and str(row.get("id") or "").startswith("dept-"):
-        slug = str(row.get("id"))[5:]
-    return {
-        "id": slug,
-        "label": label.replace("-", " ").title() if label else slug,
-        "agent": str(row.get("id") or ""),
-        "charter": "Daily briefings for the company." if slug == "daily-briefings"
-        else "%s for the company." % (label or slug),
-        "boundary": "Hand other departments' work to the CEO or General.",
-        "specialties": [],
-        "industry": [],
-        "library_only": [],
-        "compatibility": [],
-        "soul": {
-            "standards": [
-                "Name the owner, the first step and the finish line.",
-                "Decide with the best evidence on hand.",
-            ],
-            "voice": "Direct and structured: the answer first.",
-        },
-    }
+    out = set()
+    for head in (rows or {}).get("custom_heads") or ():
+        if isinstance(head, dict) and head.get("id"):
+            out.add(str(head["id"]).lower())
+    return out
 
 
 def _repair_phantom_heads(box, state, receipt):
@@ -1089,19 +1068,24 @@ def _repair_phantom_heads(box, state, receipt):
     G8 stopped NEW phantoms; a box that already registered them keeps
     workspace ``"None"`` entries forever: ``dept-no-custom-teams`` (the
     interview placeholder, never a department) and ``dept-daily-briefings``
-    (a real custom department whose folder is ``daily-briefing-dept``,
-    identity 603 bytes against the real folder's 98,163, no SOUL/MEMORY).
+    (a real custom department whose folder is ``daily-briefing-dept``).
     The heads proof then fails or skips forever and the converter ends
     retire-pending, so the box never consolidates (canary6 lines 42/535/635).
 
+    TOP1 seam (REPAIR4): the TOP1 guard wins over C1F derived-row writes.
+    A custom folder's own files are the client's and are never written,
+    created, or healed over by the converter. So for a real custom
+    phantom this repair only: (a) points the invalid workspace at the
+    real folder, (b) fills converter-owned agentDir shared copies
+    create-only via _ensure_head_folder, and (c) records the repair so
+    _require_head_files treats the custom head as skipped-cleanly.
+    Placeholder phantoms are retired outright, as in C1F.
+
     - Placeholder phantom (workspace invalid, slug is a placeholder):
       removed from the roster, recorded ``placeholder_phantom`` done.
-      Independent of gateway delete support: it never had a folder, a
-      binding target or a job owner worth moving.
     - Real custom phantom (workspace invalid, real folder resolves):
-      workspace repaired to the real folder, shared core healed
-      create-only into the folder, own files written from a derived row.
-      Recorded in receipt ``added`` once, so the settings proof allows it.
+      workspace repaired to the real folder; no file in that folder is
+      written. Recorded in receipt ``added`` once.
     Returns the ids repaired/retired. Never touches a valid entry.
     """
     cfg = box.cfg()
@@ -1110,9 +1094,6 @@ def _repair_phantom_heads(box, state, receipt):
         return []
     depts_root = departments_root(box, state)
     done = []
-    # Placeholder phantoms are never roster heads (core_roster excludes them
-    # from custom_heads and puts them on the fold list instead), so sweep
-    # live placeholder entries directly from the roster.
     for _live_id in list(_live_ids(box.cfg())):
         if not _live_id.startswith("dept-") or not _placeholder_slug(_live_id[5:]):
             continue
@@ -1180,45 +1161,15 @@ def _repair_phantom_heads(box, state, receipt):
         if agent_id not in {r.get("id") for r in added_rows if isinstance(r, dict)}:
             added_rows.append({"id": agent_id, "entry": repaired,
                                "repaired_workspace": fix_ws})
+        # TOP1: _ensure_head_folder writes only the converter-owned
+        # agentDir copies (create-only). The custom workspace folder
+        # itself gets no write of any kind here.
         shared_src = _shared_template(box)
         if shared_src is not None:
             _ensure_head_folder(
                 box, {"id": agent_id,
                       "agentDir": str(repaired.get("agentDir") or box.agents / agent_id)},
                 shared_src)
-            # C1F: this phantom never had a real folder behind it, so its
-            # folder copy is the G1 sentinel stub, not client content. The
-            # proof compares the folder against the CEO core, so refresh a
-            # differing folder copy from the same reference the proof uses
-            # (CEO workspace, then template) scoped to the repaired phantom
-            # only. Missing copies are created.
-            _ceo_ws, _template = _shared_reference(box)
-            _canonical = _template or (box.agents / CEO_ID)
-            for name in SHARED_FILES:
-                target = folder / name
-                if target.is_symlink():
-                    continue
-                ref = None
-                for _source in (_ceo_ws, _canonical):
-                    if _source is not None and (_source / name).is_file():
-                        ref = (_source / name).read_bytes()
-                        break
-                if ref is None:
-                    continue
-                if not target.is_file() or target.read_bytes() != ref:
-                    target.write_bytes(ref)
-        try:
-            written = agent_files.write_head_files(
-                _derived_custom_dept(head), folder,
-                str(head.get("name") or agent_id))
-        except Exception as exc:  # noqa: BLE001 - named, never silent
-            _head_files_warn(agent_id, exc)
-            written = []
-        if isinstance(written, dict):
-            written = [str(p) for p in written]
-        if written:
-            receipt.setdefault("files_moved", []).extend(
-                _record_moved(receipt, written, depts_root, box.agents))
         flush_receipt(box, receipt)
         print("%s phantom head repaired: %s workspace -> %s" % (P, agent_id, fix_ws))
         done.append(agent_id)
@@ -1250,8 +1201,15 @@ def _proof_heads(box, state, plan=None):
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
+    custom_ids = _custom_head_ids(rows)
     for head in heads:
         agent_id = str(head.get("id") or "")
+        # TOP1: a custom head's own files are the client's, never compared
+        # against the CEO core -- divergent custom content is correct, not
+        # a proof failure, and must never be healed over (rerun5 overwrite).
+        if agent_id.lower() in custom_ids:
+            print("%s heads proof skip custom head (own files never touched): %s" % (P, agent_id))
+            continue
         # G8: a placeholder head (no-custom-teams) or an entry with no valid
         # workspace is skipped with a note, never a proof failure. Divergent
         # content on a REAL head still fails below (F2/G2 kept).
@@ -1345,7 +1303,7 @@ def _is_lagging_copy(mine, ref):
     return _strip_update_pending(mine) == _strip_update_pending(ref)
 
 
-def _heal_stale_shared_copies(box, state):
+def _heal_stale_shared_copies(box, state, plan=None):
     """Refresh lagging head shared copies from the CEO core (G2 self-heal).
 
     F2 (#4377) accepted a head whose ``workspace`` copy resolves to the CEO
@@ -1364,12 +1322,19 @@ def _heal_stale_shared_copies(box, state):
     accounting. Divergent custom content is never touched -- including a
     symlink to divergent content, which stays a proof failure (F2's
     adversarial property). Returns the list of healed rows.
+
+    TOP1 (rerun5): a custom head's WORKSPACE copy is the client's own file
+    and is never healed -- not even when it merely lags the CEO core,
+    because a custom file that happens to be a prefix shape is still
+    custom content. Only the converter-owned ``agentDir`` copy of a custom
+    head is healed. Shipped heads keep both targets exactly as before.
     """
     cfg = box.cfg()
-    rows = plan_roster(state, cfg)
+    rows = plan if plan is not None else plan_roster(state, cfg)
     if rows is None:
         return []
     heads = rows.get("heads", []) + rows.get("custom_heads", [])
+    custom_ids = _custom_head_ids(rows)
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
     depts_root = departments_root(box, state)
@@ -1403,7 +1368,8 @@ def _heal_stale_shared_copies(box, state):
                     break
             if ref is None:
                 continue
-            for target in (workspace / name, agent_dir / name):
+            targets = (agent_dir / name,) if agent_id.lower() in custom_ids else (workspace / name, agent_dir / name)
+            for target in targets:
                 if target.is_symlink() or not target.is_file():
                     continue
                 try:
@@ -2259,7 +2225,13 @@ def do_check(box, as_json=False):
     return _emit(box, "work", plan=plan)
 
 
-def _ensure_head_folder(box, row, shared_src):
+def _ensure_head_folder(box, row, shared_src, custom=False):
+    """Create-only shared copies in the converter-owned agentDir (never workspace)."""
+    # TOP1: custom heads never get workspace writes from any path. This
+    # helper only ever wrote agentDir copies; keep it that way explicitly
+    # so a future workspace target cannot sneak in. `custom` is accepted
+    # so callers stay honest about which heads they pass.
+    _ = custom
     agent_dir = Path(row["agentDir"])
     agent_dir.mkdir(parents=True, exist_ok=True)
     if shared_src is None:
@@ -2668,23 +2640,11 @@ def _head_own_files(box, row):
         # writing would stamp shipped CORE-05 IDENTITY/SOUL/MEMORY into a
         # client-owned custom folder, so skip is the only no-touch option.
         # Shipped heads keep strict behaviour below (_require_head_files).
-        # C1F: a kept custom head gets its own files from a row derived from
-        # the roster row, written into its real folder only. CORE-05's
-        # apply() keeps marker-free client text byte-identical, so the
-        # folder's client content survives; missing SOUL/MEMORY are created.
-        workspace = str(row.get("workspace") or "")
-        folder = Path(workspace) if _valid_workspace(workspace) else None
-        if folder is not None and folder.is_dir():
-            try:
-                written = agent_files.write_head_files(
-                    _derived_custom_dept(row), folder, row["name"])
-            except Exception as exc:  # noqa: BLE001 - named, never silent
-                _head_files_warn(row["id"], exc)
-                return []
-            if isinstance(written, dict):
-                return [str(p) for p in written]
-            return [str(p) for p in written or []]
-        _head_files_warn(row["id"], "no department row for %r" % slug)
+        # TOP1 guard wins over the C1F derived-row write (REPAIR4 seam):
+        # a custom folder is never written, so no derived IDENTITY/SOUL/
+        # MEMORY is created there. _require_head_files treats the sentinel
+        # as skipped-cleanly and the head still registers.
+        _head_files_warn(row["id"], "no department row for %r (custom head: own files never written)" % slug)
         return _CUSTOM_HEAD_SKIPPED
     try:
         written = agent_files.write_head_files(
@@ -3368,28 +3328,8 @@ def do_convert(box):
                     box,
                     {"id": head_id, "agentDir": str(agent_dir)},
                     _shared_template(box))
-                # C1F: a kept custom head registered by an earlier run may
-                # still lack SOUL/MEMORY (G1 sentinel wrote none). Write its
-                # own files into the real folder; shipped heads already
-                # carry theirs and marker-free client text is kept.
-                _is_custom = dept_id not in (_table().get("departments") or {})
-                if _is_custom:
-                    try:
-                        _written = agent_files.write_head_files(
-                            _derived_custom_dept(
-                                {"id": head_id, "department": dept_id,
-                                 "label": str(head.get("label") or dept_id),
-                                 "name": str(head.get("name") or head_id)}),
-                            folder, str(head.get("name") or head_id))
-                    except Exception as exc:  # noqa: BLE001 - named
-                        _head_files_warn(head_id, exc)
-                        _written = []
-                    if isinstance(_written, dict):
-                        _written = [str(p) for p in _written]
-                    if _written:
-                        receipt.setdefault("files_moved", []).extend(
-                            _record_moved(receipt, _written, depts_root, box.agents))
-                        flush_receipt(box, receipt)
+                # TOP1: a kept custom head's own files are never written
+                # here either (C1F derived-row write removed at the seam).
             return "exists"
         if _depth(box.cfg()) + 1 > limit:
             return "no budget"
@@ -3598,7 +3538,7 @@ def do_convert(box):
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
     # never blocks CONSOLIDATED forever. Divergent content stays a failure.
-    healed_rows = _heal_stale_shared_copies(box, box.st())
+    healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()
         prefixes_before = receipt.get("memory_prefixes_before") or prefixes_before

@@ -11,7 +11,8 @@ retire-pending, so the box never consolidated.
 
 Prescription (FLEET-READY row C1): retire or repair already-registered
 phantoms; map slug ``daily-briefings`` to folder ``daily-briefing-dept``;
-write SOUL and MEMORY for kept custom heads.
+never write custom-folder files (TOP1 guard wins at the REPAIR4 seam;
+workspace repair and placeholder retire from C1F still hold).
 
 This test builds the Mac shape on the shared stub box, with the
 daily-briefing-dept folder holding a divergent (non-prefix) AGENTS.md, a
@@ -185,6 +186,7 @@ class FinalC1PhantomRepair(unittest.TestCase):
         root = self.fresh("repair")
         folder = self.mac_shape(root, register_phantoms=True, divergent=True)
         identity_before = (folder / "IDENTITY.md").read_bytes()
+        divergent_agents = (folder / "AGENTS.md").read_bytes()
         proc = self.run_conv(root)
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out)
@@ -197,12 +199,18 @@ class FinalC1PhantomRepair(unittest.TestCase):
         entry = entries["dept-daily-briefings"]
         self.assertNotEqual(entry.get("workspace"), "None")
         self.assertEqual(Path(entry["workspace"]).name, "daily-briefing-dept")
-        self.assertTrue((folder / "SOUL.md").is_file(), "custom head SOUL missing")
-        self.assertTrue((folder / "MEMORY.md").is_file(), "custom head MEMORY missing")
+        # REPAIR4 TOP1 seam: custom folder files are never written. The
+        # phantom repair still fixes the workspace pointer and retires the
+        # placeholder, but SOUL/MEMORY stay absent and every pre-existing
+        # custom byte survives untouched (guard wins over C1F writes).
+        self.assertFalse((folder / "SOUL.md").exists(),
+                         "TOP1: converter wrote SOUL.md into a custom folder")
+        self.assertFalse((folder / "MEMORY.md").exists(),
+                         "TOP1: converter wrote MEMORY.md into a custom folder")
         self.assertEqual((folder / "IDENTITY.md").read_bytes(), identity_before,
                          "client IDENTITY bytes changed")
-        # Shared core healed: divergent AGENTS refreshed from CEO core.
-        self.assertEqual((folder / "AGENTS.md").read_text(encoding="utf-8"), CORE["AGENTS.md"])
+        self.assertEqual((folder / "AGENTS.md").read_bytes(), divergent_agents,
+                         "TOP1: custom AGENTS.md healed over client bytes")
         receipt = json.loads(
             (Path(root) / "workspace" / ".core-company-convert.receipt.json").read_text())
         self.assertTrue(receipt.get("completed"), receipt.get("pending"))
@@ -219,8 +227,9 @@ class FinalC1PhantomRepair(unittest.TestCase):
         self.assertNotIn("dept-no-custom-teams", entries)
         self.assertEqual(Path(entries["dept-daily-briefings"]["workspace"]).name,
                          "daily-briefing-dept")
-        self.assertTrue((folder / "SOUL.md").is_file())
-        self.assertTrue((folder / "MEMORY.md").is_file())
+        # TOP1 seam: add-phase phantom repair must not write custom files.
+        self.assertFalse((folder / "SOUL.md").exists())
+        self.assertFalse((folder / "MEMORY.md").exists())
 
     def test_shipped_strict_and_divergent_preserved(self):
         mod = load_converter()

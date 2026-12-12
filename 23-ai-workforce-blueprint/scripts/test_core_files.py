@@ -724,8 +724,14 @@ class TestWorkBlockAndCause(unittest.TestCase):
         self.assertIn("update-skills.sh", tool.CAUSE)
         self.assertRegex(tool.CAUSE["update-skills.sh"], r"lines \d+-\d+")
         self.assertIn("install.sh", tool.CAUSE)
+        # Read the window from CAUSE itself so the pin tracks the block
+        # wherever it moves; a stale range fails here, not silently.
+        import re as _re
+        match = _re.search(r"lines (\d+)-(\d+)", tool.CAUSE["update-skills.sh"])
+        self.assertIsNotNone(match)
+        lo, hi = int(match.group(1)), int(match.group(2))
         source = (ROOT / "update-skills.sh").read_text(encoding="utf-8").splitlines()
-        window = "\n".join(source[3490:3590])
+        window = "\n".join(source[lo - 1:hi])
         self.assertIn("PRESERVED FROM", window,
                       "the cause's line range still contains the appending code")
 

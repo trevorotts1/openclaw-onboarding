@@ -886,6 +886,16 @@ RUNTIME_FILE_NAMES = frozenset({
 })
 RUNTIME_PATH_PARTS = frozenset({"runs", "working", "checkpoints", "workingset"})
 
+# TOP1 (rerun5 P3): live supervisor runtime state under a
+# ``recovery-supervisor`` folder churns on every supervisor tick and is
+# NOT procedure content -- the Mac P3 listed SUPERVISOR_CHECKPOINT.md and
+# state/supervisor-state.json as "lost or altered" on a healthy live box.
+# Narrow allowlist ONLY: files under recovery-supervisor/state/, plus the
+# checkpoint file itself. Authored docs in the same folder (README.md)
+# and any SOP content stay fully guarded.
+SUPERVISOR_RUNTIME_NAMES = frozenset({"SUPERVISOR_CHECKPOINT.md"})
+SUPERVISOR_STATE_DIR = "recovery-supervisor/state"
+
 
 def is_runtime_file(rel_path):
     """True for gateway-written live state, never procedure content (G9 P3).
@@ -894,12 +904,25 @@ def is_runtime_file(rel_path):
     segment that also carries a ``working`` segment, or any segment equal to
     ``workingset``/``checkpoints`` under a ``runs`` tree. A changed SOP
     ``how-to.md`` matches none of these and still fails P3.
+
+    TOP1 addition: a ``recovery-supervisor`` segment + basename
+    ``SUPERVISOR_CHECKPOINT.md``, or any file under a
+    ``recovery-supervisor/state/`` path. Nothing else in that folder is
+    ignored.
     """
     parts = [p for p in str(rel_path).replace("\\", "/").split("/") if p]
     if not parts:
         return False
     if parts[-1] in RUNTIME_FILE_NAMES:
         return True
+    if "recovery-supervisor" in parts:
+        if parts[-1] in SUPERVISOR_RUNTIME_NAMES:
+            return True
+        joined = "/".join(parts)
+        marker = SUPERVISOR_STATE_DIR + "/"
+        idx = joined.find(marker)
+        if idx >= 0 and joined[idx + len(marker):]:
+            return True
     if "runs" in parts and "working" in parts:
         return True
     if "runs" in parts and ("workingset" in parts or "checkpoints" in parts):
