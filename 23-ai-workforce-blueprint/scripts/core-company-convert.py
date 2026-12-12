@@ -635,7 +635,21 @@ def verdict(state):
     }
 
 
-def memory_hashes(depts_root, agents_dir):
+def _live_prefix_entry(path, digest_hex):
+    """Receipt size record paired with the full hash in memory_hashes.
+
+    R6-M2: a live session grows memory files by appending. The full hash
+    alone cannot tell append from rewrite, so each non-dated memory file
+    also records its byte length. The after-proof rehashes the file's
+    first len bytes against the before full hash: equal and longer
+    means the old bytes survived intact (append-only). ponytail: no
+    file copy kept on the receipt; the prefix rehash costs one read of
+    the before-length, which is the whole file only when it grew.
+    """
+    return {"len": path.stat().st_size, "sha": digest_hex}
+
+
+def memory_hashes(depts_root, agents_dir, prefixes=None):
     out = {}
     for base in (depts_root, agents_dir):
         base = Path(base) if base else None
@@ -653,7 +667,13 @@ def memory_hashes(depts_root, agents_dir):
             if (path.name in HEAD_FILES and len(parts) == 2
                     and _is_container(base / parts[0])):
                 continue
-            out[str(rel)] = _sha(path)
+            key = str(rel)
+            out[key] = _sha(path)
+            if prefixes is not None and not _is_live_daily_memory(key):
+                try:
+                    prefixes[key] = _live_prefix_entry(path, out[key])
+                except OSError:
+                    pass
     return out
 
 
@@ -844,28 +864,28 @@ def _ensure_ceo(cfg, state=None):
 
 # ─── proofs ────────────────────────────────────────────────────────────────
 def _run(args, timeout=120, env_extra=None):
-    """(returncode, stdout, stderr); stderr stays separate.
+    """(rc, text): stdout verbatim; stderr appended only as a tail on failure.
 
-    C13: the /data box CLI prints a ``Retrying with ... (cached OpenClaw
-    runtime; recommended security patch)`` line on stderr before the JSON
-    on stdout. Merging the streams (the old return) poisoned every
-    ``json.loads(out)`` on those boxes, so ``cron list --json`` read as
-    ``scheduled jobs unread`` even though the store resolved fine.
+    M1 (roll-5 Monique, ``gateway list unreadable after 300s wait`` rc=4):
+    on Docker the CLI wrapper prints ``openclaw: Retrying with "...cached
+    OpenClaw runtime..."`` to STDERR before the JSON body on STDOUT.
+    Merging stderr into stdout made every ``json.loads`` fail, so a healthy
+    gateway read as unreadable for the full 300s wait and the convert
+    aborted having folded nobody. JSON callers get clean stdout; text
+    callers keep stderr in the tail when the command failed (the error
+    lives there), and a short stderr note when stdout came back empty.
     """
     try:
         env = dict(os.environ)
         env.update(env_extra or {})
         proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return 127, "", str(exc)
-    return proc.returncode, (proc.stdout or b"").decode(errors="replace"), \
-        (proc.stderr or b"").decode(errors="replace")
-
-
-def _run_text(args, timeout=120, env_extra=None):
-    """(returncode, combined text) for callers that parse prose, not JSON."""
-    code, out, err = _run(args, timeout=timeout, env_extra=env_extra)
-    return code, out + err if out else err
+        return 127, str(exc)
+    out = (proc.stdout or b"").decode(errors="replace")
+    err = (proc.stderr or b"").decode(errors="replace")
+    if err and (proc.returncode != 0 or not out):
+        return proc.returncode, (out + err) if out else err
+    return proc.returncode, out
 
 
 def _openclaw():
@@ -1226,7 +1246,7 @@ def _proof_gateway_health(box, state):
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
-    code, out = _run_text([exe, "gateway", "call", "health"])
+    code, out = _run([exe, "gateway", "call", "health"])
     return code == 0, (out or "gateway health")[-300:]
 
 
@@ -1284,13 +1304,13 @@ def _cc_head_ok(checkout, head):
     git = shutil.which("git")
     if not git:
         return True, ""
-    code, out = _run_text([git, "-C", str(checkout), "rev-parse", "HEAD"], timeout=30)
+    code, out = _run([git, "-C", str(checkout), "rev-parse", "HEAD"], timeout=30)
     if code != 0:
         return True, ""
     current = (out or "").strip()
     if not current or current == head or current.startswith(head[:12]):
         return True, ""
-    code, _out = _run_text([git, "-C", str(checkout), "merge-base", "--is-ancestor",
+    code, _out = _run([git, "-C", str(checkout), "merge-base", "--is-ancestor",
                        head, current], timeout=30)
     if code == 0:
         return True, ""
@@ -1319,17 +1339,17 @@ def _proof_agents_delete(box, state):
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run_text([exe, "gateway", "call", "agents.delete", "--params", "{}"],
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
                      timeout=30)
     low = (out or "").lower()
     if "invalid agents.delete params" in low or "required property 'agentid'" in low:
         return True, "agents.delete offered by the installed build"
     if "unknown method" in low or "not found: method" in low:
         return False, "unsupported: installed build lists no agents.delete method"
-    code, _out = _run_text([exe, "agents", "delete", "--help"], timeout=30)
+    code, _out = _run([exe, "agents", "delete", "--help"], timeout=30)
     if code == 0:
         return True, "agents delete offered by the installed build"
-    code, out = _run_text([exe, "gateway", "call", "--help"], timeout=30)
+    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
     text = (out or "").lower()
     if "agents.delete" in text:
         return True, "agents.delete offered by the installed build"
@@ -1359,7 +1379,7 @@ def _session_last_activity():
     exe = _openclaw()
     if not exe:
         return None
-    code, out, _err = _run([exe, "sessions", "list", "--json"])
+    code, out = _run([exe, "sessions", "list", "--json"])
     if code != 0:
         return None
     try:
@@ -1599,7 +1619,7 @@ def gateway_delete(agent_id):
     # The real gateway schema is closedObject({agentId, deleteFiles?}) and
     # defaults deleteFiles to TRUE; "id" is rejected and files would be
     # purged. Always send agentId and deleteFiles:false (files are kept).
-    code, out = _run_text([exe, "gateway", "call", "agents.delete", "--params",
+    code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
                       json.dumps({"agentId": agent_id, "deleteFiles": False})],
                      timeout=DELETE_TIMEOUT_SECONDS)
     if code == 0:
@@ -1635,7 +1655,7 @@ def _gateway_agents():
     exe = _openclaw()
     if not exe:
         return None
-    code, out, _err = _run([exe, "agents", "list", "--json"], timeout=30)
+    code, out = _run([exe, "agents", "list", "--json"], timeout=30)
     if code != 0:
         return None
     try:
@@ -1691,12 +1711,6 @@ def _cron_list(box=None):
     state DB under the box root (``_cron_jobs_from_db``) — the /data store
     the gateway itself uses. Either source readable is a read; neither is
     ``scheduled jobs unread``.
-
-    C13: JSON is parsed from stdout only (``_run`` keeps stderr separate),
-    because the /data CLI prints its cached-runtime retry line on stderr
-    before the payload. Layout resolution stays ``resolve_root`` (explicit
-    ``--root``, ``OPENCLAW_ROOT``, ``/data/.openclaw``, else
-    ``~/.openclaw``); a store found at neither layout is an honest fail.
     """
     exe = _openclaw()
     env = _cron_env(box)
@@ -1708,7 +1722,7 @@ def _cron_list(box=None):
             if offset:
                 argv += ["--offset", str(offset)]
             # page 0 has no --offset: the installed build's first page is the default.
-            code, out, _err = _run(argv, timeout=30, env_extra=env)
+            code, out = _run(argv, timeout=30, env_extra=env)
             if code != 0:
                 ok = False
                 break
@@ -1777,7 +1791,7 @@ def _cron_repoint(job_id, head_id, box=None):
     exe = _openclaw()
     env = _cron_env(box)
     if exe:
-        code, helptext = _run_text([exe, "cron", "edit", "--help"], timeout=30,
+        code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30,
                                env_extra=env)
         text = helptext or ""
         flag = None
@@ -1786,7 +1800,7 @@ def _cron_repoint(job_id, head_id, box=None):
                 flag = candidate
                 break
         if code == 0 and flag is not None:
-            code, out = _run_text([exe, "cron", "edit", str(job_id), flag, str(head_id)],
+            code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
                              timeout=30, env_extra=env)
             if code == 0:
                 return True, (out or "cron edit")[-200:]
@@ -1820,7 +1834,7 @@ def _cap_check(box, agents):
     # fact; the tool's own install step is what maintains the cap.
     for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",):
         if cand.is_file():
-            code, out = _run_text([sys.executable, "-I", str(cand), "--check", "--json",
+            code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
             if code == 10:
                 return False, "database limit"
@@ -2061,14 +2075,49 @@ def _is_live_daily_memory(key):
     return rest == "" or rest.startswith("-")
 
 
+def _live_append_ok(key, before_entry, after_entry, depts_root=None, agents_dir=None):
+    """True only for proven append-only growth of a non-moved memory file.
+
+    The after file must be strictly longer than the before record and its
+    first before.len bytes must hash to the before full hash. The path
+    is resolved from the memory_hashes relative key against each base;
+    the first existing file wins. No record, no roots, shrink, rewrite, or
+    unreadable file all fail closed.
+    """
+    if not isinstance(before_entry, dict) or not isinstance(after_entry, dict):
+        return False
+    before_len = before_entry.get("len")
+    before_sha = before_entry.get("sha")
+    new_len = after_entry.get("len")
+    if not isinstance(before_len, int) or before_len <= 0 or not before_sha:
+        return False
+    if not isinstance(new_len, int) or new_len <= before_len:
+        return False
+    for base in (depts_root, agents_dir):
+        if not base:
+            continue
+        path = Path(base) / key
+        if not path.is_file():
+            continue
+        try:
+            with open(path, "rb") as handle:
+                head = handle.read(before_len)
+        except OSError:
+            return False
+        return len(head) == before_len and hashlib.sha256(head).hexdigest() == before_sha
+    return False
+
+
 def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
-                     depts_root=None, agents_dir=None):
+                     depts_root=None, agents_dir=None, prefixes_before=None,
+                     prefixes_after=None):
     """True when memory survived, allowing only this run's own moved files.
 
     Non-moved before-paths must match ``mem_before`` exactly, except dated
-    daily logs under ``memory/`` (see ``_is_live_daily_memory``): live
-    sessions append those during a run, and R2 requires such writes alone
-    never fail the run. A moved path must match its ``moved_hashes``
+    daily logs under ``memory/`` (see ``_is_live_daily_memory``) and proven
+    append-only growth of any other memory file in this run (R6-M2, see
+    ``_live_append_ok``): live sessions append ``MEMORY.md`` indexes too,
+    and the Monique canary aborted on exactly that. A moved path must match its ``moved_hashes``
     post-write hash exactly in ``mem_after`` (any later change fails; a
     moved path with no recorded hash fails) -- the C1 moved-files rule,
     preserved exactly. Legacy receipts carry ``files_moved`` paths but no
@@ -2104,6 +2153,14 @@ def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
         if _is_live_daily_memory(key):
             continue
         if mem_after.get(key) != value:
+            # R6-M2: a live session appending to a specialty MEMORY.md (or
+            # a memory/ note) mid-run is churn, not loss. Pass only on a
+            # prefix proof recorded THIS run; rewrites, shrinks, deletes
+            # and legacy receipts without prefix records still fail here.
+            before_entry = (prefixes_before or {}).get(key)
+            after_entry = (prefixes_after or {}).get(key)
+            if _live_append_ok(key, before_entry, after_entry, depts_root, agents_dir):
+                continue
             return False
     # Direct disk check for every recorded moved path. memory_hashes skips
     # dept-root HEAD_FILES under a container (CORE-07 state), so a moved
@@ -2237,13 +2294,15 @@ def do_add(box):
         return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
-    mem_before = memory_hashes(depts_root, box.agents)
+    prefixes_before = {}
+    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
     config_sha = _sha(box.config) if box.config.is_file() else ""
     _before_copy(box, receipt)
     receipt.update({
         "version": 1, "phase": "add", "completed": False,
         "verdict_before": before_verdict,
         "memory_hashes_before": mem_before,
+        "memory_prefixes_before": prefixes_before,
         "config_sha256_before": receipt.get("config_sha256_before") or config_sha,
         "added": receipt.get("added") or [],
     })
@@ -2305,12 +2364,15 @@ def do_add(box):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
-    mem_after = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents,
+                                 prefixes_before, prefixes_after)
     receipt["memory_hashes_after"] = mem_after
+    receipt["memory_prefixes_after"] = prefixes_after
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _restore_config(box, receipt)
@@ -2683,13 +2745,19 @@ def do_convert(box):
     # run recomputes them and starts files_moved empty, so only files THIS
     # run moves are accounted.
     resumable = bool(receipt.get("added") or receipt.get("retired"))
+    prefixes_before = receipt.get("memory_prefixes_before") if resumable else None
     if not resumable:
+        prefixes_before = {}
         receipt["verdict_before"] = verdict(state)
-        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents)
+        receipt["memory_prefixes_before"] = prefixes_before
+        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents, prefixes_before)
         receipt["files_moved"] = []
         receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
-    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents)
+    if receipt.get("memory_hashes_before") and not prefixes_before:
+        prefixes_before = {}
+        memory_hashes(depts_root, box.agents, prefixes_before)
+    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents, prefixes_before)
     receipt["memory_hashes_before"] = mem_before
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
@@ -2923,17 +2991,22 @@ def do_convert(box):
             and set(_live_ids(box.cfg()))
             == set((plan_now or {}).get("expected_agents") or []))
     if noop:
-        mem_before = memory_hashes(depts_root, box.agents)
+        prefixes_before = {}
+        mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
+        receipt["memory_prefixes_before"] = prefixes_before
         receipt["memory_hashes_before"] = mem_before
         before_verdict = verdict(box.st())
         receipt["verdict_before"] = before_verdict
         receipt["files_moved"] = []
         receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
-    mem_after = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
     receipt["memory_hashes_after_convert"] = mem_after
+    receipt["memory_prefixes_after_convert"] = prefixes_after
     ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents)
+                                 receipt.get("moved_hashes"), depts_root, box.agents,
+                                 prefixes_before, prefixes_after)
     ok_verdict = verdict(box.st()) == before_verdict
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
@@ -2941,11 +3014,15 @@ def do_convert(box):
     healed_rows = _heal_stale_shared_copies(box, box.st())
     if healed_rows:
         receipt = box.rc()
-        mem_after = memory_hashes(depts_root, box.agents)
+        prefixes_before = receipt.get("memory_prefixes_before") or prefixes_before
+        prefixes_after = {}
+        mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
         receipt["memory_hashes_after_convert"] = mem_after
+        receipt["memory_prefixes_after_convert"] = prefixes_after
         ok_memory = _memory_moved_ok(
             mem_before, mem_after, receipt.get("files_moved"),
-            receipt.get("moved_hashes"), depts_root, box.agents)
+            receipt.get("moved_hashes"), depts_root, box.agents,
+            prefixes_before, prefixes_after)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
@@ -3030,9 +3107,11 @@ def do_retire(box, only=None):
                      else ", ".join(sorted(failed)))
     cfg = box.cfg()
     depts_root = departments_root(box, state)
-    mem_before = memory_hashes(depts_root, box.agents)
+    prefixes_before = {}
+    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
     receipt.update({"phase": "retire", "completed": False,
                     "memory_hashes_before_retire": mem_before,
+                    "memory_prefixes_before_retire": prefixes_before,
                     "pending": {}})
     flush_receipt(box, receipt)
     allow, kept = _retire_candidates(box, state)
@@ -3084,12 +3163,14 @@ def do_retire(box, only=None):
     _state_update(box, lambda st: st.update({PHASE_KEY: "retired"}))
     receipt["completed"] = True
     receipt["finished_phase"] = "retire"
-    receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents)
+    prefixes_after = {}
+    receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents, prefixes_after)
+    receipt["memory_prefixes_after_retire"] = prefixes_after
     # R2: a live session's daily-log append during retire is not a loss.
     ok_retire_memory = _memory_moved_ok(
         mem_before, receipt["memory_hashes_after_retire"],
         receipt.get("files_moved"), receipt.get("moved_hashes"),
-        depts_root, box.agents)
+        depts_root, box.agents, prefixes_before, prefixes_after)
     if not ok_retire_memory:
         receipt["completed"] = False
         receipt["refused"] = "memory hash changed during retire"

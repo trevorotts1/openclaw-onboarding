@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """C13: /data cron store — retry line on stderr must not poison the JSON read.
 
-Before (main a8634ec07): ``_run`` merged stderr into stdout, so the /data
-CLI's ``Retrying with ... (cached OpenClaw runtime)`` line broke
-``json.loads`` in ``_cron_list``; the DB fallback then (wrongly) read the
-0-byte ``<root>/openclaw.sqlite`` decoy first and reported
-``scheduled jobs unread`` even though the store resolved fine.
+Guard against main c7c5bd69 (M1 #4396): ``_run`` keeps its 2-tuple
+``(rc, text)`` contract — stdout verbatim, stderr appended only on
+failure/empty stdout. The /data CLI's ``Retrying with ... (cached
+OpenClaw runtime)`` line on stderr therefore never reaches
+``json.loads`` in ``_cron_list``; a genuinely missing store (CLI dead,
+no readable DB) still fails honestly.
 
-After: JSON consumers parse stdout only. A genuinely missing store (CLI
-dead, no readable DB) still fails honestly named.
+Duplicate 3-tuple ``_run``/``_run_text`` from PR 4410 round 1 dropped:
+main M1 already carries the identical stderr separation for cron.
 
 Run: python3 -I tests/unit/final-c13-cron-path.test.py
 """
@@ -131,18 +132,18 @@ class CronPathTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(len(jobs), 30)
 
-    def test_run_text_keeps_prose_callers(self):
+    def test_run_2tuple_stdout_clean_on_retry(self):
+        """Main M1 contract: _run is 2-tuple; retry stderr absent on success."""
         sub = self.tmp / "prose"
         sub.mkdir()
         stub = write_stub(sub, [], with_retry=True)
-        code, out, err = self.mod._run([str(stub), "cron", "list", "--json"])
+        result = self.mod._run([str(stub), "cron", "list", "--json"])
+        self.assertEqual(len(result), 2)
+        code, out = result
         self.assertEqual(code, 0)
-        self.assertIn("Retrying", err)
         self.assertNotIn("Retrying", out)
         json.loads(out)
-        code2, text = self.mod._run_text([str(stub), "cron", "list", "--json"])
-        self.assertEqual(code2, 0)
-        self.assertIn("Retrying", text)
+        self.assertFalse(hasattr(self.mod, "_run_text"))
 
 
 if __name__ == "__main__":
