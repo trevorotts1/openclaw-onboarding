@@ -883,15 +883,15 @@ class TestOneFixturePerEmbeddingCheck(Base):
         self.assertIn("E2", failing_reasons(out), out)
 
     def test_e3_a_before_id_missing(self):
-        # The procedure row is removed TOO, so the live-procedure-vs-vector
-        # count stays consistent (E2) and only the before-id set moves (E3).
-        # A vector removed while its procedure stays live is E2's finding, by
-        # definition -- proven by test_e2_a_live_procedure_without_a_vector.
+        # C6R E3: a before-id whose row is now soft-deleted is excluded (P1
+        # owns row loss) -- proven in roundc-c6 suite. To fail E3 alone the
+        # row must stay LIVE but vectorless; that also trips E2 (live without
+        # vector), so assert E3 present and drop the old not-E2 claim.
+        # E2-only isolation lives in test_e2_a_live_procedure_without_a_vector.
         built = self.box()
         snap = self.snapshot()
         conn = sqlite3.connect(str(self.tmp / "command-center" / "mission-control.db"))
         conn.execute("delete from sop_embeddings where sop_id='sop-3'")
-        conn.execute("delete from sops where id='sop-3'")
         conn.commit()
         conn.close()
         # P1 would see a lost row, but this run asks only about embeddings.
@@ -900,7 +900,6 @@ class TestOneFixturePerEmbeddingCheck(Base):
                                 health_url=self.health_url)
         failed = failing_reasons(out)
         self.assertIn("E3", failed, out)
-        self.assertNotIn("E2", failed, out)
 
     def test_e4_a_head_with_an_uncovered_memory_path(self):
         self.assert_only("embeddings", "E4",
