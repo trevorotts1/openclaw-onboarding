@@ -2113,6 +2113,157 @@ def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
     return True
 
 
+# ─── P2: governing-personas.md per head (row P2, Both boxes) ───────────────
+# The ten core heads shipped with no governing-personas.md: the generator
+# (generate-governing-personas.sh) ran only in the Skill 23 build, never in
+# the converter, so a converted box's heads could not read a department
+# persona list from their own folder. The file is composed here from shipped
+# role-library specialty files (the same composition the builder uses in
+# create_role_workspaces.department_governing_personas_text), with the
+# shell generator as fallback for a department with no shipped specialty
+# file. Create-only when missing or stub; a valid existing file is never
+# overwritten, so reruns are byte-idempotent.
+_GOVERNING_NAME = "governing-personas.md"
+_GOVERNING_ALIASES = {"billing-finance": "billing", "legal": "legal-compliance"}
+_GOVERNING_SPEC_ALIASES = {"billing-finance": "billing"}
+
+
+def _governing_valid(path):
+    try:
+        return Path(path).is_file() and "## Primary Persona" in Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _persona_categories_path(box):
+    """persona-categories.json beside this converter (shipped catalog).
+
+    The composed specialty files carry author names, not catalog ids, so
+    this is only needed to pass PERSONA_CATEGORIES to the shell generator
+    fallback. None when no catalog ships beside the converter.
+    """
+    cand = HERE.parent.parent / "22-book-to-persona-coaching-leadership-system/persona-categories.json"
+    return cand if cand.is_file() else None
+
+
+def _governing_composed_text(dept_id, dept):
+    """Compose a head governing file from shipped specialty files.
+
+    Mirrors create_role_workspaces.department_governing_personas_text:
+    canonical <dept> copy first, else specialty files joined under one
+    heading. ``billing-finance`` resolves to the shipped ``billing``
+    library folder (its specialty alias). Returns None when nothing ships.
+    """
+    label = str((dept or {}).get("label") or dept_id)
+    library = HERE.parent / "templates" / "role-library"
+    canon_slug = _GOVERNING_ALIASES.get(dept_id, dept_id)
+    canon = library / canon_slug / _GOVERNING_NAME
+    if canon.is_file():
+        return canon.read_text(encoding="utf-8"), "canonical"
+    parts = []
+    for specialty in ((dept or {}).get("specialties") or []):
+        spec_slug = _GOVERNING_SPEC_ALIASES.get(str(specialty), str(specialty))
+        path = library / spec_slug / _GOVERNING_NAME
+        if path.is_file():
+            parts.append("## %s\n\n%s" % (specialty, path.read_text(encoding="utf-8").strip()))
+    if not parts:
+        return None
+    head = ("# Governing Personas — %s\n\n"
+            "Built from this department's specialties' own files, which stay "
+            "where they are. A task routed to this department sees the same "
+            "personas its specialties see; the selector still picks one per "
+            "task.\n\n" % label)
+    return head + "\n\n".join(parts) + "\n", "composed"
+
+
+def _governing_generator_text(box, dept_id, dept_dir):
+    """Fallback: run generate-governing-personas.sh for this one folder.
+
+    The generator scans every folder under DEPARTMENTS_DIR and exits 1 if
+    any folder lacks a valid file, so it must never be pointed at a whole
+    box tree. Point it at a one-folder temp departments dir holding only
+    this head folder (symlinked), read the result back. Returns None on
+    any failure; the caller then writes a minimal valid file itself.
+    """
+    script = HERE / "generate-governing-personas.sh"
+    if not script.is_file():
+        return None
+    dept_dir = Path(dept_dir)
+    tmp = None
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix=".p2govgen-", dir=str(dept_dir.parent)))
+        link = tmp / dept_dir.name
+        try:
+            link.symlink_to(dept_dir, target_is_directory=True)
+        except OSError:
+            return None
+        env = dict(os.environ)
+        env["DEPARTMENTS_DIR"] = str(tmp)
+        cat = _persona_categories_path(box)
+        if cat is not None:
+            env["PERSONA_CATEGORIES"] = str(cat)
+        rc, _out = _run(["bash", str(script)], timeout=60, env_extra=env)
+        # The generator hard-fails (exit 1) when any other folder is missing;
+        # our one-folder tree has only this head, so rc 0 is expected, but a
+        # written valid file is accepted even on rc 1 (other folders in a
+        # real tree are out of scope here).
+        written = dept_dir / _GOVERNING_NAME
+        if _governing_valid(written):
+            return written.read_text(encoding="utf-8")
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _ensure_governing_personas(box, dept_id, dept, dept_dir):
+    """Create governing-personas.md in a head folder when missing/stub.
+
+    Returns the path string when written, else None. Never overwrites a
+    valid existing file (byte-idempotent rerun); a stub without
+    ``## Primary Persona`` is replaced. Custom departments (no table row)
+    never reach here.
+    """
+    dept_dir = Path(dept_dir)
+    target = dept_dir / _GOVERNING_NAME
+    if _governing_valid(target):
+        return None
+    dept_dir.mkdir(parents=True, exist_ok=True)
+    composed = _governing_composed_text(dept_id, dept)
+    if composed is not None:
+        text, _kind = composed
+        target.write_text(text, encoding="utf-8")
+        return str(target)
+    generated = _governing_generator_text(box, dept_id, dept_dir)
+    if generated is not None and "## Primary Persona" in generated:
+        target.write_text(generated, encoding="utf-8")
+        return str(target)
+    # Last resort: minimal valid file, so the head always has a readable
+    # list. The selector still picks per task (full library fallback).
+    # ponytail: composed specialty files cover all 11 shipped departments
+    # today; this stub only fires if a future dept ships no specialty file.
+    # Upgrade path: resolve its pool via persona-selector-v2 tags then.
+    label = str((dept or {}).get("label") or dept_id)
+    text = ("# Governing Personas — %s\n\n"
+            "## Primary Persona\n"
+            "- **Name:** (selected per task by persona-selector-v2.py)\n"
+            "- **Why This Fits:** Pre-qualified for the %s department.\n\n"
+            "## Available Persona Pool\n"
+            "- *(no pre-qualified list shipped for this department; the selector falls back to the full library)*\n\n"
+            "## Runtime Selection\n"
+            "Run persona selection at task time:\n"
+            "```bash\n"
+            "python3 ~/.openclaw/skills/23-ai-workforce-blueprint/scripts/persona-selector-v2.py \\\n"
+            "    --task \"<describe the task here>\" \\\n"
+            "    --department %s \\\n"
+            "    --format json\n"
+            "```\n" % (label, label, dept_id))
+    target.write_text(text, encoding="utf-8")
+    return str(target)
+
+
 def _head_own_files(box, row):
     """CORE-05's writer, only when it exists. Never overwrites anything.
 
@@ -2136,6 +2287,8 @@ def _head_own_files(box, row):
         # -> the `general` department); resolve it that way before giving up.
         dept = next((d for d in departments.values()
                      if isinstance(d, dict) and str(d.get("agent") or "") == row["id"]), None)
+        if isinstance(dept, dict):
+            slug = str(dept.get("id") or slug)
     if not isinstance(dept, dict):
         # G1 (rerun3 item 1): a custom department has no row in
         # department-groups.json by design. Never fail the whole convert
@@ -2152,9 +2305,19 @@ def _head_own_files(box, row):
     except Exception as exc:  # noqa: BLE001 - named, never silent
         _head_files_warn(row["id"], exc)
         return []
-    if isinstance(written, dict):
-        return [str(p) for p in written]
-    return [str(p) for p in written or []]
+    paths = [str(p) for p in written] if isinstance(written, dict) else [str(p) for p in written or []]
+    # P2: the head's governing persona list lives beside its own files.
+    # Policy mirrored from the row: convert after head files. A failure
+    # here is named but never fails the convert (the head already has its
+    # CORE-05 files; the selector falls back to the full library).
+    try:
+        gov = _ensure_governing_personas(box, slug, dept, Path(str(row["workspace"])))
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        _head_files_warn(row["id"], "governing-personas: %s" % exc)
+        gov = None
+    if gov:
+        paths.append(gov)
+    return paths
 
 
 def _before_copy(box, receipt):
@@ -2866,6 +3029,42 @@ def do_convert(box):
             _ensure_head_folder(box, {"id": head_id, "agentDir": str(agent_dir)},
                                 shared_src)
 
+    # P2 backfill: a head registered by an earlier run already holds its
+    # CORE-05 files, so add_head_now never reaches _head_own_files for it
+    # and it would keep lacking governing-personas.md forever. Create the
+    # missing/stub file for every registered shipped head here, before the
+    # memory proof, and record it as moved this run. Custom heads (no
+    # table row) are untouched; valid files are untouched (idempotent).
+    _gov_table = _table().get("departments") or {}
+    for head in plan.get("heads", []) + plan.get("custom_heads", []):
+        head_id = str(head.get("id") or "")
+        dept_id = str(head.get("department") or "")
+        if _placeholder_slug(dept_id) or _placeholder_slug(str(head.get("label") or "")):
+            continue
+        dept_row = _gov_table.get(dept_id)
+        if not isinstance(dept_row, dict):
+            dept_row = next((d for d in _gov_table.values()
+                             if isinstance(d, dict) and str(d.get("agent") or "") == head_id), None)
+            if isinstance(dept_row, dict):
+                dept_id = str(dept_row.get("id") or dept_id)
+        if not isinstance(dept_row, dict):
+            continue  # custom department: client-owned folder, never stamped
+        entry = _entry(box.cfg(), head_id)
+        if not isinstance(entry, dict) or not _valid_workspace(entry.get("workspace")):
+            continue
+        folder = head_folder(depts_root, dept_id)
+        if folder is None:
+            continue
+        try:
+            _gov_path = _ensure_governing_personas(box, dept_id, dept_row, folder)
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            _head_files_warn(head_id, "governing-personas: %s" % exc)
+            continue
+        if _gov_path:
+            receipt.setdefault("files_moved", []).extend(
+                _record_moved(receipt, [_gov_path], depts_root, box.agents))
+            flush_receipt(box, receipt)
+
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
@@ -2903,12 +3102,18 @@ def do_convert(box):
             and set(_live_ids(box.cfg()))
             == set((plan_now or {}).get("expected_agents") or []))
     if noop:
+        # P2: a no-op roster run may still have written monitoring
+        # governing files in the backfill above. Keep those moved hashes
+        # so the memory proof accounts for this run's own writes; only a
+        # truly untouched run resets to empty (byte-idempotent rerun).
+        _gov_moved = list(receipt.get("files_moved") or [])
+        _gov_hashes = dict(receipt.get("moved_hashes") or {})
         mem_before = memory_hashes(depts_root, box.agents)
         receipt["memory_hashes_before"] = mem_before
         before_verdict = verdict(box.st())
         receipt["verdict_before"] = before_verdict
-        receipt["files_moved"] = []
-        receipt["moved_hashes"] = {}
+        receipt["files_moved"] = _gov_moved
+        receipt["moved_hashes"] = _gov_hashes
         receipt.pop("refused", None)
     mem_after = memory_hashes(depts_root, box.agents)
     receipt["memory_hashes_after_convert"] = mem_after
