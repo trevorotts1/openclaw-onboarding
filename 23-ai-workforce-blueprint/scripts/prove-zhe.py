@@ -831,11 +831,22 @@ def required_departments(fs, oc_root, ws, state, folders):
             continue
         head = head_map.get(k) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k))
         if head:
-            required.setdefault(head, set()).add(raw)
+            # ponytail: collapse to {head} so only dept-<head> satisfies the
+            # agent gate and only the head lane satisfies the board gate.
+            # Keep label_of -> head join for folders below via alias_labels.
+            required.setdefault(head, set()).add(head)
         else:
             required.setdefault(canon(k) or k, set()).add(canon(raw) or raw)
     label_of = {key(lbl): lbl for lbl in required}
     if core_v1:
+        # Folder/stray join still maps every specialty spelling to its head,
+        # but required[head] stays {head} (see above) so agents/board demand
+        # the head, not any folded specialty spelling.
+        for raw in list(chosen) + floor:
+            k0 = key(raw)
+            h0 = head_map.get(k0) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k0))
+            if h0 and h0 in required:
+                label_of.setdefault(k0, h0)
         for lbl in list(required):
             label_of.setdefault(lbl, lbl)
     stray = []

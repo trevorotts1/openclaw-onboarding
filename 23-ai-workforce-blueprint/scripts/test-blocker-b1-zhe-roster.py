@@ -65,4 +65,28 @@ old = ["dept-"+c for c in CHOSEN + ["logistics-fulfillment","openclaw-maintenanc
 r = run(None, old, CHOSEN)
 assert r["pass"], r
 
+# QC FAIL regression: all specialty agents but zero heads must FAIL (lists heads).
+specialty_agents = ["dept-"+c for c in CHOSEN + ["logistics-fulfillment",
+    "openclaw-maintenance","scheduling-dispatch","video","main"]]
+r = run("core-v1", specialty_agents, CHOSEN)
+assert not r["pass"], r
+assert "general" not in r["files_without_agent"]  # dept-general-task folds; dept-general kept-three
+assert set(HEADS) - {"general"} == set(r["files_without_agent"]), r
+assert "dept-account-management" in specialty_agents
+assert "customer-success" in r["files_without_agent"], r
+
+# One missing head FAILs even when its folded specialty agents are present.
+cs_specialties = ["dept-account-management","dept-customer-support"]
+one_missing = [a for a in head_agents if a != "dept-customer-success"] + cs_specialties
+r = run("core-v1", one_missing, CHOSEN)
+assert not r["pass"] and r["files_without_agent"] == ["customer-success"], r
+
+# Any-single-specialty-alone must not satisfy its head.
+r = run("core-v1", ["dept-account-management","main"], CHOSEN)
+assert not r["pass"] and "customer-success" in r["files_without_agent"], r
+
+# Custom dept with its agent still passes on core-v1 (no-head custom unchanged).
+r = run("core-v1", head_agents + ["dept-fish-audio"], CHOSEN + ["fish-audio"])
+assert r["pass"], r
+
 print("test-blocker-b1-zhe-roster PASS")
