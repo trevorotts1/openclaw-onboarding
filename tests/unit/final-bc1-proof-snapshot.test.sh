@@ -60,7 +60,7 @@ if os.environ.get("PROOF_FAIL_RC"):
     raise SystemExit(int(os.environ["PROOF_FAIL_RC"]))
 out = sys.argv[sys.argv.index("--out") + 1]
 with open(out, "w") as fh:
-    json.dump({"tool": "consolidation-proof", "version": 1, "mode": "snapshot"}, fh)
+    json.dump({"tool": "consolidation-proof", "version": 1, "mode": "snapshot", "cc": {"status": "ok", "db_path": "/fake/cc.db"}}, fh)
 print("consolidation-proof: snapshot written to " + out)
 raise SystemExit(0)
 EOF
@@ -132,7 +132,7 @@ else
 fi
 
 # ---- B2: existing valid snapshot is kept, never overwritten -----------------
-printf '{"tool":"consolidation-proof","mode":"snapshot","marker":"KEEP-ME"}\n' > "$SNAP"
+printf '{"tool":"consolidation-proof","mode":"snapshot","cc":{"status":"ok","db_path":"/fake/cc.db"},"marker":"KEEP-ME"}\n' > "$SNAP"
 : > "$T/fake.log"
 OUT="$(run_convert)"
 if grep -q 'KEEP-ME' "$SNAP" && ! grep -q '^proof ' "$T/fake.log"; then
@@ -174,6 +174,18 @@ if ! grep -q -- '--apply' "$T/fake.log" && [ "$REC" = "proof-snapshot-failed" ];
   ok "B5 missing consolidation-proof.py blocks convert (never converts into an unverifiable box)"
 else
   bad "B5 missing proof script still converted (record='$REC')"
+fi
+
+# ---- B6 (B4): pre-H1 same-day snapshot (cc ok, no db_path) is replaced ------
+mkdir -p "$(dirname "$SNAP")"
+printf '{"tool":"consolidation-proof","mode":"snapshot","cc":{"status":"ok"}}\n' > "$SNAP"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+if grep -q '^proof ' "$T/fake.log" \
+   && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); cc=d.get("cc") or {}; sys.exit(0 if cc.get("db_path") else 1)' "$SNAP"; then
+  ok "B6 pre-H1 snapshot without db_path pin replaced by fresh pinned snapshot"
+else
+  bad "B6 pre-H1 snapshot kept (log: $(tr '\n' ';' < "$T/fake.log")); snap: $(cat "$SNAP" 2>/dev/null | head -c 160)"
 fi
 
 [ "$fail" -eq 0 ] && echo "PASS final-bc1-proof-snapshot" || echo "FAIL final-bc1-proof-snapshot"
