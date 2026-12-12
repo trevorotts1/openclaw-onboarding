@@ -495,6 +495,8 @@ def list_departments(departments_root, as_json=False):
     if not root.is_dir():
         return by_department
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith("."):
+            continue  # H5: dot folders are never specialties (box .openclaw/tmp)
         if entry.is_symlink() or not entry.is_dir():
             continue
         if entry.name in ids:
@@ -502,6 +504,8 @@ def list_departments(departments_root, as_json=False):
                 by_department.setdefault("custom", []).append(entry.name)
                 continue
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.name.startswith("."):
+                    continue  # H5: dot folders are never specialties
                 if child.is_dir() and not department_layout.is_role_folder(child, child.name):
                     by_department.setdefault(entry.name, []).append(child.name)
             by_department.setdefault(entry.name, [])
@@ -675,6 +679,8 @@ def plan_repairs(departments_root):
     if not root.is_dir():
         return repairs
     for department, specialty, real in department_layout.iter_specialties(root):
+        if specialty.startswith("."):
+            continue  # H5: belt-and-braces; iter_specialties already skips dot folders
         if department == "custom":
             continue
         old = old_path_for(root, specialty)
