@@ -24,6 +24,10 @@ TEN = "creative-media customer-success finance-legal leadership-planning marketi
 ELEVEN = TEN + ["general"]
 SHARED = {"AGENTS.md", "TOOLS.md", "USER.md", "ROSTER.md"}
 PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
+# Converter kept-by-name reasons, core_roster.py:70-71 (KEPT_REASONS): the desk's
+# "operator rescue desk" counts as kept by name (converter receipt, core-company-convert.py:3174).
+KEPT_REASONS = {"kept by name", "operator rescue desk"}
+KEPT_FALLBACK = {"dept-presentations", "dept-podcast", "dept-master-orchestrator", "dept-rescue-rangers"}  # core_roster KEPT_THREE + DESK_AGENT
 
 def sha_file(p):
     h = hashlib.sha256()
@@ -85,6 +89,25 @@ def kept_of(root):
     try: d = load(root / "workspace" / ".core-company-convert.receipt.json")
     except (OSError, ValueError): return {}, "converter receipt unread"
     return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id")} if isinstance(d, dict) else {}), None
+def folder_key(name):
+    # Mirror core-company-convert.py _folder_key (line 639): strip dept decor.
+    return re.sub(r"-{2,}", "-", re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower()).replace("_", "-")).strip("-")
+def resolves(slug, dept_now, trees=()):
+    # Mirror converter head_folder (core-company-convert.py:652) against scanned names:
+    # literal, <slug>-dept, singular-dept/singular, then decor-key match. Placeholder never resolves.
+    if not slug or is_ph(slug): return None
+    names = sorted(dept_now)
+    if slug in dept_now: return slug
+    if slug == "general" and any((t / "operations-delivery" / "general-task").is_dir() for t in trees): return "operations-delivery/general-task"
+    key = folder_key(slug)
+    cands = ["%s-dept" % slug]
+    if key.endswith("s") and len(key) > 1: cands += ["%s-dept" % key[:-1], key[:-1]]
+    for c in cands:
+        if c in dept_now: return c
+    targets = {key} | ({key[:-1]} if key.endswith("s") and len(key) > 1 else set())
+    for n in names:
+        if folder_key(n) in targets: return n
+    return None
 def cc_db(root):
     dirs = []
     try:
@@ -204,7 +227,7 @@ def snapshot(root, roll_id):
     return {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
             "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
-            "kept_by_name": sorted(k for k, r in kept.items() if r == "kept by name"), "receipt_kept": kept,
+            "kept_by_name": sorted(k for k, r in kept.items() if r in KEPT_REASONS), "receipt_kept": kept,
             "trees": [str(t) for t in trees], "hash_set": hash_set(root, trees), "warnings": warns}
 def http_ok(url):
     try:
@@ -275,7 +298,7 @@ def verify(a):
                 if e.is_dir() and not e.name.startswith("."): dept_now.add(e.name)
         except OSError as e: warns.append("unread: departments tree unread (%s)" % type(e).__name__)
     def present(slug):
-        return slug in dept_now or (slug in customs and any(norm(h) == norm(slug) for h in dept_now))
+        return resolves(slug, dept_now, trees) is not None
     if trees:
         miss = [d for d in sorted(set(ELEVEN) | customs) if not present(d)]
         if miss: fails.append("3 counts: departments missing: %s" % ", ".join(miss[:6]))
@@ -283,8 +306,14 @@ def verify(a):
     live_low = {k.lower(): k for k in live}
     kept = {k.lower() for k in before.get("kept_by_name") or []}
     if not kept:
-        rk, rw = kept_of(root); kept = {k.lower() for k, r in rk.items() if r == "kept by name"}
+        rk, rw = kept_of(root)
+        kept = {k.lower() for k, r in rk.items() if r in KEPT_REASONS}
         if rw: warns.append("unread: %s" % rw)
+    if not kept and before.get("receipt_kept") is not None:
+        kept = {str(k).lower() for k, r in (before.get("receipt_kept") or {}).items() if r in KEPT_REASONS}
+    if not kept and before.get("receipt_kept") is None:
+        # No receipt in snapshot and none readable now: converter constant fallback.
+        kept = {k.lower() for k in KEPT_FALLBACK}
     dept_heads = {str(((table or {}).get("departments") or {}).get(d, {}).get("agent") or ("dept-%s" % d)).lower() for d in ELEVEN}
     miss_heads = sorted(h for h in dept_heads if h not in live_low)
     if miss_heads and table is not None: fails.append("3 counts: department heads missing: %s" % ", ".join(miss_heads[:6]))

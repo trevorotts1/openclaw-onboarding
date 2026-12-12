@@ -14,6 +14,7 @@ TEN = ["creative-media","customer-success","finance-legal","leadership-planning"
        "operations-delivery","personal-assistance","quality-reliability","sales-partnerships","technology-automation"]
 HEADS = ["dept-%s" % d for d in TEN] + ["dept-general-task"]
 KEPT3 = ["dept-presentations", "dept-podcast", "dept-master-orchestrator"]
+DESK = "dept-rescue-rangers"
 
 def build(root: Path):
     (root / "workspace" / "departments").mkdir(parents=True)
@@ -21,6 +22,7 @@ def build(root: Path):
     for h in HEADS: agents[h] = {"name": "Head Of X"}
     agents["dept-daily-briefings"] = {"name": "Head Of Daily"}
     for k in KEPT3: agents[k] = {"name": k}
+    agents[DESK] = {"name": "Rescue Desk"}
     for aid, e in agents.items():
         ws = root / "agents" / aid / "workspace"; ws.mkdir(parents=True)
         (ws / "IDENTITY.md").write_text("id %s\n" % aid); (ws / "SOUL.md").write_text("soul\n"); (ws / "MEMORY.md").write_text("mem\n")
@@ -29,14 +31,15 @@ def build(root: Path):
     (root / "workspace" / ".workforce-build-state.json").write_text(json.dumps(
         {"interviewComplete": True, "departments": [{"slug": "daily-briefings", "name": "Daily Briefings"}]}))
     (root / "workspace" / ".core-company-convert.receipt.json").write_text(json.dumps(
-        {"kept": [{"id": k, "reason": "kept by name"} for k in KEPT3]}))
+        {"kept": [{"id": k, "reason": "kept by name"} for k in KEPT3]
+                 + [{"id": DESK, "reason": "operator rescue desk"}]}))
     dept = root / "workspace" / "departments"
     for d in TEN + ["general"]:
         f = dept / d; f.mkdir(); (f / "how-to.md").write_text("sop %s\n" % d)
         (f / "AGENTS.md").write_text("shared\n")
         mem = f / "memory"; mem.mkdir(); (mem / "MEMORY.md").write_text("real memory %s\n" % d)
     cust = dept / "daily-briefing-dept"; cust.mkdir(); (cust / "how-to.md").write_text("custom sop\n")
-    os.symlink(cust, dept / "daily-briefings")
+    # ponytail: no daily-briefings symlink — real copies carry only daily-briefing-dept.
     cc = root.parent / "ccfixture"; cc.mkdir(exist_ok=True); db = cc / "mission-control.db"
     conn = sqlite3.connect(str(db)); conn.execute("create table sops (id text, title text)")
     conn.executemany("insert into sops values (?,?)", [("s1", "a"), ("s2", "b")]); conn.commit(); conn.close()
@@ -95,6 +98,22 @@ class ReadyCheck(unittest.TestCase):
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+
+    def test_resolved_custom_folder_missing_fails_counts(self):
+        before = self.snap("before.json")
+        shutil.rmtree(self.root / "workspace/departments/daily-briefing-dept")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+        self.assertIn("daily-briefings", out)
+
+    def test_desk_uncovered_specialty_fails_counts(self):
+        # dept-rescue-rangers live but receipt never keeps it -> specialty FAIL.
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text(json.dumps(
+            {"kept": [{"id": k, "reason": "kept by name"} for k in KEPT3]}))
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+        self.assertIn(DESK, out)
 
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")
