@@ -38,6 +38,10 @@ mkdir -p "$T/bin-real" "$T/bin-old" "$T/home"
 make_stub() {  # $1 dir ; $2 = "real" | "unknown"
   cat > "$1/openclaw" <<EOF
 #!/usr/bin/env bash
+if [ "\${1:-}" = "gateway" ] && [ "\${2:-}" = "call" ] && [ "\${3:-}" = "health" ]; then
+  echo '{"ok": true}'
+  exit 0
+fi
 if [ "\${1:-}" = "gateway" ] && [ "\${2:-}" = "call" ] && [ "\${3:-}" = "--help" ]; then
   # the MEASURED real help: no method list, the word agents.delete absent
   echo "Usage: openclaw gateway call [options] <method>"
