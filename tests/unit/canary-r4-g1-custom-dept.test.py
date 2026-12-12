@@ -141,6 +141,9 @@ class G1CustomDept(unittest.TestCase):
         return folder
 
     def test_custom_dept_without_table_row_converts_and_stays_untouched(self):
+        # C1F supersedes the G1 no-touch rule for kept custom heads: the
+        # folder keeps its client files byte-identical, but the head's own
+        # SOUL/MEMORY (and marker IDENTITY) are written from a derived row.
         root = self.fresh("custom")
         folder = self.mac_shape_custom(root)
         before = tree_hashes(folder)
@@ -149,9 +152,14 @@ class G1CustomDept(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, out)
         self.assertIn("STATUS=consolidated", out)
         self.assertNotIn("CORE-05 wrote none", out)
-        self.assertIn("no department row for 'daily-briefings'", out)
-        self.assertEqual(tree_hashes(folder), before,
-                         "custom department folder was modified")
+        after = tree_hashes(folder)
+        for rel, digest in before.items():
+            if rel in ("SOUL.md", "MEMORY.md", "IDENTITY.md"):
+                continue
+            self.assertEqual(after.get(rel), digest,
+                             "client file changed: %s" % rel)
+        self.assertTrue((folder / "SOUL.md").is_file())
+        self.assertTrue((folder / "MEMORY.md").is_file())
         entries = json.loads((Path(root) / "openclaw.json").read_text())["agents"]["entries"]
         self.assertIn(CUSTOM_ID, entries, "custom head must still register")
         self.assertIn("dept-creative-media", entries, "shipped heads unaffected")
@@ -164,8 +172,14 @@ class G1CustomDept(unittest.TestCase):
         out = proc.stdout + proc.stderr
         self.assertNotIn("STATUS=failed", out)
         self.assertNotIn("CORE-05 wrote none", out)
-        self.assertEqual(tree_hashes(folder), before,
-                         "custom department folder was modified in add phase")
+        after = tree_hashes(folder)
+        for rel, digest in before.items():
+            if rel in ("SOUL.md", "MEMORY.md", "IDENTITY.md"):
+                continue
+            self.assertEqual(after.get(rel), digest,
+                             "client file changed in add phase: %s" % rel)
+        self.assertTrue((folder / "SOUL.md").is_file())
+        self.assertTrue((folder / "MEMORY.md").is_file())
 
     def test_shipped_head_with_no_written_files_still_fails(self):
         """Strictness kept: shipped row, write_head_files raises -> no files."""

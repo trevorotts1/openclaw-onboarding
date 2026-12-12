@@ -83,6 +83,7 @@ run_recheck() {   # run_recheck <skills-dir> -> prints state lines
     _persona_index_currency_probe() { return 0; }; _weekly_cron_currency_probe() { return 0; }
     _agents_md_hygiene_probe() { return 0; }; _pending_flag_currency_probe() { return 0; }
     _cc_interview_flag_probe() { return 0; }
+    _cc_stamp_probe() { return 0; }
     _content_current_exit() { echo "STATE content-current-exit"; exit 0; }
     source "$TARGET_RECHECK"
     echo "STATE drift=[$(echo $_RECHECK_DRIFT)]"
@@ -96,6 +97,7 @@ run_copyloop() {  # run_copyloop <skills-dir> <unchanged-list>
   SKILLS_DIR="$1" UNCH="$2" SKIPBLK="$SKIPBLK" bash -c '
     set -u
     _SAME_VERSION_RECHECK=1
+    _RC_UNCHANGED_READY=1
     _RC_UNCHANGED_SKILLS="$UNCH"
     obs_set_status() { echo "STATE status $1 $2"; }
     for SKILL_NAME in 30-alpha 31-beta 47-movie-producer 50-gamma; do
