@@ -107,13 +107,13 @@ bash -n "$WORK/resolve_ws.sh" || { echo "FATAL: extracted oc_resolve_workspace_a
 echo "== static: all six probes are present and wired ahead of the exit =="
 for fn in _sop_library_currency_probe _persona_index_currency_probe \
           _weekly_cron_currency_probe _agents_md_hygiene_probe \
-          _pending_flag_currency_probe _cc_interview_flag_probe; do
+          _pending_flag_currency_probe _cc_interview_flag_probe _cc_stamp_probe; do
   grep -q "^  ${fn}() {\$" "$WORK/probes.inc" \
     && ok "PROBES block defines ${fn}()" || bad "PROBES block missing ${fn}()"
 done
 for fn in _cc_currency_probe _sop_library_currency_probe _persona_index_currency_probe \
           _weekly_cron_currency_probe _agents_md_hygiene_probe \
-          _pending_flag_currency_probe _cc_interview_flag_probe; do
+          _pending_flag_currency_probe _cc_interview_flag_probe _cc_stamp_probe; do
   grep -q "${fn}" "$WORK/gate.inc" \
     && ok "GATE block calls ${fn}" || bad "GATE block does not call ${fn}"
 done
@@ -636,6 +636,7 @@ run_gate() {  # run_gate <cc_rc> <sop_rc> <persona_rc> <cron_rc> <agents_rc> <pe
     eval "_agents_md_hygiene_probe() { if [ \"\${_GATE_AGENTS_FIRST:-1}\" -eq 1 ]; then _GATE_AGENTS_FIRST=0; echo stub-agents; return $agents; else echo stub-agents-again; return 0; fi; }"
     eval "_pending_flag_currency_probe() { if [ \"\${_GATE_PENDING_FIRST:-1}\" -eq 1 ]; then _GATE_PENDING_FIRST=0; echo stub-pending; return $pending; else echo stub-pending-again; return 0; fi; }"
     eval "_cc_interview_flag_probe() { if [ \"\${_GATE_INTERVIEW_FIRST:-1}\" -eq 1 ]; then _GATE_INTERVIEW_FIRST=0; echo stub-interview; return $interview; else echo stub-interview-again; return 0; fi; }"
+    eval "_cc_stamp_probe() { if [ \"\${_GATE_STAMP_FIRST:-1}\" -eq 1 ]; then _GATE_STAMP_FIRST=0; echo stub-stamp; return 0; else echo stub-stamp-again; return 0; fi; }"
     # B3: both content-current exits now run the shared retirement check via
     # _content_current_exit (defined top-level in update-skills.sh, outside this
     # extracted block). The gate's fast-exit behaviour is what is under test
@@ -668,6 +669,7 @@ run_gate_stubborn() {  # run_gate_stubborn <cc_rc> <sop_rc> <persona_rc> <cron_r
     eval "_agents_md_hygiene_probe() { echo stub-agents; return $agents; }"
     eval "_pending_flag_currency_probe() { echo stub-pending; return $pending; }"
     eval "_cc_interview_flag_probe() { echo stub-interview; return $interview; }"
+    eval "_cc_stamp_probe() { echo stub-stamp; return 0; }"
     # B3: see run_gate above — the shared retirement exit helper is stubbed.
     _content_current_exit() { echo stub-content-current-exit; exit 0; }
     # shellcheck source=/dev/null

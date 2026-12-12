@@ -9354,6 +9354,82 @@ print(state + " " + str(len(headers)))
     fi
     return 0
   }
+
+  # >>> CC-STAMP-PROBE-BEGIN (extracted verbatim by tests/unit/final-c17-cc-restamp.test.py)
+  # ── CC PROVISIONING STAMP PROBE (C17) ─────────────────────────────────
+  # WHY THIS EXISTS. The content recheck exits 0 on skills-content currency
+  # alone, ~3,000 lines before the D5 installer refresh that re-runs CC
+  # phases 6d/6e2/tenant. _cc_currency_probe only judges the git checkout,
+  # so stale degraded stamps (roll-5 Mac: Dec 10 pre-F3 6d/6e2 stamps read
+  # degraded forever) never forced the phases to rerun. This probe reads
+  # the build-state stamps the installer FINAL block writes: any required
+  # phase not exactly true, any stamp from a prior roll (info.rollId or a
+  # per-phase rollId older than this roll), or a missing stamp set is
+  # outstanding work a full pass repairs by re-running the installer.
+  # CONTRACT: return 1 only on positive evidence of stale/degraded stamps.
+  # Absent state file, absent python3/jq, unparsable JSON -> 0 (not forced).
+  _cc_stamp_probe() {
+    local _csp_state="${OC_WORKSPACE_DEFAULT:-${OC_CONFIG:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
+    if [ ! -f "$_csp_state" ]; then
+      echo "  — [CC STAMPS] state=absent — no build-state at $_csp_state — not forcing a pass."
+      return 0
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "  — [CC STAMPS] state=unknown — python3 missing — not forcing a pass."
+      return 0
+    fi
+    local _csp_report=""
+    _csp_report="$(python3 - "$_csp_state" "${ONBOARDING_VERSION:-}" <<'PYEOF'
+import json, sys
+path, roll = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(open(path))
+except Exception:
+    print("unknown")
+    sys.exit(0)
+req = {
+    "commandCenterBuildFresh": "ccBuildFresh(6)",
+    "commandCenterWorkspacesSeeded": "workspacesSeeded(6b)",
+    "commandCenterDepartmentsSynced": "departmentsSynced(6c)",
+    "commandCenterMdContentSynced": "mdContentSynced(6d)",
+    "commandCenterDashboardContentSeeded": "dashboardContentSeeded(6e)",
+    "commandCenterDeptRuntimeParity": "deptRuntimeParity(6e2)",
+    "commandCenterTenantReady": "tenantReadiness",
+}
+stamps = d.get("commandCenterStamps") if isinstance(d.get("commandCenterStamps"), dict) else {}
+info = d.get("info") if isinstance(d.get("info"), dict) else {}
+bad = []
+for key, label in req.items():
+    stamp = stamps.get(key) if isinstance(stamps.get(key), dict) else {}
+    stamp_roll = stamp.get("rollId") or info.get("rollId") or ""
+    if d.get(key) is not True or stamp.get("value") is not True:
+        bad.append(label)
+    elif roll and stamp_roll and stamp_roll != roll:
+        bad.append("%s(rollId=%s!=%s)" % (label, stamp_roll, roll))
+    elif not stamps:
+        bad.append("%s(no-stamp)" % label)
+if bad:
+    print("stale " + ", ".join(bad))
+else:
+    print("current")
+PYEOF
+)"
+    case "$_csp_report" in
+      stale*)
+        echo "  ✗ [CC STAMPS] state=stale file=$_csp_state — Command Center provisioning stamps need a rerun (full pass re-runs the installer phases and restamps): ${_csp_report#stale }"
+        return 1
+        ;;
+      current)
+        echo "  ✓ [CC STAMPS] state=current rollId=${ONBOARDING_VERSION:-<unset>} file=$_csp_state"
+        return 0
+        ;;
+      *)
+        echo "  — [CC STAMPS] state=unknown — could not read stamps in $_csp_state — not forcing a pass."
+        return 0
+        ;;
+    esac
+  }
+  # <<< CC-STAMP-PROBE-END
   # <<< CONTENT-RECHECK-CONVERGENCE-PROBES-END
 
   # ── CONTENT RECHECK (stamp already current, non-interactive run) ─────────
@@ -9482,6 +9558,7 @@ print(state + " " + str(len(headers)))
       _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
       _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
       _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
+      _cc_stamp_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center provisioning stamps"
 
       if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
         echo "  ✓ [CONTENT RECHECK] stamp current AND installed content matches source — nothing to do."
@@ -9664,6 +9741,7 @@ print(state + " " + str(len(headers)))
         _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
         _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
         _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
+        _cc_stamp_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center provisioning stamps"
         if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
           echo "  ✓ [CONVERGENCE FAST PATH] all outstanding convergence steps repaired without a content sync — nothing to do."
           # B3: same content-current gate as the plain recheck exit above.
@@ -15336,7 +15414,7 @@ EOF_CC_LO_BRS
       # layouts silently refreshed $HOME/projects/command-center instead (or did
       # nothing). The installer also proves it is on the origin default branch,
       # contains latest origin/main, and ends on a freshly-built GREEN deployment.
-      if bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
+      if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
           "${_CC_SLUG:-}" "${_CC_COMPANY:-}" "${_CC_EMAIL:-}" >>"$LOG_FILE" 2>&1; then
         _CC_BRANCH="$(git -C "$_CC_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
         # `|| true`: a checkout with no refs/remotes/origin/HEAD (never cloned
