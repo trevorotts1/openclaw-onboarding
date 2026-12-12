@@ -242,6 +242,86 @@ else
   trap - EXIT
 fi
 
+# ─── A6e: materialize Phase 4 never writes healer files into the hashed tree ──
+# Regression guard for the 8aaf0c1a canary A3 failure: materialize-dept-agents.sh
+# Phase 4 wrote healer-<dept>.md (47 files) into the updater's canonical skills
+# tree AFTER A2.5 passed and BEFORE A3, because its A3-safety guard only knew
+# the ~/.openclaw/skills + /data spellings while update-skills.sh hashes
+# discover_skills_dir() (${OC_SKILLS_DIR:-${OPENCLAW_ROOT:-...}}/skills).
+# Prove in a temp fixture (proof layout: workspace .openclaw-skills mirror
+# symlinks into a canonical tree under a non-HOME root, OPENCLAW_ROOT set):
+# Phase 4 writes NOTHING into the canonical tree and Skill 23's digest is
+# unchanged (gate PASS), while tampering a real role file still changes it
+# (gate FAIL). A separate mirror tree must STILL receive its healer file.
+_section "A6e — materialize Phase 4 A3-safety guard covers env-root canonical trees"
+
+_MAT="$REPO_ROOT/32-command-center-setup/scripts/materialize-dept-agents.sh"
+if [ ! -f "$_MAT" ]; then
+  _fail "A6e: materialize-dept-agents.sh not found at $_MAT"
+else
+  _SE=$(mktemp -d)
+  trap 'rm -rf "$_SE"' EXIT
+  _SE_ROOT="$_SE/root"
+  _SE_SKILLS="$_SE_ROOT/skills"
+  _SE_LIB="$_SE_SKILLS/23-ai-workforce-blueprint/templates/role-library"
+  mkdir -p "$_SE_LIB/healer" "$_SE_LIB/sales" "$_SE_ROOT/workspace" "$_SE/home"
+  echo "Healer for {{DEPARTMENT_NAME}}" > "$_SE_LIB/healer/dept-healer-template.md"
+  echo "real sales role template content" > "$_SE_LIB/sales/qc-specialist.md"
+  ln -s "$_SE_SKILLS" "$_SE_ROOT/workspace/.openclaw-skills"
+
+  _E_BASE=$(bash "$HASH_SCRIPT" "$_SE_SKILLS" 2>/dev/null | grep "^23-ai-workforce-blueprint|" | cut -d'|' -f2 | head -1)
+
+  # Extract the Phase 4 python exactly as shipped and run it in the proof env.
+  _SE_PY=$(python3 -c '
+import sys
+t = open(sys.argv[1]).read()
+s = t.index("python3 <<'"'"'PHASE4EOF'"'"'") + len("python3 <<'"'"'PHASE4EOF'"'"'")
+e = t.index("PHASE4EOF", s)
+sys.stdout.write(t[s:e].strip("\n"))
+' "$_MAT")
+
+  if HOME="$_SE/home" OC_ROOT_PATH="$_SE_ROOT" OC_SCRIPTS_DIR="$_SE" OPENCLAW_ROOT="$_SE_ROOT" \
+       python3 -I -c "$_SE_PY" >/dev/null 2>&1; then
+    _E_RC=0
+  else
+    _E_RC=$?
+  fi
+  _E_AFTER=$(bash "$HASH_SCRIPT" "$_SE_SKILLS" 2>/dev/null | grep "^23-ai-workforce-blueprint|" | cut -d'|' -f2 | head -1)
+
+  if [ "$_E_RC" -eq 0 ] && [ ! -e "$_SE_LIB/sales/healer-sales.md" ] && [ "$_E_BASE" = "$_E_AFTER" ]; then
+    _pass "A6e: Phase 4 wrote no healer file into the env-root canonical tree — Skill 23 digest unchanged (A3 gate PASSES)"
+  else
+    _fail "A6e: Phase 4 polluted the canonical tree (rc=$_E_RC) — A3 would block the fleet update"
+  fi
+
+  printf '\ntampered\n' >> "$_SE_LIB/sales/qc-specialist.md"
+  _E_TAMP=$(bash "$HASH_SCRIPT" "$_SE_SKILLS" 2>/dev/null | grep "^23-ai-workforce-blueprint|" | cut -d'|' -f2 | head -1)
+  if [ "$_E_AFTER" != "$_E_TAMP" ]; then
+    _pass "A6e: tampering a real Skill 23 role file still changes the digest (tamper-detection intact)"
+  else
+    _fail "A6e: tampering NOT detected — gate neutered"
+  fi
+
+  # Separate mirror (not under the canonical tree) must still materialize.
+  _SE_MIRROR="$_SE/mirror-skills"
+  _SE_MLIB="$_SE_MIRROR/23-ai-workforce-blueprint/templates/role-library"
+  mkdir -p "$_SE_MLIB/healer" "$_SE_MLIB/sales"
+  echo "Healer for {{DEPARTMENT_NAME}}" > "$_SE_MLIB/healer/dept-healer-template.md"
+  echo "mirror role" > "$_SE_MLIB/sales/qc-specialist.md"
+  rm -f "$_SE_ROOT/workspace/.openclaw-skills"
+  ln -s "$_SE_MIRROR" "$_SE_ROOT/workspace/.openclaw-skills"
+  HOME="$_SE/home" OC_ROOT_PATH="$_SE_ROOT" OC_SCRIPTS_DIR="$_SE" OPENCLAW_ROOT="$_SE_ROOT" \
+    python3 -I -c "$_SE_PY" >/dev/null 2>&1 || true
+  if [ -e "$_SE_MLIB/sales/healer-sales.md" ]; then
+    _pass "A6e: a separate workspace mirror still receives its healer file (feature preserved)"
+  else
+    _fail "A6e: separate mirror no longer materializes — guard too broad"
+  fi
+
+  rm -rf "$_SE"
+  trap - EXIT
+fi
+
 # ─── B7: Registration-fatal Acceptance Test ───────────────────────────────────
 _section "B7 — Registration-fatal acceptance test (syntax/logic check only)"
 
