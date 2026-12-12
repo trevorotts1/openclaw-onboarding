@@ -178,11 +178,15 @@ def iter_specialties(departments_dir):
             rows[key] = real
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith("."):
+            continue  # H5: dot folders are never specialties (box .openclaw/tmp)
         # F-02: a ten-id folder is a CONTAINER only when it really is one. A
         # client folder that merely shares a department's name is a specialty
         # (custom), never a container whose children are read as specialties.
         if entry.name in ids and entry.is_dir() and is_department_container(entry):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                if child.name.startswith("."):
+                    continue  # H5: dot folders are never specialties
                 if child.is_dir():  # follows a link to a real folder
                     if is_role_folder(child, child.name):
                         continue  # a role folder is never a specialty
