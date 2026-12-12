@@ -786,14 +786,28 @@ def _ensure_ceo(cfg, state=None):
 
 # ─── proofs ────────────────────────────────────────────────────────────────
 def _run(args, timeout=120, env_extra=None):
+    """(rc, text): stdout verbatim; stderr appended only as a tail on failure.
+
+    M1 (roll-5 Monique, ``gateway list unreadable after 300s wait`` rc=4):
+    on Docker the CLI wrapper prints ``openclaw: Retrying with "...cached
+    OpenClaw runtime..."`` to STDERR before the JSON body on STDOUT.
+    Merging stderr into stdout made every ``json.loads`` fail, so a healthy
+    gateway read as unreadable for the full 300s wait and the convert
+    aborted having folded nobody. JSON callers get clean stdout; text
+    callers keep stderr in the tail when the command failed (the error
+    lives there), and a short stderr note when stdout came back empty.
+    """
     try:
         env = dict(os.environ)
         env.update(env_extra or {})
         proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, str(exc)
-    return proc.returncode, (proc.stdout or b"").decode(errors="replace") \
-        + (proc.stderr or b"").decode(errors="replace")
+    out = (proc.stdout or b"").decode(errors="replace")
+    err = (proc.stderr or b"").decode(errors="replace")
+    if err and (proc.returncode != 0 or not out):
+        return proc.returncode, (out + err) if out else err
+    return proc.returncode, out
 
 
 def _openclaw():
