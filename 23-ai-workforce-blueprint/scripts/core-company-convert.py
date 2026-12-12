@@ -1240,10 +1240,57 @@ def _ensure_custom_workspace_tree(box, state, plan=None):
         same_tree = False
     if same_tree or not src_root.is_dir():
         return []
-    linked = []
-    for head in rows.get("custom_heads") or ():
-        if not isinstance(head, dict):
+    # C1R (final3): roster custom_heads alone missed Monique. Her build
+    # state carries no customDepartments row and no fish-audio department
+    # row (m5 interview rows: 34 shipped-match slugs only), so
+    # core_roster._custom_departments never yields dept-fish-audio even
+    # though the live agent is registered at the master folder. The live
+    # config is the evidence for an already-registered custom head: a
+    # dept-<slug> entry outside every shipped id whose workspace resolves
+    # under src_root but outside ws_root. Roster rows still win first;
+    # live-only rows append below. Shipped heads are never candidates:
+    # their workspace presence is the converter's own layout work, and
+    # copying one here would duplicate a head folder TOP1 does not own.
+    heads = [h for h in (rows.get("custom_heads") or ()) if isinstance(h, dict)]
+    seen_ids = {str(h.get("id") or "").lower() for h in heads}
+    shipped_ids = set()
+    if roster is not None:
+        try:
+            shipped_ids = {str(x).lower()
+                           for x in roster.shipped_agent_ids(_table())}
+        except Exception:  # noqa: BLE001 - planner degraded: roster rows only
+            shipped_ids = set()
+    try:
+        live_cfg = box.cfg()
+    except Exception:  # noqa: BLE001 - unreadable config: roster rows only
+        live_cfg = {}
+    for live_id in _live_ids(live_cfg):
+        if not live_id.startswith("dept-"):
             continue
+        slug = live_id[5:]
+        if not slug or _placeholder_slug(slug) or live_id.lower() in seen_ids \
+                or live_id.lower() in shipped_ids:
+            continue
+        entry = _entry(live_cfg, live_id)
+        if not isinstance(entry, dict):
+            continue
+        ws_text = str(entry.get("workspace") or "")
+        if not ws_text:
+            continue
+        try:
+            ws_path = Path(ws_text).expanduser().resolve()
+            src_resolved = src_root.resolve()
+            ws_resolved = ws_root.resolve()
+        except OSError:
+            continue
+        if ws_path == ws_resolved or ws_resolved in ws_path.parents:
+            continue  # already inside the workspace tree
+        if ws_path.parent != src_resolved:
+            continue  # not a department folder directly under the master tree
+        heads.append({"id": live_id, "department": slug})
+        seen_ids.add(live_id.lower())
+    linked = []
+    for head in heads:
         slug = str(head.get("department") or "")
         if not slug or _placeholder_slug(slug):
             continue
@@ -2397,6 +2444,84 @@ def _emit(box, status, reason="-", plan=None):
     return EXIT.get(status, 4)
 
 
+def _pending_custom_workspace_links(box, state, plan=None):
+    """C1R: live custom heads whose folder is absent from the workspace tree.
+
+    Read-only mirror of ``_ensure_custom_workspace_tree``'s candidate set
+    (roster custom heads plus live-only dept-<slug> entries outside every
+    shipped id, registered directly under the master departments root).
+    The updater applies the converter only when the read-only check says
+    ``work``; a box already marked retired therefore never reached the
+    apply path that links the folder (final3: fish-audio stayed missing
+    while the roll reported updated). ``consolidated_now`` and
+    ``do_check`` consult this so a missing link reads as work, and a
+    present link reads as done with no apply needed.
+    """
+    rows = plan if plan is not None else plan_roster(state, box.maybe_cfg())
+    if rows is None:
+        return []
+    ws_root = Path(box.root) / "workspace" / "departments"
+    src_root = Path(departments_root(box, state))
+    try:
+        if ws_root.resolve() == src_root.resolve() or not src_root.is_dir():
+            return []
+    except OSError:
+        return []
+    heads = [h for h in (rows.get("custom_heads") or ()) if isinstance(h, dict)]
+    seen_ids = {str(h.get("id") or "").lower() for h in heads}
+    shipped_ids = set()
+    if roster is not None:
+        try:
+            shipped_ids = {str(x).lower()
+                           for x in roster.shipped_agent_ids(_table())}
+        except Exception:  # noqa: BLE001 - planner degraded: roster rows only
+            shipped_ids = set()
+    live_cfg = box.maybe_cfg()
+    for live_id in _live_ids(live_cfg):
+        if not live_id.startswith("dept-"):
+            continue
+        slug = live_id[5:]
+        if not slug or _placeholder_slug(slug) or live_id.lower() in seen_ids \
+                or live_id.lower() in shipped_ids:
+            continue
+        entry = _entry(live_cfg, live_id)
+        if not isinstance(entry, dict):
+            continue
+        ws_text = str(entry.get("workspace") or "")
+        if not ws_text:
+            continue
+        try:
+            ws_path = Path(ws_text).expanduser().resolve()
+            src_resolved = src_root.resolve()
+            ws_resolved = ws_root.resolve()
+        except OSError:
+            continue
+        if ws_path == ws_resolved or ws_resolved in ws_path.parents:
+            continue
+        if ws_path.parent != src_resolved:
+            continue
+        heads.append({"id": live_id, "department": slug})
+        seen_ids.add(live_id.lower())
+    pending = []
+    for head in heads:
+        slug = str(head.get("department") or "")
+        if not slug or _placeholder_slug(slug):
+            continue
+        src = head_folder(src_root, slug)
+        if src is None:
+            continue
+        try:
+            if src.resolve() == ws_root.resolve() or ws_root.resolve() in src.resolve().parents:
+                continue
+        except OSError:
+            continue
+        dst = ws_root / src.name
+        if dst.exists() or dst.is_symlink():
+            continue
+        pending.append(str(head.get("id") or "dept-%s" % slug))
+    return pending
+
+
 def consolidated_now(box, plan=None):
     """A1 + A2: marker core-v1, phase retired, live list equals expected list."""
     state = box.st()
@@ -2406,7 +2531,11 @@ def consolidated_now(box, plan=None):
     if not plan:
         return False
     expected = set(plan.get("expected_agents") or [])
-    return bool(expected) and set(_live_ids(box.maybe_cfg())) == expected
+    if not (bool(expected) and set(_live_ids(box.maybe_cfg())) == expected):
+        return False
+    # C1R: a retired box still missing a custom folder in the workspace
+    # tree is not done; the check must say work so the updater applies.
+    return not _pending_custom_workspace_links(box, state, plan=plan)
 
 
 # ─── modes ─────────────────────────────────────────────────────────────────
