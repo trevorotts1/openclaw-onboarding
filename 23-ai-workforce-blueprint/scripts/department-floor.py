@@ -989,7 +989,23 @@ def evaluate_floor(departments_dir=None, build_state=None, core_answers=None):
                 # Half-migrated: every required specialty is still flat.
                 continue
             for s in required:
-                if not (_present(s, present) or _has_specialty(gd, s)):
+                # HOTFIX-H12: a specialty whose folder physically lives under
+                # another container (department_groups.PHYSICAL_HOME, e.g.
+                # general-task under operations-delivery, never general/)
+                # satisfies its owning department's requirement. Without this,
+                # a clean ten-layout tree FAILs floor rc=3 on
+                # general/general-task even though the specialty is present
+                # at its canonical physical home. Genuine absence everywhere
+                # still FAILs below.
+                _phys_home = None
+                try:
+                    import department_groups as _dg  # type: ignore
+                    _phys_home = _dg.PHYSICAL_HOME.get(s)
+                except Exception:
+                    _phys_home = None
+                _phys_dir = _department_dir(dir_index, _phys_home, []) if _phys_home else None
+                if not (_present(s, present) or _has_specialty(gd, s)
+                        or (_phys_dir is not None and _has_specialty(_phys_dir, s))):
                     missing_specialties.append(f"{dep}/{s}")
 
     missing_mandatory = [c for c in expected_mand if not _present(c, effective_present)]
