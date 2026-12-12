@@ -7481,7 +7481,15 @@ for base in (os.environ.get("WORKFORCE_BUILD_STATE_FILE", ""),):
     pass
 state_file = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip()
 if not state_file:
-    state_file = os.path.join(os.path.expanduser("~"), ".openclaw", "workspace", ".workforce-build-state.json")
+    # K1: honour the given box root (OPENCLAW_ROOT/OC_ROOT/OC_CONFIG, in
+    # that order) before falling back to the real home. A copy run must
+    # read the copy's build state, never the live one.
+    _oc_root = next((os.environ.get(k, "").strip() for k in
+                     ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG") if os.environ.get(k, "").strip()), "")
+    if _oc_root:
+        state_file = os.path.join(_oc_root, "workspace", ".workforce-build-state.json")
+    else:
+        state_file = os.path.join(os.path.expanduser("~"), ".openclaw", "workspace", ".workforce-build-state.json")
 try:
     state = json.loads(open(state_file, encoding="utf-8").read())
 except Exception:
@@ -7499,6 +7507,20 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
+  # K1 single resolution point: pin the given box root into the env names
+  # every substep reads, BEFORE deriving any path. Precedence mirrors
+  # platform/common.sh: OPENCLAW_ROOT, then OC_ROOT, then OC_CONFIG, then
+  # $HOME/.openclaw (+ /data on Linux). Exported so python substeps inherit.
+  oc_root_pin() {
+    local _r="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+    [ -n "$_r" ] || _r="$HOME/.openclaw"
+    if [ "$(uname -s 2>/dev/null)" = "Linux" ] && [ -z "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" ] && [ -d /data/.openclaw ]; then
+      _r=/data/.openclaw
+    fi
+    OC_CONFIG="$_r"; OC_ROOT="$_r"; OPENCLAW_ROOT="$_r"
+    export OC_CONFIG OC_ROOT OPENCLAW_ROOT
+  }
+  oc_root_pin
   # H10: snapshot the status-file length so the run-record word below only
   # ever describes THIS run. The status file is append-only history (rows
   # from Dec 6 refused/failed trees read as this run's failure forever).
@@ -7558,6 +7580,24 @@ oc_migrate_departments_to_ten() {
   while IFS=$'\t' read -r tree source; do
     [ -n "$tree" ] || continue
     [ -d "$tree" ] || continue
+    # K1 containment: never migrate a tree outside the bound home, even if
+    # a helper resolved one (a copied build state naming live paths). The
+    # bound is the pinned root's home when the root is <home>/.openclaw
+    # (company trees legitimately live beside it: Downloads master-files,
+    # clawd, $ZERO_HUMAN_COMPANY_DIR), else the pinned root itself. Env
+    # overrides the roll/test named explicitly always pass. Realpath
+    # comparison follows symlinks so shim spellings compare equal.
+    case "$source" in
+      *ZERO_HUMAN_COMPANY_DIR*|known_company_roots) : ;;
+      *)
+        _k1_tree_r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$tree" 2>/dev/null)"
+        _k1_bound_r="$(python3 -c 'import os,sys; p=sys.argv[1]; print(os.path.realpath(os.path.dirname(p) if os.path.basename(os.path.normpath(p))==".openclaw" else p))' "${OC_CONFIG:-$HOME/.openclaw}" 2>/dev/null)"
+        case "$_k1_tree_r" in
+          "${_k1_bound_r}"|"${_k1_bound_r}"/*) : ;;
+          *) echo "  [departments] skipped tree outside given root: $tree" >&2; continue ;;
+        esac
+        ;;
+    esac
     if oc_departments_progress_running "$py"; then
       oc_departments_status "skipped-build-running" "$tree"
       continue
@@ -7963,7 +8003,9 @@ oc_restore_dept_tools_md() {
     echo "  [tools-md-restore] canonical workspace unresolved -- skipped (nothing written)" >&2
     return 0
   fi
-  canon_args=(--canon-dir "$OC_WS_RESOLVED")
+  # K1: pin the given box root explicitly; restore-dept-tools-md.py
+  # otherwise falls back to /data or ~/.openclaw (real home).
+  canon_args=(--canon-dir "$OC_WS_RESOLVED" --oc-root "${OC_CONFIG:-$HOME/.openclaw}")
   out="$(python3 -I "$py" --apply "${canon_args[@]}" 2>&1)" || rc=$?
   printf '%s\n' "$out"
   printf '%s\n' "$out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
@@ -8235,9 +8277,15 @@ main() {
                       "$SKILLS_DIR/shared-utils/resolve-oc-root.sh"; do
         if [ -f "$_fd_cand" ]; then source "$_fd_cand"; break; fi
       done
+      # K1: capture a caller GIVEN pin BEFORE the resolver runs. The resolver
+      # only honours an existing-directory pin; a pin naming a copy root that
+      # is not a dir yet, or OC_CONFIG-only, must not silently widen to the
+      # live $HOME/.openclaw for the 999/frontdoor steps below.
+      _FD_GIVEN_PIN="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
       declare -F resolve_oc_root >/dev/null 2>&1 && OC_ROOT="$(resolve_oc_root)" || true
       OC_ROOT="${OC_ROOT:-$HOME/.openclaw}"; [ -d "/data/.openclaw" ] && OC_ROOT="/data/.openclaw"
       export OPENCLAW_ROOT="$OC_ROOT"
+      [ -n "${_FD_GIVEN_PIN:-}" ] && export OPENCLAW_ROOT="$_FD_GIVEN_PIN" OC_ROOT="$_FD_GIVEN_PIN" OC_CONFIG="$_FD_GIVEN_PIN"
       source "$_FRONTDOOR_LIB"
       # 999-setup first where it is already installed: the same guard-fenced
       # refresh the roll's runner performs (pull --ff-only in a checkout whose
@@ -8252,22 +8300,43 @@ main() {
       # ~/.claude-nine on this roll. Mac boxes only. A missing script, checkout or ~/.claude-nine is a
       # logged no-op; nothing here can fail the roll. One PASS/FAIL line is printed.
       if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        # K1: bound home for the 999 full-read-guard block. When a box root
+        # pin was given and its bound home differs from $HOME (including a
+        # HOME retarget by frontdoor_update_999 above), search + --root
+        # follow the bound home, never the live $HOME/.claude-nine.
+        _FRG_HOME="$HOME"
+        _FRG_PIN="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+        if [ -n "$_FRG_PIN" ]; then
+          case "$_FRG_PIN" in
+            */.openclaw) _FRG_HOME="$(dirname "$_FRG_PIN")" ;;
+            *) _FRG_HOME="$_FRG_PIN" ;;
+          esac
+          _FRG_HOME_R="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_FRG_HOME" 2>/dev/null)" \
+            && [ -n "$_FRG_HOME_R" ] || _FRG_HOME_R="$_FRG_HOME"
+          _FRG_PROC_R="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" \
+            && [ -n "$_FRG_PROC_R" ] || _FRG_PROC_R="$HOME"
+          if [ "$_FRG_HOME_R" != "$_FRG_PROC_R" ]; then
+            echo "full-read-guard (999): box root pin $_FRG_PIN (bound home $_FRG_HOME) — targeting $_FRG_HOME/.claude-nine, not live $HOME/.claude-nine"
+          else
+            _FRG_HOME="$HOME"
+          fi
+        fi
         _FRG_999_SCRIPT=""
-        for _frg_c in "$HOME/999-setup" "$HOME/Documents/999-setup" "$HOME/999-setup-clean" "$HOME/.claude-nine/../999-setup"; do
+        for _frg_c in "$_FRG_HOME/999-setup" "$_FRG_HOME/Documents/999-setup" "$_FRG_HOME/999-setup-clean" "$_FRG_HOME/.claude-nine/../999-setup"; do
           if [ -f "$_frg_c/.claude/skills/hook-skill/scripts/macos/install.sh" ]; then
             _FRG_999_SCRIPT="$_frg_c/.claude/skills/hook-skill/scripts/macos/install.sh"; break
           fi
         done
         if [ -z "$_FRG_999_SCRIPT" ]; then
           echo "full-read-guard (999): no-op, 999 checkout has no hook-skill/scripts/macos/install.sh"
-        elif [ ! -d "$HOME/.claude-nine" ]; then
-          echo "full-read-guard (999): no-op, $HOME/.claude-nine does not exist on this box"
-        elif bash "$_FRG_999_SCRIPT" --only full-read-guard --root "$HOME/.claude-nine" >>"$LOG_FILE" 2>&1; then
-          echo "full-read-guard (999): PASS installed into $HOME/.claude-nine"
+        elif [ ! -d "$_FRG_HOME/.claude-nine" ]; then
+          echo "full-read-guard (999): no-op, $_FRG_HOME/.claude-nine does not exist on this box"
+        elif bash "$_FRG_999_SCRIPT" --only full-read-guard --root "$_FRG_HOME/.claude-nine" >>"$LOG_FILE" 2>&1; then
+          echo "full-read-guard (999): PASS installed into $_FRG_HOME/.claude-nine"
         else
           echo "full-read-guard (999): FAIL installer returned non-zero (advisory, roll continues; see $LOG_FILE)"
         fi
-        unset _FRG_999_SCRIPT _frg_c
+        unset _FRG_999_SCRIPT _frg_c _FRG_HOME _FRG_PIN _FRG_HOME_R _FRG_PROC_R
       fi
       if frontdoor_run_stage "$_FRONTDOOR_STAGE_PY"; then
         case "$FRONTDOOR_STATUS" in
