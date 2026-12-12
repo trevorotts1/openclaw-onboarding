@@ -174,6 +174,15 @@ class RetiredFolders(unittest.TestCase):
         for aid in live:  # every live agent gets a shaped folder
             make_agent_folder(root, aid)
         before = {aid: manifest(make_agent_folder(root, aid)) for aid in RETIRED}
+        # Real Mac receipt retires dept-no-custom-teams as a placeholder
+        # phantom; fixture roster never had it, so record that row here.
+        # Catch-up is receipt-gated (QC defect 1), so this is required.
+        rc = self.receipt(root)
+        if not any(r.get("id") == "dept-no-custom-teams" for r in rc.get("retired") or []):
+            rc.setdefault("retired", []).append(
+                {"id": "dept-no-custom-teams", "done": True, "head": "",
+                 "placeholder_phantom": True})
+            write_json(root / "workspace" / ".core-company-convert.receipt.json", rc)
         # Dangling symlink removed by catch-up (link only); unshaped dir left.
         (root / "agents" / "agents").symlink_to(root / "missing-target")
         notes = root / "agents" / "random-notes"
@@ -245,6 +254,42 @@ class RetiredFolders(unittest.TestCase):
             self.assertEqual(got, want, aid)
             self.assertFalse((root / "agents" / aid / ".moved-at").exists(), aid)
         self.assertFalse((root / "agents-retired" / "dept-video").exists())
+
+    def test_catchup_moves_only_receipt_retired_never_custom_or_system(self):
+        # QC defect 1: catch-up archived ANY shaped non-roster folder,
+        # incl. custom dept-custom-thing and system openclaw/crestodian.
+        # Gate: receipt retired ids only; custom + system stay put.
+        root = self.fresh("catchup-gate")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        stays = {}
+        for aid in ("dept-custom-thing", "openclaw", "crestodian"):
+            stays[aid] = manifest(make_agent_folder(root, aid))
+        before = manifest(make_agent_folder(root, "dept-video"))
+        self.assert_consolidated(self.run_conv(root))
+        for aid, want in stays.items():
+            self.assertEqual(manifest(root / "agents" / aid), want, aid)
+            self.assertFalse((root / "agents-retired" / aid).exists(), aid)
+        self.assertFalse((root / "agents" / "dept-video").exists())
+        got = manifest(root / "agents-retired" / "dept-video")
+        got.pop(".moved-at", None)
+        self.assertEqual(got, before)
+        self.assertEqual(self.shaped_names(root),
+                         live | {"dept-custom-thing", "openclaw", "crestodian"})
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        skipped = set(catch.get("left_shaped_not_retired") or [])
+        self.assertTrue({"dept-custom-thing", "openclaw", "crestodian"} <= skipped, catch)
+        moved_ids = {m["id"] for m in catch.get("moved") or []}
+        self.assertIn("dept-video", moved_ids)
+        self.assertTrue(moved_ids.isdisjoint(stays), moved_ids)
+        # A leftover custom/system folder is NOT pending work: rerun
+        # stays consolidated and moves nothing.
+        self.assert_consolidated(self.run_conv(root))
+        for aid, want in stays.items():
+            self.assertEqual(manifest(root / "agents" / aid), want, aid)
 
     def test_carry_uncarried_memory_before_move_hash_verified(self):
         root = self.fresh("carry")

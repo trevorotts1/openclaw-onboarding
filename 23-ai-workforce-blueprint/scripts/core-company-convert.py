@@ -2097,10 +2097,36 @@ def _folder_shaped(path):
     return (path / "agent").is_dir() or (path / "openclaw-agent.sqlite").is_file()
 
 
+# R1 QC defect 1: system agents the gateway always carries (facts file:
+# roster = config entries + system agents openclaw/crestodian, not
+# shown). A catch-up must never archive their folders.
+SYSTEM_FOLDER_IDS = ("openclaw", "crestodian")
+
+
 def _protected_folder_ids(box):
     live = {str(x).lower() for x in _live_ids(box.maybe_cfg())}
     return live | {str(x).lower() for x in
-                   set(KEPT_THREE) | {CEO_ID, DESK_AGENT, GENERAL_ID}}
+                   set(KEPT_THREE) | {CEO_ID, DESK_AGENT, GENERAL_ID}
+                   | set(SYSTEM_FOLDER_IDS)}
+
+
+def _receipt_retired_ids(box, receipt=None):
+    """Ids the converter receipt itself retired. Catch-up may archive
+    ONLY these (plus named stubs the receipt records as retired+added).
+    A shaped folder the receipt never retired -- a custom agent, a
+    system folder -- stays exactly where it is; the fleet never moves
+    custom folders on its own (ORDER-RETIRED-AGENTS.md R2 rule)."""
+    src = receipt if isinstance(receipt, dict) else None
+    if src is None:
+        try:
+            src = box.rc()
+        except Exception:  # noqa: BLE001
+            src = {}
+    ids = set()
+    for row in (src.get("retired") or ()) if isinstance(src, dict) else ():
+        if isinstance(row, dict) and row.get("id"):
+            ids.add(str(row["id"]))
+    return ids
 
 
 def _move_folder(src, dst):
@@ -2399,16 +2425,27 @@ def _restore_archived_folder(box, agent_id, archived_to):
     return True
 
 
-def _pending_retired_folders(box):
-    """Shaped agents/ folders whose id is not on the live roster (read-only)."""
+def _pending_retired_folders(box, receipt=None):
+    """Receipt-retired shaped folders still sitting in agents/ (read-only).
+
+    Gated on the receipt ``retired`` ids (QC defect 1): any other shaped
+    folder -- custom-shaped, system (openclaw/crestodian), kept -- is
+    never pending and never moved by catch-up."""
     protected = _protected_folder_ids(box)
+    wanted = _receipt_retired_ids(box, receipt)
+    if not wanted:
+        return []
+    by_lower = {}
+    for aid in wanted:
+        by_lower.setdefault(str(aid).lower(), str(aid))
     pending = []
     try:
         names = sorted(p.name for p in Path(box.agents).iterdir())
     except OSError:
         return pending
     for name in names:
-        if name.lower() not in protected and _folder_shaped(Path(box.agents) / name):
+        if name.lower() in by_lower and name.lower() not in protected \
+                and _folder_shaped(Path(box.agents) / name):
             pending.append(name)
     return pending
 
@@ -2640,15 +2677,20 @@ def _catchup_retired_folders(box, receipt=None):
     same-id re-archive can never collide with a swept leftover with a
     suffix). Returns moved records."""
     _sweep_retired_folders(box, receipt)
-    pending = _pending_retired_folders(box)
-    moved, left, removed_links = [], [], []
+    pending = _pending_retired_folders(box, receipt)
+    moved, left, removed_links, skipped = [], [], [], []
     protected = _protected_folder_ids(box)
     try:
         entries = sorted(Path(box.agents).iterdir(), key=lambda q: q.name)
     except OSError:
         entries = []
+    pending_lower = {str(x).lower() for x in pending}
     for path in entries:
-        if path.name.lower() in protected or _folder_shaped(path):
+        if _folder_shaped(path):
+            if path.name.lower() not in pending_lower:
+                skipped.append(path.name)
+            continue
+        if path.name.lower() in protected:
             continue
         # dangling symlink: unlink link only when target absent, record it
         if path.is_symlink() and not path.exists():
@@ -2678,6 +2720,9 @@ def _catchup_retired_folders(box, receipt=None):
                 moved.append(rec)
                 print("%s archived retired folder %s -> %s (%d carried)"
                       % (P, rec["from"], rec["to"], len(rec.get("carried") or ())))
+        for name in skipped:
+            print("%s left shaped folder in agents/ (not receipt-retired): %s"
+                  % (P, name))
         for name in left:
             print("%s left non-agent folder in agents/: %s" % (P, name))
     if receipt is not None and moved:
@@ -2705,6 +2750,7 @@ def _catchup_retired_folders(box, receipt=None):
         "removed_dangling_symlinks": (list(_prev_links) + removed_links),
         "removed_dangling_symlinks_this_run": removed_links,
         "left_unshaped": left,
+        "left_shaped_not_retired": skipped,
         "undo": "python3 core-company-convert.py --root %s "
                 "--unarchive-retired-folders" % box.root,
         "note": "Folder moves only; ids were already off the roster. Undo "
@@ -4952,7 +4998,7 @@ def do_catchup_retired(box):
             flush_receipt(box, receipt)
     except Refused as exc:
         return _emit(box, "failed", reason="retired-folder catch-up refused: %s" % exc)
-    return _emit(box, "consolidated" if not _pending_retired_folders(box) else "work",
+    return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) else "work",
                  reason="retired folders archived: %d" % len(moved))
 
 
