@@ -238,7 +238,7 @@ link_one_skill() {
 main() { :; }
 main "$@"
 SH
-  git -C "$dest" init -q
+  git -C "$dest" init -q -b main
   git -C "$dest" config user.email "k1-guard@example.invalid"
   git -C "$dest" config user.name "k1-guard"
   git -C "$dest" add -A
