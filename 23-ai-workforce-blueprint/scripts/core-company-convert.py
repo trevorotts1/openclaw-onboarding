@@ -2209,7 +2209,14 @@ def do_add(box):
             receipt.setdefault("added", []).append({"id": agent_id, "entry": entry,
                                                     "recovered": True})
             recorded_ids.add(agent_id)
-    pending = [row for row in adds if row["id"] not in recorded_ids]
+    # C12 (Monique 54/10/1): the receipt alone never decides the work list.
+    # A failed proof or a roll restart restores the pre-add config while the
+    # receipt keeps its added rows, so receipt-listed heads can be missing
+    # from the live registry. plan_add already yields exactly the heads with
+    # no live entry; every one of them is pending work. Counting stays the
+    # receipt's job (dedupe on flush), so re-registering a listed head adds
+    # no row and a rerun adds none.
+    pending = list(adds)
     if receipt.get("added"):
         flush_receipt(box, receipt)
     if not pending and state.get(MARKER_KEY) == MARKER:
@@ -2238,8 +2245,8 @@ def do_add(box):
                 {"id": row.get("id"), "reason": "no workspace (placeholder or folder missing)"})
             continue
         _ensure_head_folder(box, row, shared_src)
-        if row["id"] in added_ids:
-            continue  # a killed run left it registered; resume past it
+        if isinstance(_entry(box.cfg(), row["id"]), dict):
+            continue  # live in the registry: genuinely registered, resume past it
         # R2: same gate as _add_head -- never register a head with no files.
         try:
             written = _require_head_files(row["id"], _head_own_files(box, row))
@@ -2739,9 +2746,13 @@ def do_convert(box):
                     return True
                 return False
             _config_write(box, _repair_ws)
-            receipt.setdefault("added", []).append(
-                {"id": head_id, "entry": _entry(box.cfg(), head_id),
-                 "repaired_workspace": _fix_ws})
+            # C12: same guard as _add_head -- a repaired head already on the
+            # receipt is never recorded twice.
+            if head_id not in {r.get("id") for r in receipt.get("added") or []
+                               if isinstance(r, dict)}:
+                receipt.setdefault("added", []).append(
+                    {"id": head_id, "entry": _entry(box.cfg(), head_id),
+                     "repaired_workspace": _fix_ws})
             receipt.setdefault("skipped_heads", []).append(
                 {"id": head_id, "reason": "repaired workspace None -> %s" % _fix_ws})
             flush_receipt(box, receipt)
