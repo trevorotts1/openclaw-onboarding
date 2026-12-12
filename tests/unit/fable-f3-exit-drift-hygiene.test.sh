@@ -264,5 +264,72 @@ cp "$FAILS" "$W/pass1.md"
 python3 scripts/dedup-agents-md.py --apply --file "$FAILS" >/dev/null 2>&1
 if cmp -s "$FAILS" "$W/pass1.md"; then ok "pass2 zero changed on AGENTS fixture"; else bad "pass2 zero changed on AGENTS fixture"; fi
 
+# (round2) dry-run must not camouflage a refused mixed collapse: the old
+# mixed dry-run branch returned rc0 before the balance guard, so preview
+# said "block collapse + hygiene fix" while --apply refused rc3 untouched.
+# Guard now adjudicates before any block dry-run return.
+FC="$W/agents-camo.md"
+cat > "$FC" <<'EOF'
+# AGENTS.md
+
+<!-- BEGIN skill:99-fixture:agents -->
+## Foo
+
+Shared body text.
+<!-- END skill:99-fixture:agents -->
+
+## Foo
+
+Shared body text.
+<!-- END skill:99-fixture:agents -->
+
+<!-- SOME_OTHER_MARKER_V1 -->
+## Foo
+
+Shared body text.
+<!-- END skill:99-fixture:agents -->
+
+<!-- SOME_OTHER_MARKER_V1 -->
+## Bar
+
+Distinct tail.
+EOF
+cp "$FC" "$W/agents-camo-before.md"
+python3 scripts/dedup-agents-md.py --file "$FC" >"$W/camo-dry.txt" 2>&1; CDRC=$?
+if [ "$CDRC" -eq 3 ] && grep -q 'REFUSED' "$W/camo-dry.txt" && cmp -s "$FC" "$W/agents-camo-before.md"; then
+  ok "(round2) camouflage dry-run refuses rc3, file untouched (preview matches apply)"
+else bad "(round2) camouflage dry-run refuses rc3 (rc=$CDRC)"; cat "$W/camo-dry.txt"; fi
+python3 scripts/dedup-agents-md.py --apply --file "$FC" >"$W/camo-apply.txt" 2>&1; CARC=$?
+if [ "$CARC" -eq 3 ] && cmp -s "$FC" "$W/agents-camo-before.md"; then
+  ok "(round2) camouflage apply still refuses rc3, file untouched (unchanged)"
+else bad "(round2) camouflage apply still refuses rc3 (rc=$CARC)"; cat "$W/camo-apply.txt"; fi
+# clean mixed dry-run still passes preview (guard pass -> rc0, labelled)
+FCL="$W/agents-clean-mixed.md"; cp "$FM" "$W/agents-clean-mixed-src.md" 2>/dev/null || true
+cat > "$FCL" <<'EOF'
+# AGENTS.md
+
+Intro.
+
+<!-- CORE_REFERENCE_POLICY_V1 -->
+# Dup Head
+
+Same body.
+
+<!-- CORE_REFERENCE_POLICY_V1 -->
+# Dup Head
+
+Same body.
+
+<!-- CORE_REFERENCE_POLICY_V1 -->
+# Second Head
+
+Distinct two.
+EOF
+cp "$FCL" "$W/agents-clean-before.md"
+python3 scripts/dedup-agents-md.py --file "$FCL" >"$W/clean-dry.txt" 2>&1; CLRC=$?
+if [ "$CLRC" -eq 0 ] && grep -q 'DRY-RUN (block collapse + hygiene fix in one pass' "$W/clean-dry.txt" && cmp -s "$FCL" "$W/agents-clean-before.md"; then
+  ok "(round2) clean mixed dry-run passes rc0 with honest label, no write"
+else bad "(round2) clean mixed dry-run passes rc0 (rc=$CLRC)"; cat "$W/clean-dry.txt"; fi
+
 printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -591,13 +591,10 @@ def main(argv=None) -> int:
             f"blocks_removed=0 near_dups={near_dup_count} — DRY-RUN (hygiene fix; pass --apply to write)"
         )
         return 0
-    if blocks_removed_total and _hyg_removed and not apply_mode:
-        print(
-            f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
-            f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
-            f"DRY-RUN (block collapse + hygiene fix in one pass; pass --apply to write)"
-        )
-        return 0
+    # ponytail: hygiene-only dry-run above needs no guard — hygiene_fix only
+    # drops surplus lines, can never worsen skew. Mixed/block dry-run must
+    # pass the balance guard below first (round2: returning here let hygiene
+    # camouflage a refused collapse as a clean rc0 preview).
 
     # Marker-balance guard: refuse only if this dedup would make balance WORSE
     # than it already is.
@@ -681,13 +678,14 @@ def main(argv=None) -> int:
             f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
             f"REFUSED (dedup would worsen BEGIN/END balance; nothing written)"
         )
-        return 3 if apply_mode else 0
+        return 3
 
     if not apply_mode:
         print(
             f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
             f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
-            f"DRY-RUN (no changes written; pass --apply to write)"
+            f"DRY-RUN ({'block collapse + hygiene fix in one pass; ' if _hyg_removed else ''}"
+            f"no changes written; pass --apply to write)"
         )
         return 0
 
