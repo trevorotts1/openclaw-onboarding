@@ -6114,6 +6114,56 @@ official-ghl-mcp-registration"
   fi
 }
 
+# M5 marker sweep (rerun4 item 3): clear a needs_host_restart marker older
+# than this run's start (debt from an earlier pass); keep and name a marker
+# stamped during THIS run; never clear on doubt. Caller must have reached a
+# proof-green point first: the full pass calls this only after the post
+# registry-parity gate; _content_current_exit calls it on the clean-rerun
+# path, where content currency (A3 digest match, no convergence triggers)
+# is the equivalent "nothing owed" proof. ponytail: one shared sweep fn --
+# the full pass previously inlined this block, so the content-current early
+# exit (clean rerun4 scenario) bypassed it and the stale marker survived.
+_m5_marker_sweep() {
+  local _M5_MARKER="${OC_ROOT:-$HOME/.openclaw}/fleet-refresh/needs_host_restart"
+  local _M5_RUN_START="${_OC_RUN_RECORD_STARTED_AT:-${STARTED:-}}"
+  [ -f "$_M5_MARKER" ] && [ -n "$_M5_RUN_START" ] || return 0
+  local _M5_STAMPED
+  _M5_STAMPED="$(sed -n 's/^stamped=//p' "$_M5_MARKER" 2>/dev/null | head -1)"
+  case "$_M5_STAMPED" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+      if [ "$_M5_STAMPED" \< "$_M5_RUN_START" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (stamped $_M5_STAMPED, before this run started $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      else
+        echo "  [needs-host-restart] marker present and stamped this run ($_M5_STAMPED) -- a real pending host restart; left in place for the host"
+      fi
+      ;;
+    "")
+      # Legacy marker shape (self-update.sh stamps a bare reason line, no
+      # stamped= field): fall back to file mtime vs this run's start. TZ=UTC
+      # is load-bearing: BSD date -j otherwise reads the UTC stamp as local
+      # time and inflates the epoch by the zone offset (+18000s on EST),
+      # falsely clearing a marker written during this run.
+      local _M5_START_EPOCH _M5_MARKER_EPOCH
+      _M5_START_EPOCH="$(TZ=UTC date -j -f '%Y-%m-%dT%H:%M:%SZ' "$_M5_RUN_START" +%s 2>/dev/null || date -d "$_M5_RUN_START" +%s 2>/dev/null || echo 0)"
+      _M5_MARKER_EPOCH="$(stat -c %Y "$_M5_MARKER" 2>/dev/null || stat -f %m "$_M5_MARKER" 2>/dev/null || echo 0)"
+      case "$_M5_START_EPOCH" in ''|*[!0-9]*) _M5_START_EPOCH=0 ;; esac
+      case "$_M5_MARKER_EPOCH" in ''|*[!0-9]*) _M5_MARKER_EPOCH=0 ;; esac
+      if [ "$_M5_START_EPOCH" -gt 0 ] && [ "$_M5_MARKER_EPOCH" -lt "$_M5_START_EPOCH" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (mtime predates this run $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      elif [ "$_M5_START_EPOCH" -gt 0 ]; then
+        echo "  [needs-host-restart] marker present from this run -- a real pending host restart; left in place for the host"
+      else
+        echo "  [needs-host-restart] marker present but run-start time unreadable ($_M5_RUN_START) -- left in place (never clear on doubt)"
+      fi
+      ;;
+    *)
+      echo "  [needs-host-restart] marker present with unparsable stamp '$_M5_STAMPED' -- left in place (never clear on doubt)"
+      ;;
+  esac
+}
+
 # B3: THE single content-current exit. BOTH early-exit paths in the content
 # recheck (plain clean rerun, and the convergence fast path) and the normal
 # full pass reach the SAME retirement/convergence check — wire_ghl_mcp, NOT a
@@ -6124,6 +6174,10 @@ official-ghl-mcp-registration"
 _content_current_exit() {
   # A roll with nothing new to install still moves backup folders out of the department tree.
   migrate_backups_out_of_departments || true
+  # M5: a clean rerun must not leave a stale needs_host_restart marker behind
+  # (rerun4 item 3) -- content currency here is the "nothing owed" proof the
+  # full-pass sweep gates on registry-parity for.
+  _m5_marker_sweep || true
   wire_ghl_mcp "36-ghl-mcp-setup"
   rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ]; then
@@ -7323,10 +7377,13 @@ oc_convert_core_company() {
   case "$word" in
     consolidated|not-applicable|added|retired)
       # Nothing to do (or a canary phase already did its job). A non-zero exit
-      # that this word does not explain is a warning, never silently accepted.
+      # that this word does not explain is recorded failed (spec 3.0: word/exit
+      # disagree -> failed), mirroring the apply branch below; the status word
+      # is remapped so the CANARY-R6-M3 latch at the call site can see it.
       if [ "$rc" -ne 0 ]; then
-        oc_run_warn core-company "$word" "plan exit rc=$rc (word expects 0)"
-        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- roll continues" >&2
+        oc_run_warn core-company "failed" "plan STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- recorded failed; roll continues" >&2
+        _OC_CC_STATUS="failed"
       else
         echo "  [core-company] ${word}"
       fi
@@ -7346,10 +7403,13 @@ oc_convert_core_company() {
       return 0 ;;
     *)
       # Spec 3.0: "A missing or unknown word is failed." The unknown word is
-      # named in the detail; the recorded word is the contract's word.
+      # named in the detail; the recorded word is the contract's word. Remap
+      # _OC_CC_STATUS too (CANARY-R6-M3): the literal unknown word must never
+      # survive as the recorded status, even though the latch is default-deny.
       oc_run_warn core-company "failed" "unknown word '$word' rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] plan reported STATUS=$word rc=$rc -- nothing applied; roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed"
       return 0 ;;
   esac
 
@@ -7387,9 +7447,12 @@ oc_convert_core_company() {
     retired)
       echo "  [core-company] ${phase}: retired (live=${_OC_CC_LIVE:-?})" ;;
     *)
+      # Unknown apply word (or a known failure word): recorded failed, and the
+      # status remapped like the plan branch (CANARY-R6-M3).
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
-      printf '%s\n' "$out" | sed 's/^/    /' >&2 ;;
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed" ;;
   esac
   return 0
 }
@@ -9381,6 +9444,28 @@ print(state + " " + str(len(headers)))
     _n_dst="$(find "$_d" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null | wc -l | tr -d ' ')"
     [ "$_n_src" -eq "$_n_dst" ]
   }
+  # M6 (canary-r6 duration): true only when both trees carry the same symlinks
+  # (same relative path -> same target). The v1 content digest ignores links
+  # entirely, so v1-equal + links-equal proves the v2 digest equal (v2 lines =
+  # the v1 file lines plus one "<rel> -> <target>" line per link) WITHOUT two
+  # extra whole-tree hash passes. A link whose target changed, a link present
+  # on one side only, or a file/link type swap all fail this check (a swap
+  # also fails the v1 compare) and fall back to the full copy, exactly as a
+  # v2 mismatch did before.
+  _oc_links_same() {
+    local _s="$1" _d="$2" _l _rel _lt
+    _l="$(cd "$_s" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
+    _lt="$(cd "$_d" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
+    [ "$_l" = "$_lt" ] || return 1
+    [ -n "$_l" ] || return 0
+    while IFS= read -r _rel; do
+      [ -n "$_rel" ] || continue
+      [ "$(readlink "$_s/$_rel" 2>/dev/null)" = "$(readlink "$_d/$_rel" 2>/dev/null)" ] || return 1
+    done <<EOF
+$_l
+EOF
+    return 0
+  }
   if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ]; then
     _RECHECK_DRIFT=""
     if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
@@ -9396,17 +9481,13 @@ print(state + " " + str(len(headers)))
           # ONB-FASTUPDATE: the v1 digest is NOT proof of identity -- it ignores symbolic
           # links and the hash-excluded shipped files (skill-version.txt, _index.json,
           # how-to-use-this-department.md, _qc-summary.md). A skill is "unchanged" (left
-          # alone, .wired sentinel kept) ONLY when the hash-version-2 digest (links count)
-          # is equal on both sides AND every excluded shipped file is byte-identical.
+          # alone, .wired sentinel kept) ONLY when every link matches (which, with the
+          # v1 digest already equal above, proves the hash-version-2 digest equal --
+          # see _oc_links_same) AND every excluded shipped file is byte-identical.
           # Anything else is drift and gets the full copy, exactly as before this PR.
-          if [ -z "${_RC_V2_READY:-}" ]; then
-            _RC_SRC_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$EXTRACTED_DIR" --hash-version 2 2>/dev/null || true)"
-            _RC_DEST_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" --hash-version 2 2>/dev/null || true)"
-            _RC_V2_READY=1
-          fi
-          _rc_src_v2="$(printf '%s\n' "$_RC_SRC_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
-          _rc_dest_v2="$(printf '%s\n' "$_RC_DEST_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
-          if [ -n "$_rc_src_v2" ] && [ "$_rc_src_v2" = "$_rc_dest_v2" ] \
+          # M6: this replaces two whole-tree --hash-version 2 passes (source +
+          # destination re-read every byte) with a find of links only.
+          if _oc_links_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name" \
              && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name"; then
             _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_rc_name} "
           else
@@ -9424,6 +9505,10 @@ print(state + " " + str(len(headers)))
             *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
           esac ;;
       esac
+      # M6: the unchanged set is proven. The copy loop and the wiring loop
+      # consume it even when this run is NOT a same-version recheck (see the
+      # pre-copy computation below, which sets the same flag on that path).
+      _RC_UNCHANGED_READY=1
     else
       # No manifest = no proof of health. Fail toward syncing, never toward exit 0.
       _RECHECK_DRIFT="${_RECHECK_DRIFT} (content-manifest-unavailable)"
@@ -9834,6 +9919,48 @@ PYEOF
     UPDATE_SUMMARY_TEXT="$(python3 "$EXTRACTED_DIR/scripts/update-summary.py" "${CURRENT_VERSION:-}" "$ONBOARDING_VERSION" "$EXTRACTED_DIR/CHANGELOG.md" "$EXTRACTED_DIR" "$SKILLS_DIR" 2>/dev/null || true)"
   fi
 
+  # M6 (canary-r6 duration): prove per-skill "unchanged" on EVERY path, not
+  # only the same-version recheck. On a version-bump roll the copy loop used
+  # to rm -rf + cp -R every skill even when its bytes were identical to the
+  # source (the source manifest is already computed at A2). One destination
+  # hash pass here marks each skill whose v1 digest matches, whose links
+  # match, and whose hash-excluded shipped files match -- the same proof the
+  # recheck uses -- and the copy loop below skips exactly those skills.
+  # Outputs are identical: a skipped skill keeps its folder, its .wired
+  # sentinel and its box-state files, which is precisely what the recheck
+  # path already guarantees. Any doubt (no manifest, no dest tree, unreadable
+  # digest) leaves the skill unmarked and it is copied as before.
+  if [ -z "${_RC_UNCHANGED_READY:-}" ] && [ -n "$SRC_MANIFEST" ] \
+     && [ -f "$_CONTENT_HASH_SCRIPT" ] && [ -d "$SKILLS_DIR" ]; then
+    _OC_PRE_COPY_MANIFEST="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)"
+    if [ -n "$_OC_PRE_COPY_MANIFEST" ]; then
+      while IFS='|' read -r _pc_name _pc_src_digest; do
+        [ -n "$_pc_name" ] || continue
+        case "$_pc_name" in __TREE_SHA__|*ARCHIVED*) continue ;; esac
+        [ -d "$SKILLS_DIR/$_pc_name" ] || continue
+        _pc_dest_digest="$(printf '%s\n' "$_OC_PRE_COPY_MANIFEST" \
+                           | awk -F'|' -v n="$_pc_name" '$1==n {print $2; exit}')"
+        if [ -n "$_pc_dest_digest" ] && [ "$_pc_dest_digest" = "$_pc_src_digest" ] \
+           && _oc_links_same "$EXTRACTED_DIR/$_pc_name" "$SKILLS_DIR/$_pc_name" \
+           && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_pc_name" "$SKILLS_DIR/$_pc_name"; then
+          _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_pc_name} "
+        fi
+      done < <(printf '%s\n' "$SRC_MANIFEST")
+      # Same 38/39 coupling as the recheck: re-copying 38 deletes the file
+      # skill 39's wire.sh wrote into it, so 39 must not stay marked when 38
+      # is copied.
+      case "$_RC_UNCHANGED_SKILLS" in
+        *" 39-real-estate-playbook "*)
+          case "$_RC_UNCHANGED_SKILLS" in
+            *" 38-conversational-ai-system "*) ;;
+            *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
+          esac ;;
+      esac
+      _RC_UNCHANGED_READY=1
+      echo "  [M6] pre-copy content proof: $(echo $_RC_UNCHANGED_SKILLS | wc -w) skill(s) byte-identical to source -- copy skipped for those, copied for the rest"
+    fi
+  fi
+
   # Copy new skills
   echo "  Installing skills to $SKILLS_DIR..."
   NEW_SKILLS_CSV=""
@@ -9909,7 +10036,7 @@ PYEOF
     # ONB-FASTUPDATE: same-version recheck proved this skill's content digest equals the
     # source, so there is nothing to copy. Leave the folder (and its .wired-<version>
     # sentinel, which is NOT on the box-state keep-list) exactly as it is.
-    if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ] && [ -d "$SKILLS_DIR/$SKILL_NAME" ]; then
+    if [ "${_RC_UNCHANGED_READY:-0}" = "1" ] && [ -d "$SKILLS_DIR/$SKILL_NAME" ]; then
       case "${_RC_UNCHANGED_SKILLS:- }" in
         *" $SKILL_NAME "*)
           echo "    Unchanged: $SKILL_NAME (content digest matches source; not re-copied, .wired sentinel kept)"
@@ -10553,6 +10680,15 @@ PYEOF
   # never touches this latch.
   _U6D_CC_RUNTIME_FATAL="no"
   _U6D_CC_RUNTIME_DETAIL=""
+  # CANARY-R6-M3: core-company conversion latch. A failed/refused/retire-pending
+  # convert means the box is NOT consolidated; the run must never exit 0 (the
+  # roll reads updater_rc and reports `updated` only on 0). Success words
+  # (consolidated|not-applicable|added|retired) and never-ran (not-run/off/
+  # missing converter) do not latch. Set from _OC_CC_STATUS at the convert
+  # call site; consumed at the final verdict (return 2, same family as the
+  # latches above: content current, consolidation needs attention).
+  _CC_CONVERT_FATAL="no"
+  _CC_CONVERT_DETAIL=""
 
   # ----------------------------------------------------------
   # U008: PRE-FLIGHT SPEND CHECK. Runs BEFORE the first paid-API step (U6b
@@ -12101,6 +12237,44 @@ PYEOF
       continue
     fi
 
+    # M6 (canary-r6 duration): SENTINEL CARRY-FORWARD. The sentinel is keyed
+    # to ONBOARDING_VERSION, so every version bump re-ran every skill's
+    # installer (bounded 900s each) even when the skill's bytes were proven
+    # identical to source this pass and an older-version sentinel shows its
+    # installer already succeeded on this box. Re-running an idempotent
+    # installer over byte-identical files changes nothing; the only output
+    # that matters is the sentinel itself. So: proven-unchanged content +
+    # any prior .wired-* sentinel + not a prereq-brew skill (25-28, whose
+    # wire_prereqs must still probe for ffmpeg/imagemagick on every version)
+    # stamps the current sentinel and skips the installer/core/prereq steps
+    # below, exactly like the same-version sentinel skip above. Every
+    # deliberately not-sentinel-gated step (model-map re-resolve, GHL MCP,
+    # skill 38 stanzas, 65 reconcile, 75 enroll) runs ABOVE this gate and is
+    # unaffected. A skill with no prior sentinel, unproven content, or a
+    # failed/skipped copy runs its installer exactly as before.
+    case "$SKILL_NAME" in
+      25-*|26-*|27-*|28-*) ;;
+      *)
+        if [ "${_RC_UNCHANGED_READY:-0}" = "1" ]; then
+          case "${_RC_UNCHANGED_SKILLS:- }" in
+            *" $SKILL_NAME "*)
+              _oc_old_wired=0
+              for _oc_wf in "$SKILL_DIR"/.wired-*; do
+                [ -f "$_oc_wf" ] && _oc_old_wired=1
+              done
+              if [ "$_oc_old_wired" = "1" ]; then
+                touch "$WIRED_SENTINEL" 2>/dev/null || true
+                command -v obs_set_status >/dev/null 2>&1 && obs_set_status "$SKILL_NAME" "wired"
+                WIRED_COUNT=$((WIRED_COUNT + 1))
+                echo "    Carried wired sentinel: $SKILL_NAME (content byte-identical to source, wired at a prior version -- installer not re-run)"
+                continue
+              fi
+              ;;
+          esac
+        fi
+        ;;
+    esac
+
     # Step 1: Run the skill's own executable installer if present
     # Priority: wire.sh > install.sh > scripts/install.sh > scripts/install-*.sh
     #           > setup-*.sh (first match).
@@ -13187,17 +13361,16 @@ with open('${_MANIFEST_TMP}', 'w') as f:
 
   # Sync version marker to legacy locations if they exist.
   #
-  # Bug E: $HOME/.openclaw/onboarding is DELIBERATELY EXCLUDED from this loop.
-  # ONBOARDING_DIR is set (~line 2648: ONBOARDING_DIR="$EXTRACTED_DIR") to the
-  # TEMP clone, which is `rm -rf`'d a few lines below (Cleanup) -- nothing in
-  # this script ever refreshes $HOME/.openclaw/onboarding's CONTENT. It is
-  # written once, by install.sh, during a full install, and never again. This
-  # loop used to bump its .onboarding-version stamp anyway, which made a
-  # stale tree advertise the current version -- the exact lie
-  # reap_dead_skill_manifest() was written to kill for .skill-manifest.json.
-  # A stale tree with a stale stamp is honest; a stale tree with a current
-  # stamp is not. Do not delete the directory here (other things may read
-  # it) -- just stop lying about its version.
+  # Bug E (superseded 2026-12-11, round 6 M4): $HOME/.openclaw/onboarding was
+  # DELIBERATELY EXCLUDED here because nothing refreshed its CONTENT — it was
+  # written once by install.sh and froze (Monique: skill 61 stuck at v1.0.0,
+  # Oct 20, while the live skill ran v1.1.6; agents read stale code from it).
+  # The fix is to actually refresh it, not to keep excluding it: below, every
+  # numbered skill dir ALREADY PRESENT under the sibling onboarding tree is
+  # wholesale-replaced from the bundle ($ONBOARDING_DIR, still on disk here),
+  # the same pattern the live skills copy uses. The dir is never created,
+  # client state elsewhere in the tree is never deleted, and the tree's
+  # .onboarding-version stamp is written ONLY with its refreshed content.
   #
   # (Array, not a bare word -- keeps this extensible without a shellcheck
   # SC2066 "loop will only run once" false-flag on a single-element list.)
@@ -13207,6 +13380,33 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
+  fi
+  # Round-6 M4: refresh the sibling onboarding copy's skill trees from the
+  # bundle so agents never read a frozen skill (61-loop-protection-system
+  # v1.0.0 vs installed v1.1.6 on Monique). Only numbered skill dirs already
+  # present are replaced; the onboarding dir is never created, and nothing
+  # outside those skill dirs is touched. Non-fatal: a failed refresh leaves
+  # the old tree and its old stamp honest.
+  _ONB_COPY="$(dirname "$SKILLS_DIR")/onboarding"
+  if [ -d "$_ONB_COPY" ] && [ -d "$ONBOARDING_DIR" ]; then
+    _ONB_REFRESHED=0
+    for _oskill in "$_ONB_COPY"/[0-9]*; do
+      [ -d "$_oskill" ] || continue
+      _oname="${_oskill##*/}"
+      case "$_oname" in *ARCHIVED*) continue ;; esac
+      [ -d "$ONBOARDING_DIR/$_oname" ] || continue
+      _otmp="${_ONB_COPY}/.${_oname}.refresh-$$"
+      if rm -rf "$_otmp" 2>/dev/null && cp -R "$ONBOARDING_DIR/$_oname" "$_otmp" 2>/dev/null \
+         && rm -rf "$_oskill" 2>/dev/null && mv "$_otmp" "$_oskill" 2>/dev/null; then
+        _ONB_REFRESHED=$((_ONB_REFRESHED + 1))
+      else
+        rm -rf "$_otmp" 2>/dev/null || true
+      fi
+    done
+    if [ "$_ONB_REFRESHED" -gt 0 ]; then
+      printf '%s\n' "$ONBOARDING_VERSION" > "$_ONB_COPY/.onboarding-version" 2>/dev/null || true
+      echo "  ✓ onboarding copy refreshed ($_ONB_REFRESHED skill tree(s) from bundle)"
+    fi
   fi
   _LEGACY_MARKERS=(
     "$HOME/Downloads/openclaw-master-files/.onboarding-version"
@@ -15554,6 +15754,27 @@ except Exception:
   # (asserted by tests/unit/core-company-updater-contract.test.sh); the
   # converter's own pre-check is what refuses when the limit is too low.
   oc_convert_core_company convert
+  # CANARY-R6-M3: latch a failed convert so the final verdict cannot exit 0.
+  # oc_convert_core_company records refusals only as warnings and always
+  # returns 0 ("roll continues"); without this latch the roll saw updater_rc=0
+  # and reported `updated` while the converter had FAILED (Monique canary5
+  # pass 1: STATUS=failed rc=4, receipt completed=false). Default-deny
+  # (round 1, QC): latch UNLESS the word is a clean success
+  # (consolidated|not-applicable|added|retired) or the convert never ran
+  # ("" / not-run: off mode, no python3, missing tool). An unknown word is
+  # spec 3.0 "recorded as failed", so it latches here too -- an allowlist of
+  # failure words let bogusword escape to a false `updated`.
+  case "${_OC_CC_STATUS:-}" in
+    consolidated|not-applicable|added|retired|"")
+      ;;
+    not-run)
+      ;;
+    *)
+      _CC_CONVERT_FATAL="yes"
+      _CC_CONVERT_DETAIL="core-company convert STATUS=${_OC_CC_STATUS} (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?}); box NOT consolidated -- see the converter receipt (.core-company-convert.receipt.json) and the run record warnings"
+      echo "  ⚠ [core-company] conversion NOT complete (STATUS=${_OC_CC_STATUS}) -- this run will NOT report success (exit 2 at the final verdict)" >&2
+      ;;
+  esac
   # WS20 step 6 record: the one conversion call above set the status word.
   oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
@@ -15645,6 +15866,18 @@ except Exception:
         echo "  ⚠ Cannot write the host-restart marker ($_GW_MARKER) — restart on the host: openclaw gateway restart"
       fi
     }
+    # M5 (rerun4 item 3): the marker is a debt ledger, not a permanent flag.
+    # A restart THIS run completed (CLI or launchctl) pays the debt: remove
+    # any marker, including one stamped by an earlier run or earlier in this
+    # run. A deferred restart keeps the marker (written above). The Docker
+    # recreate/restart proof runs host-side after this updater exits; the
+    # host clears the marker when that proof passes, and a later clean
+    # in-container pass (proof green, no new config change) also clears a
+    # stale marker at the end-of-run sweep below -- never while a real
+    # restart is still owed.
+    _gw_clear_restart_marker() {
+      rm -f "$_GW_MARKER" 2>/dev/null || true
+    }
     # G4 (rerun3 items 4+7): never run the Docker recreate/restart proof
     # while the registry-parity refusal marker is present -- recreating
     # into a known-bad registry resurrects stale .bak entries and crashes
@@ -15667,6 +15900,7 @@ except Exception:
         openclaw gateway restart >/dev/null 2>&1 && _GW_RESTART_OK=1 || true
       fi
       if [ "$_GW_RESTART_OK" = "1" ]; then
+        _gw_clear_restart_marker
         echo "  ✓ Gateway restarted (routing config now live)"
       else
         echo "  ✗ [gateway-twice-failed] gateway failed to start TWICE after this run wrote openclaw.json -- STOPPING this run. Config will NOT be rewritten again this run. Report: gateway logs + openclaw.json hash ${_OC_CONFIG_HASH_AFTER:-unknown}; a human must fix the config before any re-run." >&2
@@ -15683,9 +15917,12 @@ except Exception:
       # the empty fallback on the next line already supplies the default label.
       GW_LABEL="$(launchctl list 2>/dev/null | awk '/openclaw.*gateway/{print $3; exit}' || true)"
       [ -z "$GW_LABEL" ] && GW_LABEL="ai.openclaw.gateway"
-      launchctl kickstart -k "gui/$(id -u)/$GW_LABEL" >/dev/null 2>&1 \
-        && echo "  ✓ Gateway restarted via launchctl (routing config now live)" \
-        || echo "  ⚠ launchctl restart failed — restart manually: openclaw gateway restart"
+      if launchctl kickstart -k "gui/$(id -u)/$GW_LABEL" >/dev/null 2>&1; then
+        _gw_clear_restart_marker
+        echo "  ✓ Gateway restarted via launchctl (routing config now live)"
+      else
+        echo "  ⚠ launchctl restart failed — restart manually: openclaw gateway restart"
+      fi
     fi
   else
     echo "  ℹ Routing config unchanged — no gateway restart needed"
@@ -16608,6 +16845,14 @@ BACKUP_BLOCK
     exit 78
   fi
 
+  # M5 marker sweep (rerun4 item 3): this run reached the end with the
+  # registry-parity gate GREEN (post proof passed above). _m5_marker_sweep
+  # clears a marker older than this run's start and keeps (and names) one
+  # stamped during THIS run. _content_current_exit runs the same sweep on
+  # the clean-rerun path, whose content-currency check is the equivalent
+  # "nothing owed" proof.
+  _m5_marker_sweep
+
   if [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     {
       echo ""
@@ -16691,6 +16936,27 @@ BACKUP_BLOCK
   fi
   # NOT READY latch for the launch skills (jsonschema): same exit-2 family.
   if [ "${_JSONSCHEMA_RC:-0}" -ne 0 ]; then
+    return 2
+  fi
+  # CANARY-R6-M3: a failed core-company conversion is never a clean success.
+  # Skills content IS current and the version stamp WAS written, but the box
+  # is not consolidated (converter receipt completed=false). Exit 2 (same
+  # family as the latches above) so the roll records needs-fix naming the
+  # converter failure instead of `updated`. The converter's own warning is
+  # already in the end-of-run record; this latch only carries the verdict.
+  if [ "${_CC_CONVERT_FATAL:-no}" = "yes" ]; then
+    {
+      echo ""
+      echo "  ============================================================"
+      echo "  UPDATE COMPLETED, BUT THE CORE-COMPANY CONVERSION DID NOT FINISH."
+      echo "  Skills content IS current and the version stamp WAS written."
+      printf '%s\n' "${_CC_CONVERT_DETAIL:-  (see the converter receipt and run record warnings)}"
+      echo "  The box is NOT consolidated; do not treat this run as updated."
+      echo ""
+      echo "  Exiting 2 = content current, consolidation needs attention."
+      echo "  ============================================================"
+      echo ""
+    } >&2
     return 2
   fi
   return "${_FD_FINAL_RC:-0}"
