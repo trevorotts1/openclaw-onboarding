@@ -159,7 +159,7 @@ For **every** box, in this order, before applying any payload:
    it does not by itself say the box is consolidated. That verdict is one call:
 
    ```bash
-   scripts/fleet-consolidation-receipt.sh --done <box-root> --slug <name>
+   scripts/fleet-consolidation-receipt.sh --done <box-root> --slug <name> --roll-id <roll>
    # BOX-DONE <name>: DONE                 exit 0
    # BOX-DONE <name>: NOT DONE (<reasons>) exit 1
    # BOX-DONE <name>: UNREAD (<what>)      exit 2
@@ -170,14 +170,18 @@ For **every** box, in this order, before applying any payload:
    `DONE` only when the box is `consolidated` with marker `core-v1`, phase
    `retired`, a live roster equal to the planner's expected roster, **the
    consolidation proof verdict `CONSOLIDATED`, and updater rc 0** - or when
-   its interview never completed. The proof and updater inputs are read from
-   `--proof-output` / `--updater-receipt` (or `FCR_BD_PROOF_OUTPUT` /
-   `FCR_BD_UPDATER_RECEIPT`), else from the box defaults
-   (`<box-root>/state-snapshots/consolidation-proof-output.txt` and the
-   newest finished `<box-root>/fleet-refresh/bfr/status-*` roll job). The
-   roll must save the verify output to that default path and the box job
-   must leave its finished status file, or `--done` is NOT DONE naming the
-   missing proof/updater input - a missing input is never DONE (B5).
+   its interview never completed. Both inputs are bound to the CURRENT
+   roll (`--roll-id <roll>` or `--roll-dir <dir>`): explicit
+   `--proof-output` / `--updater-receipt` paths (or
+   `FCR_BD_PROOF_OUTPUT` / `FCR_BD_UPDATER_RECEIPT`) for the current roll
+   win, else the per-roll box defaults
+   (`<box-root>/state-snapshots/consolidation-proof-<roll>.txt` and
+   `<box-root>/fleet-refresh/bfr/status-<roll>`). The roll must pass the
+   current roll id, save the verify output to the per-roll path, and the
+   box job must leave its finished status file for that roll, or `--done`
+   is NOT DONE naming the missing/stale proof/updater input - a missing,
+   stale, unfinished, preflight-paused, or rc-disagreeing input is never
+   DONE (B5 round1). Without a roll id the consolidated path is NOT DONE.
    `work`, `refused`, `retire-pending`, `failed`, proof `NOT CONSOLIDATED`
    or `UNREAD`, updater rc nonzero, a missing `STATUS=` line, a missing
    converter and a not-applicable answer on a box whose interview IS
