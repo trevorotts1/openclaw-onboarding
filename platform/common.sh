@@ -73,7 +73,7 @@ oc_container_marked() {
 
 # K3 box-root pin: retarget a config-declared workspace path under the bound
 # root when a root was GIVEN and the path escapes it. A copied openclaw.json
-# names the LIVE clawd (e.g. /Users/<u>/clawd); a pinned copy run must never
+# names the LIVE clawd (the operator home's clawd dir); a pinned copy run must never
 # resolve there (mac3: seeded the live .onboarding-state.json). Copy layouts
 # (TEST-COPIES.md): the live clawd workspace copy sits at <root>/clawd, with
 # <root>/.openclaw/../clawd the same dir when the root is <home>/.openclaw.
