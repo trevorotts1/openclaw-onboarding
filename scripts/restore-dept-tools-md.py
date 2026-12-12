@@ -264,23 +264,107 @@ def agent_workspaces(cfg: dict) -> List[Tuple[str, str]]:
     return out
 
 
+def _given_pin() -> str:
+    for key in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            return os.path.abspath(os.path.expanduser(v))
+    return ""
+
+
+def _bound_home(root: str) -> str:
+    r = os.path.normpath(root)
+    return os.path.dirname(r) if os.path.basename(r) == ".openclaw" else r
+
+
+def retarget_workspace(path: str, root: str) -> Optional[str]:
+    """K3: retarget a config workspace under the given root, or None.
+
+    A copied openclaw.json names the LIVE clawd; under a pin whose bound home
+    differs from the process HOME that path must never be read/written.
+    Candidates mirror platform/common.sh oc_retarget_workspace: existing
+    <root>/<base>, <bound>/<base>, <root>/workspace,
+    <bound>/.openclaw/workspace — an AGENTS.md-bearing dir wins. Returns the
+    path unchanged when it is already inside the bound root, or when the
+    bound home IS the process home (a live run, pin == home spelling)."""
+    pin = _given_pin()
+    if not pin:
+        return path
+    root = root or pin
+    bound = _bound_home(pin)
+    p = os.path.normpath(os.path.expanduser(path))
+    rp, rroot, rbound = os.path.realpath(p), os.path.realpath(root), os.path.realpath(bound)
+    if rp == rroot or rp.startswith(rroot + os.sep):
+        return path
+    home = os.path.realpath(os.path.expanduser("~"))
+    if rp == rbound or rp.startswith(rbound + os.sep):
+        if rbound == home:
+            return path
+    base = os.path.basename(p)
+    cands = [os.path.join(root, base), os.path.join(bound, base),
+             os.path.join(root, "workspace"),
+             os.path.join(bound, ".openclaw", "workspace")]
+    # Suffix preservation: a department workspace inside the live clawd
+    # (…/clawd/departments/marketing) maps segment-wise onto the copy
+    # (…/A/clawd/departments/marketing), not by basename alone.
+    parts = [seg for seg in p.split(os.sep) if seg]
+    for i in range(len(parts)):
+        tail = os.path.join(*parts[i:]) if i < len(parts) else ""
+        if not tail:
+            continue
+        for pre in (root, bound):
+            cand = os.path.join(pre, tail)
+            if cand not in cands and os.path.isdir(cand):
+                cands.append(cand)
+            cand2 = os.path.join(pre, "clawd", tail)
+            if cand2 not in cands and os.path.isdir(cand2):
+                cands.append(cand2)
+    best, best_score = None, -1
+    for cand in cands:
+        if not os.path.isdir(cand):
+            continue
+        score = 1 if os.path.isfile(os.path.join(cand, "AGENTS.md")) else 0
+        if score > best_score:
+            best, best_score = cand, score
+    if best is None:
+        return None
+    print("  [tools-md-restore] pinned workspace retarget: %s -> %s (box root pin %s; bound home %s differs from HOME %s)"
+          % (p, best, pin, bound, home), file=sys.stderr)
+    return best
+
+
 def resolve_canon(cfg: dict, oc_root: str, arg: Optional[str]) -> str:
     """Same order as update-skills.sh oc_resolve_workspace_announced."""
     if arg:
-        return os.path.expanduser(arg)
+        # K3: an explicit --canon-dir outside the bound root retargets too;
+        # the updater passes its already-retargeted resolver value, so this
+        # is a no-op there and guards direct CLI use.
+        got = retarget_workspace(os.path.expanduser(arg), oc_root)
+        return got if got is not None else os.path.expanduser(arg)
     agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
     ent = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
     main = ent.get("main")
+    raw = None
     if isinstance(main, dict) and isinstance(main.get("workspace"), str) and main["workspace"].strip():
-        return os.path.expanduser(main["workspace"].strip())
-    for body in agents.get("list") or []:
-        if isinstance(body, dict) and body.get("id") == "main" and isinstance(body.get("workspace"), str) \
-                and body["workspace"].strip():
-            return os.path.expanduser(body["workspace"].strip())
-    dfl = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
-    if isinstance(dfl.get("workspace"), str) and dfl["workspace"].strip():
-        return os.path.expanduser(dfl["workspace"].strip())
-    return os.path.join(oc_root, "workspace")
+        raw = main["workspace"].strip()
+    else:
+        for body in agents.get("list") or []:
+            if isinstance(body, dict) and body.get("id") == "main" and isinstance(body.get("workspace"), str) \
+                    and body["workspace"].strip():
+                raw = body["workspace"].strip()
+                break
+        if raw is None:
+            dfl = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+            if isinstance(dfl.get("workspace"), str) and dfl["workspace"].strip():
+                raw = dfl["workspace"].strip()
+    if raw is None:
+        return os.path.join(oc_root, "workspace")
+    got = retarget_workspace(os.path.expanduser(raw), oc_root)
+    if got is None:
+        print("  [tools-md-restore] pinned canonical workspace %s is outside bound home %s with no copy equivalent under %s -- REFUSING to follow it (K3 pin containment); nothing done"
+              % (raw, _bound_home(_given_pin() or oc_root), oc_root), file=sys.stderr)
+        return os.path.expanduser(raw)  # caller fails closed on missing AGENTS.md only when retarget missing; see main guard
+    return got
 
 
 def is_department(real: str, ids: List[str]) -> bool:
@@ -529,6 +613,14 @@ def main(argv=None) -> int:
     state_dir = os.environ.get("OPENCLAW_STATE_DIR") or oc_root
     backup_dir = a.backup_dir or os.path.join(state_dir, "backups", "tools-md-migration")
     canon_dir = resolve_canon(cfg, oc_root, a.canon_dir)
+    # K3 fail-closed: under a pin, a canon that retarget_workspace could not
+    # place under the bound root must refuse, never fall through to live.
+    if _given_pin():
+        _canon_checked = retarget_workspace(canon_dir, oc_root)
+        if _canon_checked is None:
+            print("restore-dept-tools-md: pinned canonical workspace %s has no copy equivalent under %s; nothing done (K3 pin containment, fail-closed)" % (canon_dir, oc_root), file=sys.stderr)
+            return 2
+        canon_dir = _canon_checked
     canon_real = os.path.realpath(canon_dir)
     canon_agents = read_text(os.path.join(canon_real, "AGENTS.md"))
     if not a.inventory and not (canon_agents and canon_agents.strip()):
@@ -545,6 +637,15 @@ def main(argv=None) -> int:
         p = os.path.expanduser(wsp)
         if not os.path.isabs(p):
             p = os.path.join(oc_root, p)
+        # K3: an absolute registered workspace outside the bound root retargets
+        # to its copy equivalent (relative paths are already under oc_root);
+        # no equivalent means the entry is skipped loudly, never written.
+        if _given_pin():
+            _checked = retarget_workspace(p, oc_root)
+            if _checked is None:
+                print("  [tools-md-restore] pinned workspace for agent %s has no copy equivalent under %s: %s -- skipped (K3 pin containment)" % (aid, oc_root, p), file=sys.stderr)
+                continue
+            p = _checked
         if not os.path.isdir(p):
             continue
         by_real.setdefault(os.path.realpath(p), []).append(aid)

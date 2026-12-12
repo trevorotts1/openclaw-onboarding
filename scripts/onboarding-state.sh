@@ -86,6 +86,62 @@ OBS_OC_JSON="$OBS_OC_ROOT/openclaw.json"
 # Workspace (where CORE_UPDATES land + where the state file lives). Mirror the
 # install.sh / apply-fleet-standards.sh resolver: per-agent override -> defaults
 # -> canonical default. Clawd is dead; never fall back to ~/clawd.
+#
+# K3 pin containment: when a box root was GIVEN and the resolved path escapes
+# the bound root while the bound home differs from $HOME, retarget to the copy
+# equivalent under the bound root (platform/common.sh oc_retarget_workspace
+# rules) or fail loud. Unpinned: the path is honoured verbatim, as before.
+# The helper is inlined here because this shim is sourced standalone (copied
+# beside scripts/) and must not depend on common.sh having been sourced.
+_obs_retarget_workspace() {
+  local _p="${1%/}" _r="${2:-}" _b _base _cand _best="" _bs=-1 _s
+  [ -n "$_r" ] || { printf '%s' "$_p"; return 0; }
+  _b="$_r"; case "$_r" in */.openclaw) _b="${_r%/.openclaw}" ;; esac
+  case "$_p" in "$_r"|"$_r"/*) printf '%s' "$_p"; return 0 ;; esac
+  if [ -n "$_b" ]; then case "$_p" in "$_b"|"$_b"/*) printf '%s' "$_p"; return 0 ;; esac; fi
+  _base="$(basename "$_p")"
+  local _tail=""
+  case "$_p" in */departments/*) _tail="departments/${_p##*/departments/}" ;; esac
+  for _cand in "$_r/$_base" "$_b/$_base" "$_r/workspace" "$_b/.openclaw/workspace"; do
+    [ -d "$_cand" ] || continue
+    _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
+    if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
+  done
+  if [ -n "$_tail" ]; then
+    for _cand in "$_r/$_tail" "$_b/$_tail" "$_r/clawd/$_tail" "$_b/clawd/$_tail"; do
+      [ -d "$_cand" ] || continue
+      _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
+      if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
+    done
+  fi
+  [ -n "$_best" ] || return 1
+  printf '%s' "$_best"
+}
+_obs_pin_retarget() {
+  local _resolved="$1" _given _bound _home_c _bound_c _ws_c _ret
+  _given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  [ -n "$_given" ] || { printf '%s' "$_resolved"; return 0; }
+  _given="${_given%/}"
+  _bound="$_given"; case "$_given" in */.openclaw) _bound="${_given%/.openclaw}" ;; esac
+  # String containment first (fast path, no canonicalisation needed).
+  case "$_resolved" in
+    "$_given"|"$_given"/*) printf '%s' "$_resolved"; return 0 ;;
+  esac
+  _home_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _home_c="$HOME"
+  _bound_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_bound" 2>/dev/null)" || _bound_c="$_bound"
+  _ws_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_resolved" 2>/dev/null)" || _ws_c="$_resolved"
+  case "$_ws_c" in
+    "$_bound_c"|"$_bound_c"/*)
+      [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
+      ;;
+  esac
+  if _ret="$(_obs_retarget_workspace "$_resolved" "$_given" 2>/dev/null)"; then
+    echo "  [workspace] pinned workspace retarget: $_resolved -> $_ret (box root pin $_given; bound home $_bound differs from HOME $HOME)" >&2
+    printf '%s' "$_ret"; return 0
+  fi
+  echo "  [workspace] pinned workspace $_resolved is outside bound home $_bound with no copy equivalent under $_given -- REFUSING to follow it (K3 pin containment); workspace step skipped" >&2
+  return 1
+}
 obs_resolve_workspace() {
   if [[ -n "${OPENCLAW_WORKSPACE_PATH:-}" && -n "${OPENCLAW_WORKSPACE_ROOT:-}" && "${OPENCLAW_WORKSPACE_PATH%/}" != "${OPENCLAW_WORKSPACE_ROOT%/}" ]]; then
     echo "Conflicting client workspace pins" >&2; return 1
@@ -93,7 +149,8 @@ obs_resolve_workspace() {
   if [[ -n "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]]; then
     local pinned="${OPENCLAW_WORKSPACE_PATH:-$OPENCLAW_WORKSPACE_ROOT}"
     case "$pinned" in /*) ;; *) echo "Client workspace pin must be absolute" >&2; return 1 ;; esac
-    printf '%s' "${pinned%/}"; return 0
+    _obs_pin_retarget "${pinned%/}"
+    return $?
   fi
   local ws=""
   if [ -f "$OBS_OC_JSON" ] && command -v python3 >/dev/null 2>&1; then
@@ -119,7 +176,7 @@ PYEOF
   fi
   [ -z "$ws" ] && ws="$OBS_OC_ROOT/workspace"
   case "$ws" in /*) ;; *) echo "Configured client workspace must be absolute" >&2; return 1 ;; esac
-  printf '%s' "$ws"
+  _obs_pin_retarget "$ws"
 }
 OBS_WORKSPACE="$(obs_resolve_workspace)" || return 1
 __OBS_SOURCED=1
