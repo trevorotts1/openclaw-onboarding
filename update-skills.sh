@@ -13187,17 +13187,16 @@ with open('${_MANIFEST_TMP}', 'w') as f:
 
   # Sync version marker to legacy locations if they exist.
   #
-  # Bug E: $HOME/.openclaw/onboarding is DELIBERATELY EXCLUDED from this loop.
-  # ONBOARDING_DIR is set (~line 2648: ONBOARDING_DIR="$EXTRACTED_DIR") to the
-  # TEMP clone, which is `rm -rf`'d a few lines below (Cleanup) -- nothing in
-  # this script ever refreshes $HOME/.openclaw/onboarding's CONTENT. It is
-  # written once, by install.sh, during a full install, and never again. This
-  # loop used to bump its .onboarding-version stamp anyway, which made a
-  # stale tree advertise the current version -- the exact lie
-  # reap_dead_skill_manifest() was written to kill for .skill-manifest.json.
-  # A stale tree with a stale stamp is honest; a stale tree with a current
-  # stamp is not. Do not delete the directory here (other things may read
-  # it) -- just stop lying about its version.
+  # Bug E (superseded 2026-12-11, round 6 M4): $HOME/.openclaw/onboarding was
+  # DELIBERATELY EXCLUDED here because nothing refreshed its CONTENT — it was
+  # written once by install.sh and froze (Monique: skill 61 stuck at v1.0.0,
+  # Oct 20, while the live skill ran v1.1.6; agents read stale code from it).
+  # The fix is to actually refresh it, not to keep excluding it: below, every
+  # numbered skill dir ALREADY PRESENT under the sibling onboarding tree is
+  # wholesale-replaced from the bundle ($ONBOARDING_DIR, still on disk here),
+  # the same pattern the live skills copy uses. The dir is never created,
+  # client state elsewhere in the tree is never deleted, and the tree's
+  # .onboarding-version stamp is written ONLY with its refreshed content.
   #
   # (Array, not a bare word -- keeps this extensible without a shellcheck
   # SC2066 "loop will only run once" false-flag on a single-element list.)
@@ -13207,6 +13206,33 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
+  fi
+  # Round-6 M4: refresh the sibling onboarding copy's skill trees from the
+  # bundle so agents never read a frozen skill (61-loop-protection-system
+  # v1.0.0 vs installed v1.1.6 on Monique). Only numbered skill dirs already
+  # present are replaced; the onboarding dir is never created, and nothing
+  # outside those skill dirs is touched. Non-fatal: a failed refresh leaves
+  # the old tree and its old stamp honest.
+  _ONB_COPY="$(dirname "$SKILLS_DIR")/onboarding"
+  if [ -d "$_ONB_COPY" ] && [ -d "$ONBOARDING_DIR" ]; then
+    _ONB_REFRESHED=0
+    for _oskill in "$_ONB_COPY"/[0-9]*; do
+      [ -d "$_oskill" ] || continue
+      _oname="${_oskill##*/}"
+      case "$_oname" in *ARCHIVED*) continue ;; esac
+      [ -d "$ONBOARDING_DIR/$_oname" ] || continue
+      _otmp="${_ONB_COPY}/.${_oname}.refresh-$$"
+      if rm -rf "$_otmp" 2>/dev/null && cp -R "$ONBOARDING_DIR/$_oname" "$_otmp" 2>/dev/null \
+         && rm -rf "$_oskill" 2>/dev/null && mv "$_otmp" "$_oskill" 2>/dev/null; then
+        _ONB_REFRESHED=$((_ONB_REFRESHED + 1))
+      else
+        rm -rf "$_otmp" 2>/dev/null || true
+      fi
+    done
+    if [ "$_ONB_REFRESHED" -gt 0 ]; then
+      printf '%s\n' "$ONBOARDING_VERSION" > "$_ONB_COPY/.onboarding-version" 2>/dev/null || true
+      echo "  ✓ onboarding copy refreshed ($_ONB_REFRESHED skill tree(s) from bundle)"
+    fi
   fi
   _LEGACY_MARKERS=(
     "$HOME/Downloads/openclaw-master-files/.onboarding-version"

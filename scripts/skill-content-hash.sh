@@ -165,7 +165,13 @@ _should_exclude() {
     .wired-*|.needs-client-input|skill-version.txt|.onboarding-version|.onboarding-content-manifest.json)
       return 0 ;;
     # Backup files created during rollback / pre-update copy.
-    *.bak|*.bak-pre-*)
+    # *.bak-* covers Rescue Rangers box-side repair backups
+    # (e.g. loop_common.py.bak-rr-261211-032-20261211T233740Z, RR-261210-015):
+    # a repair backup sitting beside the live file must never fail A3 —
+    # pass 2 on Monique (2026-12-11) failed the content gate on skill 61
+    # because the RR backup was hashed as shipped content. The live file
+    # itself stays fully in scope, so tamper-detection is unchanged.
+    *.bak|*.bak-*)
       return 0 ;;
     # Generated manifest: hash-content-manifest.py rewrites _index.json with a fresh
     # content_hashed_at / generated_at timestamp on every run, so SRC (pre-install)

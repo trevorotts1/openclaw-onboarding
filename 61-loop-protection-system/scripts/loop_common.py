@@ -218,11 +218,32 @@ def fires_per_day_bound(schedule):
     if len(fields) in (5, 6):
         if len(fields) == 6:
             sec_c = _field_count(fields[0], 0, 59)
-            minute, hour = fields[1], fields[2]
+            minute, hour, dom, mon, dow = fields[1], fields[2], fields[3], fields[4], fields[5]
         else:
             sec_c = 1
-            minute, hour = fields[0], fields[1]
-        return float(sec_c * _field_count(minute, 0, 59) * _field_count(hour, 0, 23))
+            minute, hour, dom, mon, dow = fields[0], fields[1], fields[2], fields[3], fields[4]
+        per_day = sec_c * _field_count(minute, 0, 59) * _field_count(hour, 0, 23)
+        # Restricted day/month fields SHRINK the rate: a cron fires on the days that
+        # SATISFY the day fields, not per weekday. Upper bound (never exact rate),
+        # so the D4 silence test sees each loop's REAL period (RR-261211-006 fix,
+        # skill 61 v1.1.6):
+        #   "0 3 * * 0"  weekly-Sunday -> 1/7 fire/day  (period 168h, not 24h)
+        #   "0 5 1 * *"  monthly-1st   -> 1/31 fire/day (period ~744h)
+        # Open fields (dom_c>=31 / dow_c>=7 / mon_c==12) leave the value
+        # byte-identical to the pre-fix behavior for daily/sub-daily crons.
+        dom_c = _field_count(dom, 1, 31)
+        mon_c = _field_count(mon, 1, 12)
+        dow_c = _field_count(dow, 0, 7)
+        if dom_c >= 31 and dow_c >= 7:
+            day_frac = 1.0
+        elif dow_c >= 7:
+            day_frac = dom_c / 31.0
+        elif dom_c >= 31:
+            day_frac = dow_c / 7.0
+        else:  # classic cron OR semantics when both restricted: union (upper bound)
+            day_frac = min(1.0, dom_c / 31.0 + dow_c / 7.0)
+        per_day *= day_frac * (mon_c / 12.0)
+        return float(per_day)
     return None
 
 
@@ -346,6 +367,13 @@ def self_test():
     assert fires_per_day_bound("@daily") == 1.0
     assert fires_per_day_bound("2h") == 12.0
     assert fires_per_day_bound("@reboot") is None
+    # RR-261210-015 / RR-261211-032: weekly/monthly crons must not read as daily,
+    # or the D4 silence test alarms on healthy jobs. Open fields stay exact.
+    assert abs(fires_per_day_bound("0 3 * * 0") - 1.0 / 7.0) < 1e-9
+    assert abs(fires_per_day_bound("0 5 1 * *") - 1.0 / 31.0) < 1e-9
+    assert fires_per_day_bound("0 9 * * *") == 1.0
+    assert fires_per_day_bound("0 0 1 1 *") == 1.0 / 31.0 * (1.0 / 12.0) or \
+        abs(fires_per_day_bound("0 0 1 1 *") - (1.0 / 31.0) * (1.0 / 12.0)) < 1e-9
     print("  cadence case: PASS")
 
     h1 = signature_hash("ContextTooLarge", ["read", "write"], "session:main")
