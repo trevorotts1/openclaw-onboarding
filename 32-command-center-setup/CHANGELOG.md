@@ -1,5 +1,11 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.100 - 2026-12-12 - fix(32): canary FINAL C17 — every roll restamps CC provisioning phases
+
+- `run-full-install.sh` FINAL: each run that reaches the stamp block writes `commandCenterStamps` (per required phase: value, checkedAt, rollId) plus `info.rollId`/`info.stampedAt`, so a stamp can never outlive its roll. A genuinely failed phase keeps its false/`script-missing` value and still stamps `done-degraded` naming it.
+- `update-skills.sh`: new `_cc_stamp_probe` in the content-recheck convergence gate (initial + re-probe). Stale degraded stamps, a prior rollId, or a missing stamp set force the full pass, which re-runs the installer phases and restamps — instead of exiting 0 on skills-content currency while Dec 10 stamps read degraded forever (roll-5 Mac, G10).
+- Tests: `tests/unit/final-c17-cc-restamp.test.py` (stale-snapshot before, fresh restamp after, genuine-failure honest degraded).
+
 ## v13.1.99 - 2026-12-11 - fix(32): canary R5 G10 — tenant loopback-401 receipt names stale live token
 
 - tenant (`verify-tenant-readiness.py`): a loopback 401 now reports "live Command Center token mismatch" with the atomic-deploy reload remediation instead of a bare "Unauthorized"; still fail-closed, no fallback widened. Measured on the roll-5 Mac: running pm2 token differs from .env.local while 6d/6e2 already pass on the same snapshot with post-F3 code.
