@@ -1041,6 +1041,93 @@ REPAIR_DESK_RUNTIME_NAMES = frozenset({
     "state.json", "supervisor-state.json", "verify-supervisor.json",
     "SUPERVISOR_CHECKPOINT.md", "PLAYBOOK.md"})
 
+def _walk_follow(base, skip_dot=True):
+    """os.walk following directory links, each real folder once (cycle-safe).
+
+    The department migrator turns old folders into links into the ten-
+    department layout, so a link-blind walk reports every file under them
+    as gone (Monique S3, 87 paths). seen holds realpaths already walked;
+    a link back to an ancestor stops there instead of looping.
+    """
+    seen = set()
+    for root, dirs, files in os.walk(str(base), followlinks=True):
+        try:
+            real = str(Path(root).resolve())
+        except OSError:
+            continue
+        if real in seen:
+            dirs[:] = []
+            continue
+        seen.add(real)
+        if skip_dot:
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        else:
+            dirs[:] = sorted(dirs)
+        yield root, dirs, files
+
+
+def _tree_label(tree):
+    """Which departments tree this is, for P3 failure text (C8R).
+
+    All three box trees end in departments/, so tree.name alone cannot
+    tell workspace from master-files. Kind + full path can."""
+    s = str(tree)
+    parts = [x for x in s.replace("\\", "/").split("/") if x]
+    if "openclaw-master-files" in parts:
+        kind = "master-files"
+    elif "workspace" in parts:
+        kind = "workspace"
+    else:
+        kind = "tree"
+    return "%s:%s" % (kind, s)
+
+
+def _shared_restamp(rel_or_path):
+    """True for re-stamped shared copies: AGENTS.md / TOOLS.md at any depth
+    (deep role copies included -- the stamp rewrites them all, Monique P3
+    6,485). The generated MEMORY.md index is separate (content-guarded
+    by _is_generated_memory_index). Name match is exact: a real authored
+    TOOLS.md.bak, AGENTS2.md or how-to.md still counts."""
+    name = str(rel_or_path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return name in ("AGENTS.md", "TOOLS.md")
+
+
+def _is_generated_memory_index(path):
+    """True only for the CORE-05 MEMORY index: basename MEMORY.md whose
+    text carries BOTH CORE-05 markers core_agent_files renders (BEGIN and
+    END MEMORY). A specialty MEMORY.md with real notes never matches, and
+    a file carrying only the BEGIN stamp (half-written, note-quoting) is
+    authored content, still guarded. Unreadable = False."""
+    path = Path(path)
+    if path.name != "MEMORY.md":
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return ("CORE-05:BEGIN MEMORY" in text
+            and "CORE-05:END MEMORY" in text)
+
+
+def _digest_shortage(prev_digests, now_values):
+    """Count-aware digest matching (C8R round 1): {digest: [count]} shortfall.
+
+    Two identical before-files need two identical now-files. The old
+    set-membership test passed when one duplicate was deleted and its twin
+    survived, masking genuine loss (S3 Monique norm templates, P3 how-to).
+    Moves still pass: counts are per digest, blind to path spelling."""
+    have = {}
+    for d in now_values:
+        have[d] = have.get(d, 0) + 1
+    short = {}
+    for d in prev_digests:
+        if have.get(d, 0) > 0:
+            have[d] -= 1
+        else:
+            short[d] = short.get(d, 0) + 1
+    return short
+
+
 def is_runtime_file(rel_path):
     """True for gateway-written live state, never procedure content (G9 P3).
 
@@ -1066,15 +1153,18 @@ def is_runtime_file(rel_path):
     # digest search over the remaining files; the index itself is derived.
     if parts[-1] == "ROSTER.md":
         return True
-    # C6R P3 (Mac 16): head AGENTS.md/TOOLS.md under departments/ are the
-    # shared core files link_shared_core_files copies from the box's
-    # canonical shared AGENTS.md on every roll. Same derived class as
-    # ROSTER.md: content comes from the shared file, not procedure authorship.
-    # Narrow: dept-root or dept/<specialty>/ depth only, named basenames.
-    # Role-folder AGENTS.md (deep specialty trees) and how-to.md stay guarded:
-    # check depth by parts count (1=dept/file, 2=dept/spec/file is head level
-    # only when spec is a direct child folder -- role how-tos sit deeper).
-    if parts[-1] in ("AGENTS.md", "TOOLS.md") and len(parts) <= 3:
+    # C8R (Monique P3, data-safety verdict): every AGENTS.md/TOOLS.md copy
+    # under departments/ is re-stamped from the shared core on each roll
+    # (old bytes kept as .bak-unify-* beside it): 6,485 of 6,486 P3 lines.
+    # Same derived class as ROSTER.md above, exact basename at any depth
+    # (deep role copies and memory/ copies included). Supersedes the
+    # top1 P3 guard on a nested custom AGENTS.md and C6R's depth<=3
+    # Mac-16 limit at merge: the updater-never-writes-custom guard stays
+    # proven by its own tests; P3 counting restamps as loss reads a clean
+    # roll as data loss. Authored SOPs (how-to.md etc.) stay guarded.
+    # C6REPAIR merge (PR4457 x main/C8R 609f224): composed semantics keep
+    # this any-depth rule; C6 depth<=3 Mac-16 limit retired here.
+    if parts[-1] in ("AGENTS.md", "TOOLS.md"):
         return True
     if "recovery-supervisor" in parts:
         if parts[-1] in SUPERVISOR_RUNTIME_NAMES:
@@ -1097,22 +1187,35 @@ def is_runtime_file(rel_path):
 def sop_file_manifest(tree):
     """{relative path: sha256} for every .md/.json under a departments tree.
 
-    Links are not followed twice: a file reached through a link is listed once,
-    at its real path (WS12's rule). Runtime files (``is_runtime_file``) are
-    excluded at snapshot time too, so pass-2 gateway rewrites never count.
+    Directory links ARE followed once per real folder (C8R): the migrator
+    turns old folders into links, so a link-blind walk reads every file
+    under them as lost. A file reached through a link is listed once, at
+    the first path the walk reaches; the P3 digest search makes the exact
+    spelling moot. Runtime and re-stamped shared files
+    (``is_runtime_file``) and the generated MEMORY.md index are excluded
+    at snapshot time too, so pass-2 rewrites never count.
     """
     out = {}
     seen_real = set()
     tree = Path(tree)
-    for root, dirs, files in os.walk(str(tree), followlinks=False):
+    # skip_dot=False (C8R round 1): the legacy sop walk descended dot-dirs,
+    # so a fresh snapshot must too -- pruning them here reads every recorded
+    # dot-dir file as P3 loss. memory_manifest keeps the default (its legacy
+    # walk pruned dot-dirs).
+    for root, dirs, files in _walk_follow(tree, skip_dot=False):
         for name in files:
             if not (name.endswith(".md") or name.endswith(".json")):
                 continue
-            _rel = str((Path(root) / name).relative_to(tree)) \
-                if str(root).startswith(str(tree)) else name
+            path = Path(root) / name
+            try:
+                _rel = str(path.relative_to(tree))
+            except ValueError:
+                try:
+                    _rel = str(path.resolve().relative_to(tree.resolve()))
+                except (OSError, ValueError):
+                    continue
             if is_runtime_file(_rel):
                 continue
-            path = Path(root) / name
             try:
                 real = str(path.resolve())
             except OSError:
@@ -1120,11 +1223,13 @@ def sop_file_manifest(tree):
             if real in seen_real:
                 continue
             seen_real.add(real)
+            if name == "MEMORY.md" and _is_generated_memory_index(path):
+                continue
             try:
                 digest = sha_file(path)
             except OSError:
                 continue
-            out[str(path.relative_to(tree))] = digest
+            out[_rel] = digest
     return out
 
 
@@ -1315,19 +1420,37 @@ def sop_embedding_ids(db):
 
 def memory_manifest(roots):
     """{absolute path: sha256} for every MEMORY.md and every file under a
-    memory/ folder. Sorted, bounded, read-only."""
+    memory/ folder. Sorted, bounded, read-only.
+
+    Directory links are followed once per real folder (C8R): a file the
+    migrator moved behind a link is still at its old path. Re-stamped
+    shared copies (AGENTS.md/TOOLS.md, incl. under memory/) and the
+    generated MEMORY.md index are excluded here too, so snapshot and
+    verify agree (S3 counts them in neither).
+    """
     out = {}
+    seen_real = set()
     for base in roots:
         base = Path(base)
         if not base.is_dir():
             continue
-        for root, dirs, files in os.walk(str(base), followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for root, dirs, files in _walk_follow(base):
             here = Path(root)
             for name in sorted(files):
                 path = here / name
                 if name != "MEMORY.md" and "memory" not in here.parts:
                     continue
+                if _shared_restamp(path):
+                    continue
+                if name == "MEMORY.md" and _is_generated_memory_index(path):
+                    continue
+                try:
+                    real = str(path.resolve())
+                except OSError:
+                    real = str(path)
+                if real in seen_real:
+                    continue
+                seen_real.add(real)
                 try:
                     out[str(path)] = sha_file(path)
                 except OSError:
@@ -1639,15 +1762,64 @@ def check_stability(before, results, state):
         roots = [Path(p) for p in (before.get("departments_trees") or [])]
         roots.append(openclaw_root() / "agents")
         now = memory_manifest(roots)
-        lost = sorted(p for p in prev_memory if p not in now)
-        changed = sorted(p for p in prev_memory if p in now and now[p] != prev_memory[p])
+        # C8R: judge a legacy snapshot by digest, not spelling. A file the
+        # migrator moved behind a folder link is still at its old path;
+        # shared restamps (AGENTS.md/TOOLS.md) and the generated MEMORY.md
+        # index in an old snapshot never count. Exact-path partition:
+        # path present with a different digest = changed; path absent and
+        # no spare copy of its digest = gone. Genuine delete/alter fails.
+        # C8R round 1: matching is COUNT-AWARE -- two identical before-files
+        # need two identical now-files, so deleting one duplicate fails
+        # named instead of hiding behind its surviving twin (set membership
+        # masked that loss). Exact-path matches consume first, then moves.
+        index_reals = set()
+        for _base in roots:
+            if not Path(_base).is_dir():
+                continue
+            for _root, _dirs, _files in _walk_follow(_base):
+                if "MEMORY.md" in _files:
+                    _pp = Path(_root) / "MEMORY.md"
+                    if _is_generated_memory_index(_pp):
+                        try:
+                            index_reals.add(str(_pp.resolve()))
+                        except OSError:
+                            pass
+        def _is_prev_index(_pth):
+            if Path(_pth).name != "MEMORY.md":
+                return False
+            try:
+                return str(Path(_pth).resolve()) in index_reals
+            except OSError:
+                return False
+        counted_prev = {pth: d for pth, d in prev_memory.items()
+                        if not _shared_restamp(pth) and not _is_prev_index(pth)}
+        spare = {}
+        for _d in now.values():
+            spare[_d] = spare.get(_d, 0) + 1
+        _leftover = []
+        for _pth, _d in counted_prev.items():
+            if now.get(_pth) == _d:
+                spare[_d] -= 1
+            else:
+                _leftover.append(_pth)
+        short = _digest_shortage([counted_prev[p] for p in _leftover],
+                                 [d for d, n in spare.items() for _ in range(n)])
+        lost, changed = [], sorted(p for p in _leftover if p in now)
+        for _pth in _leftover:
+            if _pth in now:
+                continue
+            _d = counted_prev[_pth]
+            if short.get(_d, 0) > 0:
+                short[_d] -= 1
+                lost.append(_pth)
         if lost or changed:
             results.append(Result("S3", "stability", "fail",
                                   "%d memory file(s) gone, %d changed"
                                   % (len(lost), len(changed))))
         else:
             results.append(Result("S3", "stability", "pass",
-                                  "%d memory file(s), every hash identical" % len(prev_memory)))
+                                  "%d memory file(s), every hash identical"
+                                  % len(counted_prev)))
 
     # S4 -- no hidden warning in the end-of-run record
     record_path = openclaw_root() / "skills" / ".onboarding-last-run.json"
@@ -2291,8 +2463,7 @@ def specialty_memory_files(folder, limit=4000):
     """Every MEMORY.md and every file under a memory/ folder, bounded."""
     out = []
     try:
-        for root, dirs, files in os.walk(str(folder), followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for root, dirs, files in _walk_follow(folder):
             here = Path(root)
             for name in sorted(files):
                 if name == "MEMORY.md" or "memory" in here.parts:
@@ -2671,32 +2842,58 @@ def check_procedures(before, results):
         results.append(Result("P3", "procedures", "unread", "no departments tree"))
     else:
         bad, checked = [], 0
+        tree_bad = {}
         for tree in trees:
+            label = _tree_label(tree)
             prev = prev_files.get(str(tree))
             if prev is None:
-                bad.append("%s: snapshot holds no file manifest" % tree.name)
+                bad.append("%s: snapshot holds no file manifest" % label)
+                tree_bad[label] = tree_bad.get(label, 0) + 1
                 continue
             try:
                 after = sop_file_manifest(tree)
             except (OSError, RuntimeError) as exc:
-                bad.append("%s: files unread (%s)" % (tree.name, exc))
+                bad.append("%s: files unread (%s)" % (label, exc))
+                tree_bad[label] = tree_bad.get(label, 0) + 1
                 continue
+            # Count-aware digest matching (C8R round 1): exact-path matches
+            # consume first, then digest counts are matched as a multiset --
+            # two identical before-files need two identical now-files, so
+            # deleting one duplicate fails named instead of hiding behind
+            # its twin. Moves still pass (digest counts are path-blind);
+            # a changed byte has no spare digest and fails with its path.
+            spare = {}
+            for _d in after.values():
+                spare[_d] = spare.get(_d, 0) + 1
+            leftover = []
             for rel, digest in prev.items():
                 if is_runtime_file(rel):
                     continue
+                # Legacy snapshot: the generated MEMORY.md index was
+                # recorded; the live CORE-05 index at this path is exempt.
+                if Path(rel).name == "MEMORY.md" and \
+                        _is_generated_memory_index(tree / rel):
+                    continue
                 checked += 1
-                if rel in after and after[rel] == digest:
-                    continue
-                # Search by DIGEST, never by path: the same bytes under any
-                # top-level folder is a move, not a loss. A changed byte fails
-                # this comparison and is reported with its path.
-                if any(d == digest for d in after.values()):
-                    continue
-                bad.append("%s: %s" % (tree.name, rel))
+                if after.get(rel) == digest:
+                    spare[digest] -= 1
+                else:
+                    leftover.append(rel)
+            short = _digest_shortage(
+                [prev[r] for r in leftover],
+                [d for d, n in spare.items() if n > 0 for _ in range(n)])
+            for rel in leftover:
+                digest = prev[rel]
+                if short.get(digest, 0) > 0:
+                    short[digest] -= 1
+                    bad.append("%s: %s" % (label, rel))
+                    tree_bad[label] = tree_bad.get(label, 0) + 1
         if bad:
+            per_tree = ", ".join("%s=%d" % (k, v)
+                                 for k, v in sorted(tree_bad.items()))
             results.append(Result("P3", "procedures", "fail",
-                                  "%d file(s) lost or altered: %s"
-                                  % (len(bad), "; ".join(bad[:6]))))
+                                  "%d file(s) lost or altered [%s]: %s"
+                                  % (len(bad), per_tree, "; ".join(bad[:6]))))
         else:
             results.append(Result("P3", "procedures", "pass",
                                   "%d file(s), every hash present" % checked))

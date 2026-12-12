@@ -72,9 +72,11 @@ class TestP3D4(unittest.TestCase):
     def test_runtime_depth(self):
         self.assertTrue(cp.is_runtime_file("creative-media/AGENTS.md"))
         self.assertTrue(cp.is_runtime_file("creative-media/Presentations/AGENTS.md"))
-        self.assertFalse(cp.is_runtime_file("creative-media/audio/02-role/AGENTS.md"))
+        # C6REPAIR merge: C8R any-depth restamp supersedes C6 depth<=3;
+        # deep AGENTS.md exempt, authored how-to.md still guarded.
+        self.assertTrue(cp.is_runtime_file("creative-media/audio/02-role/AGENTS.md"))
         self.assertFalse(cp.is_runtime_file("creative-media/audio/02-role/how-to.md"))
-        print("P3: head AGENTS runtime, deep role guarded")
+        print("P3: head+deep AGENTS runtime (C8R composed), how-to guarded")
     def test_d4_empty_custom_null_fail(self):
         db = mkdb([], ws_rows=[("1", "x", "", None)])
         v, _ = cp.cc_heading_check(db); self.assertEqual(v, "pass")

@@ -619,7 +619,7 @@ mutate no-defaults     's/for e in list(ent.values()) + lst + \[dfl\]:/for e in 
 mutate no-create       's/\[ "\$W_IS_REG" = "yes" \] && \[ ! -e/[ "no" = "yes" ] \&\& [ ! -e/'            battery "S2"
 mutate role-gets-agents 's/\[ "\$W_IS_ROLE" != "yes" \]; }; then/true; }; then/'                        battery "S5"
 mutate no-preserve     's/unique = \[b for b in blocks if b.strip() and b.strip() not in shared_text\]/unique = []/' battery "S3"
-mutate still-appends   's/ARCH_F="\$ARCHFILE"/ARCH_F="\$IDFILE"/' drift_check "S11"
+mutate still-appends   's|/identity-archive/PRESERVED.$TS.md|/IDENTITY.md|' drift_check "S11"
 mutate name-filters-registered 's/reg.append(os.path.expanduser(ws.strip()))/(reg.append(os.path.expanduser(ws.strip())) if not _lsc_match(os.path.basename(ws.strip()), SKIP_IN_AGENT + SKIP_ANY) else None)/' battery "S14"
 mutate no-company-root0 's/if isinstance(croot, str) and os.path.isabs(croot)/if False and isinstance(croot, str)/' battery "S10"
 mutate no-company-root1 's/^    if slug:$/    if False:/'                                           battery "S10"
