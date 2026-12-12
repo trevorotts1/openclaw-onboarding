@@ -1748,6 +1748,16 @@
    "execution_sops": [
     "social-media-craft"
    ]
+  },
+  {
+   "skill": "85",
+   "slug": "android-sms-system",
+   "name": "android-sms-system",
+   "client_facing": false,
+   "description": "Optional support documentation skill: answers myCRMSIM (CRM SIM) questions from its offline docs. Install only where myCRMSIM is used.",
+   "dept_owner": "openclaw-maintenance",
+   "intent_triggers": [],
+   "execution_sops": []
   }
  ]
 }
