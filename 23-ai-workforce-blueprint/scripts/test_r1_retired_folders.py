@@ -15,7 +15,13 @@ Cases:
 
 Gateway proof honesty: the fixture has no real gateway binary, so the
 "gateway starts" proof is config strict-parse + journal/backup consistency +
-stub ``gateway call health``. Real-binary proof belongs to the Mac test copy.
+stub ``gateway call health`` + disk-scan view (agents/ folders after move).
+Real-binary restart proof (agent_databases rows drop) belongs to Mac test copy.
+Zero-loss: uncarried MEMORY.md/memory/** in retired folder copied to head
+workspace r1-carry/<id>/, sha256-verified, registered in head extraPaths,
+BEFORE move; unwritable carry target refuses move (folder stays, no done).
+Preconditions: live lease row / active session refuses move loudly.
+Dangling symlink agents/agents removed by catch-up (link only, recorded).
 
 Run::
     python3 -I test_r1_retired_folders.py
@@ -155,7 +161,7 @@ class RetiredFolders(unittest.TestCase):
         for aid in live:  # every live agent gets a shaped folder
             make_agent_folder(root, aid)
         before = {aid: manifest(make_agent_folder(root, aid)) for aid in RETIRED}
-        # Stray dangling symlink + unshaped dir: both must be left alone.
+        # Dangling symlink removed by catch-up (link only); unshaped dir left.
         (root / "agents" / "agents").symlink_to(root / "missing-target")
         notes = root / "agents" / "random-notes"
         notes.mkdir()
@@ -179,7 +185,8 @@ class RetiredFolders(unittest.TestCase):
         self.assertEqual(self.shaped_names(root), live)
         for aid, want in before.items():
             self.assertEqual(manifest(root / "agents-retired" / aid), want, aid)
-        self.assertTrue((root / "agents" / "agents").is_symlink())
+        self.assertFalse((root / "agents" / "agents").is_symlink()
+                         or (root / "agents" / "agents").exists())
         self.assertEqual((notes / "notes.txt").read_text(), "keep me\n")
         for suffix in (".bak", ".last-good"):
             doc = json.loads(Path(str(root / "openclaw.json") + suffix).read_text())
@@ -198,6 +205,11 @@ class RetiredFolders(unittest.TestCase):
                             / ".agents-retired-folders.receipt.json").read_text())
         self.assertEqual({m["id"] for m in catch.get("moved") or []}, set(RETIRED))
         self.assertIn("--unarchive-retired-folders", str(catch.get("undo") or ""))
+        links = catch.get("removed_dangling_symlinks") or []
+        self.assertTrue(any(str(x.get("link") or "").endswith("/agents/agents") for x in links), links)
+        # disk-scan gateway view: shaped folders == live roster only
+        self.assertEqual(self.shaped_names(root), live)
+        self.assertTrue(set(RETIRED).isdisjoint(self.shaped_names(root)))
 
         retired_snap = {aid: manifest(root / "agents-retired" / aid) for aid in RETIRED}
         self.assert_consolidated(self.run_conv(root))  # second run moves nothing
@@ -213,6 +225,70 @@ class RetiredFolders(unittest.TestCase):
         self.assertIn("STATUS=work", proc.stdout, proc.stdout + proc.stderr)
         for aid, want in before.items():
             self.assertEqual(manifest(root / "agents" / aid), want, aid)
+        self.assertFalse((root / "agents-retired" / "dept-video").exists())
+
+    def test_carry_uncarried_memory_before_move_hash_verified(self):
+        root = self.fresh("carry")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        ws_skills = folder / "workshop-skills" / "alpha"
+        ws_skills.mkdir(parents=True, exist_ok=True)
+        secret_mem = "uncarried-specialist-memory\n"
+        (ws_skills / "MEMORY.md").write_text(secret_mem, encoding="utf-8")
+        digest = hashlib.sha256(secret_mem.encode()).hexdigest()
+        # dept-video folds into dept-creative-media head (shipped table)
+        self.assert_consolidated(self.run_conv(root))
+        self.assertFalse((root / "agents" / "dept-video").exists())
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        # carried copy exists in head tree, hash equal, extraPaths registered
+        head_cfg = self.entries(root).get("dept-creative-media") or {}
+        extras = (((head_cfg.get("memory") or {}).get("search") or {}).get("extraPaths") or [])
+        carried = [e for e in extras if "r1-carry" in str(e) and "dept-video" in str(e) and "workshop-skills" in str(e)]
+        self.assertTrue(carried, extras)
+        dst = Path(carried[0])
+        self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), digest)
+        catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        rec = [m for m in catch.get("moved") or [] if m.get("id") == "dept-video"][0]
+        self.assertTrue(any(c.get("sha256") == digest for c in rec.get("carried") or []), rec)
+        # original still in archived folder too (move, not delete)
+        self.assertEqual((root / "agents-retired" / "dept-video" / "workshop-skills" / "alpha" / "MEMORY.md").read_text(), secret_mem)
+
+    def test_carry_unwritable_refuses_move(self):
+        root = self.fresh("carryrefuse")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        (folder / "MEMORY.md").write_text("only-in-retired\n", encoding="utf-8")
+        # make head workspace r1-carry path a FILE so copy/mkdir fails
+        head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"]) if "dept-creative-media" in self.entries(root) else None
+        if head_ws is None:
+            self.skipTest("head not registered in fixture")
+        (head_ws / "r1-carry").write_text("blocker\n", encoding="utf-8")
+        proc = self.run_conv(root)
+        self.assertNotIn("STATUS=consolidated", proc.stdout)
+        # folder NOT moved: refusal before move (zero loss order)
+        self.assertTrue((root / "agents" / "dept-video" / "agent").is_dir())
+
+    def test_lease_precondition_refuses_move(self):
+        root = self.fresh("lease")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        db = root / "state" / "openclaw.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE IF NOT EXISTS agent_database_leases (agent_id TEXT)")
+        con.execute("DELETE FROM agent_database_leases")
+        con.execute("INSERT INTO agent_database_leases VALUES ('dept-video')")
+        con.commit(); con.close()
+        proc = self.run_conv(root)
+        self.assertNotIn("STATUS=consolidated", proc.stdout)
+        self.assertTrue((root / "agents" / "dept-video" / "agent").is_dir())
         self.assertFalse((root / "agents-retired" / "dept-video").exists())
 
 

@@ -9,6 +9,7 @@
     core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
     core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
+    core-company-convert.py [--root DIR] --apply --phase catchup-retired  # catch-up sweep
 
 The last line of standard output, in every mode::
 
@@ -2097,27 +2098,260 @@ def _move_folder(src, dst):
         shutil.move(str(src), str(dst))
 
 
-def _archive_agent_folder(box, agent_id):
+def _head_id_for_retired(box, agent_id, receipt=None):
+    """Head id that absorbed *agent_id*, from receipt then _head_for table."""
+    if isinstance(receipt, dict):
+        for row in receipt.get("retired") or ():
+            if isinstance(row, dict) and str(row.get("id") or "") == agent_id \
+                    and row.get("head"):
+                return str(row["head"])
+    # receipt errors (passed as dict-like) handled by caller shape
+    try:
+        rc = box.rc()
+    except Exception:  # noqa: BLE001
+        rc = {}
+    for row in (rc.get("retired") or ()) if isinstance(rc, dict) else ():
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id and row.get("head"):
+            return str(row["head"])
+    return _head_for(agent_id)
+
+
+def _head_workspace(box, head_id):
+    """Workspace Path for head entry, or None. Never invents."""
+    if not head_id:
+        return None
+    entry = _entry(box.maybe_cfg(), head_id)
+    if not isinstance(entry, dict):
+        return None
+    ws = str(entry.get("workspace") or "")
+    if not _valid_workspace(ws):
+        return None
+    path = Path(ws).expanduser()
+    # keep absolute as configured; relative to box root defensively
+    if not path.is_absolute():
+        path = Path(box.root) / path
+    return path if path.is_dir() else None
+
+
+def _head_covered_hashes(box, head_id, receipt=None):
+    """sha256 set of files head-visible: head workspace tree + extraPaths files,
+    plus receipt memory hashes (moved_hashes values, memory_hashes_before/after).
+    ponytail: receipt hash values are the converter own record; workspace walk
+    is authoritative for live tree. Upgrade: resolve extraPaths symlinks."""
+    hashes = set()
+    ws = _head_workspace(box, head_id)
+    if ws is not None:
+        for path in ws.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                try:
+                    hashes.add(_sha(path))
+                except OSError:
+                    pass
+    entry = _entry(box.maybe_cfg(), head_id) if head_id else None
+    if isinstance(entry, dict):
+        mem = entry.get("memory") if isinstance(entry.get("memory"), dict) else {}
+        search = mem.get("search") if isinstance(mem.get("search"), dict) else {}
+        extras = search.get("extraPaths") if isinstance(search.get("extraPaths"), list) else []
+        for raw in extras:
+            ep = Path(str(raw)).expanduser()
+            try:
+                if ep.is_file() and not ep.is_symlink():
+                    hashes.add(_sha(ep))
+                elif ep.is_dir() and not ep.is_symlink():
+                    for path in ep.rglob("*"):
+                        if path.is_file() and not path.is_symlink():
+                            try:
+                                hashes.add(_sha(path))
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+    srcs = []
+    if isinstance(receipt, dict):
+        srcs.append(receipt)
+    try:
+        rc = box.rc()
+        if isinstance(rc, dict):
+            srcs.append(rc)
+    except Exception:  # noqa: BLE001
+        pass
+    for src in srcs:
+        for key in ("moved_hashes", "memory_hashes_before", "memory_hashes_after",
+                    "memory_hashes"):
+            table = src.get(key)
+            if isinstance(table, dict):
+                for v in table.values():
+                    if isinstance(v, str) and len(v) == 64:
+                        try:
+                            int(v, 16)
+                            hashes.add(v.lower())
+                        except ValueError:
+                            pass
+    return hashes
+
+
+def _register_extra_path(box, head_id, dest):
+    """Atomically add *dest* file path to head extraPaths (merged, deduped)."""
+    dest_s = str(dest)
+    def _merge(cfg, _hid=head_id, _dest=dest_s):
+        ent = _entry(cfg, _hid)
+        if not isinstance(ent, dict):
+            return False
+        mem2 = ent.get("memory") if isinstance(ent.get("memory"), dict) else {}
+        search2 = mem2.get("search") if isinstance(mem2.get("search"), dict) else {}
+        cur = search2.get("extraPaths") if isinstance(search2.get("extraPaths"), list) else []
+        if _dest in cur:
+            return True
+        search2 = dict(search2)
+        search2["extraPaths"] = list(cur) + [_dest]
+        search2.setdefault("multimodal", {"enabled": False, "modalities": []})
+        search2.setdefault("fallback", "openai")
+        mem2 = dict(mem2); mem2["search"] = search2
+        ent["memory"] = mem2
+        return True
+    _config_write(box, _merge)
+
+
+def _carry_retired_memory(box, agent_id, head_id, receipt=None):
+    """Zero-loss carry: copy every MEMORY.md / memory/** file in retired
+    folder whose sha256 is NOT already head-visible into head workspace
+    under r1-carry/<agent_id>/<rel>, hash-verify, register extraPath.
+    Returns list of records {src,dst,sha256}. Raises Refused on any
+    mismatch/unwritable/no-head/no-workspace when uncarried files exist.
+    Empty list = nothing uncarried (or no such files)."""
+    src_root = Path(box.agents) / agent_id
+    if not src_root.is_dir() or src_root.is_symlink():
+        return []
+    candidates = []
+    for path in sorted(src_root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(src_root)
+        if path.name == "MEMORY.md" or "memory" in rel.parts[:-1]:
+            candidates.append(path)
+    if not candidates:
+        return []
+    covered = _head_covered_hashes(box, head_id, receipt)
+    uncarried = []
+    for path in candidates:
+        try:
+            digest = _sha(path)
+        except OSError as exc:
+            raise Refused("carry hash unreadable %s: %s" % (path, exc))
+        if digest.lower() not in covered:
+            uncarried.append((path, digest))
+    if not uncarried:
+        return []
+    # No head (stub duplicates e.g. dept-no-custom-teams): bytes stay safe in
+    # archived folder; carry copy goes to workspace r1-carry-orphan/<id>/ with
+    # NO extraPath registration (no head to register on). Still hash-verified.
+    orphan = not head_id
+    ws = _head_workspace(box, head_id) if head_id else (Path(box.root) / "workspace")
+    if ws is None:
+        raise Refused("zero-loss carry: head %s workspace missing for %s; "
+                      "%d uncarried file(s), refusing move"
+                      % (head_id, agent_id, len(uncarried)))
+    carried = []
+    for path, digest in uncarried:
+        rel = path.relative_to(src_root)
+        dst = (ws / "r1-carry-orphan" / agent_id / rel) if orphan else (ws / "r1-carry" / agent_id / rel)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(path), str(dst))
+        except OSError as exc:
+            raise Refused("zero-loss carry failed %s -> %s: %s; refusing move"
+                          % (path, dst, exc))
+        try:
+            now = _sha(dst)
+        except OSError as exc:
+            raise Refused("zero-loss carry verify unreadable %s: %s; refusing move"
+                          % (dst, exc))
+        if now.lower() != digest.lower():
+            raise Refused("zero-loss carry hash mismatch %s -> %s (%s != %s); "
+                          "refusing move" % (path, dst, now, digest))
+        if not orphan:
+            _register_extra_path(box, head_id, dst)
+        carried.append({"src": str(path), "dst": str(dst), "sha256": digest})
+    return carried
+
+
+def _folder_lease_live(box, agent_id):
+    """True if agent_database_leases has a live row for id (state DB).
+    Absent table/DB = no lease evidence (False). Unreadable DB = True (fail-closed)."""
+    import sqlite3
+    db = _journal_db(box)
+    if not db.is_file():
+        return False
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        try:
+            has = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                              "AND name='agent_database_leases'").fetchone()[0]
+            if not has:
+                return False
+            cols = [r[1] for r in con.execute("PRAGMA table_info(agent_database_leases)")]
+            key = "agent_id" if "agent_id" in cols else (cols[0] if cols else None)
+            if not key:
+                return True
+            row = con.execute(
+                "SELECT COUNT(*) FROM agent_database_leases WHERE lower(%s)=?" % key,
+                (str(agent_id).lower(),)).fetchone()
+            return bool(row and row[0])
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _archive_precondition(box, agent_id):
+    """(ok, reason). Fail-loud preconditions for a folder move."""
+    aid = str(agent_id)
+    if aid.lower() in {str(x).lower() for x in _live_ids(box.maybe_cfg())}:
+        return False, "still on config roster: %s" % aid
+    gw = _gateway_agents()
+    if gw is not None and aid in gw:
+        return False, "still on gateway agents.list: %s" % aid
+    if gw is None and _openclaw():
+        # gateway read failed but binary exists: fail closed, never guess
+        return False, "gateway agents.list unreadable; refusing move: %s" % aid
+    if _folder_lease_live(box, aid):
+        return False, "live agent_database_leases row: %s" % aid
+    active, unreadable = _active_recently({aid})
+    if unreadable:
+        return False, "sessions unreadable; activity unknown: %s" % aid
+    if aid in active:
+        return False, "agent active in last 15 minutes: %s" % aid
+    return True, ""
+
+
+def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     """MOVE agents/<id> -> agents-retired/<id> (rename only, bytes intact).
 
-    Returns a {id, from, to, stamp} record, or None when there is nothing
-    safe to move (folder absent, symlink, unshaped, or the id is live /
-    kept-by-name / forbidden). A taken destination gets a numeric suffix;
-    nothing is ever overwritten or deleted.
+    Zero-loss carry runs BEFORE move. Preconditions fail loud (Refused).
+    Returns {id, from, to, stamp, carried:[...]} or None when nothing
+    shaped to move (absent/symlink/unshaped). Live/kept ids refused loudly.
+    A taken destination gets numeric suffix; nothing overwritten/deleted.
     """
-    if str(agent_id).lower() in _protected_folder_ids(box):
-        return None
-    src = Path(box.agents) / agent_id
+    aid = str(agent_id)
+    if aid.lower() in _protected_folder_ids(box):
+        raise Refused("archive refused, id is live/kept: %s" % aid)
+    src = Path(box.agents) / aid
     if not _folder_shaped(src):
         return None
-    dest = Path(box.agents_retired) / agent_id
+    ok, why = _archive_precondition(box, aid)
+    if not ok:
+        raise Refused("archive precondition failed for %s: %s" % (aid, why))
+    head = head_id or _head_id_for_retired(box, aid, receipt)
+    carried = _carry_retired_memory(box, aid, head, receipt)
+    dest = Path(box.agents_retired) / aid
     suffix = 2
     while dest.exists() or dest.is_symlink():
-        dest = Path(box.agents_retired) / ("%s-%d" % (agent_id, suffix))
+        dest = Path(box.agents_retired) / ("%s-%d" % (aid, suffix))
         suffix += 1
     _move_folder(src, dest)
-    return {"id": agent_id, "from": str(src), "to": str(dest),
-            "stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {"id": aid, "from": str(src), "to": str(dest),
+            "stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "carried": carried}
 
 
 def _restore_archived_folder(box, agent_id, archived_to):
@@ -2156,20 +2390,22 @@ def _annotate_archived(receipt, records):
             row["archived_from"] = rec["from"]
             row["archived_to"] = rec["to"]
             row["archived_stamp"] = rec["stamp"]
+            if rec.get("carried"):
+                row["archived_carried"] = rec["carried"]
 
 
 def _catchup_retired_folders(box, receipt=None):
-    """One-time catch-up for already-converted boxes (R1 req 2).
+    """One-time catch-up for already-converted boxes (R1).
 
-    Scans agents/ against the live roster; shaped folders not on the roster
-    move to agents-retired/<id>/ after the same gateway-view scrub as a fold
-    (.bak/.last-good + deletion journal, together, before any move).
-    Unshaped entries and symlinks (e.g. a stray "agents" folder) are left
-    in place and named in the receipt. Idempotent: a second run moves 0.
-    Returns the moved records.
-    """
+    Scans agents/ against live roster; shaped non-roster folders: zero-loss
+    carry, gateway-view scrub (.bak/.last-good + journal BEFORE any move),
+    then whole-folder MOVE to agents-retired/<id>/. Dangling symlink
+    agents/agents -> ~/.clawdbot (target absent) REMOVED (link only, named
+    in receipt); live-target symlink left. Unshaped dirs left + named.
+    Idempotent: second run moves 0. Raises Refused/Failed loud on refusal;
+    no partial move for refused id. Returns moved records."""
     pending = _pending_retired_folders(box)
-    moved, left = [], []
+    moved, left, removed_links = [], [], []
     protected = _protected_folder_ids(box)
     try:
         entries = sorted(Path(box.agents).iterdir(), key=lambda q: q.name)
@@ -2178,42 +2414,62 @@ def _catchup_retired_folders(box, receipt=None):
     for path in entries:
         if path.name.lower() in protected or _folder_shaped(path):
             continue
+        # dangling symlink: unlink link only when target absent, record it
+        if path.is_symlink() and not path.exists():
+            try:
+                target = os.readlink(str(path))
+            except OSError:
+                target = ""
+            path.unlink()
+            removed_links.append({"link": str(path), "target": target,
+                                  "note": "dangling symlink removed by R1 catch-up"})
+            print("%s removed dangling symlink %s -> %s" % (P, path, target))
+            continue
         left.append(path.name)
     if pending:
         _scrub_retired_from_backups(box, pending)
         _journal_clear(box, pending)
         for agent_id in pending:
-            rec = _archive_agent_folder(box, agent_id)
+            # per-id head from receipt row if present
+            head = None
+            src_receipt = receipt if isinstance(receipt, dict) else box.rc()
+            for row in (src_receipt.get("retired") or []) if isinstance(src_receipt, dict) else ():
+                if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+                    head = str(row.get("head") or "") or None
+                    break
+            rec = _archive_agent_folder(box, agent_id, head_id=head, receipt=src_receipt)
             if rec:
                 moved.append(rec)
-                print("%s archived retired folder %s -> %s"
-                      % (P, rec["from"], rec["to"]))
+                print("%s archived retired folder %s -> %s (%d carried)"
+                      % (P, rec["from"], rec["to"], len(rec.get("carried") or ())))
         for name in left:
             print("%s left non-agent folder in agents/: %s" % (P, name))
     if receipt is not None and moved:
         _annotate_archived(receipt, moved)
-    # Cumulative: a later no-op run must not erase the undo record of the
-    # folders an earlier run moved (they are still archived, still undoable).
     _prev = _json(Path(box.retired_receipt))
     _cumulative = [r for r in (_prev.get("moved") or [])
                    if isinstance(r, dict) and r.get("id")
                    and Path(str(r.get("to") or "")).is_dir()]
     _known = {str(r.get("id")) for r in _cumulative}
     _cumulative += [r for r in moved if str(r["id"]) not in _known]
+    _prev_links = _prev.get("removed_dangling_symlinks") or []
     stamp = moved[0]["stamp"] if moved else (
         _prev.get("stamp")
         or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     _write_json(Path(box.retired_receipt), {
         "version": 1, "stamp": stamp, "moved": _cumulative,
         "moved_this_run": moved,
+        "removed_dangling_symlinks": (list(_prev_links) + removed_links),
+        "removed_dangling_symlinks_this_run": removed_links,
         "left_unshaped": left,
         "undo": "python3 core-company-convert.py --root %s "
                 "--unarchive-retired-folders" % box.root,
         "note": "Folder moves only; ids were already off the roster. Undo "
                 "moves folders back; it does not restore config entries "
-                "(use --rollback for entries/bindings/jobs)."}, sort_keys=True)
+                "(use --rollback for entries/bindings/jobs). Dangling "
+                "symlink removal is link-only and not undone by "
+                "--unarchive-retired-folders."}, sort_keys=True)
     return moved
-
 
 def do_unarchive_retired(box):
     """One-command undo for R1 folder moves: folders back, config untouched."""
@@ -3514,14 +3770,22 @@ def _fold_one(box, receipt, agent_id, head_id):
     _scrub_retired_from_backups(box, [agent_id])
     # R1: same atomic fold step -- move (never delete) the retired folder to
     # agents-retired/<id>/ so the app stops listing it, bytes intact.
-    _arc = _archive_agent_folder(box, agent_id)
+    try:
+        _arc = _archive_agent_folder(box, agent_id, head_id=head_id, receipt=receipt)
+    except Refused as exc:
+        row["done"] = False
+        row["archive_refused"] = str(exc)
+        flush_receipt(box, receipt)
+        return "failed", "%s archive refused: %s" % (agent_id, exc)
     if _arc:
         row["archived"] = _arc["to"]
         row["archived_from"] = _arc["from"]
         row["archived_to"] = _arc["to"]
         row["archived_stamp"] = _arc["stamp"]
-        print("%s archived retired folder %s -> %s"
-              % (P, _arc["from"], _arc["to"]))
+        if _arc.get("carried"):
+            row["archived_carried"] = _arc["carried"]
+        print("%s archived retired folder %s -> %s (%d carried)"
+              % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
@@ -4398,12 +4662,25 @@ def do_status(box, as_json=False):
     return EXIT.get(word, 0)
 
 
+def do_catchup_retired(box):
+    """R1 catch-up entry: carry+move leftover retired folders, link removal."""
+    try:
+        receipt = box.rc()
+        moved = _catchup_retired_folders(box, receipt if receipt else None)
+        if receipt and moved:
+            flush_receipt(box, receipt)
+    except Refused as exc:
+        return _emit(box, "failed", reason="retired-folder catch-up refused: %s" % exc)
+    return _emit(box, "consolidated" if not _pending_retired_folders(box) else "work",
+                 reason="retired folders archived: %d" % len(moved))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="CORE-09 core company converter")
     parser.add_argument("--root", help="OpenClaw root (default: /data/.openclaw or ~/.openclaw)")
     parser.add_argument("--apply", action="store_true", help="write; without it, plan only")
     parser.add_argument("--check", action="store_true", help="alias of the read-only plan")
-    parser.add_argument("--phase", choices=("convert", "add", "retire"), default="convert")
+    parser.add_argument("--phase", choices=("convert", "add", "retire", "catchup-retired"), default="convert")
     parser.add_argument("--only", help="with --phase retire or --rollback: one agent id")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--remove-heads", action="store_true",
@@ -4434,6 +4711,8 @@ def main(argv=None):
             return do_status(box, args.json)
         if not args.apply:
             return do_check(box, args.json)
+        if args.phase == "catchup-retired":
+            return do_catchup_retired(box)
         if args.phase == "add":
             return do_add(box)
         if args.phase == "retire":
