@@ -7323,10 +7323,13 @@ oc_convert_core_company() {
   case "$word" in
     consolidated|not-applicable|added|retired)
       # Nothing to do (or a canary phase already did its job). A non-zero exit
-      # that this word does not explain is a warning, never silently accepted.
+      # that this word does not explain is recorded failed (spec 3.0: word/exit
+      # disagree -> failed), mirroring the apply branch below; the status word
+      # is remapped so the CANARY-R6-M3 latch at the call site can see it.
       if [ "$rc" -ne 0 ]; then
-        oc_run_warn core-company "$word" "plan exit rc=$rc (word expects 0)"
-        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- roll continues" >&2
+        oc_run_warn core-company "failed" "plan STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- recorded failed; roll continues" >&2
+        _OC_CC_STATUS="failed"
       else
         echo "  [core-company] ${word}"
       fi
@@ -7346,10 +7349,13 @@ oc_convert_core_company() {
       return 0 ;;
     *)
       # Spec 3.0: "A missing or unknown word is failed." The unknown word is
-      # named in the detail; the recorded word is the contract's word.
+      # named in the detail; the recorded word is the contract's word. Remap
+      # _OC_CC_STATUS too (CANARY-R6-M3): the literal unknown word must never
+      # survive as the recorded status, even though the latch is default-deny.
       oc_run_warn core-company "failed" "unknown word '$word' rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] plan reported STATUS=$word rc=$rc -- nothing applied; roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed"
       return 0 ;;
   esac
 
@@ -7387,9 +7393,12 @@ oc_convert_core_company() {
     retired)
       echo "  [core-company] ${phase}: retired (live=${_OC_CC_LIVE:-?})" ;;
     *)
+      # Unknown apply word (or a known failure word): recorded failed, and the
+      # status remapped like the plan branch (CANARY-R6-M3).
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
-      printf '%s\n' "$out" | sed 's/^/    /' >&2 ;;
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed" ;;
   esac
   return 0
 }
@@ -15567,10 +15576,18 @@ except Exception:
   # oc_convert_core_company records refusals only as warnings and always
   # returns 0 ("roll continues"); without this latch the roll saw updater_rc=0
   # and reported `updated` while the converter had FAILED (Monique canary5
-  # pass 1: STATUS=failed rc=4, receipt completed=false). Only run words count:
-  # never-ran ("" / not-run: off mode, no python3, missing tool) stays unlatched.
+  # pass 1: STATUS=failed rc=4, receipt completed=false). Default-deny
+  # (round 1, QC): latch UNLESS the word is a clean success
+  # (consolidated|not-applicable|added|retired) or the convert never ran
+  # ("" / not-run: off mode, no python3, missing tool). An unknown word is
+  # spec 3.0 "recorded as failed", so it latches here too -- an allowlist of
+  # failure words let bogusword escape to a false `updated`.
   case "${_OC_CC_STATUS:-}" in
-    failed|refused|retire-pending|work)
+    consolidated|not-applicable|added|retired|"")
+      ;;
+    not-run)
+      ;;
+    *)
       _CC_CONVERT_FATAL="yes"
       _CC_CONVERT_DETAIL="core-company convert STATUS=${_OC_CC_STATUS} (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?}); box NOT consolidated -- see the converter receipt (.core-company-convert.receipt.json) and the run record warnings"
       echo "  ⚠ [core-company] conversion NOT complete (STATUS=${_OC_CC_STATUS}) -- this run will NOT report success (exit 2 at the final verdict)" >&2

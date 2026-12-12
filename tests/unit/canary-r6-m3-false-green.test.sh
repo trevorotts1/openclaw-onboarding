@@ -17,6 +17,14 @@
 # The roll then records needs-fix naming the converter failure. Success
 # words and never-ran (off mode / missing converter / no python3) do not latch.
 #
+# Round 1 (QC FAIL, same class): the latch was an allowlist of failure words
+# (failed|refused|retire-pending|work), so an unknown STATUS word -- which
+# the frozen contract records as failed -- and a plan-path word/exit
+# disagreement (plan STATUS=consolidated rc=4, remapped only on the apply
+# path) escaped to a false `updated`. The latch is now default-deny: it
+# fires on every ran word that is not consolidated|not-applicable|added|
+# retired or never-ran (""|not-run). Frozen-word outcomes are unchanged.
+#
 # This test sources the REAL oc_convert_core_company / oc_run_warn /
 # oc_run_record_write plus the REAL latch case block and the REAL final
 # verdict block out of update-skills.sh, driven by a scripted converter.
@@ -139,12 +147,81 @@ OUT="$(run_case full FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD=failed FAKE_APPLY_
   && ok "work -> apply failed latches to rc=2" || bad "work->failed latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
 
 # ---- success words never latch --------------------------------------------
-for word in consolidated not-applicable; do
+for word in consolidated not-applicable added retired; do
   : > "$T/fake.log"
   OUT="$(run_case full FAKE_WORD="$word" FAKE_RC=0)"
   [ "$(latch_of "$OUT")" = "no" ] && [ "$(final_rc_of "$OUT")" = "0" ] \
     && ok "$word does not latch (rc 0, updated as today)" || bad "$word latched wrongly: latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
 done
+
+# ---- work that never applied (apply rc=1, no STATUS) latches --------------
+: > "$T/fake.log"
+OUT="$(run_case full FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD= FAKE_APPLY_RC=1)"
+[ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+  && ok "work -> apply failed (empty word) latches to rc=2" || bad "work->apply-empty latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+
+# ---- ROUND 1 (QC FAIL, same false-green class): unknown word latches ------
+# Frozen contract (core-company-updater-contract header): an unknown STATUS
+# word is recorded as failed. Round 0 latched only failed|refused|
+# retire-pending|work, so STATUS=bogusword rc=0 escaped the latch and the
+# roll reported `updated`. The latch is now default-deny: it fires on every
+# ran word that is not a clean success. Both entry points are covered:
+# plan (bogusword, no apply) and apply (work -> bogusword). The recorded
+# status word must also be failed, never the literal unknown word.
+: > "$T/fake.log"
+OUT="$(run_case full FAKE_WORD=bogusword FAKE_RC=0)"
+[ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+  && ok "unknown plan word bogusword latches to rc=2 (was: false updated)" \
+  || bad "unknown plan word latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+[ "$(rec_cc)" = "failed" ] && ok "unknown plan word: run record carries coreCompany=failed (not the literal word)" \
+  || bad "unknown plan word: run record coreCompany='$(rec_cc)'"
+grep -q 'conversion NOT complete' <<<"$OUT" && ok "unknown plan word: named at the call site" \
+  || bad "unknown plan word: call-site message missing"
+
+: > "$T/fake.log"
+OUT="$(run_case full FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD=bogusword FAKE_APPLY_RC=0)"
+[ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+  && ok "unknown apply word bogusword latches to rc=2 (was: false updated)" \
+  || bad "unknown apply word latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+[ "$(rec_cc)" = "failed" ] && ok "unknown apply word: run record carries coreCompany=failed (not the literal word)" \
+  || bad "unknown apply word: run record coreCompany='$(rec_cc)'"
+
+# ---- ROUND 1 (QC FAIL): plan consolidated with a disagreeing exit latches -
+# Frozen contract: a word its exit code does not explain (consolidated,
+# exit 4) is recorded as failed. Round 0 remapped that case only on the
+# apply path; the plan path kept STATUS=consolidated and never latched, so
+# the roll reported `updated`. Both plan success words are covered, plus
+# the apply path (already remapped in round 0, locked here byte-identical).
+for pair in "consolidated 4" "not-applicable 4"; do
+  set -- $pair
+  : > "$T/fake.log"
+  OUT="$(run_case full FAKE_WORD="$1" FAKE_RC="$2")"
+  [ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+    && ok "plan $1 with exit $2 (word/exit disagree) latches to rc=2 (was: false updated)" \
+    || bad "plan $1 rc$2 latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+  [ "$(rec_cc)" = "failed" ] && ok "plan $1 rc$2: run record carries coreCompany=failed" \
+    || bad "plan $1 rc$2: run record coreCompany='$(rec_cc)'"
+done
+
+: > "$T/fake.log"
+OUT="$(run_case full FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD=consolidated FAKE_APPLY_RC=4)"
+[ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+  && ok "apply consolidated with exit 4 latches to rc=2 (round-0 behavior, unchanged)" \
+  || bad "apply consolidated rc4 latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+[ "$(rec_cc)" = "failed" ] && ok "apply consolidated rc4: run record carries coreCompany=failed" \
+  || bad "apply consolidated rc4: run record coreCompany='$(rec_cc)'"
+
+# ---- ROUND 1: work with a disagreeing plan exit latches --------------------
+# word=work expects exit 1; exit 2 means nothing was applied and no later
+# status exists. The word stays `work` (the round-0 latch already fired on
+# it); default-deny must keep it latched.
+: > "$T/fake.log"
+OUT="$(run_case full FAKE_WORD=work FAKE_RC=2 FAKE_APPLY_WORD=consolidated FAKE_APPLY_RC=0)"
+[ "$(latch_of "$OUT")" = "yes" ] && [ "$(final_rc_of "$OUT")" = "2" ] \
+  && ok "work with plan exit 2 (never applied) latches to rc=2" \
+  || bad "work rc2 latch='$(latch_of "$OUT")' rc=$(final_rc_of "$OUT")"
+grep -q -- '--apply' "$T/fake.log" && bad "work rc2: apply ran when the plan exit refused it" \
+  || ok "work rc2: apply never ran"
 
 # ---- work -> apply consolidated never latches -----------------------------
 : > "$T/fake.log"
