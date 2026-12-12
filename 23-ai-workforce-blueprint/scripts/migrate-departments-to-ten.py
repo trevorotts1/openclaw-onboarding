@@ -1535,6 +1535,8 @@ def probe_reindex_command(template=None):
     template = template or DEFAULT_REINDEX_CMD
     if template != DEFAULT_REINDEX_CMD:
         return True, "caller-supplied"
+    if _reindex_skip_reason():
+        return False, _reindex_skip_reason()
     parts = shlex.split(template)
     executable = parts[0] if parts else "openclaw"
     if shutil.which(executable) is None:
@@ -1551,9 +1553,44 @@ def probe_reindex_command(template=None):
     return True, "probed"
 
 
+def _reindex_skip_reason():
+    """K1: why this pinned run must SKIP the default re-index, or "" to run it.
+
+    When a box root was GIVEN (OPENCLAW_ROOT / OC_ROOT / OC_CONFIG) and that
+    root's bound home is NOT the process home, the default
+    ``openclaw memory index --force`` carries no path/config binding: run
+    bare it indexes the LIVE home's store, never the given copy. So a
+    default-template re-index is skipped loudly (the caller records
+    reindexPending) unless the caller supplied its own command/template.
+    Unpinned live runs are unchanged.
+    """
+    given = _given_oc_root()
+    if not given:
+        return ""
+    try:
+        bound_real = os.path.realpath(str(_bound_home()))
+        home_real = os.path.realpath(str(Path.home()))
+    except OSError:
+        return ""
+    if bound_real == home_real:
+        return ""
+    return ("re-index SKIPPED: box root pin %s (bound home %s differs from "
+            "process HOME %s) with default command %r, which has no "
+            "path/config binding and would index the live home's store; "
+            "pass a copy-bound --reindex-cmd or re-run unpinned against "
+            "the live box to index" % (given, bound_real, home_real,
+                                      DEFAULT_REINDEX_CMD))
+
+
 def run_reindex_once(template=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, path=None):
     """Run the re-index ONCE, under one overall deadline. Returns (rc, reason)."""
-    parts = [p.replace("{path}", str(path)) for p in shlex.split(template or DEFAULT_REINDEX_CMD)]
+    template = template or DEFAULT_REINDEX_CMD
+    if template == DEFAULT_REINDEX_CMD:
+        skip = _reindex_skip_reason()
+        if skip:
+            print("  [departments] %s" % skip, file=sys.stderr)
+            return 127, skip
+    parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
     try:
         completed = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
         return completed.returncode, None

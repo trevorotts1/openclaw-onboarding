@@ -8277,9 +8277,15 @@ main() {
                       "$SKILLS_DIR/shared-utils/resolve-oc-root.sh"; do
         if [ -f "$_fd_cand" ]; then source "$_fd_cand"; break; fi
       done
+      # K1: capture a caller GIVEN pin BEFORE the resolver runs. The resolver
+      # only honours an existing-directory pin; a pin naming a copy root that
+      # is not a dir yet, or OC_CONFIG-only, must not silently widen to the
+      # live $HOME/.openclaw for the 999/frontdoor steps below.
+      _FD_GIVEN_PIN="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
       declare -F resolve_oc_root >/dev/null 2>&1 && OC_ROOT="$(resolve_oc_root)" || true
       OC_ROOT="${OC_ROOT:-$HOME/.openclaw}"; [ -d "/data/.openclaw" ] && OC_ROOT="/data/.openclaw"
       export OPENCLAW_ROOT="$OC_ROOT"
+      [ -n "${_FD_GIVEN_PIN:-}" ] && export OPENCLAW_ROOT="$_FD_GIVEN_PIN" OC_ROOT="$_FD_GIVEN_PIN" OC_CONFIG="$_FD_GIVEN_PIN"
       source "$_FRONTDOOR_LIB"
       # 999-setup first where it is already installed: the same guard-fenced
       # refresh the roll's runner performs (pull --ff-only in a checkout whose
@@ -8294,22 +8300,43 @@ main() {
       # ~/.claude-nine on this roll. Mac boxes only. A missing script, checkout or ~/.claude-nine is a
       # logged no-op; nothing here can fail the roll. One PASS/FAIL line is printed.
       if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        # K1: bound home for the 999 full-read-guard block. When a box root
+        # pin was given and its bound home differs from $HOME (including a
+        # HOME retarget by frontdoor_update_999 above), search + --root
+        # follow the bound home, never the live $HOME/.claude-nine.
+        _FRG_HOME="$HOME"
+        _FRG_PIN="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+        if [ -n "$_FRG_PIN" ]; then
+          case "$_FRG_PIN" in
+            */.openclaw) _FRG_HOME="$(dirname "$_FRG_PIN")" ;;
+            *) _FRG_HOME="$_FRG_PIN" ;;
+          esac
+          _FRG_HOME_R="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_FRG_HOME" 2>/dev/null)" \
+            && [ -n "$_FRG_HOME_R" ] || _FRG_HOME_R="$_FRG_HOME"
+          _FRG_PROC_R="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" \
+            && [ -n "$_FRG_PROC_R" ] || _FRG_PROC_R="$HOME"
+          if [ "$_FRG_HOME_R" != "$_FRG_PROC_R" ]; then
+            echo "full-read-guard (999): box root pin $_FRG_PIN (bound home $_FRG_HOME) — targeting $_FRG_HOME/.claude-nine, not live $HOME/.claude-nine"
+          else
+            _FRG_HOME="$HOME"
+          fi
+        fi
         _FRG_999_SCRIPT=""
-        for _frg_c in "$HOME/999-setup" "$HOME/Documents/999-setup" "$HOME/999-setup-clean" "$HOME/.claude-nine/../999-setup"; do
+        for _frg_c in "$_FRG_HOME/999-setup" "$_FRG_HOME/Documents/999-setup" "$_FRG_HOME/999-setup-clean" "$_FRG_HOME/.claude-nine/../999-setup"; do
           if [ -f "$_frg_c/.claude/skills/hook-skill/scripts/macos/install.sh" ]; then
             _FRG_999_SCRIPT="$_frg_c/.claude/skills/hook-skill/scripts/macos/install.sh"; break
           fi
         done
         if [ -z "$_FRG_999_SCRIPT" ]; then
           echo "full-read-guard (999): no-op, 999 checkout has no hook-skill/scripts/macos/install.sh"
-        elif [ ! -d "$HOME/.claude-nine" ]; then
-          echo "full-read-guard (999): no-op, $HOME/.claude-nine does not exist on this box"
-        elif bash "$_FRG_999_SCRIPT" --only full-read-guard --root "$HOME/.claude-nine" >>"$LOG_FILE" 2>&1; then
-          echo "full-read-guard (999): PASS installed into $HOME/.claude-nine"
+        elif [ ! -d "$_FRG_HOME/.claude-nine" ]; then
+          echo "full-read-guard (999): no-op, $_FRG_HOME/.claude-nine does not exist on this box"
+        elif bash "$_FRG_999_SCRIPT" --only full-read-guard --root "$_FRG_HOME/.claude-nine" >>"$LOG_FILE" 2>&1; then
+          echo "full-read-guard (999): PASS installed into $_FRG_HOME/.claude-nine"
         else
           echo "full-read-guard (999): FAIL installer returned non-zero (advisory, roll continues; see $LOG_FILE)"
         fi
-        unset _FRG_999_SCRIPT _frg_c
+        unset _FRG_999_SCRIPT _frg_c _FRG_HOME _FRG_PIN _FRG_HOME_R _FRG_PROC_R
       fi
       if frontdoor_run_stage "$_FRONTDOOR_STAGE_PY"; then
         case "$FRONTDOOR_STATUS" in
