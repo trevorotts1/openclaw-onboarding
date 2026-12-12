@@ -382,9 +382,12 @@ def _pinned_db_mismatch(before):
     """
     cc = (before or {}).get("cc") or {}
     pinned = cc.get("db_path")
+    status, directory, db = cc_status()
+    # ponytail: no CC on box (absent both at snapshot and now) = listed-not-failed path in checks, never UNREAD here. Upgrade: pin check only when CC exists.
+    if status == "absent" and not pinned:
+        return None
     if not pinned:
         return "cc_db_path_missing: snapshot records no Command Center DB path"
-    status, directory, db = cc_status()
     if status != "ok" or db is None:
         return "cc_db_path_missing: Command Center DB unread now"
     try:
