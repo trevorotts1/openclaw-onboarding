@@ -8,6 +8,7 @@
     core-company-convert.py [--root DIR] --apply --phase retire [--only ID]
     core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
+    core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
 
 The last line of standard output, in every mode::
 
@@ -141,6 +142,8 @@ class Box:
         self.agents = self.root / "agents"
         self.state = self.root / "workspace" / ".workforce-build-state.json"
         self.receipt = self.root / "workspace" / ".core-company-convert.receipt.json"
+        self.agents_retired = self.root / "agents-retired"
+        self.retired_receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
 
     def cfg(self):
         return load_config_strict(self.config)
@@ -2064,6 +2067,179 @@ def _journal_finish_retirement(box, agent_id):
     return bool(hit), "journal row cleared for %s" % agent_id if hit else ""
 
 
+# R1 (retired folders): a retired agent's folder is MOVED, never deleted, to
+# <root>/agents-retired/<id>/ in the same fold step that takes the id out of
+# every gateway view (openclaw.json via agents.delete, .bak/.last-good via
+# _scrub_retired_from_backups, deletion journal via _journal_clear). The
+# gateway re-registers agent_databases rows from disk at startup, so once the
+# folder is out of agents/ the stale rows drop on the next start.
+def _folder_shaped(path):
+    """True only for a clearly agent-shaped folder: a real directory (never a
+    symlink) holding an ``agent/`` subdir or an agent sqlite. Strays are left
+    alone and warned about, never guessed at."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_dir():
+        return False
+    return (path / "agent").is_dir() or (path / "openclaw-agent.sqlite").is_file()
+
+
+def _protected_folder_ids(box):
+    live = {str(x).lower() for x in _live_ids(box.maybe_cfg())}
+    return live | {str(x).lower() for x in
+                   set(KEPT_THREE) | {CEO_ID, DESK_AGENT, GENERAL_ID}}
+
+
+def _move_folder(src, dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.rename(str(src), str(dst))
+    except OSError:  # cross-device (paranoia; same root is one volume)
+        shutil.move(str(src), str(dst))
+
+
+def _archive_agent_folder(box, agent_id):
+    """MOVE agents/<id> -> agents-retired/<id> (rename only, bytes intact).
+
+    Returns a {id, from, to, stamp} record, or None when there is nothing
+    safe to move (folder absent, symlink, unshaped, or the id is live /
+    kept-by-name / forbidden). A taken destination gets a numeric suffix;
+    nothing is ever overwritten or deleted.
+    """
+    if str(agent_id).lower() in _protected_folder_ids(box):
+        return None
+    src = Path(box.agents) / agent_id
+    if not _folder_shaped(src):
+        return None
+    dest = Path(box.agents_retired) / agent_id
+    suffix = 2
+    while dest.exists() or dest.is_symlink():
+        dest = Path(box.agents_retired) / ("%s-%d" % (agent_id, suffix))
+        suffix += 1
+    _move_folder(src, dest)
+    return {"id": agent_id, "from": str(src), "to": str(dest),
+            "stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+def _restore_archived_folder(box, agent_id, archived_to):
+    """Move an archived folder back to agents/<id> if that path is free."""
+    if not archived_to or str(agent_id).lower() in _protected_folder_ids(box):
+        return False
+    archived = Path(str(archived_to))
+    orig = Path(box.agents) / agent_id
+    if archived.is_symlink() or not archived.is_dir() or orig.exists():
+        return False
+    _move_folder(archived, orig)
+    return True
+
+
+def _pending_retired_folders(box):
+    """Shaped agents/ folders whose id is not on the live roster (read-only)."""
+    protected = _protected_folder_ids(box)
+    pending = []
+    try:
+        names = sorted(p.name for p in Path(box.agents).iterdir())
+    except OSError:
+        return pending
+    for name in names:
+        if name.lower() not in protected and _folder_shaped(Path(box.agents) / name):
+            pending.append(name)
+    return pending
+
+
+def _annotate_archived(receipt, records):
+    rows = {str(r.get("id")): r for r in (receipt.get("retired") or [])
+            if isinstance(r, dict) and r.get("id")}
+    for rec in records:
+        row = rows.get(rec["id"])
+        if row is not None:
+            row["archived"] = rec["to"]
+            row["archived_from"] = rec["from"]
+            row["archived_to"] = rec["to"]
+            row["archived_stamp"] = rec["stamp"]
+
+
+def _catchup_retired_folders(box, receipt=None):
+    """One-time catch-up for already-converted boxes (R1 req 2).
+
+    Scans agents/ against the live roster; shaped folders not on the roster
+    move to agents-retired/<id>/ after the same gateway-view scrub as a fold
+    (.bak/.last-good + deletion journal, together, before any move).
+    Unshaped entries and symlinks (e.g. a stray "agents" folder) are left
+    in place and named in the receipt. Idempotent: a second run moves 0.
+    Returns the moved records.
+    """
+    pending = _pending_retired_folders(box)
+    moved, left = [], []
+    protected = _protected_folder_ids(box)
+    try:
+        entries = sorted(Path(box.agents).iterdir(), key=lambda q: q.name)
+    except OSError:
+        entries = []
+    for path in entries:
+        if path.name.lower() in protected or _folder_shaped(path):
+            continue
+        left.append(path.name)
+    if pending:
+        _scrub_retired_from_backups(box, pending)
+        _journal_clear(box, pending)
+        for agent_id in pending:
+            rec = _archive_agent_folder(box, agent_id)
+            if rec:
+                moved.append(rec)
+                print("%s archived retired folder %s -> %s"
+                      % (P, rec["from"], rec["to"]))
+        for name in left:
+            print("%s left non-agent folder in agents/: %s" % (P, name))
+    if receipt is not None and moved:
+        _annotate_archived(receipt, moved)
+    # Cumulative: a later no-op run must not erase the undo record of the
+    # folders an earlier run moved (they are still archived, still undoable).
+    _prev = _json(Path(box.retired_receipt))
+    _cumulative = [r for r in (_prev.get("moved") or [])
+                   if isinstance(r, dict) and r.get("id")
+                   and Path(str(r.get("to") or "")).is_dir()]
+    _known = {str(r.get("id")) for r in _cumulative}
+    _cumulative += [r for r in moved if str(r["id"]) not in _known]
+    stamp = moved[0]["stamp"] if moved else (
+        _prev.get("stamp")
+        or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    _write_json(Path(box.retired_receipt), {
+        "version": 1, "stamp": stamp, "moved": _cumulative,
+        "moved_this_run": moved,
+        "left_unshaped": left,
+        "undo": "python3 core-company-convert.py --root %s "
+                "--unarchive-retired-folders" % box.root,
+        "note": "Folder moves only; ids were already off the roster. Undo "
+                "moves folders back; it does not restore config entries "
+                "(use --rollback for entries/bindings/jobs)."}, sort_keys=True)
+    return moved
+
+
+def do_unarchive_retired(box):
+    """One-command undo for R1 folder moves: folders back, config untouched."""
+    records = list(_json(Path(box.retired_receipt)).get("moved") or [])
+    known = {str(r.get("id")) for r in records if isinstance(r, dict)}
+    for row in box.rc().get("retired") or []:
+        if isinstance(row, dict) and row.get("archived_to") \
+                and str(row.get("id")) not in known:
+            records.append({"id": row.get("id"), "from": row.get("archived_from"),
+                            "to": row.get("archived_to")})
+    restored = []
+    for rec in records:
+        if not isinstance(rec, dict) or not rec.get("id"):
+            continue
+        if _restore_archived_folder(box, str(rec["id"]), rec.get("to")):
+            restored.append(str(rec["id"]))
+    for agent_id in restored:
+        print("%s restored folder agents/%s from agents-retired/"
+              % (P, agent_id))
+    if restored:
+        print("%s note: config entries were NOT restored; "
+              "--rollback restores entries, bindings and jobs" % P)
+    return _emit(box, "work", reason="retired folders restored: %d; "
+                 "config entries unchanged (use --rollback)" % len(restored))
+
+
 def _repair_retiring_for_live(box):
     """Clear journal rows for agents the plan keeps configured.
 
@@ -2516,7 +2692,11 @@ def consolidated_now(box, plan=None):
         return False
     # C1R: a retired box still missing a custom folder in the workspace
     # tree is not done; the check must say work so the updater applies.
-    return not _pending_custom_workspace_links(box, state, plan=plan)
+    if _pending_custom_workspace_links(box, state, plan=plan):
+        return False
+    # R1: leftover retired folders are pending work too, so the roll's
+    # --apply runs the catch-up instead of skipping a "consolidated" box.
+    return not _pending_retired_folders(box)
 
 
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
@@ -2986,6 +3166,12 @@ def do_add(box):
             box.rc(), Path(departments_root(box, state)), box.agents)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
+        try:
+            _catchup_retired_folders(box)
+        except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+            return _emit(box, "failed",
+                         reason="retired-folder catch-up failed: %s" % exc,
+                         plan=plan)
         return _emit(box, "consolidated", plan=plan)
     adds, info = plan_add(box, state, plan)
     _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
@@ -3326,6 +3512,16 @@ def _fold_one(box, receipt, agent_id, head_id):
     # G4 (rerun3 items 4+7): same fold step, scrub the restorable copies so
     # a size-drop restore can never resurrect this deleted agent.
     _scrub_retired_from_backups(box, [agent_id])
+    # R1: same atomic fold step -- move (never delete) the retired folder to
+    # agents-retired/<id>/ so the app stops listing it, bytes intact.
+    _arc = _archive_agent_folder(box, agent_id)
+    if _arc:
+        row["archived"] = _arc["to"]
+        row["archived_from"] = _arc["from"]
+        row["archived_to"] = _arc["to"]
+        row["archived_stamp"] = _arc["stamp"]
+        print("%s archived retired folder %s -> %s"
+              % (P, _arc["from"], _arc["to"]))
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
@@ -3348,6 +3544,7 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _config_write(box, back)
     except (Failed, ValueError):
         return
+    _restore_archived_folder(box, agent_id, row.get("archived_to"))
     # F1: entry is live again; a leftover retiring row would crash-loop the
     # gateway on next start. Clear it (row-only) before jobs move back.
     try:
@@ -3467,6 +3664,17 @@ def do_convert(box):
             box.rc(), Path(departments_root(box, state)), box.agents)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
+        # R1 catch-up: consolidated_now refuses while shaped retired folders
+        # remain, so reaching here with leftovers means the roster check
+        # passed some other way (e.g. a direct apply); sweep them now.
+        try:
+            _swept = _catchup_retired_folders(box, _pre)
+            if _swept:
+                flush_receipt(box, _pre)
+        except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+            return _emit(box, "failed",
+                         reason="retired-folder catch-up failed: %s" % exc,
+                         plan=plan)
         return _emit(box, "consolidated", plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
@@ -3845,6 +4053,14 @@ def do_convert(box):
             and fold_supported and ok_heads and bool(expected_now)
             and set(live_now) == expected_now)
     if done:
+        try:
+            _catchup_retired_folders(box, receipt)
+        except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+            receipt["completed"] = False
+            flush_receipt(box, receipt)
+            return _emit(box, "failed",
+                         reason="retired-folder catch-up failed: %s" % exc,
+                         plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
@@ -4027,6 +4243,7 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
 
         _config_write(box, put)
+        _restore_archived_folder(box, agent_id, row.get("archived_to"))
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:
@@ -4192,6 +4409,8 @@ def main(argv=None):
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--unarchive-retired-folders", action="store_true",
+                        help="undo R1 folder moves (folders back; config untouched)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     box = Box(resolve_root(args.root))
@@ -4209,6 +4428,8 @@ def main(argv=None):
     try:
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
+        if args.unarchive_retired_folders:
+            return do_unarchive_retired(box)
         if args.status:
             return do_status(box, args.json)
         if not args.apply:
