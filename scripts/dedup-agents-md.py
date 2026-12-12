@@ -358,8 +358,15 @@ def rebuild(lines, preamble_end, blocks, removed):
 # ---------------------------------------------------------------------------
 
 def hygiene_counts(text: str):
+    # Fence-aware like parse_blocks: marker/BEGIN/END lines inside a fenced
+    # code block are payload text (examples), never counted here — the
+    # detector must count only what hygiene_fix (also fence-aware) removes.
+    lines = text.splitlines()
+    fenced = _fenced_line_flags([ln + "\n" for ln in lines])
     markers, begins, ends = {}, {}, {}
-    for ln in text.splitlines():
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            continue
         m = MARKER_RE.match(ln)
         if m:
             markers[m.group(1)] = markers.get(m.group(1), 0) + 1
@@ -376,18 +383,28 @@ def hygiene_counts(text: str):
 
 
 def hygiene_fix(text: str) -> str:
-    """Remove dup marker lines (keep first per token) + surplus orphan lines."""
+    """Remove dup marker lines (keep first per token) + surplus orphan lines.
+
+    Fence-aware: lines inside fenced code blocks pass through untouched and
+    do not consume the keep-first / keep-balanced slots."""
+    lines = text.splitlines(keepends=True)
+    fenced = _fenced_line_flags(lines)
     # surplus per BEGIN/END key: keep min(begins, ends) of each, drop extras (last ones)
     begins, ends = {}, {}
-    for ln in text.splitlines():
-        m = BEGIN_RE.match(ln)
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            continue
+        bare = ln.rstrip("\r\n")
+        m = BEGIN_RE.match(bare)
         if m: begins[(m.group(1), m.group(2))] = begins.get((m.group(1), m.group(2)), 0) + 1
-        m = END_RE.match(ln)
+        m = END_RE.match(bare)
         if m: ends[(m.group(1), m.group(2))] = ends.get((m.group(1), m.group(2)), 0) + 1
     keep_b = {k: min(begins.get(k, 0), ends.get(k, 0)) for k in set(begins) | set(ends)}
     keep_e = dict(keep_b)
     seen_m, seen_b, seen_e, out = set(), {}, {}, []
-    for ln in text.splitlines(keepends=True):
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            out.append(ln); continue
         bare = ln.rstrip("\r\n")
         m = MARKER_RE.match(bare)
         if m:
@@ -520,11 +537,22 @@ def main(argv=None) -> int:
     near_dup_count = len(near_dup_headings)
 
     _rebuilt = rebuild(lines, preamble_end, blocks, removed)
-    output_text = _rebuilt if blocks_removed_total else hygiene_fix(_rebuilt)  # ponytail: hygiene-fix only with no block collapse, else balance guard owns refusal
+    # Hygiene runs in the SAME pass as the block collapse: a file with both an
+    # exact-dup block and a duplicate marker line was left detector-dirty by
+    # one --apply (needs a second run to clean). ORDER MATTERS: the balance
+    # guard below adjudicates the block collapse on _rebuilt FIRST (exactly
+    # as before hygiene existed). Adjudicating the hygiene output instead
+    # would let hygiene_fix camouflage a worsening collapse — it strips the
+    # surplus orphan END the collapse leaves behind, so a destroyed LAST
+    # BEGIN (re-append accretion bug) would sail through as "balanced"
+    # (1B/3E -> collapse 0B/1E -> hygiene 0B/0E). So: collapse adjudicated on
+    # _rebuilt; hygiene applied to the SAME rebuilt text only after the
+    # guard passes, and only re-checked to still not worsen skew.
+    output_text = hygiene_fix(_rebuilt)
     after_bytes = len(output_text.encode("utf-8", errors="surrogateescape"))
     saved = before_bytes - after_bytes
     after_chars = len(output_text)
-    _hyg_removed = saved > 0 and blocks_removed_total == 0
+    _hyg_removed = saved > 0
 
     print(f"[dedup-agents-md] file: {path} (resolved_from={resolved_from})")
     print(f"[dedup-agents-md] headings found: {len(blocks)}")
@@ -560,7 +588,14 @@ def main(argv=None) -> int:
     if blocks_removed_total == 0 and _hyg_removed and not apply_mode:
         print(
             f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
-            f"blocks_removed=0 near_dups={near_dup_count} — DRY-RUN (hygiene-only fix; pass --apply to write)"
+            f"blocks_removed=0 near_dups={near_dup_count} — DRY-RUN (hygiene fix; pass --apply to write)"
+        )
+        return 0
+    if blocks_removed_total and _hyg_removed and not apply_mode:
+        print(
+            f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
+            f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
+            f"DRY-RUN (block collapse + hygiene fix in one pass; pass --apply to write)"
         )
         return 0
 
@@ -579,8 +614,11 @@ def main(argv=None) -> int:
     # neither caused nor worsened is passed through untouched (and still reported,
     # so it gets fixed at its real source). Anything dedup would actually make
     # worse still refuses the entire write — never a partial apply.
+    # F3 round1: adjudicate the COLLAPSE on _rebuilt (pre-hygiene), not on
+    # output_text — hygiene stripping the orphan a bad collapse leaves
+    # behind must not camouflage destroying the last BEGIN (see above).
     _, before_mm = is_balanced(text)
-    _, after_mm = is_balanced(output_text)
+    _, after_mm = is_balanced(_rebuilt)
 
     def _skew(mm, key):
         b_count, e_count = mm.get(key, (0, 0))
@@ -615,6 +653,16 @@ def main(argv=None) -> int:
         )
         for (folder, target), (b_count, e_count) in carried_over.items():
             print(f"[dedup-agents-md]     skill:{folder}:{target}  BEGIN={b_count} END={e_count}")
+
+    # Hygiene (applied after the collapse verdict) must itself not worsen
+    # skew vs the adjudicated _rebuilt: by construction it only drops
+    # surplus BEGIN/END lines, so this can only fire on a future edit — fail
+    # closed rather than write a worse file.
+    _, _hyg_mm = is_balanced(output_text)
+    _hyg_worse = [k for k in _hyg_mm
+                  if abs(_hyg_mm[k][0] - _hyg_mm[k][1]) > abs(after_mm.get(k, (0, 0))[0] - after_mm.get(k, (0, 0))[1])]
+    if _hyg_worse:
+        worsened = {k: _hyg_mm[k] for k in _hyg_worse}
 
     if worsened:
         print(

@@ -67,7 +67,7 @@ SIG = re.compile(
     r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)   # backup snapshot dirs are not departments
-NONROLE = {"sops", "_sops", "scripts", "memory", "roles"}        # not role folders ("roles" holds flat role files)
+NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive"}  # "roles" holds flat role files; identity-archive: preserved prior identities, not a live role (same set as general-task-check.sh)
 ROLE_PREFIX = re.compile(r"^\d+-")                               # 00-director-of-<department>, 35-infographic-checklist
 # devils-advocate/ and intake/ are NOT roles for the installer (create_role_workspaces.py SKIP_NAMES),
 # the repair (repair-placeholder-sops.py NOT_ROLES / CONTAINERS) or verify-wiring.sh

@@ -10184,13 +10184,16 @@ EOF
       echo "    Proceeding with a full pass so they run — the version/content stamp is not a signal for any of them."
       # <<< CONTENT-RECHECK-CONVERGENCE-GATE-END
     fi
-    # Fable F3 (3b): empty drift list triggers NOTHING. Content is current
-    # (drift computed empty above) and the fast path already ran; falling
-    # through here printed a bare "DRIFTED:" then full-synced + recorded a
-    # rollback for no reason (Mac pass2 final4). Empty/whitespace-only drift
-    # exits via the single content-current gate instead. Genuine drift and
-    # sentinel-only drift are non-empty strings and still fall through.
-    if [ -z "$(printf '%s' "${_RECHECK_DRIFT:-}" | tr -d '[:space:]')" ]; then
+    # Fable F3 (3b): empty drift list triggers NOTHING — but ONLY when no
+    # convergence trigger is still outstanding. Content is current (drift
+    # computed empty above) and the fast path already ran; falling through
+    # here printed a bare "DRIFTED:" then full-synced + recorded a rollback
+    # for no reason (Mac pass2 final4). Empty/whitespace-only drift exits via
+    # the single content-current gate instead. Genuine drift and sentinel-only
+    # drift are non-empty strings and still fall through, and empty drift with
+    # outstanding _CONVERGENCE_TRIGGERS still falls through too: the full pass
+    # is the backstop that repairs them, exiting 0 here would cancel it.
+    if [ -z "$(printf '%s' "${_RECHECK_DRIFT:-}" | tr -d '[:space:]')" ] && [ -z "${_CONVERGENCE_TRIGGERS:-}" ]; then
       echo "  ✓ [CONTENT RECHECK] stamp current, no trees drifted — nothing to do (empty drift list triggers no sync)."
       _content_current_exit
     fi
