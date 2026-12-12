@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_index.json,23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/templates/role-library/_index.json,7577b506daf5389a35baf255c47965a2785dbbf89f1216247288605e10d4d5e7,e548e5174f5cb25abc00348ae09e5198b7a4d2d1cf00089bdc546eea314bd910,FINAL-A3,role-library _index.json version stamp 28.0.1 to 28.0.2 only (paired with /version v28.0.2); no SOP line changed or removed
