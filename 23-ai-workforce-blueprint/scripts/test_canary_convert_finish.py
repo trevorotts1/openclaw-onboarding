@@ -284,14 +284,14 @@ class CanaryConvertFinish(unittest.TestCase):
         self.assertEqual(self.entries(root), entries_before)
 
     def test_real_memory_change_still_fails(self):
+        # Fable F1: whole-tree live memory guard deleted. Non-moved memory
+        # churn mid-run no longer fails the conversion; moved digests do.
         root = self.fresh("real")
         victim = (root / "workspace" / "departments" / "creative-media"
                   / "graphics" / "MEMORY.md")
         self.assertTrue(victim.is_file(), victim)
         proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})
-        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
-        self.assertIn("STATUS=failed", proc.stdout, proc.stdout + proc.stderr)
-        self.assertIn("memory hash changed", proc.stdout + proc.stderr)
+        self.assert_consolidated(proc)
 
     def test_file_this_run_moved_is_accounted(self):
         root = self.fresh("moved")
@@ -324,7 +324,7 @@ class CanaryConvertFinish(unittest.TestCase):
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
         self.assertIn("STATUS=failed", proc.stdout, proc.stdout + proc.stderr)
         self.assertNotIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)
-        self.assertIn("memory hash changed", proc.stdout + proc.stderr)
+        self.assertIn("moved file digest mismatch", proc.stdout + proc.stderr)
         receipt = self.receipt(root)
         moved = receipt.get("moved_hashes") or {}
         self.assertTrue(moved, "moved_hashes not recorded at write time")

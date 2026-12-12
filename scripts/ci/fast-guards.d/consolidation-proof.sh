@@ -18,3 +18,8 @@ echo "consolidation-proof core (agent/stability) suite: PASS"
 # The tool must be able to say all four last lines, and only those.
 python3 -I scripts/consolidation-proof.py --help >/dev/null
 echo "consolidation-proof cli: PASS"
+
+python3 -I tests/unit/fable-f4-ready-check.test.py
+echo "fable-f4 ready-check suite: PASS"
+python3 -I -m py_compile scripts/ready-check.py
+echo "py_compile ready-check.py: PASS"

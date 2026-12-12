@@ -713,21 +713,8 @@ def verdict(state):
     }
 
 
-def _live_prefix_entry(path, digest_hex):
-    """Receipt size record paired with the full hash in memory_hashes.
-
-    R6-M2: a live session grows memory files by appending. The full hash
-    alone cannot tell append from rewrite, so each non-dated memory file
-    also records its byte length. The after-proof rehashes the file's
-    first len bytes against the before full hash: equal and longer
-    means the old bytes survived intact (append-only). ponytail: no
-    file copy kept on the receipt; the prefix rehash costs one read of
-    the before-length, which is the whole file only when it grew.
-    """
-    return {"len": path.stat().st_size, "sha": digest_hex}
-
-
 def memory_hashes(depts_root, agents_dir, prefixes=None):
+    _ = prefixes  # Fable F1: kept for callers; whole-tree guard deleted.
     out = {}
     for base in (depts_root, agents_dir):
         base = Path(base) if base else None
@@ -745,13 +732,7 @@ def memory_hashes(depts_root, agents_dir, prefixes=None):
             if (path.name in HEAD_FILES and len(parts) == 2
                     and _is_container(base / parts[0])):
                 continue
-            key = str(rel)
-            out[key] = _sha(path)
-            if prefixes is not None and not _is_live_daily_memory(key):
-                try:
-                    prefixes[key] = _live_prefix_entry(path, out[key])
-                except OSError:
-                    pass
+            out[str(rel)] = _sha(path)
     return out
 
 
@@ -2538,6 +2519,49 @@ def consolidated_now(box, plan=None):
     return not _pending_custom_workspace_links(box, state, plan=plan)
 
 
+def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
+    """Every moved file still hashes to its recorded ``moved_hashes`` digest.
+
+    Fable item 1: replaces the whole-tree live memory hash guard. Non-moved
+    memory is live-agent territory; only converter-written files are proof.
+    Returns (ok, reason); reason names the first missing/mismatched file.
+    """
+    if not isinstance(receipt, dict):
+        return True, ""
+    moved_hashes = receipt.get("moved_hashes")
+    if not isinstance(moved_hashes, dict) or not moved_hashes:
+        return True, ""
+    covered = set()
+    for raw in receipt.get("files_moved") or ():
+        text = str(raw)
+        digests = {moved_hashes[k] for k in _rel_keys(text, depts_root, agents_dir)
+                   if k in moved_hashes}
+        if not digests:
+            return False, "moved file digest missing: %s" % text
+        covered |= _rel_keys(text, depts_root, agents_dir)
+        try:
+            now = _sha(text)
+        except OSError:
+            return False, "moved file missing: %s" % text
+        if now not in digests:
+            return False, "moved file digest mismatch: %s" % text
+    for key, digest in moved_hashes.items():
+        if key in covered:
+            continue
+        candidates = [Path(key)] if Path(str(key)).is_absolute() else \
+            [Path(base) / key for base in (depts_root, agents_dir) if base]
+        hit = next((p for p in candidates if p.is_file()), None)
+        if hit is None:
+            return False, "moved file missing: %s" % key
+        try:
+            now = _sha(hit)
+        except OSError:
+            return False, "moved file missing: %s" % key
+        if now != digest:
+            return False, "moved file digest mismatch: %s" % key
+    return True, ""
+
+
 # ─── modes ─────────────────────────────────────────────────────────────────
 def _dedupe_added(receipt):
     """One row per head id in ``receipt["added"]`` (first row wins), in place.
@@ -2688,147 +2712,6 @@ def _record_moved(receipt, written, depts_root, agents_dir):
         for key in _rel_keys(text, depts_root, agents_dir):
             moved_hashes[key] = digest
     return moved
-
-
-def _is_live_daily_memory(key):
-    """True for a dated daily-log under a ``memory/`` folder (live session write).
-
-    Keys are ``memory_hashes`` relative texts. A live session appends to
-    ``<base>/memory/YYYY-MM-DD.md`` (and ``YYYY-MM-DD-<suffix>.md``) while a
-    conversion runs; that append is not the converter destroying memory, so
-    R2 (canary rerun problem 2) ignores changes to these paths only on
-    non-moved keys. ``MEMORY.md`` indexes and role ``memory/*.md`` notes stay
-    fully guarded: a moved-file overwrite still fails via ``moved_hashes``.
-    """
-    parts = str(key).replace("\\", "/").split("/")
-    if "memory" not in parts[:-1]:
-        return False
-    stem = parts[-1]
-    if not stem.endswith(".md"):
-        return False
-    stem = stem[:-3]
-    digits = stem[:10]
-    if (len(digits) != 10 or not digits[:4].isdigit() or digits[4] != "-"
-            or not digits[5:7].isdigit() or digits[7] != "-"
-            or not digits[8:].isdigit()):
-        return False
-    rest = stem[10:]
-    return rest == "" or rest.startswith("-")
-
-
-def _live_append_ok(key, before_entry, after_entry, depts_root=None, agents_dir=None):
-    """True only for proven append-only growth of a non-moved memory file.
-
-    The after file must be strictly longer than the before record and its
-    first before.len bytes must hash to the before full hash. The path
-    is resolved from the memory_hashes relative key against each base;
-    the first existing file wins. No record, no roots, shrink, rewrite, or
-    unreadable file all fail closed.
-    """
-    if not isinstance(before_entry, dict) or not isinstance(after_entry, dict):
-        return False
-    before_len = before_entry.get("len")
-    before_sha = before_entry.get("sha")
-    new_len = after_entry.get("len")
-    if not isinstance(before_len, int) or before_len <= 0 or not before_sha:
-        return False
-    if not isinstance(new_len, int) or new_len <= before_len:
-        return False
-    for base in (depts_root, agents_dir):
-        if not base:
-            continue
-        path = Path(base) / key
-        if not path.is_file():
-            continue
-        try:
-            with open(path, "rb") as handle:
-                head = handle.read(before_len)
-        except OSError:
-            return False
-        return len(head) == before_len and hashlib.sha256(head).hexdigest() == before_sha
-    return False
-
-
-def _memory_moved_ok(mem_before, mem_after, moved, moved_hashes=None,
-                     depts_root=None, agents_dir=None, prefixes_before=None,
-                     prefixes_after=None):
-    """True when memory survived, allowing only this run's own moved files.
-
-    Non-moved before-paths must match ``mem_before`` exactly, except dated
-    daily logs under ``memory/`` (see ``_is_live_daily_memory``) and proven
-    append-only growth of any other memory file in this run (R6-M2, see
-    ``_live_append_ok``): live sessions append ``MEMORY.md`` indexes too,
-    and the Monique canary aborted on exactly that. A moved path must match its ``moved_hashes``
-    post-write hash exactly in ``mem_after`` (any later change fails; a
-    moved path with no recorded hash fails) -- the C1 moved-files rule,
-    preserved exactly. Legacy receipts carry ``files_moved`` paths but no
-    ``moved_hashes``: those moved keys in ``mem_before`` fail closed rather
-    than passing by path alone. New paths (never in ``mem_before``) that
-    were moved are checked against their recorded hash when one exists.
-    """
-    mem_before = mem_before or {}
-    mem_after = mem_after or {}
-    moved_hashes = moved_hashes if isinstance(moved_hashes, dict) else {}
-    if depts_root:
-        keys = set()
-        for raw in moved or ():
-            keys |= _rel_keys(str(raw), depts_root, agents_dir)
-        keys |= set(moved_hashes)
-    else:
-        keys = {str(p) for p in moved or ()} | set(moved_hashes)
-    for key, value in mem_before.items():
-        if key in keys:
-            if key not in moved_hashes:
-                return False
-            if key in mem_before and key not in mem_after:
-                # Counted before but gone now: a moved file that vanished
-                # (or was re-keyed out of memory_hashes) fails below via
-                # the direct disk check; here the missing key is a change.
-                if key not in moved_hashes:
-                    return False
-                # Disk check decides; fall through to it.
-                pass
-            elif mem_after.get(key) != moved_hashes[key]:
-                return False
-            continue
-        if _is_live_daily_memory(key):
-            continue
-        if mem_after.get(key) != value:
-            # R6-M2: a live session appending to a specialty MEMORY.md (or
-            # a memory/ note) mid-run is churn, not loss. Pass only on a
-            # prefix proof recorded THIS run; rewrites, shrinks, deletes
-            # and legacy receipts without prefix records still fail here.
-            before_entry = (prefixes_before or {}).get(key)
-            after_entry = (prefixes_after or {}).get(key)
-            if _live_append_ok(key, before_entry, after_entry, depts_root, agents_dir):
-                continue
-            return False
-    # Direct disk check for every recorded moved path. memory_hashes skips
-    # dept-root HEAD_FILES under a container (CORE-07 state), so a moved
-    # MEMORY.md there never appears in mem_before/mem_after; comparing only
-    # those maps would mask a later overwrite of the very file CORE-05 wrote
-    # (QC C1 adversarial). Hash the absolute path now; any drift fails.
-    checked = set()
-    for raw in moved or ():
-        text = str(raw)
-        if text in checked:
-            continue
-        checked.add(text)
-        if text in moved_hashes:
-            try:
-                now = _sha(text)
-            except OSError:
-                return False
-            if now != moved_hashes[text]:
-                return False
-    # Rel-key-only moved entries (legacy/hand-built receipts): enforce
-    # against mem_after when the key is counted there.
-    for key, digest in moved_hashes.items():
-        if key in mem_before:
-            continue
-        if key in mem_after and mem_after.get(key) != digest:
-            return False
-    return True
 
 
 # ─── P2: governing-personas.md per head (row P2, Both boxes) ───────────────
@@ -3097,6 +2980,13 @@ def do_add(box):
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
+    # Fable F1 one-time: a consolidated box is done; --apply must not re-run.
+    if consolidated_now(box, plan):
+        ok_moved, why_moved = _moved_digests_ok(
+            box.rc(), Path(departments_root(box, state)), box.agents)
+        if not ok_moved:
+            return _emit(box, "failed", reason=why_moved, plan=plan)
+        return _emit(box, "consolidated", plan=plan)
     adds, info = plan_add(box, state, plan)
     _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
     if _linked_custom:
@@ -3127,15 +3017,11 @@ def do_add(box):
         return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
-    prefixes_before = {}
-    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
     config_sha = _sha(box.config) if box.config.is_file() else ""
     _before_copy(box, receipt)
     receipt.update({
         "version": 1, "phase": "add", "completed": False,
         "verdict_before": before_verdict,
-        "memory_hashes_before": mem_before,
-        "memory_prefixes_before": prefixes_before,
         "config_sha256_before": receipt.get("config_sha256_before") or config_sha,
         "added": receipt.get("added") or [],
     })
@@ -3200,22 +3086,17 @@ def do_add(box):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why, plan=plan)
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
-    prefixes_after = {}
-    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
-    ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents,
-                                 prefixes_before, prefixes_after)
-    receipt["memory_hashes_after"] = mem_after
-    receipt["memory_prefixes_after"] = prefixes_after
+    # Fable F1: moved digests only; no whole-tree live memory guard.
+    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents)
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _restore_config(box, receipt)
         _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
         receipt["completed"] = False
         receipt["refused"] = detail if not ok_validate else (
-            "completion verdict changed" if not ok_verdict else "memory hash changed")
+            "completion verdict changed" if not ok_verdict else why_memory)
         flush_receipt(box, receipt)
         print("%s refused: %s" % (P, receipt["refused"]))
         return _emit(box, "refused", reason=receipt["refused"], plan=plan)
@@ -3565,6 +3446,28 @@ def do_convert(box):
     plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
+    # Fable F1 one-time: --status consolidated means --apply is a no-op.
+    if consolidated_now(box, plan):
+        # Item 14: a kill between delete and receipt flush leaves a folded
+        # row done=false; prove it before exiting, else rollback skips it.
+        _pre = box.rc()
+        _live_ids_now = set(_live_ids(box.maybe_cfg()))
+        _flipped = False
+        for _row in _pre.get("retired") or []:
+            if (not _row.get("done") and isinstance(_row.get("entry"), dict)
+                    and _row.get("id") not in _live_ids_now):
+                _row["done"] = True
+                _flipped = True
+        if _flipped:
+            _pre.setdefault("version", 1)
+            _pre.setdefault("added", [])
+            _pre.setdefault("retired", [])
+            flush_receipt(box, _pre)
+        ok_moved, why_moved = _moved_digests_ok(
+            box.rc(), Path(departments_root(box, state)), box.agents)
+        if not ok_moved:
+            return _emit(box, "failed", reason=why_moved, plan=plan)
+        return _emit(box, "consolidated", plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
         print("%s retire-pending: scheduled jobs unread" % P)
@@ -3629,20 +3532,11 @@ def do_convert(box):
     # original before-proof for resume/rollback continuity.
     resumable = bool(receipt.get("added") or receipt.get("retired")) \
         and not _was_completed
-    prefixes_before = receipt.get("memory_prefixes_before") if resumable else None
     if not resumable:
-        prefixes_before = {}
         receipt["verdict_before"] = verdict(state)
-        receipt["memory_prefixes_before"] = prefixes_before
-        receipt["memory_hashes_before"] = memory_hashes(depts_root, box.agents, prefixes_before)
         receipt["files_moved"] = []
         receipt["moved_hashes"] = {}
         receipt.pop("refused", None)
-    if receipt.get("memory_hashes_before") and not prefixes_before:
-        prefixes_before = {}
-        memory_hashes(depts_root, box.agents, prefixes_before)
-    mem_before = receipt.get("memory_hashes_before") or memory_hashes(depts_root, box.agents, prefixes_before)
-    receipt["memory_hashes_before"] = mem_before
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
     _before_copy(box, receipt)
@@ -3921,29 +3815,9 @@ def do_convert(box):
             and set(_live_ids(box.cfg()))
             == set((plan_now or {}).get("expected_agents") or []))
     if noop:
-        # P2: a no-op roster run may still have written governing files in
-        # the backfill above. Keep those moved hashes so the memory proof
-        # accounts for this run's own writes; only a truly untouched run
-        # resets to empty (byte-idempotent rerun). Batch 4402: reset the
-        # before prefixes alongside the before hashes.
-        _gov_moved = list(receipt.get("files_moved") or [])
-        _gov_hashes = dict(receipt.get("moved_hashes") or {})
-        prefixes_before = {}
-        mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
-        receipt["memory_prefixes_before"] = prefixes_before
-        receipt["memory_hashes_before"] = mem_before
         before_verdict = verdict(box.st())
         receipt["verdict_before"] = before_verdict
-        receipt["files_moved"] = _gov_moved
-        receipt["moved_hashes"] = _gov_hashes
         receipt.pop("refused", None)
-    prefixes_after = {}
-    mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
-    receipt["memory_hashes_after_convert"] = mem_after
-    receipt["memory_prefixes_after_convert"] = prefixes_after
-    ok_memory = _memory_moved_ok(mem_before, mem_after, receipt.get("files_moved"),
-                                 receipt.get("moved_hashes"), depts_root, box.agents,
-                                 prefixes_before, prefixes_after)
     ok_verdict = verdict(box.st()) == before_verdict
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
@@ -3959,15 +3833,8 @@ def do_convert(box):
     healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()
-        prefixes_before = receipt.get("memory_prefixes_before") or prefixes_before
-        prefixes_after = {}
-        mem_after = memory_hashes(depts_root, box.agents, prefixes_after)
-        receipt["memory_hashes_after_convert"] = mem_after
-        receipt["memory_prefixes_after_convert"] = prefixes_after
-        ok_memory = _memory_moved_ok(
-            mem_before, mem_after, receipt.get("files_moved"),
-            receipt.get("moved_hashes"), depts_root, box.agents,
-            prefixes_before, prefixes_after)
+    # Fable F1: moved digests only; no whole-tree live memory guard.
+    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
@@ -3990,7 +3857,7 @@ def do_convert(box):
     receipt["completed"] = False
     if failure or not ok_memory or not ok_verdict:
         if not ok_memory:
-            receipt["refused"] = "memory hash changed during convert"
+            receipt["refused"] = why_memory or "memory hash changed during convert"
         elif not ok_verdict:
             receipt["refused"] = "completion verdict changed"
         flush_receipt(box, receipt)
@@ -4068,12 +3935,7 @@ def do_retire(box, only=None):
                      else ", ".join(sorted(failed)))
     cfg = box.cfg()
     depts_root = departments_root(box, state)
-    prefixes_before = {}
-    mem_before = memory_hashes(depts_root, box.agents, prefixes_before)
-    receipt.update({"phase": "retire", "completed": False,
-                    "memory_hashes_before_retire": mem_before,
-                    "memory_prefixes_before_retire": prefixes_before,
-                    "pending": {}})
+    receipt.update({"phase": "retire", "completed": False, "pending": {}})
     flush_receipt(box, receipt)
     allow, kept = _retire_candidates(box, state)
     if only:
@@ -4124,20 +3986,15 @@ def do_retire(box, only=None):
     _state_update(box, lambda st: st.update({PHASE_KEY: "retired"}))
     receipt["completed"] = True
     receipt["finished_phase"] = "retire"
-    prefixes_after = {}
-    receipt["memory_hashes_after_retire"] = memory_hashes(depts_root, box.agents, prefixes_after)
-    receipt["memory_prefixes_after_retire"] = prefixes_after
-    # R2: a live session's daily-log append during retire is not a loss.
-    ok_retire_memory = _memory_moved_ok(
-        mem_before, receipt["memory_hashes_after_retire"],
-        receipt.get("files_moved"), receipt.get("moved_hashes"),
-        depts_root, box.agents, prefixes_before, prefixes_after)
+    # Fable F1: moved digests only; no whole-tree live memory guard.
+    ok_retire_memory, why_retire_memory = _moved_digests_ok(
+        receipt, depts_root, box.agents)
     if not ok_retire_memory:
         receipt["completed"] = False
-        receipt["refused"] = "memory hash changed during retire"
+        receipt["refused"] = why_retire_memory
         flush_receipt(box, receipt)
-        print("%s refused: memory hash changed during retire" % P)
-        return _emit(box, "refused", reason="memory hash changed during retire")
+        print("%s refused: %s" % (P, why_retire_memory))
+        return _emit(box, "refused", reason=why_retire_memory)
     flush_receipt(box, receipt)
     print("%s retired %d agent(s)" % (P, retired))
     return _emit(box, "retired")

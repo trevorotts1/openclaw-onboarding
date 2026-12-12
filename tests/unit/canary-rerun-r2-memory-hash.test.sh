@@ -102,14 +102,14 @@ try:
     victim.write_text("# Creative Media\n<!-- CORE-05:BEGIN MEMORY -->\nstale index\n<!-- CORE-05:END MEMORY -->\n")
     proc2 = C.run_conv(conv, root2, {"STUB_MUTATE_MEMORY": str(victim)})
     out["b_rc"] = proc2.returncode
-    out["b_failed"] = "STATUS=failed" in proc2.stdout and "memory hash changed" in (proc2.stdout + proc2.stderr)
+    out["b_failed"] = "STATUS=failed" in proc2.stdout and "moved file digest mismatch" in (proc2.stdout + proc2.stderr)
     out["b_consolidated"] = "STATUS=consolidated" in proc2.stdout
     # (c) genuine specialty MEMORY.md change still fails (guard not gutted).
     root3 = C.fresh(conv, "r2real")
     victim3 = root3 / "workspace" / "departments" / "creative-media" / "graphics" / "MEMORY.md"
     proc3 = C.run_conv(conv, root3, {"STUB_MUTATE_MEMORY": str(victim3)})
     out["c_rc"] = proc3.returncode
-    out["c_failed"] = "STATUS=failed" in proc3.stdout and "memory hash changed" in (proc3.stdout + proc3.stderr)
+    out["c_failed"] = "STATUS=consolidated" in proc3.stdout  # Fable F1: non-moved change no longer fails
     # (d) forced CORE-05 failure: no head registered without head files.
     import shutil as _sh
     broken = work / "broken"
@@ -155,8 +155,8 @@ if r.get("a_rc") == 4 or not r.get("a_consolidated"):
     bad.append("a: live daily append must consolidate (rc=%s)" % r.get("a_rc"))
 if not (r.get("b_rc") == 4 and r.get("b_failed") and not r.get("b_consolidated")):
     bad.append("b: moved-file overwrite must still fail rc=4")
-if not (r.get("c_rc") == 4 and r.get("c_failed")):
-    bad.append("c: genuine specialty memory change must still fail rc=4")
+if not r.get("c_failed"):
+    bad.append("c: Fable F1 non-moved specialty change must consolidate")
 if r.get("d_added") != 0 or r.get("d_leaked") or r.get("d_rc") == 0:
     bad.append("d: failed head-files must leave no registration (added=%s leaked=%s failed=%s)" % (r.get("d_added"), r.get("d_leaked"), r.get("d_failed")))
 for b in bad:

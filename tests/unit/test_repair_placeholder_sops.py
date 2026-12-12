@@ -244,10 +244,15 @@ class TestRolesFromContainers(_Box):
 
     def test_a_stub_how_to_inside_a_container_is_an_aggregate_stub(self):
         d = self.container("healer", "roles--from-bugs")
-        (d / "how-to.md").write_text(pending_stub("Bugs", "Healer"))
+        body = pending_stub("Bugs", "Healer")
+        (d / "how-to.md").write_text(body)
         self.run_repair()
         self.assertFalse((d / "how-to.md").exists())
         self.assertTrue((d / "01-old-head.md").is_file())
+        # F5A: a byte copy is kept beside the deletion (.retired-howto/).
+        copies = list((d / ".retired-howto").glob("how-to.md.*.md.bak")) if (d / ".retired-howto").is_dir() else []
+        self.assertEqual(len(copies), 1, copies)
+        self.assertEqual(copies[0].read_text(), body)
 
     def test_a_non_installer_stub_inside_a_container_is_left_alone(self):
         d = self.container("healer", "roles--from-bugs")
