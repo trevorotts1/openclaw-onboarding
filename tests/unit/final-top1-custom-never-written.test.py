@@ -326,8 +326,12 @@ class Top1CustomNeverWritten(unittest.TestCase):
         # Department authored content under the same folders is NOT ignored.
         self.assertFalse(proof.is_runtime_file(
             "quality-reliability/OpenClaw-Maintenance/recovery-supervisor/README.md"))
-        # Shipped SOP content still guarded.
-        self.assertFalse(proof.is_runtime_file(
+        # Shipped SOP content still guarded. C8R supersedes the old guard
+        # on this path: MONIQUE-DATA-SAFETY-20261212.md proves every
+        # AGENTS.md copy is a re-stamp (6,485/6,486 P3 lines), same class
+        # as ROSTER.md. The custom-never-written behavior above stays
+        # proven here; P3 no longer counts the restamp as loss.
+        self.assertTrue(proof.is_runtime_file(
             "leadership-planning/daily-briefing-dept/AGENTS.md"))
         self.assertFalse(proof.is_runtime_file(
             "creative-media/graphics/how-to.md"))
