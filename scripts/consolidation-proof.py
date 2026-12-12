@@ -215,6 +215,21 @@ def run(cmd, timeout=60, env=None, cwd=None):
 
 # --------------------------------------------------------- CC discovery ---
 
+
+def _refuse_stale_clone_tool():
+    """F5A: this proof runs ONLY from the installed pinned copy.
+
+    Executing from the stale fleet-refresh clone (stuck at 8feb0c1a) is the
+    root cause of the Dec 12 false alarms: that copy resolves the legacy
+    database through projects/command-center and cannot follow links.
+    Refuse by name; an operator refreshes or removes the clone path.
+    Returns True when the refusal fired (caller exits)."""
+    here = str(Path(__file__).resolve()).replace(chr(92), "/")
+    if "fleet-refresh/onboarding" in here:
+        print("CONSOLIDATION-PROOF: UNREAD (refused stale clone tool: %s; run the installed pinned copy; refresh or remove the clone)" % here)
+        return True
+    return False
+
 def cc_state():
     """The keys of <skills>/.command-center-state (values never printed).
 
@@ -271,8 +286,10 @@ def cc_dir():
         # rather than silently reading some other database (a false green).
         return None
     box_home = openclaw_root().parent
-    for path in (box_home / "projects" / "command-center",
-                 box_home / "projects" / "mission-control"):
+    # F5A: projects/command-center is NOT a candidate: its DB is a symlink
+    # to the legacy database (Dec 12 false alarms). Live checkout comes
+    # from state dir= + .env.local; mission-control is last resort only.
+    for path in (box_home / "projects" / "mission-control",):
         if path.is_dir():
             return path
     return None
@@ -296,6 +313,8 @@ def cc_db_path(directory):
                 path = Path(os.path.expanduser(raw))
                 if not path.is_absolute():
                     path = directory / path
+                if path.is_symlink():
+                    continue  # F5A: symlinked DB path never resolves (legacy DB trap)
                 if path.is_file():
                     return path
         except (OSError, UnicodeDecodeError):
@@ -305,6 +324,8 @@ def cc_db_path(directory):
     _db = "mission" + "-control.db"
     for name in (_db, "data/" + _db):
         path = directory / name
+        if path.is_symlink():
+            continue  # F5A: never resolve through a symlinked DB (legacy trap)
         if path.is_file():
             return path
     return None
@@ -417,9 +438,7 @@ def _cc_db_fallback_candidates():
             _add(_dir / _rel)
     box_home = root.parent
     _dbn = "mission" + "-control.db"
-    for _cc in (box_home / "projects" / "command-center",
-                box_home / "projects" / "mission-control",
-                Path("/data/projects/command-center")):
+    for _cc in (box_home / "projects" / "mission-control",):  # F5A: command-center dropped (legacy symlink)
         _add(_cc / _dbn)
         _add(_cc / "data" / _dbn)
     return out
@@ -3598,6 +3617,8 @@ def do_verify(args):
     if not isinstance(before, dict) or before.get("tool") != TOOL:
         print("CONSOLIDATION-PROOF: UNREAD (not a %s snapshot)" % TOOL)
         return 2
+    _st, _dir, _dbnow = cc_status()
+    print("cc_db_path: %s (snapshot: %s)" % (_dbnow if _dbnow else "unresolved", (before.get("cc") or {}).get("db_path") or "none"), file=sys.stderr)
     here = machine_identity()
     recorded = normalize_machine(before.get("machine"))
     if recorded and here and recorded != here:
@@ -3760,6 +3781,8 @@ def live_agent_count(before):
 # -------------------------------------------------------------------- cli ---
 
 def main(argv=None):
+    if _refuse_stale_clone_tool():
+        return 2
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="mode")
     snap = sub.add_parser("snapshot", help="write the before-state")

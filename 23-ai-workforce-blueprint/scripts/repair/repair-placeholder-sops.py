@@ -69,7 +69,7 @@ Safety, exactly what is deleted, rewritten and reported:
   DELETED: only files that are byte-for-byte what the installer wrote, in folders that are not roles: the stub
     how-to.md (steps 3, 3b and 4), and beside a deleted stub in a step 3b folder its IDENTITY.md, SOUL.md,
     MEMORY.md, HEARTBEAT.md and SOP/00-INDEX.md, then that SOP/ folder when it is left empty. Each file is
-    re-verified byte for byte right before it is deleted. Nothing else is ever deleted or moved.
+    re-verified byte for byte right before it is deleted. Before any how-to.md deletion a byte copy is kept beside it under .retired-howto/ (F5A); a failed copy aborts that delete. Nothing else is ever deleted or moved.
   REWRITTEN: a role how-to.md filled from the library (step 1) or handed off as a ROUTED notice (step 2; never when
     it holds text that is not the installer's, see below); a thin role document or devils-advocate how-to.md
     (steps 4 and 5); a 0-byte SOP/00-INDEX.md (rebuilt); <company>/SOP-NEEDED.json (records opened, marked authored
@@ -133,6 +133,33 @@ BOILER_LINE = re.compile(r"^(#|>|\(|\*\*(Department|Company|Industry|Status|Gene
 DEFAULT_DESC = re.compile(r"^\(.*\)$|^Owner-requested specialist in the .*Materialized as a build decision",
                           re.S)
 
+
+
+def _archive_howto_copy(how_to):
+    """F5A: keep a byte copy beside the deletion so no generated stub vanishes.
+
+    Dec 12: 11 generated how-to.md stubs were removed with no copy (content
+    survived only in DB rows). Copy to <folder>/.retired-howto/<name>.<stamp>.md
+    BEFORE unlink. Returns the copy path, or None on failure (caller must
+    still delete only after a copy exists -- a failed copy aborts the delete
+    and is left for manual review, never a silent loss)."""
+    try:
+        raw = how_to.read_bytes()
+    except OSError:
+        return None
+    dest_dir = how_to.parent / ".retired-howto"
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        dest = dest_dir / (how_to.name + "." + stamp + ".md.bak")
+        n = 0
+        while dest.exists():
+            n += 1
+            dest = dest_dir / (how_to.name + "." + stamp + "." + str(n) + ".md.bak")
+        dest.write_bytes(raw)
+        return dest
+    except OSError:
+        return None
 
 def log(msg):
     print(f"{TAG} {msg}")
@@ -1051,6 +1078,13 @@ def clean_installer_leftovers(ddir, manifest, depts, apply, counts, decided):
         for f in removals:
             log(f"{'DELETE' if apply else 'WOULD DELETE'} installer scaffold {rel}/{f.relative_to(folder)}")
         if apply:
+            _arch = _archive_howto_copy(how_to)
+            if _arch is None:
+                counts["needs_manual_review"] += 1
+                log(f"KEEP {rel}/how-to.md: archive copy failed; delete aborted (no silent loss)")
+                counts["sop_records_withdrawn"] += _withdraw_records(manifest, ddir, folder, how_to, apply)
+                continue
+            log(f"ARCHIVED {rel}/how-to.md -> {_arch}")
             for f in [how_to] + removals:
                 if not f.is_symlink() and _still_installer_file(f, how_to, role, dept, ddir):   # re-verify right before the write
                     f.unlink()
@@ -1170,7 +1204,12 @@ def repair(ddir, manifest, depts, apply):
                 log(f"{'DELETE' if apply else 'WOULD DELETE'} aggregate stub {rel}/how-to.md")
                 c["sop_records_withdrawn"] += _withdraw_records(manifest, ddir, how_to.parent, how_to, apply)
                 if apply and installer_stub_tokens(_raw(how_to) or b"", how_to.parent, ddir) is not None:  # re-verify right before the write
-                    how_to.unlink()
+                    _arch = _archive_howto_copy(how_to)
+                    if _arch is None:
+                        log(f"KEEP {rel}: archive copy failed; delete aborted (no silent loss)")
+                    else:
+                        log(f"ARCHIVED {rel} -> {_arch.parent / _arch.name}")
+                        how_to.unlink()
                 continue
             text = read(how_to)
             found = classify(text)
