@@ -3642,13 +3642,18 @@ def do_convert(box):
         reason = why_delete
     elif not jobs_ok:
         reason = "scheduled jobs unread"
+    elif pending:
+        # REPAIR4 seam (C11 x C3): a fold deferral (sessions unreadable /
+        # agent active) is the actionable blocker and must name the head
+        # reason first. The heads proof still blocked `done` above and is
+        # printed on its own line; C3's marker naming applies when no
+        # fold is pending.
+        reason = pending
     elif not ok_heads:
         # FINAL C3: name the heads proof that blocked the marker. The old
         # fallthrough printed only "N live, N expected", hiding why a
         # finished roster never consolidated (canary6 lines 326-328).
         reason = "heads proof: %s" % (why_heads or "failed")
-    elif pending:
-        reason = pending
     elif not expected_now:
         reason = "planner has no expected_agents"
     else:
