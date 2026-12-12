@@ -61,7 +61,7 @@ if STATUS != "":
 '''
 
 
-def make_box(root: Path, interview=True, state=True):
+def make_box(root: Path, interview=True, state=True, proof=True, updater_rc="0"):
     root.mkdir(parents=True, exist_ok=True)
     (root / "openclaw.json").write_text(json.dumps({"agents": {"entries": {}}}),
                                         encoding="utf-8")
@@ -69,6 +69,21 @@ def make_box(root: Path, interview=True, state=True):
         (root / "workspace").mkdir(exist_ok=True)
         (root / "workspace" / ".workforce-build-state.json").write_text(
             json.dumps({"interviewComplete": interview, "status": "complete"}),
+            encoding="utf-8")
+    # B5 defaults: a consolidated box carries proof + updater receipts so the
+    # pre-B5 DONE cases stay reachable. Pass proof=False / updater_rc=None
+    # for the missing-input cases.
+    if proof:
+        snap = root / "state-snapshots"
+        snap.mkdir(exist_ok=True)
+        (snap / "consolidation-proof-output.txt").write_text(
+            "CONSOLIDATION-PROOF: CONSOLIDATED agents=34 expected=34 folded=36 sops=1 files=1\n",
+            encoding="utf-8")
+    if updater_rc is not None:
+        job = root / "fleet-refresh" / "bfr"
+        job.mkdir(parents=True, exist_ok=True)
+        (job / "status-fixture-roll").write_text(
+            "updater_rc=%s\nrc=%s\nfinished=2026-12-12T00:00:00Z\n" % (updater_rc, updater_rc),
             encoding="utf-8")
     return root
 
@@ -197,6 +212,70 @@ def main():
                            capture_output=True, text=True, timeout=300,
                            env=dict(os.environ, FCR_BD_CONVERT=str(wf)))
         check("w2 --done on a consolidated box exits 0", r.returncode == 0)
+
+        # --- B5: DONE needs proof CONSOLIDATED + updater rc 0 -----------------
+        # Matrix: consolidated+rc0 -> DONE (d1/w2 above); not-consolidated ->
+        # NOT DONE; UNREAD proof -> NOT DONE; updater rc nonzero -> NOT DONE;
+        # missing proof -> NOT DONE naming it. X2 latch: updater rc 0 alone
+        # never decides - the converter/proof verdicts still govern.
+        def b5_box(name, proof_text=None, updater=None):
+            b = make_box(tmp / name, proof=False, updater_rc=None)
+            if proof_text is not None:
+                snap = b / "state-snapshots"
+                snap.mkdir(exist_ok=True)
+                (snap / "consolidation-proof-output.txt").write_text(
+                    proof_text, encoding="utf-8")
+            if updater is not None:
+                job = b / "fleet-refresh" / "bfr"
+                job.mkdir(parents=True, exist_ok=True)
+                (job / "status-fixture-roll").write_text(updater, encoding="utf-8")
+            return b
+
+        good_proof = ("CONSOLIDATION-PROOF: CONSOLIDATED agents=34 expected=34 "
+                      "folded=36 sops=1 files=1\n")
+        good_upd = "updater_rc=0\nrc=0\nfinished=2026-12-12T00:00:00Z\n"
+        b5 = b5_box("box-b5-good", good_proof, good_upd)
+        r = run(BOX_DONE, b5, wf)
+        check("b5 consolidated + proof CONSOLIDATED + updater rc0 is DONE",
+              r.returncode == 0 and "BOX-DONE fixture: DONE" in r.stdout)
+
+        b5 = b5_box("box-b5-notcons", "CONSOLIDATION-PROOF: NOT CONSOLIDATED (14 reasons)\nREASON D1: x\n", good_upd)
+        r = run(BOX_DONE, b5, wf)
+        check("b5 proof NOT CONSOLIDATED with updater rc0 is NOT DONE naming proof",
+              r.returncode == 1 and "NOT DONE" in r.stdout and "NOT CONSOLIDATED" in r.stdout)
+
+        b5 = b5_box("box-b5-unread", "CONSOLIDATION-PROOF: UNREAD (cc_db_path_missing: snapshot records no Command Center DB path)\n", good_upd)
+        r = run(BOX_DONE, b5, wf)
+        check("b5 proof UNREAD with updater rc0 is NOT DONE naming UNREAD",
+              r.returncode == 1 and "NOT DONE" in r.stdout and "UNREAD" in r.stdout and "cc_db_path_missing" in r.stdout)
+
+        b5 = b5_box("box-b5-updrc", good_proof, "updater_rc=2\nrc=2\nfinished=2026-12-12T00:00:00Z\n")
+        r = run(BOX_DONE, b5, wf)
+        check("b5 updater rc=2 with proof CONSOLIDATED is NOT DONE naming updater rc",
+              r.returncode == 1 and "NOT DONE" in r.stdout and "updater rc=2" in r.stdout)
+
+        b5 = b5_box("box-b5-noproof", None, good_upd)
+        r = run(BOX_DONE, b5, wf)
+        check("b5 missing proof file is NOT DONE naming proof missing",
+              r.returncode == 1 and "NOT DONE" in r.stdout and "proof missing" in r.stdout)
+
+        b5 = b5_box("box-b5-noupd", good_proof, None)
+        r = run(BOX_DONE, b5, wf)
+        check("b5 missing updater receipt is NOT DONE naming updater receipt missing",
+              r.returncode == 1 and "NOT DONE" in r.stdout and "updater receipt missing" in r.stdout)
+
+        # Wrapper forwards B5 inputs unchanged.
+        b5 = b5_box("box-b5-wrap", None, None)
+        pf = tmp / "proof-out.txt"
+        pf.write_text(good_proof, encoding="utf-8")
+        uf = tmp / "updater-status"
+        uf.write_text(good_upd, encoding="utf-8")
+        r = subprocess.run(["bash", str(RECEIPT), "--done", str(b5), "--slug", "via-receipt",
+                            "--proof-output", str(pf), "--updater-receipt", str(uf)],
+                           capture_output=True, text=True, timeout=300,
+                           env=dict(os.environ, FCR_BD_CONVERT=str(wf)))
+        check("b5 wrapper --done forwards proof+updater and exits 0 on green inputs",
+              r.returncode == 0 and "BOX-DONE via-receipt: DONE" in r.stdout)
         r = subprocess.run(["bash", str(RECEIPT), "--done", str(box), "--workspace", str(box)],
                            capture_output=True, text=True, timeout=300)
         check("w3 --done cannot be combined with --workspace",

@@ -168,14 +168,24 @@ For **every** box, in this order, before applying any payload:
    It runs `scripts/box-done.py`, which asks the repository's own converter
    (`core-company-convert.py --status --json`) for the box's word and accepts
    `DONE` only when the box is `consolidated` with marker `core-v1`, phase
-   `retired`, and a live roster equal to the planner's expected roster - or when
-   its interview never completed. `work`, `refused`, `retire-pending`, `failed`,
-   a missing `STATUS=` line, a missing converter and a not-applicable answer on a
-   box whose interview IS complete are all NOT DONE or UNREAD. **A box job that
-   would end `updated` or `already-current` ends `needs-fix` instead whenever
-   this call is not exit 0.** Today's failure - "the update finished" reported as
-   "the box is done" on a 70-agent box - cannot recur while this call is the done
-   gate. It writes nothing and prints no setting value.
+   `retired`, a live roster equal to the planner's expected roster, **the
+   consolidation proof verdict `CONSOLIDATED`, and updater rc 0** - or when
+   its interview never completed. The proof and updater inputs are read from
+   `--proof-output` / `--updater-receipt` (or `FCR_BD_PROOF_OUTPUT` /
+   `FCR_BD_UPDATER_RECEIPT`), else from the box defaults
+   (`<box-root>/state-snapshots/consolidation-proof-output.txt` and the
+   newest finished `<box-root>/fleet-refresh/bfr/status-*` roll job). The
+   roll must save the verify output to that default path and the box job
+   must leave its finished status file, or `--done` is NOT DONE naming the
+   missing proof/updater input - a missing input is never DONE (B5).
+   `work`, `refused`, `retire-pending`, `failed`, proof `NOT CONSOLIDATED`
+   or `UNREAD`, updater rc nonzero, a missing `STATUS=` line, a missing
+   converter and a not-applicable answer on a box whose interview IS
+   complete are all NOT DONE or UNREAD. **A box job that would end
+   `updated` or `already-current` ends `needs-fix` instead whenever this
+   call is not exit 0.** Today's failure - "the update finished" reported as
+   "the box is done" on a 70-agent box - cannot recur while this call is the
+   done gate. It writes nothing and prints no setting value.
 
 ---
 
