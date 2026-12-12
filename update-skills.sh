@@ -8849,7 +8849,8 @@ main() {
   if command -v git >/dev/null 2>&1; then
     if _release_clone_source "$TEMP_EXTRACT" 2>/dev/null; then
       # HARD verify the remote is exactly the intended repo (no leftover-clone mix-up)
-      _origin="$(git -C "$TEMP_EXTRACT" remote get-url origin 2>/dev/null)"
+      # ponytail: read stored remote.origin.url from clone .git/config directly, not `remote get-url` (which applies insteadOf rewrites and refuses offline-mirror clones whose stored origin is https); impostor stored origins still refused. Ceiling: cannot detect insteadOf redirection of transport - add get-url cross-check when offline proof no longer needs mirror.
+      _origin="$(git config -f "$TEMP_EXTRACT/.git/config" --get remote.origin.url 2>/dev/null)"
       case "$_origin" in
         https://github.com/trevorotts1/openclaw-onboarding.git|https://github.com/trevorotts1/openclaw-onboarding)
           EXTRACTED_DIR="$TEMP_EXTRACT"
