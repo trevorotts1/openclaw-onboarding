@@ -42,7 +42,7 @@ SIG = re.compile(
     r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)
-NONROLE = {"sops", "_sops", "scripts", "memory", "roles"}
+NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive"}  # identity-archive: preserved prior identities, not a live role (Fable F3 3a)
 DECOR = re.compile(r"^dept[-_]|[-_]dept$")
 SHOW = 15
 

@@ -349,6 +349,85 @@ def rebuild(lines, preamble_end, blocks, removed):
 
 
 # ---------------------------------------------------------------------------
+# Hygiene: ONE shared detector+fixer (Fable F3 item 3c)
+# ponytail: detector counts only what fixer removes. Duplicate single-token
+# marker LINES beyond the first are removed (line only, bodies kept); orphan
+# BEGIN/END lines beyond the balanced count are removed. Exact-dup blocks
+# above still collapse whole. Upgrade: none needed unless a marker legitimately
+# repeats per-block (then scope token to its heading in hygiene_counts).
+# ---------------------------------------------------------------------------
+
+def hygiene_counts(text: str):
+    # Fence-aware like parse_blocks: marker/BEGIN/END lines inside a fenced
+    # code block are payload text (examples), never counted here — the
+    # detector must count only what hygiene_fix (also fence-aware) removes.
+    lines = text.splitlines()
+    fenced = _fenced_line_flags([ln + "\n" for ln in lines])
+    markers, begins, ends = {}, {}, {}
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            continue
+        m = MARKER_RE.match(ln)
+        if m:
+            markers[m.group(1)] = markers.get(m.group(1), 0) + 1
+            continue
+        m = BEGIN_RE.match(ln)
+        if m:
+            k = (m.group(1), m.group(2)); begins[k] = begins.get(k, 0) + 1; continue
+        m = END_RE.match(ln)
+        if m:
+            k = (m.group(1), m.group(2)); ends[k] = ends.get(k, 0) + 1
+    dup = sum(1 for v in markers.values() if v > 1)
+    orphan = sum(1 for k in set(begins) | set(ends) if begins.get(k, 0) != ends.get(k, 0))
+    return dup, orphan
+
+
+def hygiene_fix(text: str) -> str:
+    """Remove dup marker lines (keep first per token) + surplus orphan lines.
+
+    Fence-aware: lines inside fenced code blocks pass through untouched and
+    do not consume the keep-first / keep-balanced slots."""
+    lines = text.splitlines(keepends=True)
+    fenced = _fenced_line_flags(lines)
+    # surplus per BEGIN/END key: keep min(begins, ends) of each, drop extras (last ones)
+    begins, ends = {}, {}
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            continue
+        bare = ln.rstrip("\r\n")
+        m = BEGIN_RE.match(bare)
+        if m: begins[(m.group(1), m.group(2))] = begins.get((m.group(1), m.group(2)), 0) + 1
+        m = END_RE.match(bare)
+        if m: ends[(m.group(1), m.group(2))] = ends.get((m.group(1), m.group(2)), 0) + 1
+    keep_b = {k: min(begins.get(k, 0), ends.get(k, 0)) for k in set(begins) | set(ends)}
+    keep_e = dict(keep_b)
+    seen_m, seen_b, seen_e, out = set(), {}, {}, []
+    for ln, fz in zip(lines, fenced):
+        if fz:
+            out.append(ln); continue
+        bare = ln.rstrip("\r\n")
+        m = MARKER_RE.match(bare)
+        if m:
+            if m.group(1) in seen_m:
+                continue
+            seen_m.add(m.group(1)); out.append(ln); continue
+        m = BEGIN_RE.match(bare)
+        if m:
+            k = (m.group(1), m.group(2)); seen_b[k] = seen_b.get(k, 0) + 1
+            if seen_b[k] > keep_b.get(k, 0):
+                continue
+            out.append(ln); continue
+        m = END_RE.match(bare)
+        if m:
+            k = (m.group(1), m.group(2)); seen_e[k] = seen_e.get(k, 0) + 1
+            if seen_e[k] > keep_e.get(k, 0):
+                continue
+            out.append(ln); continue
+        out.append(ln)
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------
 # BEGIN/END skill-wiring balance check
 # ---------------------------------------------------------------------------
 
@@ -409,7 +488,23 @@ def main(argv=None) -> int:
         default=None,
         help="Override the truncation-risk threshold (default: env FLEET_CORE_BOOTSTRAP_HARD_CAP_CHARS or 380000)",
     )
+    ap.add_argument("--hygiene-check", action="store_true",
+                    help="Read-only detector (shared hygiene_counts): exit 1 + state=dirty when dup markers/orphans remain, else 0 state=clean")
     args = ap.parse_args(argv)
+    if args.hygiene_check:
+        _p, _rf = resolve_agents_md(args.agent_id, args.file)
+        if _p is None or not _p.is_file():
+            print(f"state=clean file={_p} (absent — nothing to flag)")
+            return 0
+        try:
+            _t = _p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            print("error"); return 0
+        _dup, _orph = hygiene_counts(_t)
+        if _dup or _orph:
+            print(f"state=dirty duplicate-marker-tokens={_dup} orphan-BEGIN/END-pairs={_orph} file={_p}")
+            return 1
+        print(f"state=clean file={_p}"); return 0
 
     apply_mode = bool(args.apply) and not args.dry_run
     if args.apply and args.dry_run:
@@ -441,10 +536,23 @@ def main(argv=None) -> int:
     blocks_removed_total = sum(per_heading_removed.values())
     near_dup_count = len(near_dup_headings)
 
-    output_text = rebuild(lines, preamble_end, blocks, removed)
+    _rebuilt = rebuild(lines, preamble_end, blocks, removed)
+    # Hygiene runs in the SAME pass as the block collapse: a file with both an
+    # exact-dup block and a duplicate marker line was left detector-dirty by
+    # one --apply (needs a second run to clean). ORDER MATTERS: the balance
+    # guard below adjudicates the block collapse on _rebuilt FIRST (exactly
+    # as before hygiene existed). Adjudicating the hygiene output instead
+    # would let hygiene_fix camouflage a worsening collapse — it strips the
+    # surplus orphan END the collapse leaves behind, so a destroyed LAST
+    # BEGIN (re-append accretion bug) would sail through as "balanced"
+    # (1B/3E -> collapse 0B/1E -> hygiene 0B/0E). So: collapse adjudicated on
+    # _rebuilt; hygiene applied to the SAME rebuilt text only after the
+    # guard passes, and only re-checked to still not worsen skew.
+    output_text = hygiene_fix(_rebuilt)
     after_bytes = len(output_text.encode("utf-8", errors="surrogateescape"))
     saved = before_bytes - after_bytes
     after_chars = len(output_text)
+    _hyg_removed = saved > 0
 
     print(f"[dedup-agents-md] file: {path} (resolved_from={resolved_from})")
     print(f"[dedup-agents-md] headings found: {len(blocks)}")
@@ -471,12 +579,22 @@ def main(argv=None) -> int:
             f"trimming is needed."
         )
 
-    if blocks_removed_total == 0:
+    if blocks_removed_total == 0 and not _hyg_removed:
         print(
             f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved=0 blocks_removed=0 "
             f"near_dups={near_dup_count} — already deduplicated (idempotent no-op)"
         )
         return 0
+    if blocks_removed_total == 0 and _hyg_removed and not apply_mode:
+        print(
+            f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
+            f"blocks_removed=0 near_dups={near_dup_count} — DRY-RUN (hygiene fix; pass --apply to write)"
+        )
+        return 0
+    # ponytail: hygiene-only dry-run above needs no guard — hygiene_fix only
+    # drops surplus lines, can never worsen skew. Mixed/block dry-run must
+    # pass the balance guard below first (round2: returning here let hygiene
+    # camouflage a refused collapse as a clean rc0 preview).
 
     # Marker-balance guard: refuse only if this dedup would make balance WORSE
     # than it already is.
@@ -493,8 +611,11 @@ def main(argv=None) -> int:
     # neither caused nor worsened is passed through untouched (and still reported,
     # so it gets fixed at its real source). Anything dedup would actually make
     # worse still refuses the entire write — never a partial apply.
+    # F3 round1: adjudicate the COLLAPSE on _rebuilt (pre-hygiene), not on
+    # output_text — hygiene stripping the orphan a bad collapse leaves
+    # behind must not camouflage destroying the last BEGIN (see above).
     _, before_mm = is_balanced(text)
-    _, after_mm = is_balanced(output_text)
+    _, after_mm = is_balanced(_rebuilt)
 
     def _skew(mm, key):
         b_count, e_count = mm.get(key, (0, 0))
@@ -530,6 +651,16 @@ def main(argv=None) -> int:
         for (folder, target), (b_count, e_count) in carried_over.items():
             print(f"[dedup-agents-md]     skill:{folder}:{target}  BEGIN={b_count} END={e_count}")
 
+    # Hygiene (applied after the collapse verdict) must itself not worsen
+    # skew vs the adjudicated _rebuilt: by construction it only drops
+    # surplus BEGIN/END lines, so this can only fire on a future edit — fail
+    # closed rather than write a worse file.
+    _, _hyg_mm = is_balanced(output_text)
+    _hyg_worse = [k for k in _hyg_mm
+                  if abs(_hyg_mm[k][0] - _hyg_mm[k][1]) > abs(after_mm.get(k, (0, 0))[0] - after_mm.get(k, (0, 0))[1])]
+    if _hyg_worse:
+        worsened = {k: _hyg_mm[k] for k in _hyg_worse}
+
     if worsened:
         print(
             "[dedup-agents-md] ⛔ REFUSED: collapsing these duplicates would leave "
@@ -547,13 +678,14 @@ def main(argv=None) -> int:
             f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
             f"REFUSED (dedup would worsen BEGIN/END balance; nothing written)"
         )
-        return 3 if apply_mode else 0
+        return 3
 
     if not apply_mode:
         print(
             f"[AGENTS DEDUP] before={before_bytes} after={after_bytes} saved={saved} "
             f"blocks_removed={blocks_removed_total} near_dups={near_dup_count} — "
-            f"DRY-RUN (no changes written; pass --apply to write)"
+            f"DRY-RUN ({'block collapse + hygiene fix in one pass; ' if _hyg_removed else ''}"
+            f"no changes written; pass --apply to write)"
         )
         return 0
 

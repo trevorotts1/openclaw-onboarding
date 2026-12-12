@@ -360,6 +360,9 @@ run_agents_probe() {  # run_agents_probe <agents_md_fixture_file>
     HOME="$CASE_DIR/home"
     WS="$CASE_DIR/ws"
     mkdir -p "$HOME/.openclaw" "$WS"
+    # Fable F3: probe delegates to dedup-agents-md.py --hygiene-check (shared fn).
+    EXTRACTED_DIR="$CASE_DIR/extracted"; mkdir -p "$EXTRACTED_DIR/scripts"
+    cp "$REPO_ROOT/scripts/dedup-agents-md.py" "$EXTRACTED_DIR/scripts/dedup-agents-md.py"
     python3 -c "
 import json
 json.dump({'agents': {'list': [{'id': 'main', 'workspace': '$WS'}]}}, open('$HOME/.openclaw/openclaw.json', 'w'))
