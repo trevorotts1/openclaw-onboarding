@@ -1050,15 +1050,11 @@ def _check_cc_health(paths: dict) -> bool:
     except Exception:
         pass
 
-    # Fallback: check if the CC process port responds (default 3000)
-    try:
-        import urllib.request
-        urllib.request.urlopen("http://localhost:3000/api/health", timeout=5)
-        return True
-    except Exception:
-        pass
-
-    return False
+    # Fallback: the ONE container-local health read (127.0.0.1:$CC_PORT/api/health,
+    # port 4000 on Docker). The previous localhost:3000 read probed the wrong
+    # host and the wrong port — a healthy CC on :4000 read as dead here while
+    # hc_cc_health read it healthy.
+    return hc_cc_health(paths, times=1, wait=0)["status"] == "pass"
 
 
 # ── Steps ─────────────────────────────────────────────────────────────────────
