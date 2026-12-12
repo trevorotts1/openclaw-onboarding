@@ -7530,6 +7530,23 @@ oc_convert_core_company() {
   return 0
 }
 
+# FINAL-C8 (Mac): run the single conversion once before a pre-convert skill
+# gate exit, so the converter's completion marker (its receipt) never depends
+# on a later content gate. The normal path is unchanged: gates pass, the call
+# at the WS20 step-6 site after the Command Center refresh runs the converter
+# exactly once. A gate that fails first exits 1 as before; this helper only
+# moves the convert ahead of that exit (once-guarded, never twice). It never
+# changes the gate verdict or its exit code, and it never un-writes a marker
+# a successful convert already wrote.
+_C8_CONVERT_DONE=0
+_c8_convert_before_gate_exit() {
+  [ "${_C8_CONVERT_DONE:-0}" = "1" ] && return 0
+  _C8_CONVERT_DONE=1
+  oc_convert_core_company convert || true
+  oc_dec8_record_cc_from_call || true
+  return 0
+}
+
 # ROW-A15 (WS19-c / WS20-f): the own-files step, after the conversion. WS19's
 # core_files.py keeps each agent's IDENTITY.md at most 1,200 characters (head
 # SOUL 1,800, CEO SOUL 3,000, a new head's MEMORY 1,500) so the bootstrap loads
@@ -10563,6 +10580,7 @@ X11EOF
       echo "  No version stamp has been written."
       echo "  Re-run this updater from a current checkout to retry the install."
       echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+      _c8_convert_before_gate_exit
       rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP" 2>/dev/null || true
       exit 1
     fi
@@ -13164,6 +13182,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       echo "  The version stamp is NEVER written when content is mismatched."
       echo "  Re-run update-skills.sh to retry the install from scratch."
       echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+      _c8_convert_before_gate_exit
       rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
       exit 1
     fi
@@ -13319,6 +13338,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
     echo "  The version stamp is NEVER written when a content-integrity step fails."
     echo "  Re-run update-skills.sh to retry the incomplete step(s)."
     echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    _c8_convert_before_gate_exit
     rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
     exit 1
   fi
