@@ -188,11 +188,35 @@ def resolve_live_departments_dir(state, workspace, config_path=None):
         # and broke the tree guard's exact-path assertion.
         cseen.add(str(resolved)); candidates.append(p)
 
+    # K1: a copied box's build state still names the LIVE absolute paths.
+    # Honour a pointer only when it resolves inside the allowed home: the
+    # given box root (env pin OPENCLAW_ROOT/OC_ROOT/OC_CONFIG) when one is
+    # set, else the workspace spelling's own home (<ws>/../.. UNRESOLVED —
+    # resolving first would follow a home-shim symlink out of the copy).
+    # An external pointer is a stale copy artefact and must never pull the
+    # resolver (and its writers) outside the box root it was given. The
+    # workspace itself is always in-bounds (added unconditionally below).
+    _pinned = next((os.environ.get(k, "").strip() for k in
+                    ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG")
+                    if os.environ.get(k, "").strip()), "")
+    if _pinned:
+        _home = Path(os.path.realpath(_pinned))
+    else:
+        _ws_abs = Path(os.path.abspath(str(workspace)))
+        _home = Path(os.path.realpath(str(_ws_abs.parent.parent)))
+
+    def _inside_home(p):
+        try:
+            rp = os.path.realpath(str(p))
+            return rp == str(_home) or rp.startswith(str(_home) + os.sep)
+        except OSError:
+            return False
+
     root = state.get("companyRoot")
-    if isinstance(root, str) and os.path.isabs(root):
+    if isinstance(root, str) and os.path.isabs(root) and _inside_home(root):
         add(Path(root) / "departments")
     ws_root = state.get("workspaceRoot")
-    if isinstance(ws_root, str) and ws_root.strip():
+    if isinstance(ws_root, str) and ws_root.strip() and _inside_home(ws_root):
         add(Path(ws_root) / "departments")
     add(workspace / "departments")
 

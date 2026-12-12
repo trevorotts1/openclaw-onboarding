@@ -135,12 +135,28 @@ REINDEX_ACCEPTED_FLAGS = ("--agent", "--force", "--verbose")
 DEFAULT_REBIND_TIMEOUT_SECONDS = 0
 
 
+def _given_oc_root():
+    """The box root this run was GIVEN (env pin), or "" when none was given.
+
+    One resolution point (K1): OPENCLAW_ROOT, else OC_ROOT, else OC_CONFIG.
+    When a root is given, every search below stays inside it; when none is
+    given, the historical live-box search (real home + /data) is preserved.
+    """
+    for key in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _workspace_dirs():
     """Every OpenClaw workspace this box may hold a company tree under."""
+    given = _given_oc_root()
+    if given:
+        # ponytail: a given root is exclusive — a copy run must never also
+        # scan (and migrate) the live tree beside it.
+        return [Path(given) / "workspace"]
     dirs = []
-    explicit = os.environ.get("OC_CONFIG", "").strip()
-    if explicit:
-        dirs.append(Path(explicit) / "workspace")
     home = Path.home()
     dirs.append(home / ".openclaw" / "workspace")
     if Path("/data/.openclaw").is_dir():
@@ -220,6 +236,9 @@ def resolve_departments_trees():
         platform = "vps" if Path("/data/.openclaw").is_dir() else "mac"
         for workspace in _workspace_dirs():
             for root in detect_platform.known_company_roots(platform, workspace):
+                if _given_oc_root() and os.path.realpath(str(root)) != os.path.realpath(str(workspace / "zero-human-company")):
+                    searched.append(str(root))
+                    continue
                 searched.append(str(root))
                 try:
                     companies = sorted(p for p in Path(root).iterdir() if p.is_dir())
@@ -252,7 +271,9 @@ def resolve_departments_trees():
             else:
                 add(base / "departments", source)
 
-    # 7 and 8. legacy clawd trees
+    # 7 and 8. legacy clawd trees (inside the given root only, when one is given)
+    if _given_oc_root():
+        return found, searched
     home = Path.home()
     for base, source in ((home / "clawd" / "zero-human-company", "~/clawd/zero-human-company/*"),
                          (home / "clawd" / "zhc", "~/clawd/zhc/*")):
@@ -1545,11 +1566,12 @@ def _state_dbs(departments_root):
         if (parent / "state" / "openclaw.sqlite").is_file():
             roots.append(parent)
             break
-    oc = os.environ.get("OC_CONFIG", "").strip()
+    oc = _given_oc_root()
     if oc:
         roots.append(Path(oc))
-    roots.append(Path.home() / ".openclaw")
-    roots.append(Path("/data/.openclaw"))
+    else:
+        roots.append(Path.home() / ".openclaw")
+        roots.append(Path("/data/.openclaw"))
     seen, out = set(), []
     for root in roots:
         db = root / "state" / "openclaw.sqlite"

@@ -7481,7 +7481,15 @@ for base in (os.environ.get("WORKFORCE_BUILD_STATE_FILE", ""),):
     pass
 state_file = os.environ.get("WORKFORCE_BUILD_STATE_FILE", "").strip()
 if not state_file:
-    state_file = os.path.join(os.path.expanduser("~"), ".openclaw", "workspace", ".workforce-build-state.json")
+    # K1: honour the given box root (OPENCLAW_ROOT/OC_ROOT/OC_CONFIG, in
+    # that order) before falling back to the real home. A copy run must
+    # read the copy's build state, never the live one.
+    _oc_root = next((os.environ.get(k, "").strip() for k in
+                     ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG") if os.environ.get(k, "").strip()), "")
+    if _oc_root:
+        state_file = os.path.join(_oc_root, "workspace", ".workforce-build-state.json")
+    else:
+        state_file = os.path.join(os.path.expanduser("~"), ".openclaw", "workspace", ".workforce-build-state.json")
 try:
     state = json.loads(open(state_file, encoding="utf-8").read())
 except Exception:
@@ -7499,6 +7507,20 @@ PY
 }
 
 oc_migrate_departments_to_ten() {
+  # K1 single resolution point: pin the given box root into the env names
+  # every substep reads, BEFORE deriving any path. Precedence mirrors
+  # platform/common.sh: OPENCLAW_ROOT, then OC_ROOT, then OC_CONFIG, then
+  # $HOME/.openclaw (+ /data on Linux). Exported so python substeps inherit.
+  oc_root_pin() {
+    local _r="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+    [ -n "$_r" ] || _r="$HOME/.openclaw"
+    if [ "$(uname -s 2>/dev/null)" = "Linux" ] && [ -z "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" ] && [ -d /data/.openclaw ]; then
+      _r=/data/.openclaw
+    fi
+    OC_CONFIG="$_r"; OC_ROOT="$_r"; OPENCLAW_ROOT="$_r"
+    export OC_CONFIG OC_ROOT OPENCLAW_ROOT
+  }
+  oc_root_pin
   # H10: snapshot the status-file length so the run-record word below only
   # ever describes THIS run. The status file is append-only history (rows
   # from Dec 6 refused/failed trees read as this run's failure forever).
@@ -7558,6 +7580,14 @@ oc_migrate_departments_to_ten() {
   while IFS=$'\t' read -r tree source; do
     [ -n "$tree" ] || continue
     [ -d "$tree" ] || continue
+    # K1 containment: never migrate a tree outside the given root, even if
+    # a helper resolved one (a copied build state naming live paths). The
+    # root is the pinned OC_CONFIG; realpath comparison follows symlinks
+    # so a shim spelling and its target compare equal.
+    case "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$tree" 2>/dev/null)" in
+      "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${OC_CONFIG:-$HOME/.openclaw}" 2>/dev/null)"/*) : ;;
+      *) echo "  [departments] skipped tree outside given root: $tree" >&2; continue ;;
+    esac
     if oc_departments_progress_running "$py"; then
       oc_departments_status "skipped-build-running" "$tree"
       continue
@@ -7963,7 +7993,9 @@ oc_restore_dept_tools_md() {
     echo "  [tools-md-restore] canonical workspace unresolved -- skipped (nothing written)" >&2
     return 0
   fi
-  canon_args=(--canon-dir "$OC_WS_RESOLVED")
+  # K1: pin the given box root explicitly; restore-dept-tools-md.py
+  # otherwise falls back to /data or ~/.openclaw (real home).
+  canon_args=(--canon-dir "$OC_WS_RESOLVED" --oc-root "${OC_CONFIG:-$HOME/.openclaw}")
   out="$(python3 -I "$py" --apply "${canon_args[@]}" 2>&1)" || rc=$?
   printf '%s\n' "$out"
   printf '%s\n' "$out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
