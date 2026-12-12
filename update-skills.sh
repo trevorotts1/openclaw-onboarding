@@ -9390,6 +9390,28 @@ print(state + " " + str(len(headers)))
     _n_dst="$(find "$_d" -type f \( -name skill-version.txt -o -name _index.json -o -name how-to-use-this-department.md -o -name _qc-summary.md \) 2>/dev/null | wc -l | tr -d ' ')"
     [ "$_n_src" -eq "$_n_dst" ]
   }
+  # M6 (canary-r6 duration): true only when both trees carry the same symlinks
+  # (same relative path -> same target). The v1 content digest ignores links
+  # entirely, so v1-equal + links-equal proves the v2 digest equal (v2 lines =
+  # the v1 file lines plus one "<rel> -> <target>" line per link) WITHOUT two
+  # extra whole-tree hash passes. A link whose target changed, a link present
+  # on one side only, or a file/link type swap all fail this check (a swap
+  # also fails the v1 compare) and fall back to the full copy, exactly as a
+  # v2 mismatch did before.
+  _oc_links_same() {
+    local _s="$1" _d="$2" _l _rel _lt
+    _l="$(cd "$_s" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
+    _lt="$(cd "$_d" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
+    [ "$_l" = "$_lt" ] || return 1
+    [ -n "$_l" ] || return 0
+    while IFS= read -r _rel; do
+      [ -n "$_rel" ] || continue
+      [ "$(readlink "$_s/$_rel" 2>/dev/null)" = "$(readlink "$_d/$_rel" 2>/dev/null)" ] || return 1
+    done <<EOF
+$_l
+EOF
+    return 0
+  }
   if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ]; then
     _RECHECK_DRIFT=""
     if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
@@ -9405,17 +9427,13 @@ print(state + " " + str(len(headers)))
           # ONB-FASTUPDATE: the v1 digest is NOT proof of identity -- it ignores symbolic
           # links and the hash-excluded shipped files (skill-version.txt, _index.json,
           # how-to-use-this-department.md, _qc-summary.md). A skill is "unchanged" (left
-          # alone, .wired sentinel kept) ONLY when the hash-version-2 digest (links count)
-          # is equal on both sides AND every excluded shipped file is byte-identical.
+          # alone, .wired sentinel kept) ONLY when every link matches (which, with the
+          # v1 digest already equal above, proves the hash-version-2 digest equal --
+          # see _oc_links_same) AND every excluded shipped file is byte-identical.
           # Anything else is drift and gets the full copy, exactly as before this PR.
-          if [ -z "${_RC_V2_READY:-}" ]; then
-            _RC_SRC_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$EXTRACTED_DIR" --hash-version 2 2>/dev/null || true)"
-            _RC_DEST_V2="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" --hash-version 2 2>/dev/null || true)"
-            _RC_V2_READY=1
-          fi
-          _rc_src_v2="$(printf '%s\n' "$_RC_SRC_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
-          _rc_dest_v2="$(printf '%s\n' "$_RC_DEST_V2" | awk -F'|' -v n="$_rc_name" '$1==n {print $2; exit}')"
-          if [ -n "$_rc_src_v2" ] && [ "$_rc_src_v2" = "$_rc_dest_v2" ] \
+          # M6: this replaces two whole-tree --hash-version 2 passes (source +
+          # destination re-read every byte) with a find of links only.
+          if _oc_links_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name" \
              && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_rc_name" "$SKILLS_DIR/$_rc_name"; then
             _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_rc_name} "
           else
@@ -9433,6 +9451,10 @@ print(state + " " + str(len(headers)))
             *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
           esac ;;
       esac
+      # M6: the unchanged set is proven. The copy loop and the wiring loop
+      # consume it even when this run is NOT a same-version recheck (see the
+      # pre-copy computation below, which sets the same flag on that path).
+      _RC_UNCHANGED_READY=1
     else
       # No manifest = no proof of health. Fail toward syncing, never toward exit 0.
       _RECHECK_DRIFT="${_RECHECK_DRIFT} (content-manifest-unavailable)"
@@ -9843,6 +9865,48 @@ PYEOF
     UPDATE_SUMMARY_TEXT="$(python3 "$EXTRACTED_DIR/scripts/update-summary.py" "${CURRENT_VERSION:-}" "$ONBOARDING_VERSION" "$EXTRACTED_DIR/CHANGELOG.md" "$EXTRACTED_DIR" "$SKILLS_DIR" 2>/dev/null || true)"
   fi
 
+  # M6 (canary-r6 duration): prove per-skill "unchanged" on EVERY path, not
+  # only the same-version recheck. On a version-bump roll the copy loop used
+  # to rm -rf + cp -R every skill even when its bytes were identical to the
+  # source (the source manifest is already computed at A2). One destination
+  # hash pass here marks each skill whose v1 digest matches, whose links
+  # match, and whose hash-excluded shipped files match -- the same proof the
+  # recheck uses -- and the copy loop below skips exactly those skills.
+  # Outputs are identical: a skipped skill keeps its folder, its .wired
+  # sentinel and its box-state files, which is precisely what the recheck
+  # path already guarantees. Any doubt (no manifest, no dest tree, unreadable
+  # digest) leaves the skill unmarked and it is copied as before.
+  if [ -z "${_RC_UNCHANGED_READY:-}" ] && [ -n "$SRC_MANIFEST" ] \
+     && [ -f "$_CONTENT_HASH_SCRIPT" ] && [ -d "$SKILLS_DIR" ]; then
+    _OC_PRE_COPY_MANIFEST="$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)"
+    if [ -n "$_OC_PRE_COPY_MANIFEST" ]; then
+      while IFS='|' read -r _pc_name _pc_src_digest; do
+        [ -n "$_pc_name" ] || continue
+        case "$_pc_name" in __TREE_SHA__|*ARCHIVED*) continue ;; esac
+        [ -d "$SKILLS_DIR/$_pc_name" ] || continue
+        _pc_dest_digest="$(printf '%s\n' "$_OC_PRE_COPY_MANIFEST" \
+                           | awk -F'|' -v n="$_pc_name" '$1==n {print $2; exit}')"
+        if [ -n "$_pc_dest_digest" ] && [ "$_pc_dest_digest" = "$_pc_src_digest" ] \
+           && _oc_links_same "$EXTRACTED_DIR/$_pc_name" "$SKILLS_DIR/$_pc_name" \
+           && _rc_shipped_excluded_same "$EXTRACTED_DIR/$_pc_name" "$SKILLS_DIR/$_pc_name"; then
+          _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS}${_pc_name} "
+        fi
+      done < <(printf '%s\n' "$SRC_MANIFEST")
+      # Same 38/39 coupling as the recheck: re-copying 38 deletes the file
+      # skill 39's wire.sh wrote into it, so 39 must not stay marked when 38
+      # is copied.
+      case "$_RC_UNCHANGED_SKILLS" in
+        *" 39-real-estate-playbook "*)
+          case "$_RC_UNCHANGED_SKILLS" in
+            *" 38-conversational-ai-system "*) ;;
+            *) _RC_UNCHANGED_SKILLS="${_RC_UNCHANGED_SKILLS/ 39-real-estate-playbook / }" ;;
+          esac ;;
+      esac
+      _RC_UNCHANGED_READY=1
+      echo "  [M6] pre-copy content proof: $(echo $_RC_UNCHANGED_SKILLS | wc -w) skill(s) byte-identical to source -- copy skipped for those, copied for the rest"
+    fi
+  fi
+
   # Copy new skills
   echo "  Installing skills to $SKILLS_DIR..."
   NEW_SKILLS_CSV=""
@@ -9918,7 +9982,7 @@ PYEOF
     # ONB-FASTUPDATE: same-version recheck proved this skill's content digest equals the
     # source, so there is nothing to copy. Leave the folder (and its .wired-<version>
     # sentinel, which is NOT on the box-state keep-list) exactly as it is.
-    if [ "${_SAME_VERSION_RECHECK:-0}" -eq 1 ] && [ -d "$SKILLS_DIR/$SKILL_NAME" ]; then
+    if [ "${_RC_UNCHANGED_READY:-0}" = "1" ] && [ -d "$SKILLS_DIR/$SKILL_NAME" ]; then
       case "${_RC_UNCHANGED_SKILLS:- }" in
         *" $SKILL_NAME "*)
           echo "    Unchanged: $SKILL_NAME (content digest matches source; not re-copied, .wired sentinel kept)"
@@ -12118,6 +12182,44 @@ PYEOF
       SKIPPED_WIRED_COUNT=$((SKIPPED_WIRED_COUNT + 1))
       continue
     fi
+
+    # M6 (canary-r6 duration): SENTINEL CARRY-FORWARD. The sentinel is keyed
+    # to ONBOARDING_VERSION, so every version bump re-ran every skill's
+    # installer (bounded 900s each) even when the skill's bytes were proven
+    # identical to source this pass and an older-version sentinel shows its
+    # installer already succeeded on this box. Re-running an idempotent
+    # installer over byte-identical files changes nothing; the only output
+    # that matters is the sentinel itself. So: proven-unchanged content +
+    # any prior .wired-* sentinel + not a prereq-brew skill (25-28, whose
+    # wire_prereqs must still probe for ffmpeg/imagemagick on every version)
+    # stamps the current sentinel and skips the installer/core/prereq steps
+    # below, exactly like the same-version sentinel skip above. Every
+    # deliberately not-sentinel-gated step (model-map re-resolve, GHL MCP,
+    # skill 38 stanzas, 65 reconcile, 75 enroll) runs ABOVE this gate and is
+    # unaffected. A skill with no prior sentinel, unproven content, or a
+    # failed/skipped copy runs its installer exactly as before.
+    case "$SKILL_NAME" in
+      25-*|26-*|27-*|28-*) ;;
+      *)
+        if [ "${_RC_UNCHANGED_READY:-0}" = "1" ]; then
+          case "${_RC_UNCHANGED_SKILLS:- }" in
+            *" $SKILL_NAME "*)
+              _oc_old_wired=0
+              for _oc_wf in "$SKILL_DIR"/.wired-*; do
+                [ -f "$_oc_wf" ] && _oc_old_wired=1
+              done
+              if [ "$_oc_old_wired" = "1" ]; then
+                touch "$WIRED_SENTINEL" 2>/dev/null || true
+                command -v obs_set_status >/dev/null 2>&1 && obs_set_status "$SKILL_NAME" "wired"
+                WIRED_COUNT=$((WIRED_COUNT + 1))
+                echo "    Carried wired sentinel: $SKILL_NAME (content byte-identical to source, wired at a prior version -- installer not re-run)"
+                continue
+              fi
+              ;;
+          esac
+        fi
+        ;;
+    esac
 
     # Step 1: Run the skill's own executable installer if present
     # Priority: wire.sh > install.sh > scripts/install.sh > scripts/install-*.sh
