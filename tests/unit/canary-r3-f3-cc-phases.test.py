@@ -270,7 +270,9 @@ class TenantReadiness401(unittest.TestCase):
     def test_loopback_refusal_still_fails_with_receiver_names(self):
         receipt = verify_with(Box(local=(401, {"error": "Unauthorized"})))
         self.assertFalse(receipt["ready"])
-        self.assertTrue(any("Unauthorized" in m for m in receipt["missing"]), receipt)
+        # CANARY R5 (G10): a loopback 401 now names the stale-live-token cause
+        # (see canary-r5-g10-cc-mac-cause.test.py); still fail-closed.
+        self.assertTrue(any("token mismatch" in m for m in receipt["missing"]), receipt)
 
     def test_loopback_missing_context_still_fails(self):
         body = dict(READY, ready=False, missing=["persona_company_context_or_catalog"])

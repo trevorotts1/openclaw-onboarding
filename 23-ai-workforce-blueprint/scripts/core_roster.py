@@ -91,6 +91,21 @@ def _normalise_department(name):
     return re.sub(r"-{2,}", "-", value).strip("-")
 
 
+# G8 (round 5): the interview's "I removed every custom team" answer, slugified
+# by older builds into state (``customDepartments`` row ``no-custom-teams`` /
+# ``No custom teams``). Same meaning as answers_to_config.CUSTOM_NONE_ANSWERS.
+# A placeholder is never a department, never a head.
+PLACEHOLDER_SLUGS = frozenset({
+    "no-custom-teams", "no-custom-team", "none", "n-a", "na",
+    "no-teams", "no-team", "no-custom",
+})
+
+
+def is_placeholder_department(slug_or_label):
+    value = _normalise_department(slug_or_label)
+    return value in PLACEHOLDER_SLUGS
+
+
 def match_word(department, table=None):
     """How one build-record department name matched the shipped table (WS1-a).
 
@@ -389,13 +404,17 @@ def _custom_departments(state, table):
             else:
                 slug, label = item, None
             slug = str(slug or "").strip()
-            if slug and slug.lower() not in known:
+            if slug and slug.lower() not in known \
+                    and not is_placeholder_department(slug) \
+                    and not is_placeholder_department(label):
                 out[slug] = str(label).strip() if label else slug.replace("-", " ").title()
     for row in state.get("departments") or ():
         if not isinstance(row, dict):
             continue
         slug = str(row.get("slug") or row.get("id") or "").strip()
-        if slug and slug.lower() not in known:
+        if slug and slug.lower() not in known \
+                and not is_placeholder_department(slug) \
+                and not is_placeholder_department(row.get("name")):
             out.setdefault(slug, str(row.get("name") or slug.replace("-", " ").title()))
     return out
 
@@ -530,6 +549,23 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             continue  # every non-dept- agent is the client's, never touched
         if real_id in custom_agent_ids:
             continue
+        # G8: a live phantom entry (dept-no-custom-teams, workspace "None")
+        # is a placeholder registration from the G1 sentinel path. It folds
+        # to nowhere; exclude it from expected via the placeholder check in
+        # its head/id form so the box can reach consolidated without ever
+        # registering it again. Real custom ids are untouched above.
+        if real_id.startswith("dept-") and is_placeholder_department(real_id[5:]):
+            entry_ws = str((entry or {}).get("workspace") or "").strip().lower() \
+                if isinstance(entry, dict) else ""
+            if entry_ws in ("", "none", "null"):
+                fold_rows.append({
+                    "id": real_id, "head": "",
+                    "entry": entry,
+                    "old_model": (entry or {}).get("model") if isinstance(entry, dict) else None,
+                    "jobs": [],
+                    "placeholder_phantom": True,
+                })
+                continue
         if real_id not in shipped:
             unshipped.append({"id": real_id, "reason": "not shipped by the repository"})
             continue
