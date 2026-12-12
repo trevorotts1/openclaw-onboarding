@@ -1237,8 +1237,63 @@ oc_resolve_workspace_announced() {
   OC_WS_RESOLVED=""
   OC_WS_SOURCE=""
 
-  local _ws_ocroot="$HOME/.openclaw"
-  [ -d "/data/.openclaw" ] && _ws_ocroot="/data/.openclaw"
+  # K3: retarget a resolved workspace under a GIVEN box root when it escapes
+  # the bound root (mac3: copied config named live clawd). Prints the retargeted
+  # path or nothing; caller decides. Inlined: this function is extracted verbatim
+  # by tests, so it must stay self-contained.
+  _oc_ws_pin_retarget() {
+    local _p="${1%/}" _r="${2:-}" _given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+    _given="${_given%/}"
+    [ -n "$_given" ] || { printf '%s' "$_p"; return 0; }
+    local _bound="$_given"
+    case "$_given" in */.openclaw) _bound="${_given%/.openclaw}" ;; esac
+    case "$_p" in "$_given"|"$_given"/*) printf '%s' "$_p"; return 0 ;; esac
+    local _home_c _bound_c _ws_c
+    _home_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _home_c="$HOME"
+    _bound_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_bound" 2>/dev/null)" || _bound_c="$_bound"
+    _ws_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_p" 2>/dev/null)" || _ws_c="$_p"
+    case "$_ws_c" in
+      "$_bound_c"|"$_bound_c"/*)
+        [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_p"; return 0; }
+        ;;
+    esac
+    local _base _cand _best="" _bs=-1 _s _tail=""
+    _base="$(basename "$_p")"
+    case "$_p" in */departments/*) _tail="departments/${_p##*/departments/}" ;; esac
+    for _cand in "$_given/$_base" "$_bound/$_base" "$_given/workspace" "$_bound/.openclaw/workspace"; do
+      [ -d "$_cand" ] || continue
+      _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
+      if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
+    done
+    if [ -n "$_tail" ]; then
+      for _cand in "$_given/$_tail" "$_bound/$_tail" "$_given/clawd/$_tail" "$_bound/clawd/$_tail"; do
+        [ -d "$_cand" ] || continue
+        _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
+        if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
+      done
+    fi
+    [ -n "$_best" ] || return 1
+    printf '%s' "$_best"
+  }
+
+  # K3: honour a GIVEN box root for the config read too — the pinned copy's
+  # openclaw.json, never $HOME/.openclaw/openclaw.json (the live config).
+  local _ws_given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  local _ws_ocroot
+  if [ -n "$_ws_given" ]; then
+    case "$_ws_given" in */.openclaw) _ws_ocroot="${_ws_given%/}" ;; *) _ws_ocroot="$_ws_given" ;; esac
+    # A given root that is itself the config dir (ends .openclaw) already
+    # points at the root; a copy root (no .openclaw suffix) may nest the
+    # config under <root>/.openclaw/openclaw.json — platform/common.sh and
+    # the shim both treat the given root as the .openclaw dir itself, so
+    # only fall back when the direct file is absent.
+    if [ ! -f "$_ws_ocroot/openclaw.json" ] && [ -f "$_ws_ocroot/.openclaw/openclaw.json" ]; then
+      _ws_ocroot="$_ws_ocroot/.openclaw"
+    fi
+  else
+    _ws_ocroot="$HOME/.openclaw"
+    [ -d "/data/.openclaw" ] && _ws_ocroot="/data/.openclaw"
+  fi
   local _ws_ocjson="$_ws_ocroot/openclaw.json"
 
   # (1) the intended resolver, when the conditionally-sourced shim defined it.
@@ -1298,6 +1353,25 @@ PYEOF
      && OC_JSON="$_ws_ocjson" python3 -c 'import json,os; json.load(open(os.environ["OC_JSON"]))' 2>/dev/null; then
     OC_WS_RESOLVED="$_ws_ocroot/workspace"
     OC_WS_SOURCE="canonical default -- FALLBACK USED because $_ws_ocjson parses but declares NO agents.entries.main.workspace, NO agents.list[id=main].workspace and NO agents.defaults.workspace"
+  fi
+
+  # K3 pin containment: a resolved path outside the bound root retargets to
+  # its copy equivalent under the pin, or the step refuses loudly. Unpinned:
+  # _oc_ws_pin_retarget prints the path unchanged.
+  if [ -n "$OC_WS_RESOLVED" ]; then
+    local _ws_before="$_ws_ocroot"
+    _ws_before="$OC_WS_RESOLVED"
+    local _ws_retargeted=""
+    _ws_retargeted="$(_oc_ws_pin_retarget "$OC_WS_RESOLVED" "$_ws_given" 2>/dev/null)" || _ws_retargeted=""
+    if [ -z "$_ws_retargeted" ]; then
+      echo "  ✗ WORKSPACE UNRESOLVED -- refusing to write ($_ctx): pinned workspace $OC_WS_RESOLVED is outside the bound home with no copy equivalent under ${_ws_given:-<none>}; step skipped loudly (K3 pin containment)." >&2
+      OC_WS_RESOLVED=""
+    elif [ "$_ws_retargeted" != "$OC_WS_RESOLVED" ]; then
+      echo "  [workspace] pinned workspace retarget: $OC_WS_RESOLVED -> $_ws_retargeted (box root pin $_ws_given; bound home differs from HOME $HOME)"
+      OC_WS_RESOLVED="$_ws_retargeted"
+      OC_WS_SOURCE="${OC_WS_SOURCE:+$OC_WS_SOURCE; }K3 pin retarget under given box root"
+    fi
+    unset _ws_before _ws_retargeted
   fi
 
   if [ -z "$OC_WS_RESOLVED" ]; then
@@ -2923,6 +2997,19 @@ reclaim_unify_backups() {
   # ~/clawd and ~/.clawdbot are both LIVE workspace roots on real boxes (see
   # the TRAP 1 pre-clear note: one box's ~/.openclaw/workspace is a symlink
   # INTO ~/.clawdbot/workspace), and both hold measured .bak-unify populations.
+  # K3: under a GIVEN pin whose bound home differs from $HOME, only roots
+  # under the bound root are scanned — $HOME/clawd etc. are the LIVE homes and
+  # must never be reclaimed by a copy run. Unpinned: unchanged.
+  local _k3_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  local _k3_bound=""
+  if [ -n "$_k3_pin" ]; then
+    _k3_bound="${_k3_pin%/}"
+    case "$_k3_pin" in */.openclaw) _k3_bound="${_k3_pin%/.openclaw}" ;; esac
+    local _k3_bound_c _k3_home_c
+    _k3_bound_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_k3_bound" 2>/dev/null)" || _k3_bound_c="$_k3_bound"
+    _k3_home_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _k3_home_c="$HOME"
+    [ "$_k3_bound_c" = "$_k3_home_c" ] && _k3_pin=""
+  fi
   local _roots="" _r
   for _r in \
       "$_oc_root" \
@@ -2933,6 +3020,14 @@ reclaim_unify_backups() {
       "${WORKSPACE_DIR:-}"; do
     [ -n "$_r" ] || continue
     [ -d "$_r" ] || continue
+    if [ -n "$_k3_pin" ]; then
+      local _r_c
+      _r_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_r" 2>/dev/null)" || _r_c="$_r"
+      case "$_r_c" in
+        "$_k3_bound_c"|"$_k3_bound_c"/*) : ;;
+        *) echo "  [unify-reclaim] K3 pin: skipping root outside bound home $_k3_bound: $_r" >&2; continue ;;
+      esac
+    fi
     _roots="${_roots}${_r}
 "
   done
@@ -3042,7 +3137,23 @@ migrate_backups_out_of_departments() {
     _oc_root="$(resolve_oc_root 2>/dev/null || echo '')"
   fi
   [ -z "$_oc_root" ] || _args=(--root "$_oc_root")
-  for _w in "${OC_WS_RESOLVED:-}" "${WORKSPACE_DIR:-}" "$HOME/clawd"; do
+  # K3: under a given pin, $HOME/clawd is the LIVE workspace — never migrate
+  # backups out of it. The copy's clawd equivalent arrives via OC_WS_RESOLVED
+  # (already retargeted) or the pinned root's clawd dir when present.
+  local _bk_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  local _bk_clawd="$HOME/clawd"
+  if [ -n "$_bk_pin" ]; then
+    local _bk_bound="${_bk_pin%/}"
+    case "$_bk_pin" in */.openclaw) _bk_bound="${_bk_pin%/.openclaw}" ;; esac
+    local _bk_bc _bk_hc
+    _bk_bc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_bk_bound" 2>/dev/null)" || _bk_bc="$_bk_bound"
+    _bk_hc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _bk_hc="$HOME"
+    if [ "$_bk_bc" != "$_bk_hc" ]; then
+      _bk_clawd="$_bk_bound/clawd"
+      [ -d "$_bk_clawd" ] || _bk_clawd=""
+    fi
+  fi
+  for _w in "${OC_WS_RESOLVED:-}" "${WORKSPACE_DIR:-}" "$_bk_clawd"; do
     if [ -n "$_w" ] && [ -d "$_w" ]; then _args=(${_args[@]+"${_args[@]}"} --workspace "$_w"); fi
   done
   local _rc=0
@@ -3076,8 +3187,18 @@ link_shared_core_files() {
   # Precedence mirrors obs_resolve_workspace / install.sh Step 10:
   #   per-agent main override -> agents.defaults.workspace -> ~/.openclaw/workspace.
   # We ALWAYS read THIS box's openclaw.json -- never a foreign/hardcoded path.
+  # K3: under a GIVEN pin the config is the pinned copy's, not $HOME's live
+  # config (the same root the announced resolver reads above).
   local OCJSON="$HOME/.openclaw/openclaw.json"
   [ -f "/data/.openclaw/openclaw.json" ] && OCJSON="/data/.openclaw/openclaw.json"
+  local _lsc_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  if [ -n "$_lsc_pin" ]; then
+    if [ -f "$_lsc_pin/openclaw.json" ]; then
+      OCJSON="$_lsc_pin/openclaw.json"
+    elif [ -f "$_lsc_pin/.openclaw/openclaw.json" ]; then
+      OCJSON="$_lsc_pin/.openclaw/openclaw.json"
+    fi
+  fi
   # v21.3.1: this used to (a) call obs_resolve_workspace UNGUARDED -- a non-zero
   # aborts the whole updater under `set -euo pipefail` -- and (b) fall through to
   # a SILENT hardcoded <oc-root>/workspace when nothing resolved. CANON_DIR is
@@ -3248,12 +3369,20 @@ except Exception:
   done
 
   # OC_ROOT: where $OC_ROOT/workspaces (command-center/<dept> ...) lives.
+  # K3: under a GIVEN pin the shared resolver already honours it (explicit
+  # operator pin wins); keep that. The bash-level candidate filter below
+  # drops any registered workspace outside the bound home before the write
+  # loop, so no edit to the byte-identical synced python is needed.
   local OC_ROOT
   if declare -F resolve_oc_root >/dev/null 2>&1 && OC_ROOT="$(resolve_oc_root)"; then
     :
   else
     OC_ROOT="$HOME/.openclaw"
     [ -d "/data/.openclaw" ] && OC_ROOT="/data/.openclaw"
+  fi
+  if [ -n "${_lsc_pin:-}" ]; then
+    OC_ROOT="$_lsc_pin"
+    export OC_ROOT
   fi
   local _LSC_OCJSON="$OCJSON"
   # >>> LSC-CANDIDATES-BEGIN (byte-identical in install.sh and update-skills.sh;
@@ -3560,11 +3689,30 @@ PYEOF
   : > "$_LSC_PRESERVE_LIST"
 
   # Dedup workspace list, then process each.
+  # K3 pin containment (bash level; the synced python above is byte-identical
+  # across install.sh/QC and stays untouched): under a GIVEN pin whose bound
+  # home differs from $HOME, a candidate workspace outside the bound root
+  # retargets to its copy equivalent or is skipped loudly — never written.
   local W
   while IFS= read -r W; do
     [ -n "$W" ] || continue
     W="$(printf '%s' "$W" | sed 's:/*$::')"   # strip trailing slashes
     [ -d "$W" ] || continue
+    if [ -n "${_lsc_pin:-}" ]; then
+      local _lsc_ret=""
+      _lsc_ret="$W"
+      if command -v _oc_ws_pin_retarget >/dev/null 2>&1; then
+        _lsc_ret="$(_oc_ws_pin_retarget "$W" "$_lsc_pin" 2>/dev/null)" || _lsc_ret=""
+      fi
+      if [ -z "$_lsc_ret" ]; then
+        echo "  [link-shared] K3 pin: skipping candidate workspace outside bound home: $W" >&2
+        continue
+      elif [ "$_lsc_ret" != "$W" ]; then
+        echo "  [link-shared] K3 pinned workspace retarget: $W -> $_lsc_ret"
+        W="$_lsc_ret"
+        [ -d "$W" ] || continue
+      fi
+    fi
 
     # Resolve to absolute real path for a correct CANON comparison.
     local W_REAL
@@ -3899,6 +4047,20 @@ _pc_realpath() {
 # (container images differ) -- we never assume which.
 _pc_openclaw_homes() {
   local h seen=""
+  # K3: under a GIVEN pin whose bound home differs from $HOME, only the pinned
+  # home is probed — the live $HOME/.openclaw must not be read as the copy's.
+  local _pc_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+  if [ -n "$_pc_pin" ]; then
+    local _pc_bound="${_pc_pin%/}"
+    case "$_pc_pin" in */.openclaw) _pc_bound="${_pc_pin%/.openclaw}" ;; esac
+    local _pc_bc _pc_hc
+    _pc_bc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_pc_bound" 2>/dev/null)" || _pc_bc="$_pc_bound"
+    _pc_hc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _pc_hc="$HOME"
+    if [ "$_pc_bc" != "$_pc_hc" ] && [ -d "$_pc_pin" ]; then
+      printf '%s\n' "$_pc_pin"
+      return 0
+    fi
+  fi
   for h in "${OC_CONFIG:-}" "$HOME/.openclaw" /data/.openclaw /home/node/.openclaw /root/.openclaw; do
     [ -n "$h" ] || continue
     [ -d "$h" ] || continue
@@ -4522,6 +4684,19 @@ except Exception:
 PYEOF
   out="$(python3 "$py" "$cfg" 2>/dev/null || true)"
   rm -f "$py"
+  # K3: under a given pin the proof value must be the retargeted path, so a
+  # pinned run comparing before/after proves the copy workspace did not move.
+  if [ -n "$out" ]; then
+    local _al_given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+    if [ -n "$_al_given" ]; then
+      local _al_ret=""
+      _al_ret="$out"
+      if command -v _oc_ws_pin_retarget >/dev/null 2>&1; then
+        _al_ret="$(_oc_ws_pin_retarget "$out" "$_al_given" 2>/dev/null)" || _al_ret="$out"
+      fi
+      [ -n "$_al_ret" ] && out="$_al_ret"
+    fi
+  fi
   printf '%s' "$out"
   return 0
 }
@@ -11134,6 +11309,14 @@ X11EOF
     oc_resolve_workspace_announced "U001 presentations manifest placement" 2>/dev/null || true
     local _oc_root="$HOME/.openclaw"
     [ -d "/data/.openclaw" ] && _oc_root="/data/.openclaw"
+    # K3: under a GIVEN pin the dept workspace probe reads the pinned copy's
+    # config and every candidate retargets under the bound root (below).
+    local _u001_pin="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+    if [ -n "$_u001_pin" ]; then
+      if [ -f "$_u001_pin/openclaw.json" ]; then _oc_root="$_u001_pin"
+      elif [ -f "$_u001_pin/.openclaw/openclaw.json" ]; then _oc_root="$_u001_pin/.openclaw"
+      else _oc_root="$_u001_pin"; fi
+    fi
     local _oc_json="$_oc_root/openclaw.json"
     local _dept_ws_from_config=""
     if [ -f "$_oc_json" ] && command -v python3 >/dev/null 2>&1; then
@@ -11157,6 +11340,22 @@ PYEOF
       ${_dept_ws_from_config:+"$_dept_ws_from_config"} \
       ${OC_WS_RESOLVED:+"$OC_WS_RESOLVED/departments/Presentations"} \
       "$_oc_root/workspace/departments/Presentations"; do
+      # K3: candidates outside the bound root retarget or drop out loudly.
+      if [ -n "${_u001_pin:-}" ] && [ -n "$_c" ]; then
+        local _u001_ret=""
+        _u001_ret="$_c"
+        if command -v _oc_ws_pin_retarget >/dev/null 2>&1; then
+          _u001_ret="$(_oc_ws_pin_retarget "$_c" "$_u001_pin" 2>/dev/null)" || _u001_ret=""
+        fi
+        if [ -z "$_u001_ret" ]; then
+          echo "  [U001] K3 pin: skipping candidate outside bound home: $_c" >&2
+          _probed="${_probed:+$_probed | }$_c (outside pin)"
+          continue
+        elif [ "$_u001_ret" != "$_c" ]; then
+          echo "  [U001] K3 pinned workspace retarget: $_c -> $_u001_ret"
+          _c="$_u001_ret"
+        fi
+      fi
       _probed="${_probed:+$_probed | }$_c"
       if [ -n "$_c" ] && [ -d "$_c" ] && [ -d "$_c/sops" ] && [ -f "$_c/scripts/build_deck.py" ]; then
         _dept_dir="$_c"

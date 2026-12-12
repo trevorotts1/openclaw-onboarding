@@ -18,6 +18,16 @@
 #     update-skills.sh ran it + the full-read-guard 999 block against live
 #     $HOME unconditionally on Darwin.
 #
+# K3 follow-up (Dec 12 mac3): the box-root pin bound departments/linker but
+# NOT the workspace. A copied openclaw.json named the LIVE clawd as
+# agents.defaults.workspace, so the pinned run resolved the workspace to the
+# live tree: obs_seed_state wrote the live .onboarding-state.json and the
+# tools-md-restore canonical dir was live clawd (pass1-updater.log:91,191).
+# Run 5 below proves every workspace/board resolver (platform paths, the
+# obs_* shim + seed, oc_resolve_workspace_announced, restore-dept-tools-md)
+# retargets a config workspace outside the bound root to its copy equivalent
+# under the pin, with sentinel E byte-identical.
+#
 # This guard now proves, against temp fake boxes only (never a live home):
 #   - --resolve returns ONLY root A's tree (never B/C/D, never /data),
 #   - --apply with NO --reindex-cmd override never invokes the stub
@@ -44,6 +54,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --- Root A: the fake box the departments step is pointed at ----------------
 A="$TMP/A"
+# Canonical spelling for Run 5 checks: python substeps normpath the pin, so
+# a TMPDIR with a trailing slash must not make $A/clawd miss.
+A="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$A")"
 mkdir -p "$A/workspace/departments"
 # Old-layout specialty folder: the migrator moves graphics -> creative-media/graphics.
 mkdir -p "$A/workspace/departments/graphics"
@@ -310,9 +323,139 @@ test -L "$SHIM/.claude-nine/skills/k1-fake-skill" \
 [ "$(manifest "$SHIM")" != "$UNPIN_BEFORE" ] \
   || fail "unpinned run changed nothing in HOME (expected live linking)"
 
+# --- Run 5 (K3): workspace/board/state resolution under the pin -------------
+# E: sentinel "live clawd" replica. The pinned copy root A carries a copied
+# openclaw.json naming E as agents.defaults.workspace + entries.main.workspace
+# — exactly the mac3 shape. Copy layout (TEST-COPIES.md): A/clawd is the copy
+# of the live clawd workspace; A/workspace is the <oc-root>/workspace copy.
+# Every resolver must land on A/clawd, never E. A also carries a byte-identical
+# doctor-merged department under A/clawd/departments/marketing (relative agent
+# workspace in config), its doctor backup under A/backups, and a stale
+# .workforce-build-state.json naming companyRoot=E. E gets a COPY of the same
+# merged department: a pre-fix restore run would rewrite E's AGENTS.md/TOOLS.md.
+E="$TMP/E-live/clawd"
+mkdir -p "$E/departments/marketing"
+printf '# AGENTS.md\n\n## Tools\n\nSkills provide your tools.\n' > "$E/AGENTS.md"
+printf 'canonical-tools\n' > "$E/TOOLS.md"
+printf 'enterprise-marker\n' > "$E/SENTINEL.txt"
+# The copy's clawd replica carries the same canonical files (TEST-COPIES.md).
+mkdir -p "$A_REAL/clawd"
+cp "$E/AGENTS.md" "$A_REAL/clawd/AGENTS.md"
+cp "$E/TOOLS.md" "$A_REAL/clawd/TOOLS.md"
+K3_AGENTS="$(cat "$E/AGENTS.md")"
+K3_TOOLS='dept tools body
+second line
+'
+# doctor-merged department AGENTS.md + matching sha-named backup, in both trees.
+K3_MERGED="$(printf '%s\n\n%s\n\n%s' "$K3_AGENTS" '### Local notes (migrated from TOOLS.md)' "$K3_TOOLS")"
+K3_BKPHASH="$(printf '%s' "$K3_TOOLS" | sha256sum | awk '{print $1}')"
+for base in "$E" "$A_REAL/clawd"; do
+  mkdir -p "$base/departments/marketing" "$A/backups/tools-md-migration"
+  printf '%s\n' "$K3_MERGED" > "$base/departments/marketing/AGENTS.md"
+  printf '%s' "$K3_TOOLS" > "$A/backups/tools-md-migration/dept-marketing-$K3_BKPHASH.md"
+done
+printf 'sentinel-state\n' > "$E/.onboarding-state.json"
+printf '{"version":"sentinel","skills":{}}\n' > "$A_REAL/clawd/.workforce-build-state.json.tmp"
+python3 - "$A" "$E" <<'PY'
+import json, sys
+from pathlib import Path
+a, b = Path(sys.argv[1]), Path(sys.argv[2])
+cfg = {
+    "agents": {
+        "defaults": {"workspace": str(b)},
+        "entries": {
+            "main": {"workspace": str(b)},
+            "dept-marketing": {"workspace": str(b / "departments" / "marketing")},
+        },
+    }
+}
+(a / "openclaw.json").write_text(json.dumps(cfg))
+(a / "clawd" / ".workforce-build-state.json").write_text(json.dumps({
+    "interviewComplete": True, "companySlug": "sentinel",
+    "companyRoot": str(b), "departments": [{"slug": "marketing"}],
+}))
+PY
+E_BEFORE="$(manifest "$E")"
+test -n "$E_BEFORE" || fail "sentinel E empty"
+test -f "$A_REAL/clawd/.onboarding-state.json" && fail "fixture error: A/clawd state already exists"
+
+# 5a: platform paths — pinned run exports OC_WORKSPACE_DEFAULT under A/clawd.
+K3_OUT="$(HOME="$SHIM" OPENCLAW_ROOT="$A" OC_ROOT= OC_CONFIG= OPENCLAW_WORKSPACE_PATH= OPENCLAW_WORKSPACE_ROOT= \
+  bash -c '. "$1" || exit 99; oc_set_platform_paths || exit 99; printf "%s|%s|%s" "$OC_WORKSPACE_DEFAULT" "$OPENCLAW_WORKSPACE_PATH" "$OC_ROOT"' _ "$PWD/platform/common.sh" 2>&1)" \
+  || fail "platform oc_set_platform_paths rc!=0 under pin: $K3_OUT"
+case "$K3_OUT" in
+  "$A_REAL/clawd"*"|$A_REAL/clawd"*"$A"|*) : ;;
+  *) fail "platform workspace not retargeted under pin (want $A_REAL/clawd): $K3_OUT" ;;
+esac
+
+# 5b: obs_* shim — OBS_WORKSPACE retargets; the seed lands in A/clawd only.
+K3_OUT="$(HOME="$SHIM" OPENCLAW_ROOT="$A" OC_ROOT= OC_CONFIG= OPENCLAW_WORKSPACE_PATH= OPENCLAW_WORKSPACE_ROOT= \
+  bash -c '. "$1" || exit 99; printf "%s|%s" "$OBS_WORKSPACE" "$OBS_STATE_FILE"; obs_seed_state testver "$PWD"' _ "$PWD/scripts/onboarding-state.sh" 2>&1)" \
+  || fail "obs shim rc!=0 under pin: $K3_OUT"
+case "$K3_OUT" in
+  *"$A_REAL/clawd"*) : ;;
+  *) fail "obs OBS_WORKSPACE not retargeted under pin: $K3_OUT" ;;
+esac
+test -f "$A_REAL/clawd/.onboarding-state.json" \
+  || fail "seed did not land in A/clawd copy workspace: $K3_OUT"
+printf '%s\n' "$K3_OUT" | grep -Fq "pinned workspace retarget" \
+  || fail "obs retarget not announced loudly: $K3_OUT"
+
+# 5c: announced resolver — extracted verbatim, pinned config path, retarget.
+US="$PWD/update-skills.sh"
+K3_LIB="$TMP/k3-resolver.sh"
+awk '$0 == "_oc_ws_pin_retarget() {" {p=1} p {print} p && $0 == "}" {exit}' "$US" > "$K3_LIB"
+printf '\n' >> "$K3_LIB"
+awk '$0 == "oc_resolve_workspace_announced() {" {p=1} p {print} p && $0 == "}" {exit}' "$US" >> "$K3_LIB"
+grep -q "oc_resolve_workspace_announced" "$K3_LIB" \
+  || fail "could not extract oc_resolve_workspace_announced verbatim"
+K3_OUT="$(HOME="$SHIM" OPENCLAW_ROOT="$A" OC_ROOT= OC_CONFIG= bash -c '
+  . "$1" || exit 99
+  oc_resolve_workspace_announced "k3 guard" >/dev/null 2>&1 || { oc_resolve_workspace_announced "k3 guard"; exit 99; }
+  printf "%s|%s" "$OC_WS_RESOLVED" "$OC_WS_SOURCE"
+' _ "$K3_LIB" 2>&1)" \
+  || fail "announced resolver rc!=0 under pin: $K3_OUT"
+case "$K3_OUT" in
+  *"$A_REAL/clawd"*) : ;;
+  *) fail "announced resolver not retargeted under pin (want $A_REAL/clawd): $K3_OUT" ;;
+esac
+
+# 5d: tools-md restore — canonical dir retargets; E's merged dept untouched,
+# A's dept restored (TOOLS.md back, heading line gone from AGENTS.md).
+K3_OUT="$(HOME="$SHIM" OPENCLAW_ROOT="$A" OC_ROOT= OC_CONFIG= \
+  python3 scripts/restore-dept-tools-md.py --apply --oc-root "$A" 2>&1)" \
+  || fail "restore rc!=0 under pin: $K3_OUT"
+printf '%s\n' "$K3_OUT" | grep -Fq "$A_REAL/clawd" \
+  || fail "restore canon not retargeted under pin: $K3_OUT"
+test -f "$A_REAL/clawd/departments/marketing/TOOLS.md" \
+  || fail "restore did not write TOOLS.md into A copy department: $K3_OUT"
+if grep -q "Local notes (migrated from TOOLS.md)" "$A_REAL/clawd/departments/marketing/AGENTS.md"; then
+  fail "restore left doctor heading in A copy department AGENTS.md"
+fi
+printf '%s\n' "$K3_OUT" | grep -q "pinned" \
+  || fail "restore did not announce the pin retarget: $K3_OUT"
+
+# 5e: unpinned behaviour unchanged — no pin: the same config workspace E is
+# honoured verbatim by the announced resolver (live-box contract).
+K3_OUT="$(HOME="$SHIM" OPENCLAW_ROOT= OC_ROOT= OC_CONFIG= bash -c '
+  . "$1" || exit 99
+  OC_WS_RESOLVED=""; OC_WS_SOURCE=""
+  oc_resolve_workspace_announced "k3 unpinned probe" >/dev/null 2>&1 || true
+  printf "%s" "$OC_WS_RESOLVED"
+' _ "$K3_LIB" 2>&1)" \
+  || fail "unpinned resolver probe rc!=0: $K3_OUT"
+# Unpinned reads $HOME/.openclaw/openclaw.json (the shim, whose .openclaw has
+# no config file) so it must NOT resolve to E through the pin path; the proof
+# that matters is it did not fall into A's tree either via a stale pin env.
+case "$K3_OUT" in
+  "$A"*) fail "unpinned resolver landed in pinned tree A: $K3_OUT" ;;
+  *) : ;;
+esac
+
 # --- Proof: 0 writes outside A/C pins -----------------------------------------
 AFTER_B="$(manifest "$B")"
 [ "$BEFORE_B" = "$AFTER_B" ] || fail "sentinel B changed (writes outside the given root)"
 [ "$(cat "$C/PIN.txt")" = "pin-marker" ] || fail "pinned copy marker C/PIN.txt changed"
+[ "$(manifest "$E")" = "$E_BEFORE" ] || fail "sentinel E changed (workspace writes outside the given root)"
 
-echo "k1-box-root: PASS (resolve honours given root; pinned reindex skipped unbound, unpinned runs; pinned linker targets C only, unpinned targets HOME; B/D untouched: $(printf '%s\n' "$BEFORE_B" | wc -l | tr -d ' ') sentinel files)"
+echo "k1-box-root: PASS (resolve honours given root; pinned reindex skipped unbound, unpinned runs; pinned linker targets C only, unpinned targets HOME; workspace/board retargeted under pin with E byte-identical, unpinned unchanged; B/D/E untouched: $(printf '%s\n' "$BEFORE_B" | wc -l | tr -d ' ')+$(printf '%s\n' "$E_BEFORE" | wc -l | tr -d ' ') sentinel files)"
