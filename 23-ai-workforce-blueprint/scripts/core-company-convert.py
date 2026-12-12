@@ -1168,6 +1168,64 @@ def _custom_head_ids(rows):
     return out
 
 
+def _ensure_custom_workspace_tree(box, state, plan=None):
+    """B2: a custom department is always present in the workspace tree.
+
+    Final2 (Monique VPS): ``dept-fish-audio`` exists and its folder holds
+    199 files under the master-files tree, but
+    ``<root>/workspace/departments/fish-audio`` is absent -- the converter
+    registers custom heads at their master folder and TOP1 then forbids
+    every workspace write, so nothing ever links the folder into the
+    workspace tree the proof (D2) and the client actually walk. The other
+    custom departments were already present there because their agents
+    were registered at workspace-tree folders from the start.
+
+    Create-only, TOP1-safe: for each roster custom head whose real folder
+    resolves under ``departments_root`` but NOT under the workspace tree
+    (``<root>/workspace/departments``), copy the folder byte-for-byte into
+    the workspace tree. An existing workspace folder (real dir or link)
+    is never touched -- no file is created, overwritten or deleted inside
+    it. Symlinks inside the source are recreated as symlinks; regular
+    files are copied. Returns the agent ids linked.
+    """
+    rows = plan if plan is not None else plan_roster(state, box.cfg())
+    if rows is None:
+        return []
+    ws_root = Path(box.root) / "workspace" / "departments"
+    src_root = Path(departments_root(box, state))
+    try:
+        same_tree = ws_root.resolve() == src_root.resolve()
+    except OSError:
+        same_tree = False
+    if same_tree or not src_root.is_dir():
+        return []
+    linked = []
+    for head in rows.get("custom_heads") or ():
+        if not isinstance(head, dict):
+            continue
+        slug = str(head.get("department") or "")
+        if not slug or _placeholder_slug(slug):
+            continue
+        src = head_folder(src_root, slug)
+        if src is None:
+            continue
+        try:
+            if src.resolve() == ws_root.resolve() or ws_root.resolve() in src.resolve().parents:
+                continue  # already inside the workspace tree
+        except OSError:
+            continue
+        dst = ws_root / src.name
+        if dst.exists() or dst.is_symlink():
+            continue  # TOP1: existing custom folder content is never overwritten
+        try:
+            ws_root.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(str(src), str(dst), symlinks=True)
+        except OSError:
+            continue
+        linked.append(str(head.get("id") or "dept-%s" % slug))
+    return linked
+
+
 def _repair_phantom_heads(box, state, receipt):
     """Retire or repair already-registered phantom heads (C1F, round 6).
 
@@ -1815,6 +1873,7 @@ def retire_proofs(box, state):
     # G2: refresh lagging head shared copies before proving, so a stale
     # revision never blocks the retire proofs forever. Divergent content
     # is untouched and still fails the proof below.
+    _ensure_custom_workspace_tree(box, state)
     _heal_stale_shared_copies(box, state)
     proofs = {
         "heads-complete": _proof_heads(box, state),
@@ -2858,6 +2917,9 @@ def do_add(box):
     if plan is None:
         return _emit(box, "refused", reason="planner missing")
     adds, info = plan_add(box, state, plan)
+    _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
+    if _linked_custom:
+        print("%s custom department(s) linked into workspace tree: %s" % (P, ",".join(_linked_custom)))
     receipt = box.rc()
     recorded_ids = {row.get("id") for row in receipt.get("added") or []}
     # A killed run may have registered a head it never recorded: recover it.
@@ -3695,6 +3757,14 @@ def do_convert(box):
     # G2 self-heal (roll-4 dept-creative-media): a lagging head shared copy
     # is refreshed from the CEO core and recorded before the proof, so it
     # never blocks CONSOLIDATED forever. Divergent content stays a failure.
+    _linked_custom = _ensure_custom_workspace_tree(box, box.st(), plan=plan)
+    if _linked_custom:
+        _linked_rows = receipt.setdefault("custom_workspace_linked", [])
+        for _lid in _linked_custom:
+            if _lid not in _linked_rows:
+                _linked_rows.append(_lid)
+        flush_receipt(box, receipt)
+        print("%s custom department(s) linked into workspace tree: %s" % (P, ",".join(_linked_custom)))
     healed_rows = _heal_stale_shared_copies(box, box.st(), plan=plan)
     if healed_rows:
         receipt = box.rc()
