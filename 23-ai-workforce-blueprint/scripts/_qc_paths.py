@@ -200,7 +200,10 @@ def resolve_live_departments_dir(state, workspace, config_path=None):
                     ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG")
                     if os.environ.get(k, "").strip()), "")
     if _pinned:
-        _home = Path(os.path.realpath(_pinned))
+        _proot = Path(os.path.realpath(_pinned))
+        # An <home>/.openclaw root bounds at its home (company trees live
+        # beside it there); any other pinned root bounds at itself.
+        _home = _proot.parent if _proot.name == ".openclaw" else _proot
     else:
         _ws_abs = Path(os.path.abspath(str(workspace)))
         _home = Path(os.path.realpath(str(_ws_abs.parent.parent)))

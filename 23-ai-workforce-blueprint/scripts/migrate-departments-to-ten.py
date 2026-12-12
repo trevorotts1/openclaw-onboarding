@@ -149,12 +149,40 @@ def _given_oc_root():
     return ""
 
 
+def _bound_home():
+    """The home the given root belongs to (the containment bound).
+
+    An OpenClaw root is <home>/.openclaw on every layout (Mac, VPS
+    /data/.openclaw, Docker /home/node/.openclaw), and company trees
+    legitimately live beside it under that home (~/Downloads master-files,
+    ~/clawd) — the wfc layouts. So a pinned .openclaw root bounds at its
+    parent; any other pinned root (a copy-test root) bounds at itself.
+    """
+    given = _given_oc_root()
+    if not given:
+        return Path.home()
+    p = Path(given)
+    return p.parent if p.name == ".openclaw" else p
+
+
+def _inside_bound(path):
+    try:
+        rp = os.path.realpath(str(path))
+        bp = os.path.realpath(str(_bound_home()))
+        return rp == bp or rp.startswith(bp + os.sep)
+    except OSError:
+        return False
+
+
 def _workspace_dirs():
     """Every OpenClaw workspace this box may hold a company tree under."""
     given = _given_oc_root()
     if given:
-        # ponytail: a given root is exclusive — a copy run must never also
-        # scan (and migrate) the live tree beside it.
+        # ponytail: the given root's workspace is the only workspace a
+        # pinned run scans — a copy run must never also scan (and
+        # migrate) the live tree beside it. Company trees beside the
+        # root (Downloads/clawd/master-files) are found via steps 3/7/8
+        # under the bound home below.
         return [Path(given) / "workspace"]
     dirs = []
     home = Path.home()
@@ -236,7 +264,9 @@ def resolve_departments_trees():
         platform = "vps" if Path("/data/.openclaw").is_dir() else "mac"
         for workspace in _workspace_dirs():
             for root in detect_platform.known_company_roots(platform, workspace):
-                if _given_oc_root() and os.path.realpath(str(root)) != os.path.realpath(str(workspace / "zero-human-company")):
+                if _given_oc_root() and not (_inside_bound(root)
+                        or os.environ.get("MASTER_FILES_DIR", "").strip()
+                        or os.path.realpath(str(root)) == os.path.realpath(str(workspace / "zero-human-company"))):
                     searched.append(str(root))
                     continue
                 searched.append(str(root))
@@ -271,8 +301,8 @@ def resolve_departments_trees():
             else:
                 add(base / "departments", source)
 
-    # 7 and 8. legacy clawd trees (inside the given root only, when one is given)
-    if _given_oc_root():
+    # 7 and 8. legacy clawd trees (inside the bound home only, when pinned)
+    if _given_oc_root() and not _inside_bound(Path.home() / "clawd"):
         return found, searched
     home = Path.home()
     for base, source in ((home / "clawd" / "zero-human-company", "~/clawd/zero-human-company/*"),

@@ -7580,13 +7580,23 @@ oc_migrate_departments_to_ten() {
   while IFS=$'\t' read -r tree source; do
     [ -n "$tree" ] || continue
     [ -d "$tree" ] || continue
-    # K1 containment: never migrate a tree outside the given root, even if
+    # K1 containment: never migrate a tree outside the bound home, even if
     # a helper resolved one (a copied build state naming live paths). The
-    # root is the pinned OC_CONFIG; realpath comparison follows symlinks
-    # so a shim spelling and its target compare equal.
-    case "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$tree" 2>/dev/null)" in
-      "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${OC_CONFIG:-$HOME/.openclaw}" 2>/dev/null)"/*) : ;;
-      *) echo "  [departments] skipped tree outside given root: $tree" >&2; continue ;;
+    # bound is the pinned root's home when the root is <home>/.openclaw
+    # (company trees legitimately live beside it: Downloads master-files,
+    # clawd, $ZERO_HUMAN_COMPANY_DIR), else the pinned root itself. Env
+    # overrides the roll/test named explicitly always pass. Realpath
+    # comparison follows symlinks so shim spellings compare equal.
+    case "$source" in
+      *ZERO_HUMAN_COMPANY_DIR*|known_company_roots) : ;;
+      *)
+        _k1_tree_r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$tree" 2>/dev/null)"
+        _k1_bound_r="$(python3 -c 'import os,sys; p=sys.argv[1]; print(os.path.realpath(os.path.dirname(p) if os.path.basename(os.path.normpath(p))==".openclaw" else p))' "${OC_CONFIG:-$HOME/.openclaw}" 2>/dev/null)"
+        case "$_k1_tree_r" in
+          "${_k1_bound_r}"|"${_k1_bound_r}"/*) : ;;
+          *) echo "  [departments] skipped tree outside given root: $tree" >&2; continue ;;
+        esac
+        ;;
     esac
     if oc_departments_progress_running "$py"; then
       oc_departments_status "skipped-build-running" "$tree"
