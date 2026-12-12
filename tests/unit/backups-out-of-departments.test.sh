@@ -325,13 +325,16 @@ else bad "H3 end-of-roll call not after the wiring loop (calls: $CALLS, wiring d
 # update-skills.sh passes it on (OC_WS_RESOLVED, WORKSPACE_DIR, ~/clawd). Prints OUT; rc 0 = all moved.
 h4_check() {
   local fn="$1" sb="$2"
-  mkdir -p "$sb/home/clawd/departments" "$sb/skills/shared-utils" "$sb/custom-ws/.floor-backups" "$sb/other-ws/departments"
+  mkdir -p "$sb/oc/clawd/departments" "$sb/skills/shared-utils" "$sb/custom-ws/.floor-backups" "$sb/other-ws/departments"
   cp "$CB_REAL" "$sb/skills/shared-utils/central_backup.py"
   build_fixture "$sb"
   mk_bak "$sb/custom-ws/.floor-backups/20260701T010101Z"
   mk_bak "$sb/other-ws/departments/ops.bak-fix-20260702T020202Z"
-  mk_bak "$sb/home/clawd/departments/hr.bak-fix-20260703T030303Z"
-  OUT="$(HOME="$sb/home" OPENCLAW_ROOT="$sb/oc" OPENCLAW_BACKUP_DIR="$sb/central" SKILLS_DIR="$sb/skills" \
+  mk_bak "$sb/oc/clawd/departments/hr.bak-fix-20260703T030303Z"
+  # K3: HOME=$sb/oc so the pinned root's bound home EQUALS HOME (live-box
+  # spelling): ~/clawd pass-through is preserved. A foreign pin (bound != HOME)
+  # skipping live ~/clawd is proven by the k1-box-root guard.
+  OUT="$(HOME="$sb/oc" OPENCLAW_ROOT="$sb/oc" OPENCLAW_BACKUP_DIR="$sb/central" SKILLS_DIR="$sb/skills" \
         OC_WS_RESOLVED="$sb/custom-ws" WORKSPACE_DIR="$sb/other-ws" \
         bash -c 'set -euo pipefail; . "$1"; migrate_backups_out_of_departments; echo "rc=$?"' _ "$fn" 2>&1)"
   printf '%s\n' "$OUT" | grep -q '^rc=0$' && [ -f "$sb/central/floor-backups/20260623T182141Z/AGENTS.md" ] \

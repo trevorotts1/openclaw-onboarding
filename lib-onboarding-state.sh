@@ -78,9 +78,55 @@ elif [[ -z "${OC_CONFIG:-}" ]]; then
 fi
 case "$OC_CONFIG" in /*) ;; *) echo "Onboarding client root must be absolute" >&2; return 1 ;; esac
 # K1: export the resolved root so every substep inherits the SAME root.
+# _K1_PINNED remembers whether the CALLER pinned a root (OPENCLAW_ROOT or
+# OC_ROOT set on entry, or OC_CONFIG given). The K3 containment below must
+# fire only for an explicit pin: OC_ROOT assigned here from a bare OC_CONFIG
+# default is not a pin, and treating it as one refuses legitimate explicit
+# ONBOARDING_STATE_FILE callers (unit tests, resume scripts) whose state
+# file legitimately lives beside the config dir tree.
+if [[ -n "${OPENCLAW_ROOT:-}" || -n "${OC_ROOT:-}" ]]; then _K1_PINNED=1; else _K1_PINNED=""; fi
 OC_ROOT="${OC_ROOT:-$OC_CONFIG}"
 export OC_CONFIG OC_ROOT OPENCLAW_ROOT
 : "${OC_SKILLS_DIR:=$OC_CONFIG/skills}"
+# K3: the state file lives in the workspace on every box this lib serves via
+# the obs_* shim (OBS_STATE_FILE), but oc_* defaults it to <root>/.onboarding-
+# state.json. Under a GIVEN pin whose bound home differs from $HOME, a
+# pre-set ONBOARDING_STATE_FILE or OPENCLAW_WORKSPACE_PATH pointing outside
+# the bound root must retarget to the copy equivalent or be refused, never
+# followed live. Unpinned: unchanged.
+if [[ -n "${_K1_PINNED:-}" ]]; then
+  _k3_given_root="${OPENCLAW_ROOT:-$OC_ROOT}"
+  _k3_bound="$_k3_given_root"
+  case "$_k3_given_root" in */.openclaw) _k3_bound="${_k3_given_root%/.openclaw}" ;; esac
+  _k3_home_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _k3_home_c="$HOME"
+  _k3_bound_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_k3_bound" 2>/dev/null)" || _k3_bound_c="$_k3_bound"
+  if [ "$_k3_bound_c" != "$_k3_home_c" ]; then
+    if [[ -n "${ONBOARDING_STATE_FILE:-}" ]]; then
+      _k3_state_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$ONBOARDING_STATE_FILE" 2>/dev/null)" || _k3_state_c="$ONBOARDING_STATE_FILE"
+      case "$_k3_state_c" in
+        "$_k3_bound_c"|"$_k3_bound_c"/*) : ;;
+        *)
+          _k3_state_dir="$(dirname "$ONBOARDING_STATE_FILE")"
+          _k3_base="$(basename "$_k3_state_dir")"
+          _k3_found=""
+          for _k3_cand in "$_k3_given_root/$_k3_base" "$_k3_bound/$_k3_base" "$_k3_given_root/workspace" "$_k3_bound/.openclaw/workspace"; do
+            if [ -d "$_k3_cand" ]; then _k3_found="$_k3_cand"; break; fi
+          done
+          if [ -n "$_k3_found" ]; then
+            echo "  [workspace] pinned state retarget: $ONBOARDING_STATE_FILE -> $_k3_found/.onboarding-state.json (box root pin $_k3_given_root; bound home $_k3_bound differs from HOME $HOME)" >&2
+            ONBOARDING_STATE_FILE="$_k3_found/.onboarding-state.json"
+            export ONBOARDING_STATE_FILE
+          else
+            echo "  [workspace] pinned state file $ONBOARDING_STATE_FILE is outside bound home $_k3_bound with no copy equivalent under $_k3_given_root -- REFUSING to follow it (K3 pin containment)" >&2
+            unset _k3_given_root _k3_bound _k3_home_c _k3_bound_c _k3_state_c _k3_state_dir _k3_base _k3_found _k3_cand
+            return 1
+          fi
+          ;;
+      esac
+    fi
+  fi
+  unset _k3_given_root _k3_bound _k3_home_c _k3_bound_c _k3_state_c _k3_state_dir _k3_base _k3_found _k3_cand
+fi
 ONBOARDING_STATE_FILE="${ONBOARDING_STATE_FILE:-$OC_CONFIG/.onboarding-state.json}"
 
 # Skills that are legitimately INTERVIEW-gated (owner input required) and must

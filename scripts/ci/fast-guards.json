@@ -4529,7 +4529,8 @@
      "scripts/restore-dept-tools-md.py",
      "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/_qc_paths.py",
-     "scripts/ci/fast-guards.d/k1-box-root.sh"
+     "scripts/ci/fast-guards.d/k1-box-root.sh",
+     "scripts/onboarding-state.sh"
     ]
    },
    "pull_request": {
@@ -4541,7 +4542,8 @@
      "scripts/restore-dept-tools-md.py",
      "23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py",
      "23-ai-workforce-blueprint/scripts/_qc_paths.py",
-     "scripts/ci/fast-guards.d/k1-box-root.sh"
+     "scripts/ci/fast-guards.d/k1-box-root.sh",
+     "scripts/onboarding-state.sh"
     ]
    }
   }
