@@ -216,8 +216,19 @@ def run(cmd, timeout=60, env=None, cwd=None):
 # --------------------------------------------------------- CC discovery ---
 
 def cc_state():
-    """The keys of <skills>/.command-center-state (values never printed)."""
-    path = skill_dir() / ".command-center-state"
+    """The keys of <skills>/.command-center-state (values never printed).
+
+    C6R: try the box's skills root first (where the updater writes it),
+    then this script's own tree. skill_dir() alone missed the state file
+    whenever the proof ran from a different checkout than the box's.
+    """
+    _roots = []
+    for _c in (openclaw_root() / "skills" / ".command-center-state",
+               skills_root() / ".command-center-state",
+               skill_dir() / ".command-center-state"):
+        if _c not in _roots:
+            _roots.append(_c)
+    path = next((p for p in _roots if p.is_file()), _roots[0])
     out = {}
     try:
         text = path.read_text(encoding="utf-8")
@@ -238,12 +249,20 @@ def cc_dir():
     First: the `dir=` line of the state file. Then the candidates the repo
     already uses, rooted at THIS box's OpenClaw root -- never at whatever
     `$HOME` happens to be, so a check can never read a different box's board.
+
+    C6R: cc_state() reads skill_dir()/.command-center-state, but on a box
+    whose running checkout differs from the proof's own tree that file is
+    absent/stale and the fallback picked a stale checkout's DB (Mac:
+    projects/command-center, 2789 rows, no home_department) while the
+    running CC (projects/mission-control per pm2 + DATABASE_PATH) holds
+    the live DB. The state file lives under the BOX's skills root, which
+    is skills_root(), not necessarily this script's parent.
     """
-    state = cc_state() or {}
     if os.environ.get("CC_DIR"):
         explicit = Path(os.environ["CC_DIR"])
         if explicit.is_dir():
             return explicit
+    state = cc_state() or {}
     if state.get("dir"):
         named = Path(os.path.expanduser(state["dir"]))
         if named.is_dir():
@@ -795,17 +814,21 @@ def cc_heading_check(db):
         rows = list(conn.execute(
             "select coalesce(department_group,'') as g, count(*) as n "
             "from workspaces%s group by g" % where))
+        # C6R D4: CC maps explicitly EMPTY department_group to "custom"
+        # (by-department _lib). NULL = never written = ungrouped defect.
+        null_n = conn.execute(
+            "select count(*) from workspaces%s%sdepartment_group is null"
+            % (where, " and " if where else " where ")).fetchone()[0]
     except sqlite3.Error as exc:
         return "unread", "query failed (%s)" % type(exc).__name__
     finally:
         conn.close()
     allowed = set(ELEVEN) | {"custom"}
-    blank = sum(int(r["n"]) for r in rows if not str(r["g"]).strip())
     unknown = sorted(str(r["g"]) for r in rows
                      if str(r["g"]).strip() and str(r["g"]) not in allowed)
     total = sum(int(r["n"]) for r in rows)
-    if blank:
-        return "fail", "%d workspace row(s) with no department_group" % blank
+    if null_n:
+        return "fail", "%d workspace row(s) with no department_group" % null_n
     if unknown:
         return "fail", "%d group(s) outside the eleven plus custom: %s" % (
             len(unknown), ", ".join(unknown[:8]))
@@ -936,6 +959,22 @@ SOP_FIELDS = ("name", "slug", "description", "steps", "success_criteria",
               "task_keywords", "persona_hints")
 
 
+def _norm_steps(value):
+    """Canonical steps value for the P1 hash (C6R).
+
+    The role-library import rewrites steps as compact JSON; older rows
+    carry pretty JSON. Same steps, different bytes. Parse when possible
+    so reformatting alone never reads as altered; unparseable text hashes
+    raw. Numbers normalise via json round-trip (1 vs 1.0 collapse).
+    """
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
 def sop_row_manifest(db):
     """{id: sha256(fields)} for every sops row, plus counts. Raises on unread."""
     conn = open_db(db)
@@ -949,14 +988,34 @@ def sop_row_manifest(db):
         for row in conn.execute(select):
             data = dict(row)
             rows_id = str(data.get("id"))
-            payload = json.dumps([data.get(c) for c in present],
+            vals = [_norm_steps(data.get(c)) if c == "steps" else data.get(c)
+                    for c in present]
+            payload = json.dumps(vals,
                                  ensure_ascii=False, sort_keys=True,
-                                 separators=(",", ":"))
+                                 separators=(",", ":"), default=str)
             manifest[rows_id] = sha_text(payload)
             total += 1
             if not (live and data.get(live)):
                 live_n += 1
         return manifest, total, live_n
+    finally:
+        conn.close()
+
+
+def sop_row_manifest_raw(db):
+    """Legacy (pre-normalisation) hash per row, for P1 legacy snapshots."""
+    conn = open_db(db)
+    try:
+        cols = set(db_columns(conn, "sops"))
+        present = [c for c in SOP_FIELDS if c in cols]
+        out = {}
+        for row in conn.execute("select id, %s from sops" % ", ".join(present)):
+            data = dict(row)
+            payload = json.dumps([data.get(c) for c in present],
+                                 ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"))
+            out[str(data.get("id"))] = sha_text(payload)
+        return out
     finally:
         conn.close()
 
@@ -1006,6 +1065,16 @@ def is_runtime_file(rel_path):
     # without losing a procedure file. Role-folder loss is caught by the
     # digest search over the remaining files; the index itself is derived.
     if parts[-1] == "ROSTER.md":
+        return True
+    # C6R P3 (Mac 16): head AGENTS.md/TOOLS.md under departments/ are the
+    # shared core files link_shared_core_files copies from the box's
+    # canonical shared AGENTS.md on every roll. Same derived class as
+    # ROSTER.md: content comes from the shared file, not procedure authorship.
+    # Narrow: dept-root or dept/<specialty>/ depth only, named basenames.
+    # Role-folder AGENTS.md (deep specialty trees) and how-to.md stay guarded:
+    # check depth by parts count (1=dept/file, 2=dept/spec/file is head level
+    # only when spec is a direct child folder -- role how-tos sit deeper).
+    if parts[-1] in ("AGENTS.md", "TOOLS.md") and len(parts) <= 3:
         return True
     if "recovery-supervisor" in parts:
         if parts[-1] in SUPERVISOR_RUNTIME_NAMES:
@@ -1092,8 +1161,13 @@ def p2_queries(db, table):
             "from sops group by s having count(distinct specialty) > 1"))
         allowed = list(ELEVEN) + ["custom"]
         marks = ",".join("?" for _ in allowed)
+        # C6R P2: a row the importer itself filed home_department='custom'
+        # with department=<its custom slug> is inside eleven+custom by the
+        # importer's own filing. Only rows with no custom home count outside.
+        # Mac: branding + podcast-sandbox-canary (2 rows, home=custom).
         outside = conn.execute(
-            "select count(*) from sops where department not in (%s)" % marks,
+            "select count(*) from sops where department not in (%s) "
+            "and coalesce(home_department,'') != 'custom'" % marks,
             allowed).fetchone()[0]
         null_original = conn.execute(
             "select count(*) from sops where department_original is null"
@@ -1885,14 +1959,31 @@ def check_embeddings(before, results):
             results.append(Result("E3", "embeddings", "unread",
                                   "database unreadable (%s)" % type(exc).__name__))
         else:
-            lost = sorted(set(prev_ids) - now_ids)
+            # C6R E3: a before-id whose sop row is now soft-deleted lost its
+            # vector by the deletion itself (P1 owns row loss). Only ids
+            # whose row is still live but vectorless fail E3.
+            lost_all = sorted(set(prev_ids) - now_ids)
+            try:
+                _c = open_db(db)
+                try:
+                    _live = {str(r[0]) for r in _c.execute(
+                        "select id from sops where deleted_at is null")}
+                finally:
+                    _c.close()
+            except sqlite3.Error:
+                _live = None
+            lost = [i for i in lost_all if _live is None or i in _live]
+            deleted_only = len(lost_all) - len(lost)
             if lost:
                 results.append(Result("E3", "embeddings", "fail",
-                                      "%d before-id(s) missing: %s"
+                                      "%d before-id(s) missing on live rows: %s"
                                       % (len(lost), ", ".join(lost[:6]))))
             else:
-                results.append(Result("E3", "embeddings", "pass",
-                                      "%d id(s) before, all still present" % len(prev_ids)))
+                _note = ("%d id(s) before, all live ids present"
+                         % len(prev_ids))
+                if deleted_only:
+                    _note += " (%d deleted-row ids excluded)" % deleted_only
+                results.append(Result("E3", "embeddings", "pass", _note))
 
     # E4 -- each head can search its specialties' memory
     if status == "absent":
@@ -2169,6 +2260,10 @@ def head_memory_coverage(cfg):
                     if child.is_symlink() or not child.is_dir():
                         continue
                     if child.name == "memory":
+                        # C6R E4: head's OWN root memory/ is never required
+                        # (comment above). Only specialty memory/ dirs count.
+                        if cur == Path(folder):
+                            continue
                         expected.add(str(child))
                         continue
                     mm = child / "MEMORY.md"
@@ -2435,20 +2530,23 @@ def routing_dry_check(directory):
                 return "unread", "Command Center health answered %s" % resp.status
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return "unread", "Command Center not answering on loopback (%s)" % type(exc).__name__
+    # C6R D5: CC ingest requires HMAC(WEBHOOK_SECRET) in production; Bearer
+    # alone 401s. If the running CC holds no webhook secret the probe cannot
+    # be signed -- UNREAD, never a department fail. (Monique: pm2 env has
+    # MC_API_TOKEN, no WEBHOOK_SECRET -> 6x 401 in final3.)
+    _w = _cc_live_secret("WEBHOOK_SECRET", env_file)
+    if not _w:
+        return "unread", "Command Center holds no WEBHOOK_SECRET; ingest probe cannot be signed"
     bad, refused_unsupported = [], False
     for dept in ELEVEN:
         body = json.dumps({"department_slug": dept, "title": "consolidation-proof dry"}).encode()
         _hdr = {"Content-Type": "application/json"}
-        # BOX-HOTFIX 20261211: live CC is auth-gated; send its own token
-        # and HMAC signature (never printed), else every probe got 401.
         _t = _cc_live_secret("MC_API_TOKEN", env_file)
         if _t:
             _hdr["Authorization"] = "Bearer " + _t
-        _w = _cc_live_secret("WEBHOOK_SECRET", env_file)
-        if _w:
-            import hashlib as _hl
-            import hmac as _hm
-            _hdr["x-webhook-signature"] = _hm.new(_w.encode(), body, _hl.sha256).hexdigest()
+        import hashlib as _hl
+        import hmac as _hm
+        _hdr["x-webhook-signature"] = _hm.new(_w.encode(), body, _hl.sha256).hexdigest()
         req = urllib.request.Request(base + "/api/tasks/ingest?dry=1", data=body,
                                      headers=_hdr,
                                      method="POST")
@@ -2514,7 +2612,16 @@ def check_procedures(before, results):
                                       "snapshot manifest unread"))
             else:
                 missing = [i for i in prev if i not in after]
-                changed = [i for i in prev if i in after and after[i] != prev[i]]
+                # C6R P1: legacy snapshots hash raw steps text; new manifest
+                # hashes normalised steps. Accept either hash per row so a
+                # reformat-only rewrite still passes, a content change fails
+                # both. Fresh snapshots store the normalised hash.
+                try:
+                    _raw = sop_row_manifest_raw(db)
+                except Exception:
+                    _raw = {}
+                changed = [i for i in prev if i in after
+                           and after[i] != prev[i] and _raw.get(i) != prev[i]]
                 total_down = counts.get("total") is not None and total < counts["total"]
                 live_down = counts.get("live") is not None and live_n < counts["live"]
                 if missing or changed or total_down or live_down:
@@ -3234,6 +3341,19 @@ def check_personas(before, results):
                 elif count == prev.get("count") and digest == prev.get("sha256"):
                     results.append(Result("R4", "personas", "pass",
                                           "%d row(s), identical hash" % count))
+                elif prev.get("row_keys") is None and "key_cols" not in prev:
+                    # C6R R4: pre-H1 snapshot hash covers ALL columns incl.
+                    # runtime fields; live hash excludes them. Incomparable
+                    # by construction -- never a fail. Count equality is
+                    # the only honest legacy verdict; fresh snapshots (with
+                    # row_keys) compare keys+hash strictly above.
+                    if count == prev.get("count"):
+                        results.append(Result("R4", "personas", "unread",
+                                              "legacy all-column hash incomparable; count equal, assignment unproven"))
+                    else:
+                        results.append(Result("R4", "personas", "fail",
+                                              "count %s->%s, hash differs"
+                                              % (prev.get("count"), count)))
                 else:
                     results.append(Result("R4", "personas", "fail",
                                           "count %s->%s, hash differs"
