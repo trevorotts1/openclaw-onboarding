@@ -102,22 +102,37 @@ class TestNoSharedBlock(unittest.TestCase):
 
 
 class TestOverLimit(unittest.TestCase):
-    def test_over_limit_card_fails_naming_the_file(self):
+    def test_over_limit_card_warns_beside_never_cut(self):
+        # Fable item 8: shipped soft-limit overage writes whole + overflow
+        # beside; it never raises and never trims the rendered card.
         dept = dict(files.department_table()["departments"]["marketing-growth"])
         dept["soul"] = {"standards": ["x" * 2000], "voice": "loud"}
+        with TempDir() as root:
+            out = files.write_head_files(dept, root / "d", "Head Of Marketing & Growth")
+            self.assertEqual(sorted(out.values()), ["created"] * 3)
+            soul = (root / "d" / "SOUL.md").read_text(encoding="utf-8")
+            self.assertIn("x" * 2000, soul, "shipped card written whole")
+            beside = root / "d" / "SOUL.overflow.md"
+            self.assertTrue(beside.is_file(), "overflow copy beside the file")
+            self.assertIn("x" * 2000, beside.read_text(encoding="utf-8"))
+
+    def test_identity_over_soft_limit_warns_beside(self):
+        dept = dict(files.department_table()["departments"]["general"])
+        dept["charter"] = "y" * 1500
+        with TempDir() as root:
+            files.write_head_files(dept, root / "d", "Head Of General")
+            ident = (root / "d" / "IDENTITY.md").read_text(encoding="utf-8")
+            self.assertIn("y" * 1500, ident)
+            self.assertTrue((root / "d" / "IDENTITY.overflow.md").is_file())
+
+    def test_over_gateway_limit_fails_naming_the_file(self):
+        dept = dict(files.department_table()["departments"]["marketing-growth"])
+        dept["soul"] = {"standards": ["x" * 21000], "voice": "loud"}
         with TempDir() as root:
             with self.assertRaises(files.AgentFileTooLarge) as caught:
                 files.write_head_files(dept, root / "d", "Head Of Marketing & Growth")
         self.assertIn("SOUL.md", str(caught.exception))
-        self.assertIn("1800", str(caught.exception))
-
-    def test_identity_over_limit_fails(self):
-        dept = dict(files.department_table()["departments"]["general"])
-        dept["charter"] = "y" * 1500
-        with TempDir() as root:
-            with self.assertRaises(files.AgentFileTooLarge) as caught:
-                files.write_head_files(dept, root / "d", "Head Of General")
-        self.assertIn("IDENTITY.md", str(caught.exception))
+        self.assertIn("20000", str(caught.exception))
 
 
 class TestCreateOnlyIfMissing(unittest.TestCase):
