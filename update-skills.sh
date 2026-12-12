@@ -7054,6 +7054,10 @@ oc_dec8_core_files_step() {
 # bounded (run-bounded.sh) and runs from the resolved CC checkout with
 # DATABASE_PATH pinned to the health-resolved DB (the CC scripts refuse to
 # guess a DB). Failure is named once and never stops the roll.
+# ROUND C C4 (2026-12-12): final3 Mac pass1 hung 30min on one open HTTPS socket
+# in this same call (outer 1800s bound killed it, 601 left). Compose with CC
+# per-request timeout/retry/deadline flags when CC script advertises them
+# (--timeout-ms in file); older CC checkouts keep the plain invocation.
 oc_dec8_sop_backfill_step() {
   # $1 = health JSON already read by the caller. Prints one outcome word:
   #   ok | sop-backfill-failed | sop-backfill-unavailable
@@ -7129,15 +7133,17 @@ print(v if isinstance(v,str) else "")' 2>/dev/null || echo "")" && [ -n "$_v" ] 
       [ -n "$_v" ] && export "$_k=$_v" && break
     done
   done
-  _sprc=0
+  _sprc=0; _bf_extra=""
+  grep -q -- '--timeout-ms=' "$_cc_dir/scripts/backfill-sop-embeddings.ts" 2>/dev/null && _bf_extra=" --timeout-ms=${OC_SOP_EMBED_TIMEOUT_MS:-30000} --retries=${OC_SOP_EMBED_RETRIES:-2} --deadline-ms=${OC_SOP_EMBED_DEADLINE_MS:-1740000}"
+  # shellcheck disable=SC2086
   if [ -n "$_bounded" ] && [ -f "$_bounded" ]; then
-    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" bash "$_bounded" 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" bash "$_bounded" 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts $_bf_extra ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
   elif command -v timeout >/dev/null 2>&1; then
-    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" timeout 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" timeout 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts $_bf_extra ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
   elif command -v perl >/dev/null 2>&1; then
-    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" perl -e 'alarm shift; exec @ARGV or exit 127' 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" perl -e 'alarm shift; exec @ARGV or exit 127' 1800 node --import tsx ./scripts/backfill-sop-embeddings.ts $_bf_extra ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
   else
-    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" node --import tsx ./scripts/backfill-sop-embeddings.ts ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
+    ( cd "$_cc_dir" && DATABASE_PATH="$_cc_db" node --import tsx ./scripts/backfill-sop-embeddings.ts $_bf_extra ) >>"${LOG_FILE:-/dev/null}" 2>&1 || _sprc=$?
   fi
   if [ "$_sprc" -eq 0 ]; then
     printf 'ok'
