@@ -842,8 +842,15 @@ def _refresh_head_memory_paths(box, state, plan):
             continue
         want_row = {"workspace": str(entry.get("workspace"))}
         want = _specialty_memory_paths(want_row)
-        if hid == "dept-general-task" and general_shell.is_dir():
-            want = want + _specialty_memory_paths({"workspace": str(general_shell)})
+        # B8 E4: proof E4 unions workspace + departments-tree/<dept> folder.
+        # Cover the same union here or tree-only specialties stay uncovered
+        # forever (refresh ran, proof still fails). General shell included.
+        _roots = [Path(depts_root) / str(head.get("department") or "")]
+        if hid == "dept-general-task":
+            _roots.append(general_shell)
+        for _r in _roots:
+            if _r.is_dir() and os.path.realpath(str(_r)) != os.path.realpath(str(entry.get("workspace") or "")):
+                want = want + _specialty_memory_paths({"workspace": str(_r)})
         have = []
         mem = entry.get("memory") if isinstance(entry.get("memory"), dict) else {}
         search = mem.get("search") if isinstance(mem.get("search"), dict) else {}

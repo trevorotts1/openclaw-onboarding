@@ -7573,7 +7573,7 @@ if os.path.realpath(str(data.get("departmentsRoot") or "")) != os.path.realpath(
 shutil.copyfile(src, dst)
 PY
     fi
-    out="$(python3 "$py" --check --departments "$tree" 2>&1)" || rc=$?
+    out="$(python3 "$py" --check --merge-differing --departments "$tree" 2>&1)" || rc=$?
     case "$rc" in
       0) oc_departments_status "already" "$tree"; continue ;;
       1|4|6) : ;;  # moves pending, a re-index left pending, or OpenClaw workspace records left repointed
@@ -7590,7 +7590,7 @@ PY
     # trees on one box keep two receipts and neither overwrites the other. The
     # old shared path under $OC_CONFIG/logs made every tree share one receipt;
     # one tree's rollback was overwritten 9 seconds later by the second tree.
-    out="$(python3 "$py" --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
+    out="$(python3 "$py" --merge-differing --apply --departments "$tree" "${extra[@]}" 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
     case "$rc" in
       0) oc_departments_status "migrated" "$tree" ;;
@@ -17180,7 +17180,12 @@ PY
   echo ""
   echo "  Unifying shared core files (AGENTS/TOOLS/USER copied from this box's canonical)..."
   if link_shared_core_files; then
-    :
+    # B8 F2: core_files strips shared blocks appended into IDENTITY.md;
+    # running it only before unification leaves department copies made
+    # above divergent from the canonical ones made here. A second pass
+    # after unification restores AGENTS/TOOLS/USER identity (no-op when
+    # already unified). Guarded like every step: never stops the roll.
+    oc_core_files || true
   else
     echo "  ⚠ link_shared_core_files reported warnings"
     _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
