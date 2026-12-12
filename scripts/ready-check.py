@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""ready-check.py -- Fable section 2: four checks, one verdict.
+
+snapshot --out <f> [--roll-id ID]   BEFORE box job, one per roll, never reused.
+verify --before <f> [--updater-rc N] [--downtime-seconds N]
+       [--health-url URL] [--cc-health-url URL] [--pass1 <f> --pass2 <f>]
+
+FAIL = 1 data-safe (SOP/memory digests present after, links followed,
+shared-core AGENTS/TOOLS/USER/ROSTER + .bak-unify excluded; CC SOP row ids
+in the ONE recorded DB path; custom folders same set, count not lower),
+2 box-healthy (updater rc0, gateway/CC health 200 when supplied, channels
+connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
+agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
+live; non-shipped before agents still exist), 4 idempotent (pass1/pass2
+hash sets equal). Everything else WARN. Unreadable = WARN naming it.
+Last line: READY-CHECK: READY (exit 0) | NOT READY (<k> failures) (exit 1).
+Snapshot holds digests/ids/counts only -- no credentials, env, keys, DB rows.
+"""
+from __future__ import annotations
+import argparse, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.error, urllib.request
+from pathlib import Path
+TOOL, VERSION = "ready-check", 1
+TEN = "creative-media customer-success finance-legal leadership-planning marketing-growth operations-delivery personal-assistance quality-reliability sales-partnerships technology-automation".split()
+ELEVEN = TEN + ["general"]
+SHARED = {"AGENTS.md", "TOOLS.md", "USER.md", "ROSTER.md"}
+PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
+
+def sha_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for c in iter(lambda: fh.read(1 << 20), b""): h.update(c)
+    return h.hexdigest()
+def sha_text(s): return hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()
+def load(p): return json.loads(Path(p).read_text(encoding="utf-8"))
+def root_of(a):
+    if getattr(a, "root", None): return Path(a.root)
+    for e in ("READY_CHECK_ROOT", "OC_CONFIG"):
+        if os.environ.get(e): return Path(os.path.expanduser(os.environ[e]))
+    for r in ("/data/.openclaw", "~/.openclaw"):
+        if (Path(os.path.expanduser(r)) / "openclaw.json").is_file(): return Path(os.path.expanduser(r))
+    return Path(os.path.expanduser("~/.openclaw"))
+def norm(v): return re.sub(r"-{2,}", "-", str(v or "").strip().lower().replace("_", "-").replace(" ", "-")).strip("-")
+def is_ph(v): return norm(v).removeprefix("dept-").removesuffix("-dept") in PLACEHOLDER
+def live_of(root):
+    try: cfg = load(root / "openclaw.json")
+    except (OSError, ValueError) as e: return {}, "openclaw.json unread (%s)" % type(e).__name__
+    ag = cfg.get("agents") if isinstance(cfg, dict) and isinstance(cfg.get("agents"), dict) else {}
+    live = {str(k): (v if isinstance(v, dict) else {}) for k, v in (ag.get("entries") or {}).items()} if isinstance(ag.get("entries"), dict) else {}
+    for r in ag.get("list") or [] if isinstance(ag.get("list"), list) else []:
+        if isinstance(r, dict) and r.get("id"): live.setdefault(str(r["id"]), r)
+    return live, None
+def table_of(root):
+    for p in (Path(__file__).resolve().parent.parent / "23-ai-workforce-blueprint" / "department-groups.json",
+              root / "23-ai-workforce-blueprint" / "department-groups.json",
+              root / "skills" / "23-ai-workforce-blueprint" / "department-groups.json"):
+        try:
+            d = load(p)
+            if isinstance(d, dict) and isinstance(d.get("departments"), dict): return d
+        except (OSError, ValueError): pass
+    return None
+def shipped(table):
+    specs, heads, names = set(), set(), set()
+    for dept, row in ((table or {}).get("departments") or {}).items():
+        heads.add(str((row or {}).get("agent") or ("dept-%s" % dept)).lower())
+        for k in ("specialties", "industry", "library_only", "compatibility"):
+            for n in (row or {}).get(k) or (): specs.add(("dept-%s" % n).lower()); names.add(str(n).lower())
+    return specs, heads | {"dept-general-task", "main"}, names
+def customs_of(root, table):
+    p = Path(os.environ["WORKFORCE_BUILD_STATE_FILE"]) if os.environ.get("WORKFORCE_BUILD_STATE_FILE") else root / "workspace" / ".workforce-build-state.json"
+    try: st = load(p)
+    except (OSError, ValueError): return set(), "build state unread"
+    ship = set()
+    for dept, row in ((table or {}).get("departments") or {}).items():
+        ship.add(str(dept).lower())
+        for k in ("specialties", "industry", "library_only", "compatibility"):
+            for n in (row or {}).get(k) or (): ship.add(str(n).lower())
+    for a, t in ((table or {}).get("aliases") or {}).items(): ship.update({str(a).lower(), str(t).lower()})
+    cand = []
+    for k in ("customDepartments", "customKeeps"):
+        for it in st.get(k) or (): cand.append(str((it.get("slug") or it.get("id")) if isinstance(it, dict) else it or "").strip())
+    for r in st.get("departments") or []:
+        if isinstance(r, dict) and str(r.get("status", "")).lower() != "removed": cand.append(str(r.get("slug") or r.get("id") or "").strip())
+    return {s for s in cand if s and not is_ph(s) and s.lower() not in ship and s not in ELEVEN}, None
+def kept_of(root):
+    try: d = load(root / "workspace" / ".core-company-convert.receipt.json")
+    except (OSError, ValueError): return {}, "converter receipt unread"
+    return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id")} if isinstance(d, dict) else {}), None
+def cc_db(root):
+    dirs = []
+    try:
+        for ln in (root / "skills" / ".command-center-state").read_text(errors="replace").splitlines():
+            if ln.strip().startswith("dir="): dirs.append(Path(os.path.expanduser(ln.strip()[4:])))
+    except OSError: pass
+    dirs += [root.parent / "projects" / "command-center", root.parent / "projects" / "mission-control", Path("/data/projects/command-center")]
+    for d in dirs:
+        if not d.is_dir(): continue
+        try:
+            for ln in (d / ".env.local").read_text(errors="replace").splitlines():
+                m = re.match(r"\s*DATABASE_PATH\s*=\s*(.+?)\s*$", ln)
+                if m:
+                    p = Path(os.path.expanduser(m.group(1).strip().strip('"').strip("'")))
+                    if not p.is_absolute(): p = d / p
+                    if p.is_file(): return p
+        except OSError: pass
+        for n in ("mission-control.db", "data/mission-control.db"):
+            if (d / n).is_file(): return d / n
+    return None
+def sop_ids(db):
+    c = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+    try: return sorted(str(r[0]) for r in c.execute("select id from sops"))
+    finally: c.close()
+def walk(base, skip_dot=True):
+    seen = set()
+    for r, dirs, files in os.walk(str(base), followlinks=True):
+        try: real = str(Path(r).resolve())
+        except OSError: continue
+        if real in seen: dirs[:] = []; continue
+        seen.add(real); dirs[:] = sorted(d for d in dirs if not d.startswith(".")) if skip_dot else sorted(dirs)
+        yield r, files
+def excluded(rel):
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    return (not parts or parts[-1] in SHARED or ".bak-unify" in "/".join(parts)
+            or parts[-1] in ("dispatcher-ready.json", ".lease.json", ".engine-intake.json")
+            or ("runs" in parts and ("working" in parts or "workingset" in parts or "checkpoints" in parts)))
+def gen_index(p):
+    if Path(p).name != "MEMORY.md": return False
+    try: t = Path(p).read_text(errors="ignore")
+    except OSError: return False
+    return "CORE-05:BEGIN MEMORY" in t and "CORE-05:END MEMORY" in t
+def trees_of(root):
+    return [p for p in (root / "workspace" / "departments", root / "departments") if p.is_dir()]
+def digests(root, trees):
+    counts, seen = {}, set()
+    def add(p):
+        try: real = str(Path(p).resolve())
+        except OSError: return
+        if real in seen: return
+        seen.add(real)
+        try: d = sha_file(p)
+        except OSError: return
+        counts[d] = counts.get(d, 0) + 1
+    for t in trees:
+        for r, files in walk(t, skip_dot=False):
+            for n in files:
+                if not n.endswith((".md", ".json")): continue
+                p = Path(r) / n
+                try: rel = str(p.relative_to(t))
+                except ValueError:
+                    try: rel = str(p.resolve().relative_to(t.resolve()))
+                    except (OSError, ValueError): continue
+                if not excluded(rel) and not gen_index(p): add(p)
+    for b in list(trees) + [root / "agents"]:
+        if not Path(b).is_dir(): continue
+        for r, files in walk(b):
+            for n in files:
+                p = Path(r) / n
+                if (n == "MEMORY.md" or "memory" in p.parts) and not excluded(str(p)) and not gen_index(p): add(p)
+    return counts
+def custom_folders(trees):
+    out = {}
+    for t in trees:
+        try: entries = sorted(os.scandir(t), key=lambda e: e.name)
+        except OSError: continue
+        for e in entries:
+            if e.name.startswith(".") or e.name in ELEVEN or (e.is_symlink() and not e.is_dir()): continue
+            cnt = sum(1 for _r, fs in walk(Path(e.path), skip_dot=False) for f in fs if f.endswith((".md", ".json")))
+            out[e.name] = out.get(e.name, 0) + cnt
+    return out
+def hash_set(root, trees):
+    live, _ = live_of(root)
+    agents = {k: sha_text(json.dumps(v, ensure_ascii=False, sort_keys=True, default=str)) for k, v in live.items()}
+    depts = {}
+    for t in trees:
+        m = {}
+        for r, files in walk(t, skip_dot=False):
+            for n in files:
+                if not n.endswith((".md", ".json")): continue
+                p = Path(r) / n
+                try: rel = str(p.relative_to(t))
+                except ValueError: continue
+                if not excluded(rel):
+                    try: m[rel] = sha_file(p)
+                    except OSError: pass
+        depts[str(t)] = m
+    personas = {}
+    for aid, e in live.items():
+        base = Path(os.path.expanduser(str(e["workspace"]))) if isinstance(e, dict) and e.get("workspace") else root / "agents" / str(aid)
+        sub = {}
+        for n in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+            if (base / n).is_file():
+                try: sub[n] = sha_file(base / n)
+                except OSError: pass
+        if sub: personas[str(aid)] = sub
+    return {"agents": agents, "departments": depts, "personas": personas}
+def snapshot(root, roll_id):
+    live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
+    kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
+    db = cc_db(root); ids, dbp = [], None
+    if db:
+        dbp = str(db)
+        try: ids = sop_ids(db)
+        except sqlite3.Error as e: warns.append("CC sops unread (%s)" % type(e).__name__)
+    else: warns.append("no Command Center database found")
+    return {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
+            "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
+            "kept_by_name": sorted(k for k, r in kept.items() if r == "kept by name"), "receipt_kept": kept,
+            "trees": [str(t) for t in trees], "hash_set": hash_set(root, trees), "warnings": warns}
+def http_ok(url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r: return r.status
+    except urllib.error.HTTPError as e: return e.code
+    except (urllib.error.URLError, OSError, ValueError): return 0
+def verify(a):
+    fails, warns = [], []
+    try: before = load(a.before)
+    except (OSError, ValueError) as e:
+        print("WARN unread: snapshot unread (%s)" % type(e).__name__); print("READY-CHECK: NOT READY (1 failures)"); return 1
+    if not isinstance(before, dict) or before.get("tool") != TOOL:
+        print("WARN unread: not a ready-check snapshot"); print("READY-CHECK: NOT READY (1 failures)"); return 1
+    root = root_of(a); warns += ["snapshot: %s" % w for w in before.get("warnings") or []]
+    table = table_of(root)
+    if table is None: warns.append("unread: department-groups.json unread")
+    live, w = live_of(root)
+    if w: warns.append("unread: %s" % w)
+    trees = [Path(p) for p in before.get("trees") or []] or trees_of(root)
+    # 1 data safe
+    have = digests(root, trees); short = {}
+    for d, n in (before.get("digests") or {}).items():
+        u = min(have.get(d, 0), n); have[d] = have.get(d, 0) - u
+        if n - u: short[d] = n - u
+    if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
+    if before.get("cc_db_path"):
+        cand = Path(str(before["cc_db_path"]))
+        if cand.is_file():
+            try:
+                miss = sorted(set(before.get("sop_row_ids") or []) - set(sop_ids(cand)))
+                if miss: fails.append("1 data-safe: %d CC SOP row ids missing in recorded DB (%s)" % (len(miss), ", ".join(miss[:5])))
+            except sqlite3.Error as e: warns.append("unread: CC sops unread now (%s)" % type(e).__name__)
+        else: warns.append("unread: recorded CC database missing now (%s)" % before["cc_db_path"])
+    elif before.get("sop_row_ids"): warns.append("unread: snapshot SOP ids but no recorded CC db path")
+    now_cust = custom_folders(trees)
+    for name, cnt in (before.get("custom_folders") or {}).items():
+        if name not in now_cust: fails.append("1 data-safe: custom department folder gone: %s" % name)
+        elif now_cust[name] < cnt: fails.append("1 data-safe: custom %s files %d -> %d" % (name, cnt, now_cust[name]))
+    # 2 box healthy
+    if a.updater_rc is None: warns.append("updater rc not supplied")
+    elif a.updater_rc != 0: fails.append("2 box-healthy: updater rc=%s" % a.updater_rc)
+    gw = a.health_url or os.environ.get("READY_CHECK_GATEWAY_URL")
+    if gw:
+        st = http_ok(gw.rstrip("/") + "/healthz")
+        if st != 200: fails.append("2 box-healthy: gateway health %s" % (st or "unreachable"))
+    exe = shutil.which("openclaw")
+    if exe:
+        try:
+            pr = subprocess.run([exe, "channels", "status", "--json"], capture_output=True, text=True, timeout=30)
+            if pr.returncode != 0: warns.append("unread: channels status rc=%s" % pr.returncode)
+            else:
+                bad = [n for n, r in (json.loads(pr.stdout).get("channels") or {}).items() if isinstance(r, dict) and r.get("configured") and not r.get("connected")]
+                if bad: fails.append("2 box-healthy: channels not connected: %s" % ", ".join(sorted(bad)[:5]))
+        except (OSError, ValueError) as e: warns.append("unread: channels unread (%s)" % type(e).__name__)
+    else: warns.append("unread: openclaw CLI not on PATH (channels unchecked)")
+    cc_url = a.cc_health_url or os.environ.get("READY_CHECK_CC_HEALTH_URL")
+    if cc_url:
+        st = http_ok(cc_url)
+        if st != 200: fails.append("2 box-healthy: Command Center health %s" % (st or "unreachable"))
+    else: warns.append("CC health url not supplied (unchecked)")
+    if a.downtime_seconds is not None and a.downtime_seconds > 300: fails.append("2 box-healthy: gateway down %ss (>300)" % a.downtime_seconds)
+    # 3 counts
+    specs, heads, spec_names = shipped(table); customs = set(before.get("custom_departments") or [])
+    dept_now = set()
+    for t in trees:
+        try:
+            for e in os.scandir(t):
+                if e.is_dir() and not e.name.startswith("."): dept_now.add(e.name)
+        except OSError as e: warns.append("unread: departments tree unread (%s)" % type(e).__name__)
+    def present(slug):
+        return slug in dept_now or (slug in customs and any(norm(h) == norm(slug) for h in dept_now))
+    if trees:
+        miss = [d for d in sorted(set(ELEVEN) | customs) if not present(d)]
+        if miss: fails.append("3 counts: departments missing: %s" % ", ".join(miss[:6]))
+    else: warns.append("unread: no departments tree resolved")
+    live_low = {k.lower(): k for k in live}
+    kept = {k.lower() for k in before.get("kept_by_name") or []}
+    if not kept:
+        rk, rw = kept_of(root); kept = {k.lower() for k, r in rk.items() if r == "kept by name"}
+        if rw: warns.append("unread: %s" % rw)
+    dept_heads = {str(((table or {}).get("departments") or {}).get(d, {}).get("agent") or ("dept-%s" % d)).lower() for d in ELEVEN}
+    miss_heads = sorted(h for h in dept_heads if h not in live_low)
+    if miss_heads and table is not None: fails.append("3 counts: department heads missing: %s" % ", ".join(miss_heads[:6]))
+    bad = [o for l, o in live_low.items() if l in specs and l not in heads and l not in kept and l != "dept-general-task"]
+    if table is not None and bad: fails.append("3 counts: shipped specialty agents still live: %s" % ", ".join(sorted(bad)[:6]))
+    gone = []
+    for aid in before.get("live_agents") or []:
+        l = str(aid).lower()
+        if l in ("main",) or l in dept_heads or l in kept or l in specs: continue
+        if l.startswith("dept-") and norm(l[5:]) in spec_names: continue
+        if l not in live_low: gone.append(str(aid))
+    if gone: fails.append("3 counts: non-shipped agents gone: %s" % ", ".join(sorted(gone)[:6]))
+    # 4 idempotent
+    if a.pass1 and a.pass2:
+        try:
+            h1, h2 = (load(a.pass1).get("hash_set") or {}), (load(a.pass2).get("hash_set") or {})
+            diffs = [k for k in ("agents", "departments", "personas") if h1.get(k) != h2.get(k)]
+            if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
+        except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
+    else: warns.append("4 idempotent: pass1/pass2 not supplied (skipped)")
+    for f in fails: print("FAIL %s" % f)
+    for w in warns: print("WARN %s" % w)
+    if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1
+    print("READY-CHECK: READY"); return 0
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Fable section 2 four-check READY test"); sub = p.add_subparsers(dest="mode")
+    s = sub.add_parser("snapshot"); s.add_argument("--out", required=True); s.add_argument("--roll-id", default=""); s.add_argument("--root")
+    v = sub.add_parser("verify"); v.add_argument("--before", required=True); v.add_argument("--root")
+    v.add_argument("--updater-rc", type=int, default=None); v.add_argument("--downtime-seconds", type=float, default=None)
+    v.add_argument("--health-url"); v.add_argument("--cc-health-url"); v.add_argument("--pass1"); v.add_argument("--pass2")
+    a = p.parse_args(argv)
+    if a.mode == "snapshot":
+        out = Path(a.out)
+        if out.exists(): print("%s: snapshot refused, exists (never reused): %s" % (TOOL, out)); return 2
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(snapshot(root_of(a), a.roll_id), indent=1, sort_keys=True), encoding="utf-8")
+        print("%s: snapshot written to %s" % (TOOL, out)); return 0
+    if a.mode == "verify": return verify(a)
+    p.print_help(); return 2
+if __name__ == "__main__": raise SystemExit(main())

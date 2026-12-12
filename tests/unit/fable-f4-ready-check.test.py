@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Fable F4 ready-check: four checks, one verdict (plan section 2).
+
+Frozen-copy proof shape: READY control on current copy, NOT READY when one
+SOP + one memory file deleted, pass1/pass2 READY zero changed.
+Run: python3 -I tests/unit/fable-f4-ready-check.test.py
+"""
+import hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+TOOL = REPO / "scripts" / "ready-check.py"
+TEN = ["creative-media","customer-success","finance-legal","leadership-planning","marketing-growth",
+       "operations-delivery","personal-assistance","quality-reliability","sales-partnerships","technology-automation"]
+HEADS = ["dept-%s" % d for d in TEN] + ["dept-general-task"]
+KEPT3 = ["dept-presentations", "dept-podcast", "dept-master-orchestrator"]
+
+def build(root: Path):
+    (root / "workspace" / "departments").mkdir(parents=True)
+    agents = {"main": {"name": "CEO"}, "remote-rescue": {"name": "Remote"}}
+    for h in HEADS: agents[h] = {"name": "Head Of X"}
+    agents["dept-daily-briefings"] = {"name": "Head Of Daily"}
+    for k in KEPT3: agents[k] = {"name": k}
+    for aid, e in agents.items():
+        ws = root / "agents" / aid / "workspace"; ws.mkdir(parents=True)
+        (ws / "IDENTITY.md").write_text("id %s\n" % aid); (ws / "SOUL.md").write_text("soul\n"); (ws / "MEMORY.md").write_text("mem\n")
+        e["workspace"] = str(ws)
+    (root / "openclaw.json").write_text(json.dumps({"agents": {"entries": agents, "list": [{"id": k} for k in agents]}}))
+    (root / "workspace" / ".workforce-build-state.json").write_text(json.dumps(
+        {"interviewComplete": True, "departments": [{"slug": "daily-briefings", "name": "Daily Briefings"}]}))
+    (root / "workspace" / ".core-company-convert.receipt.json").write_text(json.dumps(
+        {"kept": [{"id": k, "reason": "kept by name"} for k in KEPT3]}))
+    dept = root / "workspace" / "departments"
+    for d in TEN + ["general"]:
+        f = dept / d; f.mkdir(); (f / "how-to.md").write_text("sop %s\n" % d)
+        (f / "AGENTS.md").write_text("shared\n")
+        mem = f / "memory"; mem.mkdir(); (mem / "MEMORY.md").write_text("real memory %s\n" % d)
+    cust = dept / "daily-briefing-dept"; cust.mkdir(); (cust / "how-to.md").write_text("custom sop\n")
+    os.symlink(cust, dept / "daily-briefings")
+    cc = root.parent / "ccfixture"; cc.mkdir(exist_ok=True); db = cc / "mission-control.db"
+    conn = sqlite3.connect(str(db)); conn.execute("create table sops (id text, title text)")
+    conn.executemany("insert into sops values (?,?)", [("s1", "a"), ("s2", "b")]); conn.commit(); conn.close()
+    (cc / ".env.local").write_text("DATABASE_PATH=%s\n" % db)
+    (root / "skills").mkdir(exist_ok=True); (root / "skills" / ".command-center-state").write_text("dir=%s\n" % cc)
+    bp = root / "23-ai-workforce-blueprint"; bp.mkdir(exist_ok=True)
+    shutil.copy2(REPO / "23-ai-workforce-blueprint" / "department-groups.json", bp / "department-groups.json")
+    return root
+
+class ReadyCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="f4ready-"))
+        self.root = build(self.tmp / "box")
+        self.env = dict(os.environ); self.env["PATH"] = "/usr/bin:/bin"
+    def tearDown(self): shutil.rmtree(self.tmp, ignore_errors=True)
+    def run_tool(self, *a):
+        r = subprocess.run([sys.executable, "-I", str(TOOL), *a], capture_output=True, text=True, env=self.env, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+    def snap(self, name, extra=()):
+        p = self.tmp / name; rc, out = self.run_tool("snapshot", "--out", str(p), "--root", str(self.root), "--roll-id", "roll-f4", *extra)
+        self.assertEqual(rc, 0, out); return p
+    def verify(self, before, *extra):
+        return self.run_tool("verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0", *extra)
+
+    def test_ready_control_and_idempotent_pass2(self):
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out); self.assertNotIn("FAIL", out)
+        p1 = self.snap("p1.json"); p2 = self.snap("p2.json")
+        rc, out = self.verify(before, "--pass1", str(p1), "--pass2", str(p2))
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+        h1 = json.loads(p1.read_text())["hash_set"]; h2 = json.loads(p2.read_text())["hash_set"]
+        self.assertEqual(h1, h2)
+        # snapshot never reused: second snapshot to same out refused
+        rc, out = self.run_tool("snapshot", "--out", str(before), "--root", str(self.root))
+        self.assertNotEqual(rc, 0, out)
+
+    def test_deleted_sop_and_memory_not_ready(self):
+        before = self.snap("before.json")
+        (self.root / "workspace/departments/marketing-growth/how-to.md").unlink()
+        (self.root / "workspace/departments/sales-partnerships/memory/MEMORY.md").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("NOT READY", out); self.assertIn("FAIL 1 data-safe", out)
+
+    def test_shared_restamp_is_not_loss(self):
+        before = self.snap("before.json")
+        for p in self.root.glob("workspace/departments/*/AGENTS.md"): p.write_text("restamped\n")
+        (self.root / "workspace/departments/creative-media/AGENTS.md.bak-unify-1").write_text("old\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out)
+
+    def test_shipped_specialty_still_live_fails_counts(self):
+        before = self.snap("before.json")
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["dept-sales"] = {"name": "Sales"}
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+
+    def test_unread_receipt_is_warning_not_failure(self):
+        before = self.snap("before.json")
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("UNREAD", out)
+
+if __name__ == "__main__": unittest.main(verbosity=2)

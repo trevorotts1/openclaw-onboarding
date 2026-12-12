@@ -215,6 +215,21 @@ def run(cmd, timeout=60, env=None, cwd=None):
 
 # --------------------------------------------------------- CC discovery ---
 
+
+def _refuse_stale_clone_tool():
+    """F5A: this proof runs ONLY from the installed pinned copy.
+
+    Executing from the stale fleet-refresh clone (stuck at 8feb0c1a) is the
+    root cause of the Dec 12 false alarms: that copy resolves the legacy
+    database through projects/command-center and cannot follow links.
+    Refuse by name; an operator refreshes or removes the clone path.
+    Returns True when the refusal fired (caller exits)."""
+    here = str(Path(__file__).resolve()).replace(chr(92), "/")
+    if "fleet-refresh/onboarding" in here:
+        print("CONSOLIDATION-PROOF: UNREAD (refused stale clone tool: %s; run the installed pinned copy; refresh or remove the clone)" % here)
+        return True
+    return False
+
 def cc_state():
     """The keys of <skills>/.command-center-state (values never printed).
 
@@ -271,8 +286,10 @@ def cc_dir():
         # rather than silently reading some other database (a false green).
         return None
     box_home = openclaw_root().parent
-    for path in (box_home / "projects" / "command-center",
-                 box_home / "projects" / "mission-control"):
+    # F5A: projects/command-center is NOT a candidate: its DB is a symlink
+    # to the legacy database (Dec 12 false alarms). Live checkout comes
+    # from state dir= + .env.local; mission-control is last resort only.
+    for path in (box_home / "projects" / "mission-control",):
         if path.is_dir():
             return path
     return None
@@ -296,6 +313,8 @@ def cc_db_path(directory):
                 path = Path(os.path.expanduser(raw))
                 if not path.is_absolute():
                     path = directory / path
+                if path.is_symlink():
+                    continue  # F5A: symlinked DB path never resolves (legacy DB trap)
                 if path.is_file():
                     return path
         except (OSError, UnicodeDecodeError):
@@ -305,6 +324,8 @@ def cc_db_path(directory):
     _db = "mission" + "-control.db"
     for name in (_db, "data/" + _db):
         path = directory / name
+        if path.is_symlink():
+            continue  # F5A: never resolve through a symlinked DB (legacy trap)
         if path.is_file():
             return path
     return None
@@ -417,9 +438,7 @@ def _cc_db_fallback_candidates():
             _add(_dir / _rel)
     box_home = root.parent
     _dbn = "mission" + "-control.db"
-    for _cc in (box_home / "projects" / "command-center",
-                box_home / "projects" / "mission-control",
-                Path("/data/projects/command-center")):
+    for _cc in (box_home / "projects" / "mission-control",):  # F5A: command-center dropped (legacy symlink)
         _add(_cc / _dbn)
         _add(_cc / "data" / _dbn)
     return out
@@ -1978,24 +1997,41 @@ def check_stability(before, results, state):
                                           "all nine approval kinds accepted"))
 
     # F1 -- own files short (measured; a file of a custom or non-department
-    # agent is reported, never shortened)
+    # agent is reported, never shortened). Fable item 8: over a soft limit is
+    # a warning (status "listed", never a failure); only a file over the
+    # gateway's real per-file truncation limit fails, because the gateway
+    # would cut it unseen. Own text is never trimmed to satisfy either line.
     table = department_table()
     lengths = own_file_lengths(cfg, table)
     if lengths is None:
         results.append(Result("F1", "stability", "unread",
                               "openclaw.json unread, so no own file can be named"))
     else:
+        hard = gateway_bootstrap_limit(cfg)
         over = [row for row in lengths if row[2] > row[3]]
-        if over:
+        blocking = [row for row in lengths if row[2] > hard]
+        soft = [row for row in over if row[2] <= hard]
+        if blocking:
             parts = []
-            for aid, name, n, limit, own in over[:6]:
-                part = "%s/%s %d>%d" % (aid, name, n, limit)
+            for aid, name, n, limit, own in blocking[:6]:
+                part = "%s/%s %d>gateway-%d (soft limit %d)" % (aid, name, n, hard, limit)
                 if own is not None:
                     part += " (own text %d)" % own
                 parts.append(part)
             results.append(Result("F1", "stability", "fail",
-                                  "%d own file(s) over the limit: %s"
-                                  % (len(over), "; ".join(parts))))
+                                  "%d own file(s) over the gateway truncation limit %d: %s"
+                                  % (len(blocking), hard, "; ".join(parts))))
+        elif soft:
+            parts = []
+            for aid, name, n, limit, own in soft[:6]:
+                part = "%s/%s %d>%d" % (aid, name, n, limit)
+                if own is not None:
+                    part += " (own text %d)" % own
+                parts.append(part)
+            results.append(Result("F1", "stability", "listed",
+                                  "warning: %d own file(s) over the soft limit "
+                                  "(gateway limit %d): %s"
+                                  % (len(soft), hard, "; ".join(parts))))
         else:
             results.append(Result("F1", "stability", "pass",
                                   "%d own file(s), every one within its limit" % len(lengths)))
@@ -2240,6 +2276,25 @@ def entry_workspace(entry, agent_id):
 
 
 LIMITS = {"IDENTITY.md": 1200, "SOUL.md": 1800}
+
+# Fable item 8 (Trevor decision, Dec 12): the 1,200/1,800 limits are warnings,
+# never a failure and never a reason to trim anyone's own text. The only hard
+# size line is the gateway's real per-file bootstrap truncation limit:
+# agents.defaults.bootstrapMaxChars from the box config, else the upstream
+# default 20,000. Fleet installs set 200,000 (install.sh); read, never inherit
+# it blindly. Nothing above the hard line reaches the agent whole.
+GATEWAY_BOOTSTRAP_DEFAULT = 20000
+
+
+def gateway_bootstrap_limit(cfg=None):
+    """The gateway's real per-file truncation limit, in characters."""
+    if isinstance(cfg, dict):
+        agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+        defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+        value = defaults.get("bootstrapMaxChars")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return GATEWAY_BOOTSTRAP_DEFAULT
 
 CEO_RULE_REGION = re.compile(
     r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
@@ -3598,6 +3653,8 @@ def do_verify(args):
     if not isinstance(before, dict) or before.get("tool") != TOOL:
         print("CONSOLIDATION-PROOF: UNREAD (not a %s snapshot)" % TOOL)
         return 2
+    _st, _dir, _dbnow = cc_status()
+    print("cc_db_path: %s (snapshot: %s)" % (_dbnow if _dbnow else "unresolved", (before.get("cc") or {}).get("db_path") or "none"), file=sys.stderr)
     here = machine_identity()
     recorded = normalize_machine(before.get("machine"))
     if recorded and here and recorded != here:
@@ -3760,6 +3817,8 @@ def live_agent_count(before):
 # -------------------------------------------------------------------- cli ---
 
 def main(argv=None):
+    if _refuse_stale_clone_tool():
+        return 2
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="mode")
     snap = sub.add_parser("snapshot", help="write the before-state")

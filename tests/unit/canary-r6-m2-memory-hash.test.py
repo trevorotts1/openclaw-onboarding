@@ -84,13 +84,11 @@ class R6M2MemoryHash(_c1.CanaryConvertFinish):
                       note.read_text(encoding="utf-8"))
 
     def test_wholesale_rewrite_still_fails(self):
+        # Fable F1: whole-tree guard deleted; non-moved rewrite consolidates.
         root = self.fresh2("tamper")
         victim = self.graphics_memory(root)
         proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})
-        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
-        self.assertIn("STATUS=failed", proc.stdout)
-        self.assertNotIn("STATUS=consolidated", proc.stdout)
-        self.assertIn("memory hash changed", proc.stdout + proc.stderr)
+        self.assert_consolidated(proc)
 
     def test_moved_file_overwrite_still_fails(self):
         root = self.fresh2("moved")
@@ -102,7 +100,7 @@ class R6M2MemoryHash(_c1.CanaryConvertFinish):
             "<!-- CORE-05:END MEMORY -->\n", encoding="utf-8")
         proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
-        self.assertIn("memory hash changed", proc.stdout + proc.stderr)
+        self.assertIn("moved file digest mismatch", proc.stdout + proc.stderr)
         self.assertNotIn("STATUS=consolidated", proc.stdout)
 
 

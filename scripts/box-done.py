@@ -183,7 +183,8 @@ def proof_problem(root, proof_output=None, roll_id=None):
     except OSError:
         return "consolidation proof unreadable (%s)" % shown
     verdict_lines = [ln.strip() for ln in text.splitlines()
-                     if ln.strip().startswith("CONSOLIDATION-PROOF:")]
+                     if ln.strip().startswith("CONSOLIDATION-PROOF:")
+                     or ln.strip().startswith("READY-CHECK:")]
     if not verdict_lines:
         return "consolidation proof has no verdict line (%s)" % shown
     verdict = verdict_lines[-1]
@@ -191,10 +192,12 @@ def proof_problem(root, proof_output=None, roll_id=None):
             and roll_id not in verdict:
         return ("consolidation proof stale: %s verdict does not name current "
                 "roll %s (%s)" % (shown, roll_id, verdict))
-    if verdict.startswith("CONSOLIDATION-PROOF: CONSOLIDATED"):
+    if verdict.startswith("CONSOLIDATION-PROOF: CONSOLIDATED") or verdict == "READY-CHECK: READY":
         return None
     if verdict.startswith("CONSOLIDATION-PROOF: NOT CONSOLIDATED"):
         return "consolidation proof NOT CONSOLIDATED (%s)" % verdict
+    if verdict.startswith("READY-CHECK: NOT READY"):
+        return "ready-check NOT READY (%s)" % verdict
     if verdict.startswith("CONSOLIDATION-PROOF: UNREAD"):
         return "consolidation proof UNREAD (%s)" % verdict
     if verdict.startswith("CONSOLIDATION-PROOF: NOT APPLICABLE"):

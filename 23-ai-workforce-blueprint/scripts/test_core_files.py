@@ -202,7 +202,9 @@ class TestShrink(unittest.TestCase):
             self.assertTrue(after.startswith(own), "own text kept whole")
             check = box.run("--check")
             self.assertRegex(check.stdout, r"OVER \(own text \d+ characters\)")
-            self.assertEqual(check.returncode, 1)
+            # Fable item 8: soft-limit overage warns; --check fails only over
+            # the gateway truncation limit (or missing/not_shared/chain).
+            self.assertIn("over_hard=0", check.stdout)
 
     def test_i3_custom_agent_file_is_never_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -797,7 +799,8 @@ class TestCheckLine(unittest.TestCase):
             after = {(p, p.read_bytes()) for p in box.root.rglob("*") if p.is_file()}
             self.assertEqual(result.returncode, 1)
             self.assertRegex(result.stdout,
-                             r"CORE-FILES: over=\d+ missing=\d+ not_shared=\d+")
+                             r"CORE-FILES: over=\d+ over_hard=\d+ "
+                             r"gateway_limit=\d+ missing=\d+ not_shared=\d+")
             self.assertEqual(before, after, "--check writes nothing")
 
     def test_not_shared_counts_a_divergent_shared_file(self):
