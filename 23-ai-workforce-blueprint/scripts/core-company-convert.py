@@ -9,6 +9,9 @@
     core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
     core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
+    # R1 retention: archived folders in agents-retired/ are deleted by a
+    # later --apply run once their .moved-at stamp is >48h old. Nothing
+    # outside agents-retired/ is ever deleted by the sweep.
     core-company-convert.py [--root DIR] --apply --phase catchup-retired  # catch-up sweep
 
 The last line of standard output, in every mode::
@@ -35,6 +38,9 @@ The live roster is the truth. A second run adds nothing; a killed run resumes;
 --rollback re-registers every receipt entry exactly (models included), puts
 every recorded binding's ``agentId`` back and restores every job owner.
 Nothing under the departments tree or agents/ is ever deleted in any mode.
+The sole exception is the R1 retention sweep: folders inside
+<root>/agents-retired/ carrying a valid .moved-at stamp older than
+48 hours are deleted on a later --apply run (see _sweep_retired_folders).
 Files a head owns are written only when missing (CORE-05); with CORE-05 absent
 they are skipped. Run as the node user; root refuses.
 
@@ -45,6 +51,7 @@ that used to live in this file is gone. Without it every planning mode is
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import os
@@ -99,6 +106,12 @@ FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow
 P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
 CC_STATE = "skills/.command-center-state"
+# R1 retention (Trevor 2-day backup rule): an archived folder in
+# agents-retired/ is deleted on a later --apply run once its .moved-at
+# stamp is older than this. Deletion scope is ONLY that directory,
+# ONLY folders with a parseable stamp, ONLY stamp age > 48h.
+RETIRED_RETENTION_SECONDS = 48 * 60 * 60
+RETIRED_STAMP_NAME = ".moved-at"
 SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
 STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d "
                "kept=%d reason=%s")
@@ -2348,9 +2361,26 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     while dest.exists() or dest.is_symlink():
         dest = Path(box.agents_retired) / ("%s-%d" % (aid, suffix))
         suffix += 1
+    _now = time.time()
+    _stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_now))
     _move_folder(src, dest)
+    # R1 retention stamp: written into the folder that just landed in
+    # agents-retired/, atomically (temp file + os.replace in same dir),
+    # before this record is returned/receipted. A crash between rename and
+    # stamp leaves no stamp -> the sweep keeps that folder forever.
+    _stamp_path = dest / RETIRED_STAMP_NAME
+    _tmp = dest / (".moved-at.tmp-%d" % os.getpid())
+    try:
+        _tmp.write_text("%s\n%d\n" % (_stamp, int(_now)), encoding="utf-8")
+        os.replace(str(_tmp), str(_stamp_path))
+    except OSError as exc:
+        try:
+            _tmp.unlink()
+        except OSError:
+            pass
+        raise Refused("moved-at stamp write failed for %s: %s" % (dest, exc))
     return {"id": aid, "from": str(src), "to": str(dest),
-            "stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "stamp": _stamp, "moved_epoch": int(_now),
             "carried": carried}
 
 
@@ -2363,6 +2393,9 @@ def _restore_archived_folder(box, agent_id, archived_to):
     if archived.is_symlink() or not archived.is_dir() or orig.exists():
         return False
     _move_folder(archived, orig)
+    _stamp_file = orig / RETIRED_STAMP_NAME
+    if _stamp_file.is_file() and not _stamp_file.is_symlink():
+        _stamp_file.unlink()
     return True
 
 
@@ -2390,8 +2423,207 @@ def _annotate_archived(receipt, records):
             row["archived_from"] = rec["from"]
             row["archived_to"] = rec["to"]
             row["archived_stamp"] = rec["stamp"]
+            if rec.get("moved_epoch"):
+                row["archived_moved_epoch"] = rec["moved_epoch"]
             if rec.get("carried"):
                 row["archived_carried"] = rec["carried"]
+
+
+def _parse_moved_at(text):
+    """Parse a .moved-at stamp -> epoch seconds (float) or None.
+
+    Accepted forms: "<epoch>" alone, or ISO8601-UTC line then epoch line
+    (the form _archive_agent_folder writes). ISO8601 without an epoch line
+    is also accepted. Anything else is malformed -> None (keep + warn)."""
+    if text is None:
+        return None
+    lines = [ln.strip() for ln in str(text).splitlines() if ln.strip()]
+    if not lines:
+        return None
+    for ln in lines:  # epoch line wins when present (exact, no tz math)
+        try:
+            val = float(ln)
+        except ValueError:
+            continue
+        if val > 0:
+            return val
+    iso = lines[0].replace("Z", "+00:00") if lines[0].endswith("Z") else lines[0]
+    try:
+        import datetime as _dt
+        parsed = _dt.datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+    return parsed.timestamp()
+
+
+def _retired_stamp_epoch(folder):
+    """(epoch_or_None, stamp_text_or_None, reason). Never raises."""
+    stamp_file = Path(folder) / RETIRED_STAMP_NAME
+    if stamp_file.is_symlink() or not stamp_file.is_file():
+        return None, None, "no-stamp"
+    try:
+        text = stamp_file.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
+        return None, None, "unreadable"
+    epoch = _parse_moved_at(text)
+    if epoch is None:
+        return None, text.strip().splitlines()[0] if text.strip() else "", "malformed"
+    return epoch, text.strip(), ""
+
+
+def _pending_retention_sweep(box):
+    """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
+    whose valid .moved-at stamp is >48h old. Containment is rechecked in
+    _sweep_retired_folders before any delete; this only sizes the work so
+    consolidated_now / do_check can report it (never deletes)."""
+    base = Path(box.agents_retired)
+    try:
+        entries = sorted(base.iterdir(), key=lambda q: q.name)
+    except OSError:
+        return []
+    now = time.time()
+    due = []
+    for path in entries:
+        if path.is_symlink() or not path.is_dir():
+            continue
+        epoch, _text, _why = _retired_stamp_epoch(path)
+        if epoch is None:
+            continue
+        age = now - epoch
+        if age > RETIRED_RETENTION_SECONDS:
+            due.append((path.name, epoch, age))
+    return due
+
+
+def _sweep_failed(box, action, detail):
+    prev = _json(Path(box.retired_receipt))
+    rows = list(prev.get("sweep_failed") or []) if isinstance(prev.get("sweep_failed"), list) else []
+    rows.append({"stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                 "action": action, "detail": str(detail)[:500]})
+    _write_json(Path(box.retired_receipt), {
+        "version": 1, "stamp": prev.get("stamp"),
+        "moved": prev.get("moved") or [],
+        "sweep_failed": rows[-50:]}, sort_keys=True)
+
+
+def _sweep_retired_folders(box, receipt=None, now=None):
+    """R1 retention sweep: delete agents-retired/<id> folders whose valid
+    .moved-at stamp is >48h old. Called on --apply runs only (convert /
+    add / retire success paths and the consolidated no-op path), never on
+    check/status/rollback.
+
+    Hard scope (all must hold, checked per folder immediately before the
+    delete): entry is a real directory (never a symlink) directly inside
+    <root>/agents-retired; realpath containment holds for both the base
+    and the candidate (symlink escape refused); .moved-at present and
+    parseable; age > 48h. No stamp -> keep forever. Malformed -> keep +
+    warn. Age <=48h -> keep. Nothing outside agents-retired/ is touched;
+    agents/ live folders are never swept. Returns the deleted records
+    [{id, stamp, age_seconds}] and mirrors them into the certificate
+    receipt (sweep section, cumulative) + this run's receipt rows."""
+    base = Path(box.agents_retired)
+    now = float(time.time()) if now is None else float(now)
+    deleted, kept, warnings = [], [], []
+    try:
+        entries = sorted(base.iterdir(), key=lambda q: q.name)
+    except OSError:
+        entries = []
+    # ponytail: base realpath needs the base to exist; a missing base is
+    # simply nothing to sweep (no mkdir here -- check runs stay clean).
+    try:
+        base_real = base.resolve()
+        base_real_ok = base.is_dir() and not base.is_symlink() \
+            and str(base_real) == str(Path(box.root).resolve() / "agents-retired")
+    except OSError:
+        base_real_ok = False
+    for path in entries:
+        aid = path.name
+        if path.is_symlink():
+            warnings.append({"id": aid, "reason": "symlink-kept"})
+            print("%s retention sweep kept symlink in agents-retired/: %s" % (P, aid))
+            continue
+        if not path.is_dir():
+            continue
+        if not base_real_ok:
+            warnings.append({"id": aid, "reason": "base-containment-unverified"})
+            print("%s retention sweep kept %s: agents-retired containment unverified" % (P, aid))
+            continue
+        try:
+            cand_real = path.resolve()
+        except OSError:
+            warnings.append({"id": aid, "reason": "resolve-failed"})
+            continue
+        if cand_real.parent != base_real or cand_real.name != aid:
+            warnings.append({"id": aid, "reason": "containment-refused"})
+            print("%s retention sweep refused (outside agents-retired): %s" % (P, aid))
+            continue
+        epoch, stamp_text, why = _retired_stamp_epoch(path)
+        if epoch is None:
+            if why == "malformed":
+                warnings.append({"id": aid, "reason": "malformed-stamp", "stamp": stamp_text})
+                print("%s retention sweep kept %s: malformed .moved-at stamp %r"
+                      % (P, aid, stamp_text))
+            else:
+                kept.append({"id": aid, "reason": why or "no-stamp"})
+            continue
+        age = now - epoch
+        if age <= RETIRED_RETENTION_SECONDS:
+            kept.append({"id": aid, "reason": "within-retention", "age_seconds": int(age)})
+            continue
+        try:
+            shutil.rmtree(str(path))
+        except OSError as exc:
+            warnings.append({"id": aid, "reason": "delete-failed", "detail": str(exc)})
+            print("%s retention sweep delete FAILED for %s: %s" % (P, aid, exc))
+            _sweep_failed(box, "delete-failed", "%s: %s" % (aid, exc))
+            continue
+        stamp_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+        deleted.append({"id": aid, "stamp": stamp_iso,
+                        "moved_epoch": int(epoch), "age_seconds": int(age)})
+        print("%s retention sweep deleted agents-retired/%s (stamp %s, age %ds)"
+              % (P, aid, stamp_iso, int(age)))
+    # Certificate receipt: cumulative sweep + this run, cumulative moved
+    # minus deleted folders (a swept folder is gone; --unarchive must not
+    # resurrect it). Written even on a no-op sweep run when entries exist,
+    # so the record survives; identical content is a no-op write.
+    if entries or deleted:
+        prev = _json(Path(box.retired_receipt))
+        gone = {d["id"] for d in deleted}
+        cum_moved = [r for r in (prev.get("moved") or [])
+                     if isinstance(r, dict) and r.get("id") and str(r.get("id")) not in gone
+                     and Path(str(r.get("to") or "")).is_dir()]
+        prev_sweep = prev.get("sweep") if isinstance(prev.get("sweep"), dict) else {}
+        cum_deleted = [d for d in (prev_sweep.get("deleted") or []) if isinstance(d, dict)]
+        have = {str(d.get("id")) for d in cum_deleted}
+        cum_deleted += [d for d in deleted if d["id"] not in have]
+        sweep_rec = {"deleted": cum_deleted, "deleted_this_run": deleted,
+                     "kept_this_run": kept, "warnings_this_run": warnings,
+                     "retention_seconds": RETIRED_RETENTION_SECONDS,
+                     "swept_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+        _write_json(Path(box.retired_receipt), {
+            "version": 1,
+            "stamp": prev.get("stamp") or sweep_rec["swept_at"],
+            "moved": cum_moved,
+            "moved_this_run": prev.get("moved_this_run") or [],
+            "removed_dangling_symlinks": prev.get("removed_dangling_symlinks") or [],
+            "removed_dangling_symlinks_this_run": prev.get("removed_dangling_symlinks_this_run") or [],
+            "left_unshaped": prev.get("left_unshaped") or [],
+            "sweep": sweep_rec,
+            "sweep_failed": prev.get("sweep_failed") or [],
+            "undo": prev.get("undo") or ("python3 core-company-convert.py --root %s "
+                                          "--unarchive-retired-folders" % box.root),
+            "note": prev.get("note") or ("Folder moves only; ids were already off "
+                                          "the roster. Undo moves folders back; "
+                                          "it does not restore config entries "
+                                          "(use --rollback for entries/bindings/jobs).")},
+            sort_keys=True)
+        if isinstance(receipt, dict) and deleted:
+            receipt["retention_swept"] = sweep_rec
+    elif isinstance(receipt, dict) and deleted:
+        receipt["retention_swept"] = {"deleted": deleted}
+    return deleted
 
 
 def _catchup_retired_folders(box, receipt=None):
@@ -2403,7 +2635,11 @@ def _catchup_retired_folders(box, receipt=None):
     agents/agents -> ~/.clawdbot (target absent) REMOVED (link only, named
     in receipt); live-target symlink left. Unshaped dirs left + named.
     Idempotent: second run moves 0. Raises Refused/Failed loud on refusal;
-    no partial move for refused id. Returns moved records."""
+    no partial move for refused id. Runs the R1 retention sweep FIRST
+    (folders stamped >48h ago are deleted before any new move, so a
+    same-id re-archive can never collide with a swept leftover with a
+    suffix). Returns moved records."""
+    _sweep_retired_folders(box, receipt)
     pending = _pending_retired_folders(box)
     moved, left, removed_links = [], [], []
     protected = _protected_folder_ids(box)
@@ -2447,18 +2683,25 @@ def _catchup_retired_folders(box, receipt=None):
     if receipt is not None and moved:
         _annotate_archived(receipt, moved)
     _prev = _json(Path(box.retired_receipt))
+    # Re-read AFTER the sweep above: swept folders are gone and must drop
+    # out of the cumulative moved list (do not resurrect via undo).
     _cumulative = [r for r in (_prev.get("moved") or [])
                    if isinstance(r, dict) and r.get("id")
                    and Path(str(r.get("to") or "")).is_dir()]
+    _sweep_prev = _prev.get("sweep") if isinstance(_prev.get("sweep"), dict) else {}
     _known = {str(r.get("id")) for r in _cumulative}
     _cumulative += [r for r in moved if str(r["id"]) not in _known]
     _prev_links = _prev.get("removed_dangling_symlinks") or []
     stamp = moved[0]["stamp"] if moved else (
         _prev.get("stamp")
         or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    _write_json(Path(box.retired_receipt), {
+    _cert = {
         "version": 1, "stamp": stamp, "moved": _cumulative,
         "moved_this_run": moved,
+        "sweep": _sweep_prev or {"deleted": [], "deleted_this_run": [],
+                                  "kept_this_run": [], "warnings_this_run": [],
+                                  "retention_seconds": RETIRED_RETENTION_SECONDS},
+        "sweep_failed": _prev.get("sweep_failed") or [],
         "removed_dangling_symlinks": (list(_prev_links) + removed_links),
         "removed_dangling_symlinks_this_run": removed_links,
         "left_unshaped": left,
@@ -2468,7 +2711,14 @@ def _catchup_retired_folders(box, receipt=None):
                 "moves folders back; it does not restore config entries "
                 "(use --rollback for entries/bindings/jobs). Dangling "
                 "symlink removal is link-only and not undone by "
-                "--unarchive-retired-folders."}, sort_keys=True)
+                "--unarchive-retired-folders."}
+    if not moved and not _prev.get("moved") and not _sweep_prev.get("deleted") \
+            and not _prev.get("removed_dangling_symlinks") and not removed_links \
+            and not left and not _prev.get("sweep_failed"):
+        # Stamp-on-change only: a no-op run on a box with no R1 state yet
+        # must not mint an empty certificate (keeps no-op reruns clean).
+        return moved
+    _write_json(Path(box.retired_receipt), _cert, sort_keys=True)
     return moved
 
 def do_unarchive_retired(box):
@@ -2484,7 +2734,11 @@ def do_unarchive_retired(box):
     for rec in records:
         if not isinstance(rec, dict) or not rec.get("id"):
             continue
-        if _restore_archived_folder(box, str(rec["id"]), rec.get("to")):
+        _aid = str(rec["id"])
+        if (Path(box.agents_retired) / _aid).exists() is False \
+                and not Path(str(rec.get("to") or "")).is_dir():
+            continue  # swept (or never archived): nothing to restore
+        if _restore_archived_folder(box, _aid, rec.get("to")):
             restored.append(str(rec["id"]))
     for agent_id in restored:
         print("%s restored folder agents/%s from agents-retired/"
@@ -2952,7 +3206,12 @@ def consolidated_now(box, plan=None):
         return False
     # R1: leftover retired folders are pending work too, so the roll's
     # --apply runs the catch-up instead of skipping a "consolidated" box.
-    return not _pending_retired_folders(box)
+    if _pending_retired_folders(box):
+        return False
+    # R1 retention: a due sweep (>48h stamps) is pending work for the same
+    # reason -- the updater only applies when the check says work, and the
+    # sweep runs inside --apply catch-up. Read-only; deletes nothing.
+    return not _pending_retention_sweep(box)
 
 
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
@@ -3456,6 +3715,11 @@ def do_add(box):
         flush_receipt(box, receipt)
     if not pending and state.get(MARKER_KEY) == MARKER:
         print("%s already" % P)
+        try:
+            _sweep_retired_folders(box, receipt)
+        except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+            return _emit(box, "failed",
+                         reason="retention sweep failed: %s" % exc, plan=plan)
         return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
@@ -3544,6 +3808,14 @@ def do_add(box):
         return _emit(box, "refused", reason=receipt["refused"], plan=plan)
     receipt["completed"] = True
     receipt["finished_phase"] = "add"
+    try:
+        _sweep_retired_folders(box, receipt)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+        receipt["completed"] = False
+        flush_receipt(box, receipt)
+        print("%s failed: retention sweep: %s" % (P, exc))
+        return _emit(box, "failed", reason="retention sweep failed: %s" % exc,
+                     plan=plan)
     flush_receipt(box, receipt)
     print("%s added %d head(s)" % (P, len(receipt["added"])))
     return _emit(box, "added", plan=plan)
@@ -3782,6 +4054,8 @@ def _fold_one(box, receipt, agent_id, head_id):
         row["archived_from"] = _arc["from"]
         row["archived_to"] = _arc["to"]
         row["archived_stamp"] = _arc["stamp"]
+        if _arc.get("moved_epoch"):
+            row["archived_moved_epoch"] = _arc["moved_epoch"]
         if _arc.get("carried"):
             row["archived_carried"] = _arc["carried"]
         print("%s archived retired folder %s -> %s (%d carried)"
@@ -4475,6 +4749,13 @@ def do_retire(box, only=None):
         flush_receipt(box, receipt)
         print("%s refused: %s" % (P, why_retire_memory))
         return _emit(box, "refused", reason=why_retire_memory)
+    try:
+        _sweep_retired_folders(box, receipt)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
+        receipt["completed"] = False
+        flush_receipt(box, receipt)
+        print("%s failed: retention sweep: %s" % (P, exc))
+        return _emit(box, "failed", reason="retention sweep failed: %s" % exc)
     flush_receipt(box, receipt)
     print("%s retired %d agent(s)" % (P, retired))
     return _emit(box, "retired")

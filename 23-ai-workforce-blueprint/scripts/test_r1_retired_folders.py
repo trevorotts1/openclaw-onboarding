@@ -12,6 +12,11 @@ Cases:
            leftover retired folders: next --apply moves shaped non-roster
            folders only, scrubs backups + journal, writes a receipt file,
            second run moves 0, --unarchive-retired-folders restores bytes.
+  retention a later --apply deletes agents-retired/<id> folders ONLY when
+           .moved-at parseable and >48h old: 3-day stamp swept, 1h stamp
+           kept, no-stamp kept forever, malformed kept+warned, symlink in
+           agents-retired refused, live agents/ folder never swept.
+           (check/status before the sweep deletes nothing.)
 
 Gateway proof honesty: the fixture has no real gateway binary, so the
 "gateway starts" proof is config strict-parse + journal/backup consistency +
@@ -135,7 +140,10 @@ class RetiredFolders(unittest.TestCase):
         for aid, want in before.items():
             self.assertFalse((root / "agents" / aid).exists(), aid)
             moved = root / "agents-retired" / aid
-            self.assertEqual(manifest(moved), want, aid)
+            got = manifest(moved)
+            stamp_text = got.pop(".moved-at", None)
+            self.assertIsNotNone(stamp_text, aid)
+            self.assertEqual(got, want, aid)
             self.assertNotIn(aid, (self.entries(root)))
             self.assertNotIn(aid, json.loads(
                 Path(str(root / "openclaw.json") + ".bak").read_text())["agents"]["entries"])
@@ -150,6 +158,11 @@ class RetiredFolders(unittest.TestCase):
             self.assertTrue(str(row.get("archived_from") or "").endswith(
                 "/agents/%s" % aid), row)
             self.assertTrue(row.get("archived_stamp"), row)
+            self.assertTrue(row.get("archived_moved_epoch"), row)
+            stamp_file = root / "agents-retired" / aid / ".moved-at"
+            lines = stamp_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], row.get("archived_stamp"), row)
+            self.assertEqual(int(lines[1]), int(row.get("archived_moved_epoch")), row)
         # Never move a live / kept-by-name folder.
         self.assertTrue((root / "agents" / "dept-rescue-rangers").is_dir())
         self.assertTrue((root / "agents" / "main").is_dir())
@@ -184,7 +197,9 @@ class RetiredFolders(unittest.TestCase):
         self.assert_consolidated(self.run_conv(root))
         self.assertEqual(self.shaped_names(root), live)
         for aid, want in before.items():
-            self.assertEqual(manifest(root / "agents-retired" / aid), want, aid)
+            got = manifest(root / "agents-retired" / aid)
+            got.pop(".moved-at", None)
+            self.assertEqual(got, want, aid)
         self.assertFalse((root / "agents" / "agents").is_symlink()
                          or (root / "agents" / "agents").exists())
         self.assertEqual((notes / "notes.txt").read_text(), "keep me\n")
@@ -212,6 +227,7 @@ class RetiredFolders(unittest.TestCase):
         self.assertTrue(set(RETIRED).isdisjoint(self.shaped_names(root)))
 
         retired_snap = {aid: manifest(root / "agents-retired" / aid) for aid in RETIRED}
+        self.assertTrue(all(".moved-at" in m for m in retired_snap.values()))
         self.assert_consolidated(self.run_conv(root))  # second run moves nothing
         catch2 = json.loads((root / "workspace"
                              / ".agents-retired-folders.receipt.json").read_text())
@@ -224,7 +240,10 @@ class RetiredFolders(unittest.TestCase):
         proc = self.run_conv(root, ["--unarchive-retired-folders"])
         self.assertIn("STATUS=work", proc.stdout, proc.stdout + proc.stderr)
         for aid, want in before.items():
-            self.assertEqual(manifest(root / "agents" / aid), want, aid)
+            got = manifest(root / "agents" / aid)
+            got.pop(".moved-at", None)  # stamp dropped on undo, see below
+            self.assertEqual(got, want, aid)
+            self.assertFalse((root / "agents" / aid / ".moved-at").exists(), aid)
         self.assertFalse((root / "agents-retired" / "dept-video").exists())
 
     def test_carry_uncarried_memory_before_move_hash_verified(self):
@@ -290,6 +309,95 @@ class RetiredFolders(unittest.TestCase):
         self.assertNotIn("STATUS=consolidated", proc.stdout)
         self.assertTrue((root / "agents" / "dept-video" / "agent").is_dir())
         self.assertFalse((root / "agents-retired" / "dept-video").exists())
+
+    def test_retention_sweep_age_stamp_and_containment(self):
+        import time as _time
+        root = self.fresh("retention")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        # Archive one retired folder for real (fresh stamp).
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        arch = root / "agents-retired" / "dept-video"
+        self.assertTrue((arch / ".moved-at").is_file())
+
+        def stamp(folder, epoch):
+            iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(epoch))
+            Path(folder, ".moved-at").write_text(
+                "%s\n%d\n" % (iso, int(epoch)), encoding="utf-8")
+
+        def archived(aid):
+            d = root / "agents-retired" / aid
+            (d / "agent").mkdir(parents=True, exist_ok=True)
+            (d / "MEMORY.md").write_text("mem-%s\n" % aid, encoding="utf-8")
+            return d
+
+        now = _time.time()
+        old3d = archived("dept-old3d"); stamp(old3d, now - 3 * 86400)
+        edge49 = archived("dept-edge49h"); stamp(edge49, now - 49 * 3600)
+        fresh1h = archived("dept-fresh1h"); stamp(fresh1h, now - 3600)
+        nostamp = archived("dept-nostamp")
+        badstamp = archived("dept-badstamp")
+        (badstamp / ".moved-at").write_text("not-a-date\n", encoding="utf-8")
+        # Symlink inside agents-retired pointing OUT at a live folder.
+        outside = root / "agents" / "main"
+        link = root / "agents-retired" / "dept-linkout"
+        link.symlink_to(outside)
+        # File outside agents-retired with old stamp-like name: untouched.
+        decoy = root / "agents" / "dept-decoy"
+        decoy.mkdir(parents=True, exist_ok=True)  # unshaped: catch-up leaves it
+        (decoy / "keep.txt").write_text("keep\n", encoding="utf-8")
+        stamp(decoy, now - 10 * 86400)
+        decoy_hash = hashlib.sha256((decoy / "keep.txt").read_bytes()).hexdigest()
+        live_hashes = {aid: manifest(root / "agents" / aid) for aid in live}
+
+        # Read-only check first: work (due sweep), deletes nothing.
+        chk = subprocess.run(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root), "--check"],
+            capture_output=True, text=True, env={**os.environ,
+                "HOME": str(Path(root).parent),
+                "PATH": str(self.stub) + os.pathsep + os.environ.get("PATH", ""),
+                "STUB_BOX": str(root),
+                "STUB_JOBS": str(self.stub / "jobs.json")})
+        self.assertTrue(old3d.exists() and edge49.exists(), chk.stdout + chk.stderr)
+
+        proc = self.run_conv(root)
+        self.assert_consolidated(proc)
+        self.assertFalse(old3d.exists(), "3-day stamp must be swept")
+        self.assertFalse(edge49.exists(), "49h stamp must be swept")
+        self.assertTrue((arch / ".moved-at").is_file(), "fresh stamp kept")
+        self.assertTrue((root / "agents-retired" / "dept-fresh1h").is_dir())
+        self.assertTrue((root / "agents-retired" / "dept-nostamp").is_dir(),
+                        "no-stamp kept forever")
+        self.assertTrue(badstamp.is_dir(), "malformed stamp kept")
+        self.assertIn("malformed .moved-at", proc.stdout, proc.stdout)
+        self.assertTrue(link.is_symlink(), "symlink refused/kept")
+        self.assertTrue(outside.is_dir())
+        self.assertEqual(
+            hashlib.sha256((decoy / "keep.txt").read_bytes()).hexdigest(),
+            decoy_hash, "outside file untouched")
+        for aid, want in live_hashes.items():
+            got = manifest(root / "agents" / aid); got.pop(".moved-at", None)
+            self.assertEqual(got, want, aid)
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        swept = {d["id"]: d for d in (catch.get("sweep") or {}).get("deleted") or []}
+        self.assertIn("dept-old3d", swept)
+        self.assertIn("dept-edge49h", swept)
+        self.assertGreater(swept["dept-old3d"]["age_seconds"], 48 * 3600)
+        self.assertNotIn("dept-fresh1h", swept)
+        self.assertNotIn("dept-nostamp", swept)
+        self.assertNotIn("dept-video", swept, "freshly archived folder kept")
+        warns = (catch.get("sweep") or {}).get("warnings_this_run") or []
+        self.assertTrue(any(w.get("id") == "dept-badstamp"
+                            and w.get("reason") == "malformed-stamp" for w in warns), warns)
+        self.assertTrue(any(w.get("id") == "dept-linkout" for w in warns), warns)
+        # Second run: already-swept stay gone, kept stay kept (idempotent).
+        self.assert_consolidated(self.run_conv(root))
+        self.assertFalse(old3d.exists())
+        self.assertTrue((root / "agents-retired" / "dept-fresh1h").is_dir())
 
 
 if __name__ == "__main__":
