@@ -5918,6 +5918,14 @@ wire_ghl_mcp() {
   fi
   _GHL_MCP_RETIREMENT_CHECKED=1
 
+  # ponytail: R14 reap reads /tmp/ghl-mcp-autostart.log at end of main. The
+  # VERIFIED_OFF branch below never rewrote it, so a stale MIGRATION_FAILED
+  # from a prior roll survived and reap re-reported it (canary6 Mac line 563:
+  # wire ✓ VERIFIED_OFF, reap ✗ stale replacement-incomplete). Truncate at
+  # entry so reap can only report THIS run; every branch that decides state
+  # writes its STATUS below. Upgrade path: reap reads GHL_MCP_RUNTIME_DETAIL.
+  : > /tmp/ghl-mcp-autostart.log 2>/dev/null || true
+
   # Locate the DELIVERED retirement tool (same resolver order as before).
   local AUTOSTART="" _as_cand
   for _as_cand in \
@@ -5949,6 +5957,7 @@ wire_ghl_mcp() {
   case "$_ST" in
     *"=RETIRED_VERIFIED_OFF"*)
       echo "    ✓ GHL MCP: community MCP already RETIRED (VERIFIED_OFF) — nothing changed"
+      printf '%s\n' "$_ST" > /tmp/ghl-mcp-autostart.log 2>/dev/null || true
       ;;
     *"=RETIRE_RECEIPT_PENDING"*)
       # Nothing is running, so no caller can lose Tier 2: stage 2 does not
@@ -6731,6 +6740,16 @@ except Exception: print("")' 2>/dev/null || true)"
       oc_dec8_step core-company failed "unknown word '$_word' rc=$_rc"
       return 0 ;;
   esac
+  # BC1: the proof before-state, taken BEFORE --apply (see
+  # _oc_proof_snapshot_before_convert). A snapshot failure blocks this
+  # convert and names itself in the record; the roll never stops.
+  if declare -F _oc_proof_snapshot_before_convert >/dev/null 2>&1; then
+    if ! _oc_proof_snapshot_before_convert; then
+      _OC_CC_STATUS="proof-snapshot-failed"
+      oc_dec8_step core-company proof-snapshot-failed "consolidation-proof snapshot before convert failed; convert NOT applied (verify would stay UNREAD)"
+      return 0
+    fi
+  fi
   # work: apply the single phase. main's converter takes --apply --phase add|retire;
   # the 3.0 contract's `convert` is used when the box's copy accepts it.
   _rc=0
@@ -7344,6 +7363,58 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
     expected) printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9][0-9]* expected=\([0-9][0-9]*\).*/\1/p' ;;
   esac
 }
+# BC1: the proof before-state, taken BEFORE the converter applies.
+# consolidation-proof.py verify consumes --before and reads UNREAD (rc 2)
+# forever when that file is missing or not a proof snapshot, so converting
+# first loses the proof permanently (Monique 2026-12-11: the snapshot had to
+# be hand-written to /data/.openclaw/state-snapshots/monique-before-20261211.json
+# because the roll never took one). Writes the same shape under the box root:
+# <root>/state-snapshots/consolidation-before-<YYYYMMDD>.json.
+# Idempotent: an existing VALID snapshot for today is kept and reused, never
+# overwritten mid-run; an invalid file is replaced by a fresh snapshot.
+# Returns 1 when no valid snapshot exists afterwards (proof script missing,
+# snapshot rc!=0, written file not a proof snapshot); the caller then does
+# NOT apply the convert and records proof-snapshot-failed -- fail, not warn,
+# because verify can never pass without --before, while a blocked convert
+# can be retried next roll once the snapshot takes. The roll itself never
+# stops. Call sites guard with declare -F so extracted test harnesses that
+# source oc_convert_core_company alone keep working; in this file the helper
+# is always defined before main() runs.
+_oc_proof_valid() { # $1 = file ; 0 = valid proof snapshot
+  [ -f "$1" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 -I - "$1" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding='utf-8'))
+except Exception:
+    raise SystemExit(1)
+ok = isinstance(d, dict) and d.get('tool') == 'consolidation-proof' and d.get('mode') == 'snapshot'
+raise SystemExit(0 if ok else 1)
+PYEOF
+}
+_oc_proof_snapshot_before_convert() {
+  local _root _dir _out _py="" _cand _rc=0
+  if [ -n "${OC_CONFIG:-}" ] && [ -d "${OC_CONFIG:-}" ]; then _root="$OC_CONFIG"
+  elif [ -d /data/.openclaw ]; then _root="/data/.openclaw"
+  else _root="$HOME/.openclaw"; fi
+  _dir="$_root/state-snapshots"
+  _out="$_dir/consolidation-before-$(date -u +%Y%m%d).json"
+  _oc_proof_valid "$_out" && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  for _cand in "$_root/scripts/consolidation-proof.py" \
+               "${SKILLS_DIR:-}/scripts/consolidation-proof.py" \
+               "${EXTRACTED_DIR:-}/scripts/consolidation-proof.py" \
+               "${ONBOARDING_DIR:-}/scripts/consolidation-proof.py"; do
+    [ -n "$_cand" ] && [ -f "$_cand" ] && { _py="$_cand"; break; }
+  done
+  [ -n "$_py" ] || return 1
+  mkdir -p "$_dir" 2>/dev/null || return 1
+  _rc=0
+  python3 "$_py" snapshot --out "$_out" >>"${LOG_FILE:-/dev/null}" 2>&1 || _rc=$?
+  [ "$_rc" -eq 0 ] || return 1
+  _oc_proof_valid "$_out"
+}
 oc_convert_core_company() {
   local step="${1:-convert}" mode py cand out rc=0 word phase
   mode="${OC_CORE_COMPANY:-full}"
@@ -7413,6 +7484,17 @@ oc_convert_core_company() {
       return 0 ;;
   esac
 
+  # BC1: the proof before-state, taken BEFORE --apply. A missing/invalid
+  # snapshot blocks the convert (verify stays UNREAD forever) but never
+  # stops the roll; the reason is named in the record, never silent.
+  if declare -F _oc_proof_snapshot_before_convert >/dev/null 2>&1; then
+    if ! _oc_proof_snapshot_before_convert; then
+      _OC_CC_STATUS="proof-snapshot-failed"
+      oc_run_warn core-company "proof-snapshot-failed" "consolidation-proof snapshot before convert failed; convert NOT applied (verify would stay UNREAD)"
+      echo "  ⚠ [core-company] proof snapshot before convert failed -- convert NOT applied; roll continues" >&2
+      return 0
+    fi
+  fi
   if [ "$mode" = "add" ]; then phase="add"; else phase="convert"; fi
   rc=0
   out="$(python3 "$py" --apply --phase "$phase" 2>&1)" || rc=$?
@@ -7454,6 +7536,23 @@ oc_convert_core_company() {
       printf '%s\n' "$out" | sed 's/^/    /' >&2
       _OC_CC_STATUS="failed" ;;
   esac
+  return 0
+}
+
+# FINAL-C8 (Mac): run the single conversion once before a pre-convert skill
+# gate exit, so the converter's completion marker (its receipt) never depends
+# on a later content gate. The normal path is unchanged: gates pass, the call
+# at the WS20 step-6 site after the Command Center refresh runs the converter
+# exactly once. A gate that fails first exits 1 as before; this helper only
+# moves the convert ahead of that exit (once-guarded, never twice). It never
+# changes the gate verdict or its exit code, and it never un-writes a marker
+# a successful convert already wrote.
+_C8_CONVERT_DONE=0
+_c8_convert_before_gate_exit() {
+  [ "${_C8_CONVERT_DONE:-0}" = "1" ] && return 0
+  _C8_CONVERT_DONE=1
+  oc_convert_core_company convert || true
+  oc_dec8_record_cc_from_call || true
   return 0
 }
 
@@ -9417,6 +9516,82 @@ print(state + " " + str(len(headers)))
     fi
     return 0
   }
+
+  # >>> CC-STAMP-PROBE-BEGIN (extracted verbatim by tests/unit/final-c17-cc-restamp.test.py)
+  # ── CC PROVISIONING STAMP PROBE (C17) ─────────────────────────────────
+  # WHY THIS EXISTS. The content recheck exits 0 on skills-content currency
+  # alone, ~3,000 lines before the D5 installer refresh that re-runs CC
+  # phases 6d/6e2/tenant. _cc_currency_probe only judges the git checkout,
+  # so stale degraded stamps (roll-5 Mac: Dec 10 pre-F3 6d/6e2 stamps read
+  # degraded forever) never forced the phases to rerun. This probe reads
+  # the build-state stamps the installer FINAL block writes: any required
+  # phase not exactly true, any stamp from a prior roll (info.rollId or a
+  # per-phase rollId older than this roll), or a missing stamp set is
+  # outstanding work a full pass repairs by re-running the installer.
+  # CONTRACT: return 1 only on positive evidence of stale/degraded stamps.
+  # Absent state file, absent python3/jq, unparsable JSON -> 0 (not forced).
+  _cc_stamp_probe() {
+    local _csp_state="${OC_WORKSPACE_DEFAULT:-${OC_CONFIG:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
+    if [ ! -f "$_csp_state" ]; then
+      echo "  — [CC STAMPS] state=absent — no build-state at $_csp_state — not forcing a pass."
+      return 0
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "  — [CC STAMPS] state=unknown — python3 missing — not forcing a pass."
+      return 0
+    fi
+    local _csp_report=""
+    _csp_report="$(python3 - "$_csp_state" "${ONBOARDING_VERSION:-}" <<'PYEOF'
+import json, sys
+path, roll = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(open(path))
+except Exception:
+    print("unknown")
+    sys.exit(0)
+req = {
+    "commandCenterBuildFresh": "ccBuildFresh(6)",
+    "commandCenterWorkspacesSeeded": "workspacesSeeded(6b)",
+    "commandCenterDepartmentsSynced": "departmentsSynced(6c)",
+    "commandCenterMdContentSynced": "mdContentSynced(6d)",
+    "commandCenterDashboardContentSeeded": "dashboardContentSeeded(6e)",
+    "commandCenterDeptRuntimeParity": "deptRuntimeParity(6e2)",
+    "commandCenterTenantReady": "tenantReadiness",
+}
+stamps = d.get("commandCenterStamps") if isinstance(d.get("commandCenterStamps"), dict) else {}
+info = d.get("info") if isinstance(d.get("info"), dict) else {}
+bad = []
+for key, label in req.items():
+    stamp = stamps.get(key) if isinstance(stamps.get(key), dict) else {}
+    stamp_roll = stamp.get("rollId") or info.get("rollId") or ""
+    if d.get(key) is not True or stamp.get("value") is not True:
+        bad.append(label)
+    elif roll and stamp_roll and stamp_roll != roll:
+        bad.append("%s(rollId=%s!=%s)" % (label, stamp_roll, roll))
+    elif not stamps:
+        bad.append("%s(no-stamp)" % label)
+if bad:
+    print("stale " + ", ".join(bad))
+else:
+    print("current")
+PYEOF
+)"
+    case "$_csp_report" in
+      stale*)
+        echo "  ✗ [CC STAMPS] state=stale file=$_csp_state — Command Center provisioning stamps need a rerun (full pass re-runs the installer phases and restamps): ${_csp_report#stale }"
+        return 1
+        ;;
+      current)
+        echo "  ✓ [CC STAMPS] state=current rollId=${ONBOARDING_VERSION:-<unset>} file=$_csp_state"
+        return 0
+        ;;
+      *)
+        echo "  — [CC STAMPS] state=unknown — could not read stamps in $_csp_state — not forcing a pass."
+        return 0
+        ;;
+    esac
+  }
+  # <<< CC-STAMP-PROBE-END
   # <<< CONTENT-RECHECK-CONVERGENCE-PROBES-END
 
   # ── CONTENT RECHECK (stamp already current, non-interactive run) ─────────
@@ -9567,6 +9742,7 @@ EOF
       _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
       _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
       _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
+      _cc_stamp_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center provisioning stamps"
 
       if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
         echo "  ✓ [CONTENT RECHECK] stamp current AND installed content matches source — nothing to do."
@@ -9749,6 +9925,7 @@ EOF
         _agents_md_hygiene_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }AGENTS.md dedup/orphan hygiene"
         _pending_flag_currency_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }UPDATE PENDING flag currency"
         _cc_interview_flag_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center interview flag"
+        _cc_stamp_probe || _CONVERGENCE_TRIGGERS="${_CONVERGENCE_TRIGGERS}${_CONVERGENCE_TRIGGERS:+; }Command Center provisioning stamps"
         if [ -z "$_CONVERGENCE_TRIGGERS" ]; then
           echo "  ✓ [CONVERGENCE FAST PATH] all outstanding convergence steps repaired without a content sync — nothing to do."
           # B3: same content-current gate as the plain recheck exit above.
@@ -10490,6 +10667,7 @@ X11EOF
       echo "  No version stamp has been written."
       echo "  Re-run this updater from a current checkout to retry the install."
       echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+      _c8_convert_before_gate_exit
       rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP" 2>/dev/null || true
       exit 1
     fi
@@ -13091,6 +13269,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       echo "  The version stamp is NEVER written when content is mismatched."
       echo "  Re-run update-skills.sh to retry the install from scratch."
       echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+      _c8_convert_before_gate_exit
       rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
       exit 1
     fi
@@ -13246,6 +13425,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
     echo "  The version stamp is NEVER written when a content-integrity step fails."
     echo "  Re-run update-skills.sh to retry the incomplete step(s)."
     echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    _c8_convert_before_gate_exit
     rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
     exit 1
   fi
@@ -15536,7 +15716,7 @@ EOF_CC_LO_BRS
       # layouts silently refreshed $HOME/projects/command-center instead (or did
       # nothing). The installer also proves it is on the origin default branch,
       # contains latest origin/main, and ends on a freshly-built GREEN deployment.
-      if bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
+      if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
           "${_CC_SLUG:-}" "${_CC_COMPANY:-}" "${_CC_EMAIL:-}" >>"$LOG_FILE" 2>&1; then
         _CC_BRANCH="$(git -C "$_CC_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
         # `|| true`: a checkout with no refs/remotes/origin/HEAD (never cloned

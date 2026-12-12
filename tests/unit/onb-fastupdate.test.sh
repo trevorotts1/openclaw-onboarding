@@ -83,6 +83,7 @@ run_recheck() {   # run_recheck <skills-dir> -> prints state lines
     _persona_index_currency_probe() { return 0; }; _weekly_cron_currency_probe() { return 0; }
     _agents_md_hygiene_probe() { return 0; }; _pending_flag_currency_probe() { return 0; }
     _cc_interview_flag_probe() { return 0; }
+    _cc_stamp_probe() { return 0; }
     _content_current_exit() { echo "STATE content-current-exit"; exit 0; }
     source "$TARGET_RECHECK"
     echo "STATE drift=[$(echo $_RECHECK_DRIFT)]"
