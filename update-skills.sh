@@ -7140,7 +7140,7 @@ oc_dec8_plain_stop_stamp() {
   }
   _agents="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/AGENTS.md"
   [ -f "$_agents" ] || { oc_dec8_step personas-stamp missing "no canonical AGENTS.md"; return 0; }
-  if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null; then
+  if grep -q '^## PLAIN_STOP_MESSAGE_V1' "$_agents" 2>/dev/null || grep -qF '<!-- PLAIN_STOP_MESSAGE_V1 -->' "$_agents" 2>/dev/null; then
     oc_dec8_step personas-stamp already "PLAIN_STOP_MESSAGE_V1 present"
     return 0
   fi

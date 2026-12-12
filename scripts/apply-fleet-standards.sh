@@ -3825,7 +3825,7 @@ unset _eaw_candidate
 # as FULL_CONTEXT_HANDOFF_V1 above, so an older bundle is never left unstamped.
 PLAIN_STOP_MESSAGE_MARKER="<!-- PLAIN_STOP_MESSAGE_V1 -->"
 
-if grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE"; then
+if grep -qF "$PLAIN_STOP_MESSAGE_MARKER" "$AGENTS_FILE" || grep -q '^## PLAIN_STOP_MESSAGE_V1' "$AGENTS_FILE"; then
   echo "[apply-fleet-standards] PLAIN_STOP_MESSAGE_V1 already present in $AGENTS_FILE — no-op"
 else
   _psm_stamped=0
