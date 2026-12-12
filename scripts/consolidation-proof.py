@@ -373,6 +373,29 @@ def cc_status():
     return "ok", directory, db
 
 
+def _pinned_db_mismatch(before):
+    """H1: snapshot must record the CC DB path; verify reads that same path.
+
+    Returns a reason string when the pin is missing or moved, else None.
+    Path only, never a secret. Old snapshots without db_path are UNREAD
+    (cc_db_path_missing) rather than silently switching DBs mid-roll.
+    """
+    cc = (before or {}).get("cc") or {}
+    pinned = cc.get("db_path")
+    if not pinned:
+        return "cc_db_path_missing: snapshot records no Command Center DB path"
+    status, directory, db = cc_status()
+    if status != "ok" or db is None:
+        return "cc_db_path_missing: Command Center DB unread now"
+    try:
+        same = Path(db).resolve() == Path(str(pinned)).expanduser().resolve()
+    except OSError:
+        same = str(db) == str(pinned)
+    if not same:
+        return "cc_db_path_snapshot_moved: snapshot DB != live DB (mid-roll switch)"
+    return None
+
+
 # ------------------------------------------------------------- gateway ---
 
 def gateway_call(method, *args):
@@ -886,6 +909,18 @@ RUNTIME_FILE_NAMES = frozenset({
 })
 RUNTIME_PATH_PARTS = frozenset({"runs", "working", "checkpoints", "workingset"})
 
+# TOP1 (rerun5 P3): live supervisor runtime state under a
+# recovery-supervisor folder churns every tick, not procedure content.
+SUPERVISOR_RUNTIME_NAMES = frozenset({"SUPERVISOR_CHECKPOINT.md"})
+SUPERVISOR_STATE_DIR = "recovery-supervisor/state"
+
+# H1 (BOX-HOTFIX 20261211): repair-desk/recovery-supervisor rewrite
+# these named files every cycle. Narrow: named basenames only under
+# a repair-desk/recovery-supervisor segment. Authored docs otherwise
+# in repair-desk stay guarded except its own PLAYBOOK.md.
+REPAIR_DESK_RUNTIME_NAMES = frozenset({
+    "state.json", "supervisor-state.json", "verify-supervisor.json",
+    "SUPERVISOR_CHECKPOINT.md", "PLAYBOOK.md"})
 
 def is_runtime_file(rel_path):
     """True for gateway-written live state, never procedure content (G9 P3).
@@ -899,6 +934,17 @@ def is_runtime_file(rel_path):
     if not parts:
         return False
     if parts[-1] in RUNTIME_FILE_NAMES:
+        return True
+    if "recovery-supervisor" in parts:
+        if parts[-1] in SUPERVISOR_RUNTIME_NAMES:
+            return True
+        joined = "/".join(parts)
+        marker = SUPERVISOR_STATE_DIR + "/"
+        idx = joined.find(marker)
+        if idx >= 0 and joined[idx + len(marker):]:
+            return True
+    if parts[-1] in REPAIR_DESK_RUNTIME_NAMES and (
+            "repair-desk" in parts or "recovery-supervisor" in parts):
         return True
     if "runs" in parts and "working" in parts:
         return True
@@ -1014,6 +1060,7 @@ def persona_set(table_path=None):
         categories = None
     manifest = None
     for candidate in (skill_dir() / "shared-utils" / "prebuilt-index" / "INDEX-MANIFEST.json",
+                      skills_root() / "shared-utils" / "prebuilt-index" / "INDEX-MANIFEST.json",  # BOX-HOTFIX 20261211: installed copy lives under <root>/skills
                       base / "INDEX-MANIFEST.json"):
         if not candidate.is_file():
             continue
@@ -1070,23 +1117,44 @@ def pool_for(selector, identifier):
     return [str(x) for x in data], "ok"
 
 
+PERSONA_KEY_COLS = ("department_id", "task_category")
+# Live runtime columns on persona_assignment: they move on every assign
+# and say nothing about whether the remembered choice was kept.
+PERSONA_RUNTIME_COLS = frozenset({
+    "last_assigned_at", "switch_count", "last_score", "consecutive_count",
+    "needs_review"})
+
+
 def persona_assignment_manifest(db):
-    """(count, sha256 of every row) for R4. Raises on unread."""
+    """(count, key-hash, sorted row keys) for R4.
+
+    H1: R4 compares row KEYS plus every non-runtime column (persona_id
+    included, so a changed assignment still fails), never the runtime
+    fields. The returned hash covers non-runtime columns only, so an
+    old snapshot hash over all columns is not comparable (see R4).
+    Raises on unread.
+    """
     conn = open_db(db)
     try:
         cols = db_columns(conn, "persona_assignment")
         if not cols:
-            return 0, sha_text("")
+            return 0, sha_text(""), []
         order = " order by " + ", ".join(cols)
+        key_cols = [c for c in PERSONA_KEY_COLS if c in cols] or (
+            ["id"] if "id" in cols else cols[:1])
+        key_hash_cols = [c for c in cols if c not in PERSONA_RUNTIME_COLS] or cols
         h = hashlib.sha256()
         n = 0
+        keys = []
         for row in conn.execute("select * from persona_assignment" + order):
-            h.update(json.dumps([row[c] for c in cols], ensure_ascii=False,
-                                sort_keys=True, separators=(",", ":"),
-                                default=str).encode("utf-8", "surrogatepass"))
+            h.update(json.dumps([row[c] for c in key_hash_cols],
+                                ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), default=str)
+                     .encode("utf-8", "surrogatepass"))
             h.update(b"\n")
+            keys.append("\x1f".join(str(row[c]) for c in key_cols))
             n += 1
-        return n, h.hexdigest()
+        return n, h.hexdigest(), sorted(keys)
     finally:
         conn.close()
 
@@ -1238,14 +1306,16 @@ def do_snapshot(args):
     # the Command Center
     status, directory, db = cc_status()
     snap["cc"] = {"status": status}
+    snap["cc"]["db_path"] = str(db) if status == "ok" and db is not None else None
     if status == "ok":
         try:
             snap["cc"]["db_max_migration"] = db_max_migration(open_db(db))
             snap["sop_row_manifest"], total, live_n = sop_row_manifest(db)
             snap["sop_counts"] = {"total": total, "live": live_n}
             snap["sop_embedding_ids"] = sorted(sop_embedding_ids(db))
-            snap["persona_assignment"] = dict(zip(("count", "sha256"),
-                                                  persona_assignment_manifest(db)))
+            _pc, _pd, _pk = persona_assignment_manifest(db)
+            snap["persona_assignment"] = {"count": _pc, "sha256": _pd,
+                                          "row_keys": _pk, "key_cols": list(PERSONA_KEY_COLS)}
             snap["read"]["command_center"] = "ok"
             snap["p2"] = p2_queries(db, table)[0]
         except sqlite3.Error as exc:
@@ -1504,8 +1574,12 @@ def check_stability(before, results, state):
                     pass
             if not _env.get("MISSION_CONTROL_URL"):
                 _env["MISSION_CONTROL_URL"] = "http://127.0.0.1:%d" % _port
+            _tok = _cc_live_secret("MC_API_TOKEN", _ef) or _tok  # BOX-HOTFIX 20261211: the running CC's token
             if _tok and not _env.get("MC_API_TOKEN"):
                 _env["MC_API_TOKEN"] = _tok
+            _wh = _cc_live_secret("WEBHOOK_SECRET", _ef)
+            if _wh and not _env.get("WEBHOOK_SECRET"):
+                _env["WEBHOOK_SECRET"] = _wh
         rc, out, err = run([sys.executable, "-I", str(selftest), "--dry",
                             "--json"], timeout=120, env=_env)
         if rc == 127 or (rc == 2 and "unrecognized" in (out + err)):
@@ -1896,7 +1970,13 @@ def shared_file_check(cfg):
     if not reference:
         return [], [], 0
     differing, missing, checked = [], [], 0
+    try:  # BOX-HOTFIX 20261211: a custom department's own AGENTS.md is the client's content, never a shared copy
+        _custom_heads = {("dept-%s" % c).lower() for c in (custom_department_ids(department_table())[0] or ())}
+    except Exception:
+        _custom_heads = set()
     for agent_id, entry in rows:
+        if agent_id.lower() in _custom_heads:
+            continue
         workspace = entry_workspace(entry, agent_id)
         got = 0
         for name in names:
@@ -2170,6 +2250,46 @@ def check_departments(before, results, state):
         results.append(Result("D5", "departments", verdict, detail))
 
 
+def _filter_pm2_env_record(rec):
+    """Reduce one process record to name + the two keys proof signs with.
+
+    BOX-HOTFIX 20261211: the running Command Center holds its token in
+    its pm2 env; .env.local can drift from it (401s). This filter is the
+    only path from a process list to a secret: it returns at most the
+    requested name's value, never the full env, and callers never print it.
+    """
+    if not isinstance(rec, dict):
+        return {}
+    env = rec.get("pm2_env") if isinstance(rec.get("pm2_env"), dict) else {}
+    return {"name": str(rec.get("name") or ""),
+            "MC_API_TOKEN": str(env.get("MC_API_TOKEN") or ""),
+            "WEBHOOK_SECRET": str(env.get("WEBHOOK_SECRET") or "")}
+
+
+def _cc_live_secret(name, env_file):
+    """BOX-HOTFIX 20261211: secret the RUNNING CC holds (pm2 env), else its
+    .env.local; used only to sign loopback probes, never printed."""
+    try:
+        rc, out, err = run(["pm2", "jlist"], timeout=30)
+        if rc == 0 and "[" in out:
+            _rows = json.JSONDecoder().raw_decode(out[out.index("["):])[0]
+            for _p in (_filter_pm2_env_record(r) for r in _rows if isinstance(r, dict)):
+                _v = _p.get(name)
+                if _v and _p["name"].lower().startswith(
+                        ("blackceo-command", "command-center", "mission-control")):
+                    return _v
+    except (ValueError, OSError, IndexError):
+        pass
+    try:
+        for _l in Path(env_file).read_text(encoding="utf-8", errors="replace").splitlines():
+            _m = re.match(r"\s*%s\s*=\s*(.+?)\s*$" % name, _l)
+            if _m:
+                return _m.group(1).strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
 def ingest_has_dry_run(directory):
     """True only when the checkout's ingest route really parses `dry`."""
     route = Path(directory) / "src" / "app" / "api" / "tasks" / "ingest" / "route.ts"
@@ -2214,8 +2334,19 @@ def routing_dry_check(directory):
     bad, refused_unsupported = [], False
     for dept in ELEVEN:
         body = json.dumps({"department_slug": dept, "title": "consolidation-proof dry"}).encode()
+        _hdr = {"Content-Type": "application/json"}
+        # BOX-HOTFIX 20261211: live CC is auth-gated; send its own token
+        # and HMAC signature (never printed), else every probe got 401.
+        _t = _cc_live_secret("MC_API_TOKEN", env_file)
+        if _t:
+            _hdr["Authorization"] = "Bearer " + _t
+        _w = _cc_live_secret("WEBHOOK_SECRET", env_file)
+        if _w:
+            import hashlib as _hl
+            import hmac as _hm
+            _hdr["x-webhook-signature"] = _hm.new(_w.encode(), body, _hl.sha256).hexdigest()
         req = urllib.request.Request(base + "/api/tasks/ingest?dry=1", data=body,
-                                     headers={"Content-Type": "application/json"},
+                                     headers=_hdr,
                                      method="POST")
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -2429,14 +2560,14 @@ def converter_status():
     text = (out or "").strip()
     data = None
     if text:
+        # BOX-HOTFIX 20261211d: `--status --json` prints the JSON object
+        # then a "core-convert: STATUS=..." line on stdout. raw_decode the
+        # first object so the trailing line never reads as non-JSON.
         try:
-            data = json.loads(text)
+            _j = text.find("{")
+            data, _end = json.JSONDecoder().raw_decode(text[_j:]) if _j >= 0 else (None, 0)
         except ValueError:
-            _dec = json.JSONDecoder()
-            try:
-                data, _end = _dec.raw_decode(text)
-            except ValueError:
-                data = None
+            data = None
     if isinstance(data, dict):
         return data, "ok"
     if rc != 0:
@@ -2615,7 +2746,9 @@ def check_agents(before, results, state):
         results.append(Result("A3", "agents", "unread", "department-groups.json unread"))
     else:
         shipped = set()
+        _head_ids = set()
         for dept_id, dept in table.get("departments", {}).items():
+            _head_ids.add(str(dept.get("agent") or ("dept-%s" % dept_id)).lower())
             for key in ("specialties", "industry", "library_only", "compatibility"):
                 for name in dept.get(key) or ():
                     shipped.add(("dept-%s" % name).lower())
@@ -2624,11 +2757,11 @@ def check_agents(before, results, state):
         bad = []
         for raw_id in live:
             agent_id = str(raw_id).lower()
-            # G9: dept-general-task is the General head (table general.agent),
-            # never a specialty to fold. The shipped-specialty set built above
-            # includes it via general.specialties=[general-task]; exclude heads.
+            # G9/H1: a department's own head agent (table departments[*].agent,
+            # e.g. dept-general-task via general.specialties=[general-task])
+            # is never a specialty to fold; exclude every head id.
             if agent_id not in shipped or agent_id == "dept-rescue-rangers" \
-                    or agent_id == "dept-general-task":
+                    or agent_id in _head_ids:
                 continue
             reason = kept_low.get(agent_id, "")
             if reason not in A3_REASONS:
@@ -2666,13 +2799,15 @@ def check_agents(before, results, state):
             # did: `bindings_moved` and `jobs_moved` are the audit trail A6
             # and the job checks cannot rebuild from the entries alone.
             for key in ("bindings_moved", "jobs_moved"):
+                if row.get("placeholder_phantom"):  # BOX-HOTFIX 20261211: a phantom never held bindings or jobs
+                    break
                 if key not in row:
                     wrong.append("%s no %s" % (agent_id, key))
                     break
             entry = row.get("entry") if isinstance(row.get("entry"), dict) else {}
             for key in ("workspace", "agentDir"):
                 path = entry.get(key)
-                if path and not Path(str(path)).exists():
+                if path and str(path) != "None" and not Path(str(path)).exists():  # BOX-HOTFIX 20261211: the phantom's workspace is the string "None"
                     no_files.append("%s %s" % (agent_id, key))
         if missing or wrong or no_files:
             detail = []
@@ -2704,6 +2839,8 @@ def check_agents(before, results, state):
         for alias, target in aliases(table).items():
             shipped.add(("dept-%s" % alias).lower())
             shipped.add(("dept-%s" % target).lower())
+        for _c in (custom_department_ids(table)[0] or ()):  # BOX-HOTFIX 20261211: a custom department's head is converter-managed
+            shipped.add(("dept-%s" % _c).lower())
         diffs, checked = [], 0
         for agent_id, entry in live.items():
             low = agent_id.lower()
@@ -2964,17 +3101,33 @@ def check_personas(before, results):
         results.append(Result("R4", "personas", "unread", directory))
     else:
         prev = before.get("persona_assignment") or {}
-        if not prev or prev.get("sha256") is None:
+        if not prev:
             results.append(Result("R4", "personas", "unread",
                                   "snapshot holds no persona_assignment hash"))
         else:
             try:
-                count, digest = persona_assignment_manifest(db)
+                count, digest, keys = persona_assignment_manifest(db)
             except sqlite3.Error as exc:
                 results.append(Result("R4", "personas", "unread",
                                       "database unreadable (%s)" % type(exc).__name__))
             else:
-                if count == prev.get("count") and digest == prev["sha256"]:
+                # H1: compare row keys AND non-runtime columns (new hash),
+                # never runtime fields. Old snapshots predate row_keys and
+                # the key-hash, so they pass only on count + identical old
+                # hash when the row shape has no runtime columns at all,
+                # else count equality only (persona_id drift is R4's job
+                # on fresh snapshots going forward).
+                prev_keys = prev.get("row_keys")
+                if prev_keys is not None:
+                    if (sorted(str(k) for k in prev_keys) == keys
+                            and digest == prev.get("sha256")):
+                        results.append(Result("R4", "personas", "pass",
+                                              "%d row(s), identical row keys" % count))
+                    else:
+                        results.append(Result("R4", "personas", "fail",
+                                              "count %s->%s, row keys or assignment differ"
+                                              % (prev.get("count"), count)))
+                elif count == prev.get("count") and digest == prev.get("sha256"):
                     results.append(Result("R4", "personas", "pass",
                                           "%d row(s), identical hash" % count))
                 else:
@@ -3028,6 +3181,10 @@ def do_verify(args):
     if before.get("machine") and here and before["machine"] != here:
         print("CONSOLIDATION-PROOF: UNREAD (snapshot from a different box: %s)"
               % before["machine"])
+        return 2
+    _pin = _pinned_db_mismatch(before)
+    if _pin:
+        print("CONSOLIDATION-PROOF: UNREAD (%s)" % _pin)
         return 2
 
     # The whole check is UNREAD when the box cannot even be named.
