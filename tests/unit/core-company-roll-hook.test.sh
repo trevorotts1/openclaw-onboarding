@@ -13,7 +13,8 @@
 #   u1 an unconverted box ends with STATUS=consolidated and fewer agents
 #   u2 the tool is never called with an argument it rejects
 #   u3 a refused conversion leaves a core-company entry in the record warnings
-#   u4 a refused departments tree leaves a departments entry
+#   u4 a mergeable half-moved tree merges (reindex-pending warning), and a
+#      genuinely unclassifiable tree still refuses (refused warning)
 #   u5 a converted box with one extra shipped agent fails the count check
 #   u6 the limit step's line number is lower than the conversion call's, and
 #      the shared-file unify step runs AFTER the one conversion (spec WS2 item
@@ -356,12 +357,14 @@ case "$(warn_word core-company)" in
 esac
 
 # ===========================================================================
-# u4: a refused departments tree leaves a departments entry in the record.
-# Half-moved shape from defect 17: the specialty's real destination already
-# exists, so the REAL migrate-departments-to-ten.py refuses on apply (exit 2).
+# u4: departments outcome reaches the record for both post-B8 shapes.
+# The roll now wires --merge-differing (H9 zero-loss merge), so the defect-17
+# half-moved shape below (old-only file, empty destination folder) is a
+# mergeable pair: the REAL tool merges it, then reports reindex-pending
+# (apply rc=4; no reindex command in this fixture), never refused. A genuine
+# unclassifiable clash (file vs dir at the same relative path) still refuses
+# the whole run before anything moves (apply rc=2 -> refused).
 # ===========================================================================
-B="$T/box6"; make_box "$B" true
-D="$B/workspace/departments"; mkdir -p "$D"
 DEP="$(python3 -I - "$SCRIPTS" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -369,19 +372,44 @@ import department_layout
 print(department_layout.department_of("graphics"))
 PY
 )"
+B="$T/box6"; make_box "$B" true
+D="$B/workspace/departments"; mkdir -p "$D"
 mkdir -p "$D/graphics" "$D/$DEP/graphics"
 : > "$D/$DEP/.department-container"
 printf 'old\n' > "$D/graphics/notes.md"
 rm -f "$T/skills/.onboarding-last-run.json"
 OUT="$(run_step "$B" 'oc_migrate_departments_to_ten; oc_run_record_write running ""; oc_run_record_write finished 0')"
-grep -Eq '\[departments\] (refused|failed)' <<<"$OUT" \
-  && ok "u4 the real departments step refuses the conflicting tree" \
-  || bad "u4 departments step did not refuse (tail: $(tail -3 <<<"$OUT" | tr '\n' ' '))"
+grep -Eq '\[departments\] reindex-pending' <<<"$OUT" \
+  && ok "u4 the real departments step merges the mergeable tree (reindex-pending)" \
+  || bad "u4 mergeable tree did not reach reindex-pending (tail: $(tail -3 <<<"$OUT" | tr '\n' ' '))"
 case "$(warn_word departments)" in
-  refused|failed|workspace-rebind-pending|reindex-pending)
-    ok "u4 the record carries a departments warning word=$(warn_word departments)" ;;
-  *) bad "u4 the record has no departments warning (word='$(warn_word departments)')" ;;
+  reindex-pending)
+    ok "u4 the record carries a departments reindex-pending warning" ;;
+  *) bad "u4 the record has no departments reindex-pending warning (word='$(warn_word departments)')" ;;
 esac
+[ "$(cat "$D/$DEP/graphics/notes.md" 2>/dev/null)" = "old" ] \
+  && ok "u4 the merged old-only file landed in the destination folder" \
+  || bad "u4 the merged old-only file did not land in the destination folder"
+
+B="$T/box6b"; make_box "$B" true
+D="$B/workspace/departments"; mkdir -p "$D"
+mkdir -p "$D/graphics" "$D/$DEP/graphics/notes.md"
+: > "$D/$DEP/.department-container"
+printf 'old\n' > "$D/graphics/notes.md"
+printf 'x\n' > "$D/$DEP/graphics/notes.md/inside.md"
+rm -f "$T/skills/.onboarding-last-run.json"
+OUT="$(run_step "$B" 'oc_migrate_departments_to_ten; oc_run_record_write running ""; oc_run_record_write finished 0')"
+grep -Eq '\[departments\] (refused|failed)' <<<"$OUT" \
+  && ok "u4 the real departments step refuses the unclassifiable tree" \
+  || bad "u4 unclassifiable tree did not refuse (tail: $(tail -3 <<<"$OUT" | tr '\n' ' '))"
+case "$(warn_word departments)" in
+  refused|failed)
+    ok "u4 the record carries a departments refused warning word=$(warn_word departments)" ;;
+  *) bad "u4 the record has no departments refused warning (word='$(warn_word departments)')" ;;
+esac
+[ "$(cat "$D/graphics/notes.md" 2>/dev/null)" = "old" ] && [ -f "$D/$DEP/graphics/notes.md/inside.md" ] \
+  && ok "u4 the refused tree moved nothing" \
+  || bad "u4 the refused tree moved something"
 
 # ===========================================================================
 # u5: a converted box with one extra shipped agent fails the count check
