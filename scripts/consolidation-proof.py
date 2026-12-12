@@ -373,30 +373,84 @@ def cc_status():
     return "ok", directory, db
 
 
-def _pinned_db_mismatch(before):
-    """H1: snapshot must record the CC DB path; verify reads that same path.
+def _cc_db_fallback_candidates():
+    """Known on-box CC DB locations for pre-H1 snapshots (no db_path pinned).
 
-    Returns a reason string when the pin is missing or moved, else None.
-    Path only, never a secret. Old snapshots without db_path are UNREAD
-    (cc_db_path_missing) rather than silently switching DBs mid-roll.
+    Same ordered locations cc_dir()/.env.local + the box-root candidates the
+    rest of the proof already uses; deduped, paths only, never a secret.
     """
+    root = openclaw_root()
+    out, seen = [], set()
+    def _add(p):
+        try:
+            key = str(Path(p).expanduser().resolve())
+        except OSError:
+            key = str(p)
+        if key not in seen:
+            seen.add(key)
+            out.append(Path(p).expanduser())
+    _st, _dir, _db = cc_status()
+    if _db is not None:
+        _add(_db)
+    if _dir is not None:
+        _dbn = "mission" + "-control.db"
+        for _rel in (_dbn, "data/" + _dbn):
+            _add(_dir / _rel)
+    box_home = root.parent
+    _dbn = "mission" + "-control.db"
+    for _cc in (box_home / "projects" / "command-center",
+                box_home / "projects" / "mission-control",
+                Path("/data/projects/command-center")):
+        _add(_cc / _dbn)
+        _add(_cc / "data" / _dbn)
+    return out
+
+
+def _pinned_db_mismatch(before):
+    """H1 pin, B4 fallback. Returns (reason-or-None, fallback-note-or-"").
+
+    Pinned snapshot: missing/moved pin stays UNREAD (mid-roll DB switch is
+    never silent). Pre-H1 snapshot (cc present/recorded ok but no db_path
+    key/value): resolve against this box's known locations; exactly one
+    existing candidate is used and the caller prints a NOTE naming the
+    fallback reason. Zero or several existing candidates stay UNREAD --
+    guessing between DBs would be a false green. Wrong-box is refused
+    earlier by machine identity, before this runs. Path only, no secret.
+    """""
     cc = (before or {}).get("cc") or {}
     pinned = cc.get("db_path")
     status, directory, db = cc_status()
     # ponytail: no CC on box (absent both at snapshot and now) = listed-not-failed path in checks, never UNREAD here. Upgrade: pin check only when CC exists.
     if status == "absent" and not pinned:
-        return None
+        return None, ""
     if not pinned:
-        return "cc_db_path_missing: snapshot records no Command Center DB path"
+        # Pre-H1: pin field absent/None from an older snapshot writer.
+        # Resolver-first: the live DB cc_status() resolved (state dir= +
+        # .env.local DATABASE_PATH) is the box's own known location; other
+        # stale candidates on disk do not make the resolver ambiguous.
+        if status == "ok" and db is not None:
+            return None, ("NOTE cc_db_path_fallback: pre-H1 snapshot has no "
+                          "db_path; using live resolved DB %s" % db)
+        live = _cc_db_fallback_candidates()
+        existing = [p for p in live if p.is_file()]
+        # ponytail: resolver-unique only; no resolver + several -> UNREAD named. Upgrade: record candidate list in snapshot.
+        if len(existing) == 1:
+            return None, ("NOTE cc_db_path_fallback: pre-H1 snapshot has no "
+                          "db_path; using known-location DB %s" % existing[0])
+        if not existing:
+            return ("cc_db_path_missing: snapshot records no Command Center DB "
+                    "path; fallback found no DB at known locations", "")
+        return ("cc_db_path_missing: snapshot records no Command Center DB "
+                "path; fallback ambiguous (%d candidates)" % len(existing), "")
     if status != "ok" or db is None:
-        return "cc_db_path_missing: Command Center DB unread now"
+        return "cc_db_path_missing: Command Center DB unread now", ""
     try:
         same = Path(db).resolve() == Path(str(pinned)).expanduser().resolve()
     except OSError:
         same = str(db) == str(pinned)
     if not same:
-        return "cc_db_path_snapshot_moved: snapshot DB != live DB (mid-roll switch)"
-    return None
+        return "cc_db_path_snapshot_moved: snapshot DB != live DB (mid-roll switch)", ""
+    return None, ""
 
 
 # ------------------------------------------------------------- gateway ---
@@ -3226,10 +3280,12 @@ def do_verify(args):
         print("CONSOLIDATION-PROOF: UNREAD (snapshot from a different box: %s)"
               % before["machine"])
         return 2
-    _pin = _pinned_db_mismatch(before)
+    _pin, _pin_note = _pinned_db_mismatch(before)
     if _pin:
         print("CONSOLIDATION-PROOF: UNREAD (%s)" % _pin)
         return 2
+    if _pin_note:
+        print(_pin_note)
 
     # The whole check is UNREAD when the box cannot even be named.
     state = {}

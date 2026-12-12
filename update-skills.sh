@@ -7657,7 +7657,8 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
 # because the roll never took one). Writes the same shape under the box root:
 # <root>/state-snapshots/consolidation-before-<YYYYMMDD>.json.
 # Idempotent: an existing VALID snapshot for today is kept and reused, never
-# overwritten mid-run; an invalid file is replaced by a fresh snapshot.
+# overwritten mid-run; an invalid file (incl. pre-H1 cc ok with no db_path pin,
+# B4) is replaced by a fresh snapshot that records cc.db_path.
 # Returns 1 when no valid snapshot exists afterwards (proof script missing,
 # snapshot rc!=0, written file not a proof snapshot); the caller then does
 # NOT apply the convert and records proof-snapshot-failed -- fail, not warn,
@@ -7675,7 +7676,8 @@ try:
     d = json.load(open(sys.argv[1], encoding='utf-8'))
 except Exception:
     raise SystemExit(1)
-ok = isinstance(d, dict) and d.get('tool') == 'consolidation-proof' and d.get('mode') == 'snapshot'
+cc = d.get('cc') if isinstance(d.get('cc'), dict) else {}
+ok = isinstance(d, dict) and d.get('tool') == 'consolidation-proof' and d.get('mode') == 'snapshot' and (cc.get('status') != 'ok' or bool(cc.get('db_path')))
 raise SystemExit(0 if ok else 1)
 PYEOF
 }
