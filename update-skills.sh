@@ -7323,10 +7323,13 @@ oc_convert_core_company() {
   case "$word" in
     consolidated|not-applicable|added|retired)
       # Nothing to do (or a canary phase already did its job). A non-zero exit
-      # that this word does not explain is a warning, never silently accepted.
+      # that this word does not explain is recorded failed (spec 3.0: word/exit
+      # disagree -> failed), mirroring the apply branch below; the status word
+      # is remapped so the CANARY-R6-M3 latch at the call site can see it.
       if [ "$rc" -ne 0 ]; then
-        oc_run_warn core-company "$word" "plan exit rc=$rc (word expects 0)"
-        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- roll continues" >&2
+        oc_run_warn core-company "failed" "plan STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- recorded failed; roll continues" >&2
+        _OC_CC_STATUS="failed"
       else
         echo "  [core-company] ${word}"
       fi
@@ -7346,10 +7349,13 @@ oc_convert_core_company() {
       return 0 ;;
     *)
       # Spec 3.0: "A missing or unknown word is failed." The unknown word is
-      # named in the detail; the recorded word is the contract's word.
+      # named in the detail; the recorded word is the contract's word. Remap
+      # _OC_CC_STATUS too (CANARY-R6-M3): the literal unknown word must never
+      # survive as the recorded status, even though the latch is default-deny.
       oc_run_warn core-company "failed" "unknown word '$word' rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] plan reported STATUS=$word rc=$rc -- nothing applied; roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed"
       return 0 ;;
   esac
 
@@ -7387,9 +7393,12 @@ oc_convert_core_company() {
     retired)
       echo "  [core-company] ${phase}: retired (live=${_OC_CC_LIVE:-?})" ;;
     *)
+      # Unknown apply word (or a known failure word): recorded failed, and the
+      # status remapped like the plan branch (CANARY-R6-M3).
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
-      printf '%s\n' "$out" | sed 's/^/    /' >&2 ;;
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed" ;;
   esac
   return 0
 }
@@ -10553,6 +10562,15 @@ PYEOF
   # never touches this latch.
   _U6D_CC_RUNTIME_FATAL="no"
   _U6D_CC_RUNTIME_DETAIL=""
+  # CANARY-R6-M3: core-company conversion latch. A failed/refused/retire-pending
+  # convert means the box is NOT consolidated; the run must never exit 0 (the
+  # roll reads updater_rc and reports `updated` only on 0). Success words
+  # (consolidated|not-applicable|added|retired) and never-ran (not-run/off/
+  # missing converter) do not latch. Set from _OC_CC_STATUS at the convert
+  # call site; consumed at the final verdict (return 2, same family as the
+  # latches above: content current, consolidation needs attention).
+  _CC_CONVERT_FATAL="no"
+  _CC_CONVERT_DETAIL=""
 
   # ----------------------------------------------------------
   # U008: PRE-FLIGHT SPEND CHECK. Runs BEFORE the first paid-API step (U6b
@@ -15580,6 +15598,27 @@ except Exception:
   # (asserted by tests/unit/core-company-updater-contract.test.sh); the
   # converter's own pre-check is what refuses when the limit is too low.
   oc_convert_core_company convert
+  # CANARY-R6-M3: latch a failed convert so the final verdict cannot exit 0.
+  # oc_convert_core_company records refusals only as warnings and always
+  # returns 0 ("roll continues"); without this latch the roll saw updater_rc=0
+  # and reported `updated` while the converter had FAILED (Monique canary5
+  # pass 1: STATUS=failed rc=4, receipt completed=false). Default-deny
+  # (round 1, QC): latch UNLESS the word is a clean success
+  # (consolidated|not-applicable|added|retired) or the convert never ran
+  # ("" / not-run: off mode, no python3, missing tool). An unknown word is
+  # spec 3.0 "recorded as failed", so it latches here too -- an allowlist of
+  # failure words let bogusword escape to a false `updated`.
+  case "${_OC_CC_STATUS:-}" in
+    consolidated|not-applicable|added|retired|"")
+      ;;
+    not-run)
+      ;;
+    *)
+      _CC_CONVERT_FATAL="yes"
+      _CC_CONVERT_DETAIL="core-company convert STATUS=${_OC_CC_STATUS} (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?}); box NOT consolidated -- see the converter receipt (.core-company-convert.receipt.json) and the run record warnings"
+      echo "  ⚠ [core-company] conversion NOT complete (STATUS=${_OC_CC_STATUS}) -- this run will NOT report success (exit 2 at the final verdict)" >&2
+      ;;
+  esac
   # WS20 step 6 record: the one conversion call above set the status word.
   oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
@@ -16717,6 +16756,27 @@ BACKUP_BLOCK
   fi
   # NOT READY latch for the launch skills (jsonschema): same exit-2 family.
   if [ "${_JSONSCHEMA_RC:-0}" -ne 0 ]; then
+    return 2
+  fi
+  # CANARY-R6-M3: a failed core-company conversion is never a clean success.
+  # Skills content IS current and the version stamp WAS written, but the box
+  # is not consolidated (converter receipt completed=false). Exit 2 (same
+  # family as the latches above) so the roll records needs-fix naming the
+  # converter failure instead of `updated`. The converter's own warning is
+  # already in the end-of-run record; this latch only carries the verdict.
+  if [ "${_CC_CONVERT_FATAL:-no}" = "yes" ]; then
+    {
+      echo ""
+      echo "  ============================================================"
+      echo "  UPDATE COMPLETED, BUT THE CORE-COMPANY CONVERSION DID NOT FINISH."
+      echo "  Skills content IS current and the version stamp WAS written."
+      printf '%s\n' "${_CC_CONVERT_DETAIL:-  (see the converter receipt and run record warnings)}"
+      echo "  The box is NOT consolidated; do not treat this run as updated."
+      echo ""
+      echo "  Exiting 2 = content current, consolidation needs attention."
+      echo "  ============================================================"
+      echo ""
+    } >&2
     return 2
   fi
   return "${_FD_FINAL_RC:-0}"
