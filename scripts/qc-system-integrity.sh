@@ -780,6 +780,118 @@ def lsc_candidates(cfg, canon_real, oc_root, env):
 # <<< LSC-PY-END
 reg_paths, scan_paths = lsc_candidates(cfg, canon_real, oc_root, os.environ)
 registered = set(os.path.realpath(p) for p in reg_paths)
+# TOP1: custom department folders (explicit build-state custom rows resolved
+# like link-shared) are the client's own files -- never flagged for drift.
+def _top1_key(name):
+    v = re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower())
+    return re.sub(r"-{2,}", "-", v.replace("_", "-")).strip("-")
+def _top1_table():
+    cands = []
+    for base in (oc_root, canon_real, os.path.expanduser("~/.openclaw")):
+        cands.append(os.path.join(base, "skills", "23-ai-workforce-blueprint", "department-groups.json"))
+    for p in cands:
+        try:
+            data = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("departments"), dict):
+            return data
+    return None
+def _top1_pool(table):
+    pool = set()
+    for dept_id, dept in (table.get("departments") or {}).items():
+        pool.add(_top1_key(dept_id))
+        for k in ("specialties", "industry", "library_only", "compatibility"):
+            for n in dept.get(k) or ():
+                pool.add(_top1_key(n))
+    for a, b in (table.get("aliases") or {}).items():
+        pool.add(_top1_key(a)); pool.add(_top1_key(b))
+    pool.discard("")
+    return pool
+_TOP1_PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
+def _top1_state():
+    for d in (canon_real, os.path.join(oc_root, "workspace"), os.path.expanduser("~/.openclaw/workspace")):
+        p = os.path.join(d, ".workforce-build-state.json")
+        if os.path.isfile(p):
+            try:
+                data = json.load(open(p))
+            except (OSError, ValueError):
+                return {}
+            return data if isinstance(data, dict) else {}
+    return {}
+def _top1_custom_slugs(state, pool):
+    out = set()
+    for key in ("customDepartments", "customKeeps"):
+        for item in state.get(key) or ():
+            slug = (item.get("slug") or item.get("id")) if isinstance(item, dict) else item
+            slug = str(slug or "").strip()
+            if slug and _top1_key(slug) not in pool and _top1_key(slug) not in _TOP1_PLACEHOLDER:
+                out.add(slug)
+    for row in state.get("departments") or ():
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("status", "")).lower() == "removed":
+            continue
+        slug = str(row.get("slug") or row.get("id") or "").strip()
+        if slug and _top1_key(slug) not in pool and _top1_key(slug) not in _TOP1_PLACEHOLDER:
+            out.add(slug)
+    return out
+def _top1_resolve(tree, slug):
+    if not slug or _top1_key(slug) in _TOP1_PLACEHOLDER:
+        return None
+    literal = os.path.join(tree, slug)
+    if os.path.isdir(literal):
+        return literal
+    key = _top1_key(slug)
+    cands = [os.path.join(tree, slug + "-dept")]
+    if key.endswith("s") and len(key) > 1:
+        cands.append(os.path.join(tree, key[:-1] + "-dept"))
+        cands.append(os.path.join(tree, key[:-1]))
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    targets = {key}
+    if key.endswith("s") and len(key) > 1:
+        targets.add(key[:-1])
+    try:
+        entries = sorted(os.listdir(tree))
+    except OSError:
+        return None
+    for entry in entries:
+        if _top1_key(entry) in targets:
+            cand = os.path.join(tree, entry)
+            if os.path.isdir(cand):
+                return cand
+    return None
+custom_folders = set()
+_top1_tbl = _top1_table()
+if _top1_tbl is not None:
+    _top1_pool_set = _top1_pool(_top1_tbl)
+    _top1_st = _top1_state()
+    _top1_roots = []
+    for _cand in (os.path.join(canon_real, "departments"), os.path.join(oc_root, "workspace", "departments"), os.path.join(oc_root, "departments")):
+        if os.path.isdir(_cand) and _cand not in _top1_roots:
+            _top1_roots.append(_cand)
+    _croot = _top1_st.get("companyRoot")
+    if isinstance(_croot, str) and os.path.isabs(_croot):
+        _cand = os.path.join(_croot, "departments")
+        if os.path.isdir(_cand) and _cand not in _top1_roots:
+            _top1_roots.append(_cand)
+    for _slug in _top1_custom_slugs(_top1_st, _top1_pool_set):
+        for _root in _top1_roots:
+            _hit = _top1_resolve(_root, _slug)
+            if _hit:
+                custom_folders.add(os.path.realpath(_hit))
+            try:
+                _children = sorted(os.listdir(_root))
+            except OSError:
+                _children = []
+            for _child in _children:
+                _parent = os.path.join(_root, _child)
+                if os.path.isdir(_parent):
+                    _hit2 = _top1_resolve(_parent, _slug)
+                    if _hit2:
+                        custom_folders.add(os.path.realpath(_hit2))
 logical = {}
 for p in reg_paths + scan_paths:
     logical.setdefault(os.path.realpath(p), set()).add(p)
@@ -794,6 +906,9 @@ for w in sorted(cands):
         continue
     # NESTED WORKFLOW AGENT EXEMPTION.
     if "/workflows/" in (wr + "/") and "/agents/" in (wr + "/").split("/workflows/", 1)[1]:
+        continue
+    # TOP1: custom department folders are never flagged (own files).
+    if wr in custom_folders:
         continue
     is_reg = wr in registered
     # departments/<dept>/<role> never carries an AGENTS.md (U053 disposition); judged on the
