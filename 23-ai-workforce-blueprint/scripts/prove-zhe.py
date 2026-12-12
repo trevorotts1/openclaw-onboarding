@@ -854,7 +854,12 @@ def required_departments(fs, oc_root, ws, state, folders):
         lbl = label_of.get(key(name))
         if lbl is None:
             stray.append(name)
-        else:
+        elif not core_v1:
+            # ponytail: on core-v1 the folder join must not mutate
+            # required[head] -- flat/nested specialty folders would re-add
+            # specialty spellings and false-green the agent/board gates.
+            # label_of specialty->head above serves stray detection only;
+            # required[head] stays {head} for agents + board aliases.
             required[lbl].add(name)
     return required, source, stray
 
