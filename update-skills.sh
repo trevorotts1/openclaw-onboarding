@@ -6114,6 +6114,56 @@ official-ghl-mcp-registration"
   fi
 }
 
+# M5 marker sweep (rerun4 item 3): clear a needs_host_restart marker older
+# than this run's start (debt from an earlier pass); keep and name a marker
+# stamped during THIS run; never clear on doubt. Caller must have reached a
+# proof-green point first: the full pass calls this only after the post
+# registry-parity gate; _content_current_exit calls it on the clean-rerun
+# path, where content currency (A3 digest match, no convergence triggers)
+# is the equivalent "nothing owed" proof. ponytail: one shared sweep fn --
+# the full pass previously inlined this block, so the content-current early
+# exit (clean rerun4 scenario) bypassed it and the stale marker survived.
+_m5_marker_sweep() {
+  local _M5_MARKER="${OC_ROOT:-$HOME/.openclaw}/fleet-refresh/needs_host_restart"
+  local _M5_RUN_START="${_OC_RUN_RECORD_STARTED_AT:-${STARTED:-}}"
+  [ -f "$_M5_MARKER" ] && [ -n "$_M5_RUN_START" ] || return 0
+  local _M5_STAMPED
+  _M5_STAMPED="$(sed -n 's/^stamped=//p' "$_M5_MARKER" 2>/dev/null | head -1)"
+  case "$_M5_STAMPED" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+      if [ "$_M5_STAMPED" \< "$_M5_RUN_START" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (stamped $_M5_STAMPED, before this run started $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      else
+        echo "  [needs-host-restart] marker present and stamped this run ($_M5_STAMPED) -- a real pending host restart; left in place for the host"
+      fi
+      ;;
+    "")
+      # Legacy marker shape (self-update.sh stamps a bare reason line, no
+      # stamped= field): fall back to file mtime vs this run's start. TZ=UTC
+      # is load-bearing: BSD date -j otherwise reads the UTC stamp as local
+      # time and inflates the epoch by the zone offset (+18000s on EST),
+      # falsely clearing a marker written during this run.
+      local _M5_START_EPOCH _M5_MARKER_EPOCH
+      _M5_START_EPOCH="$(TZ=UTC date -j -f '%Y-%m-%dT%H:%M:%SZ' "$_M5_RUN_START" +%s 2>/dev/null || date -d "$_M5_RUN_START" +%s 2>/dev/null || echo 0)"
+      _M5_MARKER_EPOCH="$(stat -c %Y "$_M5_MARKER" 2>/dev/null || stat -f %m "$_M5_MARKER" 2>/dev/null || echo 0)"
+      case "$_M5_START_EPOCH" in ''|*[!0-9]*) _M5_START_EPOCH=0 ;; esac
+      case "$_M5_MARKER_EPOCH" in ''|*[!0-9]*) _M5_MARKER_EPOCH=0 ;; esac
+      if [ "$_M5_START_EPOCH" -gt 0 ] && [ "$_M5_MARKER_EPOCH" -lt "$_M5_START_EPOCH" ]; then
+        rm -f "$_M5_MARKER" 2>/dev/null || true
+        echo "  [needs-host-restart] cleared stale marker (mtime predates this run $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
+      elif [ "$_M5_START_EPOCH" -gt 0 ]; then
+        echo "  [needs-host-restart] marker present from this run -- a real pending host restart; left in place for the host"
+      else
+        echo "  [needs-host-restart] marker present but run-start time unreadable ($_M5_RUN_START) -- left in place (never clear on doubt)"
+      fi
+      ;;
+    *)
+      echo "  [needs-host-restart] marker present with unparsable stamp '$_M5_STAMPED' -- left in place (never clear on doubt)"
+      ;;
+  esac
+}
+
 # B3: THE single content-current exit. BOTH early-exit paths in the content
 # recheck (plain clean rerun, and the convergence fast path) and the normal
 # full pass reach the SAME retirement/convergence check — wire_ghl_mcp, NOT a
@@ -6124,6 +6174,10 @@ official-ghl-mcp-registration"
 _content_current_exit() {
   # A roll with nothing new to install still moves backup folders out of the department tree.
   migrate_backups_out_of_departments || true
+  # M5: a clean rerun must not leave a stale needs_host_restart marker behind
+  # (rerun4 item 3) -- content currency here is the "nothing owed" proof the
+  # full-pass sweep gates on registry-parity for.
+  _m5_marker_sweep || true
   wire_ghl_mcp "36-ghl-mcp-setup"
   rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ]; then
@@ -16625,48 +16679,12 @@ BACKUP_BLOCK
   fi
 
   # M5 marker sweep (rerun4 item 3): this run reached the end with the
-  # registry-parity gate GREEN (post proof passed above) and wrote no new
-  # needs_host_restart marker this run (the gateway-restart block already
-  # ran; a defer there returns through here but stamps a fresh marker --
-  # the stamp check below is what tells "stale from an earlier pass" from
-  # "real pending restart"). A marker older than this run's start is debt
-  # from an earlier pass whose restart proof has since passed: clear it,
-  # loudly. A marker stamped during THIS run is a real pending restart:
-  # keep it and name it. Never clears a marker this run still owes.
-  _M5_MARKER="${OC_ROOT:-$HOME/.openclaw}/fleet-refresh/needs_host_restart"
-  _M5_RUN_START="${_OC_RUN_RECORD_STARTED_AT:-${STARTED:-}}"
-  if [ -f "$_M5_MARKER" ] && [ -n "$_M5_RUN_START" ]; then
-    _M5_STAMPED="$(sed -n 's/^stamped=//p' "$_M5_MARKER" 2>/dev/null | head -1)"
-    case "$_M5_STAMPED" in
-      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
-        if [ "$_M5_STAMPED" \< "$_M5_RUN_START" ]; then
-          rm -f "$_M5_MARKER" 2>/dev/null || true
-          echo "  [needs-host-restart] cleared stale marker (stamped $_M5_STAMPED, before this run started $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
-        else
-          echo "  [needs-host-restart] marker present and stamped this run ($_M5_STAMPED) -- a real pending host restart; left in place for the host"
-        fi
-        ;;
-      "")
-        # Legacy marker shape (self-update.sh stamps a bare reason line, no
-        # stamped= field): fall back to file mtime vs this run's start.
-        _M5_START_EPOCH="$(date -j -f '%Y-%m-%dT%H:%M:%SZ' "$_M5_RUN_START" +%s 2>/dev/null || date -d "$_M5_RUN_START" +%s 2>/dev/null || echo 0)"
-        _M5_MARKER_EPOCH="$(stat -f %m "$_M5_MARKER" 2>/dev/null || stat -c %Y "$_M5_MARKER" 2>/dev/null || echo 0)"
-        case "$_M5_START_EPOCH" in ''|*[!0-9]*) _M5_START_EPOCH=0 ;; esac
-        case "$_M5_MARKER_EPOCH" in ''|*[!0-9]*) _M5_MARKER_EPOCH=0 ;; esac
-        if [ "$_M5_START_EPOCH" -gt 0 ] && [ "$_M5_MARKER_EPOCH" -lt "$_M5_START_EPOCH" ]; then
-          rm -f "$_M5_MARKER" 2>/dev/null || true
-          echo "  [needs-host-restart] cleared stale marker (mtime predates this run $_M5_RUN_START); registry-parity post proof passed this run -- no restart owed"
-        elif [ "$_M5_START_EPOCH" -gt 0 ]; then
-          echo "  [needs-host-restart] marker present from this run -- a real pending host restart; left in place for the host"
-        else
-          echo "  [needs-host-restart] marker present but run-start time unreadable ($_M5_RUN_START) -- left in place (never clear on doubt)"
-        fi
-        ;;
-      *)
-        echo "  [needs-host-restart] marker present with unparsable stamp '$_M5_STAMPED' -- left in place (never clear on doubt)"
-        ;;
-    esac
-  fi
+  # registry-parity gate GREEN (post proof passed above). _m5_marker_sweep
+  # clears a marker older than this run's start and keeps (and names) one
+  # stamped during THIS run. _content_current_exit runs the same sweep on
+  # the clean-rerun path, whose content-currency check is the equivalent
+  # "nothing owed" proof.
+  _m5_marker_sweep
 
   if [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     {

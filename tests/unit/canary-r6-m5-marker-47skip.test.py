@@ -84,13 +84,17 @@ class MarkerLifecycle(unittest.TestCase):
                          "def + CLI-restart + launchctl-restart paths must clear; defer must not")
 
     def test_updater_sweep_after_parity_green_distinguishes_stale_from_real(self):
-        sweep = self.upd.index("[needs-host-restart] cleared stale marker")
+        # Full-pass call site must sit after the post registry-parity gate.
+        # (The fn definition near _content_current_exit is earlier by design;
+        # its content-current call is gated on content currency instead.)
+        call = self.upd.rindex("_m5_marker_sweep\n")
         parity = self.upd.index("registry_parity_gate post")
-        self.assertLess(parity, sweep, "sweep must run only after the post proof")
+        self.assertLess(parity, call, "full-pass sweep call must run only after the post proof")
         self.assertIn("a real pending host restart; left in place for the host", self.upd)
         self.assertIn("never clear on doubt", self.upd)
         # The sweep reads the run-start var the updater actually sets.
-        self.assertIn("_OC_RUN_RECORD_STARTED_AT", self.upd[self.upd.index("_M5_RUN_START="):self.upd.index("_M5_RUN_START=") + 200])
+        fn = bash_fn(self.upd, "_m5_marker_sweep")
+        self.assertIn("_OC_RUN_RECORD_STARTED_AT", fn)
 
     def test_self_update_clears_only_stale_after_proof(self):
         fn = bash_fn(self.selfupd, "clear_stale_restart_marker")
@@ -134,7 +138,99 @@ class MarkerLifecycle(unittest.TestCase):
         out = run("garbage-stamp", "2026-12-11T22:00:00Z")
         self.assertIn("MARKER-PRESENT", out, out)
 
-    def test_sqlite_cap_clears_on_completed_restart_only(self):
+    def test_updater_sweep_behavioral(self):
+        # Behavioural: extract the real sweep fn (shared by the full pass
+        # and _content_current_exit) and run every marker shape.
+        fn = bash_fn(self.upd, "_m5_marker_sweep")
+        fnfile = self.tmp / "sweep.sh"
+        fnfile.write_text(fn, encoding="utf-8")
+        root = self.tmp / "oc"
+        marker = root / "fleet-refresh" / "needs_host_restart"
+        marker.parent.mkdir(parents=True)
+        script = (
+            'OC_ROOT="$1"; _OC_RUN_RECORD_STARTED_AT="$2"; source "$3"; '
+            '_m5_marker_sweep; '
+            'if [ -f "$OC_ROOT/fleet-refresh/needs_host_restart" ]; then echo MARKER-PRESENT; '
+            'else echo MARKER-GONE; fi\n'
+        )
+
+        def run_upd(text, started, mtime=None, extra_path=""):
+            marker.write_text(text, encoding="utf-8")
+            if mtime is not None:
+                os.utime(marker, (mtime, mtime))
+            env = dict(os.environ)
+            if extra_path:
+                env["PATH"] = extra_path + os.pathsep + env.get("PATH", "")
+            p = subprocess.run(
+                ["bash", "-c", script, "_", str(root), started, str(fnfile)],
+                capture_output=True, text=True, env=env, timeout=120)
+            return p.stdout + p.stderr
+
+        import datetime as _dt
+        def ep(y, mo, d, h, mi):
+            return int(_dt.datetime(y, mo, d, h, mi, tzinfo=_dt.timezone.utc).timestamp())
+
+        started = "2026-12-11T22:00:00Z"
+        # stamped shapes (controls)
+        out = run_upd("reason=x\nstamped=2026-12-11T18:13:00Z\n", started)
+        self.assertIn("MARKER-GONE", out, out)
+        out = run_upd("reason=x\nstamped=2026-12-11T23:30:00Z\n", started)
+        self.assertIn("MARKER-PRESENT", out, out)
+        out = run_upd("reason=x\nstamped=2026-12-11T22:00:00Z\n", started)
+        self.assertIn("MARKER-PRESENT", out, out)
+        out = run_upd("reason=x\nstamped=garbage\n", started)
+        self.assertIn("MARKER-PRESENT", out, out)
+        self.assertIn("never clear on doubt", out, out)
+        out = run_upd("reason=x\nstamped=2027-01-01T00:00:00Z\n", started)
+        self.assertIn("MARKER-PRESENT", out, out)
+        # empty run start: never clear on doubt
+        out = run_upd("reason=x\nstamped=2026-12-11T18:13:00Z\n", "")
+        self.assertIn("MARKER-PRESENT", out, out)
+        # legacy bare shapes: mtime vs run start
+        out = run_upd("reason=x\n", started, mtime=ep(2026, 12, 11, 18, 13))
+        self.assertIn("MARKER-GONE", out, out)
+        out = run_upd("reason=x\n", started, mtime=ep(2026, 12, 11, 22, 0))
+        self.assertIn("MARKER-PRESENT", out, out)
+        # QC FAIL2 (Darwin TZ skew): bare marker written 2026-12-12T00:28Z is
+        # during this run (start 2026-12-11T22:00Z) and must NOT clear.
+        out = run_upd("reason=x\n", started, mtime=ep(2026, 12, 12, 0, 28))
+        self.assertIn("MARKER-PRESENT", out, out)
+        # QC FAIL1 (GNU stat): shim stat where BSD `-f` exits 0 with garbage
+        # (GNU stat behaviour). A this-run bare marker must survive; a stale
+        # one must still clear via the GNU-first lookup.
+        bindir = self.tmp / "gnubin"
+        bindir.mkdir(exist_ok=True)
+        real_stat = shutil.which("stat")
+        (bindir / "stat").write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "-f" ]; then echo garbage-not-epoch; exit 0; fi\n'
+            'if [ "$1" = "-c" ]; then shift; fmt="$1"; shift; out="$(' + real_stat + ' -f %m "$1")"; '
+            'case "$fmt" in %Y) printf "%s\n" "$out";; *) printf "%s\n" "$out";; esac; exit 0; fi\n'
+            f'exec {real_stat} "$@"\n', encoding="utf-8")
+        (bindir / "stat").chmod(0o755)
+        out = run_upd("reason=x\n", started, mtime=ep(2026, 12, 12, 0, 28),
+                      extra_path=str(bindir))
+        self.assertIn("MARKER-PRESENT", out, out)
+        out = run_upd("reason=x\n", started, mtime=ep(2026, 12, 11, 18, 13),
+                      extra_path=str(bindir))
+        self.assertIn("MARKER-GONE", out, out)
+
+    def test_content_current_exit_runs_sweep(self):
+        # QC FAIL3 (rerun4 scenario): the clean-rerun early exit must run
+        # the same sweep before exiting, or a stale marker survives.
+        fn = bash_fn(self.upd, "_content_current_exit")
+        self.assertIn("_m5_marker_sweep", fn)
+        self.assertLess(fn.index("_m5_marker_sweep"), fn.index("wire_ghl_mcp"))
+        # both call sites target the one sweep fn, defined before its uses
+        self.assertEqual(self.upd.count("_m5_marker_sweep"), 4,
+                         "def + content-current call + full-pass comment + call")
+
+    def test_no_bsd_first_stat_in_sweep_or_clearer(self):
+        # QC FAIL1: GNU-first stat at both sites (CI script-defect-classes).
+        self.assertNotIn('stat -f %m "$_M5_MARKER" 2>/dev/null || stat -c %Y', self.upd)
+        self.assertNotIn('stat -f %m "$_csm_marker" 2>/dev/null || stat -c %Y', self.selfupd)
+
+    def test_self_update_clears_only_stale_after_proof(self):
         fn = bash_fn(self.cap, "clear_host_restart_marker")
         self.assertIn("os.remove(marker)", fn)
         restart = bash_fn(self.cap, "restart_gateway")

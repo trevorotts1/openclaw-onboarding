@@ -375,8 +375,8 @@ clear_stale_restart_marker() {  # proof: caller already measured /healthz 200
       ;;
     "")
       # Legacy shape (bare reason line): mtime vs run start.
-      _csm_se="$(date -j -f '%Y-%m-%dT%H:%M:%SZ' "${STARTED:-}" +%s 2>/dev/null || date -d "${STARTED:-}" +%s 2>/dev/null || echo 0)"
-      _csm_me="$(stat -f %m "$_csm_marker" 2>/dev/null || stat -c %Y "$_csm_marker" 2>/dev/null || echo 0)"
+      _csm_se="$(TZ=UTC date -j -f '%Y-%m-%dT%H:%M:%SZ' "${STARTED:-}" +%s 2>/dev/null || date -d "${STARTED:-}" +%s 2>/dev/null || echo 0)"
+      _csm_me="$(stat -c %Y "$_csm_marker" 2>/dev/null || stat -f %m "$_csm_marker" 2>/dev/null || echo 0)"
       case "$_csm_se" in ''|*[!0-9]*) _csm_se=0 ;; esac
       case "$_csm_me" in ''|*[!0-9]*) _csm_me=0 ;; esac
       if [ "$_csm_se" -gt 0 ] && [ "$_csm_me" -lt "$_csm_se" ]; then
