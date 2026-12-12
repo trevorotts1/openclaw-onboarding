@@ -42,6 +42,9 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 if "--apply" in sys.argv:
     print("core-convert: STATUS=consolidated live=10 expected=10 added=0 retired=0 kept=0 reason=-")
     raise SystemExit(0)
+if os.environ.get("FAKE_PLAN_CONSOLIDATED"):
+    print("core-convert: STATUS=consolidated live=10 expected=10 added=0 retired=0 kept=0 reason=-")
+    raise SystemExit(0)
 print("core-convert: STATUS=work live=54 expected=10 added=0 retired=0 kept=0 reason=-")
 raise SystemExit(1)
 EOF
@@ -186,6 +189,26 @@ if grep -q '^proof ' "$T/fake.log" \
   ok "B6 pre-H1 snapshot without db_path pin replaced by fresh pinned snapshot"
 else
   bad "B6 pre-H1 snapshot kept (log: $(tr '\n' ';' < "$T/fake.log")); snap: $(cat "$SNAP" 2>/dev/null | head -c 160)"
+fi
+
+# ---- B7 (C2R): roll tag names the snapshot; already-consolidated still snapshots ----
+TAG="fleet-roll-20261212T084834Z-bfr-canary-final3"
+TAG_SNAP="$T/box/state-snapshots/consolidation-before-$TAG.json"
+rm -rf "$T/box/state-snapshots"
+: > "$T/fake.log"
+OUT="$(run_convert BFR_ROLL_TAG="$TAG")"
+if [ -f "$TAG_SNAP" ] && grep -q -- '--apply' "$T/fake.log"; then
+  ok "B7a BFR_ROLL_TAG snapshot at consolidation-before-<tag>.json before apply"
+else
+  bad "B7a roll-tag snapshot missing at $TAG_SNAP (log: $(tr '\n' ';' < "$T/fake.log"))"
+fi
+rm -rf "$T/box/state-snapshots"
+: > "$T/fake.log"
+OUT="$(run_convert BFR_ROLL_TAG="$TAG" FAKE_PLAN_CONSOLIDATED=1)"
+if [ -f "$TAG_SNAP" ] && ! grep -q -- '--apply' "$T/fake.log"; then
+  ok "B7b already-consolidated plan still takes roll-tag snapshot, no convert apply"
+else
+  bad "B7b consolidated plan skipped snapshot or applied (log: $(tr '\n' ';' < "$T/fake.log"))"
 fi
 
 [ "$fail" -eq 0 ] && echo "PASS final-bc1-proof-snapshot" || echo "FAIL final-bc1-proof-snapshot"

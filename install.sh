@@ -2668,6 +2668,20 @@ PYEOF
   # missing/unreadable. PATH travels via an env var (never interpolated into
   # the python source) so paths with spaces/quotes are safe.
   _lsc_sha256() {
+    # C5R: sha256sum/shasum fast path (same as update-skills.sh copy); python spawn per hash dominated install-path cost.
+    local _fp="$1" _fh=""
+    if [ -f "$_fp" ] && [ -r "$_fp" ]; then
+      if command -v sha256sum >/dev/null 2>&1; then
+        _fh="$(sha256sum -- "$_fp" 2>/dev/null)" || _fh=""
+      elif command -v shasum >/dev/null 2>&1; then
+        _fh="$(shasum -a 256 -- "$_fp" 2>/dev/null)" || _fh=""
+      fi
+      _fh="${_fh%% *}"
+      if [[ "$_fh" =~ ^[0-9a-f]{64}$ ]]; then
+        printf '%s' "$_fh"
+        return 0
+      fi
+    fi
     LSC_HASH_PATH="$1" python3 -c '
 import hashlib, os, sys
 p = os.environ.get("LSC_HASH_PATH", "")
@@ -2708,14 +2722,14 @@ except Exception:
     fi
     [ -n "$_mode" ] && chmod "$_mode" "$_tmp" 2>/dev/null
     [ -n "$_owner" ] && chown "$_owner" "$_tmp" 2>/dev/null
+    local _tmphash
+    _tmphash="$(_lsc_sha256 "$_tmp")"
     if ! mv -f "$_tmp" "$_dest" 2>/dev/null; then
       rm -f "$_tmp" 2>/dev/null
       echo "FAIL"; return 0
     fi
-    local _srchash _desthash
-    _srchash="$(_lsc_sha256 "$_src")"
-    _desthash="$(_lsc_sha256 "$_dest")"
-    if [ -n "$_srchash" ] && [ "$_srchash" = "$_desthash" ]; then
+    local _srchash="$(_lsc_sha256 "$_src")"
+    if [ -n "$_tmphash" ] && [ "$_tmphash" = "$_srchash" ]; then
       echo "OK"
     else
       echo "FAIL"
@@ -2735,20 +2749,25 @@ except Exception:
   # Timestamps are %Y%m%d-%H%M%S, so a lexicographic sort is chronological.
   # bash 3.2 / BSD-safe: no `head -n -N`, no associative arrays.
   _lsc_prune_baks() {
-    local _p="$1" _keep="${UNIFY_BAK_KEEP:-3}" _list="" _n=0 _cut=0 _old="" _pruned=0
+    local _p="$1" _keep="${UNIFY_BAK_KEEP:-3}" _pruned=0
     case "$_keep" in ''|*[!0-9]*) _keep=3 ;; esac
-    _list="$(ls -1d "$_p".bak-unify-* 2>/dev/null | sort || true)"
-    if [ -z "$_list" ]; then echo 0; return 0; fi
-    _n="$(printf '%s\n' "$_list" | wc -l | tr -d ' ')"
-    _cut=$(( _n - _keep ))
+    # C5R: glob (shell-sorted lexicographic = chronological for %Y%m%d-%H%M%S stamps)
+    # instead of ls|sort|wc|sed forks for every file on every roll.
+    local _cands=() _g
+    for _g in "$_p".bak-unify-*; do
+      [ -e "$_g" ] || continue
+      _cands+=("$_g")
+    done
+    local _cut=$(( ${#_cands[@]} - _keep )) _i=0
     if [ "$_cut" -le 0 ]; then echo 0; return 0; fi
-    while IFS= read -r _old; do
-      [ -n "$_old" ] || continue
-      if rm -f "$_old" 2>/dev/null; then _pruned=$(( _pruned + 1 )); fi
-    done < <(printf '%s\n' "$_list" | sed -n "1,${_cut}p")
+    while [ "$_i" -lt "$_cut" ]; do
+      if rm -f "${_cands[_i]}" 2>/dev/null; then _pruned=$((_pruned+1)); fi
+      _i=$((_i+1))
+    done
     echo "$_pruned"
     return 0
   }
+
 
   # Precompute each canonical file's hash ONCE (not per-workspace; this repo
   # targets bash 3.2 on Mac, so no associative arrays -- three scalars).
@@ -3074,6 +3093,9 @@ PYEOF
   # <<< LSC-CANDIDATES-END
 
   local COPIED=0 MIGRATED=0 BACKED_UP=0 PRESERVED=0 SKIPPED_ANT=0 NOOP=0 FAILED=0 PRUNED=0 CREATED=0 CREATE_FAILED=0
+  local _LSC_PRESERVE_LIST=""
+  _LSC_PRESERVE_LIST="$(mktemp 2>/dev/null || echo "/tmp/link-shared-preserve-$$.txt")"
+  : > "$_LSC_PRESERVE_LIST"
 
   local W
   while IFS= read -r W; do
@@ -3144,7 +3166,9 @@ PYEOF
           NOOP=$((NOOP + 1))
           continue
         fi
-        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
+        # C5R: cmp only when the hash tool gave no digest (C2d fallback); a non-empty
+        # mismatching hash already proved divergence -- a second full read proved nothing.
+        if [ -z "$_CUR_HASH_EARLY" ] && cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
           NOOP=$((NOOP + 1))
           continue
         fi
@@ -3188,21 +3212,7 @@ PYEOF
       elif [ -f "$LINKPATH" ]; then
         # A REAL file. Idempotent fast path: already byte-identical to
         # canonical -> no-op. No rewrite, no backup churn.
-        local CUR_HASH
-        CUR_HASH="$(_lsc_sha256 "$LINKPATH")"
-        if [ -n "$CUR_HASH" ] && [ "$CUR_HASH" = "$TARGET_HASH" ]; then
-          NOOP=$((NOOP + 1))
-          continue
-        fi
-        # C2 (d): hash tools can miss (empty digest on an unreadable/odd
-        # file) -- never BACKUP/COPY a byte-identical file either. cmp is
-        # the byte-exact fallback; identical means skip BEFORE any backup.
-        # (canary-r3 F7: this fallback existed only in update-skills.sh, so
-        # an install-path rerun backed up byte-identical dept files.)
-        if cmp -s "$LINKPATH" "$TARGET" 2>/dev/null; then
-          NOOP=$((NOOP + 1))
-          continue
-        fi
+        # C5R: identical-or-divergent already proven by the early hash above (one read).
 
         # DIVERGENT: back it up (NEVER delete), preserve unique content into
         # this agent's OWN IDENTITY.md (additive only), then overwrite with
@@ -3224,98 +3234,12 @@ PYEOF
           continue
         fi
 
-        # ROW-A15 (WS19-c / WS20-f, addendum A-4): this step no longer grows
-        # IDENTITY.md. A block byte-identical to a block of the box's shared
-        # AGENTS.md, TOOLS.md or USER.md is a COPY, not identity -- it is
-        # dropped. What truly remains (text that exists nowhere else) is
-        # archived beside the agent in
-        # <workspace>/identity-archive/PRESERVED.<stamp>.md, never appended to
-        # IDENTITY.md. WS19's core_files.py keeps IDENTITY.md at most 1,200
-        # characters so the bootstrap loads quickly.
+        # C5R: preserve deferred to ONE batched python pass after the loops (below).
+        # The .bak-unify copy just written holds the divergent bytes verbatim.
         local AGENT_NAME
         AGENT_NAME="$(basename "$W_REAL")"
-        local IDFILE="$W_REAL/IDENTITY.md"
         local ARCHFILE="$W_REAL/identity-archive/PRESERVED.$TS.md"
-        local PMARK="PRESERVED FROM ${AGENT_NAME} ${f} (unification ${TS}) blocks="
-        AGENT_F="$LINKPATH" CANON_DIR="$CANON_REAL" ID_F="$IDFILE" ARCH_F="$ARCHFILE" \
-          AGENT_NAME="$AGENT_NAME" FNAME="$f" TS="$TS" \
-          python3 -I - <<'PYEOF' 2>/dev/null || true
-import glob, hashlib, os, re
-src       = os.environ["AGENT_F"]
-canon_dir = os.environ["CANON_DIR"]
-idf       = os.environ["ID_F"]
-archf     = os.environ["ARCH_F"]
-agent     = os.environ["AGENT_NAME"]
-fname     = os.environ["FNAME"]
-ts        = os.environ["TS"]
-try:
-    src_text = open(src, encoding="utf-8", errors="replace").read()
-except Exception:
-    src_text = ""
-# Every shared file's text on this box. A block of a divergent copy that is
-# byte-identical to any of these is a copy of the rulebook, never the agent's
-# own identity.
-shared_parts = []
-for _n in ("AGENTS.md", "TOOLS.md", "USER.md"):
-    try:
-        shared_parts.append(open(os.path.join(canon_dir, _n),
-                                 encoding="utf-8", errors="replace").read())
-    except Exception:
-        pass
-shared_text = "\n\n".join(shared_parts)
-try:
-    id_text = open(idf, encoding="utf-8", errors="replace").read()
-except Exception:
-    id_text = ""
-# Split the agent's file into blank-line-delimited blocks; keep only blocks
-# whose stripped text is non-empty AND not a copy of any shared file's block.
-blocks, cur = [], []
-for line in src_text.splitlines():
-    if line.strip() == "":
-        if cur:
-            blocks.append("\n".join(cur)); cur = []
-    else:
-        cur.append(line)
-if cur:
-    blocks.append("\n".join(cur))
-unique = [b for b in blocks if b.strip() and b.strip() not in shared_text]
-# RRS001: a file seeded from skill 15's templates (marker below) is reproducible, so
-# there is nothing unique to archive; appending it would duplicate text already there.
-if "rr-operator-support:v1" in src_text:
-    unique = []
-# Hashes of the blocks an earlier sync already preserved for this agent: in
-# IDENTITY.md (older rolls appended there) and in every archive file beside it.
-done = set()
-_marker = re.compile(r"<!-- PRESERVED FROM " + re.escape(agent) + " " + re.escape(fname)
-                     + r" \(unification [^)]*\)(?: blocks=([0-9a-f,]+))? -->")
-for _text in [id_text] + [open(_p, encoding="utf-8", errors="replace").read()
-                          for _p in sorted(glob.glob(os.path.join(
-                              os.path.dirname(archf), "PRESERVED.*.md")))
-                          if os.path.isfile(_p)]:
-    for m in _marker.finditer(_text):
-        if m.group(1):
-            done.update(m.group(1).split(","))
-fresh = []
-for b in unique:
-    h = hashlib.sha256(b.strip().encode("utf-8")).hexdigest()[:16]
-    if h in done or b in id_text:
-        continue
-    fresh.append((h, b))
-if fresh:
-    os.makedirs(os.path.dirname(archf), exist_ok=True)
-    _first = not os.path.exists(archf)
-    with open(archf, "a", encoding="utf-8") as fh:
-        if not _first:
-            fh.write("\n")
-        fh.write("<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n"
-                 % (agent, fname, ts, ",".join(h for h, _ in fresh))
-                 + "\n\n".join(b for _, b in fresh) + "\n")
-    print("PRESERVED")
-PYEOF
-        if grep -qF "$PMARK" "$ARCHFILE" 2>/dev/null; then
-          note "[link-shared] PRESERVE unique $f content -> $ARCHFILE (never IDENTITY.md)"
-          PRESERVED=$((PRESERVED + 1))
-        fi
+        printf '%s\t%s\t%s\t%s\n' "$BAK" "$ARCHFILE" "$AGENT_NAME" "$f" >> "$_LSC_PRESERVE_LIST"
 
         # Overwrite with a verified real copy of canonical content, preserving
         # this agent's existing mode/ownership (captured BEFORE the rewrite).
@@ -3350,6 +3274,77 @@ PYEOF
       fi
     done
   done < <(sort -u "$WS_LIST_FILE")
+
+  # C5R batch preserve: one python pass over every divergent backup.
+  if [ -s "$_LSC_PRESERVE_LIST" ] && command -v python3 >/dev/null 2>&1; then
+    local _plines=""
+    _plines="$(LSC_PRESERVE_LIST="$_LSC_PRESERVE_LIST" CANON_DIR="$CANON_REAL" TS="$TS" python3 -I - <<'PYEOF' 2>/dev/null || true
+import glob, hashlib, os, re, sys
+# C5R: one pass over all divergent backups this run (was one python3 spawn per file).
+lst = os.environ["LSC_PRESERVE_LIST"]; canon_dir = os.environ["CANON_DIR"]; ts = os.environ["TS"]
+shared_parts = []
+for _n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+    try: shared_parts.append(open(os.path.join(canon_dir, _n), encoding="utf-8", errors="replace").read())
+    except Exception: pass
+shared_text = "\n\n".join(shared_parts)
+_NOTICE = re.compile(
+    r'(?m)^## UPDATE PENDING -- Skill Update to [^\n]*\n'
+    r'(?:(?!^## UPDATE PENDING)[\s\S])*?'
+    r'^### When the GATE passes\n'
+    r'- This section is removed AUTOMATICALLY by the next update-skills\.sh run\. Leave it alone\.\n'
+    r'- Optional: add one line to MEMORY\.md under "## System Updates":\n'
+    r'  "[^\n]* update applied on [^\n]*\. Verification gate PASSED\. Skills activated: [^\n]*"(?:\n|\Z)')
+for line in open(lst, encoding="utf-8", errors="replace").read().splitlines():
+    if not line.strip(): continue
+    bak, archf, agent, fname = line.split("\t")
+    try: src_text = open(bak, encoding="utf-8", errors="replace").read()
+    except Exception: continue
+    src_text = _NOTICE.sub("", src_text)
+    blocks, cur = [], []
+    for _l in src_text.splitlines():
+        if _l.strip() == "":
+            if cur: blocks.append("\n".join(cur)); cur = []
+        else: cur.append(_l)
+    if cur: blocks.append("\n".join(cur))
+    unique = [b for b in blocks if b.strip() and b.strip() not in shared_text]
+    if "rr-operator-support:v1" in src_text: unique = []
+    done = set()
+    _marker = re.compile(r"<!-- PRESERVED FROM " + re.escape(agent) + " " + re.escape(fname) + r" \(unification [^)]*\)(?: blocks=([0-9a-f,]+))? -->")
+    idf = os.path.join(os.path.dirname(os.path.dirname(archf)), "IDENTITY.md")
+    _texts = []
+    if os.path.isfile(idf):
+        try: _texts.append(open(idf, encoding="utf-8", errors="replace").read())
+        except Exception: pass
+    for _p in sorted(glob.glob(os.path.join(os.path.dirname(archf), "PRESERVED.*.md"))):
+        try: _texts.append(open(_p, encoding="utf-8", errors="replace").read())
+        except Exception: pass
+    for _text in _texts:
+        for m in _marker.finditer(_text):
+            if m.group(1): done.update(m.group(1).split(","))
+    fresh = []
+    for b in unique:
+        h = hashlib.sha256(b.strip().encode("utf-8")).hexdigest()[:16]
+        if h not in done: fresh.append((h, b))
+    if fresh:
+        os.makedirs(os.path.dirname(archf), exist_ok=True)
+        _first = not os.path.exists(archf)
+        with open(archf, "a", encoding="utf-8") as fh:
+            if not _first: fh.write("\n")
+            fh.write("<!-- PRESERVED FROM %s %s (unification %s) blocks=%s -->\n" % (agent, fname, ts, ",".join(h for h, _ in fresh)) + "\n\n".join(b for _, b in fresh) + "\n")
+        sys.stdout.write("PRESERVE\t" + archf + "\t" + agent + "\t" + fname + "\n")
+PYEOF
+)"
+    if [ -n "$_plines" ]; then
+      while IFS="$(printf '\t')" read -r _pk _parch _pagent _pf; do
+        [ "$_pk" = "PRESERVE" ] || continue
+        note "  [link-shared] PRESERVE unique $_pf content -> $_parch (never IDENTITY.md)"
+        PRESERVED=$((PRESERVED + 1))
+      done <<EOF
+$_plines
+EOF
+    fi
+  fi
+  rm -f "$_LSC_PRESERVE_LIST" 2>/dev/null || true
 
   rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" "$CUSTOM_LIST_FILE" 2>/dev/null || true
 
