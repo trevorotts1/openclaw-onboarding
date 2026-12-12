@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# final-bc1-proof-snapshot (BC1): the roll runs consolidation-proof.py
+# snapshot BEFORE the convert step, idempotently, and a snapshot failure
+# blocks the convert with an honest record word instead of converting into
+# a box whose verify can never run (verify reads UNREAD rc=2 with no
+# --before snapshot).
+#
+# Sources the REAL oc_convert_core_company + _oc_proof_* helpers out of the
+# checkout's update-skills.sh and drives them with a scripted converter and
+# a scripted consolidation-proof.py. No real box, no gateway, no network.
+#
+# Fails on pre-BC1 main: no _oc_proof_snapshot_before_convert exists, no
+# state-snapshots file is written, and a missing proof script never blocks
+# the convert.
+set -u
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+US="${US_OVERRIDE:-$REPO/update-skills.sh}"
+T="$(mktemp -d "${TMPDIR:-/tmp}/bc1-proof-snapshot.XXXXXX")" || { echo "FAIL no temp dir"; exit 1; }
+cleanup() { [ -n "$T" ] && [ -d "$T" ] && rm -rf "$T"; }
+trap cleanup EXIT
+fail=0
+ok() { echo "PASS $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+
+extract_block() {
+  awk -v b="$1" -v e="$2" 'index($0, b) == 1 { f = 1 } f { print } f && index($0, e) == 1 { exit }' "$US"
+}
+extract_fn() {
+  awk -v n="$1" 'index($0, n "() {") == 1 { f = 1 } f { print } f && /^\}$/ { exit }' "$US"
+}
+
+mkdir -p "$T/skills/23-ai-workforce-blueprint/scripts" "$T/skills/scripts" "$T/bin" "$T/box/logs" "$T/home" "$T/tmp"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/openclaw"
+chmod +x "$T/bin/openclaw"
+
+# Scripted converter: plan says work; --apply records the call.
+cat > "$T/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py" <<'EOF'
+#!/usr/bin/env python3
+import os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write("convert " + " ".join(sys.argv[1:]) + "\n")
+if "--apply" in sys.argv:
+    print("core-convert: STATUS=consolidated live=10 expected=10 added=0 retired=0 kept=0 reason=-")
+    raise SystemExit(0)
+print("core-convert: STATUS=work live=54 expected=10 added=0 retired=0 kept=0 reason=-")
+raise SystemExit(1)
+EOF
+chmod +x "$T/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py"
+
+# Scripted consolidation-proof.py: snapshot writes a valid proof file and
+# appends to the same log so ordering vs convert --apply is observable.
+# PROOF_FAIL_RC=1 makes snapshot exit 1 without writing.
+cat > "$T/skills/scripts/consolidation-proof.py" <<'EOF'
+#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write("proof " + " ".join(sys.argv[1:]) + "\n")
+if os.environ.get("PROOF_FAIL_RC"):
+    print("snapshot failed (scripted)", file=sys.stderr)
+    raise SystemExit(int(os.environ["PROOF_FAIL_RC"]))
+out = sys.argv[sys.argv.index("--out") + 1]
+with open(out, "w") as fh:
+    json.dump({"tool": "consolidation-proof", "version": 1, "mode": "snapshot"}, fh)
+print("consolidation-proof: snapshot written to " + out)
+raise SystemExit(0)
+EOF
+chmod +x "$T/skills/scripts/consolidation-proof.py"
+
+TODAY="$(date -u +%Y%m%d)"
+SNAP="$T/box/state-snapshots/consolidation-before-$TODAY.json"
+
+run_convert() {
+  # rest = KEY=VAL env for the run
+  { echo 'set -u'
+    echo '_OC_RUN_RECORD_STARTED_AT=""; _OC_RUN_RECORD_ARMED=1'
+    extract_block '#=== BEGIN ONB-RUNRECORD ===' '#=== END ONB-RUNRECORD ==='
+    extract_fn _oc_cc_field
+    extract_fn _oc_proof_valid
+    extract_fn _oc_proof_snapshot_before_convert
+    extract_fn oc_convert_core_company
+    echo 'oc_convert_core_company convert'
+    echo 'oc_run_record_write running ""'
+    echo 'oc_run_record_write finished 0'
+  } > "$T/step.sh"
+  rm -f "$T/box/logs/.update-warnings-"* 2>/dev/null || true
+  rm -f "$T/skills/.onboarding-last-run.json"
+  env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" \
+    SKILLS_DIR="$T/skills" OC_CONFIG="$T/box" LOG_FILE="$T/roll.log" \
+    OC_CORE_COMPANY=full FAKE_LOG="$T/fake.log" \
+    "$@" bash "$T/step.sh" 2>&1
+}
+
+record_word() {
+  python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    rec = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    raise SystemExit(0)
+print((rec.get("coreCompany") or {}).get("status") or "")
+PY
+}
+warn_word() {
+  python3 -I - "$T/skills/.onboarding-last-run.json" <<'PY'
+import json, sys
+try:
+    rec = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    raise SystemExit(0)
+for row in rec.get("warnings") or []:
+    if isinstance(row, dict) and row.get("step") == "core-company":
+        print(row.get("word") or "")
+        break
+PY
+}
+
+# ---- B1: missing snapshot -> created BEFORE convert --apply -----------------
+: > "$T/fake.log"
+rm -rf "$T/box/state-snapshots"
+OUT="$(run_convert)"
+if [ -f "$SNAP" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("tool")=="consolidation-proof" and d.get("mode")=="snapshot" else 1)' "$SNAP"; then
+  ok "B1a valid proof snapshot written at $SNAP"
+else
+  bad "B1a no valid proof snapshot at $SNAP (out: $(printf '%s' "$OUT" | tail -2 | tr '\n' ' '))"
+fi
+PROOF_LINE="$(grep -n '^proof snapshot' "$T/fake.log" 2>/dev/null | head -1 | cut -d: -f1)"
+APPLY_LINE="$(grep -n -- '--apply' "$T/fake.log" 2>/dev/null | head -1 | cut -d: -f1)"
+if [ -n "$PROOF_LINE" ] && [ -n "$APPLY_LINE" ] && [ "$PROOF_LINE" -lt "$APPLY_LINE" ]; then
+  ok "B1b snapshot ran before convert --apply (proof line $PROOF_LINE < apply line $APPLY_LINE)"
+else
+  bad "B1b ordering wrong (proof='${PROOF_LINE:-none}' apply='${APPLY_LINE:-none}'); log: $(tr '\n' ';' < "$T/fake.log")"
+fi
+
+# ---- B2: existing valid snapshot is kept, never overwritten -----------------
+printf '{"tool":"consolidation-proof","mode":"snapshot","marker":"KEEP-ME"}\n' > "$SNAP"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+if grep -q 'KEEP-ME' "$SNAP" && ! grep -q '^proof ' "$T/fake.log"; then
+  ok "B2 valid same-day snapshot kept verbatim, snapshot not re-run"
+else
+  bad "B2 valid snapshot was overwritten or re-taken: $(cat "$SNAP" 2>/dev/null | head -c 120)"
+fi
+
+# ---- B3: invalid existing snapshot is replaced ------------------------------
+printf '{"not":"a proof snapshot"}\n' > "$SNAP"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+if python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("tool")=="consolidation-proof" and d.get("mode")=="snapshot" else 1)' "$SNAP" \
+   && grep -q '^proof ' "$T/fake.log"; then
+  ok "B3 invalid same-day snapshot replaced by a fresh valid one"
+else
+  bad "B3 invalid snapshot not replaced: $(cat "$SNAP" 2>/dev/null | head -c 120)"
+fi
+
+# ---- B4: snapshot failure blocks convert, record names it -------------------
+rm -rf "$T/box/state-snapshots"
+: > "$T/fake.log"
+OUT="$(run_convert PROOF_FAIL_RC=1)"
+REC="$(record_word)"; WRN="$(warn_word)"
+if ! grep -q -- '--apply' "$T/fake.log" && [ "$REC" = "proof-snapshot-failed" ] && [ "$WRN" = "proof-snapshot-failed" ]; then
+  ok "B4 snapshot failure blocks convert --apply with proof-snapshot-failed in record + warning"
+else
+  bad "B4 failure swallowed (record='$REC' warning='$WRN' log: $(tr '\n' ';' < "$T/fake.log"))"
+fi
+
+# ---- B5: missing proof script blocks convert too -----------------------------
+mv "$T/skills/scripts/consolidation-proof.py" "$T/proof-off.py"
+rm -rf "$T/box/state-snapshots"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+REC="$(record_word)"
+mv "$T/proof-off.py" "$T/skills/scripts/consolidation-proof.py"
+if ! grep -q -- '--apply' "$T/fake.log" && [ "$REC" = "proof-snapshot-failed" ]; then
+  ok "B5 missing consolidation-proof.py blocks convert (never converts into an unverifiable box)"
+else
+  bad "B5 missing proof script still converted (record='$REC')"
+fi
+
+[ "$fail" -eq 0 ] && echo "PASS final-bc1-proof-snapshot" || echo "FAIL final-bc1-proof-snapshot"
+exit "$fail"
