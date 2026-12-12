@@ -3608,6 +3608,7 @@ def do_convert(box):
     receipt.setdefault("added", [])
     receipt.setdefault("retired", [])
     receipt["phase"] = "convert"
+    _was_completed = receipt.get("completed") is True
     receipt["completed"] = False
     # A17: the kept agents (the three kept by name, the operator desk) are a
     # fact about this conversion, not about the retire phase, so the one phase
@@ -3619,7 +3620,15 @@ def do_convert(box):
     # receipt (heads added or agents folded) keeps its before-proofs; a fresh
     # run recomputes them and starts files_moved empty, so only files THIS
     # run moves are accounted.
-    resumable = bool(receipt.get("added") or receipt.get("retired"))
+    # C3R: a completed receipt is finished, never resumable. Reusing its
+    # before-proof made Monique's second --apply fail "memory hash changed"
+    # whenever this run was not a pure no-op (a fold deferral kept the stale
+    # baseline, and drift since the finished run read as tamper). A finished
+    # box re-baselines at run start; in-run tamper still fails against it.
+    # ponytail: completed=True only; an incomplete killed run keeps its
+    # original before-proof for resume/rollback continuity.
+    resumable = bool(receipt.get("added") or receipt.get("retired")) \
+        and not _was_completed
     prefixes_before = receipt.get("memory_prefixes_before") if resumable else None
     if not resumable:
         prefixes_before = {}
