@@ -672,10 +672,6 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         loose = self.root / "governing-personas.md"
         self.assertTrue(loose.is_file() and not loose.is_symlink())
         self.assertEqual(loose.read_text(), "governs\n")
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestH9MergeDiffering(unittest.TestCase):
     """H9: --merge-differing zero-loss merge of differing old/new pairs."""
 
@@ -693,7 +689,7 @@ class TestH9MergeDiffering(unittest.TestCase):
         _write(new / "only-new.md", "new only\n")
         _write(new / "clash.md", "new version\n")
         _write(new / "roles" / "cmo.md", "new cmo\n")
-        os.symlink(pathlib.Path("..", "..", "marketing-growth", "marketing", "roles", "cmo.md"),
+        os.symlink(pathlib.Path("..", "..", "marketing-growth", "marketing", "roles", "alias.md"),
                    str(old / "roles" / "alias.md"))
         _write(new / "roles" / "alias.md", "new cmo\n")
         (old / "empty-old").mkdir(parents=True, exist_ok=True)
@@ -729,7 +725,7 @@ class TestH9MergeDiffering(unittest.TestCase):
         self.assertEqual(hashlib.sha256((new / "roles" / "cmo.md").read_bytes()).hexdigest(),
                          hashlib.sha256(b"new cmo\n").hexdigest())
         cmo_hash = hashlib.sha256(b"old cmo\n").hexdigest()
-        self.assertEqual((new / ("roles" / ("cmo.from-old-%s.md" % cmo_hash[:12]))).read_text(), "old cmo\n")
+        self.assertEqual((new / "roles" / ("cmo.from-old-%s.md" % cmo_hash[:12])).read_text(), "old cmo\n")
         self.assertEqual((new / "only-old.md").read_text(), "old only\n")
         self.assertEqual((new / "only-new.md").read_text(), "new only\n")
         self.assertEqual((new / "same.md").read_text(), "same\n")
@@ -763,3 +759,7 @@ class TestH9MergeDiffering(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertEqual((self.root / "marketing" / "only-old.md").read_text(), before)
         self.assertFalse((self.root / "marketing").is_symlink())
+
+
+if __name__ == "__main__":
+    unittest.main()
