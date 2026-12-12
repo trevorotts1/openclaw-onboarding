@@ -2932,8 +2932,9 @@ def do_convert(box):
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
-    done = (not failure and ok_memory and ok_verdict and jobs_ok and fold_supported
-            and ok_heads and bool(expected_now) and set(live_now) == expected_now)
+    done = (not failure and not pending and ok_memory and ok_verdict and jobs_ok
+            and fold_supported and ok_heads and bool(expected_now)
+            and set(live_now) == expected_now)
     if done:
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
@@ -2957,8 +2958,17 @@ def do_convert(box):
         reason = why_delete
     elif not jobs_ok:
         reason = "scheduled jobs unread"
+    elif not ok_heads:
+        # FINAL C3: name the heads proof that blocked the marker. The old
+        # fallthrough printed only "N live, N expected", hiding why a
+        # finished roster never consolidated (canary6 lines 326-328).
+        reason = "heads proof: %s" % (why_heads or "failed")
+    elif pending:
+        reason = pending
+    elif not expected_now:
+        reason = "planner has no expected_agents"
     else:
-        reason = pending or "%d live, %d expected" % (len(live_now), len(expected_now))
+        reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
     for agent_id, why in pending_detail:
         if agent_id:
