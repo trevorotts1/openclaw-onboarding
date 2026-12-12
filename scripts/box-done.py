@@ -8,6 +8,8 @@ missing stop condition: it asks the repository's own converter for the box's
 consolidation word and refuses DONE unless the box proves it.
 
     python3 -I scripts/box-done.py --root <box root> [--slug NAME] [--json]
+        [--roll-id ID] [--roll-dir DIR]
+        [--proof-output FILE] [--updater-receipt FILE]
 
 Last line of standard output, always::
 
@@ -17,15 +19,33 @@ Last line of standard output, always::
 
 Exit codes: 0 DONE, 1 NOT DONE, 2 UNREAD. UNREAD is never a pass.
 
-What counts as DONE
--------------------
+What counts as DONE (fix/blocker-b5-done-gate)
+---------------------------------------------
 * ``consolidated`` from the converter AND ``marker=core-v1`` AND
   ``phase=retired`` AND the live roster equals the planner's expected roster
   (an empty expected list is NOT a match: a planner that cannot name the
-  expected roster cannot prove anything).
+  expected roster cannot prove anything), AND the consolidation proof
+  verdict is ``CONSOLIDATED``, AND the updater receipt shows rc 0.
+  Both inputs are bound to the CURRENT roll: ``--roll-id ID`` (or
+  ``$FCR_BD_ROLL_ID``) is required on the consolidated path, or a
+  ``--roll-dir DIR`` whose basename is the roll id plus receipts named
+  for that roll. Explicit ``--proof-output`` / ``--updater-receipt``
+  paths (or ``$FCR_BD_PROOF_OUTPUT`` / ``$FCR_BD_UPDATER_RECEIPT``) for
+  the current roll win. Defaults read only inside the current roll: the
+  status file ``<root>/fleet-refresh/bfr/status-<roll>``, and the
+  per-roll proof output
+  ``<root>/state-snapshots/consolidation-proof-<roll>.txt`` (the legacy
+  ``consolidation-proof-output.txt`` is accepted only when its newest
+  verdict line names the current roll id). A stale file from another
+  roll, an unfinished status, a ``preflight_paused=yes`` status, or
+  ``updater_rc`` and ``rc`` that disagree or are not both 0 is NOT DONE
+  naming the input - never DONE. Without a current roll id the
+  consolidated path is NOT DONE (fail closed).
 * ``not-applicable`` ONLY when the box's build-state file exists, parses, and
   its ``interviewComplete`` is not ``true``. A box that says it finished its
   interview but has no departments tree is a fault, never "not applicable".
+  A not-applicable box needs no proof or updater receipt: there is nothing
+  consolidated to prove and no update was expected.
 * Everything else - ``work``, ``refused``, ``retire-pending``, ``failed``, a
   missing or unparseable ``STATUS=`` line, a converter that cannot be found -
   is NOT DONE. A converter that is absent or unreadable is UNREAD (exit 2).
@@ -49,6 +69,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CONVERT = Path(os.environ.get("FCR_BD_CONVERT")
                or HERE.parent / "23-ai-workforce-blueprint" / "scripts" / "core-company-convert.py")
+# B5 round1: proof+updater bound to the CURRENT roll. Env overrides keep
+# wrapper callers explicit; defaults read only inside the current roll.
+PROOF_OUTPUT_ENV = os.environ.get("FCR_BD_PROOF_OUTPUT") or ""
+UPDATER_RECEIPT_ENV = os.environ.get("FCR_BD_UPDATER_RECEIPT") or ""
+ROLL_ID_ENV = os.environ.get("FCR_BD_ROLL_ID") or ""
 STATUS_RE = re.compile(
     r"core-convert: STATUS=(?P<word>[a-z-]+) live=(?P<live>\d+) expected=(?P<expected>\d+)"
     r" added=(?P<added>\d+) retired=(?P<retired>\d+) kept=(?P<kept>\d+) reason=(?P<reason>.*)")
@@ -101,7 +126,169 @@ def run_converter(root):
     return out, None
 
 
-def decide(root, slug, as_json=False):
+def _in_roll_window(path, roll_id):
+    """Explicit receipt path belongs to the current roll when it names the
+    roll id, sits under a roll-id directory, or carries roll=<id>."""
+    if not roll_id:
+        return False
+    p = str(path)
+    if roll_id in p:
+        return True
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"(?:^|\s)roll=%s\b" % re.escape(roll_id), text))
+
+
+def proof_problem(root, proof_output=None, roll_id=None):
+    """None when the CURRENT roll's proof says CONSOLIDATED, else reason.
+
+    Reads the newest verify verdict line only - never bare presence.
+    Explicit paths must belong to the current roll; defaults read only
+    ``consolidation-proof-<roll>.txt`` (legacy shared file accepted only
+    when its verdict line names the roll id). Stale = NOT DONE.
+    """
+    roll_id = roll_id or ""
+    path = None
+    shown = None
+    explicit = bool(proof_output or PROOF_OUTPUT_ENV)
+    if proof_output:
+        path, shown = Path(proof_output), str(proof_output)
+    elif PROOF_OUTPUT_ENV:
+        path, shown = Path(PROOF_OUTPUT_ENV), PROOF_OUTPUT_ENV
+    else:
+        if not roll_id:
+            return ("consolidation proof missing (no current roll id; pass "
+                    "--roll-id/--roll-dir or FCR_BD_ROLL_ID, or --proof-output "
+                    "for the current roll)")
+        cand = Path(root) / "state-snapshots" / ("consolidation-proof-%s.txt" % roll_id)
+        if cand.is_file():
+            path, shown = cand, str(cand)
+        else:
+            legacy = (Path(root) / "state-snapshots"
+                      / "consolidation-proof-output.txt")
+            if legacy.is_file():
+                path, shown = legacy, str(legacy)
+    if path is None:
+        return ("consolidation proof missing (no proof output for roll %s; pass "
+                "--proof-output for the current roll or save verify output to "
+                "state-snapshots/consolidation-proof-%s.txt under the box root)"
+                % (roll_id or "?", roll_id or "?"))
+    if explicit and not _in_roll_window(path, roll_id):
+        return ("consolidation proof stale: %s is not for current roll %s"
+                % (shown, roll_id or "?"))
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "consolidation proof unreadable (%s)" % shown
+    verdict_lines = [ln.strip() for ln in text.splitlines()
+                     if ln.strip().startswith("CONSOLIDATION-PROOF:")]
+    if not verdict_lines:
+        return "consolidation proof has no verdict line (%s)" % shown
+    verdict = verdict_lines[-1]
+    if path.name == "consolidation-proof-output.txt" and roll_id \
+            and roll_id not in verdict:
+        return ("consolidation proof stale: %s verdict does not name current "
+                "roll %s (%s)" % (shown, roll_id, verdict))
+    if verdict.startswith("CONSOLIDATION-PROOF: CONSOLIDATED"):
+        return None
+    if verdict.startswith("CONSOLIDATION-PROOF: NOT CONSOLIDATED"):
+        return "consolidation proof NOT CONSOLIDATED (%s)" % verdict
+    if verdict.startswith("CONSOLIDATION-PROOF: UNREAD"):
+        return "consolidation proof UNREAD (%s)" % verdict
+    if verdict.startswith("CONSOLIDATION-PROOF: NOT APPLICABLE"):
+        return "consolidation proof NOT APPLICABLE (%s)" % verdict
+    return "consolidation proof unknown verdict (%s)" % verdict
+
+
+def updater_problem(root, updater_receipt=None, roll_id=None):
+    """None when the CURRENT roll's job finished with updater_rc==0 AND
+    rc==0 and no preflight pause, else the NOT DONE reason naming it.
+
+    Receipt shape is the bfr-roll box job status file
+    ``<root>/fleet-refresh/bfr/status-<roll>``. Explicit paths must
+    belong to the current roll. No newest-mtime fallback: a stale
+    finished job from an older roll never decides. JSON receipts
+    carrying ``updater_rc``/``rc`` are accepted too when bound to the
+    roll; both fields, when present, must agree and be 0.
+    """
+    roll_id = roll_id or ""
+    path = None
+    shown = None
+    explicit = bool(updater_receipt or UPDATER_RECEIPT_ENV)
+    if updater_receipt:
+        path, shown = Path(updater_receipt), str(updater_receipt)
+    elif UPDATER_RECEIPT_ENV:
+        path, shown = Path(UPDATER_RECEIPT_ENV), UPDATER_RECEIPT_ENV
+    else:
+        if not roll_id:
+            return ("updater receipt missing (no current roll id; pass "
+                    "--roll-id/--roll-dir or FCR_BD_ROLL_ID, or "
+                    "--updater-receipt for the current roll)")
+        cand = (Path(root) / "fleet-refresh" / "bfr"
+                / ("status-%s" % roll_id))
+        if cand.is_file():
+            path, shown = cand, str(cand)
+    if path is None:
+        return ("updater receipt missing (no status file for current roll "
+                "%s under fleet-refresh/bfr/status-%s; pass "
+                "--updater-receipt for the current roll)"
+                % (roll_id or "?", roll_id or "?"))
+    if explicit and not _in_roll_window(path, roll_id):
+        return ("updater receipt stale: %s is not for current roll %s"
+                % (shown, roll_id or "?"))
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "updater receipt unreadable (%s)" % shown
+    return _updater_rc_problem(text, shown)
+
+
+def _kv_rc_problem(text, shown):
+    """(updater_rc, rc) last values from key=value status, or JSON fields."""
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            u = data.get("updater_rc")
+            r = data.get("rc")
+            return (None if u is None else str(u),
+                    None if r is None else str(r))
+    u = r = None
+    for m in re.finditer(r"^updater_rc=(\S+)", text, re.M):
+        u = m.group(1)
+    for m in re.finditer(r"^rc=(\S+)", text, re.M):
+        r = m.group(1)
+    return u, r
+
+
+def _updater_rc_problem(text, shown):
+    if not re.search(r"^finished=", text, re.M):
+        return "updater receipt unfinished (no finished= in %s)" % shown
+    if re.search(r"^preflight_paused=yes\s*$", text, re.M):
+        return "updater preflight paused (%s)" % shown
+    u, r = _kv_rc_problem(text, shown)
+    if u is None and r is None:
+        return "updater receipt has no rc field (%s)" % shown
+    if u is not None and r is not None and u != r:
+        return ("updater rc disagree updater_rc=%s rc=%s (%s)"
+                % (u, r, shown))
+    bad = u if u is not None else r
+    if bad != "0":
+        return "updater rc=%s, not 0 (%s)" % (bad, shown)
+    return None
+
+
+def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
+           roll_id=None, roll_dir=None):
+    if not roll_id and roll_dir:
+        roll_id = Path(roll_dir).name or ""
+    if not roll_id:
+        roll_id = ROLL_ID_ENV or ""
     state, state_problem = read_state(root)
     out, unread = run_converter(root)
     if unread:
@@ -149,6 +336,26 @@ def decide(root, slug, as_json=False):
         if problems:
             return emit("NOT DONE", slug, problems, word=word, live=live,
                         expected=expected, as_json=as_json)
+        # B5: converter words alone were the false green. DONE also needs the
+        # proof verdict CONSOLIDATED and updater rc 0 - fail closed naming
+        # each missing or failing input. X2 latch semantics: completed=false
+        # / unreadable convert receipts still NOT DONE via the converter word
+        # above; a missing proof or updater receipt is never DONE either.
+        if not roll_id:
+            return emit("NOT DONE", slug,
+                        ["no current roll id (pass --roll-id/--roll-dir or "
+                         "FCR_BD_ROLL_ID; proof and updater receipts must "
+                         "belong to the current roll)"],
+                        word=word, live=live, expected=expected,
+                        as_json=as_json)
+        gate = proof_problem(root, proof_output, roll_id)
+        if gate:
+            return emit("NOT DONE", slug, [gate], word=word, live=live,
+                        expected=expected, as_json=as_json)
+        gate = updater_problem(root, updater_receipt, roll_id)
+        if gate:
+            return emit("NOT DONE", slug, [gate], word=word, live=live,
+                        expected=expected, as_json=as_json)
         return emit("DONE", slug, [], word=word, live=live, expected=expected,
                     as_json=as_json)
 
@@ -171,13 +378,34 @@ def main(argv=None):
     parser.add_argument("--root", required=True, help="the box root (holds openclaw.json)")
     parser.add_argument("--slug", help="the box's name for the printed line")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--roll-id",
+                        help="current roll id the proof and updater receipts "
+                             "must belong to (default: basename of "
+                             "--roll-dir, else $FCR_BD_ROLL_ID); required "
+                             "for DONE on a consolidated box")
+    parser.add_argument("--roll-dir",
+                        help="current roll folder; its basename is the roll "
+                             "id when --roll-id is absent")
+    parser.add_argument("--proof-output",
+                        help="saved consolidation-proof.py verify output file "
+                             "for the current roll (default: "
+                             "$FCR_BD_PROOF_OUTPUT or "
+                             "<root>/state-snapshots/consolidation-proof-<roll>.txt)")
+    parser.add_argument("--updater-receipt",
+                        help="roll job status file or JSON receipt with updater rc "
+                             "for the current roll (default: "
+                             "$FCR_BD_UPDATER_RECEIPT or "
+                             "<root>/fleet-refresh/bfr/status-<roll>)")
     args = parser.parse_args(argv)
     root = Path(args.root)
     slug = args.slug or root.name or "box"
     if not root.is_dir():
         return emit("UNREAD", slug, ["the box root is not a directory (%s)" % root],
                     as_json=args.json)
-    return decide(root, slug, as_json=args.json)
+    return decide(root, slug, as_json=args.json,
+                  proof_output=args.proof_output,
+                  updater_receipt=args.updater_receipt,
+                  roll_id=args.roll_id, roll_dir=args.roll_dir)
 
 
 if __name__ == "__main__":
