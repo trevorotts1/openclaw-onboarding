@@ -296,7 +296,7 @@ def build_box(root: Path, *, custom=("daily-briefings",), moves=0,
                           for i in range(assignments)])
         conn.commit()
         conn.close()
-        (cc / ".env.local").write_text("DATABASE_PATH=mission-control.db\nPORT=%d\n"
+        (cc / ".env.local").write_text("DATABASE_PATH=mission-control.db\nPORT=%d\nWEBHOOK_SECRET=fixture-secret\nMC_API_TOKEN=fixture-token\n"
                                        % FIXTURE_PORT, encoding="utf-8")
         skills = root_oc / "skills"
         skills.mkdir(exist_ok=True)
@@ -527,7 +527,9 @@ class TestOneFixturePerCheck(Base):
     def test_d4_workspace_without_a_group(self):
         built = self.box()
         conn = sqlite3.connect(str(self.tmp / "command-center" / "mission-control.db"))
-        conn.execute("insert into workspaces values ('wblank','',NULL)")
+        # NULL = never written = ungrouped (fail). '' explicitly = custom (pass,
+        # covered in roundc-c6-proof-reasons.test.py TestP3D4).
+        conn.execute("insert into workspaces values ('wblank',NULL,NULL)")
         conn.commit()
         conn.close()
         snap = self.tmp / "snap.json"
@@ -578,7 +580,7 @@ class TestOneFixturePerCheck(Base):
             except OSError:
                 time.sleep(0.05)
         env_file = self.tmp / "command-center" / ".env.local"
-        env_file.write_text("DATABASE_PATH=mission-control.db\nPORT=%d\n" % port,
+        env_file.write_text("DATABASE_PATH=mission-control.db\nPORT=%d\nWEBHOOK_SECRET=fixture-secret\nMC_API_TOKEN=fixture-token\n" % port,
                             encoding="utf-8")
         rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
                                            "--only", "departments"])
