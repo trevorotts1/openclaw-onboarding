@@ -1,5 +1,9 @@
 # Changelog — Skill 47 (Movie Producer / Automated Video Production)
 
+## v15.2.14 - 2026-12-11 - M5: Docker apt-offline is a skip-with-warning, not a failure
+
+- `skill47_render_libs_not_installable_here`: after the existing retries, a container-proven box (`/.dockerenv`, `/run/.containerenv`, or `/data/.openclaw`) whose `apt-get update` still fails is classified a platform limitation (render step skipped with a warning, Steps 4-8 still run, exit 78). Off-container, the identical apt failure stays an honest failure. Monique rerun4 item 3: `apt-get update offline in container` previously withheld `.wired` and failed the roll every pass.
+
 ## v15.2.6 - 2026-11-14 - PD-027 repair lane superseded PR #3420 (rebase onto main be80ff86d; no content change)
 
 - Version roll only: this branch rebases PD-027 PR #3420 onto current main. All ten PR commits were already present on main (byte-identical or main-newer), so the rebase contributes no content; Skill 47 is bumped to next patch per G3 (`skill-version.txt` + `SKILL.md` frontmatter) so the G3 guard passes on the rebased range. `kie_image.py` is byte-identical to main.

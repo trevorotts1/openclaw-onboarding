@@ -1,5 +1,5 @@
 #!/bin/sh
-# self-update.sh — v1.6.0
+# self-update.sh — v1.6.1
 #
 # The box's own self-update runner. Starts itself in a detached session, then
 # runs these steps IN THIS ORDER (Trevor, transcript L14):
@@ -351,6 +351,45 @@ mark_needs_restart() {  # reason
   NEEDS_RESTART=1
   ( umask 077; printf '%s\n' "${1:-unproven}" > "$REFRESH_DIR/needs_host_restart" ) 2>/dev/null || true
   log "health: needs_host_restart=1 (${1:-unproven})"
+}
+
+# M5 (rerun4 item 3): the marker is a debt ledger. When this run PROVES the
+# gateway healthy (/healthz 200) on a clean step, any marker stamped before
+# this run started is stale debt from an earlier pass: clear it so
+# status_write stops reporting needs_host_restart forever. A marker stamped
+# during THIS run (a real pending restart recorded by mark_needs_restart
+# after the last proof) is never cleared here. NEEDS_RESTART is reset only
+# when the file is actually gone.
+clear_stale_restart_marker() {  # proof: caller already measured /healthz 200
+  _csm_marker="$REFRESH_DIR/needs_host_restart"
+  [ -f "$_csm_marker" ] || return 0
+  _csm_stamp="$(sed -n 's/^stamped=//p' "$_csm_marker" 2>/dev/null | head -1)"
+  case "$_csm_stamp" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+      if [ "$_csm_stamp" \< "${STARTED:-}" ]; then
+        rm -f "$_csm_marker" 2>/dev/null && NEEDS_RESTART=0 || true
+        log "health: cleared stale needs_host_restart (stamped $_csm_stamp, before this run $STARTED); /healthz 200 proved"
+      else
+        log "health: needs_host_restart kept (stamped this run: $_csm_stamp) -- real pending restart"
+      fi
+      ;;
+    "")
+      # Legacy shape (bare reason line): mtime vs run start.
+      _csm_se="$(date -j -f '%Y-%m-%dT%H:%M:%SZ' "${STARTED:-}" +%s 2>/dev/null || date -d "${STARTED:-}" +%s 2>/dev/null || echo 0)"
+      _csm_me="$(stat -f %m "$_csm_marker" 2>/dev/null || stat -c %Y "$_csm_marker" 2>/dev/null || echo 0)"
+      case "$_csm_se" in ''|*[!0-9]*) _csm_se=0 ;; esac
+      case "$_csm_me" in ''|*[!0-9]*) _csm_me=0 ;; esac
+      if [ "$_csm_se" -gt 0 ] && [ "$_csm_me" -lt "$_csm_se" ]; then
+        rm -f "$_csm_marker" 2>/dev/null && NEEDS_RESTART=0 || true
+        log "health: cleared stale needs_host_restart (mtime predates this run $STARTED); /healthz 200 proved"
+      else
+        log "health: needs_host_restart kept (stamped this run or run start unreadable; STARTED=${STARTED:-}) -- never clear on doubt"
+      fi
+      ;;
+    *)
+      log "health: needs_host_restart kept (unparsable stamp '$_csm_stamp') -- never clear on doubt"
+      ;;
+  esac
 }
 
 record_rollback() {  # step restored_version healthz_rc
@@ -1937,6 +1976,14 @@ else
 fi
 
 # ══ done ═════════════════════════════════════════════════════════════════════
+
+# M5: a clean run that proves the gateway healthy pays stale marker debt
+# before finish() recomputes NEEDS_RESTART from the file. Only on the
+# success path: a failed run keeps every marker it (or an earlier pass)
+# owes, exactly as before.
+if [ -z "$FIRST_FAIL" ] && [ "$ROLLED_BACK" = 0 ] && healthz_ok; then
+  clear_stale_restart_marker
+fi
 
 if [ -n "$FIRST_FAIL" ]; then
   finish "$FIRST_FAIL" "done" "$STUCK_NOTE"
