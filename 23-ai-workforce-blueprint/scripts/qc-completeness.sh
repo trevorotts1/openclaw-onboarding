@@ -601,6 +601,36 @@ if DEPARTMENTS_JSON.is_file():
 # in addition to the _-prefixed and dot-prefixed meta dirs already excluded, and
 # skip non-directory entries (files are never departments).
 _BAK_DIR_RE = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)
+# FINAL-A4: non-specialty fragments are NOT departments. Consolidation writes
+# identity-archive/ (PRESERVED.*.md only, no roles/sops) under every container
+# and role; WF-11 layout enumeration surfaces each container copy as a fake
+# specialty named "identity-archive" with role_count=0 -> FAIL (11 rows on the
+# Mac canary6 snapshot, exit 3). Same class: a specialty-named folder under the
+# WRONG container holding only roles/sops fragments (e.g.
+# leadership-planning/Presentations/sops/*.md, operations-delivery/
+# Fleet-Operations-and-Rescue/roles/*.md) while the real specialty lives under
+# its home container. Exclude by structure, never by name alone:
+#   * name is identity-archive (case-insensitive), OR
+#   * folder holds no role folder (how-to.md/IDENTITY.md subdir) AND no
+#     substantive custom-shape content, AND another folder with the same
+#     basename exists elsewhere in the enumerated set (duplicate stub).
+# A genuine shipped specialty with role folders is never excluded; a genuine
+# incomplete specialty (role folders present but thin, or expected>0 from the
+# library index with no duplicate) still enters and still FAILs below.
+_NON_SPECIALTY_NAMES = {"identity-archive"}
+def _has_role_folder(d):
+    try:
+        return any(c.is_dir() and ((c / "how-to.md").is_file() or (c / "IDENTITY.md").is_file())
+                   for c in d.iterdir())
+    except OSError:
+        return False
+def _has_substantive_custom(d):
+    for sub in (d / "roles", d / "sops"):
+        if sub.is_dir():
+            for f in sub.glob("*.md"):
+                if sop_is_substantive(f):
+                    return True
+    return False
 on_disk_depts = []
 # WF-11: enumerate SPECIALTY folders, not raw top-level dirs. department_layout.py
 # returns the same specialties for the flat tree (departments/<specialty>) and the
@@ -632,6 +662,25 @@ else:
             emit(f"[qc] skipping backup/snapshot dir (not a department): {d.name}")
             continue
         on_disk_depts.append(d)
+
+# FINAL-A4 filter: drop identity-archive fragments and duplicate stub
+# specialties (same basename as a real specialty elsewhere, no role folder,
+# no substantive custom content). Genuine incomplete shipped specialties
+# (role folders present, or unique basename) pass through and still FAIL.
+_name_counts = {}
+for _d in on_disk_depts:
+    _name_counts[_d.name] = _name_counts.get(_d.name, 0) + 1
+_filtered_depts = []
+for _d in on_disk_depts:
+    _no_roles = not _has_role_folder(_d)
+    _is_fragment = _d.name.lower() in _NON_SPECIALTY_NAMES and _no_roles
+    _is_dup_stub = (_name_counts.get(_d.name, 0) > 1 and _no_roles
+                    and not _has_substantive_custom(_d))
+    if _is_fragment or _is_dup_stub:
+        emit(f"[qc] skipping non-specialty fragment (FINAL-A4): {_d}")
+        continue
+    _filtered_depts.append(_d)
+on_disk_depts = _filtered_depts
 
 # Per-dept analysis
 dept_reports = []
