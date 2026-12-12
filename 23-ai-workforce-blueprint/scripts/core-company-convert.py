@@ -844,14 +844,28 @@ def _ensure_ceo(cfg, state=None):
 
 # ─── proofs ────────────────────────────────────────────────────────────────
 def _run(args, timeout=120, env_extra=None):
+    """(returncode, stdout, stderr); stderr stays separate.
+
+    C13: the /data box CLI prints a ``Retrying with ... (cached OpenClaw
+    runtime; recommended security patch)`` line on stderr before the JSON
+    on stdout. Merging the streams (the old return) poisoned every
+    ``json.loads(out)`` on those boxes, so ``cron list --json`` read as
+    ``scheduled jobs unread`` even though the store resolved fine.
+    """
     try:
         env = dict(os.environ)
         env.update(env_extra or {})
         proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return 127, str(exc)
-    return proc.returncode, (proc.stdout or b"").decode(errors="replace") \
-        + (proc.stderr or b"").decode(errors="replace")
+        return 127, "", str(exc)
+    return proc.returncode, (proc.stdout or b"").decode(errors="replace"), \
+        (proc.stderr or b"").decode(errors="replace")
+
+
+def _run_text(args, timeout=120, env_extra=None):
+    """(returncode, combined text) for callers that parse prose, not JSON."""
+    code, out, err = _run(args, timeout=timeout, env_extra=env_extra)
+    return code, out + err if out else err
 
 
 def _openclaw():
@@ -1212,7 +1226,7 @@ def _proof_gateway_health(box, state):
     exe = _openclaw()
     if not exe:
         return False, "openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "health"])
+    code, out = _run_text([exe, "gateway", "call", "health"])
     return code == 0, (out or "gateway health")[-300:]
 
 
@@ -1270,13 +1284,13 @@ def _cc_head_ok(checkout, head):
     git = shutil.which("git")
     if not git:
         return True, ""
-    code, out = _run([git, "-C", str(checkout), "rev-parse", "HEAD"], timeout=30)
+    code, out = _run_text([git, "-C", str(checkout), "rev-parse", "HEAD"], timeout=30)
     if code != 0:
         return True, ""
     current = (out or "").strip()
     if not current or current == head or current.startswith(head[:12]):
         return True, ""
-    code, _out = _run([git, "-C", str(checkout), "merge-base", "--is-ancestor",
+    code, _out = _run_text([git, "-C", str(checkout), "merge-base", "--is-ancestor",
                        head, current], timeout=30)
     if code == 0:
         return True, ""
@@ -1305,17 +1319,17 @@ def _proof_agents_delete(box, state):
     exe = _openclaw()
     if not exe:
         return False, "unsupported: openclaw-unavailable"
-    code, out = _run([exe, "gateway", "call", "agents.delete", "--params", "{}"],
+    code, out = _run_text([exe, "gateway", "call", "agents.delete", "--params", "{}"],
                      timeout=30)
     low = (out or "").lower()
     if "invalid agents.delete params" in low or "required property 'agentid'" in low:
         return True, "agents.delete offered by the installed build"
     if "unknown method" in low or "not found: method" in low:
         return False, "unsupported: installed build lists no agents.delete method"
-    code, _out = _run([exe, "agents", "delete", "--help"], timeout=30)
+    code, _out = _run_text([exe, "agents", "delete", "--help"], timeout=30)
     if code == 0:
         return True, "agents delete offered by the installed build"
-    code, out = _run([exe, "gateway", "call", "--help"], timeout=30)
+    code, out = _run_text([exe, "gateway", "call", "--help"], timeout=30)
     text = (out or "").lower()
     if "agents.delete" in text:
         return True, "agents.delete offered by the installed build"
@@ -1345,7 +1359,7 @@ def _session_last_activity():
     exe = _openclaw()
     if not exe:
         return None
-    code, out = _run([exe, "sessions", "list", "--json"])
+    code, out, _err = _run([exe, "sessions", "list", "--json"])
     if code != 0:
         return None
     try:
@@ -1585,7 +1599,7 @@ def gateway_delete(agent_id):
     # The real gateway schema is closedObject({agentId, deleteFiles?}) and
     # defaults deleteFiles to TRUE; "id" is rejected and files would be
     # purged. Always send agentId and deleteFiles:false (files are kept).
-    code, out = _run([exe, "gateway", "call", "agents.delete", "--params",
+    code, out = _run_text([exe, "gateway", "call", "agents.delete", "--params",
                       json.dumps({"agentId": agent_id, "deleteFiles": False})],
                      timeout=DELETE_TIMEOUT_SECONDS)
     if code == 0:
@@ -1621,7 +1635,7 @@ def _gateway_agents():
     exe = _openclaw()
     if not exe:
         return None
-    code, out = _run([exe, "agents", "list", "--json"], timeout=30)
+    code, out, _err = _run([exe, "agents", "list", "--json"], timeout=30)
     if code != 0:
         return None
     try:
@@ -1677,6 +1691,12 @@ def _cron_list(box=None):
     state DB under the box root (``_cron_jobs_from_db``) — the /data store
     the gateway itself uses. Either source readable is a read; neither is
     ``scheduled jobs unread``.
+
+    C13: JSON is parsed from stdout only (``_run`` keeps stderr separate),
+    because the /data CLI prints its cached-runtime retry line on stderr
+    before the payload. Layout resolution stays ``resolve_root`` (explicit
+    ``--root``, ``OPENCLAW_ROOT``, ``/data/.openclaw``, else
+    ``~/.openclaw``); a store found at neither layout is an honest fail.
     """
     exe = _openclaw()
     env = _cron_env(box)
@@ -1688,7 +1708,7 @@ def _cron_list(box=None):
             if offset:
                 argv += ["--offset", str(offset)]
             # page 0 has no --offset: the installed build's first page is the default.
-            code, out = _run(argv, timeout=30, env_extra=env)
+            code, out, _err = _run(argv, timeout=30, env_extra=env)
             if code != 0:
                 ok = False
                 break
@@ -1757,7 +1777,7 @@ def _cron_repoint(job_id, head_id, box=None):
     exe = _openclaw()
     env = _cron_env(box)
     if exe:
-        code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30,
+        code, helptext = _run_text([exe, "cron", "edit", "--help"], timeout=30,
                                env_extra=env)
         text = helptext or ""
         flag = None
@@ -1766,7 +1786,7 @@ def _cron_repoint(job_id, head_id, box=None):
                 flag = candidate
                 break
         if code == 0 and flag is not None:
-            code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
+            code, out = _run_text([exe, "cron", "edit", str(job_id), flag, str(head_id)],
                              timeout=30, env_extra=env)
             if code == 0:
                 return True, (out or "cron edit")[-200:]
@@ -1800,7 +1820,7 @@ def _cap_check(box, agents):
     # fact; the tool's own install step is what maintains the cap.
     for cand in (Path(box.root) / "scripts" / "oc-sqlite-store-cap.py",):
         if cand.is_file():
-            code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
+            code, out = _run_text([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
             if code == 10:
                 return False, "database limit"
