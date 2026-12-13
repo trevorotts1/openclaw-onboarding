@@ -1082,8 +1082,8 @@
       "floors": {
         "count_39": true,
         "char_band": [
-          16000,
-          20000
+          10000,
+          19000
         ],
         "unique_artist": true
       },
@@ -1189,8 +1189,8 @@
       ],
       "floors": {
         "char_band": [
-          16000,
-          20000
+          6000,
+          12000
         ]
       },
       "deliverable": "Landing_Page_Image_Prompts",

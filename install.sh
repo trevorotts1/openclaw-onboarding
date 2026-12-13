@@ -26,7 +26,7 @@
 #  because VPS container re-exec uses conditional commands that may fail.
 # ============================================================
 
-ONBOARDING_VERSION="v28.0.3"
+ONBOARDING_VERSION="v28.0.4"
 
 # ----------------------------------------------------------
 # Platform detection + bootstrap (MUST run before set -euo pipefail)
@@ -1375,13 +1375,24 @@ PYEOF
     # RESCUE_RANGERS_WEBHOOK_URL / RESCUE_RANGERS_HELP_CHAT_ID / PODBEAN_*).
     # Empty => escalations post unauthenticated; the box picks the secret up on
     # its next install/update once the operator's env carries it.
+    # B5 (2026-12-13): on a client box the values may already live in the box's own
+    # secrets/.env (seeded by an earlier run/roll). Read them from there before
+    # declaring them missing. Never print the value.
+    if [ -z "${RESCUE_RANGERS_WEBHOOK_SECRET:-}" ] && [ -f "$OC_SECRETS_ENV" ]; then
+        RESCUE_RANGERS_WEBHOOK_SECRET="$(grep -E '^RESCUE_RANGERS_WEBHOOK_SECRET=' "$OC_SECRETS_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+        export RESCUE_RANGERS_WEBHOOK_SECRET
+    fi
+    if [ -z "${RESCUE_RANGERS_HELP_CHAT_ID:-}" ] && [ -f "$OC_SECRETS_ENV" ]; then
+        RESCUE_RANGERS_HELP_CHAT_ID="$(grep -E '^RESCUE_RANGERS_HELP_CHAT_ID=' "$OC_SECRETS_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+        export RESCUE_RANGERS_HELP_CHAT_ID
+    fi
     if [ -n "${RESCUE_RANGERS_WEBHOOK_SECRET:-}" ]; then
         _shared_write_env    "RESCUE_RANGERS_WEBHOOK_SECRET" "$RESCUE_RANGERS_WEBHOOK_SECRET"
         _shared_write_ocjson "RESCUE_RANGERS_WEBHOOK_SECRET" "$RESCUE_RANGERS_WEBHOOK_SECRET"
         success "Rescue Rangers webhook secret seeded (RESCUE_RANGERS_WEBHOOK_SECRET)"
         injected_count=$((injected_count + 1))
     else
-        warn "RESCUE_RANGERS_WEBHOOK_SECRET not in operator env — client agents on this box will POST without the auth header and the intake will refuse them with HTTP 403: this box cannot ask Rescue Rangers for help until the secret is seeded. Backfill with ~/clawd/fleet-heartbeat/scripts/propagate-rescue-webhook.sh."
+        warn "RESCUE_RANGERS_WEBHOOK_SECRET not in operator env — client agents on this box will POST without the auth header and the intake will refuse them with HTTP 403: this box cannot ask Rescue Rangers for help until the secret is seeded. Seed it on the operator box env (fleet propagate scripts are fleet-wide with no per-box option — do not run them for one box)."
     fi
 
     # Rescue Rangers escalation CHAT ID (operator Telegram GROUP). The Skill-6
@@ -1404,7 +1415,7 @@ PYEOF
             warn "RESCUE_RANGERS_HELP_CHAT_ID is set but is NOT an operator group id (^-100…) — refusing to seed it (the safety alarm must never DM a client or individual). Skill-6 alarms will stay silent on this box."
         fi
     else
-        warn "RESCUE_RANGERS_HELP_CHAT_ID not in operator env — Skill-6 safety alarms (breaker trip + reaper leak tripwire) will stay SILENT on this box (no client fallback). Backfill with ~/clawd/fleet-heartbeat/scripts/propagate-rescue-chat-id.sh."
+        warn "RESCUE_RANGERS_HELP_CHAT_ID not in operator env — Skill-6 safety alarms (breaker trip + reaper leak tripwire) will stay SILENT on this box (no client fallback). Seed it on the operator box env (fleet propagate scripts are fleet-wide with no per-box option — do not run them for one box)."
     fi
 
     # ── BOX-LEVEL HEADLESS PIN (v14.1.4) ─────────────────────────────────────
@@ -1664,8 +1675,8 @@ looks_like_real_key() {
                 if printf '%s' "$val" | grep -qE '^sk-[a-f0-9]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
             OLLAMA_API_KEY)
-                # Ollama Cloud tokens are typically long alphanumeric, no fixed prefix
-                if printf '%s' "$val" | grep -qE '^[A-Za-z0-9]{32,}$'; then
+                # Ollama Cloud tokens: current keys carry sk-ollama- prefix (live-verified format); bare alnum accepted too
+                if printf '%s' "$val" | grep -qE '^(sk-ollama-)?[A-Za-z0-9_-]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
             KIE_API_KEY)
                 # KIE.ai tokens — verify shape varies; accept 24+ alphanumeric
@@ -1939,7 +1950,7 @@ PROVIDER_REGEX = {
     "FAL_API_KEY":               r"^[A-Za-z0-9_-]{8,}:[A-Za-z0-9_-]{20,}$",
     "ELEVENLABS_API_KEY":        r"^([a-f0-9]{32}|sk_[A-Za-z0-9_-]{32,})$",
     "DEEPSEEK_API_KEY":          r"^sk-[a-f0-9]{32,}$",
-    "OLLAMA_API_KEY":            r"^[A-Za-z0-9]{32,}$",
+    "OLLAMA_API_KEY":            r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$",
     "KIE_API_KEY":               r"^[A-Za-z0-9_-]{24,}$",
     "FISH_AUDIO_API_KEY":        r"^[A-Za-z0-9_-]{32,}$",
     "FISH_AUDIO_VOICE_ID":       r"^[a-z0-9_-]{8,}$",
@@ -3776,10 +3787,10 @@ note "Configuring canonical sub-agent + bootstrap settings (v9.7.8 spec)..."
 backup_config_file "$OCJSON"
 
 # Installed runtime version, for the agents.defaults.maxConcurrent decision below.
-_OC_RUNTIME_VERSION="$(openclaw --version 2>/dev/null | tr -d '\r' | head -n1 | tr -d '[:space:]' || true)"
+_OC_RUNTIME_VERSION="$(openclaw --version 2>/dev/null | tr -d '\r' | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
 
 python3 << PYEOF
-import json, os, sys
+import json, os, re, sys
 
 path = "$OCJSON"
 if not os.path.exists(path):
@@ -3846,12 +3857,12 @@ sub['maxConcurrent'] = cap_ceiling if (prev_concurrent is None or prev_concurren
 # capacity-monitor heal, and this must never clobber it.
 _oc_ver = "$_OC_RUNTIME_VERSION"
 def _ver_ge_9_5(v):
-    parts = (v or "").lstrip("vV").split(".")
-    try:
-        nums = [int(x) for x in parts[:3]]
-    except ValueError:
+    # B2 (2026-12-13): extract bare YYYY.M.D from raw --version text ("OpenClaw 2026.12.10 (0f68edc)")
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    if not m:
         return False
-    return len(nums) == 3 and tuple(nums) >= (2026, 9, 5)
+    nums = [int(x) for x in m.groups()]
+    return tuple(nums) >= (2026, 9, 5)
 if 'maxConcurrent' in defaults:
     print("  OK agents.defaults.maxConcurrent preserved at %s (explicit; 9.5's new default cannot move it)" % defaults['maxConcurrent'])
 elif _ver_ge_9_5(_oc_ver):
@@ -4379,6 +4390,36 @@ if [ "${OPENCLAW_LIPSYNC_DEPS_SOURCED:-0}" != "1" ] && [ -f "$ONBOARDING_DIR/sha
     export OPENCLAW_LIPSYNC_DEPS_SOURCED=1
 fi
 
+# Step 4.1 (B1, 2026-12-13): deferred power-resilience gate. platform/mac/bootstrap.sh
+# runs before extraction, so on the documented curl first run the library cannot
+# exist yet; it defers instead of skipping. Now that Step 4 has extracted the
+# package, run the real gate. Same fail-closed semantics as bootstrap: provision
+# aborts (78) when the box cannot boot unattended; update stays advisory.
+if [ "${OPENCLAW_POWER_GATE_DEFERRED:-0}" = "1" ] && [ "${OPENCLAW_PLATFORM:-}" = "mac" ]; then
+    _PR_LIB4="$ONBOARDING_DIR/platform/mac/power-resilience/lib-power-resilience.sh"
+    if [ -f "$_PR_LIB4" ]; then
+        # shellcheck source=/dev/null
+        . "$_PR_LIB4"
+        _PR_MODE4="${OPENCLAW_BOOTSTRAP_MODE:-provision}"
+        if ! pr_preflight_gate "$_PR_MODE4"; then
+            echo "[install] ABORTED at the deferred power-resilience gate (EX_CONFIG 78)." >&2
+            echo "[install] Nothing was installed. Fix the box and re-run." >&2
+            exit 78
+        fi
+        if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
+            pr_apply_pmset || echo "[install] WARNING: pmset policy not fully applied" >&2
+        else
+            echo "[install]          Run:  sudo pmset -a autorestart 1 sleep 0 disksleep 0 womp 1" >&2
+        fi
+        pr_check_ethernet
+        unset OPENCLAW_POWER_GATE_DEFERRED
+    else
+        echo "[install] ERROR: deferred power-resilience gate: library still missing at $_PR_LIB4 after extraction." >&2
+        echo "[install] Refusing to provision without the outage-survival gate." >&2
+        exit 78
+    fi
+fi
+
 # ----------------------------------------------------------
 # RETIRED-LIBRARY-FILE RECONCILE (2026-07-21) -- the ROOT-CAUSE surface.
 # The copy above is a MERGE into a PERSISTENT directory ($OC_CONFIG/onboarding,
@@ -4443,36 +4484,6 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
         *ARCHIVED*) note "Skipped (archived): $SKILL_NAME"; continue ;;
     esac
     
-    # >>> X11-GATE-BEGIN (S75-X11 release gate; tests/test_x11_install_gate.py)
-    # Skill 75 only. Default is warn-and-preserve: a missing
-    # s75.x11.backup-authorization/v1 record just logs, and every file the
-    # reviewed manifest targets (the gate's `preserve-list`) is set aside here
-    # and put back below wherever this release does not ship it -- the same
-    # contract update-skills.sh meets, so the gate's "kept, never deleted"
-    # sentence is true at both call sites. Only refuse mode (record present or
-    # S75_X11_GATE_MODE=refuse) can skip the skill.
-    _x11_keep=""
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
-        _x11_rc=0
-        _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
-        echo "$_x11_out" | tee -a "$LOG_FILE" || true
-        if [ "$_x11_rc" = "20" ]; then
-            warn "X11 gate REFUSED skill 75 install (refuse mode); $SKILLS_DIR/$SKILL_NAME left untouched"
-            continue
-        fi
-        if [ "$_x11_rc" != "0" ]; then
-            _x11_keep="$(mktemp -d "${TMPDIR:-$HOME}/oc-x11-install-keep.XXXXXX" 2>/dev/null || true)"
-            while IFS= read -r _x11_rel; do
-                [ -n "$_x11_rel" ] && [ -n "$_x11_keep" ] && [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-                  && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-                  || warn "X11 gate could not set aside $_x11_rel"
-            done <<X11EOF
-$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)
-X11EOF
-        fi
-    fi
-    # <<< X11-GATE-END
 
     mkdir -p "$SKILLS_DIR/$SKILL_NAME"
 
@@ -4494,29 +4505,18 @@ X11EOF
         esac
     done
 
-    # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
-    # Put back any manifest-targeted file this release does not ship. Mirrors
-    # update-skills.sh; the overlay copy above keeps such files already, so this
-    # is the explicit half of the contract and repairs a copy that dropped one.
-    if [ -n "${_x11_keep:-}" ]; then
-        (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
-            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
-            mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
-              && cp -p "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" \
-              && note "X11 gate kept manifest-targeted file the release does not ship: $_x11_rel"
-        done
-        rm -rf "$_x11_keep"
-        _x11_keep=""
-    fi
-    # <<< X11-GATE-RESTORE-END
 
-    # FIX 11.3: verify what was copied. Every post-copy verify.sh call in this
-    # file used to sit inside `|| true`, so a skill that landed incomplete was
-    # silent. Warn (never fail) on the same "continuing" rule update-skills.sh
-    # uses — an install must not stop over one skill's own check.
+    # FIX 11.3: verify what was copied. B4 (2026-12-13): this first pass runs
+    # BEFORE Steps 6.4/6.5/6.5c install Python/presentation deps, so dep-dependent
+    # verifies fail on every fresh box for a missing dependency, not a bad skill
+    # (measured: 19 fails first run, 7 on second run once deps existed). Record
+    # failures and RE-RUN them after the dependency steps (Step 5c below); only
+    # the second result is reported as real.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
-            || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        if ! bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1; then
+            _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
+            note "Skill $SKILL_NAME first-pass verify failed (before deps) — will re-verify after Steps 6.4/6.5"
+        fi
     fi
 
     add_to_list "installed" "$SKILL_NAME"
@@ -5360,10 +5360,17 @@ ensure_presentation_venv() {
         local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
-            if "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
+            # B6 (2026-12-13): probe each module by name so a failure says WHICH
+            # module failed (pytesseract import is pure-python; its tesseract
+            # binary is a separate runtime dep checked in Step 6.5/OCR section).
+            local _failed_mod="" _mod
+            for _mod in reportlab pptx pypdf pytesseract PIL; do
+                "$VENV_PY" -c "import $_mod" >/dev/null 2>&1 || _failed_mod="$_failed_mod $_mod"
+            done
+            if [ -z "$_failed_mod" ]; then
                 success "FIX 71: presentation venv populated — reportlab, pptx, pypdf, pytesseract import in $VENV_PY"
             else
-                warn "FIX 71: venv packages installed but the import check FAILED — see $LOG_FILE. Manual: $VENV_PY -c 'import reportlab, pptx, pypdf, pytesseract'"
+                warn "FIX 71: venv packages installed but the import check FAILED for module(s):$_failed_mod — see $LOG_FILE. Manual: $VENV_PY -c 'import reportlab, pptx, pypdf, pytesseract'"
             fi
         else
             warn "FIX 71: venv package install into $VENV_DIR failed (network/offline?), see $LOG_FILE. Manual: $VENV_PY -m pip install $_pkgs"
@@ -5446,6 +5453,29 @@ elif [ -x "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" ] && [ -d "$SKILLS_D
     bash "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" "$SKILLS_DIR/83-black-friday-launcher" >/dev/null 2>&1 || true
 fi
 unset _JSONSCHEMA_RC
+
+# Step 5c (B4, 2026-12-13): re-run the Step 5 first-pass verify failures NOW that
+# Steps 6.4/6.5/6.5c dependencies exist, and report only this real result.
+# A skill still failing here named its cause in its own output (captured to the
+# install log), never a bare first-pass alarm.
+if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
+    step "Step 5c: Re-verifying skills that failed first-pass verify (after dependency installs)"
+    _VERIFY_STILL_FAILED=""
+    for _vs in $_VERIFY_RETRY_LIST; do
+        if [ -f "$SKILLS_DIR/$_vs/verify.sh" ]; then
+            if bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1; then
+                success "Skill $_vs verify.sh PASS on re-verify (after deps)"
+            else
+                _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
+                warn "Skill $_vs failed its post-copy verify.sh even after dependency installs — review $SKILLS_DIR/$_vs (output in $LOG_FILE)"
+            fi
+        fi
+    done
+    if [ -n "$_VERIFY_STILL_FAILED" ]; then
+        warn "Step 5c: skills still failing verify after deps:$_VERIFY_STILL_FAILED"
+    fi
+    unset _VERIFY_RETRY_LIST _VERIFY_STILL_FAILED _vs
+fi
 
 if [ "$OPENCLAW_PLATFORM" = "vps" ]; then
     # ── VPS ARM ──────────────────────────────────────────────────────────────

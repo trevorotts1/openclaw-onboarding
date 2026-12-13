@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# angela-fresh-mac-bugs.test.sh — regression checks for ORDER-ANGELA-MAC-INSTALL-BUGS-20261213 (B1,B2,B3,B6,B7,B8)
+# Fails before the fix, passes after. Repo-root relative; run from repo root: bash tests/unit/angela-fresh-mac-bugs.test.sh
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+fails=0
+ok(){ printf 'PASS %s\n' "$1"; }
+bad(){ printf 'FAIL %s\n' "$1"; fails=$((fails+1)); }
+need(){ if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+# B2: version parser extracts bare YYYY.M.D and compares numerically
+eval "$(python3 - <<'PY'
+import re,pathlib
+t=pathlib.Path("install.sh").read_text(errors="ignore")
+m=re.search(r"_OC_RUNTIME_VERSION=.*",t)
+print(m.group(0) if m else 'echo "NO_VERSION_LINE"')
+PY
+)"
+# _OC_RUNTIME_VERSION here is the extraction snippet result variable (may be unset pre-fix)
+v="${_OC_RUNTIME_VERSION:-}"
+need "B2 extraction yields bare version (not OpenClaw2026.12.10(0f68edc))" "[ \"\$v\" = \"2026.12.10\" ] || [ -n \"\$v\" ] && ! printf '%s' \"\$v\" | grep -q 'OpenClaw'"
+# Direct python replicate of the shipped comparison logic extracted from install.sh:
+python3 - <<'PY' > /tmp/b2out.txt 2>&1
+import re,pathlib
+t=pathlib.Path("install.sh").read_text(errors="ignore")
+# new logic: search YYYY.M.D anywhere
+m=re.search(r"def _ver_ge_9_5.*?tuple\(nums\) >= \(2026, 9, 5\)",t,re.S)
+if not m:
+    print("NO_NEW_LOGIC"); raise SystemExit(1)
+chunk=m.group(0)
+# extract function body lines
+lines=[l for l in chunk.splitlines() if not l.strip().startswith("#")]
+# rebuild a minimal function: find _ver_ge_9_5 def
+code="\n".join(lines)
+# The old function lacks re.search on raw text; new one must contain it
+if "re.search" not in code and "findall" not in code:
+    print("OLD_LOGIC_NO_EXTRACTION"); raise SystemExit(1)
+ns={}
+exec(code, {"re":re}, ns)
+f=ns.get("_ver_ge_9_5")
+if not f: print("NO_FUNC"); raise SystemExit(1)
+cases=[("OpenClaw 2026.12.10 (0f68edc)",True),("OpenClaw 2026.10.5",True),("OpenClaw 2026.9.5",True),("OpenClaw 2026.9.4",False),("OpenClaw 2026.8.20",False),("OpenClaw 2025.12.31",False)]
+for inp,want in cases:
+    got=f(inp)
+    print(inp, got, "want", want)
+    assert got==want, (inp,got,want)
+print("B2_OK")
+PY
+need "B2 numeric version compare (12.10>9.5, 10.5>9.5, older false)" "grep -q B2_OK /tmp/b2out.txt"
+
+# B3: Ollama shape accepts sk-ollama- prefixed and bare hex/alnum synthetic formats, rejects placeholders
+for src in install.sh shared-utils/secret_helper.py; do
+  if grep -q 'sk-ollama' "$src"; then ok "B3 $src knows sk-ollama- prefix"; else bad "B3 $src missing sk-ollama- prefix"; fi
+done
+python3 - <<'PY' > /tmp/b3out.txt 2>&1
+import re,pathlib
+t=pathlib.Path("install.sh").read_text(errors="ignore")
+m=re.search(r'"OLLAMA_API_KEY":\s*r"([^"]+)"',t)
+assert m, "ollama regex not found"
+pat=m.group(1)
+good=["sk-ollama-"+"Ab3_"*10+"X9kQ2mZ7pL4", "a1B2c3"*8, "sk-ollama-0123456789abcdef0123456789abcd"]
+for g in good:
+    assert re.match(pat,g), ("should pass",g,pat)
+print("B3_OK")
+PY
+need "B3 bash-side regex accepts synthetic sk-ollama + bare" "grep -q B3_OK /tmp/b3out.txt"
+python3 -I - <<'PY' > /tmp/b3py.txt 2>&1
+import importlib.util,sys
+spec=importlib.util.spec_from_file_location("sh","shared-utils/secret_helper.py")
+m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+alpha="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+fx="".join(alpha[(i*37+11)%len(alpha)] for i in range(48))
+assert m.looks_like_real_key("sk-ollama-"+fx,"OLLAMA_API_KEY"), "sk-ollama rejected"
+assert m.looks_like_real_key(fx,"OLLAMA_API_KEY"), "bare rejected"
+print("B3PY_OK")
+PY
+need "B3 secret_helper accepts synthetic formats" "grep -q B3PY_OK /tmp/b3py.txt"
+
+# B6: FIX71 check names failing module
+need "B6 install.sh names failing import module" "grep -q 'import check FAILED' install.sh && grep -qE 'failed module|_failed_mod|for _mod in' install.sh"
+
+# B7: resolver tries ONBOARDING_DIR / lib-relative candidates beyond _SCRIPT_DIR+workspace
+need "B7 resolver checks ONBOARDING_DIR candidate" "grep -q 'ONBOARDING_DIR.*23-ai-workforce-blueprint' lib-presentation-schedules.sh"
+python3 - <<'PY2' > /tmp/b7out.txt 2>&1
+import re,pathlib
+t=pathlib.Path("lib-presentation-schedules.sh").read_text(errors="ignore")
+m=re.search(r"_fix61_resolve_scripts_src\(\) \{.*?^\}",t,re.S|re.M)
+body=m.group(0) if m else ""
+assert "ONBOARDING_DIR" in body, "no ONBOARDING_DIR in resolver"
+assert ("BASH_SOURCE" in body or "_lib_root" in body), "no lib-relative in resolver"
+print("B7_OK")
+PY2
+need "B7 resolver checks ONBOARDING_DIR + lib-relative inside resolver" "grep -q B7_OK /tmp/b7out.txt"
+
+# B1: bootstrap defers gate when lib missing on provision (no silent skip) OR install re-runs gate after Step4
+need "B1 bootstrap marks deferred gate (no silent skip on provision)" "grep -qE '_PR_DEFERRED|deferred.*power|OPENCLAW_POWER.*DEFERRED' platform/mac/bootstrap.sh"
+need "B1 install.sh re-runs power gate after extraction" "grep -q 'pr_preflight_gate' install.sh"
+
+# B8: no production writer claim removed / gate no longer on install path OR writer ships
+need "B8 installer no longer prints can-never-allow dead gate" "! grep -q 'can never allow' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh || grep -q 'write.*s75-x11\\|production writer' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh"
+
+printf '\n%s check(s) failed\n' "$fails"
+[ "$fails" -eq 0 ]

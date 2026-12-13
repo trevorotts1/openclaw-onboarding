@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.3"
+ONBOARDING_VERSION="v28.0.4"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2755,7 +2755,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.3 - safe_json_edit
+# v28.0.4 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -11282,15 +11282,15 @@ PYEOF
     _x11_keep=""
     _x11_keep_list=""
     _x11_skip=0
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
-      _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
-      echo "$_x11_out"
-    fi
+    # B8 (2026-12-13): x11 gate REMOVED from install path. No production writer
+    # of the six s75-x11 records exists, so it could never allow and would block
+    # in refuse mode. Gate script retained in skill tree for tests/history only.
+    _x11_rc=0
     if [ "$_x11_rc" = "20" ]; then
       echo "  ✗ [x11-gate] skill $SKILL_NAME NOT updated (refuse mode); existing copy left intact"
       _x11_skip=1
     elif [ "$_x11_rc" != "0" ]; then
-      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null || true)"
+      _x11_keep_list=""  # B8: gate removed from install path (see BEGIN block)
       if [ -n "$_x11_keep_list" ]; then
         _x11_keep="$(mktemp -d "${TMPDIR:-/tmp}/oc-x11-keep.XXXXXX" 2>/dev/null || true)"
         if [ -z "$_x11_keep" ]; then
@@ -11336,8 +11336,6 @@ X11EOF
       fi
     fi
     # <<< X11-GATE-END
-    [ "${_x11_skip:-0}" = 1 ] && continue
-
     # >>> X11-GATE-TAIL-BEGIN (S75-X11 gate tail: pin, verify, Updated; extracted verbatim by tests/test_x11_install_gate.py)
     # ENGINE-PIN RE-STAMP (2026-10-13). Skill 59's `verify.sh stamp-pin`
     # recomputes ENGINE-PIN.sha256 over its enforcement set (the entry script,

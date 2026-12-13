@@ -1,4 +1,7 @@
 #!/bin/bash
+# RETIRED from install path (B8, 2026-12-13): no production writer of the six
+# s75-x11 records exists; removed from install.sh/update-skills.sh call sites.
+# Retained for tests/history only; do not rewire without shipping the writer.
 # S75-X11 installer/updater call site. install.sh and update-skills.sh run this
 # for skill 75 BEFORE they touch the installed copy. It wraps release_gate_cli.py
 # (the merged manifest / tar-member / per-file-sha / deletion guard).
