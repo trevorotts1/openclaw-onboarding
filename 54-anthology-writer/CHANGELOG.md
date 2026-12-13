@@ -1,4 +1,12 @@
 # Changelog — Anthology Writer (Skill 54)
+## v2.0.10 - 2026-12-13 - version surfaces reconciled (manifest caught up to txv/SKILL.md)
+
+- ANTHOLOGY-MANIFEST.json skill_version v2.0.9 -> v2.0.10, in lockstep with skill-version.txt and SKILL.md (both already v2.0.10); version-consistency verify passes on all four surfaces. No behaviour change.
+
+## v2.0.9 - 2026-12-13 - version surfaces reconciled (changelog caught up to manifest)
+
+- Changelog head was v2.0.8 while manifest/skill-version/SKILL.md read v2.0.9; verify.sh version-consistency failed on every fresh install. Head entry added; no behaviour change.
+
 ## v2.0.8 - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.

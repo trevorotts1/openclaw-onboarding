@@ -5140,5 +5140,56 @@
     ]
    }
   }
+ },
+ {
+  "name": "angela-fresh-mac-guard",
+  "was": "angela-fresh-mac-guard.yml",
+  "script": "scripts/ci/fast-guards.d/angela-fresh-mac-guard.sh",
+  "python311": false,
+  "suite": "installer-and-pins",
+  "events": {
+   "push": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "install.sh",
+     "update-skills.sh",
+     "platform/mac/bootstrap.sh",
+     "lib-presentation-schedules.sh",
+     "scripts/apply-fleet-standards.sh",
+     "scripts/apply-routing-fix.sh",
+     "scripts/verify-routing.sh",
+     "shared-utils/secret_helper.py",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/interview-launch.py",
+     "tests/unit/angela-fresh-mac-bugs.test.sh",
+     "tests/unit/interview-launch.test.py",
+     "scripts/ci/fast-guards.json",
+     "scripts/ci/fast-guards.d/angela-fresh-mac-guard.sh"
+    ]
+   },
+   "pull_request": {
+    "branches": [
+     "main"
+    ],
+    "paths": [
+     "install.sh",
+     "update-skills.sh",
+     "platform/mac/bootstrap.sh",
+     "lib-presentation-schedules.sh",
+     "scripts/apply-fleet-standards.sh",
+     "scripts/apply-routing-fix.sh",
+     "scripts/verify-routing.sh",
+     "shared-utils/secret_helper.py",
+     "32-command-center-setup/scripts/run-full-install.sh",
+     "32-command-center-setup/scripts/interview-launch.py",
+     "tests/unit/angela-fresh-mac-bugs.test.sh",
+     "tests/unit/interview-launch.test.py",
+     "scripts/ci/fast-guards.json",
+     "scripts/ci/fast-guards.d/angela-fresh-mac-guard.sh"
+    ]
+   }
+  }
  }
 ]
