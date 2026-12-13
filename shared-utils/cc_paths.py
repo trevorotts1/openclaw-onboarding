@@ -145,11 +145,11 @@ def _default_db(cc: Path) -> Path | None:
     return None
 
 
-def _db_company(db: Path) -> str | None:
-    """The single company slug the database serves, or None when unreadable/absent.
+def _db_companies(db: Path) -> list[str] | None:
+    """All company slugs the database serves, or None when unreadable/absent.
 
-    Read-only. A database with zero or several company rows cannot prove ONE
-    company, so it returns None (undetermined), never a guess.
+    Read-only. None (undetermined) only for a genuinely unreadable DB;
+    an empty list is a readable DB serving no company.
     """
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
@@ -162,7 +162,32 @@ def _db_company(db: Path) -> str | None:
             con.close()
     except sqlite3.Error:
         return None
-    return slugs[0] if len(slugs) == 1 else None
+    return slugs
+
+
+def _db_company(db: Path) -> str | None:
+    slugs = _db_companies(db)
+    return slugs[0] if slugs is not None and len(slugs) == 1 else None
+
+
+def _cc_workspace(cc: Path | None) -> str | None:
+    """CC_WORKSPACE from env then the checkout's .env.local (real source, Z22 D3)."""
+    v = os.environ.get("CC_WORKSPACE", "").strip()
+    if v:
+        return v
+    if cc is not None:
+        try:
+            for line in (cc / ".env.local").read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].lstrip()
+                if line.startswith("CC_WORKSPACE="):
+                    value = line.split("=", 1)[1].strip().strip("'\"")
+                    if value:
+                        return value
+        except OSError:
+            pass
+    return None
 
 
 def _db_max_migration(db: Path) -> int | None:
@@ -342,10 +367,31 @@ def deployment(root: Path | None = None, cc: Path | None = None) -> dict:
     cc_path = Path(resolved["cc_dir"]) if resolved["cc_dir"] else None
     build = _build_state(root)
 
+    if state.get("state") == "absent" and not stated:
+        # Z22 D1: updater's own no-dashboard marker is authoritative absence.
+        status, why = "not-installed", "state=absent marker: intentionally absent Command Center"
+        return {
+            "status": status, "reason": why,
+            "client": _selected_company(root, None),
+            "installation": None, "workspace": _cc_workspace(None),
+            "database": None, "revision": resolved["cc_head"],
+            "db_max_migration": resolved["db_max_migration"],
+            "checkout_max_migration": resolved["checkout_max_migration"],
+            "stale_candidates": resolved["stale_candidates"],
+        }
     if stated and (cc_path is None or not Path(os.path.expanduser(stated)).is_dir()):
         status, why = "service-missing", (
             "skills/.command-center-state names %s but no such checkout exists" % stated
         )
+        return {
+            "status": status, "reason": why,
+            "client": _selected_company(root, None),
+            "installation": None, "workspace": _cc_workspace(None),
+            "database": None, "revision": resolved["cc_head"],
+            "db_max_migration": resolved["db_max_migration"],
+            "checkout_max_migration": resolved["checkout_max_migration"],
+            "stale_candidates": resolved["stale_candidates"],
+        }
     elif cc_path is None:
         # A box that never had a dashboard: its own outcome, checked BEFORE the
         # interview so an absent board is never mislabelled as an unfinished one.
@@ -357,12 +403,12 @@ def deployment(root: Path | None = None, cc: Path | None = None) -> dict:
     else:
         db = Path(resolved["cc_db_path"]) if resolved["cc_db_path"] else None
         wanted = _selected_company(root, cc_path)
-        served = _db_company(db) if db is not None else None
+        served_all = _db_companies(db) if db is not None else None
         if db is None:
             status, why = "service-missing", "checkout %s has no readable database" % cc_path
-        elif wanted and served and wanted != served:
+        elif wanted and served_all is not None and wanted not in served_all:
             status, why = "wrong-company", (
-                "database serves %r, the box selected %r" % (served, wanted)
+                "database serves %r, the box selected %r" % (served_all, wanted)
             )
         elif not stated:
             # No state file: the checkout came from candidate order, so a second
@@ -386,8 +432,8 @@ def deployment(root: Path | None = None, cc: Path | None = None) -> dict:
         "reason": why,
         "client": _selected_company(root, cc_path),
         "installation": str(cc_path) if cc_path is not None else None,
-        "workspace": state.get("workspace", "") or None,
-        "database": resolved["cc_db_path"],
+        "workspace": _cc_workspace(cc_path),
+        "database": None if status == "service-missing" else resolved["cc_db_path"],
         "revision": resolved["cc_head"],
         "db_max_migration": resolved["db_max_migration"],
         "checkout_max_migration": resolved["checkout_max_migration"],

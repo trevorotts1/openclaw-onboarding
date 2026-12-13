@@ -125,6 +125,16 @@ def _now_iso() -> str:
 def _find_db(explicit: str | None) -> str | None:
     if explicit:
         return explicit if Path(explicit).is_file() else None
+    # Z22 D5: state file naming a gone checkout / state=absent -> no legacy fallback.
+    _root = os.environ.get("OPENCLAW_ROOT") or ("/data/.openclaw" if Path("/data/.openclaw").is_dir() else str(Path.home() / ".openclaw"))
+    _sfile = Path(_root) / "skills" / ".command-center-state"
+    if _sfile.is_file():
+        _kv = {}
+        for _l in _sfile.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in _l:
+                _k,_v=_l.split("=",1); _kv[_k.strip()]=_v.strip()
+        if (_kv.get("state")=="absent" and not _kv.get("dir")) or (_kv.get("dir") and not Path(_kv["dir"]).is_dir()):
+            return None
     if _HAS_SHARED_RESOLVER:
         p = _shared_find_dashboard_db()
         if is_db_found(p):

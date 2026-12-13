@@ -216,6 +216,69 @@ class Deployment(unittest.TestCase):
         self.assertEqual(sorted(p for p in self.base.rglob("*.db")), before,
                          "the resolve must never create a database file")
 
+    def test_d8_state_absent_with_legacy_candidate_is_not_installed(self):
+        skills = self.root / "skills"; skills.mkdir(parents=True, exist_ok=True)
+        (skills / ".command-center-state").write_text("state=absent\ndir=\nhead=\nbranch=\nchecked_utc=x\n", encoding="utf-8")
+        legacy = make_checkout(self.home / "projects" / "command-center", ["001"])
+        ldb = make_db(legacy / "mission-control.db", ["001"])
+        con = sqlite3.connect(ldb); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','old-client')"); con.commit(); con.close()
+        (legacy / ".env.local").write_text("", encoding="utf-8")
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "not-installed", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIsNone(out["installation"], out)
+        self.assertIsNone(out["database"], out)
+
+    def test_d9_gone_checkout_with_legacy_installation_database_are_none(self):
+        write_state(self.root, self.base / "gone")
+        legacy = make_checkout(self.home / "projects" / "command-center", ["001"])
+        make_db(legacy / "mission-control.db", ["001"])
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "service-missing", out)
+        self.assertIsNone(out["installation"], out)
+        self.assertIsNone(out["database"], out)
+
+    def test_d10_multi_company_db_missing_selected_is_wrong_company(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        db = make_db(cc / "mission-control.db", ["001"])
+        con = sqlite3.connect(db); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','default')")
+        con.execute("INSERT INTO companies VALUES ('c2','other-co')"); con.commit(); con.close()
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "wrong-company", out)
+        self.assertNotEqual(rc, 0)
+
+    def test_d11_multi_company_db_containing_selected_is_current(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        db = make_db(cc / "mission-control.db", ["001"])
+        con = sqlite3.connect(db); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','acme')")
+        con.execute("INSERT INTO companies VALUES ('c2','other-co')"); con.commit(); con.close()
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "current", out)
+        self.assertEqual(rc, 0)
+
+    def test_d12_workspace_from_env_local(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        db = make_db(cc / "mission-control.db", ["001"])
+        con = sqlite3.connect(db); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','acme')"); con.commit(); con.close()
+        (cc / ".env.local").write_text("CC_WORKSPACE=ws-known\n", encoding="utf-8")
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True, companySlug="acme")
+        env = dict(self.env); env["CC_WORKSPACE"] = ""
+        cmd = [sys.executable, "-I", str(SCRIPT), "--deployment", "--json", "--root", str(self.root)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["workspace"], "ws-known", out)
+
     def test_d7_healthy_box_is_current(self):
         cc = make_checkout(self.base / "cc", ["001", "187"])
         db = make_db(cc / "mission-control.db", ["001", "187"])

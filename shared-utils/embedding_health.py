@@ -1000,11 +1000,22 @@ def resolve_cc_paths(
         Path.home() / "blackceo-command-center",
     ]
     cc_dir: Optional[Path] = None
-    for cand in ([Path(state["dir"])] if state.get("dir") else []) + \
-                ([Path(cc_dir_hint)] if cc_dir_hint else []) + legacy:
-        if cand.is_dir():
-            cc_dir = cand
-            break
+    # Z22 D5: a state file naming a gone checkout (or state=absent) is authoritative;
+    # never silently fall back to a legacy copy.
+    _state_names_gone = (state.get("state") == "absent" and not str(state.get("dir") or ""))
+    _stated_dir = str(state.get("dir") or "").strip()
+    if _stated_dir and not Path(_stated_dir).is_dir():
+        _state_names_gone = True
+    if not _state_names_gone:
+        for cand in ([Path(state["dir"])] if state.get("dir") else []) + \
+                    ([Path(cc_dir_hint)] if cc_dir_hint and not state else []) + legacy:
+            if cand.is_dir():
+                cc_dir = cand
+                break
+    elif cc_dir_hint and not state:
+        # legacy path taken only when no state file names anything (see above guard)
+        if Path(cc_dir_hint).is_dir():
+            cc_dir = Path(cc_dir_hint)
 
     db_candidates: list[Path] = []
     explicit = str(db_path_override or "").strip()
