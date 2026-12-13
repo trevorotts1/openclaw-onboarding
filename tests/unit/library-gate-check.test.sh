@@ -174,10 +174,10 @@ for mode in map none; do
 done
 unset WORKFORCE_DEPARTMENT_GROUPS
 
-# 14i. K10: legacy visible carry r1-carry inside a container (live Mac shape:
+# 14i. K10/P5: legacy carry inside a container (live Mac shape:
 #      ROSTER.md + dept-product-development/{how-to.md,IDENTITY.md,...}) must
 #      NOT count as a department; dot carry .r1-carry likewise.
-for carry_name in r1-carry .r1-carry; do
+for carry_name in r1-carry .r1-carry .r1-carry-orphan r1-carry-orphan; do
   gt_stub 0; export WORKFORCE_DEPARTMENT_GROUPS="$MAP"
   B="$T/carry-$carry_name"; build_ten_box "$B"
   mkdir -p "$B/departments/customer-success/$carry_name/dept-product-development"

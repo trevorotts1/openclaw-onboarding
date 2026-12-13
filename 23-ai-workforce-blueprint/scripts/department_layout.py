@@ -185,7 +185,7 @@ def iter_specialties(departments_dir):
         # (custom), never a container whose children are read as specialties.
         if entry.name in ids and entry.is_dir() and is_department_container(entry):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
-                if child.name.startswith(".") or child.name in ("r1-carry", "r1-carry-orphan"):
+                if child.name.startswith(".") or child.name in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
                     continue  # H5: dot folders are never specialties; carry store neither
                 if child.is_dir():  # follows a link to a real folder
                     if is_role_folder(child, child.name):
@@ -197,7 +197,7 @@ def iter_specialties(departments_dir):
             # folder. It is a custom specialty, never a container of specialties.
             offer("custom", entry.name, entry)
             continue
-        if entry.name in ("r1-carry", "r1-carry-orphan"):
+        if entry.name in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
             continue  # legacy carry alias link, never a specialty
         if entry.is_symlink():
             if entry.is_dir():

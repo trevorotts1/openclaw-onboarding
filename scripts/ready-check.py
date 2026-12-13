@@ -164,10 +164,30 @@ def walk(base, skip_dot=True):
         if real in seen: dirs[:] = []; continue
         seen.add(real); dirs[:] = sorted(d for d in dirs if not d.startswith(".")) if skip_dot else sorted(dirs)
         yield r, files
+CARRY_COMPONENTS = ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
 def excluded(rel):
-    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    # P5: legacy carry locations stay excluded (never snapshot scope),
+    # but the new home <workspace>/memory/r1-carry/** is NOT excluded:
+    # it is head-visible via extraPaths, so digests() counts it and a
+    # snapshot taken before migration still verifies after (files move
+    # legacy -> home; excluded legacy + counted home = zero loss read).
+    s = str(rel).replace("\\", "/")
+    parts = [p for p in s.split("/") if p]
+    low = [p.lower() for p in parts]
+    def _legacy_carry():
+        for i, p in enumerate(low):
+            if p in ("r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
+                return True
+            if p == "r1-carry":
+                # home shape: .../workspace/memory/r1-carry/<head>/...
+                if i >= 2 and low[i-2] == "workspace" and low[i-1] == "memory":
+                    continue
+                if len(low) >= 3 and low[-3:-1] == ["workspace", "memory"]:
+                    continue
+                return True
+        return False
     return (not parts or parts[-1] in SHARED or ".bak-unify" in "/".join(parts)
-            or any(p in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan") for p in parts)
+            or _legacy_carry()
             or parts[-1] in ("dispatcher-ready.json", ".lease.json", ".engine-intake.json")
             or ("runs" in parts and ("working" in parts or "workingset" in parts or "checkpoints" in parts)))
 def is_live_state(rel):
@@ -280,6 +300,17 @@ def digests(root, trees):
             for n in files:
                 p = Path(r) / n
                 if (n == "MEMORY.md" or "memory" in p.parts) and not excluded(str(p)) and not gen_index(p): add(p)
+    # P5 carry home: <root>/workspace/memory/** (r1-carry home included).
+    # Head-visible scope only -- legacy carry stays excluded above, so a
+    # pre-migration snapshot (legacy excluded) verifies SAFE-VISIBLE post-
+    # migration (home counted) with zero digest change when content equal.
+    home = root / "workspace" / "memory"
+    if home.is_dir():
+        for r, files in walk(home):
+            for n in files:
+                if not n.endswith((".md", ".json")): continue
+                p = Path(r) / n
+                if not excluded(str(p)) and not gen_index(p): add(p)
     return counts
 def custom_folders(trees):
     out = {}

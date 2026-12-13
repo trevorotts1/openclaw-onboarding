@@ -934,7 +934,7 @@ def _specialty_memory_paths(row):
                 continue
             if not child.is_dir():
                 continue
-            if child.name.startswith(".") or child.name in LEGACY_CARRY_DIR_NAMES:
+            if child.name.startswith(".") or child.name in LEGACY_CARRY_DIR_NAMES or child.name == CARRY_HOME_NAME:
                 continue  # carry store, never a specialty memory path
             if child.name == "memory":
                 out.append(str(child))
@@ -2376,6 +2376,18 @@ def _head_covered_hashes(box, head_id, receipt=None):
                     hashes.add(_sha(path))
                 except OSError:
                     pass
+    # P5: the carry home itself is head-visible cover (files there are
+    # registered in extraPaths, but a file whose registration was lost
+    # still counts as carried -- bytes present, never duplicated).
+    if head_id:
+        home = _carry_home(box, head_id)
+        if home.is_dir():
+            for path in home.rglob("*"):
+                if path.is_file() and not path.is_symlink():
+                    try:
+                        hashes.add(_sha(path))
+                    except OSError:
+                        pass
     entry = _entry(box.maybe_cfg(), head_id) if head_id else None
     if isinstance(entry, dict):
         mem = entry.get("memory") if isinstance(entry.get("memory"), dict) else {}
@@ -2450,112 +2462,141 @@ def _register_extra_path(box, head_id, dest):
 
 
 CARRY_DIR_NAME = ".r1-carry"
-LEGACY_CARRY_DIR_NAMES = ("r1-carry", "r1-carry-orphan")
-# ponytail: dot-dir carry is invisible to every department enumerator
-# (all skip dot names); upgrade = rename only if a scanner learns to
-# follow dot dirs into department detection.
+LEGACY_CARRY_DIR_NAMES = ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
+CARRY_HOME_NAME = "r1-carry"
+# ponytail: P5 home is <root>/workspace/memory/r1-carry/<head>/<id>/ --
+# outside the departments tree, so no department enumerator ever sees it
+# (layout yielded <head>/memory/r1-carry as a specialty; dot-dir was
+# invisible to memory search). Ceiling: memory search reaches it only
+# via per-file extraPaths registration, never a tree walk.
+# Upgrade: register the home dir itself once search supports dir extraPaths.
+
+def _carry_home(box, head_id=""):
+    """P5 carry home for *head_id*: <root>/workspace/memory/r1-carry/<head>/
+    (orphan store when no head). Outside the departments tree; never a
+    specialty. Caller asserts containment before writing."""
+    base = Path(box.root) / "workspace" / "memory" / CARRY_HOME_NAME
+    return base / str(head_id) if head_id else base / "orphan"
+
+def _carry_dst(box, head_id, agent_id, rel, orphan=False):
+    """New-home destination for one carried file. Legacy visible and
+    dot-dir sources both land here; the dot dir is drained, never written."""
+    if orphan or not head_id:
+        return _carry_home(box, "") / str(agent_id) / rel
+    return _carry_home(box, head_id) / str(agent_id) / rel
 
 
 def _carry_migration_pending(box):
-    """Read-only: True when a legacy visible carry dir still sits under a
-    live head workspace (r1-carry / r1-carry-orphan). Gates the updater
-    skip and consolidated_now so migration runs instead of skipping."""
+    """Read-only: True when a legacy carry dir still sits under a live
+    head workspace (r1-carry / r1-carry-orphan / .r1-carry / .r1-carry-orphan) or at the
+    workspace root (orphan store). P5: the dot-dir drains into the new
+    home like every other legacy name. Gates the updater skip and
+    consolidated_now so migration runs instead of skipping."""
     cfg = box.maybe_cfg()
+    seen_ws = []
     for hid in _live_ids(cfg):
         ws = _head_workspace(box, hid)
         if ws is None:
             continue
+        seen_ws.append(ws)
         for name in LEGACY_CARRY_DIR_NAMES:
-            if (ws / name).is_dir() and not (ws / name).is_symlink():
+            cand = ws / name
+            if cand.is_dir() and not cand.is_symlink() and any(cand.rglob("*")):
                 return True
+    ws0 = Path(box.root) / "workspace"
+    if ws0 not in seen_ws:
+        for name in LEGACY_CARRY_DIR_NAMES:
+            cand = ws0 / name
+            if cand.is_dir() and not cand.is_symlink() and any(cand.rglob("*")):
+                return True
+    link = Path(box.root) / "workspace" / "departments" / "r1-carry"
+    if link.is_symlink() and not link.exists():
+        return True
     return False
 
 
 def _migrate_legacy_carry(box):
-    """Move legacy <head-ws>/r1-carry/** into <head-ws>/.r1-carry/**.
-
-    Per file: copy, sha256-verify dest==src, register extraPath, then
-    unlink src. Dirs rmdir only when empty after moves. Symlinks and
-    unhashable files stay and keep the legacy dir. Idempotent: a run
-    with no legacy dir returns []. Returns records {src,dst,sha256,head}.
-    Raises Refused on any hash mismatch/copy failure remaining files.
-    Orphan legacy (head unknown) registers nothing. """
+    """Move every legacy carry file into the P5 home
+    <root>/workspace/memory/r1-carry/<head>/<rel> (orphan store when the
+    head is unknown). Sources, in order: each live head workspace's
+    r1-carry/**, r1-carry-orphan/**, .r1-carry/** and .r1-carry-orphan/**, then the
+    workspace-root leftovers under the same names. Per file: copy,
+    sha256-verify dest==src, register extraPath (headed sources only),
+    then unlink src. Dirs rmdir only when empty after moves; symlinks
+    and unhashable files stay and keep the legacy dir. Idempotent: a
+    run with no legacy files returns []. Records {src,dst,sha256,head}.
+    One file per digest per head: a legacy duplicate whose digest is
+    already in the new home is unlinked without a second copy, and its
+    record carries "deduped": True. Raises Refused on any hash
+    mismatch/copy failure; remaining files stay put (zero loss)."""
     records = []
     cfg = box.maybe_cfg()
-    for hid in _live_ids(cfg):
-        ws = _head_workspace(box, hid)
-        if ws is None:
-            continue
-        for legacy_name in LEGACY_CARRY_DIR_NAMES:
-            src_root = ws / legacy_name
-            if src_root.is_symlink() or not src_root.is_dir():
-                continue
-            new_name = ".r1-carry-orphan" if legacy_name == "r1-carry-orphan" else CARRY_DIR_NAME
-            dst_root = ws / new_name
-            files = sorted(p for p in src_root.rglob("*") if p.is_file() and not p.is_symlink())
-            for src in files:
-                rel = src.relative_to(src_root)
-                dst = dst_root / rel
-                if not _inside_root(box, dst):
-                    raise Refused("carry migration destination outside root %s -> %s" % (src, dst))
-                try:
-                    digest = _sha(src)
-                except OSError as exc:
-                    raise Refused("carry migration hash unreadable %s: %s" % (src, exc))
-                try:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    if not dst.exists():
-                        shutil.copyfile(str(src), str(dst))
-                    now = _sha(dst)
-                except OSError as exc:
-                    raise Refused("carry migration copy failed %s -> %s: %s" % (src, dst, exc))
-                if now.lower() != digest.lower():
-                    raise Refused("carry migration hash mismatch %s -> %s; refusing" % (src, dst))
-                if legacy_name == "r1-carry":
-                    _register_extra_path(box, hid, dst)
-                try:
-                    src.unlink()
-                except OSError as exc:
-                    raise Refused("carry migration unlink failed %s: %s" % (src, exc))
-                records.append({"src": str(src), "dst": str(dst), "sha256": digest, "head": hid})
-                print("%s migrated legacy carry %s -> %s" % (P, src, dst))
-            # rmdir empty-after-move only; anything left (symlink etc.) stays.
-            for d in sorted((p for p in src_root.rglob("*") if p.is_dir() and not p.is_symlink()),
-                            key=lambda p: len(str(p)), reverse=True):
-                try:
-                    d.rmdir()
-                except OSError:
-                    pass
-            try:
-                src_root.rmdir()
-            except OSError:
-                pass
-    # Orphan workspace-root legacy when no head claimed it: still migrate
-    # bytes out of the visible name so gates pass; nothing to register.
-    ws0 = Path(box.root) / "workspace"
-    for legacy_name in LEGACY_CARRY_DIR_NAMES:
-        src_root = ws0 / legacy_name
+    live = list(_live_ids(cfg))
+    # P5: also drain the dangling departments/r1-carry alias link (proof:
+    # symlink whose target is absent). Done here so every catch-up run
+    # that migrates carry also clears the link; logged in migrated_carry
+    # records as {"src": link, "dst": "", "sha256": "", "head": hid,
+    # "removed_dangling_symlink": target}. A live-target link is kept.
+    def _drain_link(link, hid):
+        try:
+            target = os.readlink(str(link))
+        except OSError:
+            target = ""
+        link.unlink()
+        rec = {"src": str(link), "dst": "", "sha256": "", "head": hid,
+               "removed_dangling_symlink": target}
+        records.append(rec)
+        print("%s removed dangling carry symlink %s -> %s" % (P, link, target))
+        return rec
+    def drain_tree(src_root, hid, register, orphan=False):
+        done = []
         if src_root.is_symlink() or not src_root.is_dir():
-            continue
-        new_name = ".r1-carry-orphan" if legacy_name == "r1-carry-orphan" else CARRY_DIR_NAME
-        dst_root = ws0 / new_name
-        for src in sorted(p for p in src_root.rglob("*") if p.is_file() and not p.is_symlink()):
+            return done
+        files = sorted(p for p in src_root.rglob("*")
+                       if p.is_file() and not p.is_symlink())
+        for src in files:
             rel = src.relative_to(src_root)
-            dst = dst_root / rel
+            # headed: home/<head>/<rel>; orphan names / no head: home/orphan/<rel>
+            # K10 orphan convention: r1-carry-orphan/.r1-carry-orphan files were
+            # carry for a head that no longer exists, so headed drain must not
+            # re-home them under a live head; they land in the orphan store.
+            if hid and not orphan:
+                dst = _carry_home(box, hid) / rel
+            else:
+                dst = _carry_home(box, "") / rel
             if not _inside_root(box, dst):
                 raise Refused("carry migration destination outside root %s -> %s" % (src, dst))
             try:
                 digest = _sha(src)
+            except OSError as exc:
+                raise Refused("carry migration hash unreadable %s: %s" % (src, exc))
+            deduped = False
+            try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                if not dst.exists():
+                if dst.is_file() and not dst.is_symlink():
+                    if _sha(dst).lower() == digest.lower():
+                        deduped = True
+                    else:
+                        raise Refused("carry migration destination conflict %s -> %s (different bytes); refusing" % (src, dst))
+                else:
                     shutil.copyfile(str(src), str(dst))
-                if _sha(dst).lower() != digest.lower():
-                    raise Refused("carry migration hash mismatch %s -> %s" % (src, dst))
+                    if _sha(dst).lower() != digest.lower():
+                        raise Refused("carry migration hash mismatch %s -> %s; refusing" % (src, dst))
+            except Refused:
+                raise
+            except OSError as exc:
+                raise Refused("carry migration copy failed %s -> %s: %s" % (src, dst, exc))
+            if register:
+                _register_extra_path(box, hid, dst)
+            try:
                 src.unlink()
             except OSError as exc:
-                raise Refused("carry migration failed %s: %s" % (src, exc))
-            records.append({"src": str(src), "dst": str(dst), "sha256": digest, "head": ""})
-            print("%s migrated legacy carry %s -> %s" % (P, src, dst))
+                raise Refused("carry migration unlink failed %s: %s" % (src, exc))
+            rec = {"src": str(src), "dst": str(dst), "sha256": digest, "head": hid}
+            if deduped:
+                rec["deduped"] = True
+            done.append(rec)
+            print("%s migrated legacy carry %s -> %s%s" % (P, src, dst, " (deduped)" if deduped else ""))
         for d in sorted((p for p in src_root.rglob("*") if p.is_dir() and not p.is_symlink()),
                         key=lambda p: len(str(p)), reverse=True):
             try:
@@ -2566,15 +2607,40 @@ def _migrate_legacy_carry(box):
             src_root.rmdir()
         except OSError:
             pass
+        return done
+    handled_root_links = False
+    for hid in live:
+        ws = _head_workspace(box, hid)
+        if ws is None:
+            continue
+        for legacy_name in LEGACY_CARRY_DIR_NAMES:
+            is_orphan_name = legacy_name in ("r1-carry-orphan", ".r1-carry-orphan")
+            records += drain_tree(ws / legacy_name, hid, not is_orphan_name, orphan=is_orphan_name)
+        # departments/r1-carry alias link under this workspace when the
+        # head workspace IS the departments tree root's child shape:
+        # <workspace>/departments/r1-carry (live Mac: workspace/departments/
+        # r1-carry -> technology-automation/r1-carry, target absent).
+        depts = Path(box.root) / "workspace" / "departments"
+        link = depts / "r1-carry"
+        if link.is_symlink() and not link.exists() and not handled_root_links:
+            records.append(_drain_link(link, hid))
+            handled_root_links = True
+    ws0 = Path(box.root) / "workspace"
+    for legacy_name in LEGACY_CARRY_DIR_NAMES:
+        records += drain_tree(ws0 / legacy_name, "", False, orphan=legacy_name in ("r1-carry-orphan", ".r1-carry-orphan"))
+    depts = Path(box.root) / "workspace" / "departments"
+    link = depts / "r1-carry"
+    if link.is_symlink() and not link.exists() and not handled_root_links:
+        records.append(_drain_link(link, live[0] if live else ""))
     return records
-
 
 def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     """Zero-loss carry: copy every MEMORY.md / memory/** file in retired
-    folder whose sha256 is NOT already head-visible into head workspace
-    under .r1-carry/<agent_id>/<rel>, hash-verify, register extraPath.
-    Dot-dir: library/layout/qc enumerators skip dot names, so the carry
-    never reads as a department. Returns list of records {src,dst,sha256}.
+    folder whose sha256 is NOT already head-visible
+    into the P5 home <root>/workspace/memory/r1-carry/<head>/<agent_id>/<rel>,
+    hash-verify, register extraPath. Outside the departments tree, so no
+    enumerator reads it as a department; memory search reaches it via
+    extraPaths. Returns list of records {src,dst,sha256}.
     Raises Refused on any mismatch/unwritable/no-head/no-workspace when
     uncarried files exist. Empty list = nothing uncarried."""
     src_root = Path(box.agents) / agent_id
@@ -2601,7 +2667,7 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     if not uncarried:
         return []
     # No head (stub duplicates e.g. dept-no-custom-teams): bytes stay safe in
-    # archived folder; carry copy goes to workspace .r1-carry-orphan/<id>/
+    # archived folder; carry copy goes to workspace/memory/r1-carry/orphan/<id>/
     # with NO extraPath registration (no head). Still hash-verified.
     orphan = not head_id
     ws = _head_workspace(box, head_id) if head_id else (Path(box.root) / "workspace")
@@ -2612,7 +2678,7 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     carried = []
     for path, digest in uncarried:
         rel = path.relative_to(src_root)
-        dst = (ws / (".r1-carry-orphan" if orphan else CARRY_DIR_NAME) / agent_id / rel)
+        dst = _carry_dst(box, head_id, agent_id, rel, orphan=orphan)
         # Hard containment invariant: never write outside the given root,
         # even if a future _head_workspace change regresses. ws is already
         # contained today; this assert-shape check is the belt.
