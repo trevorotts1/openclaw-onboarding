@@ -598,6 +598,24 @@ class RetiredFolders(unittest.TestCase):
         moved = {m.get("src") for m in (catch.get("migrated_carry") or []) if m.get("sha256")}
         self.assertIn(str(carry / "ROSTER.md"), moved)
 
+    def test_z10_symlink_only_carry_dir_is_not_pending_forever(self):
+        # Z10 D2: drain_tree skips symlinks, so a symlink-only carry dir can
+        # never drain. Pending must match drain capability or the roll fails
+        # every run. Real files still pending+drain; symlink stays in place.
+        root = self.fresh("z10-symlink-loop")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        carry = root / "workspace" / "departments" / "r1-carry"
+        carry.mkdir(parents=True)
+        (carry / "MEMORY.md").write_text("real bytes\n", encoding="utf-8")
+        (carry / "link.md").symlink_to("MEMORY.md")
+        self.assert_consolidated(self.run_conv(root))
+        self.assert_consolidated(self.run_conv(root))
+        home = root / "workspace" / "memory" / "r1-carry" / "orphan" / "MEMORY.md"
+        self.assertEqual(home.read_text(encoding="utf-8"), "real bytes\n")
+        self.assertTrue((carry / "link.md").is_symlink())
+
     def test_p5_migrates_dot_orphan_carry_to_orphan_store(self):
         # QC FAIL (1): .r1-carry-orphan was missing from LEGACY_CARRY_DIR_NAMES,
         # so head-ws and ws-root dot-orphan files never drained and gated

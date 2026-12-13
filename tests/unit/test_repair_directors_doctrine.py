@@ -254,6 +254,18 @@ class TestRepairDirectorsDoctrine(unittest.TestCase):
         self.assertEqual(real.read_bytes(), real_before)
         self.assertTrue((d / "how-to.md").is_symlink())
 
+    def test_z10_no_director_inside_r1_carry_store(self):
+        # Z10 D1: a real departments/r1-carry is the retired-memory store,
+        # never a department -- no scaffold director, not even scanned.
+        carry = self.box.depts / "r1-carry"
+        carry.mkdir(parents=True)
+        (carry / "MEMORY.md").write_text("carried memory\n")
+        self.box.role("crm", "01-crm-platform-administrator", FILLER)
+        rc, rep, err = self.box.run()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(rep["departments_scanned"], 1, rep)
+        self.assertFalse((carry / "00-director-of-r1-carry").exists())
+
     def test_missing_departments_dir_exits_1(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "--departments-dir",
                             str(Path(self._t.name) / "nope")], capture_output=True, text=True)

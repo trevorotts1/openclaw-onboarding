@@ -279,6 +279,28 @@ class TestCustomDepartment(Base):
                          before[sop.OWNER_PROCEDURE])
 
 
+class TestCarryStore(Base):
+    def test_z10_d3_files_inside_carry_store_are_never_moved(self):
+        # Z10 D3: step 3 must never read/move inside a carry store; the
+        # converter owns the drain and leaves no blocking symlink behind.
+        self.write("r1-carry/dept-product-development/how-to.md", "### SOP 9.1\ncarry\n")
+        self.write("graphics/keep.md", "### SOP 1\nfine\n")
+        before = tree_files(self.root)
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("r1-carry/dept-product-development/how-to.md", out.split("MOVED")[-1] if "MOVED" in out else "")
+        self.assertFalse((self.root / "r1-carry/dept-product-development/how-to.md").is_symlink())
+        self.assertEqual(tree_files(self.root)["r1-carry/dept-product-development/how-to.md"],
+                         before["r1-carry/dept-product-development/how-to.md"])
+
+    def test_z10_d4_mixed_case_carry_name_matches_gate_spelling(self):
+        # Z10 D4: R1-Carry is the same store (gate folds case); sop must agree.
+        self.write("R1-Carry/dept-video/how-to.md", "### SOP 1\ncarry\n")
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        self.assertFalse((self.root / "R1-Carry/dept-video/how-to.md").is_symlink())
+
+
 class TestUnknownHome(Base):
     def test_h4_a_file_with_no_known_home_is_reported_and_untouched(self):
         self.write("mystery-thing.md", "### SOP 1\nnobody knows where this goes\n")

@@ -289,7 +289,7 @@ def department_folders(tree):
     standard, custom = set(), set()
     for child in real_children(tree):
         name = child.name
-        if name in CARRY_STORE_NAMES:
+        if name.lower() in CARRY_STORE_NAMES:
             continue  # retired-memory carry store, never a department
         if name in ids:
             standard.add(name)
@@ -306,7 +306,7 @@ def walk_files(tree):
     root = tree.resolve()
     seen = {}
     for dirpath, dirnames, filenames in os.walk(str(tree), followlinks=True):
-        dirnames[:] = sorted(d for d in dirnames if not is_tool_artifact(d))
+        dirnames[:] = sorted(d for d in dirnames if not is_tool_artifact(d) and d.lower() not in CARRY_STORE_NAMES)  # Z10 D3: carry store owned by converter drain, never read/moved here
         for name in sorted(filenames):
             if is_tool_artifact(name):
                 continue
@@ -351,6 +351,8 @@ def classify(tree, real, rel):
     folder that does not exist.
     """
     parts = rel.split("/")
+    if any(seg.lower() in CARRY_STORE_NAMES for seg in parts[:-1]):
+        return "custom", None  # Z10 D3/D4: inside a carry store; converter owns it
     standard, custom = department_folders(tree)
     smap = shipped_map()
     if len(parts) > 1 and parts[0] in custom:
