@@ -1,0 +1,29 @@
+{
+ "name": "b19-cc-branding-guard",
+ "was": "b19-cc-branding (new)",
+ "script": "scripts/ci/fast-guards.d/b19-cc-branding-guard.sh",
+ "python311": true,
+ "suite": "command-center",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "32-command-center-setup/scripts/run-full-install.sh",
+    "shared-utils/reconcile_command_center_runtime.py",
+    "shared-utils/departments_payload.py",
+    "tests/unit/check-b19-cc-branding.py",
+    "scripts/ci/fast-guards.d/b19-cc-branding-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "32-command-center-setup/scripts/run-full-install.sh",
+    "shared-utils/reconcile_command_center_runtime.py",
+    "shared-utils/departments_payload.py",
+    "tests/unit/check-b19-cc-branding.py",
+    "scripts/ci/fast-guards.d/b19-cc-branding-guard.sh"
+   ]
+  }
+ }
+}
