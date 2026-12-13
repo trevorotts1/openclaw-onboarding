@@ -13,9 +13,12 @@ Cases:
            folders only, scrubs backups + journal, writes a receipt file,
            second run moves 0, --unarchive-retired-folders restores bytes.
   retention a later --apply deletes agents-retired/<id> folders ONLY when
-           .moved-at parseable and >48h old: 3-day stamp swept, 1h stamp
-           kept, no-stamp kept forever, malformed kept+warned, symlink in
-           agents-retired refused, live agents/ folder never swept.
+           .moved-at parseable and >48h old AND the Z01 obligation resolves
+           (frozen inventory + distinct surviving copy + proven restore):
+           no surviving copy held, 1h stamp kept, no-stamp kept forever,
+           malformed kept+warned, symlink in agents-retired refused, live
+           agents/ folder never swept, legacy archive held, operator
+           retirement never swept, first inventory never rewritten.
            (check/status before the sweep deletes nothing.)
 
 Gateway proof honesty: the fixture has no real gateway binary, so the
@@ -692,8 +695,10 @@ class RetiredFolders(unittest.TestCase):
 
         proc = self.run_conv(root)
         self.assert_consolidated(proc)
-        self.assertFalse(old3d.exists(), "3-day stamp must be swept")
-        self.assertFalse(edge49.exists(), "49h stamp must be swept")
+        # Z01: age alone never deletes. dept-old3d/dept-edge49h have no
+        # surviving head copy, so their obligation is unresolved -> held.
+        self.assertTrue(old3d.is_dir(), "no surviving copy keeps the bytes")
+        self.assertTrue(edge49.is_dir(), "no surviving copy keeps the bytes")
         self.assertTrue((arch / ".moved-at").is_file(), "fresh stamp kept")
         self.assertTrue((root / "agents-retired" / "dept-fresh1h").is_dir())
         self.assertTrue((root / "agents-retired" / "dept-nostamp").is_dir(),
@@ -711,20 +716,121 @@ class RetiredFolders(unittest.TestCase):
         catch = json.loads((root / "workspace"
                             / ".agents-retired-folders.receipt.json").read_text())
         swept = {d["id"]: d for d in (catch.get("sweep") or {}).get("deleted") or []}
-        self.assertIn("dept-old3d", swept)
-        self.assertIn("dept-edge49h", swept)
-        self.assertGreater(swept["dept-old3d"]["age_seconds"], 48 * 3600)
+        self.assertNotIn("dept-old3d", swept)
+        self.assertNotIn("dept-edge49h", swept)
+        held = {k["id"]: k for k in (catch.get("sweep") or {}).get("kept_this_run") or []}
+        self.assertEqual(held.get("dept-old3d", {}).get("reason"), "obligation-unresolved", held)
+        # These folders were planted by the test, so they carry no pre-move
+        # inventory: B3 holds them as legacy rather than inventing evidence.
+        self.assertIn("legacy", str(held.get("dept-old3d", {}).get("detail")), held)
         self.assertNotIn("dept-fresh1h", swept)
         self.assertNotIn("dept-nostamp", swept)
         self.assertNotIn("dept-video", swept, "freshly archived folder kept")
+        # Z01 B1: the first inventory is frozen and immutable across runs.
+        frozen = (catch.get("obligations") or {}).get("dept-old3d") or {}
+        self.assertTrue(frozen.get("files"), frozen)
+        self.assertTrue(frozen.get("frozen_at"), frozen)
+        digests_before = [f.get("sha256") for f in frozen.get("files") or []]
         warns = (catch.get("sweep") or {}).get("warnings_this_run") or []
         self.assertTrue(any(w.get("id") == "dept-badstamp"
                             and w.get("reason") == "malformed-stamp" for w in warns), warns)
         self.assertTrue(any(w.get("id") == "dept-linkout" for w in warns), warns)
-        # Second run: already-swept stay gone, kept stay kept (idempotent).
+        # Second run: held stay held, kept stay kept, inventory unchanged.
         self.assert_consolidated(self.run_conv(root))
-        self.assertFalse(old3d.exists())
+        self.assertTrue(old3d.is_dir())
         self.assertTrue((root / "agents-retired" / "dept-fresh1h").is_dir())
+        catch2 = json.loads((root / "workspace"
+                             / ".agents-retired-folders.receipt.json").read_text())
+        frozen2 = (catch2.get("obligations") or {}).get("dept-old3d") or {}
+        self.assertEqual([f.get("sha256") for f in frozen2.get("files") or []],
+                         digests_before, "first inventory never rewritten")
+        self.assertEqual(frozen2.get("frozen_at"), frozen.get("frozen_at"))
+
+    def test_retention_sweep_deletes_only_when_copy_and_restore_are_proven(self):
+        # Z01 B2/B3: a legitimate duplicate expires only when a DISTINCT
+        # surviving copy exists under the intended head and the archived
+        # bytes are proven restorable. Two folders get the same aged stamp:
+        # one has its bytes in the head workspace, one does not.
+        import time as _time
+        root = self.fresh("retention-proven")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        arch = root / "agents-retired" / "dept-video"
+        self.assertTrue((arch / ".moved-at").is_file())
+        body = (arch / "MEMORY.md").read_bytes()
+        # Same bytes head-visible under an unrelated live workspace: a real
+        # duplicate, not a link back into the archive.
+        head_ws = root / "agents" / "dept-marketing" / "workspace"
+        head_ws.mkdir(parents=True, exist_ok=True)
+        (head_ws / "MEMORY.md").write_bytes(body)
+        # Aged sibling with no surviving copy: must be held.
+        held_dir = root / "agents-retired" / "dept-nocopy"
+        (held_dir / "agent").mkdir(parents=True, exist_ok=True)
+        (held_dir / "MEMORY.md").write_text("unique-and-unrecoverable\n", encoding="utf-8")
+        now = _time.time()
+        old = now - 3 * 86400
+        iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
+        for d in (arch, held_dir):
+            Path(d, ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        proc = self.run_conv(root)
+        self.assert_consolidated(proc)
+        self.assertFalse(arch.exists(), "proven duplicate may expire: %s" % proc.stdout)
+        self.assertTrue(held_dir.is_dir(), "unrecoverable bytes must survive")
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        swept = {d["id"]: d for d in (catch.get("sweep") or {}).get("deleted") or []}
+        self.assertIn("dept-video", swept)
+        self.assertNotIn("dept-nocopy", swept)
+        rec = (catch.get("obligations") or {}).get("dept-video") or {}
+        self.assertEqual(rec.get("state"), "proven_restore", rec)
+        self.assertTrue(rec.get("copies"), rec)
+        self.assertTrue(rec.get("restores"), rec)
+
+    def test_legacy_archive_without_inventory_is_held(self):
+        # Z01 B3: missing evidence on legacy runs means hold, never sweep.
+        import time as _time
+        root = self.fresh("retention-legacy")
+        self.assert_consolidated(self.run_conv(root))
+        legacy = root / "agents-retired" / "dept-legacy"
+        (legacy / "agent").mkdir(parents=True, exist_ok=True)
+        (legacy / "MEMORY.md").write_text("pre-inventory bytes\n", encoding="utf-8")
+        old = _time.time() - 10 * 86400
+        iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
+        (legacy / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        proc = self.run_conv(root)
+        self.assert_consolidated(proc)
+        self.assertTrue(legacy.is_dir(), "legacy archive must be held")
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        rec = (catch.get("obligations") or {}).get("dept-legacy") or {}
+        self.assertTrue(rec.get("legacy"), rec)
+        self.assertEqual(rec.get("state"), "unresolved", rec)
+        self.assertIn("legacy", str(rec.get("held_reason")), rec)
+
+    def test_operator_retirement_is_never_swept(self):
+        # Z01 B3: explicit operator retirements stay; the converter never
+        # reclaims them, whatever their stamp says.
+        import time as _time
+        root = self.fresh("retention-operator")
+        self.assert_consolidated(self.run_conv(root))
+        d = root / "agents-retired" / "custom-operator"
+        (d / "agent").mkdir(parents=True, exist_ok=True)
+        (d / "MEMORY.md").write_text("operator kept\n", encoding="utf-8")
+        (d / "retire-receipt.json").write_text(json.dumps({"agentId": "custom-operator"}))
+        old = _time.time() - 30 * 86400
+        iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
+        (d / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        proc = self.run_conv(root)
+        self.assert_consolidated(proc)
+        self.assertTrue(d.is_dir(), "operator retirement kept")
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        kept = {k["id"]: k for k in (catch.get("sweep") or {}).get("kept_this_run") or []}
+        self.assertEqual(kept.get("custom-operator", {}).get("reason"), "operator-retirement", kept)
 
 
     def test_w3_receipt_dedupe_and_sweep_failed_preserves_fields(self):

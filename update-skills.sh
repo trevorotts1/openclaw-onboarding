@@ -5193,21 +5193,33 @@ PYEOF
 }
 
 # _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
-# whose .moved-at stamp is parseable and >48h old (R1 retention). Read-only
-# cheap scan for the already-converted skip gates below: a due sweep must
-# NOT skip, so the converter --apply runs and its retention sweep deletes.
-# Containment/parse authority is the converter's _sweep_retired_folders;
-# this only sizes the work (mirrors it: real dirs only, epoch or ISO stamp,
-# age > 48h). No stamp / malformed stamp -> not due -> skip stays.
+# whose .moved-at stamp is parseable and >48h old AND whose Z01 obligation
+# is already resolved (frozen inventory + surviving copy + proven restore).
+# Read-only cheap scan for the already-converted skip gates below: a due
+# sweep must NOT skip, so the converter --apply runs and its retention
+# sweep deletes. Containment/parse authority is the converter's
+# _sweep_retired_folders; this only sizes the work (mirrors it: real dirs
+# only, epoch or ISO stamp, age > 48h, resolved obligation). No stamp /
+# malformed stamp / held obligation -> not due -> skip stays.
 _oc_retired_sweep_due() {
   local py out rc
   command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
   py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-sweep-due.XXXXXX")" || { printf 'no'; return 0; }
   cat > "$py" <<'PYEOF'
-import os, sys, time
+import json, os, sys, time
 root = sys.argv[1]
 base = os.path.join(root, "agents-retired")
+RESOLVED = ("durable_copy", "proven_restore")
 due = "no"
+try:
+    with open(os.path.join(root, "workspace",
+                           ".agents-retired-folders.receipt.json"),
+              encoding="utf-8") as fh:
+        rec = json.load(fh)
+except Exception:
+    rec = {}
+rows = rec.get("obligations") if isinstance(rec, dict) else {}
+rows = rows if isinstance(rows, dict) else {}
 try:
     names = sorted(os.listdir(base))
 except OSError:
@@ -5216,6 +5228,11 @@ now = time.time()
 for name in names:
     folder = os.path.join(base, name)
     if os.path.islink(folder) or not os.path.isdir(folder):
+        continue
+    row = rows.get(name)
+    if not isinstance(row, dict) or row.get("files") is None:
+        continue  # legacy/absent inventory: converter holds, nothing to do
+    if str(row.get("state") or "") not in RESOLVED:
         continue
     stamp_file = os.path.join(folder, ".moved-at")
     if os.path.islink(stamp_file) or not os.path.isfile(stamp_file):

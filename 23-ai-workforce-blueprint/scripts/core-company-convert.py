@@ -112,11 +112,21 @@ P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
 CC_STATE = "skills/.command-center-state"
 # R1 retention (Trevor 2-day backup rule): an archived folder in
-# agents-retired/ is deleted on a later --apply run once its .moved-at
-# stamp is older than this. Deletion scope is ONLY that directory,
-# ONLY folders with a parseable stamp, ONLY stamp age > 48h.
+# agents-retired/ becomes ELIGIBLE after its .moved-at stamp is older than
+# this. Age alone never deletes: the sweep also requires the Z01 obligation
+# (below) to be resolved for that folder.
 RETIRED_RETENTION_SECONDS = 48 * 60 * 60
 RETIRED_STAMP_NAME = ".moved-at"
+# Z01 B1: the immutable per-archive inventory. One row per agents-retired
+# folder, frozen at the first sweep observation (owner, company, relative
+# path, bytes, digest, type, access scope, intended head). age may delete a
+# folder only when every row checks out against a copy that survives
+# OUTSIDE agents-retired/ (B2) under the existing lock (B3).
+RETIRED_OBLIGATIONS_KEY = "obligations"
+SWEEP_LOCK_SUFFIX = ".sweep.lock"
+ObligationUnresolved = "unresolved"
+# States in which the obligation is settled and the bytes may be reclaimed.
+OBLIGATION_RESOLVED_STATES = ("durable_copy", "proven_restore")
 SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
 STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d "
                "kept=%d reason=%s")
@@ -2816,6 +2826,10 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
         suffix += 1
     _now = time.time()
     _stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_now))
+    # Z01 B1: freeze the original owner/company/path/bytes/digest/type/
+    # access scope/head BEFORE the first move, so the first inventory is
+    # the loss evidence and no later run can replace it with less.
+    _obligation = _persist_obligation(box, aid, _freeze_obligation(box, src, aid))
     _move_folder(src, dest)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
@@ -2834,7 +2848,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
         raise Refused("moved-at stamp write failed for %s: %s" % (dest, exc))
     return {"id": aid, "from": str(src), "to": str(dest),
             "stamp": _stamp, "moved_epoch": int(_now),
-            "carried": carried}
+            "carried": carried, "obligation": _obligation}
 
 
 def _restore_archived_folder(box, agent_id, archived_to):
@@ -2949,17 +2963,274 @@ def _retired_stamp_epoch(folder):
     return epoch, text.strip(), ""
 
 
+# Z01 B1 inventory scope: the same learned-memory class the verifier counts
+# (MEMORY.md + memory/**), never session logs or agent sqlite -- those are
+# not the obligation Z01 protects and copying them is not required.
+def _obligation_scope(path, rel):
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    if not parts or parts[-1] == RETIRED_STAMP_NAME:
+        return False
+    return parts[-1] == "MEMORY.md" or "memory" in parts[:-1]
+
+
+def _retired_obligation_files(folder):
+    """Z01 B1: [(rel, bytes, sha256, mode, type)] for one archived folder.
+
+    Learned-memory scope only (MEMORY.md + memory/**). An inner symlink is
+    recorded as its own typed row (target kept) so a link back into the
+    archive can never read as a copy.
+    """
+    folder = Path(folder)
+    rows = []
+    for path in sorted(folder.rglob("*")):
+        rel = str(path.relative_to(folder))
+        if not _obligation_scope(path, rel):
+            continue
+        if path.is_symlink():
+            try:
+                target = os.readlink(str(path))
+            except OSError:
+                target = ""
+            rows.append({"rel": rel, "type": "symlink", "target": target})
+            continue
+        if not path.is_file():
+            continue
+        try:
+            digest = _sha(path)
+            size = path.stat().st_size
+            mode = path.stat().st_mode & 0o7777
+        except OSError:
+            rows.append({"rel": rel, "type": "unreadable"})
+            continue
+        rows.append({"rel": rel, "type": "file", "bytes": size,
+                     "sha256": digest, "mode": mode})
+    return rows
+
+
+def _freeze_obligation(box, folder, name, prev_row=None, legacy=False):
+    """Z01 B1: the immutable inventory row for one archived folder.
+
+    Frozen on first observation (owner, company, relative path, bytes,
+    digest, type, access scope, intended head) and never rewritten: the
+    first inventory is the loss evidence, so a later run with less on disk
+    cannot replace it with an empty current inventory. A folder archived
+    before this inventory existed is recorded as *legacy* and can never be
+    deleted (B3: missing evidence means hold).
+    """
+    if isinstance(prev_row, dict) and prev_row.get("files") is not None:
+        return prev_row
+    head = ""
+    try:
+        head = str(_head_id_for_retired(box, name) or "")
+    except Exception:  # noqa: BLE001 - no head is a real state, not an error
+        head = ""
+    state = {}
+    try:
+        state = box.st()
+    except Exception:  # noqa: BLE001
+        state = {}
+    try:
+        st = Path(folder).stat()
+    except OSError:
+        st = None
+    try:
+        mode = st.st_mode & 0o7777
+    except OSError:
+        mode = 0o600
+    row = {
+        "version": 1,
+        "id": str(name),
+        "owner": str(name),
+        "company": str(state.get("companySlug") or state.get("clientSlug") or ""),
+        "intended_head": head,
+        "access_scope": mode,
+        "frozen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "retention_seconds": RETIRED_RETENTION_SECONDS,
+        "folder": str(folder),
+        "files": _retired_obligation_files(folder),
+        "legacy": bool(legacy),
+    }
+    if legacy:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "legacy archive: no pre-move inventory"
+    else:
+        row["state"] = "archive"
+    return row
+
+
+def _persist_obligation(box, name, row):
+    """Write one freshly frozen obligation row; a frozen row is never replaced."""
+    prev = _json(Path(box.retired_receipt))
+    rows = prev.get(RETIRED_OBLIGATIONS_KEY)
+    rows = dict(rows) if isinstance(rows, dict) else {}
+    if isinstance(rows.get(str(name)), dict) and rows[str(name)].get("files") is not None:
+        return rows[str(name)]
+    rows[str(name)] = row
+    prev[RETIRED_OBLIGATIONS_KEY] = rows
+    prev["version"] = 1
+    prev.setdefault("stamp", row.get("frozen_at"))
+    _write_json(Path(box.retired_receipt), prev, sort_keys=True)
+    return row
+
+
+def _record_obligation(box, folder, name, prev_row=None, legacy=False):
+    """Freeze (once) and persist one obligation row. First inventory wins."""
+    return _persist_obligation(
+        box, name, _freeze_obligation(box, folder, name, prev_row=prev_row, legacy=legacy))
+
+
+
+def _surviving_copy(box, row, digest):
+    """Z01 B2: a distinct surviving file for *digest* outside the archive.
+
+    Scope is the intended head's own trees (its workspace and its P5 carry
+    home). The orphan carry store, agents-retired/ itself and any symlink
+    that resolves into the archive never count: those stay outstanding.
+    Returns {$path, head, sha256} or None.
+    """
+    head = str((row or {}).get("intended_head") or "")
+    if not head:
+        return None
+    try:
+        roots = [_head_workspace(box, head), _carry_home(box, head)]
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        retired_real = (Path(box.root) / "agents-retired").resolve()
+    except OSError:
+        return None
+    orphan = (Path(box.root) / "workspace" / "memory" / "r1-carry" / "orphan")
+    for base in roots:
+        if base is None or not Path(base).is_dir():
+            continue
+        for path in Path(base).rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                real = path.resolve()
+            except OSError:
+                continue
+            if real == retired_real or retired_real in real.parents:
+                continue
+            if real == orphan or orphan in real.parents:
+                continue
+            try:
+                if _sha(real) != digest:
+                    continue
+            except OSError:
+                continue
+            return {"path": str(real), "head": head, "sha256": digest}
+    return None
+
+
+def _restore_proof(box, folder, digest):
+    """Z01 B2: prove the archived bytes are still restorable (copy + hash).
+
+    Copies one archived file to a temp name inside the box root, hashes the
+    copy and compares it with the frozen digest. Nothing is left behind.
+    """
+    base = Path(box.root) / "workspace" / "memory" / "r1-carry"
+    tmp = None
+    for path in Path(folder).rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if _sha(path) != digest:
+                continue
+        except OSError:
+            continue
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix=".restore-proof-", dir=str(base)))
+            dst = tmp / path.name
+            shutil.copyfile(str(path), str(dst))
+            ok = _sha(dst) == digest
+        except OSError:
+            return None
+        finally:
+            if tmp is not None:
+                shutil.rmtree(str(tmp), ignore_errors=True)
+        return {"sha256": digest,
+                "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "method": "copy-hash"} if ok else None
+    return None
+
+
+def _classify_obligation(box, folder, name, row, now):
+    """Z01 B2/B3: archive -> durable_copy -> proven_restore, else unresolved.
+
+    Rewrites only the evidence fields of the frozen row; the inventory
+    (files/digests/head/company/frozen_at) is never touched.
+    """
+    row = dict(row)
+    row["archive"] = {"present": Path(folder).is_dir(),
+                      "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+    files = [f for f in (row.get("files") or []) if f.get("type") == "file"]
+    typed_blockers = [f for f in (row.get("files") or []) if f.get("type") != "file"]
+    copies, missing = {}, []
+    for f in files:
+        digest = f.get("sha256")
+        hit = _surviving_copy(box, row, digest) if digest else None
+        # Original proof: the archived bytes still hash to the frozen digest.
+        try:
+            live = _sha(Path(folder) / f["rel"])
+        except (OSError, KeyError):
+            live = ""
+        if live != digest:
+            missing.append("%s: archive-bytes-changed" % f.get("rel"))
+            continue
+        if hit is None:
+            missing.append("%s: no-surviving-copy" % f.get("rel"))
+            continue
+        copies[digest] = hit
+    row["copies"] = copies
+    if typed_blockers:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "non-file entries in archive (%d)" % len(typed_blockers)
+        return row
+    if not files:
+        # B3: nothing in scope was frozen, so nothing proves the bytes about
+        # to be removed. Keep them and name the reason.
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "no in-scope memory in frozen inventory"
+        return row
+    if missing:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "; ".join(missing[:3])
+        return row
+    row["state"] = "durable_copy"
+    restores, failed = [], []
+    for f in files:
+        proof = _restore_proof(box, folder, f["sha256"])
+        if proof is None:
+            failed.append(f.get("rel"))
+        else:
+            restores.append(proof)
+    row["restores"] = restores
+    if failed:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "restore unproven: %s" % ", ".join(str(x) for x in failed[:3])
+        return row
+    row["state"] = "proven_restore"
+    row["held_reason"] = ""
+    return row
+
+
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
-    whose valid .moved-at stamp is >48h old. Containment is rechecked in
+    whose valid .moved-at stamp is >48h old AND whose frozen obligation is
+    already classified resolved. Containment is rechecked in
     _sweep_retired_folders before any delete; this only sizes the work so
-    consolidated_now / do_check can report it (never deletes)."""
+    consolidated_now / do_check can report it (never deletes, never writes).
+    A held folder (legacy, no copy, no restore) is outstanding, not work:
+    it must not keep a box non-consolidated forever."""
     base = Path(box.agents_retired)
     try:
         entries = sorted(base.iterdir(), key=lambda q: q.name)
     except OSError:
         return []
     now = time.time()
+    obligations = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
     due = []
     for path in entries:
         if path.is_symlink() or not path.is_dir():
@@ -2968,7 +3239,12 @@ def _pending_retention_sweep(box):
         if epoch is None:
             continue
         age = now - epoch
-        if age > RETIRED_RETENTION_SECONDS:
+        if age <= RETIRED_RETENTION_SECONDS:
+            continue
+        row = obligations.get(path.name) if isinstance(obligations, dict) else None
+        if not (isinstance(row, dict) and row.get("files") is not None):
+            continue  # legacy: no evidence, held, not work
+        if str(row.get("state") or "") in OBLIGATION_RESOLVED_STATES:
             due.append((path.name, epoch, age))
     return due
 
@@ -3002,19 +3278,67 @@ def _dedupe_rows(rows, key):
     return out
 
 
+def _sweep_lock(box):
+    """The existing receipt lock; a missing sibling degrades to no lock."""
+    if workforce_state is not None and hasattr(workforce_state, "lock"):
+        return workforce_state.lock(Path(box.retired_receipt))
+    class _NoLock:
+        def __enter__(self):
+            return None
+
+        def __exit__(self, *exc):
+            return False
+    return _NoLock()
+
+
+def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
+    """Z01 B3: the delete boundary. Re-read obligation and destination under
+    the existing lock and demand original proof + verified copy + retrieval
+    and restore evidence + elapsed retention. Anything less keeps the bytes.
+    Returns (ok, reason, row)."""
+    with _sweep_lock(box):
+        on_disk = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
+        row = on_disk.get(aid) if isinstance(on_disk, dict) else None
+        legacy = not (isinstance(row, dict) and row.get("files") is not None)
+        row = _record_obligation(box, folder, aid, prev_row=row, legacy=legacy)
+        if row.get("legacy"):
+            return False, "legacy archive: no pre-move inventory", row
+        epoch, _text, _why = _retired_stamp_epoch(folder)
+        if epoch is None or (now - epoch) <= int(row.get("retention_seconds")
+                                                 or RETIRED_RETENTION_SECONDS):
+            return False, "retention not elapsed", row
+        if not Path(folder).is_dir() or Path(folder).is_symlink():
+            return False, "destination unreadable at delete boundary", row
+        row = _classify_obligation(box, folder, aid, row, now)
+        rows = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
+        if isinstance(rows, dict):
+            rows[aid] = row
+            prev = _json(Path(box.retired_receipt))
+            prev[RETIRED_OBLIGATIONS_KEY] = rows
+            prev["version"] = 1
+            _write_json(Path(box.retired_receipt), prev, sort_keys=True)
+        if row.get("state") != "proven_restore":
+            return False, str(row.get("held_reason") or "obligation unresolved"), row
+        return True, "", row
+
+
 def _sweep_retired_folders(box, receipt=None, now=None):
     """R1 retention sweep: delete agents-retired/<id> folders whose valid
-    .moved-at stamp is >48h old. Called on --apply runs only (convert /
-    add / retire success paths and the consolidated no-op path), never on
-    check/status/rollback.
+    .moved-at stamp is >48h old AND whose Z01 obligation is resolved.
+    Called on --apply runs only (convert / add / retire success paths and
+    the consolidated no-op path), never on check/status/rollback.
 
     Hard scope (all must hold, checked per folder immediately before the
     delete): entry is a real directory (never a symlink) directly inside
     <root>/agents-retired; realpath containment holds for both the base
     and the candidate (symlink escape refused); .moved-at present and
-    parseable; age > 48h. No stamp -> keep forever. Malformed -> keep +
-    warn. Age <=48h -> keep. Nothing outside agents-retired/ is touched;
-    agents/ live folders are never swept. Returns the deleted records
+    parseable; age > 48h; the frozen inventory (B1) resolves to a distinct
+    surviving copy plus a proven restore (B2), re-checked under the lock
+    (B3). No stamp -> keep forever. Malformed -> keep + warn. Age <=48h ->
+    keep. A folder archived before the inventory existed -> hold. An
+    explicit operator retirement (retire-receipt.json, or a protected id)
+    is never swept. Nothing outside agents-retired/ is touched; agents/
+    live folders are never swept. Returns the deleted records
     [{id, stamp, age_seconds}] and mirrors them into the certificate
     receipt (sweep section, cumulative) + this run's receipt rows."""
     base = Path(box.agents_retired)
@@ -3066,6 +3390,18 @@ def _sweep_retired_folders(box, receipt=None, now=None):
         if age <= RETIRED_RETENTION_SECONDS:
             kept.append({"id": aid, "reason": "within-retention", "age_seconds": int(age)})
             continue
+        # Z01 B3: explicit operator retirements are never swept by the
+        # converter, whatever their stamp says.
+        if str(aid).lower() in _protected_folder_ids(box) \
+                or (path / "retire-receipt.json").is_file():
+            kept.append({"id": aid, "reason": "operator-retirement"})
+            print("%s retention sweep kept operator retirement: %s" % (P, aid))
+            continue
+        ok, why, _row = _obligation_ready_to_sweep(box, path, aid, now)
+        if not ok:
+            kept.append({"id": aid, "reason": "obligation-unresolved", "detail": why})
+            print("%s retention sweep kept %s: %s" % (P, aid, why))
+            continue
         try:
             shutil.rmtree(str(path))
         except OSError as exc:
@@ -3098,6 +3434,7 @@ def _sweep_retired_folders(box, receipt=None, now=None):
                      "kept_this_run": kept, "warnings_this_run": warnings,
                      "retention_seconds": RETIRED_RETENTION_SECONDS,
                      "swept_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+        prev[RETIRED_OBLIGATIONS_KEY] = prev.get(RETIRED_OBLIGATIONS_KEY) or {}
         _write_json(Path(box.retired_receipt), {
             "version": 1,
             "stamp": prev.get("stamp") or sweep_rec["swept_at"],
@@ -3110,6 +3447,7 @@ def _sweep_retired_folders(box, receipt=None, now=None):
             "left_unshaped": prev.get("left_unshaped") or [],
             "sweep": sweep_rec,
             "sweep_failed": prev.get("sweep_failed") or [],
+            RETIRED_OBLIGATIONS_KEY: prev.get(RETIRED_OBLIGATIONS_KEY) or {},
             "undo": prev.get("undo") or ("python3 core-company-convert.py --root %s "
                                           "--unarchive-retired-folders" % box.root),
             "note": prev.get("note") or ("Folder moves only; ids were already off "
@@ -3211,6 +3549,9 @@ def _catchup_retired_folders(box, receipt=None):
                                   "kept_this_run": [], "warnings_this_run": [],
                                   "retention_seconds": RETIRED_RETENTION_SECONDS},
         "sweep_failed": _prev.get("sweep_failed") or [],
+        # Z01 B1: the frozen inventory is carried forward verbatim; a
+        # catch-up rewrite must never drop the evidence it exists to keep.
+        RETIRED_OBLIGATIONS_KEY: _prev.get(RETIRED_OBLIGATIONS_KEY) or {},
         "removed_dangling_symlinks": _dedupe_rows(
             list(_prev_links) + removed_links,
             lambda r: (str(r.get("link") or ""), str(r.get("target") or ""))),

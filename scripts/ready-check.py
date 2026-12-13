@@ -110,16 +110,26 @@ def r2_retired_of(root):
     # R2 retire-agent.py evidence: agents-retired/<id>/retire-receipt.json.
     # R1 folder-move evidence: workspace/.agents-retired-folders.receipt.json
     # moved[] rows whose archived destination folder is present.
+    # Z01 B4: the SAME classification the converter uses. A folder whose
+    # frozen obligation row exists and is not resolved keeps its bytes but
+    # earns no retired credit -- it reads as an agent that is gone, which is
+    # the loss the card protects against.
     out = set()
     base = root / "agents-retired"
+    obligations = obligations_of(root)
     try: names = [e.name for e in os.scandir(base) if e.is_dir(follow_symlinks=False)]
     except OSError: names = []
+    def settled(aid):
+        row = obligations.get(str(aid))
+        if not isinstance(row, dict): return True   # legacy: no row, unchanged rule
+        return str(row.get("state") or "") in OBLIGATION_RESOLVED
     for n in names:
-        if (base / n / "retire-receipt.json").is_file(): out.add(n.lower())
+        if (base / n / "retire-receipt.json").is_file() and settled(n): out.add(n.lower())
     try: d = load(root / "workspace" / ".agents-retired-folders.receipt.json")
     except (OSError, ValueError): d = {}
     for r in (d.get("moved") or []) if isinstance(d, dict) else []:
         if not isinstance(r, dict) or not r.get("id"): continue
+        if not settled(r["id"]): continue
         dests = [Path(str(r["to"]))] if r.get("to") else []
         dests.append(base / str(r["id"]))
         if any(p.is_dir() for p in dests): out.add(str(r["id"]).lower())
@@ -264,6 +274,15 @@ def gen_index(p):
     return "CORE-05:BEGIN MEMORY" in t and "CORE-05:END MEMORY" in t
 def trees_of(root):
     return [p for p in (root / "workspace" / "departments", root / "departments") if p.is_dir()]
+RETIRED_RECEIPT = Path("workspace") / ".agents-retired-folders.receipt.json"
+OBLIGATION_RESOLVED = ("durable_copy", "proven_restore")
+def obligations_of(root):
+    # Z01 B4: the converter's frozen inventory + classification, read from the
+    # same receipt. Absent rows (legacy archives) stay unresolved, never SAFE.
+    try: d = load(root / RETIRED_RECEIPT)
+    except (OSError, ValueError): return {}
+    rows = d.get("obligations") if isinstance(d, dict) else None
+    return {str(k): v for k, v in (rows or {}).items() if isinstance(v, dict)} if isinstance(rows, dict) else {}
 def archived_digests(root):
     # Preserved scope: <root>/agents-retired/ only. Same walk/exclusions as
     # live digests(), but tallied apart so archive presence never masquerades
@@ -285,6 +304,24 @@ def archived_digests(root):
             p = Path(r) / n
             if (n == "MEMORY.md" or "memory" in p.parts) and not excluded(str(p)) and not gen_index(p): add(p)
     return counts
+def outstanding_archive(root, obligations=None):
+    # Z01 B2: [(id, state, held_reason)] — archive folders whose frozen
+    # obligation is still owed. Reported by name so the loss evidence is
+    # never silent. A folder with NO row is legacy (archived before the
+    # inventory existed): counted separately, never invented as a row.
+    obligations = obligations_of(root) if obligations is None else obligations
+    base = root / "agents-retired"
+    out, legacy = [], []
+    try: names = sorted(e.name for e in os.scandir(base) if e.is_dir(follow_symlinks=False))
+    except OSError: return out, legacy
+    for n in names:
+        row = obligations.get(n)
+        if not isinstance(row, dict) or row.get("files") is None:
+            legacy.append(n); continue
+        if str(row.get("state") or "") in OBLIGATION_RESOLVED: continue
+        out.append((n, str(row.get("state") or "unresolved"),
+                    str(row.get("held_reason") or "")))
+    return out, legacy
 def digests(root, trees):
     counts, seen = {}, set()
     def add(p):
@@ -455,6 +492,17 @@ def verify(a):
         print("OLD-SNAPSHOT-APPEND-UNVERIFIABLE: %d append-only digests in old snapshot without prefix record (not counted as loss; re-snapshot to verify)" % unverifiable)
     if archived_only:
         print("SAFE-ARCHIVED: %d SOP/memory digests preserved in agents-retired/ only (not head-visible)" % archived_only)
+    # Z01 B2/B4: an archive-only digest is preserved ONLY when its obligation
+    # is resolved. Everything else is owed, never SAFE; the count and the
+    # folder names are reported so the item can never pass silently.
+    owed, legacy = outstanding_archive(root)
+    if owed:
+        print("ARCHIVE-OBLIGATION-OUTSTANDING: %d agents-retired/ folder(s) hold bytes with no settled obligation (%s)"
+              % (len(owed), ", ".join("%s:%s" % (n, s) for n, s, _w in owed[:5])))
+        for _n, _s, _w in owed:
+            if _w: print("ARCHIVE-OBLIGATION: %s state=%s held=%s" % (_n, _s, _w))
+    if legacy:
+        print("ARCHIVE-OBLIGATION-LEGACY: %d agents-retired/ folder(s) predate the inventory (kept, not yet proven)" % len(legacy))
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
     else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only - live_excluded - safe_append - unverifiable))
     if before.get("cc_db_path"):

@@ -5,9 +5,11 @@ Extracts _oc_already_converted, _oc_retired_sweep_due and
 oc_convert_core_company from update-skills.sh (same extraction style as
 tests/unit/fable-f2-updater-skip.test.py) into a temp include and runs
 them against fixture roots. Cases:
-  due      converted box + 3-day .moved-at in agents-retired/<id> ->
+  due      converted box + 3-day .moved-at + a resolved Z01 obligation ->
            gate answers "yes" (sweep due) and oc_convert_core_company
            INVOKES the converter (scripted-converter log non-empty).
+  held     converted box + 3-day .moved-at + an unresolved obligation ->
+           "no", converter never invoked (bytes are held, not work).
   fresh    converted box + 1h stamp -> gate "no", converter never invoked.
   nostamp  converted box + folder without stamp -> "no", never invoked.
   malformed converted box + garbage stamp -> "no", never invoked.
@@ -35,6 +37,22 @@ def _stamp(folder, epoch):
     (folder / ".moved-at").write_text("%s\n%d\n" % (iso, int(epoch)), encoding="utf-8")
     (folder / "keep.txt").write_text("x\n", encoding="utf-8")
 
+
+def _resolved():
+    """Z01 settled obligation row shape (mirrors the converter receipt)."""
+    return {"id": "dept-old", "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "proven_restore"}
+
+
+def _obligations(root, rows):
+    """Merge Z01 obligation rows into the retired receipt."""
+    path = root / "workspace" / ".agents-retired-folders.receipt.json"
+    rec = json.loads(path.read_text()) if path.is_file() else {}
+    rec.setdefault("obligations", {}).update(rows)
+    path.write_text(json.dumps(rec), encoding="utf-8")
+
 class SweepDueGate(unittest.TestCase):
     def _box(self, td, kind):
         root = td / "box"
@@ -48,6 +66,17 @@ class SweepDueGate(unittest.TestCase):
         now = time.time()
         if kind == "due":
             _stamp(root / "agents-retired" / "dept-old", now - 3 * 86400)
+            _obligations(root, {"dept-old": _resolved()})
+        elif kind == "held":
+            # Z01: aged + parseable but the obligation is unresolved -> held,
+            # so the converter has nothing to sweep and the skip must hold.
+            _stamp(root / "agents-retired" / "dept-held", now - 3 * 86400)
+            _obligations(root, {"dept-held": {"id": "dept-held",
+                                              "frozen_at": "2026-12-01T00:00:00Z",
+                                              "files": [{"rel": "MEMORY.md", "type": "file",
+                                                         "bytes": 3, "sha256": "0" * 64}],
+                                              "state": "unresolved",
+                                              "held_reason": "no-surviving-copy"}})
         elif kind == "fresh":
             _stamp(root / "agents-retired" / "dept-new", now - 3600)
         elif kind == "nostamp":
@@ -79,7 +108,7 @@ class SweepDueGate(unittest.TestCase):
         return r
 
     def test_due_yes_fresh_no_nostamp_no_malformed_no_symlink_no(self):
-        for kind, want in (("due", "yes"), ("fresh", "no"),
+        for kind, want in (("due", "yes"), ("held", "no"), ("fresh", "no"),
                            ("nostamp", "no"), ("malformed", "no"), ("symlink", "no")):
             with tempfile.TemporaryDirectory() as td_s:
                 td = Path(td_s)
@@ -88,7 +117,7 @@ class SweepDueGate(unittest.TestCase):
                                  "%s rc=%s err=%s" % (kind, r.returncode, r.stderr[-400:]))
 
     def test_converted_box_invokes_converter_only_when_due(self):
-        for kind, invoked in (("due", True), ("fresh", False)):
+        for kind, invoked in (("due", True), ("held", False), ("fresh", False)):
             with tempfile.TemporaryDirectory() as td_s:
                 td = Path(td_s)
                 root = td / "box"
@@ -121,6 +150,17 @@ class SweepDueGate(unittest.TestCase):
                 now = time.time()
                 if kind == "due":
                     _stamp(root / "agents-retired" / "dept-old", now - 3 * 86400)
+                    _obligations(root, {"dept-old": _resolved()})
+                elif kind == "held":
+                    _stamp(root / "agents-retired" / "dept-held", now - 3 * 86400)
+                    _obligations(root, {"dept-held": {"id": "dept-held",
+                                                      "frozen_at": "2026-12-01T00:00:00Z",
+                                                      "files": [{"rel": "MEMORY.md",
+                                                                 "type": "file",
+                                                                 "bytes": 3,
+                                                                 "sha256": "0" * 64}],
+                                                      "state": "unresolved",
+                                                      "held_reason": "no-surviving-copy"}})
                 else:
                     _stamp(root / "agents-retired" / "dept-new", now - 3600)
                 env = dict(os.environ, HOME=str(td / "home"),
