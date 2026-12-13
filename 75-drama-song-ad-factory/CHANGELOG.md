@@ -4,6 +4,11 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.272 - 2026-12-28 - Skill 75 workspace binds to the active company (Z08)
+
+- `scripts/core/cc_workspace.py`: workspace resolution is company-scoped (identity wins, archived never answers, two companies with no identity hold instead of picking a row).
+- `scripts/core/test_z08_workspace_company_scope.py` (new, 6 tests) plus the shared s75 isolation entry prelude.
+
 ## v2.9.269 - 2026-12-26 - Seedance leaves the card; Veo 3.1 Lite replaces Veo 3.1
 
 - `scripts/core/catalog_calculator/card_render.py` `price_fn_default`: for ai-music-api models the price call passes `--no-max-mode`, so the card quotes the request the factory really sends (12 credits, plain) instead of the Max Mode tier (24). `song_usd` stays 0.06; EXPECT tables untouched.
