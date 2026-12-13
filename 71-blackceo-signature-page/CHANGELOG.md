@@ -1,3 +1,8 @@
+## [1.3.40] - 2026-12-13 - the preflight dry run follows the spec CTA map (B20)
+
+- `scripts/preflight_installed.py` `check_dry_run`: the generated manuscript carried one `[CTA BUTTON: Continue]` in every section, including standard-v6 sections 6, 7, 8, 9, 11 and 12 whose `cta.standalone` is `forbidden`. `build_production_request.py` correctly refused section 6, so the dry run GAPed on every fresh install before it could prove the runtime. The manuscript now adds the button only where the spec does not forbid it, read from `references/copy-specs/standard-v6.json`. Section 6 copy is unchanged: the standard forbids a button there and the completed example carries none. Test added in `tests/test_preflight_dry_run_cta_map.py` (fails on 1.3.39).
+- Version bump so the pull request carries a version above main (G3).
+
 ## [1.3.38] - 2026-11-13 - the launch record schema carries a price's billing interval
 
 - `references/launch.schema.json` (byte copy of Skill 49's) gains `recurring_interval` (week, month, quarter, year) on a price, so a launch record with a monthly, quarterly or yearly offer passes `scripts/launch_context.py` instead of being refused as an unknown key. No other change to this skill.
