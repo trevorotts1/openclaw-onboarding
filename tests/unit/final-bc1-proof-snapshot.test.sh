@@ -69,8 +69,10 @@ raise SystemExit(0)
 EOF
 chmod +x "$T/skills/scripts/consolidation-proof.py"
 
+# N1O: updater writes updater-before-<tag-or-timestamp>.json ONLY.
+snap_glob() { ls "$T"/box/state-snapshots/updater-before-*.json 2>/dev/null | head -1; }
 TODAY="$(date -u +%Y%m%d)"
-SNAP="$T/box/state-snapshots/consolidation-before-$TODAY.json"
+SNAP=""
 
 run_convert() {
   # rest = KEY=VAL env for the run
@@ -121,7 +123,8 @@ PY
 : > "$T/fake.log"
 rm -rf "$T/box/state-snapshots"
 OUT="$(run_convert)"
-if [ -f "$SNAP" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("tool")=="consolidation-proof" and d.get("mode")=="snapshot" else 1)' "$SNAP"; then
+SNAP="$(snap_glob)"
+if [ -n "$SNAP" ] && [ -f "$SNAP" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("tool")=="consolidation-proof" and d.get("mode")=="snapshot" else 1)' "$SNAP"; then
   ok "B1a valid proof snapshot written at $SNAP"
 else
   bad "B1a no valid proof snapshot at $SNAP (out: $(printf '%s' "$OUT" | tail -2 | tr '\n' ' '))"
@@ -135,9 +138,11 @@ else
 fi
 
 # ---- B2: existing valid snapshot is kept, never overwritten -----------------
+SNAP="$T/box/state-snapshots/updater-before-bc1test.json"
+mkdir -p "$T/box/state-snapshots"
 printf '{"tool":"consolidation-proof","mode":"snapshot","cc":{"status":"ok","db_path":"/fake/cc.db"},"marker":"KEEP-ME"}\n' > "$SNAP"
 : > "$T/fake.log"
-OUT="$(run_convert)"
+OUT="$(run_convert BFR_ROLL_TAG=bc1test)"
 if grep -q 'KEEP-ME' "$SNAP" && ! grep -q '^proof ' "$T/fake.log"; then
   ok "B2 valid same-day snapshot kept verbatim, snapshot not re-run"
 else
@@ -147,7 +152,7 @@ fi
 # ---- B3: invalid existing snapshot is replaced ------------------------------
 printf '{"not":"a proof snapshot"}\n' > "$SNAP"
 : > "$T/fake.log"
-OUT="$(run_convert)"
+OUT="$(run_convert BFR_ROLL_TAG=bc1test)"
 if python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("tool")=="consolidation-proof" and d.get("mode")=="snapshot" else 1)' "$SNAP" \
    && grep -q '^proof ' "$T/fake.log"; then
   ok "B3 invalid same-day snapshot replaced by a fresh valid one"
@@ -183,7 +188,7 @@ fi
 mkdir -p "$(dirname "$SNAP")"
 printf '{"tool":"consolidation-proof","mode":"snapshot","cc":{"status":"ok"}}\n' > "$SNAP"
 : > "$T/fake.log"
-OUT="$(run_convert)"
+OUT="$(run_convert BFR_ROLL_TAG=bc1test)"
 if grep -q '^proof ' "$T/fake.log" \
    && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); cc=d.get("cc") or {}; sys.exit(0 if cc.get("db_path") else 1)' "$SNAP"; then
   ok "B6 pre-H1 snapshot without db_path pin replaced by fresh pinned snapshot"
@@ -193,12 +198,13 @@ fi
 
 # ---- B7 (C2R): roll tag names the snapshot; already-consolidated still snapshots ----
 TAG="fleet-roll-20261212T084834Z-bfr-canary-final3"
-TAG_SNAP="$T/box/state-snapshots/consolidation-before-$TAG.json"
+TAG_SNAP="$T/box/state-snapshots/updater-before-$TAG.json"
+ROLL_SNAP="$T/box/state-snapshots/consolidation-before-$TAG.json"
 rm -rf "$T/box/state-snapshots"
 : > "$T/fake.log"
 OUT="$(run_convert BFR_ROLL_TAG="$TAG")"
 if [ -f "$TAG_SNAP" ] && grep -q -- '--apply' "$T/fake.log"; then
-  ok "B7a BFR_ROLL_TAG snapshot at consolidation-before-<tag>.json before apply"
+  ok "B7a BFR_ROLL_TAG updater snapshot at updater-before-<tag>.json before apply"
 else
   bad "B7a roll-tag snapshot missing at $TAG_SNAP (log: $(tr '\n' ';' < "$T/fake.log"))"
 fi
@@ -209,6 +215,45 @@ if [ -f "$TAG_SNAP" ] && ! grep -q -- '--apply' "$T/fake.log"; then
   ok "B7b already-consolidated plan still takes roll-tag snapshot, no convert apply"
 else
   bad "B7b consolidated plan skipped snapshot or applied (log: $(tr '\n' ';' < "$T/fake.log"))"
+fi
+
+
+# ---- N1O: roll sentinel never touched; ready-check reads ROLL snapshot -------
+# Real failure (CANARY5 item 8): updater wrote consolidation-proof into
+# consolidation-before-<tag>.json, erasing tool=ready-check; verify then
+# printed "not a ready-check snapshot" forever. The updater must leave a
+# pre-existing roll snapshot byte-identical and write only updater-before-*.
+TAG2="fleet-roll-20261213T000000Z-bfr-n1o"
+ROLL_SNAP="$T/box/state-snapshots/consolidation-before-$TAG2.json"
+mkdir -p "$T/box/state-snapshots"
+cat > "$ROLL_SNAP" <<'JSON'
+{"tool":"ready-check","version":1,"mode":"snapshot","created_at":"2026-12-13T00:00:00Z","roll_id":"fleet-roll-20261213T000000Z-bfr-n1o","root":"/sentinel-root","digests":{},"sop_row_ids":[],"cc_db_path":null,"live_agents":[],"custom_departments":[],"custom_folders":{},"kept_by_name":[],"receipt_kept":{},"trees":[],"archived_digests":{},"hash_set":{},"warnings":[]}
+JSON
+SENT_BEFORE="$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ROLL_SNAP")"
+rm -f "$T/fake.log"; : > "$T/fake.log"
+OUT="$(run_convert BFR_ROLL_TAG="$TAG2" BFR_SNAPSHOT_FILE="$ROLL_SNAP")"
+SENT_AFTER="$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ROLL_SNAP")"
+UPD_SNAP="$T/box/state-snapshots/updater-before-$TAG2.json"
+if [ "$SENT_BEFORE" = "$SENT_AFTER" ] && [ -f "$UPD_SNAP" ]; then
+  ok "N1Oa roll sentinel byte-identical after updater snapshot; updater file separate at updater-before-<tag>.json"
+else
+  bad "N1Oa roll snapshot touched or updater file missing (sentinel $SENT_BEFORE -> $SENT_AFTER; upd=$UPD_SNAP; log: $(tr '\n' ';' < "$T/fake.log"))"
+fi
+# ready-check verify against the ROLL snapshot must pass the tool check
+# (no "not a ready-check snapshot"); other box-state warns are allowed.
+RC_OUT="$(OC_CONFIG="$T/box" python3 -I "$REPO/scripts/ready-check.py" verify --before "$ROLL_SNAP" 2>&1)" || true
+case "$RC_OUT" in
+  *"not a ready-check snapshot"*) bad "N1Oa ready-check rejected roll snapshot after updater run: $(printf '%s' "$RC_OUT" | head -1)" ;;
+  *) if [ "$SENT_BEFORE" = "$SENT_AFTER" ]; then ok "N1Oa ready-check verify against roll snapshot passes tool check (no not-a-ready-check-snapshot)"; else bad "N1Oa ready-check tool check only passed because sentinel was overwritten to ready-check shape? sentinel changed $SENT_BEFORE -> $SENT_AFTER out: $(printf '%s' "$RC_OUT" | head -1)"; fi ;;
+esac
+# Also: no-env run must not create/overwrite any consolidation-before-* file.
+rm -rf "$T/box/state-snapshots"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+if ls "$T"/box/state-snapshots/consolidation-before-*.json >/dev/null 2>&1; then
+  bad "N1Oa no-tag run wrote a consolidation-before-* file: $(ls "$T"/box/state-snapshots/)"
+else
+  ok "N1Oa no-tag run wrote no consolidation-before-* file (updater-before-* only)"
 fi
 
 [ "$fail" -eq 0 ] && echo "PASS final-bc1-proof-snapshot" || echo "FAIL final-bc1-proof-snapshot"

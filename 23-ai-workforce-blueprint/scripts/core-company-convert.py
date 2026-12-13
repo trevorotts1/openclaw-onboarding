@@ -99,6 +99,11 @@ DESK_AGENT = "dept-rescue-rangers"
 DESK_JOB_PREFIXES = ("rr-repair-desk-", "rr-check-", "rr-wake-")
 DESK_REASON = "operator rescue desk"
 SHARED_FILES = ("AGENTS.md", "TOOLS.md", "USER.md")
+# N3 (Monique B2): link-shared restamps moved shared copies to canonical
+# workspace bytes (old bytes kept in <name>.bak-unify-* beside). Those
+# basenames pass the moved-digest proof when equal to the canonical copy;
+# every other basename keeps the strict recorded-digest proof.
+SHARED_CORE_NAMES = frozenset(SHARED_FILES + ("ROSTER.md",))
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
 ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter
@@ -2139,6 +2144,92 @@ def _receipt_retired_ids(box, receipt=None):
     return ids
 
 
+PARITY_MARKER_NAME = ".openclaw-registry-parity-refused"
+
+def _parity_lost_ids(marker_path):
+    """Lost ids from a parity-refusal marker, or None when unparseable.
+
+    _registry_parity_refuse writes ``detail=`` lines carrying ``pre ids=[...]``
+    / ``post ids=[...]`` and/or ``IDENTITY LOSS: ... [$missing]``. Lost =
+    pre minus post when both parse, else the IDENTITY LOSS bracket. A marker
+    with no parseable lost set returns None (fail-closed, never stale).
+    """
+    try:
+        text = Path(marker_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    def _ids(token):
+        return {x.strip().lower() for x in token.split(",") if x.strip() and x.strip() != "<none>"}
+    pre = _re.search(r"pre ids=\[([^\]]*)\]", text)
+    post = _re.search(r"post ids=\[([^\]]*)\]", text)
+    if pre and post:
+        return _ids(pre.group(1)) - _ids(post.group(1))
+    loss = _re.search(r"IDENTITY LOSS:[^\[]*\[([^\]]*)\]", text)
+    if loss and loss.group(1).strip():
+        return _ids(loss.group(1))
+    return None
+
+def _archive_stale_parity_marker(box, consolidated=False):
+    """Archive a stale registry-parity marker; print the outcome line.
+
+    N5 (Monique B1): the Dec 11 marker lost only dept-graphics, a
+    receipt-retired id -- intended consolidation, not identity loss -- yet
+    nothing ever cleared it, so the updater skipped the Docker restart
+    proof forever. Stale when every lost id is receipt-retired, or when the
+    caller just proved the box consolidated (consolidated_now / STATUS
+    consolidated) and live == expected. Archive = MOVE to
+    .retired/<name>.stale-archived-<stamp>; content is never deleted.
+    Any unexplained or unparseable lost id: marker stands (fail-closed).
+    Returns True when no marker blocks anymore (absent or archived).
+    """
+    marker = Path(box.root) / PARITY_MARKER_NAME
+    if not marker.exists():
+        print("%s parity-marker: none present" % P)
+        return True
+    lost = _parity_lost_ids(marker)
+    if lost is None:
+        print("%s parity-marker warn: marker lost ids unparseable (malformed) -- marker stands, proof skipped" % P)
+        return False
+    if not lost:
+        print("%s parity-marker warn: marker lists no lost ids -- marker stands, proof skipped" % P)
+        return False
+    retired = {str(x).lower() for x in _receipt_retired_ids(box)}
+    unexplained = sorted(lost - retired)
+    if unexplained and not consolidated:
+        print("%s parity-marker: marker stands -- lost id(s) not receipt-retired: [%s]"
+              % (P, ",".join(unexplained)))
+        return False
+    if unexplained and consolidated:
+        try:
+            plan = _plan_for(box)
+            live_ok = bool(plan) and len(_live_ids(box.maybe_cfg())) == len(plan.get("expected_agents") or []) \
+                and set(_live_ids(box.maybe_cfg())) == set(plan.get("expected_agents") or [])
+        except Exception:  # noqa: BLE001 - planner degraded: fail closed
+            live_ok = False
+        if not live_ok:
+            print("%s parity-marker: marker stands -- lost id(s) unexplained [%s] and live != expected"
+                  % (P, ",".join(unexplained)))
+            return False
+    dest_dir = Path(box.root) / ".retired"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    dest = dest_dir / ("%s.stale-archived-%s" % (PARITY_MARKER_NAME, stamp))
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = dest_dir / ("%s.stale-archived-%s-%d" % (PARITY_MARKER_NAME, stamp, n))
+    try:
+        os.rename(str(marker), str(dest))
+    except OSError:
+        shutil.move(str(marker), str(dest))
+    print("%s parity-marker stale-archived: lost [%s] receipt-retired/consolidated -- marker moved to %s"
+          % (P, ",".join(sorted(lost)), dest))
+    return True
+
+def do_archive_stale_parity_marker(box):
+    print("%s parity-marker stale check: consolidated=%s" % (P, consolidated_now(box)))
+    return 0 if _archive_stale_parity_marker(box, consolidated=consolidated_now(box)) else 3
+
 def _move_folder(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -3513,18 +3604,63 @@ def consolidated_now(box, plan=None):
     return not _pending_retention_sweep(box)
 
 
-def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
+def _canonical_shared_digests(box):
+    """N3: {basename: sha} for canonical copies in the CEO workspace.
+
+    Bounded: at most the shared-core names, CEO workspace resolved via
+    ``_ceo_workspace`` (config main entry, else defaults, else
+    ``<root>/workspace``). No box / no workspace / missing files yield {}
+    and the caller keeps the strict recorded-digest proof. Never walks
+    the live memory tree.
+    """
+    if box is None:
+        return {}
+    try:
+        ws = _ceo_workspace(box)
+    except Exception:  # noqa: BLE001 - degraded: strict proof only
+        return {}
+    if ws is None:
+        # No readable config: the documented default canonical
+        # (<root>/workspace, e.g. /data/.openclaw/workspace) is still
+        # the only bounded place to look; missing files stay strict.
+        ws = Path(box.root) / "workspace"
+    out = {}
+    for name in sorted(SHARED_CORE_NAMES):
+        cand = Path(ws) / name
+        try:
+            if cand.is_file():
+                out[name] = _sha(cand)
+        except OSError:
+            continue
+    return out
+
+
+def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     """Every moved file still hashes to its recorded ``moved_hashes`` digest.
 
     Fable item 1: replaces the whole-tree live memory hash guard. Non-moved
     memory is live-agent territory; only converter-written files are proof.
     Returns (ok, reason); reason names the first missing/mismatched file.
+
+    N3 (Monique B2): a moved shared-core file (AGENTS.md/TOOLS.md/USER.md/
+    ROSTER.md) also passes when its live digest equals the canonical
+    workspace copy (link-shared restamp; old bytes in .bak-unify beside).
+    Requires ``box``; legacy callers without it keep the strict proof.
+    Non-shared mismatches and non-canonical shared bytes still FAIL.
     """
     if not isinstance(receipt, dict):
         return True, ""
     moved_hashes = receipt.get("moved_hashes")
     if not isinstance(moved_hashes, dict) or not moved_hashes:
         return True, ""
+    canonical = _canonical_shared_digests(box)
+
+    def _passes(path_text, now, digests):
+        if now in digests:
+            return True
+        base = Path(str(path_text)).name
+        return base in SHARED_CORE_NAMES and canonical.get(base) == now
+
     covered = set()
     for raw in receipt.get("files_moved") or ():
         text = str(raw)
@@ -3537,7 +3673,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
             now = _sha(text)
         except OSError:
             return False, "moved file missing: %s" % text
-        if now not in digests:
+        if not _passes(text, now, digests):
             return False, "moved file digest mismatch: %s" % text
     for key, digest in moved_hashes.items():
         if key in covered:
@@ -3551,7 +3687,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None):
             now = _sha(hit)
         except OSError:
             return False, "moved file missing: %s" % key
-        if now != digest:
+        if not _passes(hit, now, {digest}):
             return False, "moved file digest mismatch: %s" % key
     return True, ""
 
@@ -3976,12 +4112,23 @@ def do_add(box):
         return _emit(box, "refused", reason="planner missing")
     # Fable F1 one-time: a consolidated box is done; --apply must not re-run.
     if consolidated_now(box, plan):
+        _pre_add = box.rc()
         ok_moved, why_moved = _moved_digests_ok(
-            box.rc(), Path(departments_root(box, state)), box.agents)
+            _pre_add, Path(departments_root(box, state)), box.agents, box=box)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
+        # N3: proof passed on a consolidated box; clear a stale
+        # completed=false/refused so _oc_already_converted stops
+        # re-entering convert forever. Bounded: no live-memory hash.
+        _pre_add.setdefault("version", 1)
+        _pre_add.setdefault("added", [])
+        _pre_add.setdefault("retired", [])
+        if _pre_add.get("completed") is not True or "refused" in _pre_add:
+            _pre_add["completed"] = True
+            _pre_add.pop("refused", None)
+            flush_receipt(box, _pre_add)
         try:
-            _catchup_retired_folders(box)
+            _catchup_retired_folders(box, _pre_add)
         except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
             return _emit(box, "failed",
                          reason="retired-folder catch-up failed: %s" % exc,
@@ -4094,7 +4241,7 @@ def do_add(box):
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
     # Fable F1: moved digests only; no whole-tree live memory guard.
-    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents)
+    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _restore_config(box, receipt)
@@ -4498,9 +4645,20 @@ def do_convert(box):
             _pre.setdefault("retired", [])
             flush_receipt(box, _pre)
         ok_moved, why_moved = _moved_digests_ok(
-            box.rc(), Path(departments_root(box, state)), box.agents)
+            _pre, Path(departments_root(box, state)), box.agents, box=box)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
+        # N3: proof passed on a consolidated box; clear a stale
+        # completed=false/refused (Monique B2) instead of leaving the
+        # updater to re-enter convert forever. Bounded: moved files
+        # plus at most the shared-core canonical copies, no live-tree hash.
+        _pre.setdefault("version", 1)
+        _pre.setdefault("added", [])
+        _pre.setdefault("retired", [])
+        if _pre.get("completed") is not True or "refused" in _pre:
+            _pre["completed"] = True
+            _pre.pop("refused", None)
+            flush_receipt(box, _pre)
         # R1 catch-up: consolidated_now refuses while shaped retired folders
         # remain, so reaching here with leftovers means the roster check
         # passed some other way (e.g. a direct apply); sweep them now.
@@ -4512,6 +4670,7 @@ def do_convert(box):
             return _emit(box, "failed",
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
+        _archive_stale_parity_marker(box, consolidated=True)  # N5: stale marker never blocks proof forever
         return _emit(box, "consolidated", plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
@@ -4879,7 +5038,7 @@ def do_convert(box):
     if healed_rows:
         receipt = box.rc()
     # Fable F1: moved digests only; no whole-tree live memory guard.
-    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents)
+    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
@@ -4906,6 +5065,7 @@ def do_convert(box):
         flush_receipt(box, receipt)
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
               % (P, added, folded, peak))
+        _archive_stale_parity_marker(box, consolidated=True)  # N5
         return _emit(box, "consolidated", plan=plan2)
     receipt["completed"] = False
     if failure or not ok_memory or not ok_verdict:
@@ -5041,7 +5201,7 @@ def do_retire(box, only=None):
     receipt["finished_phase"] = "retire"
     # Fable F1: moved digests only; no whole-tree live memory guard.
     ok_retire_memory, why_retire_memory = _moved_digests_ok(
-        receipt, depts_root, box.agents)
+        receipt, depts_root, box.agents, box=box)
     if not ok_retire_memory:
         receipt["completed"] = False
         receipt["refused"] = why_retire_memory
@@ -5252,6 +5412,8 @@ def do_catchup_retired(box):
     except Refused as exc:
         return _emit(box, "failed", reason="retired-folder catch-up refused: %s" % exc)
     _mig = (_json(Path(box.retired_receipt)).get("migrated_carry_this_run") or [])
+    if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box):
+        _archive_stale_parity_marker(box, consolidated=True)  # N5 catch-up success
     return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box) else "work",
                  reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
@@ -5267,6 +5429,7 @@ def main(argv=None):
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--archive-stale-parity-marker", action="store_true", help="archive a stale registry-parity refusal marker (N5); rc0 when clear, rc3 when stands")
     parser.add_argument("--unarchive-retired-folders", action="store_true",
                         help="undo R1 folder moves (folders back; config untouched)")
     parser.add_argument("--json", action="store_true")
@@ -5286,6 +5449,8 @@ def main(argv=None):
     try:
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
+        if args.archive_stale_parity_marker:
+            return do_archive_stale_parity_marker(box)
         if args.unarchive_retired_folders:
             return do_unarchive_retired(box)
         if args.status:
