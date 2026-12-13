@@ -10,7 +10,7 @@
   "branch": "canary-fixes/lanes/w3-dedupe",
   "base_sha": "bdeb7565a33c92092c54bd7c06645b9cce3724cf",
   "commit_checked": "c58f504894115ee6f15c47dc9b001686f0e28a20",
-  "worktree": "/Volumes/mac mini m4/Downloads/git trees and automations/claude-nine/git-trees/w3-scratch/w3-dedupe",
+  "worktree": "w3-scratch/w3-dedupe",
   "verified_at": "2026-12-13",
   "builder_claim_audit": {
     "remote_branch_head_matches_builder_commit": true,
