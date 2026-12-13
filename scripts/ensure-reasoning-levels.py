@@ -37,7 +37,7 @@ sets agents entries[].agentDir for that agent, else the
 agents-root scan (agents/<id>/agent/models.json, then agents/<id>/models.json).
 Stdlib only. Exit: 0 ok, 1 check failures, 2 usage/IO/parse error.
 """
-import json, os, sys
+import json, os, stat, sys
 
 FIVE = ["low", "medium", "high", "xhigh", "max"]
 OLLAMA_LEVELS = ["low", "medium", "high", "max"]
@@ -163,6 +163,26 @@ def find_catalogs(agents_root, cfg=None, config_dir=None):
     return out
 
 
+def _capture_stat(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
+
+def _restore_stat(path, cap):
+    if not cap:
+        return
+    uid, gid, mode = cap
+    try:
+        os.chown(path, uid, gid)
+    except OSError:
+        pass
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
 def main(argv):
     args = argv[1:]
     as_json = "--json" in args
@@ -214,8 +234,10 @@ def main(argv):
         failures += 1
         results.append({"path": path, "status": "stale"})
         if not check:
+            _cap = _capture_stat(path)
             with open(path, "wb") as f:
                 f.write(want)
+            _restore_stat(path, _cap)
 
     if as_json:
         print(json.dumps({"config": config, "agents_root": root, "check": check,

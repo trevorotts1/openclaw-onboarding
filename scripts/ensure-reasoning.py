@@ -44,7 +44,7 @@ Exit: 0 clean / fixed / dry-run done, 1 gaps remain (check or unresolved), 2 usa
 Stdlib only. Never prints secret values.
 """
 from __future__ import annotations
-import argparse, copy, json, os, sys
+import argparse, copy, json, os, stat, sys
 from pathlib import Path
 
 LEVELS = ["low", "medium", "high", "xhigh", "max"]
@@ -308,6 +308,26 @@ def _dump(doc):
     return (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _capture_stat(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
+
+def _restore_stat(path, cap):
+    if not cap:
+        return
+    uid, gid, mode = cap
+    try:
+        os.chown(path, uid, gid)
+    except OSError:
+        pass
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
 def _write_if_changed(path, doc):
     data = _dump(doc)
     try:
@@ -315,7 +335,9 @@ def _write_if_changed(path, doc):
             return False
     except OSError:
         pass
+    _cap = _capture_stat(path)
     Path(path).write_bytes(data)
+    _restore_stat(path, _cap)
     return True
 
 

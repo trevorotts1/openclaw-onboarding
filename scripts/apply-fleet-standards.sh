@@ -1032,6 +1032,14 @@ if [ -n "$_ERL_HELPER" ]; then
   python3 -I "$_ERL_HELPER" --config "$OC_CONFIG" --agents-root "$OC_ROOT/agents" || echo "[apply-fleet-standards] WARNING: ensure-reasoning-levels reported gaps (see lines above)" >&2
 fi
 unset _ER_HELPER _ERL_HELPER _er_c _erl_c
+# Chown-back (G1 QC): the guard writes above may run as root on the VPS path;
+# restore config + per-agent catalogs to the runtime user captured before the
+# guard ($OC_USER: "node" on VPS, whoami on Mac). Mode is preserved by the
+# helpers themselves; chown never alters mode. Mirrors section 3/4a-SOVEREIGNTY.
+if [ "$OC_ROOT" = "/data/.openclaw" ]; then
+  chown "$OC_USER:$OC_USER" "$OC_CONFIG" 2>/dev/null || true
+  find "$OC_ROOT/agents" -name 'models.json' -exec chown "$OC_USER:$OC_USER" {} + 2>/dev/null || true
+fi
 
 # ─── 3c. WhatsApp env-ban QC guard (hard-fail if still active) ───────────────
 # After the above neutralization, assert that the plugin is truly disabled.

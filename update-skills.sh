@@ -18189,6 +18189,14 @@ BACKUP_BLOCK
   [ -n "$_ERG_ROOT" ] || _ERG_ROOT="${OC_ROOT:-}"
   [ -n "$_ERG_ROOT" ] || _ERG_ROOT="$HOME/.openclaw"
   [ -d "/data/.openclaw" ] && [ -z "${OPENCLAW_ROOT:-}" ] && _ERG_ROOT="/data/.openclaw"
+  # Chown-back capture (G1 QC): runtime owner of the config BEFORE the guard
+  # writes below, which may run as root on the VPS path. Restored after both
+  # helpers (config + per-agent catalogs); helpers preserve mode themselves.
+  _ERG_OWNER=""
+  if [ -f "$_ERG_ROOT/openclaw.json" ]; then
+    _ERG_OWNER="$(stat -c '%u:%g' "$_ERG_ROOT/openclaw.json" 2>/dev/null || stat -f '%u:%g' "$_ERG_ROOT/openclaw.json" 2>/dev/null || true)"
+    case "$_ERG_OWNER" in *[!0-9:]*) _ERG_OWNER="" ;; esac
+  fi
   if [ -f "$_ERG" ]; then
     python3 -I "$_ERG" --root "$_ERG_ROOT" >> "$LOG_FILE" 2>&1 || _REASONING_GUARD_RC=$?
   fi
@@ -18205,6 +18213,12 @@ BACKUP_BLOCK
   else
     echo "  reasoning guard: ensure-reasoning-levels.py not found -- per-agent catalog regeneration skipped (older bundle?)" >&2
   fi
+  # Chown-back restore: config + catalogs to the pre-guard runtime owner.
+  if [ -n "${_ERG_OWNER:-}" ]; then
+    chown "$_ERG_OWNER" "$_ERG_ROOT/openclaw.json" 2>/dev/null || true
+    find "$_ERG_ROOT/agents" -name 'models.json' -exec chown "$_ERG_OWNER" {} + 2>/dev/null || true
+  fi
+  unset _ERG_OWNER
   if [ -f "$_ERG" ] || [ -f "$_ERL" ]; then
     if [ "$_REASONING_GUARD_RC" -eq 1 ]; then
       echo "  reasoning guard: gaps remain (see LOG_FILE ENSURE-REASONING lines); box is NOT reasoning-ready" >&2
