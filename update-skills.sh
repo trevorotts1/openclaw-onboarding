@@ -5291,6 +5291,80 @@ PYEOF
   return 0
 }
 
+# _oc_catchup_pending_with_retired_marker: "yes" when catch-up is due AND
+# the build-state marker already reads core-v1/retired, regardless of the
+# receipt completed flag. Receipt-GATE dead zone (k7): a Monique-shaped
+# receipt (completed=false, refused -- memory hash changed) beside a
+# retired marker reads _oc_already_converted=no AND _oc_half_converted=no,
+# so the k6 yields (already-converted AND catchup-due) never fired -- and
+# do_catchup_retired itself needs no completed flag, only receipt-retired
+# ids plus shaped folders. This probe mirrors consolidated_now's marker
+# test (deliberately no live/expected comparison: roster drift is the
+# full convert's job, and this branch runs ONLY catchup-retired). Any
+# read failure prints "no" (skip stays exactly as before).
+_oc_catchup_pending_with_retired_marker() {
+  local py out rc root
+  command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
+  root="$(_oc_root_dir)"
+  [ -f "$root/workspace/.workforce-build-state.json" ] || { printf 'no'; return 0; }
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-catchup-marker.XXXXXX")" || { printf 'no'; return 0; }
+  cat > "$py" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+try:
+    with open(os.path.join(root, 'workspace', '.workforce-build-state.json'), encoding='utf-8') as fh:
+        st = json.load(fh)
+except Exception:
+    print('no'); raise SystemExit(0)
+print('yes' if (isinstance(st, dict) and st.get('rosterModel') == 'core-v1'
+                and str(st.get('coreCompanyPhase') or '') == 'retired') else 'no')
+PYEOF
+  rc=0
+  out="$(python3 "$py" "$root" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  if [ "$rc" -ne 0 ] || [ "$out" != "yes" ]; then printf 'no'; return 0; fi
+  declare -F _oc_retired_catchup_due >/dev/null 2>&1 || { printf 'no'; return 0; }
+  printf '%s' "$(_oc_retired_catchup_due)"
+  return 0
+}
+
+# _oc_run_retired_catchup <converter-py>: run ONLY --apply --phase
+# catchup-retired (archive receipt-retired shaped folders; never a
+# re-convert). Records the outcome like oc_convert_core_company's catch-up
+# branch (STATUS word -> _OC_CC_STATUS, loud warn + "recorded failed" on
+# any non-consolidated word) but NEVER fails the caller -- every caller
+# keeps its own exit-code semantics (k7 order fix: _content_current_exit
+# still exits per the GHL fatal latch; the full pass latches
+# _CC_CONVERT_FATAL from _OC_CC_STATUS at its existing site).
+_oc_run_retired_catchup() {
+  local py="$1" out rc=0 word
+  [ -n "$py" ] && [ -f "$py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  out="$(python3 "$py" --apply --phase catchup-retired 2>&1)" || rc=$?
+  word="$(_oc_cc_field "$out" word)"
+  [ -n "$word" ] || word="failed"
+  _OC_CC_STATUS="$word"
+  _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+  _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
+  printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+  case "$word" in
+    consolidated)
+      if [ "$rc" -ne 0 ]; then
+        oc_run_warn core-company "failed" "catchup-retired STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] catchup-retired reported STATUS=$word with rc=$rc -- recorded failed; roll continues" >&2
+        printf '%s\n' "$out" | sed 's/^/    /' >&2
+        _OC_CC_STATUS="failed"
+        return 0
+      fi
+      echo "  [core-company] catchup-retired: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
+    *)
+      oc_run_warn core-company "failed" "catchup-retired STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
+      echo "  ⚠ [core-company] catchup-retired reported STATUS=$word rc=$rc -- roll continues" >&2
+      printf '%s\n' "$out" | sed 's/^/    /' >&2
+      _OC_CC_STATUS="failed" ;;
+  esac
+  return 0
+}
+
 # _oc_strip_journal_deleted <openclaw.json>: remove any agents.entries key /
 # agents.list id the deletion journal marks deleted (C2 (b)). NEVER re-adds.
 # Atomic same-dir write, mode preserved, backup kept next to the config.
@@ -6710,7 +6784,49 @@ _m5_marker_sweep() {
 # surfaces are pruned from the scripts dir, so the check resolves the tool
 # from the pulled bundle ($ONBOARDING_DIR) as its last candidate.
 # Exit 2 (loud, non-zero) when the check latches GHL_MCP_RUNTIME_FATAL.
+# _oc_catchup_before_ghl_exit: the k7 catch-up block factored out so
+# guards can extract it verbatim with its two probe/runner helpers.
+# Same contract as its old inline body: catch-up ONLY, never a full
+# convert; failure recorded loud, caller exit code untouched.
+_oc_catchup_before_ghl_exit() {
+  declare -F _oc_catchup_pending_with_retired_marker >/dev/null 2>&1 || return 0
+  declare -F _oc_run_retired_catchup >/dev/null 2>&1 || return 0
+  [ "${OC_CORE_COMPANY:-full}" != "off" ] || return 0
+  local _ce_py="" _ce_cand
+  for _ce_cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py"; do
+    [ -n "$_ce_cand" ] && [ -f "$_ce_cand" ] && { _ce_py="$_ce_cand"; break; }
+  done
+  [ -n "$_ce_py" ] || return 0
+  if [ "$(OC_CONVERTER_PY="$_ce_py" _oc_catchup_pending_with_retired_marker)" = "yes" ]; then
+    echo "  [core-company] retired-folder catch-up pending on the content-current path -- running --apply --phase catchup-retired before the GHL gate"
+    _oc_run_retired_catchup "$_ce_py" || true
+  fi
+  return 0
+}
 _content_current_exit() {
+  # k7 ORDER: pending retired-folder catch-up runs here, BEFORE
+  # wire_ghl_mcp decides the exit code. The stamp-current fast path used
+  # to exit (0, or 2 on a GHL fatal) without ever reaching
+  # _c8_convert_before_gate_exit / the full-pass convert, so shaped
+  # receipt-retired folders were never archived on exactly the boxes
+  # that take this exit. Catch-up ONLY (never a full convert -- the full
+  # pass owns re-converts; routing here is the single coherent mechanism,
+  # NOT a new convergence probe: a probe would force a multi-minute full
+  # sync for folder moves the catch-up phase does alone). Failure is
+  # recorded loud (warn + _OC_CC_STATUS=failed) and never masks the GHL
+  # verdict below: exit stays 2 iff GHL_MCP_RUNTIME_FATAL, else the
+  # frontdoor verdict / 0 -- mirroring the full pass, where a failed
+  # catch-up surfaces as a recorded warning, not an exit-code change.
+  # ponytail: no _CC_CONVERT_FATAL latch on this path (there is no final
+  # verdict to latch into -- this function IS the verdict); the warn +
+  # receipt remain the record. Upgrade: latch exit 2 on catch-up failure
+  # when a fleet driver starts reading the record for this path.
+  if declare -F _oc_catchup_before_ghl_exit >/dev/null 2>&1; then
+    _oc_catchup_before_ghl_exit || true
+  fi
   # A roll with nothing new to install still moves backup folders out of the department tree.
   migrate_backups_out_of_departments || true
   # M5: a clean rerun must not leave a stale needs_host_restart marker behind
@@ -7231,15 +7347,56 @@ oc_dec8_core_company_step() {
   # R1 catch-up exception (k6): receipt-retired shaped folders still in
   # agents/ are pending too -- probe (converter's own pending list) must
   # yield the same way, or the catch-up below never runs.
+  # k7 RECEIPT-GATE: same dead zone as oc_convert_core_company -- a
+  # completed=false receipt beside a retired marker must still yield
+  # (catch-up needs no completed flag).
+  local _d8_catchup_due="no" _d8_marker_due="no"
+  if declare -F _oc_retired_catchup_due >/dev/null 2>&1; then
+    _d8_catchup_due="$(OC_CONVERTER_PY="$_py" _oc_retired_catchup_due)"
+  fi
+  if [ "$_d8_catchup_due" != "yes" ] \
+     && declare -F _oc_catchup_pending_with_retired_marker >/dev/null 2>&1; then
+    _d8_marker_due="$(OC_CONVERTER_PY="$_py" _oc_catchup_pending_with_retired_marker)"
+    [ "$_d8_marker_due" = "yes" ] && _d8_catchup_due="yes"
+  fi
   if declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
-     && { ! declare -F _oc_retired_catchup_due >/dev/null 2>&1 \
-          || [ "$(OC_CONVERTER_PY="$_py" _oc_retired_catchup_due)" != "yes" ]; }; then
+     && [ "$_d8_catchup_due" != "yes" ]; then
     _OC_CC_STATUS="consolidated"
     oc_dec8_step core-company consolidated "already converted (marker core-v1/retired + receipt completed); skipped"
     oc_dec8_core_company_notice_once
+    return 0
+  fi
+  # k7: catch-up-due boxes (incl. the completed=false dead zone) run ONLY
+  # --phase catchup-retired here -- never the plan/convert below. This
+  # deletes the dead seam where the apply site only knew add|retire|
+  # convert and relied on the plan reading "work" to reach a catch-up
+  # that site could not name. Routing through _oc_run_retired_catchup
+  # (the one runner _content_current_exit + oc_convert_core_company
+  # share) keeps one catch-up implementation. Gateway probe still
+  # applies: do_catchup_retired scrubs gateway-view backups + journal,
+  # so a stopped gateway defers exactly like the convert path. (do_
+  # catchup_retired itself needs no completed flag / gateway answer --
+  # the probe above is read-only either way.)
+  if [ "$_d8_catchup_due" = "yes" ]; then
+    if ! oc_dec8_gateway_up; then
+      oc_dec8_step core-company gateway-stopped "gateway not answering; catch-up deferred, nothing changed"
+      return 0
+    fi
+    if declare -F _oc_run_retired_catchup >/dev/null 2>&1; then
+      _oc_run_retired_catchup "$_py" || true
+    else
+      _rc=0
+      _out="$(python3 "$_py" --apply --phase catchup-retired 2>&1)" || _rc=$?
+      _word="$(_oc_cc_field "$_out" word)"
+      [ -n "$_word" ] || _word="failed"
+      [ "$_word" = "consolidated" ] && [ "$_rc" -eq 0 ] || _word="failed"
+      _OC_CC_STATUS="$_word"
+    fi
+    oc_dec8_step core-company "${_OC_CC_STATUS:-failed}" "catchup-retired (receipt-retired shaped folders pending; completed flag not required)"
+    [ "${_OC_CC_STATUS:-}" = "consolidated" ] && oc_dec8_core_company_notice_once
     return 0
   fi
   if ! oc_dec8_gateway_up; then
@@ -7301,6 +7458,8 @@ except Exception: print("")' 2>/dev/null || true)"
   fi
   # work: apply the single phase. main's converter takes --apply --phase add|retire;
   # the 3.0 contract's `convert` is used when the box's copy accepts it.
+  # (k7: catchup-retired is handled by the dedicated branch above, before
+  # the plan -- this seam keeps only convert/add|retire.)
   _rc=0
   if python3 "$_py" --help 2>/dev/null | grep -q -- '--phase {add,retire,convert}'; then
     _out="$(python3 "$_py" --apply --phase convert 2>&1)" || _rc=$?
@@ -8163,6 +8322,18 @@ oc_convert_core_company() {
      && declare -F _oc_retired_catchup_due >/dev/null 2>&1; then
     _cc_catchup_due="$(OC_CONVERTER_PY="$py" _oc_retired_catchup_due)"
   fi
+  # k7 RECEIPT-GATE: a completed=false receipt beside a retired marker
+  # (Monique: refused -- memory hash changed, marker done) reads
+  # already=no AND half=no -- the dead zone the AND-gate above misses.
+  # Catch-up needs no completed flag, so a retired marker + pending
+  # shaped folders yields here too. _oc_already_converted itself is
+  # UNCHANGED (other callers keep its strict meaning).
+  _cc_marker_catchup_due="no"
+  if [ "$mode" != "check" ] && [ "$_cc_catchup_due" != "yes" ] \
+     && declare -F _oc_catchup_pending_with_retired_marker >/dev/null 2>&1; then
+    _cc_marker_catchup_due="$(OC_CONVERTER_PY="$py" _oc_catchup_pending_with_retired_marker)"
+    [ "$_cc_marker_catchup_due" = "yes" ] && _cc_catchup_due="yes"
+  fi
   if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
@@ -8180,30 +8351,13 @@ oc_convert_core_company() {
   # the plan reads work). The catch-up branch below then runs ONLY the
   # retired-folder catch-up -- never a re-convert -- and records its word.
   if [ "$mode" != "check" ] && [ "$_cc_catchup_due" = "yes" ]; then
-    rc=0
-    out="$(python3 "$py" --apply --phase catchup-retired 2>&1)" || rc=$?
-    word="$(_oc_cc_field "$out" word)"
-    [ -n "$word" ] || word="failed"
-    _OC_CC_STATUS="$word"
-    _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
-    _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
-    printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
-    case "$word" in
-      consolidated)
-        if [ "$rc" -ne 0 ]; then
-          oc_run_warn core-company "failed" "catchup-retired STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
-          echo "  ⚠ [core-company] catchup-retired reported STATUS=$word with rc=$rc -- recorded failed; roll continues" >&2
-          printf '%s\n' "$out" | sed 's/^/    /' >&2
-          _OC_CC_STATUS="failed"
-          return 0
-        fi
-        echo "  [core-company] catchup-retired: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
-      *)
-        oc_run_warn core-company "failed" "catchup-retired STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
-        echo "  ⚠ [core-company] catchup-retired reported STATUS=$word rc=$rc -- roll continues" >&2
-        printf '%s\n' "$out" | sed 's/^/    /' >&2
-        _OC_CC_STATUS="failed" ;;
-    esac
+    # k7: same runner _content_current_exit uses (one catch-up
+    # implementation). It records via _OC_CC_STATUS + oc_run_warn exactly
+    # as the inline branch did; the full pass then latches
+    # _CC_CONVERT_FATAL from that word at the WS20 site, unchanged.
+    [ "$_cc_marker_catchup_due" = "yes" ] \
+      && echo "  [core-company] retired marker + pending catch-up (receipt completed is not required) -- running catchup-retired only"
+    _oc_run_retired_catchup "$py" || true
     return 0
   fi
 
