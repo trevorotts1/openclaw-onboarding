@@ -354,7 +354,7 @@ class TestNames(unittest.TestCase):
                          "Head Of Marketing & Growth")
         self.assertEqual(roster_mod.head_display_name("Marketing & Growth", "Tom"),
                          "Head Of Marketing & Growth - Tom")
-        self.assertEqual(roster_mod.ceo_display_name("Ava"), "CEO - Ava")
+        self.assertEqual(roster_mod.ceo_display_name("Ava"), "CEO / Master Orchestrator - Ava")
         self.assertEqual(len(roster_mod.head_display_name("Sales", "A" * 40)),
                          len("Head Of Sales - ") + 24)
 
@@ -378,7 +378,7 @@ class TestNames(unittest.TestCase):
         self.assertEqual({h["department"]: h for h in out["heads"]}
                          ["marketing-growth"]["name"],
                          "Head Of Marketing & Growth")
-        self.assertEqual(out["ceo"]["name"], "CEO")
+        self.assertEqual(out["ceo"]["name"], "CEO / Master Orchestrator")
 
 
 class TestOperatorDeskD15(unittest.TestCase):

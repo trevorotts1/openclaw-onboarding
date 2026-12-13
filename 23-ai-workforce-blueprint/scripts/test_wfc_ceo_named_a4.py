@@ -6,7 +6,7 @@ ever names it. This test pins the one rule that closes it without touching a
 client's own choice (row A16):
 
   1. a name this build itself writes (``Main``, ``CEO``, an empty name) is
-     replaced with ``CEO`` or ``CEO - <given>``;
+     replaced with ``CEO / Master Orchestrator`` or ``CEO / Master Orchestrator - <given>``;
   2. a name the client set is left exactly as it is, and nothing is recorded;
   3. the replaced name is returned once, so the receipt can restore it and
      ``--rollback`` puts it back;
@@ -52,17 +52,17 @@ class CeoNamed(unittest.TestCase):
 
     def test_1_shipped_default_main_is_named_ceo(self):
         cfg, seen = self.write("Main")
-        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO / Master Orchestrator")
         self.assertEqual(seen, ["Main"])
 
     def test_2_given_name_is_used(self):
         cfg, seen = self.write("Main", {"company": {"agentNames": {"ceo": "Ava"}}})
-        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO - Ava")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO / Master Orchestrator - Ava")
         self.assertEqual(seen, ["Main"])
 
     def test_3_empty_name_is_named_ceo(self):
         cfg, seen = self.write("")
-        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO / Master Orchestrator")
         self.assertEqual(seen, [""])
 
     def test_4_client_name_is_never_changed(self):
@@ -71,8 +71,8 @@ class CeoNamed(unittest.TestCase):
         self.assertEqual(seen, [""])
 
     def test_5_second_run_changes_nothing(self):
-        cfg, seen = self.write("CEO")
-        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO")
+        cfg, seen = self.write("CEO / Master Orchestrator")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"], "CEO / Master Orchestrator")
         self.assertEqual(seen, [""])
 
     def test_6_other_agents_are_untouched(self):

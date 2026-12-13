@@ -85,7 +85,7 @@ pretty_name() {
     legal-compliance)     echo "General Counsel" ;;
     social-media)         echo "Head of Social Media" ;;
     paid-advertisement)   echo "Head of Paid Advertising" ;;
-    master-orchestrator)  echo "Master Orchestrator (CEO Agent)" ;;
+    master-orchestrator|dept-ceo|ceo)  echo "CEO / Master Orchestrator" ;;
     *)
       # Default: title-case the slug ("vertical-pack" → "Vertical Pack")
       echo "$slug" | tr '-' ' ' | awk '{for (i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) tolower(substr($i,2))}1'

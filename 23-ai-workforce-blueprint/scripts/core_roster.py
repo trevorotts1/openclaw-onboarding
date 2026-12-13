@@ -61,6 +61,7 @@ CONFIG_CANDIDATES = ("/data/.openclaw/openclaw.json", "~/.openclaw/openclaw.json
 # by name (plan section 4.1, row 13). They are never retired and never renamed.
 KEPT_THREE = ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
 CEO_ID = "main"
+CEO_DISPLAY_NAME = "CEO / Master Orchestrator"
 GENERAL_ID = "dept-general-task"
 
 # D15, operator rescue desk.
@@ -240,8 +241,15 @@ def head_display_name(label, given_name=None):
 
 
 def ceo_display_name(given_name=None):
+    """The CEO head's display name: exactly CEO_DISPLAY_NAME, never "Head Of ...".
+
+    Trevor's correction: there is no "Head Of CEO" -- the department and its
+    head are both simply "CEO / Master Orchestrator". A client-given name
+    appends as "CEO / Master Orchestrator - <given>", mirroring the other
+    heads' "Head Of <label> - <given>" form without the prefix.
+    """
     given = _normalise_given_name(given_name)
-    return "CEO - %s" % given if given else "CEO"
+    return "%s - %s" % (CEO_DISPLAY_NAME, given) if given else CEO_DISPLAY_NAME
 
 
 def is_shipped_default_name(name, agent_id=""):
@@ -255,6 +263,9 @@ def is_shipped_default_name(name, agent_id=""):
     if agent_id and value.lower() == str(agent_id).strip().lower():
         return True
     if value.startswith("Head Of "):
+        return True
+    if value.lower() == CEO_DISPLAY_NAME.lower() or value.lower().startswith(
+            CEO_DISPLAY_NAME.lower() + " - "):
         return True
     if value.lower() in ("ceo", "main", "main agent", "general", "general task",
                          "dept-general-task"):
@@ -464,6 +475,28 @@ def reviewed_departments(state, table=None, departments_dir=None):
     return rows
 
 
+def duplicate_display_names(result):
+    """[(lowercased name, [ids])] shared by 2+ roster rows, sorted. Empty = unique.
+
+    The CEO row, every standard head and every custom head must each carry a
+    distinct display name (D2). Client-set names count too: a collision is a
+    collision whoever set it, so the converter can surface it instead of
+    silently shipping two agents under one name.
+    """
+    seen = {}
+    rows = []
+    ceo = result.get("ceo") if isinstance(result, dict) else None
+    if isinstance(ceo, dict) and ceo.get("name"):
+        rows.append((str(ceo.get("id") or CEO_ID), str(ceo["name"]).strip()))
+    for head in list(result.get("heads") or ()) + list(result.get("custom_heads") or ()):
+        if isinstance(head, dict) and head.get("name"):
+            rows.append((str(head.get("id") or ""), str(head["name"]).strip()))
+    for agent_id, name in rows:
+        if name:
+            seen.setdefault(name.lower(), []).append(agent_id)
+    return sorted((name, ids) for name, ids in seen.items() if len(ids) > 1)
+
+
 def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
            departments_dir=None):
     """The box's roster, its fold list and the moves that precede every fold.
@@ -621,7 +654,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     # still has them registered; CORE-06's floor test pins that count at 15.
     expected |= {row["id"] for row in kept if row.get("kind") == "agent"}
 
-    return {
+    _result = {
         "ceo": {"id": CEO_ID,
                 "name": _effective_name(ceo_display_name(names.get("ceo")),
                                         _live_name(live_by_id, CEO_ID), CEO_ID)},
@@ -638,6 +671,13 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         "unshipped": unshipped,
         "departments": reviewed_departments(state, table, departments_dir),
     }
+    duplicates = duplicate_display_names(_result)
+    if duplicates:
+        raise ValueError(
+            "duplicate roster display names (D2: no two agents may share a "
+            "display name): %s" % "; ".join(
+                "%r (%s)" % (name, ", ".join(ids)) for name, ids in duplicates))
+    return _result
 
 
 def _head_for(table, custom, agent_id, head_ids=None):
