@@ -3223,9 +3223,23 @@ link_shared_core_files() {
 
   # The canonical files must exist before we can link to them. touch ensures a
   # symlink target is always present (empty is fine; later wiring fills them).
+  # B13 seed: on a fresh box touch created an EMPTY TOOLS.md and the hash pass
+  # then WARNed on a file this installer itself just made. Seed each missing
+  # canonical from the bundle root instead (TOOLS.md ships; AGENTS.md/USER.md
+  # are written by earlier steps and win when present). Never overwrites.
+  local _lsc_seed_dir=""
+  for _lsc_cand in "${_SCRIPT_DIR:-}" "${EXTRACTED_DIR:-}"; do
+    [ -n "$_lsc_cand" ] && [ -s "$_lsc_cand/TOOLS.md" ] && { _lsc_seed_dir="$_lsc_cand"; break; }
+  done
   local f
   for f in AGENTS.md TOOLS.md USER.md; do
-    [ -e "$CANON_DIR/$f" ] || { touch "$CANON_DIR/$f" 2>/dev/null || true; }
+    if [ ! -e "$CANON_DIR/$f" ]; then
+      if [ -n "$_lsc_seed_dir" ] && [ -s "$_lsc_seed_dir/$f" ]; then
+        cp -f "$_lsc_seed_dir/$f" "$CANON_DIR/$f" 2>/dev/null || touch "$CANON_DIR/$f" 2>/dev/null || true
+      else
+        touch "$CANON_DIR/$f" 2>/dev/null || true
+      fi
+    fi
   done
 
   # Resolve CANON_DIR to an absolute, symlink-free real path so comparisons and
@@ -14893,7 +14907,12 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   if [ "${OPENCLAW_PLATFORM:-}" = "mac" ]; then
     HERE_RESCUE_WD_DIR="$EXTRACTED_DIR/platform/mac/tunnel-hardening"
     _RESCUE_WD_INSTALLER="$HERE_RESCUE_WD_DIR/install-rescue-tunnel-watchdog.sh"
-    if [ -f "$_RESCUE_WD_INSTALLER" ]; then
+    # B13: rescue-install.sh already installs + pins this watchdog on a fresh
+    # Mac. Detect the pinned plist and say so instead of asking for sudo again.
+    _RESCUE_WD_PLIST="/Library/LaunchDaemons/com.blackceo.rescue-tunnel-watchdog.plist"
+    if [ -s "$_RESCUE_WD_PLIST" ]; then
+      echo "  ✓ rescue-tunnel watchdog already installed and pinned ($_RESCUE_WD_PLIST present) - no sudo needed; skipping re-install (it runs every 120s)"
+    elif [ -f "$_RESCUE_WD_INSTALLER" ]; then
       if sudo -n true 2>/dev/null; then
         if sudo -n bash "$_RESCUE_WD_INSTALLER" >>"$LOG_FILE" 2>&1; then
           echo "  ✓ rescue-tunnel reboot-stale watchdog installed (com.blackceo.rescue-tunnel-watchdog, every 120s)"
