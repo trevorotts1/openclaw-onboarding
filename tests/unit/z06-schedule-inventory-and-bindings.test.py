@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Z06: count disabled schedules and prove every binding survives.
+
+B1  one whole `cron list` inventory: the installed build's own full-visibility
+    switch is requested, every page is followed, and a repeated/missing cursor
+    with hasMore, a malformed page, a duplicate id or a read error is an
+    INCOMPLETE inventory — never a short list that reads as zero jobs.
+B2  the CLI view and the authoritative state store are compared by job id,
+    original owner, enabled bit, timezone, schedule, payload and delivery
+    target; a disagreement refuses the migration, a failed read is never zero.
+B3  a binding move locates rows by a normalised match+body key with
+    multiplicity, so a reordered settings file cannot make it rewrite a row it
+    does not own.
+B4  an undo skips exact successes, restores only rows still owned by the fold
+    and holds a row a later independent edit re-pointed.
+
+Run: python3 -I tests/unit/z06-schedule-inventory-and-bindings.test.py
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+CONVERTER = REPO / "23-ai-workforce-blueprint" / "scripts" / "core-company-convert.py"
+
+STUB = r'''#!%(python)s
+import json, os, sys
+args = sys.argv[1:]
+if args[:3] == ["cron", "list", "--help"]:
+    print(os.environ.get("STUB_HELP") or "--agent <id>  --json")
+    raise SystemExit(0)
+if args[:2] != ["cron", "list"]:
+    print("unsupported")
+    raise SystemExit(2)
+mode = os.environ.get("STUB_MODE") or "pages"
+off = int(args[args.index("--offset") + 1]) if "--offset" in args else 0
+jobs = json.loads(os.environ.get("STUB_JOBS") or "[]")
+if mode == "fail":
+    print("cron store unavailable")
+    raise SystemExit(2)
+if mode == "garbage":
+    print("not json")
+    raise SystemExit(0)
+if mode == "nojobs":
+    print(json.dumps({"hasMore": False}))
+    raise SystemExit(0)
+if mode == "dup":
+    print(json.dumps({"jobs": jobs, "hasMore": False, "nextOffset": None}))
+    print("", end="")
+    raise SystemExit(0)
+if mode == "stuck":                      # hasMore with a repeated cursor
+    print(json.dumps({"jobs": jobs[off:off + 1], "hasMore": True, "nextOffset": off}))
+    raise SystemExit(0)
+if mode == "nocursor":                   # hasMore with no nextOffset
+    print(json.dumps({"jobs": jobs, "hasMore": True}))
+    raise SystemExit(0)
+page = jobs[off:off + 2]
+nxt = off + len(page)
+print(json.dumps({"jobs": page, "hasMore": nxt < len(jobs), "nextOffset": nxt}))
+'''
+
+
+def load_converter():
+    spec = importlib.util.spec_from_file_location("z06_converter", CONVERTER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def job(i, owner="dept-video", enabled=True):
+    return {"id": "j%02d" % i, "name": "job-%02d" % i, "agent": owner,
+            "enabled": enabled, "cron": "0 %d * * *" % (i % 24),
+            "schedule": {"expr": "0 %d * * *" % (i % 24), "tz": "UTC"},
+            "payload": {"kind": "agentTurn", "message": "m%d" % i},
+            "delivery": {"mode": "announce", "channel": "telegram", "to": "42"}}
+
+
+class Z06(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load_converter()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="z06-"))
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        exe = self.bin / "openclaw"
+        exe.write_text(STUB % {"python": sys.executable})
+        exe.chmod(0o755)
+        self.root = self.tmp / ".openclaw"
+        self.root.mkdir()
+        (self.root / "openclaw.json").write_text("{}")
+        self._env = dict(os.environ)
+        os.environ["PATH"] = str(self.bin) + os.pathsep + self._env.get("PATH", "")
+        for key in ("OPENCLAW_STATE_DIR", "OPENCLAW_HOME", "OPENCLAW_CONFIG_PATH"):
+            os.environ.pop(key, None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+
+    def box(self):
+        return self.m.Box(str(self.root))
+
+    def seed_db(self, jobs):
+        db = self.root / "state" / "openclaw.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("create table if not exists cron_jobs (job_id text, job_json text, sort_order integer)")
+        con.execute("delete from cron_jobs")
+        for i, j in enumerate(jobs):
+            con.execute("insert into cron_jobs values (?,?,?)", (j["id"], json.dumps(j), i))
+        con.commit()
+        con.close()
+
+    def run_list(self, jobs, mode="pages", help_text=None):
+        os.environ["STUB_JOBS"] = json.dumps(jobs)
+        os.environ["STUB_MODE"] = mode
+        if help_text is None:
+            os.environ.pop("STUB_HELP", None)
+        else:
+            os.environ["STUB_HELP"] = help_text
+        return self.m._cron_list(self.box())
+
+    # ── B1 ────────────────────────────────────────────────────────────────
+    def test_b1_follows_every_page_including_a_disabled_job_on_page_two(self):
+        jobs = [job(i, enabled=(i != 2)) for i in range(5)]
+        got, ok = self.run_list(jobs)
+        self.assertTrue(ok)
+        self.assertEqual([j["id"] for j in got], [j["id"] for j in jobs])
+        self.assertFalse(got[2]["enabled"], "the disabled page-two job is in the list")
+
+    def test_b1_requests_the_advertised_full_visibility_switch(self):
+        self.m._CRON_FLAG_CACHE.clear()
+        os.environ["STUB_HELP"] = "--agent <id>  --json  --all"
+        self.assertEqual(self.m._cron_full_visibility_flag(str(self.bin / "openclaw"), {}), "--all")
+        os.environ.pop("STUB_HELP", None)
+
+    def test_b1_status_mode_switch_carries_its_mode(self):
+        self.m._CRON_FLAG_CACHE.clear()
+        os.environ["STUB_HELP"] = "--json  --status <mode>"
+        self.assertEqual(
+            self.m._cron_full_visibility_flag(str(self.bin / "openclaw"), {}), "--status all")
+        os.environ.pop("STUB_HELP", None)
+
+    def test_b1_incomplete_reads_are_never_a_short_list(self):
+        for mode in ("stuck", "nocursor", "garbage", "nojobs"):
+            with self.subTest(mode=mode):
+                got, ok = self.run_list([job(0), job(1)], mode=mode)
+                # the state DB is empty too, so the honest answer is unread
+                self.assertFalse(ok, "mode %s must not read as a list" % mode)
+                self.assertEqual(got, [])
+
+    def test_b1_duplicate_id_across_pages_is_incomplete(self):
+        # page 0 serves j00,j01; page 1 repeats j01 by pointing at a page
+        # whose first row was already seen.
+        os.environ["STUB_JOBS"] = json.dumps([job(0), job(1), job(1)])
+        os.environ["STUB_MODE"] = "pages"
+        got, ok = self.m._cron_list(self.box())
+        self.assertFalse(ok)
+        self.assertEqual(got, [])
+
+    def test_b1_read_error_keeps_the_db_fallback(self):
+        self.seed_db([job(7)])
+        got, ok = self.run_list([], mode="fail")
+        self.assertTrue(ok, "a dead CLI with a readable store is still a read")
+        self.assertEqual([j["id"] for j in got], ["j07"])
+
+    # ── B2 ────────────────────────────────────────────────────────────────
+    def test_b2_store_only_disabled_job_is_a_discrepancy(self):
+        cli = [job(0), job(1)]
+        store = [job(0), job(1), job(2, enabled=False)]
+        diffs = self.m._cron_discrepancies(cli, store)
+        self.assertTrue(any("j02 only in the store" in d for d in diffs), diffs)
+
+    def test_b2_changed_delivery_target_is_a_discrepancy(self):
+        cli = [job(0)]
+        store = [json.loads(json.dumps(job(0)))]
+        store[0]["delivery"]["to"] = "99"          # same id, different destination
+        diffs = self.m._cron_discrepancies(cli, store)
+        self.assertTrue(any("j00 delivery differs" in d for d in diffs), diffs)
+
+    def test_b2_changed_owner_enabled_tz_and_payload_are_discrepancies(self):
+        for mutate, field in (
+                (lambda j: j.__setitem__("agent", "dept-other"), "owner"),
+                (lambda j: j.__setitem__("enabled", False), "enabled"),
+                (lambda j: j["schedule"].__setitem__("tz", "America/New_York"), "tz"),
+                (lambda j: j["payload"].__setitem__("message", "changed"), "payload")):
+            with self.subTest(field=field):
+                store = [json.loads(json.dumps(job(0)))]
+                mutate(store[0])
+                diffs = self.m._cron_discrepancies([job(0)], store)
+                self.assertTrue(any(field in d for d in diffs), diffs)
+
+    def test_b2_shape_drift_is_not_a_discrepancy(self):
+        cli = [job(0)]
+        store = [{"id": "j00", "name": "job-00", "agent": "dept-video"}]  # flat shape
+        self.assertEqual(self.m._cron_discrepancies(cli, store), [])
+
+    def test_b2_inventory_refuses_on_disagreement_and_on_failed_read(self):
+        self.seed_db([job(0), job(1, enabled=False)])
+        os.environ["STUB_JOBS"] = json.dumps([job(0)])
+        os.environ["STUB_MODE"] = "pages"
+        jobs, ok, why = self.m._cron_inventory(self.box())
+        self.assertFalse(ok)
+        self.assertIn("only in the store", why)
+        self.seed_db([job(0)])
+        os.environ["STUB_MODE"] = "fail"
+        # db still readable: one source is a read
+        _, ok2, _ = self.m._cron_inventory(self.box())
+        self.assertTrue(ok2)
+
+    def test_b2_no_store_and_dead_cli_is_unread_not_zero(self):
+        os.environ["STUB_JOBS"] = "[]"
+        os.environ["STUB_MODE"] = "fail"
+        jobs, ok, why = self.m._cron_inventory(self.box())
+        self.assertFalse(ok)
+        self.assertEqual(jobs, [])
+        self.assertTrue(why)
+
+    # ── B4 ────────────────────────────────────────────────────────────────
+    def test_b4_undo_skips_success_restores_owned_and_holds_divergence(self):
+        base = {"match": {"channel": "telegram", "accountId": "a"}}
+        bindings = [dict(base, agentId="dept-video", peer="1"),
+                    dict(base, agentId="dept-video", peer="2"),
+                    dict(base, agentId="dept-video", peer="3"),
+                    dict(base, agentId="client", peer="4")]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": bindings}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        self.assertEqual(len(plan), 3, "only the folded owner's rows are planned")
+        self.m._move_bindings(self.box(), "dept-video", "dept-creative-media")
+        live = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual([b["agentId"] for b in live],
+                         ["dept-creative-media"] * 3 + ["client"])
+        self.assertEqual([b["peer"] for b in live], ["1", "2", "3", "4"], "order preserved")
+        # a later independent user edit re-points the third row
+        live[2]["agentId"] = "client"
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": live}))
+        self.m._bindings_undo(self.box(), "dept-video", plan)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual([b["agentId"] for b in after],
+                         ["dept-video", "dept-video", "client", "client"])
+        self.assertEqual(plan[2].get("undo"), "re-pointed by a later edit to client; left as found")
+
+    def test_b4_undo_returns_each_original_id_at_most_once(self):
+        bindings = [{"agentId": "dept-video", "match": {"channel": "telegram", "peer": "9"}}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": bindings}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        self.m._move_bindings(self.box(), "dept-video", "dept-creative-media")
+        self.m._bindings_undo(self.box(), "dept-video", plan)
+        again = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        self.assertEqual(len(again), 1)
+        self.m._bindings_undo(self.box(), "dept-video", plan)   # second undo: no-op
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual(len(after), 1)
+        self.assertEqual(after[0]["agentId"], "dept-video")
+
+    # ── B3 ────────────────────────────────────────────────────────────────
+    def test_b3_reorder_between_plan_and_move_cannot_hit_a_foreign_row(self):
+        rows = [{"agentId": "dept-video", "match": {"channel": "telegram", "peer": "1"}},
+                {"agentId": "dept-video", "match": {"channel": "telegram", "peer": "2"}},
+                {"agentId": "client", "match": {"channel": "telegram", "peer": "3"}}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        # user reorders the settings file between the plan and the write
+        shuffled = [rows[2], rows[1], rows[0]]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": shuffled}))
+        ok, detail, moved = self.m._move_bindings(self.box(), "dept-video", "dept-creative-media")
+        self.assertTrue(ok, detail)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        owners = {b["match"]["peer"]: b["agentId"] for b in after}
+        self.assertEqual(owners, {"1": "dept-creative-media",
+                                  "2": "dept-creative-media", "3": "client"})
+
+    def test_b3_two_identical_match_keys_move_exactly_two_rows(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        rows = [{"agentId": "dept-video", "match": dict(twin)},
+                {"agentId": "dept-video", "match": dict(twin)},
+                {"agentId": "client", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        self.assertEqual([r["occurrence"] for r in plan], [0, 1], "multiplicity is explicit")
+        self.m._move_bindings(self.box(), "dept-video", "dept-creative-media")
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual([b["agentId"] for b in after],
+                         ["dept-creative-media", "dept-creative-media", "client"],
+                         "the shared account row is not rewritten")
+
+    def test_b3_normalises_case_and_space_but_never_rewrites_the_row(self):
+        rows = [{"agentId": "dept-video",
+                 "match": {"channel": " Telegram ", "accountId": "Shared"}}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        self.m._move_bindings(self.box(), "dept-video", "dept-creative-media")
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual(after[0]["match"],
+                         {"channel": " Telegram ", "accountId": "Shared"},
+                         "the match is never rewritten from its normalised key")
+
+    # ── B4 worksheet ──────────────────────────────────────────────────────
+    def test_b4_worksheet_is_written_from_the_receipt_and_carries_no_payload(self):
+        receipt = {"retired": [{"id": "dept-video", "done": True,
+                                "bindings_moved": [{"key": "k", "occurrence": 0,
+                                                    "to": "dept-creative-media"}],
+                                "jobs_moved": [{"name": "job-00", "id": "j00",
+                                                "to": "dept-creative-media"}]}]}
+        box = self.box()
+        path = self.m._write_reconciliation_worksheet(box, receipt)
+        self.assertTrue(path and Path(path).is_file())
+        text = Path(path).read_text()
+        self.assertIn("job-00", text)
+        self.assertIn("dept-creative-media", text)
+        self.assertNotIn('"message"', text, "no payload body in the worksheet")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

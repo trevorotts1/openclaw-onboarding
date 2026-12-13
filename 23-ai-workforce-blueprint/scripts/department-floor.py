@@ -755,31 +755,69 @@ def _openclaw_config_path():
 
 
 def _cron_jobs():
-    """`openclaw cron list --json` as a list, or None when unreadable (WS1 item 6).
+    """`openclaw cron list --all --json` as a list, or None when unreadable (WS1 item 6, Z06 B1).
 
     Only ever called once a real settings file was found, so a hermetic test
-    HOME never reaches the CLI.
+    HOME never reaches the CLI. Same whole-inventory rule as the converter's
+    ``_cron_list``: request full visibility (--all), follow every page, and a
+    repeated/missing cursor, malformed page, duplicate id or read error is
+    unreadable (None), never a short list. A bare ``--all`` is rejected by a
+    build that lacks the switch, so fall back to the bare form only when the
+    advertised help lists no full-visibility switch.
     """
     import shutil
     import subprocess
     exe = shutil.which("openclaw")
     if not exe:
         return None
-    try:
-        proc = subprocess.run([exe, "cron", "list", "--json"], capture_output=True,
-                              timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if proc.returncode != 0:
-        return None
-    try:
-        document = json.loads((proc.stdout or b"").decode("utf-8", "replace"))
-    except ValueError:
-        return None
-    jobs = document.get("jobs") if isinstance(document, dict) else document
-    if not isinstance(jobs, list):
-        return None
-    return [job for job in jobs if isinstance(job, dict)]
+
+    def run(argv):
+        try:
+            return subprocess.run(argv, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    flags = []
+    help_proc = run([exe, "cron", "list", "--help"])
+    if help_proc is not None and help_proc.returncode == 0:
+        tokens = (help_proc.stdout or b"").decode("utf-8", "replace").split()
+        for cand in ("--all", "--include-disabled", "--show-disabled"):
+            if cand in tokens:
+                flags = [cand]
+                break
+        else:
+            if "--status" in tokens:
+                flags = ["--status", "all"]
+    jobs, seen, offset = [], set(), 0
+    for _page in range(200):
+        argv = [exe, "cron", "list", "--json"] + flags
+        if offset:
+            argv += ["--offset", str(offset)]
+        proc = run(argv)
+        if proc is None or proc.returncode != 0:
+            return None
+        try:
+            document = json.loads((proc.stdout or b"").decode("utf-8", "replace"))
+        except ValueError:
+            return None
+        rows = document.get("jobs") if isinstance(document, dict) else document
+        if not isinstance(rows, list):
+            return None
+        for job in rows:
+            if not isinstance(job, dict):
+                continue
+            key = str(job.get("id") or job.get("uuid") or job.get("name") or "")
+            if not key or key in seen:
+                return None
+            seen.add(key)
+            jobs.append(job)
+        if not (isinstance(document, dict) and document.get("hasMore") is True):
+            return jobs
+        nxt = document.get("nextOffset")
+        if not isinstance(nxt, int) or nxt <= offset:
+            return None
+        offset = nxt
+    return None
 
 
 def core_roster_expected(build_state):
