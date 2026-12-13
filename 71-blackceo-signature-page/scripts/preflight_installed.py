@@ -593,10 +593,19 @@ def check_dry_run(root: Path):
         sequence = list(spec["sequence"])
         ms = tmp / "copy" / "internal-manuscript.md"
         ms.parent.mkdir(parents=True, exist_ok=True)
+        # The dry-run manuscript must follow the spec's own CTA map (standard-v6
+        # sections 6, 7, 8, 9, 11, 12 are cta.standalone=forbidden). A blanket
+        # button per section made the builder refuse section 6 on every fresh
+        # install, so the dry run GAPed before it could prove the runtime.
+        cta_by_sid = {
+            str(s.get("id")): (s.get("cta") or {}).get("standalone")
+            for s in spec.get("sections", [])
+        }
         lines = []
         for sid in sequence:
             lines.append(f"## Section {sid}: Preflight section {sid}\n")
-            lines.append("[CTA BUTTON: Continue]\n")
+            if cta_by_sid.get(str(sid)) != "forbidden":
+                lines.append("[CTA BUTTON: Continue]\n")
             lines.append("Word " * 160 + "\n")
         ms.write_text("\n".join(lines), encoding="utf-8")
 
