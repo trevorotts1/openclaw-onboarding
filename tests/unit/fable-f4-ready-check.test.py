@@ -39,6 +39,13 @@ def build(root: Path):
         (f / "AGENTS.md").write_text("shared\n")
         mem = f / "memory"; mem.mkdir(); (mem / "MEMORY.md").write_text("real memory %s\n" % d)
     cust = dept / "daily-briefing-dept"; cust.mkdir(); (cust / "how-to.md").write_text("custom sop\n")
+    # P6 live-state fixtures: tick-rewritten state under supervisor/repair-desk trees.
+    sup = dept / "quality-reliability" / "OpenClaw-Maintenance" / "recovery-supervisor"
+    (sup / "state").mkdir(parents=True); (sup / "state" / "supervisor-state.json").write_text('{"tick": 1}\n')
+    (sup / "SUPERVISOR_CHECKPOINT.md").write_text("# checkpoint tick 1\n")
+    desk = dept / "quality-reliability" / "rescue-rangers" / "repair-desk"
+    (desk / "state").mkdir(parents=True); (desk / "state" / "state.json").write_text('{"tick": 1}\n')
+    (desk / "PLAYBOOK.md").write_text("# Playbook\nentry RR-1\n")
     # ponytail: no daily-briefings symlink — real copies carry only daily-briefing-dept.
     cc = root.parent / "ccfixture"; cc.mkdir(exist_ok=True); db = cc / "mission-control.db"
     conn = sqlite3.connect(str(db)); conn.execute("create table sops (id text, title text)")
@@ -133,12 +140,72 @@ class ReadyCheck(unittest.TestCase):
         self.assertIn("SAFE-ARCHIVED: 1", out)
         self.assertIn("SAFE-VISIBLE", out)
         total = sum(before_digests.values())
-        self.assertIn("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (total - 1), out)
+        # P6: 3 excluded live-state digests no longer count as visible.
+        self.assertIn("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (total - 1 - 3), out)
         # Control: delete another memory file outright (no archive copy).
         (self.root / "workspace/departments/sales-partnerships/memory/MEMORY.md").unlink()
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL 1 data-safe", out)
+
+    def test_live_state_tick_rewrite_is_not_loss(self):
+        # P6 verdict: supervisor-state/SUPERVISOR_CHECKPOINT/repair-desk state
+        # rewritten every tick must report EXCLUDED-LIVE-STATE and PASS.
+        before = self.snap("before.json")
+        snap = json.loads(before.read_text())
+        self.assertIn("live_state", snap); self.assertIn("append_only", snap)
+        dept = self.root / "workspace/departments/quality-reliability"
+        (dept / "OpenClaw-Maintenance/recovery-supervisor/state/supervisor-state.json").write_text('{"tick": 2}\n')
+        (dept / "OpenClaw-Maintenance/recovery-supervisor/SUPERVISOR_CHECKPOINT.md").write_text("# checkpoint tick 2\n")
+        (dept / "rescue-rangers/repair-desk/state/state.json").write_text('{"tick": 2}\n')
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("EXCLUDED-LIVE-STATE: 3", out)
+        self.assertNotIn("FAIL 1 data-safe", out)
+
+    def test_playbook_append_growth_is_safe(self):
+        # P6: PLAYBOOK.md grew with old bytes as byte-prefix -> SAFE-APPEND.
+        before = self.snap("before.json")
+        pb = self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/PLAYBOOK.md"
+        pb.write_text(pb.read_text() + "entry RR-2 appended\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("SAFE-APPEND: 1", out)
+        self.assertNotIn("FAIL 1 data-safe", out)
+
+    def test_playbook_truncation_still_fails(self):
+        # Teeth: rewritten non-prefix / truncated PLAYBOOK keeps old digest
+        # in short -> FAIL 1 data-safe. Exclusion must not mask loss.
+        before = self.snap("before.json")
+        pb = self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/PLAYBOOK.md"
+        pb.write_text("entry RR-2 only, history gone\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+        self.assertNotIn("SAFE-APPEND", out)
+
+    def test_real_memory_loss_still_fails(self):
+        # Control: real MEMORY.md deleted (not live-state, not append-only)
+        # still FAILs even while live-state files churn.
+        before = self.snap("before.json")
+        (self.root / "workspace/departments/marketing-growth/memory/MEMORY.md").unlink()
+        (self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/state/state.json").write_text('{"tick": 2}\n')
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+        self.assertIn("EXCLUDED-LIVE-STATE: 3", out)
+
+    def test_old_snapshot_append_unverifiable_not_loss(self):
+        # Old snapshot without prefix record: appended PLAYBOOK counts as
+        # OLD-SNAPSHOT-APPEND-UNVERIFIABLE, never silent, never FAIL loss.
+        before = self.snap("before.json")
+        snap = json.loads(before.read_text())
+        snap.pop("live_state", None); snap.pop("append_only", None)
+        before.write_text(json.dumps(snap))
+        pb = self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/PLAYBOOK.md"
+        pb.write_text(pb.read_text() + "entry RR-2 appended\n")
+        (self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/state/state.json").write_text('{"tick": 2}\n')
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("OLD-SNAPSHOT-APPEND-UNVERIFIABLE: 1", out)
+        self.assertIn("EXCLUDED-LIVE-STATE: 3", out)
+        self.assertNotIn("FAIL 1 data-safe", out)
 
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")
