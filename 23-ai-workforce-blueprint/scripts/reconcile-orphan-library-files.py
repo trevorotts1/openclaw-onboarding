@@ -235,6 +235,22 @@ def load_ledger(path):
         if not lib_path or not isinstance(shas, list) or not shas:
             return None, (f"ledger {path} entry {lib_path!r} has no recorded "
                           f"content_shas — cannot prove provenance, refusing to run")
+        if e.get("lib_path_sha256"):
+            # ponytail: hash-keyed entry for a path naming a client brand; the
+            # literal never ships. Matching hashes the candidate box path.
+            # Ceiling: depth is trusted from the generator; upgrade: store depth.
+            key = e["lib_path_sha256"]
+            out[key] = {
+                "content_shas": list(shas),
+                "retired_in": e.get("retired_in"),
+                "retired_at": e.get("retired_at"),
+                "kind": e.get("kind"),
+                "dept": e.get("dept"),
+                "hashed": True,
+                "file_sha256": e.get("file_sha256"),
+                "plain_lib_path": None,
+            }
+            continue
         if len(lib_path.split("/")) < 4:
             return None, (f"ledger {path} entry {lib_path!r} is too shallow to be a "
                           f"safe match anchor — refusing to run")
@@ -244,6 +260,9 @@ def load_ledger(path):
             "retired_at": e.get("retired_at"),
             "kind": e.get("kind"),
             "dept": e.get("dept"),
+            "hashed": False,
+            "file_sha256": None,
+            "plain_lib_path": lib_path,
         }
     return out, None
 
@@ -259,14 +278,23 @@ def scan_root(root, ledger, by_basename, hasher, rows, problems):
         # Prune denied directories (cold backups, VCS, caches) before descending.
         dirnames[:] = [d for d in dirnames if not denied(d)]
         for fname in filenames:
-            if fname not in by_basename:
+            if fname not in by_basename and not (fname.endswith(".md") and "__hashed__" in by_basename):
                 continue                              # cheap prefilter
             full = Path(dirpath) / fname
             posix = full.as_posix()
             if any(denied(c) for c in full.parts):
                 continue
             match = None
-            for lib_path in by_basename[fname]:
+            import hashlib as _hl
+            for lib_path in by_basename.get(fname, []) + (by_basename.get("__hashed__", []) if fname.endswith(".md") else []):
+                entry0 = ledger.get(lib_path) or {}
+                if entry0.get("hashed"):
+                    # Candidate lib_path = suffix from "templates/role-library/".
+                    anchor = posix.find("/templates/role-library/")
+                    if anchor >= 0 and _hl.sha256(posix[anchor + 1:].encode("utf-8")).hexdigest() == lib_path:
+                        match = lib_path
+                        break
+                    continue
                 if posix.endswith("/" + lib_path):
                     match = lib_path
                     break
@@ -434,8 +462,13 @@ def main():
                      + ", ".join(clash[:5]))
 
     by_basename = {}
-    for lib_path in ledger:
-        by_basename.setdefault(lib_path.rsplit("/", 1)[-1], []).append(lib_path)
+    for lib_path, ent in ledger.items():
+        if ent.get("hashed"):
+            # No plain basename to prefilter on; register under the sha bucket
+            # "__hashed__" and let scan_root hash-check every .md candidate.
+            by_basename.setdefault("__hashed__", []).append(lib_path)
+        else:
+            by_basename.setdefault(lib_path.rsplit("/", 1)[-1], []).append(lib_path)
 
     rows, problems, scanned = [], [], []
     for r in roots:
