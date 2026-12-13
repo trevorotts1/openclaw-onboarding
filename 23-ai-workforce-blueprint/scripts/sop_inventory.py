@@ -59,7 +59,10 @@ INDEX_PREFIX = "23-ai-workforce-blueprint/"
 
 # Frozen control numbers, master document section 5 (measured December 3).
 EXPECTED = {
-    "indexed_role_files": 539,
+    # indexed_role_files 539 -> 538 (BWI-REMOVAL-20261213: removed one client-branded
+    # shared-catalog role). Other frozen numbers predate later library growth and
+    # are left untouched here; --verify is a manual control-number check, not CI.
+    "indexed_role_files": 538,
     "indexed_sop_files": 149,
     "role_sop_sections": 2970,
     "sop_sop_sections": 320,

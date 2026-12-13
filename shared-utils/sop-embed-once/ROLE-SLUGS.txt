@@ -95,8 +95,6 @@ role-library:billing/sop-writer
 role-library:billing/subscription--recurring-revenue-specialist
 role-library:billing/subscription-recurring-revenue-specialist
 role-library:billing/tax-liaison-specialist
-role-library:black-woman-ink/director-of
-role-library:black-woman-ink/director-of-black-woman-ink
 role-library:brainstorming/director-of
 role-library:brainstorming/director-of-brainstorming
 role-library:bugs/bug-intake-clerk

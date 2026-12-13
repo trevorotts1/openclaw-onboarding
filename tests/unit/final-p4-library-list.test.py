@@ -104,7 +104,7 @@ class TestRealFolders(TempTree):
         dept, dept_dir = self.dept(
             "marketing-growth",
             ["marketing", "communications", "social-media", "paid-advertisement",
-             "anthology", "black-woman-ink", "copywriting", "listings"])
+             "anthology", "copywriting", "listings"])
         line = library_line(files.render_identity("Head Of Marketing & Growth", dept, dept_dir=dept_dir))
         for absent in ("community-management", "lead-generation", "open-house", "merchandising"):
             self.assertNotIn(absent, line)

@@ -44,7 +44,7 @@ import json
 import os
 import sys
 
-BASELINE_ALIASES = 2667
+BASELINE_ALIASES = 2664
 DRAFT_RULE_KEY = "superseded_draft_rule"
 
 # Documented exceptions, listed by name. Each pair must still hold identical
