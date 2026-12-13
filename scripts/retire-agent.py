@@ -4,6 +4,7 @@
     retire-agent.py --agent <id> [--root ROOT] [--force]
     retire-agent.py --agent <id> [--root ROOT] --undo
     retire-agent.py --agent <id> [--root ROOT] [--force] --cleanup-stubs
+    retire-agent.py --dedupe-agents-retired [--root ROOT] [--agent <id>]
 
 Operator-invoked only. The updater and the converter never call this file:
 fleet code must never retire a custom agent by itself (Trevor's agents are
@@ -69,6 +70,15 @@ from the gateway (same unreachable/--force rules) and removes only a
 proven-empty stub. It refuses rc2 when there is no retire receipt or the
 stub store is non-empty.
 
+Copy-era duplicates (agents/<id>/ left beside agents-retired/<id>/ by the
+old copy-instead-of-move bug) merge per file by mtime: the newest content
+wins at the canonical agents-retired/ copy, source-only files move in,
+dest-only files stay, and the source tree is removed only after every kept
+file hash-verifies against its winner. Deduping runs as part of a retire
+for that id (and as the whole job when the agent is already retired), or
+for every pair at once with --dedupe-agents-retired. The receipt gains a
+dedupe section listing what was kept newer, what moved in, and conflicts.
+
 Root resolution (K1/K3 pin chain, same as update-skills.sh): --root, else
 OPENCLAW_ROOT, else OC_ROOT, else OC_CONFIG, else /data/.openclaw when it
 exists, else $HOME/.openclaw.
@@ -85,10 +95,14 @@ mid-retire (receipt + journal left consistent; rerun --undo to reverse what
 landed). A partial DB edit is reversed before rc4 is returned. The gateway
 drop is the one step with no local reverse (the gateway forgets the id at
 our request); undo restores config + folder and prints the re-register note.
+landed; a failed dedupe leaves the source tree intact). A partial DB edit
+is reversed before rc4 is returned. A dedupe sweep returns 4 when any
+pair failed to merge.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -738,12 +752,163 @@ def cleanup_stubs(root, agent_id, force):
     print("stub-cleaned: %s (gateway: %s; stub: %s)"
           % (agent_id, drop_record["status"], sweep_detail))
     return 0
+def _file_sha(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _tree_files(base):
+    """Relative posix paths of regular files (and symlinks) under base."""
+    base = Path(base)
+    found = {}
+    for path in sorted(base.rglob("*")):
+        if path.is_symlink() or path.is_file():
+            found[path.relative_to(base).as_posix()] = path
+    return found
+
+
+def dedupe_pair(root, agent_id):
+    """Merge agents/<id>/ into agents-retired/<id>/, newest file wins.
+
+    Returns a receipt section dict. Raises OSError/ValueError on any
+    hash mismatch; the caller must then leave the source tree intact.
+    The source tree is removed only after every winner hash-verifies at
+    the destination. Retire artifacts (receipt/export/db backup) at the
+    destination are never touched; a same-named source file always loses.
+    """
+    src = Path(root) / "agents" / agent_id
+    dest = Path(root) / "agents-retired" / agent_id
+    if not src.is_dir() or not dest.is_dir():
+        raise ValueError("dedupe needs both %s and %s as folders" % (src, dest))
+    keep_names = {RECEIPT_NAME, EXPORT_NAME}
+    try:
+        receipt_names = {RECEIPT_NAME, EXPORT_NAME, (load_json(dest / RECEIPT_NAME).get("cronDbBackup") or "")}
+    except (OSError, ValueError):
+        receipt_names = keep_names
+    src_files = _tree_files(src)
+    dest_files = _tree_files(dest)
+    section = {"agentId": agent_id, "keptNewerFromSource": [],
+               "keptNewerFromDest": [], "movedIn": [], "identical": [],
+               "sourceRemoved": False}
+    winners = {}  # rel -> sha256 expected at dest after the merge
+    for rel in sorted(set(src_files) | set(dest_files)):
+        if "/" not in rel and rel in receipt_names:
+            winners[rel] = _file_sha(dest_files[rel])
+            continue
+        in_src, in_dest = rel in src_files, rel in dest_files
+        if in_src and in_dest:
+            s_path, d_path = src_files[rel], dest_files[rel]
+            s_sha, d_sha = _file_sha(s_path), _file_sha(d_path)
+            if s_sha == d_sha:
+                section["identical"].append(rel)
+                winners[rel] = s_sha
+                continue
+            s_newer = s_path.lstat().st_mtime >= d_path.lstat().st_mtime
+            section["keptNewerFromSource" if s_newer else "keptNewerFromDest"].append(rel)
+            winner = s_path if s_newer else d_path
+            winners[rel] = s_sha if s_newer else d_sha
+            if s_newer:
+                os.rename(s_path, d_path)  # same-fs move; replaces loser
+                if _file_sha(d_path) != winners[rel]:
+                    raise ValueError("kept file hash mismatch after move: %s" % rel)
+        elif in_src:
+            s_path, d_path = src_files[rel], dest / rel
+            d_path.parent.mkdir(parents=True, exist_ok=True)
+            section["movedIn"].append(rel)
+            winners[rel] = _file_sha(s_path)
+            os.rename(s_path, d_path)
+            if _file_sha(d_path) != winners[rel]:
+                raise ValueError("moved file hash mismatch: %s" % rel)
+        else:
+            section["keptNewerFromDest"].append(rel)
+            winners[rel] = _file_sha(dest_files[rel])
+    for rel, sha in sorted(winners.items()):
+        dest_path = dest / rel
+        if not dest_path.is_file() and not dest_path.is_symlink():
+            raise ValueError("dest file missing after merge: %s" % rel)
+        if _file_sha(dest_path) != sha:
+            raise ValueError("dest hash mismatch after merge: %s" % rel)
+    shutil.rmtree(src)
+    if src.exists():
+        raise OSError("source tree still present after merge: %s" % src)
+    section["sourceRemoved"] = True
+    return section
+
+
+def dedupe_sweep(root, only_agent=None):
+    """--dedupe-agents-retired: merge every duplicate pair (or one id).
+
+    Receipts: an existing receipt gains a dedupe section (previous sections
+    kept); a pair with no receipt gets one recording only the dedupe.
+    Returns 0 when every named pair merged, 4 when any failed.
+    """
+    root = Path(root)
+    retired_root = root / "agents-retired"
+    if only_agent:
+        ids = [only_agent]
+    elif retired_root.is_dir():
+        ids = sorted(p.name for p in retired_root.iterdir() if p.is_dir())
+    else:
+        ids = []
+    failures = 0
+    for agent_id in ids:
+        src = root / "agents" / agent_id
+        dest = retired_root / agent_id
+        if not src.is_dir():
+            print("dedupe: %s: no duplicate (agents/%s absent)" % (agent_id, agent_id))
+            continue
+        if not dest.is_dir():
+            print("dedupe: %s: no agents-retired/%s; nothing to merge into" % (agent_id, agent_id))
+            failures += 1
+            continue
+        try:
+            section = dedupe_pair(root, agent_id)
+        except (OSError, ValueError) as exc:
+            failures += 1
+            print("dedupe: %s: FAILED (source left intact): %s" % (agent_id, exc))
+            continue
+        receipt_path = dest / RECEIPT_NAME
+        try:
+            receipt = load_json(receipt_path) if receipt_path.is_file() else {
+                "agentId": agent_id, "root": str(root), "dedupeOnly": True}
+        except (OSError, ValueError):
+            receipt = {"agentId": agent_id, "root": str(root), "dedupeOnly": True}
+        receipt["dedupe"] = section
+        write_json(receipt_path, receipt)
+        print("deduped: %s (kept newer from source: %d; from dest: %d; moved in: %d; identical: %d; source removed: %s)"
+              % (agent_id, len(section["keptNewerFromSource"]), len(section["keptNewerFromDest"]),
+                 len(section["movedIn"]), len(section["identical"]), section["sourceRemoved"]))
+    return 4 if failures else 0
+
+
+def _valid_agent_id(agent_id):
+    return bool(agent_id) and "/" not in agent_id and "\\" not in agent_id and agent_id not in (".", "..")
 
 
 def retire(root, agent_id, force):
     root = Path(root)
     archived = root / "agents-retired" / agent_id
     folder = root / "agents" / agent_id
+    if archived.is_dir() and folder.is_dir():
+        # Copy-era duplicate: merge newest-wins, record in the receipt.
+        try:
+            section = dedupe_pair(root, agent_id)
+        except (OSError, ValueError) as exc:
+            print("retire-agent: dedupe failed (source left intact): %s" % exc)
+            return 4
+        receipt_path = archived / RECEIPT_NAME
+        try:
+            receipt = load_json(receipt_path) if receipt_path.is_file() else {
+                "agentId": agent_id, "root": str(root), "dedupeOnly": True}
+        except (OSError, ValueError):
+            receipt = {"agentId": agent_id, "root": str(root), "dedupeOnly": True}
+        receipt["dedupe"] = section
+        write_json(receipt_path, receipt)
+        print("deduped: %s (source removed; receipt updated)" % agent_id)
+        return 0
     if archived.is_dir():
         print("retire-agent: refused: %s already retired (%s); undo first"
               " (python3 retire-agent.py --agent %s --root %s --undo)"
@@ -833,8 +998,19 @@ def retire(root, agent_id, force):
         if not isinstance(live_entry, dict):
             raise ValueError("live entry vanished mid-retire: %s" % agent_id)
         moved_from = None
-        if folder.is_dir():
-            folder.rename(archived)
+        dedupe_section = None
+        if folder.is_dir() and archived.is_dir():
+            # Destination appeared after the early check: newest-wins merge.
+            # ponytail: failure here reversed by _reverse_partial (rc4).
+            dedupe_section = dedupe_pair(root, agent_id)
+            moved_from = str(folder)
+            for name in (EXPORT_NAME, db_backup.name if db_backup else None):
+                if name:
+                    shutil.move(str(staging / name), str(archived / name))
+        elif folder.is_dir():
+            os.rename(folder, archived)  # move, same fs; never copytree
+            if folder.exists() or not archived.is_dir():
+                raise OSError("folder move failed: %s -> %s still present" % (folder, archived))
             moved_from = str(folder)
             for name in (EXPORT_NAME, db_backup.name if db_backup else None):
                 if name:
@@ -863,6 +1039,7 @@ def retire(root, agent_id, force):
             "configFiles": file_results,
             "folderFrom": moved_from,
             "folderTo": str(archived) if moved_from else None,
+            "dedupe": dedupe_section,
             "forced": bool(force),
             "gatewayDrop": gateway_drop_record,
         }
@@ -1017,7 +1194,7 @@ def undo(root, agent_id):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Retire one named agent (operator-invoked only).")
-    parser.add_argument("--agent", required=True, help="agent id exactly as in agents.entries")
+    parser.add_argument("--agent", default=None, help="agent id exactly as in agents.entries (omit only with --dedupe-agents-retired sweep)")
     parser.add_argument("--root", default=None, help="box root (default: K1/K3 pin chain)")
     parser.add_argument("--force", action="store_true",
                         help="retire despite a channel binding / enabled cron job")
@@ -1025,12 +1202,21 @@ def main(argv=None):
     parser.add_argument("--cleanup-stubs", action="store_true",
                         help="for an already-retired id: drop it from the gateway"
                              " (if needed) and remove a proven-empty agents/<id>/ stub")
+    parser.add_argument("--dedupe-agents-retired", action="store_true",
+                        help="merge copy-era duplicates (newest file wins) for --agent, or every pair without it")
     args = parser.parse_args(argv)
+    root = resolve_root(args.root)
     agent_id = (args.agent or "").strip()
-    if not agent_id or "/" in agent_id or "\\" in agent_id or agent_id in (".", ".."):
+    if args.dedupe_agents_retired:
+        if args.undo or args.force:
+            print("retire-agent: --undo/--force have no meaning with --dedupe-agents-retired; ignored")
+        if agent_id and not _valid_agent_id(agent_id):
+            print("retire-agent: refused: bad --agent value")
+            return 2
+        return dedupe_sweep(root, agent_id or None)
+    if not _valid_agent_id(agent_id):
         print("retire-agent: refused: bad --agent value")
         return 2
-    root = resolve_root(args.root)
     if args.undo:
         if args.force:
             print("retire-agent: --force has no meaning with --undo; ignored")
