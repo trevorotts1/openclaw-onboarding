@@ -11282,15 +11282,15 @@ PYEOF
     _x11_keep=""
     _x11_keep_list=""
     _x11_skip=0
-    # B8 (2026-12-13): x11 gate REMOVED from install path. No production writer
-    # of the six s75-x11 records exists, so it could never allow and would block
-    # in refuse mode. Gate script retained in skill tree for tests/history only.
-    _x11_rc=0
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+      _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
+      echo "$_x11_out"
+    fi
     if [ "$_x11_rc" = "20" ]; then
       echo "  ✗ [x11-gate] skill $SKILL_NAME NOT updated (refuse mode); existing copy left intact"
       _x11_skip=1
     elif [ "$_x11_rc" != "0" ]; then
-      _x11_keep_list=""  # B8: gate removed from install path (see BEGIN block)
+      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null || true)"
       if [ -n "$_x11_keep_list" ]; then
         _x11_keep="$(mktemp -d "${TMPDIR:-/tmp}/oc-x11-keep.XXXXXX" 2>/dev/null || true)"
         if [ -z "$_x11_keep" ]; then
@@ -11336,6 +11336,8 @@ X11EOF
       fi
     fi
     # <<< X11-GATE-END
+    [ "${_x11_skip:-0}" = 1 ] && continue
+
     # >>> X11-GATE-TAIL-BEGIN (S75-X11 gate tail: pin, verify, Updated; extracted verbatim by tests/test_x11_install_gate.py)
     # ENGINE-PIN RE-STAMP (2026-10-13). Skill 59's `verify.sh stamp-pin`
     # recomputes ENGINE-PIN.sha256 over its enforcement set (the entry script,
@@ -17677,7 +17679,12 @@ PY
           echo "    reportlab + python-pptx + pypdf + pytesseract already importable in the department venv"
         else
           echo "    Installing reportlab + python-pptx + pypdf + pytesseract INTO the department venv (venv-local pip only)..."
-          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check reportlab python-pptx pypdf pytesseract >/dev/null 2>&1 \
+          # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; pin <5 on older venvs.
+          _pres_rl="reportlab"
+          _pres_rl_ver="$("$_PRES_VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+          case "$_pres_rl_ver" in 0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _pres_rl="reportlab<5" ;; esac
+          unset _pres_rl_ver
+          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check "$_pres_rl" python-pptx pypdf pytesseract >/dev/null 2>&1 \
              && "$_PRES_VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
             echo "    ✓ reportlab + python-pptx + pypdf + pytesseract installed in the venv"
           else

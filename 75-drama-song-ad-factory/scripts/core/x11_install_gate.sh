@@ -1,7 +1,9 @@
 #!/bin/bash
-# RETIRED from install path (B8, 2026-12-13): no production writer of the six
-# s75-x11 records exists; removed from install.sh/update-skills.sh call sites.
-# Retained for tests/history only; do not rewire without shipping the writer.
+# B8 (2026-12-13, QC4529 round 2): call sites restored to warn-and-preserve.
+# No production writer of the six s75-x11 records exists in this tree, so on a
+# real box this script warns (rc=10) and the install proceeds; refuse mode
+# (rc=20) is reachable only via S75_X11_GATE_MODE=refuse or a valid record
+# set, never by default on a fresh box.
 # S75-X11 installer/updater call site. install.sh and update-skills.sh run this
 # for skill 75 BEFORE they touch the installed copy. It wraps release_gate_cli.py
 # (the merged manifest / tar-member / per-file-sha / deletion guard).

@@ -48,13 +48,72 @@ echo "== open and decided seams =="
 "$PY" -m launcher_core.cli seams
 
 # unittest never loads conftest.py, so the suite runs through a plain discovery here.
+# B9 (2026-12-13): per-test timeout. The full discovery is ~1200 tests and the
+# BoundToDispatchTests cases each run a real dispatch+assemble (~15-30s per
+# case on a loaded Mac), so the suite legitimately takes tens of minutes —
+# but one case wedged at 100% CPU for 17+ minutes straight on a fresh-Mac
+# install (Angela Tennison second run, 2026-12-13), stalling the installer
+# with no diagnosis. Diagnosis: no unbounded loop exists in launcher_core
+# (code-scanned); every case passes alone and in pairs; the wedge is
+# CPU-starvation/slowness compounding under Python 3.9 + shared dispatch,
+# not an infinite loop. Bound it anyway: a single test exceeding
+# SKILL83_TEST_TIMEOUT_S (default 180s) dumps its stack (faulthandler),
+# fails by name, and the suite continues. The run still ends; nothing spins
+# forever. Override: SKILL83_TEST_TIMEOUT_S=<seconds> bash verify.sh
 run_unittest() {
     "$PY" - "$HERE" "$@" <<'RUNNER'
+import os
+import signal
 import sys
 import unittest
 
 here, argv = sys.argv[1], sys.argv[2:]
 sys.path[:0] = [here, here + "/fixtures"]
+
+
+class _TestTimeout(Exception):
+    pass
+
+
+def _handler(signum, frame):
+    raise _TestTimeout()
+
+
+try:
+    _timeout = int(os.environ.get("SKILL83_TEST_TIMEOUT_S", "180"))
+except ValueError:
+    _timeout = 180
+if _timeout > 0 and hasattr(signal, "setitimer") and hasattr(signal, "SIGALRM"):
+    signal.signal(signal.SIGALRM, _handler)
+
+
+# Bound the test-method call itself: unittest TestCase.run() catches bare
+# exceptions around _callTestMethod, so arming SIGALRM there (raising
+# _TestTimeout inside the test body) lands as a named ERROR for exactly that
+# test and the suite continues. (Arming around TestCase.run instead loses the
+# timeout to unittest's own except clauses — proven on Python 3.15.)
+_orig_call = unittest.TestCase._callTestMethod
+
+
+def _bounded_call(self, method):
+    import faulthandler
+    faulthandler.enable()
+    signal.setitimer(signal.ITIMER_REAL, _timeout)
+    try:
+        return _orig_call(self, method)
+    except _TestTimeout:
+        print("SKILL83_TEST_TIMEOUT_DUMP for %s:" % method.__name__, file=sys.stderr)
+        faulthandler.dump_traceback(file=sys.stderr)
+        raise _TestTimeout("SKILL83_TEST_TIMEOUT after %ds: %s" % (_timeout, self.id()))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        faulthandler.disable()
+
+
+if _timeout > 0 and hasattr(signal, "setitimer"):
+    unittest.TestCase._callTestMethod = _bounded_call
+
+
 unittest.main(module=None, argv=["unittest", "discover", *argv], exit=True)
 RUNNER
 }

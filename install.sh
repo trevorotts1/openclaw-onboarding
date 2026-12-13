@@ -4489,6 +4489,42 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     esac
     
 
+    # >>> X11-GATE-BEGIN (S75-X11 release gate; tests/test_x11_install_gate.py)
+    # B8 (2026-12-13): warn-and-preserve restored. The gate has no
+    # production writer of the six s75-x11 records, so on a real box it
+    # returns warn (rc=10) — install proceeds, manifest-targeted files are
+    # kept. It can no longer block a documented first run: refuse mode is
+    # reachable only via S75_X11_GATE_MODE=refuse or a valid record set.
+    # Skill 75 only. Default is warn-and-preserve: a missing
+    # s75.x11.backup-authorization/v1 record just logs, and every file the
+    # reviewed manifest targets (the gate's `preserve-list`) is set aside here
+    # and put back below wherever this release does not ship it -- the same
+    # contract update-skills.sh meets, so the gate's "kept, never deleted"
+    # sentence is true at both call sites. Only refuse mode (record present or
+    # S75_X11_GATE_MODE=refuse) can skip the skill.
+    _x11_keep=""
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+        _x11_rc=0
+        _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
+        echo "$_x11_out" | tee -a "$LOG_FILE" || true
+        if [ "$_x11_rc" = "20" ]; then
+            warn "X11 gate REFUSED skill 75 install (refuse mode); $SKILLS_DIR/$SKILL_NAME left untouched"
+            continue
+        fi
+        if [ "$_x11_rc" != "0" ]; then
+            _x11_keep="$(mktemp -d "${TMPDIR:-$HOME}/oc-x11-install-keep.XXXXXX" 2>/dev/null || true)"
+            while IFS= read -r _x11_rel; do
+                [ -n "$_x11_rel" ] && [ -n "$_x11_keep" ] && [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
+                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
+                  && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
+                  || warn "X11 gate could not set aside $_x11_rel"
+            done <<X11EOF
+$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)
+X11EOF
+        fi
+    fi
+    # <<< X11-GATE-END
+
     mkdir -p "$SKILLS_DIR/$SKILL_NAME"
 
     for ITEM in "$SKILL_DIR"/*; do
@@ -4510,6 +4546,22 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     done
 
 
+    # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
+    # Put back any manifest-targeted file this release does not ship. Mirrors
+    # update-skills.sh; the overlay copy above keeps such files already, so this
+    # is the explicit half of the contract and repairs a copy that dropped one.
+    if [ -n "${_x11_keep:-}" ]; then
+        (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
+            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
+            mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
+              && cp -p "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" \
+              && note "X11 gate kept manifest-targeted file the release does not ship: $_x11_rel"
+        done
+        rm -rf "$_x11_keep"
+        _x11_keep=""
+    fi
+    # <<< X11-GATE-RESTORE-END
+
     # FIX 11.3: verify what was copied. B4 (2026-12-13): this first pass runs
     # BEFORE Steps 6.4/6.5/6.5c install Python/presentation deps, so dep-dependent
     # verifies fail on every fresh box for a missing dependency, not a bad skill
@@ -4517,18 +4569,35 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     # failures and RE-RUN them after the dependency steps (Step 5c below); only
     # the second result is reported as real.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        # B9 (2026-12-13): hard timeout — a verify that spins (83 hung 17+ min at
-        # 100% CPU on a fresh Mac) must never stall the install. 120s cap.
+        # B9 (2026-12-13, QC4529 round 2): per-skill verify timeouts. A verify
+        # that spins (83 hung 17+ min at 100% CPU on a fresh Mac) must never
+        # stall the install, but one flat cap also false-kills legitimately
+        # long suites (71 full suite measured 364s in a repo checkout).
+        # Named allowances: 71 -> 900s, 83 -> 1800s (its ~1200-test discovery
+        # is slow, not spinning; the spin itself was diagnosed and bounded in
+        # skill 83 own verify). Every other skill: 120s. Env override:
+        # OPENCLAW_VERIFY_TIMEOUT_<skill> (digits only) wins over the table.
+        _vt_secs=120
+        case "$SKILL_NAME" in
+            71-*) _vt_secs=900 ;;
+            83-*) _vt_secs=1800 ;;
+        esac
+        _vt_env="OPENCLAW_VERIFY_TIMEOUT_${SKILL_NAME%%-*}"
+        _vt_env_val="${!_vt_env:-}"
+        case "$_vt_env_val" in
+            ''|*[!0-9]*) ;;
+            *) _vt_secs="$_vt_env_val" ;;
+        esac
         _vt_rc=0
         if command -v timeout >/dev/null 2>&1; then
-            timeout 120 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
+            timeout "$_vt_secs" bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
         elif command -v gtimeout >/dev/null 2>&1; then
-            gtimeout 120 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
+            gtimeout "$_vt_secs" bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
         else
             bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
         fi
         if [ "$_vt_rc" = "124" ]; then
-            warn "Skill $SKILL_NAME verify.sh TIMED OUT after 120s (killed) — recorded as TIMEOUT, re-verified in Step 5c"
+            warn "Skill $SKILL_NAME verify.sh TIMED OUT after ${_vt_secs}s (killed) — recorded as TIMEOUT, re-verified in Step 5c"
             _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
         elif [ "$_vt_rc" -ne 0 ]; then
             _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
@@ -5374,7 +5443,16 @@ ensure_presentation_venv() {
         fi
         # venv pip is self-contained (no PEP 668 external-management marker) —
         # a bare install works, no --break-system-packages, ever.
-        local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
+        # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; a 3.9 venv (the
+        # fresh-Mac /usr/bin/python3 default on older macOS) resolves a
+        # reportlab that will not import. Pin reportlab<5 for <3.10 venvs.
+        local _rl_pin="reportlab"
+        local _rl_ver="$("$VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+        case "$_rl_ver" in
+            0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _rl_pin="reportlab<5" ;;
+        esac
+        unset _rl_ver
+        local _pkgs="$_rl_pin python-pptx pypdf pytesseract Pillow"
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
             # B6 (2026-12-13): probe each module by name so a failure says WHICH
@@ -5469,6 +5547,30 @@ elif [ -x "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" ] && [ -d "$SKILLS_D
     # file does not keep a now-stale missingPrereqs entry. Read-only.
     bash "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" "$SKILLS_DIR/83-black-friday-launcher" >/dev/null 2>&1 || true
 fi
+# B17 (2026-12-13): pydeps placement. Step 6.5c installs jsonschema (+attrs,
+# +Pillow/pytest friends) into <root>/pydeps/py<X.Y>/ via pip --target — a
+# folder NO interpreter has on its path by default, so skills 49/59 verify
+# only with PYTHONPATH set by hand (measured on a fresh Mac: PEP 668 Homebrew
+# Python 3.15). Put the canonical-interpreter pydeps folder on PYTHONPATH for
+# the rest of this installer run (Step 5c verifies inherit it) AND persist it
+# as an export line in secrets/.env so agents and verify scripts inherit it on
+# every later shell. Insertion is idempotent and versioned: a Python upgrade
+# rewrites the tag and the stale entry is pruned by the writer.
+if command -v oc_pydeps_dir >/dev/null 2>&1 && command -v oc_python >/dev/null 2>&1; then
+    _PYDEPS_PY="$(oc_python 2>/dev/null)"
+    _PYDEPS_DIR="$(oc_pydeps_dir "$_PYDEPS_PY" 2>/dev/null)"
+    if [ -n "$_PYDEPS_DIR" ] && [ -d "$_PYDEPS_DIR" ]; then
+        case ":${PYTHONPATH:-}:" in
+            *":$_PYDEPS_DIR:"*) ;;
+            *) PYTHONPATH="$_PYDEPS_DIR${PYTHONPATH:+:$PYTHONPATH}"; export PYTHONPATH ;;
+        esac
+        if command -v _shared_write_env >/dev/null 2>&1; then
+            _shared_write_env "PYTHONPATH" "$_PYDEPS_DIR"
+        fi
+        note "Step 6.5c: pydeps folder on PYTHONPATH ($_PYDEPS_DIR) — persisted in secrets/.env"
+    fi
+    unset _PYDEPS_PY _PYDEPS_DIR
+fi
 unset _JSONSCHEMA_RC
 
 # Step 5c (B4, 2026-12-13): re-run the Step 5 first-pass verify failures NOW that
@@ -5480,17 +5582,29 @@ if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
     _VERIFY_STILL_FAILED=""
     for _vs in $_VERIFY_RETRY_LIST; do
         if [ -f "$SKILLS_DIR/$_vs/verify.sh" ]; then
+            # Same per-skill allowance table as Step 5 (QC4529 round 2).
+            _vt2_secs=120
+            case "$_vs" in
+                71-*) _vt2_secs=900 ;;
+                83-*) _vt2_secs=1800 ;;
+            esac
+            _vt2_env="OPENCLAW_VERIFY_TIMEOUT_${_vs%%-*}"
+            _vt2_env_val="${!_vt2_env:-}"
+            case "$_vt2_env_val" in
+                ''|*[!0-9]*) ;;
+                *) _vt2_secs="$_vt2_env_val" ;;
+            esac
             _vt2_rc=0
             if command -v timeout >/dev/null 2>&1; then
-                timeout 120 bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
+                timeout "$_vt2_secs" bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
             elif command -v gtimeout >/dev/null 2>&1; then
-                gtimeout 120 bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
+                gtimeout "$_vt2_secs" bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
             else
                 bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
             fi
             if [ "$_vt2_rc" = "124" ]; then
                 _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
-                warn "Skill $_vs verify.sh TIMED OUT after 120s on re-verify (killed) — see $LOG_FILE"
+                warn "Skill $_vs verify.sh TIMED OUT after ${_vt2_secs}s on re-verify (killed) — see $LOG_FILE"
             elif [ "$_vt2_rc" -eq 0 ]; then
                 success "Skill $_vs verify.sh PASS on re-verify (after deps)"
             else
@@ -5502,7 +5616,7 @@ if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
     if [ -n "$_VERIFY_STILL_FAILED" ]; then
         warn "Step 5c: skills still failing verify after deps:$_VERIFY_STILL_FAILED"
     fi
-    unset _VERIFY_RETRY_LIST _VERIFY_STILL_FAILED _vs
+    unset _VERIFY_RETRY_LIST _VERIFY_STILL_FAILED _vs _vt2_secs _vt2_env _vt2_env_val
 fi
 
 if [ "$OPENCLAW_PLATFORM" = "vps" ]; then
@@ -5591,7 +5705,12 @@ if [ -x "$VENV_PY" ]; then
     if ! "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
         echo "[$(ts)] FIX 71: installing reportlab python-pptx pypdf pytesseract Pillow with the venv pip (no external-management marker)" >> "$LOG"
         "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG" 2>&1 || true
-        "$VENV_PY" -m pip install --quiet reportlab python-pptx pypdf pytesseract Pillow >> "$LOG" 2>&1 \
+        # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; pin <5 on older venvs.
+        _rl_pin_vps="reportlab"
+        _rl_ver_vps="$("$VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+        case "$_rl_ver_vps" in 0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _rl_pin_vps="reportlab<5" ;; esac
+        unset _rl_ver_vps
+        "$VENV_PY" -m pip install --quiet "$_rl_pin_vps" python-pptx pypdf pytesseract Pillow >> "$LOG" 2>&1 \
             && echo "[$(ts)] FIX 71: venv packages OK" >> "$LOG" \
             || echo "[$(ts)] WARN: venv package install failed (see above)" >> "$LOG"
     else

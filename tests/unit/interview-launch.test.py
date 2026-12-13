@@ -155,6 +155,51 @@ class Launch(unittest.TestCase):
             (Path(fixture_env['HOME'])/'.openclaw').mkdir(parents=True)
             with patch.dict(os.environ,fixture_env,clear=True):deployed.prebuild(self.state,self.app,installed)
             self.assertEqual(json.loads(self.state.read_text())['standardPrebuild']['foundationVerification']['status'],'verified')
+    def test_invite_without_send_flag_never_delivers(self):
+        """B18 (2026-12-13): the invite stage without an explicit send request
+        must not invoke the sender at all (repair re-runs send nothing), and
+        must record sendRequested=false so the log matches the send ledger.
+        With send=True the sender runs and the state records the delivery."""
+        from unittest.mock import patch
+        self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
+        state['commandCenterPublicOrigin']=dict(ids,origin=state['commandCenterUrl'],verified=True,protocol='interview-launch.v1')
+        state['commandCenterTenantVerification']=dict(ids,ready=True)
+        self.state.write_text(json.dumps(state))
+        scripts=self.root/'skills/23-ai-workforce-blueprint/scripts';scripts.mkdir(parents=True)
+        sender=scripts/'send-interview-link.sh'
+        sender.write_text("#!/bin/bash\necho called >> \"$OPENCLAW_WORKSPACE_ROOT/invocations\"\npython3 - <<'STUB2'\nimport json,os,time\nfrom pathlib import Path\nws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())\nreceipt={k:state[k] for k in ('companyId','tenantId','installationId')}\nreceipt.update(invitationExpiresAt=int(time.time())+900,status='accepted',messageId='fixture-message',recipientHash='fixture-recipient-hash',origin=state['commandCenterUrl'])\np=ws/'company-discovery/.interview-link-sends.log.receipt.json';p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(receipt))\nSTUB2\n")
+        fake_location=str(self.root/'skills/32-command-center-setup/scripts/interview-launch.py')
+        with patch.object(m,'__file__',fake_location):
+            # Default (no send): silent. No sender invocation, no receipt, truthful state.
+            m.invite(self.state,self.root)
+            self.assertFalse((self.state.parent/'invocations').exists())
+            self.assertFalse((self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json').exists())
+            inv=json.loads(self.state.read_text())['interviewLaunch']['invitation']
+            self.assertFalse(inv['sendRequested']);self.assertEqual(inv['status'],'none')
+            # Explicit send: delivers once, records delivery truthfully.
+            m.invite(self.state,self.root,send=True)
+            self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
+            inv=json.loads(self.state.read_text())['interviewLaunch']['invitation']
+            self.assertTrue(inv['sendRequested']);self.assertEqual(inv['delivered'],'sent-this-run')
+            self.assertEqual(inv['messageId'],'fixture-message')
+    def test_bind_database_writes_company_name_into_config_placeholder(self):
+        """B19 (2026-12-13): bind-database writes the owner company name into
+        BOTH stores — the companies row and config/company-config.json when it
+        still carries the shipped "Your Company" placeholder. A non-placeholder
+        name is never overwritten."""
+        self.initialize();state=json.loads(self.state.read_text())
+        (self.app/'config').mkdir(parents=True)
+        (self.app/'config/company-config.json').write_text(json.dumps({'companyName':'Your Company','industry':'x'}))
+        (self.app/'.env.local').write_text('MC_API_TOKEN=fixture-token\n')
+        m.provision(self.state,self.app,self.root,{})
+        with sqlite3.connect(self.app/'mission-control.db') as db:db.execute('CREATE TABLE companies(id TEXT PRIMARY KEY,name TEXT,slug TEXT UNIQUE)')
+        m.bind_database(self.state,self.app)
+        with sqlite3.connect(self.app/'mission-control.db') as db:self.assertEqual(db.execute('SELECT name FROM companies').fetchall(),[(state['companyName'],)])
+        self.assertEqual(json.loads((self.app/'config/company-config.json').read_text())['companyName'],state['companyName'])
+        # Operator-set name preserved byte-for-byte.
+        (self.app/'config/company-config.json').write_text(json.dumps({'companyName':'Operator Set Name'}))
+        m.bind_database(self.state,self.app)
+        self.assertEqual(json.loads((self.app/'config/company-config.json').read_text())['companyName'],'Operator Set Name')
     def test_automatic_invitation_runs_sender_only_after_readiness_once(self):
         from unittest.mock import patch
         self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
@@ -186,13 +231,13 @@ STUB
             self.assertFalse((self.state.parent/'invocations').exists())
             self.state.write_text(json.dumps(dict(state,interviewComplete=True)));m.invite(self.state,self.root)
             self.assertFalse((self.state.parent/'invocations').exists())
-            self.state.write_text(json.dumps(state));m.invite(self.state,self.root);m.invite(self.state,self.root)
+            self.state.write_text(json.dumps(state));m.invite(self.state,self.root,send=True);m.invite(self.state,self.root,send=True)
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['invitation']['messageId'],'fixture-message')
         receipt_path=self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json'
         expired=json.loads(receipt_path.read_text());expired['invitationExpiresAt']=1;receipt_path.write_text(json.dumps(expired))
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root,send=True)
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['invitation']['status'],'renewal-required')
         # A Command Center whose links stay valid until the interview is
@@ -200,16 +245,16 @@ STUB
         # live invitation, not as one that has run out; a missing field still
         # means renewal, so absence and null stay distinguishable.
         completion_bound=json.loads(receipt_path.read_text());completion_bound['invitationExpiresAt']=None;receipt_path.write_text(json.dumps(completion_bound))
-        with patch.object(m,'__file__',fake_location):m.invite(self.state,self.root)
+        with patch.object(m,'__file__',fake_location):m.invite(self.state,self.root,send=True)
         launch=json.loads(self.state.read_text())['interviewLaunch']['invitation']
         self.assertEqual(launch['status'],'accepted');self.assertIsNone(launch['invitationExpiresAt'])
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         unstamped=json.loads(receipt_path.read_text());unstamped.pop('invitationExpiresAt');receipt_path.write_text(json.dumps(unstamped))
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root,send=True)
         receipt_path.unlink();sender.write_text('#!/bin/bash\nexit 9\n')
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'sender exit 9'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'sender exit 9'):m.invite(self.state,self.root,send=True)
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['status'],'invitation-pending')
     def test_invitation_origin_must_be_a_hostname_never_an_ip_address(self):
         """The launcher's own copy of the origin rule, held to the same bar.

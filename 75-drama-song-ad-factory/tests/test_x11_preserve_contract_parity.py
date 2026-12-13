@@ -11,6 +11,10 @@ real extracted skill-75 region in warn mode and checks the file survives.
 
 FAILS on the pre-fix tree: install.sh's region has no `preserve-list` call and
 no restore step.
+
+B8 (2026-12-13, QC4529 round 2): the gate call sites were restored to
+warn-and-preserve at both installers (no production writer exists; refuse
+mode stays opt-in). This suite is the contract proof for that restore.
 """
 # --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
 import importlib.util as _s75u, os as _s75o
@@ -81,6 +85,9 @@ def test_both_callers_put_the_listed_files_back():
 INSTALL_HARNESS = r'''
 warn() { echo "WARN: $*"; }
 note() { echo "NOTE: $*"; }
+# The extracted region runs install.sh's real overlay copy, which calls this
+# helper; the harness must stub it (absent on main too — pre-existing gap).
+_oc_prepare_overlay_links() { :; }
 LOG_FILE=/dev/null
 SKILL_DIR="$SRC/"
 SKILL_NAME="%s"
