@@ -3588,6 +3588,38 @@ else
 fi
 
 # ----------------------------------------------------------------------
+# PHASE 6e1 -- CC runtime branding (B19): write the known company identity
+# into config/company-config.json so the config name matches the DB owner
+# name seeded in phase 6e. Without this, a fresh install (Step 15c) ships
+# the CC template placeholder "Your Company" while companies.name already
+# holds the real owner name, and cc-health-check reports company_branding
+# DEGRADED. The reconciler replaces ONLY the exact placeholder and treats
+# unresolved departments as rc=2 (advisory): identity still applies.
+# ----------------------------------------------------------------------
+log "INFO" "phase=6e1 cc-runtime-branding: reconciling company-config identity"
+_CC_RECONCILE_PY=""
+for _cc_cand in \
+  "$(dirname "$SKILL_DIR")/shared-utils/reconcile_command_center_runtime.py" \
+  "$OC_ROOT/skills/shared-utils/reconcile_command_center_runtime.py" \
+  "$HOME/.openclaw/skills/shared-utils/reconcile_command_center_runtime.py"; do
+  if [[ -f "$_cc_cand" ]]; then _CC_RECONCILE_PY="$_cc_cand"; break; fi
+done
+if [[ -n "$_CC_RECONCILE_PY" ]] && command -v python3 >/dev/null 2>&1; then
+  _CC_RC=0
+  python3 "$_CC_RECONCILE_PY" --workspace "$(dirname "$STATE_FILE")" --command-center-dir "$DASHBOARD_DIR" >>"$LOG_FILE" 2>&1 || _CC_RC=$?
+  if [[ "$_CC_RC" -eq 0 || "$_CC_RC" -eq 2 ]]; then
+    log "INFO" "phase=6e1 cc-runtime-branding: reconciler exit $_CC_RC (0=reconciled, 2=departments unprovisioned; identity applied either way)"
+    if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = true'; fi
+  else
+    log "WARN" "phase=6e1 cc-runtime-branding: reconciler exited $_CC_RC — see $LOG_FILE"
+    if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = false'; fi
+  fi
+else
+  log "WARN" "phase=6e1 cc-runtime-branding: reconciler not found — company-config branding stays at template (see update-skills U6d)"
+  if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = "script-missing"'; fi
+fi
+
+# ----------------------------------------------------------------------
 # PHASE 6e2 -- Department runtime parity guard (per-department reconciliation)
 # ----------------------------------------------------------------------
 # THE GAP THIS CLOSES: Phase 4's AGENT_COUNT check above is a blunt TOTAL COUNT

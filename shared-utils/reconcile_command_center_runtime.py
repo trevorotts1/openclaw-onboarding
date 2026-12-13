@@ -379,17 +379,11 @@ def reconcile(
             raise ReconcileError("matching ZHC company-config.json is not a JSON object")
         zhc_config = zhc_payload
 
-    if needs_departments and source_departments is None:
-        # No company_dir resolved (or it resolved but has no departments.json)
-        # is the EXPECTED state for a box whose workforce interview has not
-        # completed yet: this client has no ZHC artifact to source from
-        # because there is nothing to source — not because anything broke.
-        raise UnprovisionedError(
-            "DEPARTMENTS UNRESOLVED: dashboard departments are empty and no exact client "
-            "ZHC artifact exists — this box's workforce provisioning has not produced a "
-            "departments.json for this client yet (interview not complete, or not yet run "
-            "past department selection)"
-        )
+    # B19: identity (build-state companyName, written by interview-launch
+    # initialize on a fresh install) is known BEFORE the workforce interview
+    # produces any departments. Resolve it first so a missing departments
+    # artifact never blocks writing the known name into company-config.
+    departments_unresolved = needs_departments and source_departments is None
 
     # The identity guard is fail-closed ONLY where it protects a write: when
     # `needs_name` is true the reconciler would overwrite company-config.json's
@@ -398,6 +392,16 @@ def reconcile(
     # so a stored/ZHC mismatch is reported as a warning and never aborts the
     # run — aborting here would skip the version stamp for a name we aren't
     # touching, contradicting this script's contract.
+    # B19: when departments are unresolved, keep the historical error
+    # precedence — a completely un-provisioned box (no identity either)
+    # reports DEPARTMENTS UNRESOLVED, not IDENTITY UNRESOLVED.
+    if departments_unresolved and not _resolve_identity(state_payload, zhc_config, enforce_conflict=False)["name"]:
+        raise UnprovisionedError(
+            "DEPARTMENTS UNRESOLVED: dashboard departments are empty and no exact client "
+            "ZHC artifact exists — this box's workforce provisioning has not produced a "
+            "departments.json for this client yet (interview not complete, or not yet run "
+            "past department selection)"
+        )
     identity = _resolve_identity(state_payload, zhc_config, enforce_conflict=needs_name)
     # Company NAME is a CONTENT-integrity check: an unresolved real company name
     # (the exact "Your Company" placeholder still standing) must still fail loud.
@@ -449,6 +453,22 @@ def reconcile(
                 next_company["logoUrl"] = resolved_logo
             logo_applied = True
 
+    if departments_unresolved:
+        # No company_dir resolved (or it resolved but has no departments.json)
+        # is the EXPECTED state for a box whose workforce interview has not
+        # completed yet (B19): identity writes above still stand — persist
+        # them, then report departments as the un-provisioned gap (rc=2).
+        if next_company != company or not company_path.exists():
+            _atomic_write_json(company_path, next_company)
+        if next_logo != logo or not logo_path.exists():
+            _atomic_write_json(logo_path, next_logo)
+        raise UnprovisionedError(
+            "DEPARTMENTS UNRESOLVED: dashboard departments are empty and no exact client "
+            "ZHC artifact exists — this box's workforce provisioning has not produced a "
+            "departments.json for this client yet (interview not complete, or not yet run "
+            "past department selection). Company identity was applied to company-config."
+        )
+
     writes: List[Tuple[Path, Any]] = []
     if needs_departments:
         writes.append((departments_path, source_departments))
@@ -467,12 +487,16 @@ def reconcile(
         raise
 
     # Independent post-write proof. An exit 0 is never accepted without all
-    # three runtime artifacts being concretely populated.
+    # three runtime artifacts being concretely populated. B19: the identity
+    # writes just applied must be re-proven here too — a placeholder company
+    # name must never survive a successful reconcile.
     final_departments = _load_json(departments_path, missing=[], empty=[])
     final_company = _load_json(company_path, missing={}, empty={})
     final_logo = _load_json(logo_path, missing={}, empty={})
     if not _valid_departments(final_departments):
         raise ReconcileError("post-write assertion failed: departments.json remains empty/invalid")
+    # ponytail: post-write placeholder assertion already follows below
+    # (companyName == TEMPLATE check) — no duplicate gate needed.
     if not isinstance(final_company, dict) or final_company.get("companyName") == TEMPLATE_COMPANY_NAME:
         raise ReconcileError("post-write assertion failed: exact company placeholder remains")
     # Logo is ADVISORY: an empty logoUrl is a branding gap, never a stamp
