@@ -1436,9 +1436,16 @@ cc_fresh_deploy_atomic() {
     log "ERROR" "phase=6 (fresh): $atomic missing — this checkout cannot be inventoried-atomically deployed, and item 02 forbids the bare 'npm run build' fallback (it produces no manifest, so cc-start would exit 78 on first boot)."
     return 1
   fi
-  bash4="$(_cc_resolve_bash4)" || bash4=""
+  # ponytail: declare -F guard — several unit harnesses extract this function
+  # WITHOUT _cc_ensure_bash4; fall back to the plain resolver there. In the
+  # shipped script _cc_ensure_bash4 is always defined (same file, below).
+  if declare -F _cc_ensure_bash4 >/dev/null 2>&1; then
+    bash4="$(_cc_ensure_bash4)" || bash4=""
+  else
+    bash4="$(_cc_resolve_bash4)" || bash4=""
+  fi
   if [[ -z "$bash4" ]]; then
-    log "ERROR" "phase=6 (fresh): no bash 4+ available to run $atomic — refusing the un-inventoried legacy build path (item 02)."
+    log "ERROR" "phase=6 (fresh): no bash 4+ available to run $atomic — refusing the un-inventoried legacy build path (item 02). Remedy: brew install bash (already attempted above when Homebrew is present and CC_BASH_SKIP_BREW is unset)."
     return 1
   fi
   cc_reconcile_pm2_names
@@ -1602,14 +1609,45 @@ PYHQ
 # _cc_resolve_bash4 — atomic-deploy.sh requires bash 4+ (macOS system bash is
 # 3.2). Mirrors the exact resolution update.sh itself uses so this function
 # behaves identically whether invoked via update.sh or (fallback) directly.
+# Candidate list overridable via _CC_BASH4_CANDIDATES (space-separated) —
+# tests pin it to a hermetic sandbox.
 _cc_resolve_bash4() {
   local _cand
-  for _cand in /opt/homebrew/bin/bash /usr/local/bin/bash bash; do
+  for _cand in ${_CC_BASH4_CANDIDATES:-/opt/homebrew/bin/bash /usr/local/bin/bash bash}; do
     if command -v "$_cand" >/dev/null 2>&1 \
        && [[ "$("$_cand" -c 'echo "${BASH_VERSINFO[0]:-0}"' 2>/dev/null || echo 0)" -ge 4 ]]; then
       printf '%s' "$_cand"; return 0
     fi
   done
+  return 1
+}
+
+# _cc_brew_install_bash — ANGELA B11 (13 Dec 2026): install bash 4+ via
+# Homebrew when none exists. Measured on Angela's fresh Mac: only /bin/bash
+# 3.2 was present, nothing in the install path ever installed a newer bash,
+# and phase 6 died with "no bash 4+ available to run atomic-deploy.sh".
+# Homebrew is already present by Step 15c (Step 6.5 used it). Honors
+# CC_BASH_SKIP_BREW=1 (never auto-install). Brew binary overridable via
+# _CC_BREW for tests. Returns 0 only when a bash 4+ resolves afterwards.
+_cc_brew_install_bash() {
+  local _brew="${_CC_BREW:-brew}"
+  [[ "${CC_BASH_SKIP_BREW:-0}" != "1" ]] || return 1
+  command -v "$_brew" >/dev/null 2>&1 || return 1
+  log "WARN" "phase=6: no bash 4+ found — installing bash via Homebrew ('$_brew install bash'); atomic-deploy.sh requires bash 4+ (macOS ships only bash 3.2)"
+  "$_brew" install bash >>"$LOG_FILE" 2>&1 || return 1
+  local _now=""; _now="$(_cc_resolve_bash4)" || return 1
+  [[ -n "$_now" ]]
+}
+
+# _cc_ensure_bash4 — resolve bash 4+; if absent, install it via Homebrew and
+# retry. Prints the resolved path on stdout; returns 1 when still unusable
+# (caller logs its own loud, remedy-naming failure — never a silent fallback).
+_cc_ensure_bash4() {
+  local _got=""; _got="$(_cc_resolve_bash4)" || _got=""
+  [[ -n "$_got" ]] && { printf '%s' "$_got"; return 0; }
+  _cc_brew_install_bash || return 1
+  _got="$(_cc_resolve_bash4)" || return 1
+  [[ -n "$_got" ]] && { printf '%s' "$_got"; return 0; }
   return 1
 }
 
@@ -1853,7 +1891,12 @@ cc_route_update_through_canonical_path() {
   elif [[ -f "$atomic_deploy" ]]; then
     tier=2
     log "WARN" "phase=6 (update-only): update.sh not found in the freshly-pulled checkout — tier 2: invoking scripts/atomic-deploy.sh directly (still atomic build/swap/health/rollback)"
-    local bash4; bash4="$(_cc_resolve_bash4)" || bash4=""
+    local bash4
+    if declare -F _cc_ensure_bash4 >/dev/null 2>&1; then
+      bash4="$(_cc_ensure_bash4)" || bash4=""
+    else
+      bash4="$(_cc_resolve_bash4)" || bash4=""
+    fi
     if [[ -n "$bash4" ]]; then
       "$bash4" "$atomic_deploy" --app-dir "$DASHBOARD_DIR" --pm2-app "$CC_PM2_NAME" --port "$DASHBOARD_PORT" >>"$LOG_FILE" 2>&1
       local _adrc=$?
@@ -1865,7 +1908,7 @@ cc_route_update_through_canonical_path() {
         *) log "WARN" "phase=6 (update-only): atomic-deploy.sh unexpected exit $_adrc (tier 2)" ;;
       esac
     else
-      log "WARN" "phase=6 (update-only): no bash 4+ available for atomic-deploy.sh — falling through to tier 3"
+      log "WARN" "phase=6 (update-only): no bash 4+ available for atomic-deploy.sh (brew install bash attempted above when Homebrew present; CC_BASH_SKIP_BREW=1 disables it) — falling through to tier 3"
       tier=3
     fi
   else
