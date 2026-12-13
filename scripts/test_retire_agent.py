@@ -22,6 +22,12 @@ Cases:
   accts     channel accounts (P3w): telegram-only / buzz-only / both removed
             under --force from all config copies, shared account refuses rc3
             even --force; token sentinel never in stdout or the receipt
+  list-no-id list-shape row with agentId but no accountId/id: removed under
+            --force (receipt truthful), undo restores at original index
+  default   candidate that is its channel defaultAccount refuses rc3 even
+            --force (generalized #4507 guard), tree unchanged
+  undo-pos  undo reinserts accounts at original position (dict middle and
+            list head round-trip byte-for-byte)
 """
 import hashlib
 import json
@@ -458,6 +464,111 @@ class RetireAgent(unittest.TestCase):
         self.assertNotIn(agent_id, cfg["channels"]["telegram"]["accounts"])
         self.assertIn("default", cfg["channels"]["telegram"]["accounts"])
         self.assertIn("main", cfg["agents"]["entries"])
+
+    def test_channel_accounts_list_no_id_row(self):
+        # P3W-1: list row with agentId, no accountId/id. Keyed by index in
+        # discovery; drop must match by index fallback or row survives.
+        agent_id = "noid-agent"
+        root = self._acct_box(
+            "acct-list-noid",
+            {"telegram": {"accounts": [
+                {"agentId": agent_id, "botToken": TOKEN_SENTINEL, "enabled": True},
+                {"accountId": "default", "botToken": "111:other"},
+            ]}},
+            [],
+            {"main": {"name": "CEO"}, agent_id: {"name": "NoID"}})
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", agent_id)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(sha_tree(root), before)
+        proc = self.run_cmd(root, "--agent", agent_id, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+        archived = root / "agents-retired" / agent_id
+        receipt = json.loads((archived / "retire-receipt.json").read_text())
+        self.assertNotIn(TOKEN_SENTINEL, (archived / "retire-receipt.json").read_text())
+        removed = receipt.get("channelAccountsRemoved") or []
+        self.assertEqual(len(removed), 1, receipt)
+        self.assertEqual(removed[0]["channel"], "telegram")
+        self.assertTrue(removed[0]["isList"])
+        for suffix in ("", ".bak", ".last-good"):
+            text = pathlib.Path(str(root / "openclaw.json") + suffix).read_text()
+            self.assertNotIn(TOKEN_SENTINEL, text, suffix)
+            cfg = json.loads(text)
+            rows = cfg["channels"]["telegram"]["accounts"]
+            self.assertEqual(len(rows), 1, suffix)
+            self.assertEqual(rows[0].get("accountId"), "default", suffix)
+        proc = self.run_cmd(root, "--agent", agent_id, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        rows = cfg["channels"]["telegram"]["accounts"]
+        self.assertEqual(rows[0].get("agentId"), agent_id)
+        self.assertEqual(rows[0].get("botToken"), TOKEN_SENTINEL)
+        after = {k: v for k, v in sha_tree(root).items()
+                 if not k.startswith("agents-retired/")}
+        self.assertEqual(after, before)
+
+    def test_channel_accounts_default_account_refused_even_forced(self):
+        # P3W-2: candidate == channels.<ch>.defaultAccount blocks even --force
+        # (generalized #4507 guard). Nothing changes, no agents-retired.
+        agent_id = "dd-agent"
+        root = self._acct_box(
+            "acct-default",
+            {"telegram": {"defaultAccount": agent_id, "accounts": {
+                agent_id: {"botToken": TOKEN_SENTINEL, "enabled": True},
+                "default": {"botToken": "111:other"}}}},
+            [{"agentId": agent_id,
+              "match": {"channel": "telegram", "accountId": agent_id}}],
+            {"main": {"name": "CEO"}, agent_id: {"name": "DD"}})
+        before = sha_tree(root)
+        for args in ((), ("--force",)):
+            proc = self.run_cmd(root, "--agent", agent_id, *args)
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertIn("defaultAccount", proc.stdout)
+            self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+            self.assertEqual(sha_tree(root), before)
+        self.assertFalse((root / "agents-retired").exists())
+
+    def test_channel_accounts_undo_restores_position(self):
+        # P3W-3: undo reinserts at original index for dict (middle) and
+        # list (head) shapes, so round-trip is byte-for-byte.
+        dict_agent = "mid-agent"
+        root = self._acct_box(
+            "acct-pos-dict",
+            {"telegram": {"accounts": {
+                "default": {"botToken": "111:other"},
+                dict_agent: {"botToken": TOKEN_SENTINEL, "enabled": True},
+                "tail": {"botToken": "222:tail"}}}},
+            [{"agentId": dict_agent,
+              "match": {"channel": "telegram", "accountId": dict_agent}}],
+            {"main": {"name": "CEO"}, dict_agent: {"name": "Mid"}})
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", dict_agent, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = self.run_cmd(root, "--agent", dict_agent, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = {k: v for k, v in sha_tree(root).items()
+                 if not k.startswith("agents-retired/")}
+        self.assertEqual(after, before)
+
+        list_agent = "list-agent"
+        root = self._acct_box(
+            "acct-pos-list",
+            {"telegram": {"accounts": [
+                {"accountId": list_agent, "agentId": list_agent,
+                 "botToken": TOKEN_SENTINEL},
+                {"accountId": "default", "botToken": "111:other"},
+            ]}},
+            [],
+            {"main": {"name": "CEO"}, list_agent: {"name": "List"}})
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", list_agent, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = self.run_cmd(root, "--agent", list_agent, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = {k: v for k, v in sha_tree(root).items()
+                 if not k.startswith("agents-retired/")}
+        self.assertEqual(after, before)
 
     def test_no_auto_path_guard(self):
         updater = (REPO / "update-skills.sh").read_text(errors="replace")

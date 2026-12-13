@@ -15,7 +15,9 @@ cleanup_completed) -- makes the gateway refuse to start):
 
 1. refuse (rc3, nothing changed) when the agent has a channel binding or an
    enabled cron job, unless --force; refuse (rc3, even with --force) when a
-   channel account serving this agent also serves a live agent;
+   channel account serving this agent also serves a live agent, or when a
+   removable account is its channel's defaultAccount (removal would leave a
+   dangling default);
 2. with --force (or when clean): export its cron jobs (plus the
    enabled flag as found) into the archive, remove them from the cron store,
    remove channel accounts serving only this agent (every channels.*
@@ -42,9 +44,10 @@ wins and the config list is left alone (the gateway's own store is the DB).
 
 Exit codes: 0 done, 2 refused (unknown / already-retired / not-retired /
 unreadable), 3 blocked by a binding, an enabled cron job, a removable
-channel account (needs --force), or a shared channel account (blocks even
---force), 4 failed mid-retire (receipt + journal left consistent; rerun
---undo to reverse what landed). A partial DB edit is reversed before rc4.
+channel account (needs --force), or a shared channel account or a
+defaultAccount candidate (blocks even --force), 4 failed mid-retire
+(receipt + journal left consistent; rerun --undo to reverse what landed).
+A partial DB edit is reversed before rc4.
 """
 from __future__ import annotations
 
@@ -196,10 +199,11 @@ def redacted_copy(value, key=None):
 
 
 def channel_accounts(cfg):
-    """Every channels.<channel>.accounts entry as (channel, key, row, is_list).
+    """Every channels.<channel>.accounts entry as (channel, key, row, is_list, index).
 
     Dict shape (live): accounts is a mapping id -> row. List shape: rows
-    carry their own id/accountId. Non-dict channels/accounts yield nothing.
+    carry their own id/accountId (no-id rows key by list index). Non-dict
+    channels/accounts yield nothing.
     """
     out = []
     channels = cfg.get("channels") if isinstance(cfg.get("channels"), dict) else {}
@@ -208,13 +212,13 @@ def channel_accounts(cfg):
             continue
         accounts = ch.get("accounts")
         if isinstance(accounts, dict):
-            for key, row in accounts.items():
-                out.append((channel, str(key), row, False))
+            for idx, (key, row) in enumerate(accounts.items()):
+                out.append((channel, str(key), row, False, idx))
         elif isinstance(accounts, list):
             for i, row in enumerate(accounts):
                 if isinstance(row, dict):
                     key = str(row.get("accountId") or row.get("id") or i)
-                    out.append((channel, key, row, True))
+                    out.append((channel, key, row, True, i))
     return out
 
 
@@ -260,7 +264,7 @@ def account_disposition(cfg, agent_id):
     """
     live = {k.lower() for k in entries_of(cfg)}
     candidates, shared = [], []
-    for channel, key, row, is_list in channel_accounts(cfg):
+    for channel, key, row, is_list, index in channel_accounts(cfg):
         owners = _account_agents(cfg, channel, key, row)
         owner_low = {o.lower() for o in owners}
         key_match = key.lower() == agent_id.lower()
@@ -272,7 +276,7 @@ def account_disposition(cfg, agent_id):
         others = sorted({o for o in owners
                          if o.lower() != agent_id.lower() and o.lower() in live})
         item = {"channel": channel, "accountId": key, "isList": is_list,
-                "row": row, "otherAgents": others}
+                "index": index, "row": row, "otherAgents": others}
         (shared if others else candidates).append(item)
     return candidates, shared
 
@@ -291,11 +295,20 @@ def drop_channel_accounts(cfg, items):
             continue
         accounts = ch.get("accounts")
         if item["isList"] and isinstance(accounts, list):
+            # Match by original index first (no-id rows key by index in
+            # channel_accounts); fall back to accountId/id so a row whose
+            # position shifted in a twin copy still drops. Index is stable
+            # across the 3 config copies of one retire.
+            idx = item.get("index")
             keep = []
-            for row in accounts:
+            for i, row in enumerate(accounts):
+                has_id = isinstance(row, dict) and bool(
+                    row.get("accountId") or row.get("id"))
                 rk = str(row.get("accountId") or row.get("id") or "") \
                     if isinstance(row, dict) else ""
-                if rk.lower() == item["accountId"].lower():
+                hit = (i == idx and not has_id) or \
+                    (has_id and rk.lower() == str(item["accountId"]).lower())
+                if hit:
                     removed += 1
                 else:
                     keep.append(row)
@@ -569,9 +582,16 @@ def restore_channel_accounts(root, items):
                 if not isinstance(accounts, list):
                     accounts = ch["accounts"] = []
                 have = {str(r.get("accountId") or r.get("id") or "").lower()
-                        for r in accounts if isinstance(r, dict)}
-                if str(item.get("accountId") or "").lower() not in have:
-                    accounts.append(json.loads(json.dumps(row)) if row is not None else {})
+                        for r in accounts if isinstance(r, dict) and (r.get("accountId") or r.get("id"))}
+                idx = item.get("index")
+                has_id = isinstance(row, dict) and bool(row.get("accountId") or row.get("id"))
+                already = has_id and str(item.get("accountId") or "").lower() in have
+                if not already:
+                    restored_row = json.loads(json.dumps(row)) if row is not None else {}
+                    if isinstance(idx, int) and 0 <= idx <= len(accounts):
+                        accounts.insert(idx, restored_row)
+                    else:
+                        accounts.append(restored_row)
                     changed = True
                     restored += 1
             else:
@@ -580,8 +600,9 @@ def restore_channel_accounts(root, items):
                     accounts = ch["accounts"] = {}
                 if not any(k.lower() == str(item.get("accountId") or "").lower()
                            for k in accounts):
-                    accounts[item.get("accountId")] = \
-                        json.loads(json.dumps(row)) if row is not None else {}
+                    _insert_at(accounts, item.get("index"),
+                               item.get("accountId"),
+                               json.loads(json.dumps(row)) if row is not None else {})
                     changed = True
                     restored += 1
         if changed:
@@ -703,6 +724,21 @@ def retire(root, agent_id, force):
     # DECISION (P3w): a shared account blocks even --force. Removing it would
     # cut a live agent's channel mid-retire with no undo path for that agent;
     # the operator must unbind/reassign the account first, then rerun.
+    # Generalized #4507 guard (any channel, not telegram only): a candidate
+    # that is its channel's defaultAccount blocks even --force; removing it
+    # would leave a dangling default pointer. Matches by accountId/key.
+    cfg0 = snap.get("cfg") or {}
+    default_hits = ["%s/%s" % (c["channel"], c["accountId"])
+                    for c in (snap.get("account_candidates") or [])
+                    if str((cfg0.get("channels") or {}).get(c["channel"], {}).get("defaultAccount") or "").lower()
+                    == str(c["accountId"]).lower()
+                    and str(c["accountId"])]
+    if default_hits:
+        print("retire-agent: refused (rc3): channel account %s is its channel"
+              " defaultAccount; refusing even with --force (would leave a"
+              " dangling default). Nothing changed. Point defaultAccount"
+              " elsewhere first." % ", ".join(default_hits))
+        return 3
     shared = snap.get("account_shared") or []
     if shared:
         detail = "; ".join(
@@ -749,7 +785,7 @@ def retire(root, agent_id, force):
         # Full account rows live ONLY in this archived export (undo source).
         # The receipt and stdout carry redacted shapes, never token values.
         acct_export = [{"channel": c["channel"], "accountId": c["accountId"],
-                        "isList": bool(c["isList"]),
+                        "isList": bool(c["isList"]), "index": c.get("index"),
                         "row": json.loads(json.dumps(c["row"])) if c["row"] is not None else None}
                        for c in candidates]
         write_json(staging / ACCOUNTS_EXPORT_NAME,
@@ -812,7 +848,7 @@ def retire(root, agent_id, force):
             "forced": bool(force),
             "channelAccountsRemoved": [
                 {"channel": c["channel"], "accountId": c["accountId"],
-                 "isList": bool(c["isList"]),
+                 "isList": bool(c["isList"]), "index": c.get("index"),
                  "row": redacted_copy(c["row"])}
                 for c in candidates],
             "channelAccountsExportFile": ACCOUNTS_EXPORT_NAME if candidates else None,
