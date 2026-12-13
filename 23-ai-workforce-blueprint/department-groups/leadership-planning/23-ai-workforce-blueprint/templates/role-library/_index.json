@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-06-28T00:00:00Z",
   "version": "28.0.5",
-  "total_roles": 539,
-  "total_departments": 68,
+  "total_roles": 538,
+  "total_departments": 67,
   "departments": {
     "account-management": {
       "count": 6,
@@ -792,14 +792,6 @@
         "director-of-automated-webinar"
       ],
       "content_sha": "sha256:a946d706ea91bcfea3522bdfa390a73bf79c7f448108ce8a9b28a6ec60b6ec79",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
-    },
-    "black-woman-ink": {
-      "count": 1,
-      "roles": [
-        "director-of-black-woman-ink"
-      ],
-      "content_sha": "sha256:e5d6e327d2cd54efdccc21eea92c4a9fe68f9289435e645a87eac61ed3fc4f02",
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     "brainstorming": {
@@ -8238,22 +8230,6 @@
       "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
     },
     {
-      "slug": "director-of-black-woman-ink",
-      "dept": "black-woman-ink",
-      "title": "Director Of Black Woman Ink",
-      "role_type": "director",
-      "word_count": 5469,
-      "sop_count": 5,
-      "sop_min": 1,
-      "path": "templates/role-library/black-woman-ink/director-of-black-woman-ink.md",
-      "capability_class": "HEAVY-REASONING",
-      "vision_flag": false,
-      "content_sha": "sha256:f2fee926d82864923bdc0fd2f7faf2e3bb228a762787b601dda1c0f3716381e1",
-      "render_sha": "sha256:61d1af69dd2974f6764a9959597aa138d9d3b96956f8e7d20973acc16124c597",
-      "content_version": "1.0.2",
-      "content_hashed_at": "2026-12-06T02:08:12.744120+00:00"
-    },
-    {
       "slug": "director-of-brainstorming",
       "dept": "brainstorming",
       "title": "Director Of Brainstorming",
@@ -13587,13 +13563,6 @@
       "status": "department-guide"
     },
     {
-      "path": "templates/role-library/black-woman-ink/how-to-use-this-department.md",
-      "department": "marketing-growth",
-      "specialty": "black-woman-ink",
-      "hash": "sha256:e05d599930bb8e03ce462b77e102fff76d1482b1e6d7ff8cad8f8e15c3a0d549",
-      "status": "department-guide"
-    },
-    {
       "path": "templates/role-library/brainstorming/how-to-use-this-department.md",
       "department": "leadership-planning",
       "specialty": "brainstorming",
@@ -14062,13 +14031,6 @@
       "department": "finance-legal",
       "specialty": "billing",
       "hash": "sha256:237e7bf652bcc50ad15095ad05301ad0c7ea8c8d2e45eb8dc4f43c2e779ea18a",
-      "status": "persona-list"
-    },
-    {
-      "path": "templates/role-library/black-woman-ink/governing-personas.md",
-      "department": "marketing-growth",
-      "specialty": "black-woman-ink",
-      "hash": "sha256:da43f784d49c61ccad1137affec553c90605f61b9857f3970e892c54149a7656",
       "status": "persona-list"
     },
     {

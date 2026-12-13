@@ -28,6 +28,11 @@ Reviewed exceptions
 absent. It is never a blanket skip: every entry names the repository, the file,
 the exact old line (or, where the line carries a client name that is banned in
 this repository, its SHA-256 and a redacted display), the reason and the status.
+ponytail: where the FILE PATH itself carries the banned brand, an entry may
+group one whole removed file as ``file_sha256`` + ``line_count`` +
+``line_sha256_sample`` (no per-line entries, no literal path); the guard
+resolves the hash against the start inventory and re-derives the sample.
+Upgrade path: split back to per-line entries if a file needs partial excuses.
 The guard refuses an exception that does not match a real start-inventory line
 in that exact file (a typo or stale entry fails), and refuses a replaced or
 de-named entry whose replacing line is not present in the checkout. Entries for
@@ -213,10 +218,15 @@ def load_exceptions(path, repo):
         if not isinstance(ent, dict):
             errors.append(where + " is not an object")
             continue
-        for key in ("repository", "file", "reason", "status"):
+        for key in ("repository", "reason", "status"):
             if not ent.get(key):
                 errors.append("%s lacks '%s'" % (where, key))
-        if not (ent.get("old_line") or ent.get("old_line_sha256")):
+        if not ent.get("file") and not ent.get("file_sha256"):
+            errors.append(where + " lacks 'file' or 'file_sha256'")
+        if ent.get("file_sha256"):
+            if not isinstance(ent.get("line_count"), int) or not ent.get("line_sha256_sample"):
+                errors.append(where + " file_sha256 entry lacks line_count/line_sha256_sample")
+        elif not (ent.get("old_line") or ent.get("old_line_sha256")):
             errors.append(where + " lacks old_line or old_line_sha256")
         if ent.get("status") in ("replaced_pending_trevor", "denamed") \
                 and not ent.get("replacing_line"):
@@ -226,16 +236,80 @@ def load_exceptions(path, repo):
     return mine, errors
 
 
-def apply_exceptions(entries, needed, tree_found_cache):
+def _pin_blobs_for_hashes(root, pin, hashes):
+    """Pin blobs whose PATH hashes to a wanted hash (scrubbed-inventory proof).
+
+    ponytail: one `git ls-tree` walk per unmatched grouped entry. Ceiling:
+    pin trees are small; upgrade: batch-cat-file when grouped entries grow.
+    """
+    out = {}
+    lst = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", pin],
+                         capture_output=True, text=True)
+    if lst.returncode != 0:
+        return out
+    wanted = {}
+    for path in lst.stdout.splitlines():
+        if path.endswith(".md"):
+            h = line_digest(path)
+            if h in hashes:
+                wanted[path] = h
+    if not wanted:
+        return out
+    blobs, _un = start_bytes(root, pin, list(wanted))
+    return blobs
+
+
+def apply_exceptions(entries, needed, tree_found_cache, start_blobs, root=None, pin=None):
     """Return (excused line set, errors). Every entry must match a real start line."""
     excused = set()
     errors = []
     by_digest = {}
     for norm, path in needed.items():
         by_digest.setdefault(line_digest(norm), []).append((norm, path))
+    # Grouped (file_sha256) entries prove against the file's OWN start lines in
+    # file order — including lines another file also carries (the needed map
+    # keeps only the first path per line, which would undercount by that many).
+    by_path = {}
+    for path, data in start_blobs.items():
+        seen = []
+        for raw in data.decode("utf-8", "ignore").splitlines():
+            norm = normalize(raw)
+            if is_content(norm) and norm not in seen:
+                seen.append(norm)
+        by_path[path] = seen
     replacing = [normalize(e["replacing_line"]) for e in entries if e.get("replacing_line")]
     present = tree_found_cache(set(replacing)) if replacing else set()
     for ent in entries:
+        # ponytail: file_sha256 grouped entry (ceiling/upgrade in module docstring).
+        if ent.get("file_sha256"):
+            label = ent.get("file_display") or ent["file_sha256"][:12]
+            paths = [p for p in by_path if line_digest(p) == ent["file_sha256"]]
+            if not paths and root and pin:
+                # Inventory may have scrubbed the branded path; resolve against the pin tree.
+                for cand, data in _pin_blobs_for_hashes(root, pin, {ent["file_sha256"]}).items():
+                    seen = []
+                    for raw in data.decode("utf-8", "ignore").splitlines():
+                        norm = normalize(raw)
+                        if is_content(norm) and norm not in seen:
+                            seen.append(norm)
+                    by_path[cand] = seen
+                paths = [p for p in by_path if line_digest(p) == ent["file_sha256"]]
+            if len(paths) != 1:
+                errors.append("EXCEPTION %s: file_sha256 matches %d start-inventory files"
+                              % (label, len(paths)))
+                continue
+            lines = by_path[paths[0]]
+            sample = [line_digest(n) for n in lines[:3]]
+            if ent.get("line_count") != len(lines) or list(ent.get("line_sha256_sample") or []) != sample:
+                errors.append("EXCEPTION %s: line_count/line_sha256_sample do not match the "
+                              "start-inventory lines of that file" % label)
+                continue
+            if ent.get("replacing_line") and normalize(ent["replacing_line"]) not in present:
+                errors.append("EXCEPTION %s: replacing line is not present in the checkout: %s"
+                              % (label, ent["replacing_line"][:100]))
+                continue
+            excused.update(lines)
+            continue
         digest = ent.get("old_line_sha256") or line_digest(normalize(ent["old_line"]))
         if ent.get("old_line") and line_digest(normalize(ent["old_line"])) != digest:
             errors.append("EXCEPTION %s: old_line does not match its old_line_sha256"
@@ -338,7 +412,7 @@ def main(argv):
         if os.path.isfile(exc_path):
             entries, exc_errors = load_exceptions(exc_path, repo)
             excused, more = apply_exceptions(entries, needed,
-                                             lambda wanted: tree_lines(root, wanted))
+                                             lambda wanted: tree_lines(root, wanted), blobs, root, args.pin)
             exc_errors += more
             if exc_errors:
                 print("sop_no_lost_lines: repo=%s exceptions_errors=%d" % (repo, len(exc_errors)))

@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository.",
+  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository. An entry may carry file_sha256 instead of file (plus line_count/line_sha256_sample) when the file path itself names a client brand banned from this repository; the guard resolves the hash against the start inventory.",
   "counts": {
-    "onboarding": 140,
+    "onboarding": 126,
     "999": 8,
-    "total": 148
+    "total": 134
   },
   "exceptions": [
     {
@@ -1070,6 +1070,45 @@
       "old_line_display": "audit exactly (the durable counter is the SSOT, not the volatile n8n number).",
       "reason": "RR-E15f (Trevor's decision 5, DEC 6, 7E.6): this line described the retired pickup path (2-minute poll, n8n relay/coach queue, Telegram group answer). The same sheet now says tickets arrive by email in support@blackceo.com through the mail slot, the support desk numbers and coaches and takes over after an hour, the owner is told only through the client's own agent, and a repeat from the same box folds into its open ticket (duplicate_ignored). Words only; no SOP section body or heading changed.",
       "status": "replaced"
+    },
+    {
+      "repository": "onboarding",
+      "file_sha256": "4bca4ba09683157ce86f775844f7310723ead66dff5e59fa759d4bf6baaa7455",
+      "file_display": "<client-branded role file removed from shared catalog>",
+      "reason": "CATALOG-BRAND-REMOVAL-20261213: ordered removal of a client-branded file from the shared catalog (Trevor order 2026-12-13); the whole file was deleted with its SOP-CHANGES DELETED row, so its unique lines retire with it. Lines still present elsewhere in the tree need no exception.",
+      "status": "replaced",
+      "line_count": 26,
+      "line_sha256_sample": [
+        "cf7fae0acd9bf61eac49573d22b3f101c5e7a09647a62a747b137603cadde855",
+        "e898711aab65acb423e66bd789cc3f8f95c3cf053e66057f4bdbc66dc6258a29",
+        "e3179eeb09bbd70095a3053b288709ab4c98169dd96260c16a47279310e63430"
+      ]
+    },
+    {
+      "repository": "onboarding",
+      "file_sha256": "52bda10f02fa03dce6a68629e6fa5df94003757f63cb4442dd40e136a758b344",
+      "file_display": "<client-branded role file removed from shared catalog>",
+      "reason": "CATALOG-BRAND-REMOVAL-20261213: ordered removal of a client-branded file from the shared catalog (Trevor order 2026-12-13); the whole file was deleted with its SOP-CHANGES DELETED row, so its unique lines retire with it. Lines still present elsewhere in the tree need no exception.",
+      "status": "replaced",
+      "line_count": 359,
+      "line_sha256_sample": [
+        "fca93903cb1fdb3077edef2ac1b4c7b2cd4a2a778218c2c935ccdce249be0b6b",
+        "1e8d549b17faf0d917ee6118ac504681ec0411bdb1f2c958c753da8dbc997fb4",
+        "0aad62d67945e98638bdb063d4ad0a7010e5a45526f56f77fcdeb259a371aaaf"
+      ]
+    },
+    {
+      "repository": "onboarding",
+      "file_sha256": "f552f4676a5c738fbf47798d886068813caccdac48b1288c20611e2ca66f60af",
+      "file_display": "<client-branded role file removed from shared catalog>",
+      "reason": "CATALOG-BRAND-REMOVAL-20261213: ordered removal of a client-branded file from the shared catalog (Trevor order 2026-12-13); the whole file was deleted with its SOP-CHANGES DELETED row, so its unique lines retire with it. Lines still present elsewhere in the tree need no exception.",
+      "status": "replaced",
+      "line_count": 80,
+      "line_sha256_sample": [
+        "b777bc8ecc387b28651352278850f9365f52290347e30b68bb6be3fe9b19fdd6",
+        "360179d3acf4fbb89fbda3ec1bb17ad80243901e0a01b16e5e8195babb852393",
+        "e27dd8b176e796c3d0f3d9381d3e48fa7a1af0a2020d45c00582ae7c0b7b861e"
+      ]
     }
   ]
 }
