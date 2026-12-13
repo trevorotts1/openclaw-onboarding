@@ -8272,7 +8272,11 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
 # first loses the proof permanently (Monique 2026-12-11: the snapshot had to
 # be hand-written to /data/.openclaw/state-snapshots/monique-before-20261211.json
 # because the roll never took one). Writes the same shape under the box root:
-# <root>/state-snapshots/consolidation-before-<YYYYMMDD>.json.
+# <root>/state-snapshots/updater-before-<yyyymmddTHHMMSSZ>.json (N1O: updater-
+# owned name ONLY -- consolidation-before-* belongs to the roll tool, whose
+# ready-check snapshot the updater must never overwrite; naming the snapshot
+# tool consolidation-proof into the roll file erased tool=ready-check and
+# ready-check verify read NOT READY forever, CANARY5 item 8).
 # Idempotent: an existing VALID snapshot for today is kept and reused, never
 # overwritten mid-run; an invalid file (incl. pre-H1 cc ok with no db_path pin,
 # B4) is replaced by a fresh snapshot that records cc.db_path.
@@ -8299,16 +8303,26 @@ raise SystemExit(0 if ok else 1)
 PYEOF
 }
 _oc_proof_snapshot_before_convert() {
-  local _root _dir _out _py="" _cand _rc=0
+  local _root _dir _out _tag _py="" _cand _rc=0
   if [ -n "${OC_CONFIG:-}" ] && [ -d "${OC_CONFIG:-}" ]; then _root="$OC_CONFIG"
   elif [ -d /data/.openclaw ]; then _root="/data/.openclaw"
   else _root="$HOME/.openclaw"; fi
   _dir="$_root/state-snapshots"
-  # C2R: a roll passes its tag (status-<tag> names the job). Snapshot under
-  # that tag so PROOFVERIFY/box-done find consolidation-before-<tag>.json.
-  # ponytail: env tag only; date-name fallback stays for manual updater runs.
+  # N1O: updater snapshot name is updater-owned, NEVER consolidation-before-*.
+  # The roll keys its ready-check snapshot consolidation-before-<rolltag>.json
+  # and refuses reuse; the updater writing consolidation-proof there destroyed
+  # it (tool mismatch on verify). BFR_ROLL_TAG still scopes the updater name
+  # (updater-before-<tag>.json) so one roll is findable without colliding.
+  # A roll snapshot path handed via BFR_SNAPSHOT_FILE / BFR_BEFORE_SNAPSHOT is
+  # respected read-only: never opened for writing, never a fallback --out.
+  # ponytail: reuse validity scoped to the updater file only (same-tag reruns
+  # reuse it); a second updater run same tag keeps it -- upgrade to per-run
+  # timestamp when mid-run re-snapshot semantics need it.
   # Upgrade: pass roll tag as an updater argument when env wiring breaks.
-  if [ -n "${BFR_ROLL_TAG:-}" ]; then _out="$_dir/consolidation-before-${BFR_ROLL_TAG}.json"; else _out="$_dir/consolidation-before-$(date -u +%Y%m%d).json"; fi
+  local _roll_snap="${BFR_SNAPSHOT_FILE:-${BFR_BEFORE_SNAPSHOT:-}}"
+  case "${BFR_ROLL_TAG:-}" in ""|*[!A-Za-z0-9._-]*) _tag="$(date -u +%Y%m%dT%H%M%SZ)" ;; *) _tag="$BFR_ROLL_TAG" ;; esac
+  _out="$_dir/updater-before-${_tag}.json"
+  [ -n "$_roll_snap" ] && [ -n "$_out" ] && [ "$_roll_snap" = "$_out" ] && return 1
   _oc_proof_valid "$_out" && return 0
   command -v python3 >/dev/null 2>&1 || return 1
   for _cand in "$_root/scripts/consolidation-proof.py" \
@@ -8416,9 +8430,10 @@ oc_convert_core_company() {
         echo "  ⚠ [core-company] plan said STATUS=$word but exited rc=$rc -- recorded failed; roll continues" >&2
         _OC_CC_STATUS="failed"
       else
-        # C2R: already consolidated still needs this roll's before snapshot
-        # or PROOFVERIFY/box-done can never bind (final3: roll snapshot at
-        # START is the only copy; a date-named updater copy never matches).
+        # C2R: already consolidated still needs a before snapshot taken
+        # before any convert (N1O: updater-owned updater-before-* file;
+        # the roll ready-check snapshot consolidation-before-<tag>.json is
+        # the roll tool's own and is never written by the updater).
         # ponytail: snapshot only, no convert. Upgrade: drop when roll START
         # snapshot is proven to always land (installed-tool lag guard).
         if declare -F _oc_proof_snapshot_before_convert >/dev/null 2>&1; then
