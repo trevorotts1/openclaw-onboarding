@@ -165,22 +165,24 @@ def is_append_only(rel):
     parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
     return bool(parts) and parts[-1] == "PLAYBOOK.md" and "repair-desk" in parts
 def append_record(p):
-    # ponytail: prefix proof bounded to first 64KiB + size; upgrade = full
-    # prefix hash when PLAYBOOK files exceed a few MB routinely.
     data = Path(p).read_bytes()
-    n = min(len(data), 65536)
-    return {"size": len(data), "prefix_len": n, "prefix_sha256": hashlib.sha256(data[:n]).hexdigest(), "sha256": hashlib.sha256(data).hexdigest()}
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 def append_safe(rec, p):
-    # Exact pack: same bytes -> safe; grown + same prefix bytes -> safe.
-    try: now = append_record(p)
-    except OSError: return False
-    if now["sha256"] == rec.get("sha256"): return True
-    if now["size"] < rec.get("size", 0): return False
-    n = rec.get("prefix_len", 0)
+    # Full-prefix proof: new bytes[:old_size] hash == old full sha256.
+    # rec.sha256 already holds full old-file hash (append_record).
+    old_size = rec.get("size", 0)
     try:
-        with open(p, "rb") as fh: head = fh.read(n)
+        if Path(p).stat().st_size < old_size: return False
     except OSError: return False
-    return hashlib.sha256(head).hexdigest() == rec.get("prefix_sha256") and len(head) == n
+    h = hashlib.sha256(); left = old_size
+    try:
+        with open(p, "rb") as fh:
+            while left > 0:
+                c = fh.read(min(1 << 20, left))
+                if not c: return False
+                h.update(c); left -= len(c)
+    except OSError: return False
+    return h.hexdigest() == rec.get("sha256")
 def live_append_records(root, trees):
     # Path-keyed {tree:rel -> record} for live-state + append-only packs.
     # Key is the tree-relative rel (str(p.relative_to(t))) so verify can

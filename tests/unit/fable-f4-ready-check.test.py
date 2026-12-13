@@ -207,6 +207,25 @@ class ReadyCheck(unittest.TestCase):
         self.assertIn("EXCLUDED-LIVE-STATE: 3", out)
         self.assertNotIn("FAIL 1 data-safe", out)
 
+    def test_large_playbook_tail_rewrite_beyond_64k_fails(self):
+        # QC B2: rewrite beyond old 64KiB prefix + grow must FAIL.
+        before = self.snap("before.json")
+        pb = self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/PLAYBOOK.md"
+        pb.write_bytes(b"A" * 70000 + b"ORIGINAL-TAIL-MARKER\n")
+        before = self.snap("before2.json")
+        data = bytearray(pb.read_bytes()); data[70000:70000 + 10] = b"CHANGED!!!"
+        pb.write_bytes(bytes(data) + b"extra append\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out); self.assertNotIn("SAFE-APPEND", out)
+
+    def test_large_playbook_genuine_append_beyond_64k_passes(self):
+        pb = self.root / "workspace/departments/quality-reliability/rescue-rangers/repair-desk/PLAYBOOK.md"
+        pb.write_bytes(b"A" * 70000 + b"ORIGINAL-TAIL-MARKER\n")
+        before = self.snap("before.json")
+        pb.write_bytes(pb.read_bytes() + b"genuine append\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("SAFE-APPEND: 1", out); self.assertNotIn("FAIL 1 data-safe", out)
+
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")
         (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")
