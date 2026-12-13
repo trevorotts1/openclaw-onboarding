@@ -26,7 +26,7 @@
 #  because VPS container re-exec uses conditional commands that may fail.
 # ============================================================
 
-ONBOARDING_VERSION="v28.0.4"
+ONBOARDING_VERSION="v28.0.5"
 
 # ----------------------------------------------------------
 # Platform detection + bootstrap (MUST run before set -euo pipefail)
@@ -2792,7 +2792,11 @@ except Exception:
       _ch="$(_lsc_sha256 "$CANON_REAL/$f")"
     fi
     if [ -z "$_ch" ]; then
-      echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
+      if [ ! -e "$CANON_REAL/$f" ]; then
+        echo "  ℹ️  [link-shared] canonical $f not present yet at $CANON_REAL/$f (fresh box — will be created by later steps)" >&2
+      else
+        echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
+      fi
     fi
     case "$f" in
       AGENTS.md) CANON_HASH_AGENTS="$_ch" ;;
@@ -4513,7 +4517,20 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     # failures and RE-RUN them after the dependency steps (Step 5c below); only
     # the second result is reported as real.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        if ! bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1; then
+        # B9 (2026-12-13): hard timeout — a verify that spins (83 hung 17+ min at
+        # 100% CPU on a fresh Mac) must never stall the install. 120s cap.
+        _vt_rc=0
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 120 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
+        elif command -v gtimeout >/dev/null 2>&1; then
+            gtimeout 120 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
+        else
+            bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
+        fi
+        if [ "$_vt_rc" = "124" ]; then
+            warn "Skill $SKILL_NAME verify.sh TIMED OUT after 120s (killed) — recorded as TIMEOUT, re-verified in Step 5c"
+            _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
+        elif [ "$_vt_rc" -ne 0 ]; then
             _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
             note "Skill $SKILL_NAME first-pass verify failed (before deps) — will re-verify after Steps 6.4/6.5"
         fi
@@ -5463,7 +5480,18 @@ if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
     _VERIFY_STILL_FAILED=""
     for _vs in $_VERIFY_RETRY_LIST; do
         if [ -f "$SKILLS_DIR/$_vs/verify.sh" ]; then
-            if bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1; then
+            _vt2_rc=0
+            if command -v timeout >/dev/null 2>&1; then
+                timeout 120 bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
+            elif command -v gtimeout >/dev/null 2>&1; then
+                gtimeout 120 bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
+            else
+                bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
+            fi
+            if [ "$_vt2_rc" = "124" ]; then
+                _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
+                warn "Skill $_vs verify.sh TIMED OUT after 120s on re-verify (killed) — see $LOG_FILE"
+            elif [ "$_vt2_rc" -eq 0 ]; then
                 success "Skill $_vs verify.sh PASS on re-verify (after deps)"
             else
                 _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
@@ -8553,6 +8581,12 @@ oc_ghl_mcp_scan() {
         for _lf in "$_launcher_dir"/ghl-mcp-*.sh; do
             [ -f "$_lf" ] || continue
             grep -qE 'GHL_MCP_RETIRED|RETIRED_VERIFIED_OFF|START_REFUSED_RETIRED' "$_lf" 2>/dev/null && continue
+            # B13 (2026-12-13): the bundle itself ships these inert files; flagging
+            # them made every fresh install MIGRATION_FAILED for files the
+            # installer just delivered. Only a launcher OUTSIDE the shipped set counts.
+            case "$(basename "$_lf")" in
+                ghl-mcp-autostart.sh|ghl-mcp-pin-digest.sh|ghl-mcp-check-pin-digest.sh|ghl-mcp-probe.sh|ghl-mcp-assert-runtime.sh|ghl-mcp-vet-pin.sh) continue ;;
+            esac
             OC_GHL_MCP_V_LAUNCHER=present
             break
         done
@@ -9878,6 +9912,19 @@ install_run_full_install_sh
 # same way. No rename/migration path is built; the name-derived slug is the
 # final answer for this box.
 # ----------------------------------------------------------
+# B11 (2026-12-13): atomic-deploy.sh refuses bash 3.2 (fresh Macs ship only
+# /bin/bash 3.2). Install Homebrew bash first when no bash 4+ is on PATH.
+_bash_ver="$(bash --version 2>/dev/null | head -1 | grep -oE 'version [0-9]+' | grep -oE '[0-9]+' | head -1 || echo 0)"
+if [ "${_bash_ver:-0}" -lt 4 ] 2>/dev/null; then
+    _hb_bash=""
+    for _c in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$_c" ] && _hb_bash="$_c" && break; done
+    if [ -z "$_hb_bash" ] && command -v brew >/dev/null 2>&1; then
+        note "Step 15c: installing Homebrew bash (atomic-deploy.sh needs bash 4+)..."
+        brew install bash >>"$LOG_FILE" 2>&1 || warn "brew install bash failed — Command Center bootstrap may fail; see $LOG_FILE"
+    fi
+fi
+unset _bash_ver _hb_bash _c
+
 step "Step 15c: Bootstrapping the locked Command Center shell (OQ-1 shell-first)"
 
 bootstrap_command_center_shell() {
@@ -10432,6 +10479,8 @@ if [ "$OC_PLATFORM" = "mac" ]; then
             else
                 warn "install-rescue-tunnel-watchdog.sh returned non-zero - watchdog NOT confirmed. Re-run by hand: sudo bash $_RESCUE_WD_INSTALLER"
             fi
+        elif [ -f "/Library/LaunchDaemons/com.blackceo.rescue-tunnel-watchdog.plist" ]; then
+            success "Rescue-tunnel watchdog already installed and pinned (root LaunchDaemon present) — no sudo needed"
         else
             warn "No passwordless sudo, so the rescue-tunnel watchdog was NOT installed (the install continues normally). Run this ONE command on this box, entering your own password:"
             warn "    sudo bash $_RESCUE_WD_INSTALLER"
@@ -10706,7 +10755,7 @@ fire_install_kickoff_triplet() {
 ═══════════════════════════════════════════════════════════════════════
 
   Version: ${ONBOARDING_VERSION:-?}
-  Installed on: $plat ($(date +%Y-%m-%d at %H:%M))
+  Installed on: ${plat:-unknown platform} ($(date '+%Y-%m-%d at %H:%M' 2>/dev/null || date '+%Y-%m-%d' 2>/dev/null || echo 'unknown date'))
 
 ═══════════════════════════════════════════════════════════════════════
   📋  WHAT TO DO NEXT — JUST ONE STEP
@@ -10917,18 +10966,6 @@ echo ""
 # the non-fatal convention of the surrounding steps). Read-only static gates
 # G1–G8 only (no --probe: the Command Center may not be live yet at this phase).
 # ----------------------------------------------------------
-note "Verifying routing wiring (verify-routing.sh static gates G1–G8)..."
-if [ -f "$ONBOARDING_DIR/scripts/verify-routing.sh" ]; then
-    if bash "$ONBOARDING_DIR/scripts/verify-routing.sh"; then
-        success "verify-routing: all static gates PASS"
-    else
-        warn "verify-routing: one or more gates FAILED — routing/intent-gate wiring incomplete on this box."
-        warn "Install continues; re-run apply-routing-fix.sh, then 'bash scripts/verify-routing.sh' to see which gate. (CEO tool deny gate removed 2026-08-05.)"
-    fi
-else
-    warn "verify-routing.sh not found at $ONBOARDING_DIR/scripts/verify-routing.sh (skipping post-stamp routing verification)"
-fi
-
 # ----------------------------------------------------------
 # CEO Routing Doctrine pre-injection plugin (2026-08-05, Trevor).
 # Replaces the removed CEO gate with a before_prompt_build prompt-injection
@@ -11019,6 +11056,21 @@ PY
 else
     warn "ceo-routing-doctrine extension not found in repo ($_RD_SRC) — skipping install"
 fi
+
+# B12 (2026-12-13): verify AFTER plugin install — G3b reads the plugin dist,
+# which did not exist when verification ran before this block on a fresh box.
+note "Verifying routing wiring (verify-routing.sh static gates G1–G8)..."
+if [ -f "$ONBOARDING_DIR/scripts/verify-routing.sh" ]; then
+    if bash "$ONBOARDING_DIR/scripts/verify-routing.sh"; then
+        success "verify-routing: all static gates PASS"
+    else
+        warn "verify-routing: one or more gates FAILED — routing/intent-gate wiring incomplete on this box."
+        warn "Install continues; re-run apply-routing-fix.sh, then 'bash scripts/verify-routing.sh' to see which gate. (CEO tool deny gate removed 2026-08-05.)"
+    fi
+else
+    warn "verify-routing.sh not found at $ONBOARDING_DIR/scripts/verify-routing.sh (skipping post-stamp routing verification)"
+fi
+
 echo ""
 
 # ----------------------------------------------------------

@@ -99,5 +99,19 @@ need "B1 install.sh re-runs power gate after extraction" "grep -q 'pr_preflight_
 # B8: no production writer claim removed / gate no longer on install path OR writer ships
 need "B8 installer no longer prints can-never-allow dead gate" "! grep -q 'can never allow' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh || grep -q 'write.*s75-x11\\|production writer' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh"
 
+
+# B9: installer wraps post-copy verify in timeout
+need "B9 Step5 verify under timeout" "grep -q 'timeout 120 bash.*verify.sh' install.sh"
+# B10: redaction helper present, dumps use it
+need "B10 apply-fleet redacts secrets" "grep -q '_redact' scripts/apply-fleet-standards.sh && grep -q 'botToken' scripts/apply-fleet-standards.sh"
+# B11: bash4 install before Step15c
+need "B11 brew bash before 15c" "grep -q 'brew install bash' install.sh"
+# B12: G6 not-yet-applicable +-db sentinel guard
+need "B12 G6 not-yet-applicable" "grep -q 'NOT-YET-APPLICABLE' scripts/verify-routing.sh"
+# B13: banner date fallback + GHL shipped-set exemption + watchdog already-installed
+need "B13 banner date fallback" "grep -q "unknown date" install.sh"
+need "B13 GHL shipped-set exemption" "grep -q 'ghl-mcp-autostart.sh|ghl-mcp-pin-digest' install.sh"
+need "B13 watchdog already-installed" "grep -q 'already installed and pinned' install.sh"
+
 printf '\n%s check(s) failed\n' "$fails"
 [ "$fails" -eq 0 ]

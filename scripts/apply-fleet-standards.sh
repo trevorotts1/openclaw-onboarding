@@ -959,16 +959,27 @@ else:
     cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
     print("[apply-fleet-standards] config merged → " + str(cfg_path))
 
-# Print before/after for audit.
+# Print before/after for audit. B10 (2026-12-13): REDACT secret-shaped fields
+# first — these dumps land on screen and in the durable install log, and
+# channels.telegram carries botToken. Never print a token-shaped value.
+def _redact(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if any(s in k.lower() for s in
+                    ("token", "secret", "password", "apikey", "api_key")) else _redact(v))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact(v) for v in obj]
+    return obj
+
 print("\n[apply-fleet-standards] BEFORE (canonical block only):")
 canonical_before = {k: v for k, v in json.loads(before_json).items()
                     if k in CANONICAL}
-print(json.dumps(canonical_before, indent=2))
+print(json.dumps(_redact(canonical_before), indent=2))
 
 print("\n[apply-fleet-standards] AFTER (canonical block only):")
 canonical_after = {k: v for k, v in json.loads(after_json).items()
                    if k in CANONICAL}
-print(json.dumps(canonical_after, indent=2))
+print(json.dumps(_redact(canonical_after), indent=2))
 
 PYEOF
 
