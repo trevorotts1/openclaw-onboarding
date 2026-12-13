@@ -2548,6 +2548,14 @@ def _carry_migration_pending(box):
     link = Path(box.root) / "workspace" / "departments" / "r1-carry"
     if link.is_symlink() and not link.exists():
         return True
+    # Z10: a REAL departments/r1-carry (or dot/orphan variant) is the same
+    # carry store, not a department; it is drained like the workspace-root
+    # leftovers. Only a real dir counts -- a live-target alias is kept.
+    depts_root = Path(box.root) / "workspace" / "departments"
+    for name in LEGACY_CARRY_DIR_NAMES:
+        cand = depts_root / name
+        if cand.is_dir() and not cand.is_symlink() and any(cand.rglob("*")):
+            return True
     return False
 
 
@@ -2664,6 +2672,12 @@ def _migrate_legacy_carry(box):
     ws0 = Path(box.root) / "workspace"
     for legacy_name in LEGACY_CARRY_DIR_NAMES:
         records += drain_tree(ws0 / legacy_name, "", False, orphan=legacy_name in ("r1-carry-orphan", ".r1-carry-orphan"))
+    # Z10: drain a REAL departments/<carry> dir too (head unknown there, so
+    # the orphan store, never re-homed under a live head). A symlink is
+    # handled above; drain_tree already ignores one.
+    depts0 = ws0 / "departments"
+    for legacy_name in LEGACY_CARRY_DIR_NAMES:
+        records += drain_tree(depts0 / legacy_name, "", False, orphan=True)
     depts = Path(box.root) / "workspace" / "departments"
     link = depts / "r1-carry"
     if link.is_symlink() and not link.exists() and not handled_root_links:

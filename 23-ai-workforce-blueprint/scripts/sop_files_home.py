@@ -65,6 +65,9 @@ MANIFEST_PREFIX = ".sop-files-manifest."
 STASH_PREFIX = ".sop-files-stash."
 OWNER_PROCEDURE = "owner-procedures.md"
 TEMP_LINK_SUFFIX = ".sop-files-home-link"
+# Z10: the retired-memory carry store (P5 home's legacy names) is never a
+# department, whichever spelling a box still carries at top level.
+CARRY_STORE_NAMES = ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
 # ``general`` is a department in the table but its container folder is not a
 # home for arbitrary files: a file under it is classified like a loose file.
 GENERAL = "general"
@@ -274,6 +277,10 @@ def department_folders(tree):
     general/ is neither either: whatever is inside it is judged file by
     file, and only general/<General specialty>/ counts as home (classify).
 
+    Z10: the top-level retired-memory carry store is neither. Counting it as
+    a custom department made an owner's carry folder look like a client
+    department (and held its files out of the shipped homes' accounting).
+
     Never cached across a mutation: the caller reads this before and after it
     moves a file into a new department folder.
     """
@@ -282,6 +289,8 @@ def department_folders(tree):
     standard, custom = set(), set()
     for child in real_children(tree):
         name = child.name
+        if name in CARRY_STORE_NAMES:
+            continue  # retired-memory carry store, never a department
         if name in ids:
             standard.add(name)
         elif name == "general" or smap.specialty_of(name) is not None:
