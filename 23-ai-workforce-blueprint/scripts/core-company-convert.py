@@ -838,7 +838,15 @@ def _refresh_head_memory_paths(box, state, plan):
         entry = _entry(box.cfg(), hid)
         if not isinstance(entry, dict) or not _valid_workspace(entry.get("workspace")):
             continue
-        want_row = {"workspace": str(entry.get("workspace"))}
+        # Contained workspace only (k9): an absolute workspace outside the
+        # given root remaps by suffix (_contained_path) or is skipped --
+        # _specialty_memory_paths there would walk/read the live tree and
+        # register live paths into a copy's config. Live root==home is
+        # identity, unchanged.
+        _ws = _contained_path(box, entry.get("workspace"))
+        if _ws is None or not _ws.is_dir():
+            continue
+        want_row = {"workspace": str(_ws)}
         want = _specialty_memory_paths(want_row)
         # B8 E4: proof E4 unions workspace + departments-tree/<dept> folder.
         # Cover the same union here or tree-only specialties stay uncovered
@@ -2155,8 +2163,92 @@ def _head_id_for_retired(box, agent_id, receipt=None):
     return _head_for(agent_id)
 
 
+def _root_real(box):
+    try:
+        return Path(box.root).resolve()
+    except OSError:
+        return Path(box.root)
+
+
+def _inside_root(box, path):
+    """Resolved *path* is inside the given box root (root itself counts)."""
+    try:
+        real = Path(path).resolve()
+        root_real = _root_real(box)
+    except OSError:
+        return False
+    return real == root_real or root_real in real.parents
+
+
+def _remap_under_root(box, path):
+    """Remap a config absolute path outside *box.root* to the same suffix
+    under the given root, or None when no suffix rule applies.
+
+    Rooted run on a copy: the config still names the live home's absolute
+    workspace (``…/.openclaw/workspace/departments/X``). Honouring it
+    wrote the carry into the LIVE tree (testproof wf_5d097c1c-722). Live
+    behaviour pinned: root == that home, so containment is identity and
+    this remap never fires there. Suffix rules, in order: after the LAST
+    ``.openclaw`` segment; after the first ``workspace/departments``
+    pair (root/workspace/…); after ``departments`` (root/departments/…)
+    or ``workspace`` (root/workspace/…). Bare basenames never remap --
+    a carry target must never be guessed. ponytail: the last
+    ``.openclaw`` segment wins, matching the live-home shape; upgrade
+    only if a box nests that segment name legitimately.
+    """
+    parts = list(Path(path).parts)
+    root = Path(box.root)
+    suffix = None
+    if ".openclaw" in parts:
+        suffix = parts[len(parts) - 1 - parts[::-1].index(".openclaw") + 1:]
+    if not suffix:
+        for i in range(len(parts) - 1):
+            if parts[i] == "workspace" and parts[i + 1] == "departments":
+                suffix = ["workspace"] + parts[i + 1:]
+                break
+    if not suffix and "departments" in parts:
+        suffix = ["departments"] + parts[parts.index("departments") + 1:]
+    if not suffix and "workspace" in parts:
+        suffix = ["workspace"] + parts[parts.index("workspace") + 1:]
+    if not suffix:
+        return None
+    return root.joinpath(*suffix)
+
+
+def _contained_path(box, raw):
+    """Config path *raw* resolved strictly inside the given root, or None.
+
+    Relative paths resolve under the root (existing behaviour); absolute
+    paths inside the root keep their identity; absolute paths outside
+    remap by suffix (see _remap_under_root). None means: never read or
+    write that path under this root (caller refuses or skips-as-uncovered).
+    """
+    if raw is None:
+        return None
+    path = Path(str(raw)).expanduser()
+    if not path.is_absolute():
+        path = Path(box.root) / path
+    try:
+        real = path.resolve()
+    except OSError:
+        return None
+    if _inside_root(box, real):
+        return real
+    remapped = _remap_under_root(box, path)
+    if remapped is None:
+        return None
+    try:
+        remapped_real = remapped.resolve()
+    except OSError:
+        return None
+    return remapped_real if _inside_root(box, remapped_real) else None
+
+
 def _head_workspace(box, head_id):
-    """Workspace Path for head entry, or None. Never invents."""
+    """Workspace Path for head entry, or None. Never invents, never leaves
+    the given root: an absolute workspace outside the root remaps by
+    suffix (_remap_under_root) and is used only when that folder exists
+    under the root; otherwise None (carry refuses loudly)."""
     if not head_id:
         return None
     entry = _entry(box.maybe_cfg(), head_id)
@@ -2165,11 +2257,8 @@ def _head_workspace(box, head_id):
     ws = str(entry.get("workspace") or "")
     if not _valid_workspace(ws):
         return None
-    path = Path(ws).expanduser()
-    # keep absolute as configured; relative to box root defensively
-    if not path.is_absolute():
-        path = Path(box.root) / path
-    return path if path.is_dir() else None
+    path = _contained_path(box, ws)
+    return path if path is not None and path.is_dir() else None
 
 
 def _head_covered_hashes(box, head_id, receipt=None):
@@ -2200,7 +2289,13 @@ def _head_covered_hashes(box, head_id, receipt=None):
         search = mem.get("search") if isinstance(mem.get("search"), dict) else {}
         extras = search.get("extraPaths") if isinstance(search.get("extraPaths"), list) else []
         for raw in extras:
-            ep = Path(str(raw)).expanduser()
+            # Contained cover only: an extraPath outside the given root
+            # (absolute live path in a copy's config) must not make a
+            # receipt-only file read as covered. Remap by suffix; a path
+            # that cannot remap counts as uncovered, never read.
+            ep = _contained_path(box, raw)
+            if ep is None:
+                continue
             try:
                 if ep.is_file() and not ep.is_symlink():
                     hashes.add(_sha(ep))
@@ -2217,12 +2312,35 @@ def _head_covered_hashes(box, head_id, receipt=None):
 
 
 def _register_extra_path(box, head_id, dest):
-    """Atomically add *dest* file path to head extraPaths (merged, deduped)."""
-    dest_s = str(dest)
-    def _merge(cfg, _hid=head_id, _dest=dest_s):
+    """Atomically add *dest* file path to head extraPaths (merged, deduped).
+
+    Refuses (registration skipped, copy already proven under the root)
+    when *dest* resolved is outside the given root -- a carry caller
+    must never write a live absolute path into a copy's config.
+    """
+    try:
+        dest_real = Path(dest).resolve()
+    except OSError:
+        return
+    if not _inside_root(box, dest_real):
+        print("%s carry: extraPath registration refused outside root: %s"
+              % (P, dest_real))
+        return
+    dest_s = str(dest_real)
+    def _merge(cfg, _hid=head_id, _dest=dest_s, _box=box):
         ent = _entry(cfg, _hid)
         if not isinstance(ent, dict):
             return False
+        # Normalise an outside-root workspace entry to its remapped
+        # in-root twin, so the copy's running config points at the tree
+        # the carry actually wrote (landmine: the live absolute string
+        # otherwise re-points the gateway at the live tree on restart).
+        _ws_raw = ent.get("workspace")
+        if _ws_raw and _valid_workspace(_ws_raw) \
+                and not _inside_root(_box, Path(str(_ws_raw)).expanduser()):
+            _ws = _contained_path(_box, _ws_raw)
+            if _ws is not None and _ws.is_dir():
+                ent["workspace"] = str(_ws)
         mem2 = ent.get("memory") if isinstance(ent.get("memory"), dict) else {}
         search2 = mem2.get("search") if isinstance(mem2.get("search"), dict) else {}
         cur = search2.get("extraPaths") if isinstance(search2.get("extraPaths"), list) else []
@@ -2281,6 +2399,12 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     for path, digest in uncarried:
         rel = path.relative_to(src_root)
         dst = (ws / "r1-carry-orphan" / agent_id / rel) if orphan else (ws / "r1-carry" / agent_id / rel)
+        # Hard containment invariant: never write outside the given root,
+        # even if a future _head_workspace change regresses. ws is already
+        # contained today; this assert-shape check is the belt.
+        if not _inside_root(box, dst):
+            raise Refused("zero-loss carry: destination outside root %s -> %s; "
+                          "refusing move" % (dst, box.root))
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(str(path), str(dst))
@@ -2398,10 +2522,22 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
 
 
 def _restore_archived_folder(box, agent_id, archived_to):
-    """Move an archived folder back to agents/<id> if that path is free."""
+    """Move an archived folder back to agents/<id> if that path is free.
+
+    Contained: the source must resolve strictly inside the given root's
+    agents-retired/ dir (receipt paths from another root -- e.g. a live
+    absolute in a copy's receipt -- never move live folders)."""
     if not archived_to or str(agent_id).lower() in _protected_folder_ids(box):
         return False
     archived = Path(str(archived_to))
+    try:
+        retired_real = (Path(box.root) / "agents-retired").resolve()
+        archived_real = archived.resolve()
+    except OSError:
+        return False
+    if archived.is_symlink() or archived_real.parent != retired_real:
+        return False
+    archived = archived_real
     orig = Path(box.agents) / agent_id
     if archived.is_symlink() or not archived.is_dir() or orig.exists():
         return False

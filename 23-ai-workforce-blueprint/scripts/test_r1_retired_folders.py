@@ -51,6 +51,15 @@ CONVERTER = HERE / "core-company-convert.py"
 RETIRED = ("dept-video", "dept-marketing", "dept-no-custom-teams", "dept-graphics")
 
 
+def _contained(path, root):
+    try:
+        real = Path(path).resolve()
+        base = Path(root).resolve()
+    except OSError:
+        return False
+    return real == base or base in real.parents
+
+
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -385,6 +394,88 @@ class RetiredFolders(unittest.TestCase):
         self.assertNotIn("STATUS=consolidated", proc.stdout)
         # folder NOT moved: refusal before move (zero loss order)
         self.assertTrue((root / "agents" / "dept-video" / "agent").is_dir())
+
+    def test_carry_contained_when_head_workspace_is_outside_absolute(self):
+        # k9 (testproof wf_5d097c1c-722): config absolute workspace points
+        # OUTSIDE the given root (live home path in a copy's config).
+        # Carry must write under the GIVEN root (suffix remap), never into
+        # the outside tree (E), and E's decoy digest must NOT count as
+        # head-covered (cover from the given root tree only). FAIL base:
+        # carry wrote E/r1-carry and covered-walk read E. PASS head:
+        # E manifest byte-identical, carry lands under A, decoy uncovered
+        # so the receipt-only file is carried.
+        root = self.fresh("carry-contain")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        receipt_only = "k9-receipt-only-memory\n"
+        ro_digest = hashlib.sha256(receipt_only.encode()).hexdigest()
+        (folder / "MEMORY.md").write_text(receipt_only, encoding="utf-8")
+        # Sentinel E outside A, mirroring the live shape: E/.openclaw/
+        # workspace/departments/technology-automation (head below).
+        sentinel = self.tmp / "carry-contain-sentinel"
+        e_ws = (sentinel / ".openclaw" / "workspace" / "departments"
+                / "technology-automation")
+        e_ws.mkdir(parents=True, exist_ok=True)
+        (e_ws / "decoy.md").write_text(receipt_only, encoding="utf-8")
+        e_before = manifest(sentinel)
+        # Poison the GIVEN root's head config: workspace absolute -> E,
+        # plus an E extraPath holding the decoy digest. Head for
+        # dept-video is dept-creative-media per the shipped table; the
+        # remapped folder under A must be that head's suffix twin.
+        cfg = json.loads((root / "openclaw.json").read_text())
+        head_id = "dept-creative-media"
+        head_entry = cfg["agents"]["entries"].get(head_id) or {}
+        head_ws_text = str(head_entry.get("workspace") or "")
+        self.assertTrue(head_ws_text, head_entry)
+        # Given-root twin of E: suffix after E's .openclaw segment.
+        twin = root / "workspace" / "departments" / "technology-automation"
+        twin.mkdir(parents=True, exist_ok=True)
+        cfg["agents"]["entries"][head_id]["workspace"] = str(e_ws)
+        mem = cfg["agents"]["entries"][head_id].get("memory")
+        if not isinstance(mem, dict):
+            mem = {}
+            cfg["agents"]["entries"][head_id]["memory"] = mem
+        search = mem.get("search")
+        if not isinstance(search, dict):
+            search = {}
+            mem["search"] = search
+        extras = search.get("extraPaths")
+        if not isinstance(extras, list):
+            extras = []
+        search["extraPaths"] = list(extras) + [str(e_ws / "decoy.md")]
+        write_json(root / "openclaw.json", cfg)
+        # _refresh normalises the head entry (E4 union) on apply runs;
+        # our poisoned entry must survive to catch-up carry. If a later
+        # phase rewrites workspace back under A, k9 containment on the
+        # E remap still yields the same twin -- assertions below hold
+        # either way (carry under A, E untouched, decoy uncovered).
+        self.assert_consolidated(self.run_conv(root))
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        # 1. Sentinel E manifest byte-identical: zero writes outside A.
+        self.assertEqual(manifest(sentinel), e_before)
+        self.assertFalse((e_ws / "r1-carry").exists())
+        # 2. Carry landed UNDER the given root. The head workspace after
+        # apply is whatever the converter registered; resolve it and
+        # require the receipt-only file (decoy digest did NOT cover it).
+        head_cfg = self.entries(root).get(head_id) or {}
+        final_ws = Path(str(head_cfg.get("workspace") or ""))
+        self.assertTrue(_contained(final_ws, root), head_cfg)
+        dst = final_ws / "r1-carry" / "dept-video" / "MEMORY.md"
+        self.assertTrue(dst.is_file(), dst)
+        self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), ro_digest)
+        # extraPaths registered for the carry must also be inside A.
+        extras_after = (((head_cfg.get("memory") or {}).get("search") or {}).get("extraPaths") or [])
+        for e in extras_after:
+            if "r1-carry" in str(e):
+                self.assertTrue(_contained(Path(str(e)), root), e)
+        catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        rec = [m for m in catch.get("moved") or [] if m.get("id") == "dept-video"][0]
+        self.assertTrue(any(c.get("sha256") == ro_digest for c in rec.get("carried") or []), rec)
+        for c in rec.get("carried") or []:
+            self.assertTrue(_contained(Path(str(c.get("dst") or "")), root), c)
 
     def test_lease_precondition_refuses_move(self):
         root = self.fresh("lease")
