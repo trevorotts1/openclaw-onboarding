@@ -707,6 +707,28 @@ def qc_summary_note(summary: dict) -> str:
 # ---------------------------------------------------------------------------
 # CREATE — POST /api/tasks/ingest (idempotent on idempotency_key server-side)
 # ---------------------------------------------------------------------------
+def _persona_decision_line(decision: Optional[dict]) -> str:
+    """Z17 — one description line naming the persona DECISION (decision id,
+    state, source, voice, executor, audience, revision, digest). '' for an
+    absent decision so a pre-Z17 caller's payload stays byte-identical."""
+    if not isinstance(decision, dict):
+        return ""
+    try:
+        import importlib.util as _ilu
+        from pathlib import Path as _P
+        mod_path = _P(__file__).resolve().parent / "presentation_job" / "persona_decision.py"
+        spec = _ilu.spec_from_file_location("_z17_persona_decision", str(mod_path))
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.provenance_line(decision)
+    except Exception:  # noqa: BLE001 — the board is a view; never raise for a label
+        # Degrade to a minimal, still-honest line rather than silence.
+        state = "DEGRADED" if not decision.get("voice") or not decision.get("digest") else "approved"
+        return (f"Persona decision: {decision.get('decision_id') or 'unrecorded'} "
+                f"state={state} voice={decision.get('voice') or 'none'} "
+                f"executor={decision.get('executor') or 'none'}")
+
+
 def ingest_deck_task(
     run_dir,
     deck_slug: str,
@@ -717,6 +739,7 @@ def ingest_deck_task(
     requester_chat_id: Optional[str] = None,
     requester_channel: Optional[str] = None,
     run_id: Optional[str] = None,
+    persona_decision: Optional[dict] = None,
 ) -> Optional[str]:
     """Ingest (or idempotently re-fetch) a deck task on the CC board.
 
@@ -812,6 +835,16 @@ def ingest_deck_task(
         payload["description"] = (
             f"{description} [deck: {deck_slug}]".strip()
         )
+
+    # Z17 — carry the persona DECISION onto the card (additive; absent =>
+    # byte-identical payload). The `persona` field above is the ROUTING label
+    # ("Director of Presentations"); this line is the voice that actually
+    # governs the words, with its revision, digest and DEGRADED state, so the
+    # owner can tell them apart on the card itself.
+    _decision_line = _persona_decision_line(persona_decision)
+    if _decision_line:
+        payload["description"] = (f"{payload['description']}\n\n{_decision_line}"
+                                  .strip())
 
     rcid = (requester_chat_id or "").strip()
     rchan = (requester_channel or "").strip()
@@ -927,6 +960,7 @@ def ingest_child_task(
     priority: str = "normal",
     env: Optional[dict] = None,
     run_id: Optional[str] = None,
+    persona_decision: Optional[dict] = None,
 ) -> Optional[str]:
     """Ingest (or idempotently re-fetch) a per-phase CHILD task card, nested
     under `parent_task_id` via the `parent_task_id` field on the ingest
@@ -981,6 +1015,13 @@ def ingest_child_task(
         "stage": phase_id,
         "idempotency_key": idempotency_key,
     }
+
+    # Z17 — the child card carries the SAME decision reference as its parent,
+    # so a per-phase card can be matched to the voice that produced ITS
+    # artifact (not just the run's). Additive: absence keeps the old payload.
+    _decision_line = _persona_decision_line(persona_decision)
+    if _decision_line:
+        payload["description"] = f"{description}\n\n{_decision_line}".strip()
 
     url = f"{cfg['base_url']}/api/tasks/ingest"
     try:

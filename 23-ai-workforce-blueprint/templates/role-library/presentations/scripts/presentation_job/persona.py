@@ -122,22 +122,68 @@ def _try_record_legacy(run_dir: Path, phase_id: str) -> None:
     for ps in state.setdefault("phases", []):
         if ps.get("id") == phase_id:
             ps["persona_bundle"] = result
+            try:
+                from . import persona_decision as _pd
+                # Z17 — the flag-off / legacy-intake-tone branch IS a fallback:
+                # no governed voice was resolved for this phase. Record it as
+                # source="absent" so the card, the certificate and the operator
+                # see DEGRADED instead of a bundle that merely looks resolved.
+                ps["persona_decision"] = _pd.build(
+                    result, phase=phase_id,
+                    executor="", executor_source="unrecorded",
+                    source="absent")
+            except Exception:  # noqa: BLE001 -- record is additive
+                pass
             break
     store.save(state)
 
 
 def _try_record_bundle(run_dir: Path, phase_id: str,
-                        narrative: str, bundle: Dict[str, Any]) -> None:
-    """Record the resolved persona bundle if state.json exists."""
+                        narrative: str, bundle: Dict[str, Any],
+                        persona_context: Optional[Dict[str, Any]] = None) -> None:
+    """Record the resolved persona bundle if state.json exists.
+
+    Z17: alongside it, ONE additive ``persona_decision`` record (see
+    presentation_job.persona_decision) naming the decision id, the input
+    revision, the executor (craft specialist — never the client voice), the
+    audience and its source, the topic/task experts, any owner override, the
+    acquisition source and the bundle digest. A bundle that resolved nothing
+    records source="absent", which every consumer must render as DEGRADED.
+    The bundle itself is NOT mutated — existing shapes are preserved."""
     if not _state_store_exists(run_dir):
         return
     from .report import Reporter
     from .state import StateStore
     store = StateStore(run_dir)
     state = store.load()
+    ctx = persona_context if isinstance(persona_context, dict) else {}
     for ps in state.setdefault("phases", []):
         if ps.get("id") == phase_id:
             ps["persona_bundle"] = bundle
+            try:
+                from . import persona_decision as _pd
+                ps["persona_decision"] = _pd.build(
+                    bundle,
+                    phase=phase_id,
+                    executor=(ctx.get("execution_persona") or {}).get(
+                        "role", "") or "",
+                    executor_source=("persona_context.execution_persona"
+                                     if ctx.get("execution_persona")
+                                     else "unrecorded"),
+                    audience=_text_value(
+                        (ctx.get("audience") or {}).get("value")),
+                    audience_source=_text_value(
+                        (ctx.get("audience") or {}).get("source")),
+                    override=(ctx.get("client_voice") or {}).get(
+                        "owner_voice", "") or "",
+                    override_source=(ctx.get("client_voice") or {}).get(
+                        "owner_voice_source", "") or "",
+                    revision=_text_value(ctx.get("context_hash")),
+                    revision_source="persona_context.context_hash",
+                    source=_decision_source(bundle),
+                )
+            except Exception:  # noqa: BLE001 -- record is additive, never blocks
+                pass
             break
     rep = Reporter(state, store)
     rep.event("persona_resolved",
@@ -145,6 +191,22 @@ def _try_record_bundle(run_dir: Path, phase_id: str,
               phase_id=phase_id, narrative_phase=narrative,
               persona_id=bundle.get("persona_id"))
     store.save(state)
+
+def _text_value(value: Any) -> str:
+    return str(value or "").strip()
+
+def _decision_source(bundle: Dict[str, Any]) -> str:
+    """The acquisition value an in-process resolution can honestly claim:
+    "local" when a voice actually resolved, "absent" when none did. A
+    governed_phase_voice legacy marker carries no voice — that is "absent"
+    (a fallback that must stay visible), never "local"."""
+    if not isinstance(bundle, dict):
+        return "absent"
+    voice = bundle.get("voice") if isinstance(bundle.get("voice"), dict) else {}
+    if (bundle.get("persona_id") or voice.get("collapsed")
+            or isinstance(voice.get("audience_persona"), dict)):
+        return "local"
+    return "absent"
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +250,8 @@ def resolve_for_phase(run_dir: Path, phase_id: str,
     if persona_context is not None:
         cached_bundle = _pc.lookup_bundle(run_dir, persona_context)
         if cached_bundle is not None:
-            _try_record_bundle(run_dir, phase_id, narrative, cached_bundle)
+            _try_record_bundle(run_dir, phase_id, narrative, cached_bundle,
+                               persona_context)
             return cached_bundle
         if not avatar_context:
             avatar_context = _avatar_text_from_context(persona_context)
@@ -260,7 +323,7 @@ def resolve_for_phase(run_dir: Path, phase_id: str,
         raise RuntimeError(str(exc)) from None
 
     # Write the bundle to state.json and record the event.
-    _try_record_bundle(run_dir, phase_id, narrative, bundle)
+    _try_record_bundle(run_dir, phase_id, narrative, bundle, persona_context)
     # PRES-031: cache the COMPLETE bundle under the scoped key (no-op when
     # no context was built). The owner-selected voice is asserted intact
     # before caching: a bundle that dropped it is a seam fault, not a cache

@@ -270,7 +270,10 @@ class BoardMirror:
             task_id = cc.ingest_deck_task(
                 self.run_dir, deck_slug, title, description,
                 priority="normal", env=os.environ,
-                run_id=self._run_slug())
+                run_id=self._run_slug(),
+                # Z17 — the run's governing decision (the copy phase that set
+                # the deck's voice), so the PARENT card names the voice too.
+                persona_decision=self._phase_decision("P4-COPY"))
             # PRES-052: local and CC destinations acknowledge SEPARATELY. A
             # successful card ingest acknowledges the matching logical relay
             # event on the CC destination only; a CC failure (None) leaves
@@ -536,6 +539,16 @@ class BoardMirror:
         except Exception:  # noqa: BLE001 -- never block a unit on bookkeeping
             pass
 
+    def _phase_decision(self, phase_id):
+        """Z17 — this phase's recorded persona decision from state.json, or
+        None. Read straight from state (no re-resolve, no cache): the child
+        card must name the voice THAT phase actually wrote under."""
+        for ps in self.state.get("phases", []) or []:
+            if isinstance(ps, dict) and ps.get("id") == phase_id:
+                decision = ps.get("persona_decision")
+                return decision if isinstance(decision, dict) else None
+        return None
+
     def child_report(self, phase_id, title, description, status, note,
                      deliverables=None):
         """Ensure a child card exists for `phase_id` (created ONCE, on the
@@ -602,7 +615,8 @@ class BoardMirror:
                 child_task_id = cc.ingest_child_task(
                     self.run_dir, parent_task_id, phase_id, title,
                     child_description, priority="normal", env=os.environ,
-                    run_id=run_id)
+                    run_id=run_id,
+                    persona_decision=self._phase_decision(phase_id))
                 if not child_task_id:
                     return None
                 self._remember_child_task_id(phase_id, child_task_id)
