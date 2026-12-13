@@ -3573,12 +3573,10 @@ def _cap_check(box, agents):
         if cand.is_file():
             code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
-            if code == 10:
-                return False, "database limit"
             if code == 0:
                 return True, "cap covers %d" % agents
-            return True, "cap unread (code %d)" % code
-    return True, "cap check not bundled"
+            return False, "database limit (cap check code %d)" % code
+    return False, "database limit (cap check not bundled)"
 
 
 # ─── status reporting (spec 3.0) ───────────────────────────────────────────
@@ -4834,7 +4832,7 @@ def do_convert(box):
         return _emit(box, "refused", reason="openclaw-unavailable", plan=plan)
     live_start = _depth(cfg)
     limit = max(live_start, len(expected)) + 1
-    ok, detail = _cap_check(box, live_start + 1)
+    ok, detail = _cap_check(box, limit)
     if not ok:
         return _emit(box, "refused", reason=detail, plan=plan)
 
