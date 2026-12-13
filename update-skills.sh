@@ -15895,9 +15895,14 @@ LEPY
       _GMS_CUR="$(openclaw config get models.providers.google.models 2>/dev/null || true)"
       if printf '%s' "$_GMS_CUR" | grep -q '"gemini-embedding-2"' 2>/dev/null; then
         echo "  ✓ models.providers.google.models already includes gemini-embedding-2 — no change"
-      elif openclaw config set models.providers.google.models \
-          '[{"id":"gemini-embedding-2","name":"Gemini Embedding 2","input":["text"],"contextWindow":2048}]' \
+      elif python3 -I - "$_GMS_CUR" "$OC_JSON" <<'GMSPY' 2>/dev/null && openclaw config set models.providers.google.models \
+          "$(python3 -I -c 'import json,os,sys; cur=json.loads(sys.argv[1]) if sys.argv[1].strip() else []; cur=[m for m in cur if isinstance(m,dict)]; print(json.dumps(cur+[{"id":"gemini-embedding-2","name":"Gemini Embedding 2","input":["text"],"contextWindow":2048}]))' "$_GMS_CUR")" \
           --strict-json >>"$LOG_FILE" 2>&1; then
+import json,sys
+try: cur=json.loads(sys.argv[1]) if sys.argv[1].strip() else []
+except Exception: cur=[]
+sys.exit(0 if isinstance(cur,list) else 1)
+GMSPY
         echo "  ✓ models.providers.google.models now includes gemini-embedding-2 (Gemini Embedding 2, text, 2048 ctx)"
       else
         echo "  ℹ Could not write models.providers.google.models — older build may reject the key; update continues."
@@ -18167,6 +18172,25 @@ BACKUP_BLOCK
   # into the normal return-code decision tree.
   # CAN006: re-judge a failed pre-install front-door verdict now that the new
   # tree and stamp are in place; folded into the final return code below.
+  # G1/G2 reasoning guard (END of updater): restore reasoning/levels/window
+  # on openclaw.json + every per-agent models.json the gateway reads.
+  _REASONING_GUARD_RC=0
+  _ERG="${OC_PERSISTENT_SCRIPTS_DIR:-}/ensure-reasoning.py"
+  [ -f "$_ERG" ] || _ERG="$ONBOARDING_DIR/scripts/ensure-reasoning.py"
+  [ -f "$_ERG" ] || _ERG="$HOME/.openclaw/scripts/ensure-reasoning.py"
+  if [ -f "$_ERG" ]; then
+    _ERG_ROOT="${OPENCLAW_ROOT:-}"
+    [ -n "$_ERG_ROOT" ] || _ERG_ROOT="${OC_ROOT:-}"
+    [ -n "$_ERG_ROOT" ] || _ERG_ROOT="$HOME/.openclaw"
+    [ -d "/data/.openclaw" ] && [ -z "${OPENCLAW_ROOT:-}" ] && _ERG_ROOT="/data/.openclaw"
+    python3 -I "$_ERG" --root "$_ERG_ROOT" >> "$LOG_FILE" 2>&1 || _REASONING_GUARD_RC=$?
+    if [ "$_REASONING_GUARD_RC" -eq 1 ]; then
+      echo "  reasoning guard: gaps remain (see LOG_FILE ENSURE-REASONING lines); box is NOT reasoning-ready" >&2
+    elif [ "$_REASONING_GUARD_RC" -eq 0 ]; then
+      echo "  reasoning guard: every model has reasoning, five levels, real context window"
+    fi
+  fi
+
   _FD_FINAL_RC=0
   frontdoor_final_verdict || _FD_FINAL_RC=$?
   _REGISTRY_PARITY_POST_RC=0
@@ -18289,6 +18313,9 @@ BACKUP_BLOCK
       echo "  ============================================================"
       echo ""
     } >&2
+    return 2
+  fi
+  if [ "${_REASONING_GUARD_RC:-0}" -eq 1 ]; then
     return 2
   fi
   return "${_FD_FINAL_RC:-0}"

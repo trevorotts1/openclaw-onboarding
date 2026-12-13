@@ -18,7 +18,10 @@ connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
 agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
 live; non-shipped before agents still exist unless R2/R1-retired with
 archived evidence (R2-RETIRED accepted)), 4 idempotent (pass1/pass2
-hash sets equal). Everything else WARN. Unreadable = WARN naming it.
+hash sets equal), 5 reasoning (every model entry in openclaw.json +
+every per-agent models.json carries reasoning=true, all five levels,
+a contextWindow; google/openai skipped). Everything else WARN.
+Unreadable = WARN naming it.
 Last line: READY-CHECK: READY (exit 0) | NOT READY (<k> failures) (exit 1).
 Snapshot holds digests/ids/counts only -- no credentials, env, keys, DB rows.
 """
@@ -537,6 +540,39 @@ def verify(a):
             if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
         except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
     else: warns.append("4 idempotent: pass1/pass2 not supplied (skipped)")
+    # 5 reasoning guard (G1/G3): never READY with stripped reasoning.
+    # Self-contained check (no import of ensure-reasoning): every entry in
+    # openclaw.json models.providers + every per-agent models.json must
+    # carry reasoning=true, all five levels, a contextWindow. google/openai
+    # skipped (embedding/Codex-runtime profile), matching the guard helper.
+    _LV5 = {"low", "medium", "high", "xhigh", "max"}
+    def _reasoning_gaps(doc, where):
+        out = []
+        provs = ((doc.get("models") or {}).get("providers") if isinstance(doc, dict) and isinstance(doc.get("models"), dict) else None) or (doc.get("providers") if isinstance(doc, dict) else None) or {}
+        for pn, pv in (provs or {}).items():
+            if pn in ("google", "openai") or not isinstance(pv, dict): continue
+            for m in pv.get("models") or []:
+                if not isinstance(m, dict) or not m.get("id"): continue
+                compat = m.get("compat") if isinstance(m.get("compat"), dict) else {}
+                raw = compat.get("supportedReasoningEfforts")
+                have = set(str(x) for x in raw) if isinstance(raw, list) else set(str(x) for x in raw.keys()) if isinstance(raw, dict) else set()
+                miss = [k for k, ok in (("reasoning", m.get("reasoning") is True), ("levels", _LV5 <= have), ("contextWindow", bool(m.get("contextWindow")))) if not ok]
+                if miss: out.append("%s %s/%s missing %s" % (where, pn, m["id"], ",".join(miss)))
+        return out
+    try:
+        _cfg_now = load(root / "openclaw.json")
+        _rg = _reasoning_gaps(_cfg_now, "openclaw.json")
+        _agents_dir = root / "agents"
+        if _agents_dir.is_dir():
+            for _sub in sorted(p for p in _agents_dir.iterdir() if p.is_dir()):
+                _cat = _sub / "models.json"
+                if not _cat.is_file(): continue
+                try: _rg += _reasoning_gaps(load(_cat), "agents/%s/models.json" % _sub.name)
+                except (OSError, ValueError): warns.append("unread: agents/%s/models.json unread" % _sub.name)
+        if _rg: fails.append("5 reasoning: %d entr%s missing reasoning/levels/contextWindow (%s)" % (len(_rg), "y" if len(_rg) == 1 else "ies", "; ".join(sorted(_rg)[:6])))
+        else: print("REASONING-OK: every model entry has reasoning, five levels, context window")
+    except (OSError, ValueError) as e:
+        warns.append("unread: reasoning check unread (%s)" % type(e).__name__)
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
     if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1

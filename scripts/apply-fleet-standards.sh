@@ -1009,6 +1009,20 @@ if [ "$OC_ROOT" = "/data/.openclaw" ]; then
   fi
 fi
 
+# ─── 3b2. Reasoning-level guard (G1/G2) ──────────────────────────────────
+# Every model entry keeps reasoning ON + five thinking levels + its real
+# context window. Runs AFTER the Section-2 merge write and BEFORE the
+# Section-4 validate gate, so a stripped entry can never validate green.
+# Fail-open: a missing helper (older bundle) leaves cfg untouched.
+_ER_HELPER=""
+for _er_c in "$(dirname "$0")/ensure-reasoning.py" "$OC_ROOT/scripts/ensure-reasoning.py" "$HOME/.openclaw/scripts/ensure-reasoning.py"; do
+  [ -f "$_er_c" ] && _ER_HELPER="$_er_c" && break
+done
+if [ -n "$_ER_HELPER" ]; then
+  python3 -I "$_ER_HELPER" --root "$OC_ROOT" || echo "[apply-fleet-standards] WARNING: ensure-reasoning reported gaps (see ENSURE-REASONING lines above)" >&2
+fi
+unset _ER_HELPER _er_c
+
 # ─── 3c. WhatsApp env-ban QC guard (hard-fail if still active) ───────────────
 # After the above neutralization, assert that the plugin is truly disabled.
 python3 - "$OC_CONFIG" <<'WAQCEOF'
