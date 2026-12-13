@@ -5090,7 +5090,9 @@
      "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
      "23-ai-workforce-blueprint/department-groups.json",
      ".github/workflows/fast-guards.yml",
-     "tests/unit/fable-f4-ready-check.test.py"
+     "tests/unit/fable-f4-ready-check.test.py",
+     "tests/unit/z35-readiness-decision-map.test.py",
+     "docs/Z35-READINESS-DECISION-MAP.md"
     ]
    },
    "pull_request": {
@@ -5107,7 +5109,9 @@
      "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
      "23-ai-workforce-blueprint/department-groups.json",
      ".github/workflows/fast-guards.yml",
-     "tests/unit/fable-f4-ready-check.test.py"
+     "tests/unit/fable-f4-ready-check.test.py",
+     "tests/unit/z35-readiness-decision-map.test.py",
+     "docs/Z35-READINESS-DECISION-MAP.md"
     ]
    }
   }
