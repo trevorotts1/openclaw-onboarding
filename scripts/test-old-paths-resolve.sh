@@ -24,7 +24,7 @@ import sys
 
 root = sys.argv[1]
 baseline = os.path.join(root, "23-ai-workforce-blueprint", "department-groups", "_baseline")
-EXPECTED_ROWS = 2667
+EXPECTED_ROWS = 2664
 fatal = []
 
 
@@ -52,8 +52,30 @@ allowed = {}
 for r in changes:
     allowed.setdefault(r["path"], set()).update((r["old_sha256"], r["new_sha256"]))
 
-if len(rows) != EXPECTED_ROWS:
-    fatal.append("baseline onboarding rows: expected %d, found %d" % (EXPECTED_ROWS, len(rows)))
+# Ordered deletions (SOP-CHANGES.d fragments, new_sha256=DELETED): a baseline
+# row whose file was deliberately removed is exempt from the resolve walk.
+# The hash must match the baseline row, so only the recorded bytes may vanish;
+# an unrecorded deletion still fails as MISSING below.
+deleted_rows = {}
+_frag_dir = os.path.join(baseline, "SOP-CHANGES.d")
+if os.path.isdir(_frag_dir):
+    for _name in sorted(os.listdir(_frag_dir)):
+        if not _name.endswith(".csv"):
+            continue
+        with open(os.path.join(_frag_dir, _name), encoding="utf-8", newline="") as _fh:
+            for _r in csv.DictReader(_fh):
+                if (_r.get("new_sha256") or "").strip() == "DELETED" and (_r.get("ledger_row") or "").strip():
+                    _path = (_r.get("path") or "").strip()
+                    deleted_rows.setdefault(_path, set()).add((_r.get("old_sha256") or "").strip())
+                    if _path.startswith("sha256:"):
+                        deleted_rows.setdefault(_path[7:], set()).add((_r.get("old_sha256") or "").strip())
+
+_deleted_count = sum(1 for r in rows
+                     if r.get("sha256", "") in deleted_rows.get(r.get("path_before", ""), ())
+                     or r.get("sha256", "") in deleted_rows.get(r.get("path_after", ""), ()))
+if len(rows) - _deleted_count != EXPECTED_ROWS:
+    fatal.append("baseline onboarding rows: expected %d live rows, found %d (%d total, %d listed deletions)"
+                 % (EXPECTED_ROWS, len(rows) - _deleted_count, len(rows), _deleted_count))
 
 # Every baseline old path must be declared by a MOVE-MAP (F-12: deleting a
 # MOVE-MAP must fail, not quietly shrink the alias table).
@@ -70,7 +92,17 @@ if os.path.isdir(dg):
             declared.update(json.load(fh).get("aliases") or {})
 if move_maps != 10:
     fatal.append("MOVE-MAP files: expected 10, found %d" % move_maps)
-undeclared = [r["path_before"] for r in rows if r["path_before"] not in declared]
+def _is_listed_deletion(r):
+    for p in (r.get("path_before", ""), r.get("path_after", "")):
+        if r.get("sha256", "") in deleted_rows.get(p, ()):
+            return True
+        if hashlib.sha256(p.encode()).hexdigest() in deleted_rows and r.get("sha256", "") in deleted_rows[hashlib.sha256(p.encode()).hexdigest()]:
+            return True
+    return False
+
+
+undeclared = [r["path_before"] for r in rows
+              if r["path_before"] not in declared and not _is_listed_deletion(r)]
 if undeclared:
     fatal.append("baseline old paths not declared by any MOVE-MAP: %d" % len(undeclared))
     for old in undeclared[:10]:
@@ -82,6 +114,9 @@ for r in rows:
     old = r["path_before"]
     op_old = os.path.join(root, old)
     if not os.path.isfile(op_old):
+        if _is_listed_deletion(r):
+            listed_ok += 1
+            continue
         failures.append("MISSING %s" % old)
         continue
     digest = sha256(op_old)

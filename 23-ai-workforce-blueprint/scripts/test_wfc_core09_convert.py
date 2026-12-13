@@ -836,7 +836,7 @@ class Converter(unittest.TestCase):
                  "brainstorming", "future-launches", "daily-briefing",
                  "communications", "paid-advertisement", "community-management",
                  "listings", "lead-generation", "open-house", "merchandising",
-                 "anthology", "black-woman-ink", "copywriting", "public-relations",
+                 "anthology", "copywriting", "public-relations",
                  "publishing-studio", "signature-quotes-hooks", "speaker-engagements",
                  "trevors-books", "no-script", "scheduling-dispatch",
                  "logistics-fulfillment", "client-coaches", "course-creator",

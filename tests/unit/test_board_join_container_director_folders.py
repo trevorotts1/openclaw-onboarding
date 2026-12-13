@@ -2,7 +2,7 @@
 role folder as a provisioned department.
 
 Seen on a Contabo client box after the ten-department migration: 30 chosen
-departments, 77 "provisioned", 30 displayed. The 77 were 30 chosen + 37 stray role
+departments, 77 "provisioned", 30 displayed. The 77 were 30 chosen + 36 stray role
 library template trees (WARN only, by design) + 10 ``00-director-of-<container>``
 role folders. The migration keeps each of those inside its container AND links it
 at the top of the departments dir, so the join listed it as a department nobody
@@ -26,10 +26,10 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
 JOIN = SCRIPTS / "prove-board-join.py"
 
-# The 37 stray template trees found on the box (receipt: stray_template_departments).
-STRAY_37 = [
+# The 36 stray template trees found on the box (receipt: stray_template_departments).
+STRAY_36 = [
     "ai-ceo", "ai-workforce-build-office", "anthology", "automated-webinar",
-    "black-woman-ink", "brainstorming", "client-experience-booking",
+    "brainstorming", "client-experience-booking",
     "client-meeting-intelligence", "coaching", "community-builder", "content-clips",
     "copywriting", "courses", "fleet-operations-and-rescue", "founding-member-concierge",
     "future-launches", "launch-operations", "leadership-development", "linkedin-crm",
@@ -102,7 +102,7 @@ class ContainerDirectorFolders(unittest.TestCase):
         self.company.mkdir(parents=True)
         (self.company / "departments.json").write_text(json.dumps(chosen))
         self.dd = self.company / "departments"
-        for d in FLOOR + STRAY_37:
+        for d in FLOOR + STRAY_36:
             if self.MIGRATED and layout.department_of(d) != "custom":
                 home = layout.department_of(d)
                 (self.dd / home / d).mkdir(parents=True)
@@ -145,19 +145,19 @@ class ContainerDirectorFolders(unittest.TestCase):
         return p.returncode, verdict, p.stdout + p.stderr
 
     def test_thirty_chosen_seventy_seven_provisioned_passes(self):
-        # Pre-fix (main's logic): 30 chosen + 37 stray + the ten Director folders.
+        # Pre-fix (main's logic): 30 chosen + 36 stray + the ten Director folders.
         before = main_logic_provisioned(self.dd)
         self.assertEqual(len(CONTAINERS), 10)
-        self.assertEqual(len(before), 77)
+        self.assertEqual(len(before), 76)
         self.assertEqual(len([k for k in before if k.startswith("00-director-of-")]), 10)
         rc, v, out = self._join(self.lanes)
         self.assertEqual(v["counts"]["chosen"], 30, out)
         self.assertEqual(rc, 0, out)
         self.assertEqual(v["status"], "JOIN-OK")
-        # With the fix: 30 chosen + 37 stray template trees (a warning) = 67; the
+        # With the fix: 30 chosen + 36 stray template trees (a warning) = 66; the
         # ten Director role folders are roles, not departments, and are not counted.
-        self.assertEqual(v["counts"]["provisioned"], 67, out)
-        self.assertEqual(len(v["stray_template_departments"]), 37)
+        self.assertEqual(v["counts"]["provisioned"], 66, out)
+        self.assertEqual(len(v["stray_template_departments"]), 36)
         self.assertEqual(v["counts"]["displayed"], 30, out)
         self.assertFalse(v["drift_classes"], out)
         self.assertFalse([k for k in v["provisioned"] if k.startswith("00-director-of-")])
@@ -167,7 +167,7 @@ class ContainerDirectorFolders(unittest.TestCase):
 
     def test_no_strays_is_exactly_thirty_thirty_thirty(self):
         import shutil
-        for d in STRAY_37:
+        for d in STRAY_36:
             for p in [self.dd / d, *self.dd.glob(f"*/{d}")]:
                 if p.is_symlink():
                     p.unlink()

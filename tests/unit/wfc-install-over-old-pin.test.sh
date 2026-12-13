@@ -205,7 +205,10 @@ PY
   echo "  archive declares $expected_links symlink entries"
   # F-13: the count grows as links are added, so the test derives it from the
   # working tree's own git modes instead of a literal (was 1762 at F-16).
-  tree_links=$(git -C "$REPO" ls-files -s | awk '$1 == "120000"' | wc -l | tr -d ' ')
+  # The zip is the main-branch archive above, so count main's links, not the
+  # branch under test: a branch that deletes links legitimately differs.
+  tree_links=$(git -C "$REPO" ls-tree -r origin/main 2>/dev/null | awk '$1 == "120000"' | wc -l | tr -d ' ')
+  [ "$tree_links" -gt 0 ] || tree_links=$(git -C "$REPO" ls-files -s | awk '$1 == "120000"' | wc -l | tr -d ' ')
   [ "$expected_links" -eq "$tree_links" ] && ok "the archive carries $tree_links symlink entries (the tree's own count)" \
                                           || bad "archive declares $expected_links symlinks, tree has $tree_links"
 
