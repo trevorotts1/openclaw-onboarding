@@ -456,6 +456,64 @@ def resolve_owner_message(owner_msg_id: str,
 # that used to pass) is never reported as "the text approves something else".
 
 
+_REQUESTER_CHAT_ENV_KEYS: Tuple[str, ...] = (
+    "PRESENTATION_REQUESTER_CHAT_ID",
+    "ROUTE_PRES_REQUESTER_CHAT_ID",
+    "MC_ROUTE_REQUESTER_CHAT_ID",
+)
+
+
+def _run_requester_chat_id(run_dir: Optional[Path]) -> str:
+    """The run's requester chat, same discovery as deck-intake-driver
+    `_prove_owner_message`: intake.json first, then the dispatcher env keys.
+    "" when the run records no requester chat (reported, not filtered)."""
+    if run_dir is not None:
+        intake_path = Path(run_dir) / "working" / "copy" / "intake.json"
+        try:
+            intake = json.loads(intake_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            intake = {}
+        if isinstance(intake, dict):
+            chat_id = str(intake.get("requester_chat_id") or "").strip()
+            if chat_id:
+                return chat_id
+    for key in _REQUESTER_CHAT_ENV_KEYS:
+        val = str(os.environ.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _check_thread_and_time(row: Dict[str, Any], approval: Dict[str, Any],
+                           run_dir: Optional[Path], owner_msg_id: str,
+                           want: str) -> None:
+    """Z13-D1/D2: a real message from the WRONG thread, or a copied/predating
+    granted_at, is not this run's approval. Runs only when both sides name a
+    value (legacy rows with no chat / unparseable received_at keep the old
+    'reported, not filtered' behaviour). Equality of granted_at and the
+    message time is a copied timestamp — refuse: a genuine grant is recorded
+    after the message it grants."""
+    row_chat = str(row.get("chat_id") or "").strip()
+    want_chat = _run_requester_chat_id(run_dir)
+    if row_chat and want_chat and row_chat != want_chat:
+        raise ApprovalError(
+            f"{AF_FORGED_APPROVAL}: owner message {owner_msg_id!r} for gate "
+            f"{want!r} arrived in chat {row_chat!r}, not this run's requester "
+            f"chat {want_chat!r} — a wrong-thread yes does not approve this "
+            "run. DENIED.")
+    granted_raw = str(approval.get("granted_at") or approval.get("approved_at")
+                      or approval.get("timestamp") or "").strip()
+    granted = _parse_granted_at(granted_raw)
+    received = _parse_granted_at(str(row.get("received_at") or "").strip())
+    if granted is not None and received is not None and granted <= received:
+        raise ApprovalError(
+            f"{AF_FORGED_APPROVAL}: approval for gate {want!r} on owner_msg_id "
+            f"{owner_msg_id!r} carries granted_at {granted_raw!r}, which is not "
+            f"after the message's own time {str(row.get('received_at') or '').strip()!r}"
+            " — a copied or predating timestamp re-dates a stale yes as fresh. "
+            "DENIED.")
+
+
 def text_names_gate(text: str, gate: str) -> bool:
     """True when `text` contains `gate` as one whole, case-insensitive token.
     Hyphens stay inside the token, so 'P4-COPY' matches its own name and never
@@ -506,6 +564,7 @@ def verify_with_gate_text(approval: Any, run_dir: Optional[Path] = None,
             "but whose TEXT could not be read (ids-only oracle / no inbound "
             "message log). An id proves a message exists, never what the owner "
             "approved — DENIED.")
+    _check_thread_and_time(row, approval, run_dir, owner_msg_id, want)
     if not text_names_gate(row.get("text") or "", want):
         # Z13 item 4: the owner's wording NEVER reaches an operational log. The
         # refusal names the gate and the id; what the client said stays private.
