@@ -257,8 +257,23 @@ def cmd_cron_edit(rest):
     return 0
 
 
-def cmd_cron_rm_or_delete():
-    # Best-effort: not exercised by presence/idempotency assertions here.
+def cmd_cron_rm_or_delete(rest=None):
+    # W3: remove by id (`cron rm <id>`) or all-by-name (`cron delete --name N`).
+    # Was a no-op stub; dedupe code needs rm-by-id to actually collapse.
+    rest = rest or []
+    jobs = load_jobs()
+    if "--name" in rest:
+        name = rest[rest.index("--name") + 1] if rest.index("--name") + 1 < len(rest) else ""
+        kept = [j for j in jobs if j.get("name") != name]
+        save_jobs(kept)
+        return 0 if len(kept) != len(jobs) else 1
+    targets = [a for a in rest if not a.startswith("-")]
+    if not targets:
+        return 1
+    kept = [j for j in jobs if j.get("id") not in targets]
+    if len(kept) == len(jobs):
+        return 1
+    save_jobs(kept)
     return 0
 
 
@@ -277,7 +292,7 @@ def main():
         if sub == "edit":
             return cmd_cron_edit(rest)
         if sub in ("rm", "delete"):
-            return cmd_cron_rm_or_delete()
+            return cmd_cron_rm_or_delete(rest)
         return 0
     if argv[0] == "message" and len(argv) > 1 and argv[1] == "send":
         fail_mode = os.environ.get("FAKE_OC_MESSAGE_FAIL", "")

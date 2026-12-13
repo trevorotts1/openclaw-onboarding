@@ -256,5 +256,33 @@ else
   ok "N1Oa no-tag run wrote no consolidation-before-* file (updater-before-* only)"
 fi
 
+# ---- W3: stale updater-before-* pruned to newest 3 after a fresh snapshot ----
+# Seed 5 old updater snapshots + roll-owned files; one untagged run writes a
+# new one and must prune to 3 updater files, never touching roll-owned names.
+rm -rf "$T/box/state-snapshots"
+mkdir -p "$T/box/state-snapshots"
+for _i in 01 02 03 04 05; do
+  printf '{"tool":"consolidation-proof","mode":"snapshot","cc":{"status":"ok","db_path":"/fake/cc.db"},"n":"old%s"}\n' "$_i" > "$T/box/state-snapshots/updater-before-2000010${_i}T000000Z.json"
+done
+printf '{"tool":"ready-check"}\n' > "$T/box/state-snapshots/consolidation-before-20000101T000000Z.json"
+printf 'proof\n' > "$T/box/state-snapshots/consolidation-proof-fleet-roll-x.txt"
+: > "$T/fake.log"
+OUT="$(run_convert)"
+N_UPD="$(ls -1 "$T"/box/state-snapshots/updater-before-*.json 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$N_UPD" -le 3 ] && [ -f "$T/box/state-snapshots/consolidation-before-20000101T000000Z.json" ] \
+   && [ -f "$T/box/state-snapshots/consolidation-proof-fleet-roll-x.txt" ]; then
+  ok "W3a updater snapshots pruned to newest 3 ($N_UPD left); roll-owned consolidation-* untouched"
+else
+  bad "W3a snapshot accumulation unbounded or roll file touched (updater-left=$N_UPD; ls: $(ls "$T"/box/state-snapshots/ 2>/dev/null | tr '\n' ' '))"
+fi
+# Rerun-twice: still <=3 (converges, does not grow).
+OUT="$(run_convert)"
+N_UPD2="$(ls -1 "$T"/box/state-snapshots/updater-before-*.json 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$N_UPD2" -le 3 ]; then
+  ok "W3b snapshot prune converges on rerun ($N_UPD2 left)"
+else
+  bad "W3b snapshot prune did not converge (left=$N_UPD2)"
+fi
+
 [ "$fail" -eq 0 ] && echo "PASS final-bc1-proof-snapshot" || echo "FAIL final-bc1-proof-snapshot"
 exit "$fail"

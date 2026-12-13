@@ -5693,7 +5693,7 @@ CONTEXT_FILES = ["USER.md", "MEMORY.md", "AGENTS.md", "TOOLS.md", "IDENTITY.md",
 # that appears in the Command Center sidebar's head-agent row.
 # Changed: sales, support, graphics, research, comms, crm, social, paid-ads.
 RECOMMENDED_DEPARTMENTS = {
-    "ceo": {"name": "CEO", "emoji": "👔", "head": "Chief Executive Officer", "description": "Executive strategy, vision, high-level decisions"},
+    "ceo": {"name": "CEO / Master Orchestrator", "emoji": "👔", "head": "CEO / Master Orchestrator", "description": "Executive strategy, vision, high-level decisions"},
     "marketing": {"name": "Marketing", "emoji": "📢", "head": "Chief Marketing Officer", "description": "Getting the word out about your business - social media, ads, email, content"},
     "sales": {"name": "Sales", "emoji": "💰", "head": "Chief Sales Officer", "description": "Turning interested people into paying customers"},
     "billing": {"name": "Billing / Finance", "emoji": "💳", "head": "Chief Financial Officer", "description": "Invoices, payments, tracking your money"},
@@ -6371,7 +6371,7 @@ this agent (or the specialist it delegates to) runs the generation and delivers 
 - **Name:** (assign during first conversation - capture the persona/name the owner gives this agent)
 - **Role:** {head_title}
 - **Department:** {dept_name}
-- **Reports to:** Master Orchestrator (CEO Agent)
+- **Reports to:** CEO / Master Orchestrator
 
 ## What This Role Owns
 
@@ -8663,14 +8663,15 @@ def generate_departments_json(departments):
     entries = []
     # CEO column first (top of the Kanban). Master Orchestrator surfaced as a board column.
     ceo_meta = RECOMMENDED_DEPARTMENTS.get("ceo", {
-        "name": "CEO", "emoji": "\U0001f454", "head": "Chief Executive Officer",
+        "name": "CEO / Master Orchestrator", "emoji": "\U0001f454",
+        "head": "CEO / Master Orchestrator",
     })
     entries.append({
         "id": "dept-ceo",
         "slug": "ceo",
         "emoji": ceo_meta.get("emoji", "\U0001f454"),
-        "name": ceo_meta.get("name", "CEO"),
-        "headTitle": ceo_meta.get("head", "Chief Executive Officer"),
+        "name": ceo_meta.get("name", "CEO / Master Orchestrator"),
+        "headTitle": ceo_meta.get("head", "CEO / Master Orchestrator"),
         "workspacePath": "departments/master-orchestrator",
         "isCeo": True,
     })
@@ -8990,7 +8991,7 @@ def ensure_ceo_foundation_agent(config):
     for dept in ("master-orchestrator", "ceo"):
         workspace = os.path.join(DEPARTMENTS_DIR, dept)
         if os.path.isdir(workspace) and os.path.isfile(os.path.join(workspace, "SOUL.md")):
-            add_agent_to_config(config, dept, {"head": "Master Orchestrator (CEO Agent)"})
+            add_agent_to_config(config, dept, {"head": "CEO / Master Orchestrator"})
             return f"dept-{dept}"
     raise RuntimeError("CEO foundation workspace is not materialized; cannot register fallback")
 
@@ -9116,7 +9117,9 @@ def core_roster_entries(build_state=None):
             # The three kept agents read their department's folder; the operator
             # rescue desk keeps its own (D15: never moved, renamed or rebound).
             dept = str(row["id"]).replace("dept-", "", 1)
-            rows.append({"id": row["id"], "name": None, "department": dept,
+            _kept_name = ("CEO / Master Orchestrator"
+                          if row["id"] == "dept-master-orchestrator" else None)
+            rows.append({"id": row["id"], "name": _kept_name, "department": dept,
                          "workspace": dept, "origin": "kept", "kind": "kept"})
     rows.append({"id": "main", "name": (result.get("ceo") or {}).get("name"),
                  "department": None, "workspace": None, "origin": "ceo", "kind": "ceo"})
