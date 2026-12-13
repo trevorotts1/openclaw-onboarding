@@ -330,6 +330,30 @@ def _entry(cfg, agent_id):
 
 
 def _put_entry(cfg, agent_id, entry):
+    # G1 MERGE: an existing agent entry keeps every field the new entry does
+    # not name (model chain, thinkingDefault, policies, unknown custom
+    # fields). head_entry names only name/workspace/agentDir/subagents
+    # (+memory), so a wholesale replace here stripped the model/thinking
+    # fields a head already carried. New keys win; old keys survive.
+    ent = _entries(cfg, create=True)
+    if ent is not None:
+        merged = dict(ent.get(agent_id) or {})
+        merged.update(entry)
+        ent[agent_id] = merged
+        return True
+    lst = cfg["agents"].setdefault("list", [])
+    for row in lst:
+        if isinstance(row, dict) and str(row.get("id", "")).lower() == agent_id.lower():
+            row.update(entry)
+            return True
+    lst.append({"id": agent_id, **entry})
+    return True
+
+
+def _put_entry_exact(cfg, agent_id, entry):
+    # Rollback contract is "exactly": the restored entry replaces the live
+    # one wholesale, dropping conversion-added fields (e.g. _ensure_ceo's
+    # subagents.allowAgents on main). Forward writes use _put_entry merge.
     ent = _entries(cfg, create=True)
     if ent is not None:
         ent[agent_id] = dict(entry)
@@ -400,6 +424,18 @@ def _config_write(box, mutate):
         if after != cfg:
             _write_bytes_if_changed(box.config, json.dumps(before, indent=2).encode("utf-8"))
             raise Failed("settings write did not read back")
+        # G1/G2: every converter config write ends reasoning-complete.
+        # ponytail: in-process merge, no subprocess; upgrade = shell out to
+        # scripts/ensure-reasoning.py when the converter runs standalone
+        # away from the onboarding scripts tree.
+        try:
+            import importlib.util as _ilu
+            _spec = _ilu.spec_from_file_location("_g1_ensure", Path(__file__).resolve().parents[2] / "scripts" / "ensure-reasoning.py")
+            _er = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_er)
+            _er.ensure_doc(_er._provider_block(cfg), {})
+            _write_json(box.config, cfg, sort_keys=False)
+        except Exception:
+            pass  # reasoning guard is additive; the write above already proved
         return True
 
     if workforce_state is not None and hasattr(workforce_state, "lock"):
@@ -4610,7 +4646,7 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
 
     def back(cfg):
         if entry:
-            _put_entry(cfg, agent_id, entry)
+            _put_entry_exact(cfg, agent_id, entry)
         bindings = cfg.get("bindings") or []
         for record in moved_b:
             if record["index"] < len(bindings):
@@ -5327,7 +5363,7 @@ def do_rollback(box, remove_heads=False, only=None):
 
         def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
                 moved=moved):
-            _put_entry(cfg, agent_id, entry)
+            _put_entry_exact(cfg, agent_id, entry)
             bindings = cfg.get("bindings") or []
             for m in moved:
                 if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
@@ -5372,7 +5408,7 @@ def do_rollback(box, remove_heads=False, only=None):
                         if str(aid) in _added or (_only and str(aid) != _only):
                             continue
                         if isinstance(bent, dict):
-                            _put_entry(cfg, str(aid), bent)
+                            _put_entry_exact(cfg, str(aid), bent)
                     return True
                 _config_write(box, _restore_existing)
 

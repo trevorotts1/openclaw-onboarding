@@ -18,7 +18,10 @@ connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
 agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
 live; non-shipped before agents still exist unless R2/R1-retired with
 archived evidence (R2-RETIRED accepted)), 4 idempotent (pass1/pass2
-hash sets equal). Everything else WARN. Unreadable = WARN naming it.
+hash sets equal), 5 reasoning (every model entry in openclaw.json +
+every per-agent models.json carries reasoning=true, all five levels,
+a contextWindow; google/openai skipped). Everything else WARN.
+Unreadable = WARN naming it.
 Last line: READY-CHECK: READY (exit 0) | NOT READY (<k> failures) (exit 1).
 Snapshot holds digests/ids/counts only -- no credentials, env, keys, DB rows.
 """
@@ -318,7 +321,7 @@ def custom_folders(trees):
         try: entries = sorted(os.scandir(t), key=lambda e: e.name)
         except OSError: continue
         for e in entries:
-            if e.name.startswith(".") or e.name in ELEVEN or (e.is_symlink() and not e.is_dir()): continue
+            if e.name.startswith(".") or e.name in ELEVEN or e.name in CARRY_COMPONENTS or (e.is_symlink() and not e.is_dir()): continue
             cnt = sum(1 for _r, fs in walk(Path(e.path), skip_dot=False) for f in fs if f.endswith((".md", ".json")))
             out[e.name] = out.get(e.name, 0) + cnt
     return out
@@ -537,6 +540,69 @@ def verify(a):
             if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
         except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
     else: warns.append("4 idempotent: pass1/pass2 not supplied (skipped)")
+    # 5 reasoning guard (G1/G3): never READY with stripped reasoning.
+    # Self-contained check (no import of ensure-reasoning): every entry in
+    # openclaw.json models.providers + every per-agent catalog must carry
+    # reasoning=true, all five levels, a contextWindow. google/openai
+    # skipped (embedding/Codex-runtime profile), matching the guard helper.
+    # Catalog path resolves per entry exactly like ensure-reasoning.py:
+    # <agentDir>/models.json when agents.entries[].agentDir is set (agent/
+    # subdir fallback), else agents/<id>/models.json then
+    # agents/<id>/agent/models.json -- a clean default-layout decoy never
+    # masks a stripped agentDir catalog.
+    _LV5 = {"low", "medium", "high", "xhigh", "max"}
+    def _reasoning_gaps(doc, where):
+        out = []
+        provs = ((doc.get("models") or {}).get("providers") if isinstance(doc, dict) and isinstance(doc.get("models"), dict) else None) or (doc.get("providers") if isinstance(doc, dict) else None) or {}
+        for pn, pv in (provs or {}).items():
+            if pn in ("google", "openai") or not isinstance(pv, dict): continue
+            for m in pv.get("models") or []:
+                if not isinstance(m, dict) or not m.get("id"): continue
+                compat = m.get("compat") if isinstance(m.get("compat"), dict) else {}
+                raw = compat.get("supportedReasoningEfforts")
+                have = set(str(x) for x in raw) if isinstance(raw, list) else set(str(x) for x in raw.keys()) if isinstance(raw, dict) else set()
+                _want = {"low", "medium", "high", "max"} if pn == "ollama" else _LV5
+                miss = [k for k, ok in (("reasoning", m.get("reasoning") is True), ("levels", _want <= have), ("contextWindow", bool(m.get("contextWindow")))) if not ok]
+                if miss: out.append("%s %s/%s missing %s" % (where, pn, m["id"], ",".join(miss)))
+        return out
+    def _catalog_path(_aid, _cfg):
+        _ag = _cfg.get("agents") if isinstance(_cfg, dict) and isinstance(_cfg.get("agents"), dict) else {}
+        _entry = {}
+        _ent = _ag.get("entries")
+        if isinstance(_ent, dict) and isinstance(_ent.get(_aid), dict): _entry = _ent[_aid]
+        elif isinstance(_ent, list):
+            for _v in _ent:
+                if isinstance(_v, dict) and _v.get("id") == _aid: _entry = _v; break
+        if not _entry and isinstance(_ag.get("list"), list):
+            for _v in _ag["list"]:
+                if isinstance(_v, dict) and _v.get("id") == _aid: _entry = _v; break
+        _ad = _entry.get("agentDir") if isinstance(_entry, dict) else None
+        if _ad:
+            _base = Path(os.path.expanduser(str(_ad)))
+            if not _base.is_absolute(): _base = root / _base
+            for _cand in (_base / "models.json", _base / "agent" / "models.json"):
+                if _cand.is_file(): return _cand
+            return None
+        for _cand in (root / "agents" / str(_aid) / "models.json", root / "agents" / str(_aid) / "agent" / "models.json"):
+            if _cand.is_file(): return _cand
+        return None
+    try:
+        _cfg_now = load(root / "openclaw.json")
+        _rg = _reasoning_gaps(_cfg_now, "openclaw.json")
+        _ids = set(live)
+        _agents_dir = root / "agents"
+        if _agents_dir.is_dir():
+            for _sub in _agents_dir.iterdir():
+                if _sub.is_dir(): _ids.add(_sub.name)
+        for _aid in sorted(_ids):
+            _cat = _catalog_path(_aid, _cfg_now)
+            if _cat is None: continue
+            try: _rg += _reasoning_gaps(load(_cat), "%s (%s)" % (_aid, _cat))
+            except (OSError, ValueError): warns.append("unread: %s catalog unread (%s)" % (_aid, _cat))
+        if _rg: fails.append("5 reasoning: %d entr%s missing reasoning/levels/contextWindow (%s)" % (len(_rg), "y" if len(_rg) == 1 else "ies", "; ".join(sorted(_rg)[:6])))
+        else: print("REASONING-OK: every model entry has reasoning, five levels, context window")
+    except (OSError, ValueError) as e:
+        warns.append("unread: reasoning check unread (%s)" % type(e).__name__)
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
     if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1
