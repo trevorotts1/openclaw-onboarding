@@ -4537,9 +4537,34 @@ X11EOF
     # file used to sit inside `|| true`, so a skill that landed incomplete was
     # silent. Warn (never fail) on the same "continuing" rule update-skills.sh
     # uses — an install must not stop over one skill's own check.
+    # B21/B9: every verify runs under a hard timeout so one slow suite (skill 83
+    # measured 2344s) can never stall the whole installer. Timeout is a warning,
+    # never a block. A fresh Mac has neither gtimeout nor timeout, so install
+    # coreutils via Homebrew when available; if still absent, fall back to perl
+    # alarm (ships with macOS) so the bound exists on every fresh Mac. The bound
+    # exceeds the slowest measured suite (2344s), so a healthy skill can pass.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
-            || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        _verify_timeout=""
+        if command -v gtimeout >/dev/null 2>&1; then
+            _verify_timeout="gtimeout 3600"
+        elif command -v timeout >/dev/null 2>&1; then
+            _verify_timeout="timeout 3600"
+        elif command -v brew >/dev/null 2>&1; then
+            brew install coreutils >/dev/null 2>&1 || true
+            if command -v gtimeout >/dev/null 2>&1; then
+                _verify_timeout="gtimeout 3600"
+            fi
+        fi
+        if [ -n "$_verify_timeout" ]; then
+            $_verify_timeout bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed or timed out (3600s) its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        elif command -v perl >/dev/null 2>&1; then
+            perl -e '$t=shift; alarm $t; exec @ARGV' 3600 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed or timed out (3600s) its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        else
+            bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        fi
     fi
 
     add_to_list "installed" "$SKILL_NAME"
