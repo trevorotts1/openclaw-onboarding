@@ -28,8 +28,9 @@ Never prints secret values (provider/model ids only).
 
 Usage:
   ensure-reasoning-levels.py [--config openclaw.json] [--agents-root DIR]
-                             [--check] [--json]
+                             [--check] [--dry-run] [--json]
   --check exits 1 if any catalog differs from the regenerated expectation.
+  --dry-run reports stale catalogs and exits 1 like --check, but writes nothing.
 Default config ~/.openclaw/openclaw.json; default agents root ~/.openclaw/agents
 (/data/.openclaw/agents when /data/.openclaw exists).
 Catalog path per agent: <entry agentDir>/models.json when openclaw.json
@@ -186,7 +187,7 @@ def _restore_stat(path, cap):
 def main(argv):
     args = argv[1:]
     as_json = "--json" in args
-    check = "--check" in args
+    check = "--check" in args or "--dry-run" in args
     config, root = None, None
     i = 0
     while i < len(args):
@@ -198,7 +199,7 @@ def main(argv):
         elif a in ("--check", "--dry-run", "--json"):
             i += 1
         else:
-            sys.stderr.write("usage: ensure-reasoning-levels.py [--config P] [--agents-root D] [--check] [--json]\n")
+            sys.stderr.write("usage: ensure-reasoning-levels.py [--config P] [--agents-root D] [--check] [--dry-run] [--json]\n")
             return 2
     if config is None:
         config = os.path.expanduser("~/.openclaw/openclaw.json")

@@ -350,6 +350,24 @@ def _put_entry(cfg, agent_id, entry):
     return True
 
 
+def _put_entry_exact(cfg, agent_id, entry):
+    # Rollback contract is "exactly": the restored entry replaces the live
+    # one wholesale, dropping conversion-added fields (e.g. _ensure_ceo's
+    # subagents.allowAgents on main). Forward writes use _put_entry merge.
+    ent = _entries(cfg, create=True)
+    if ent is not None:
+        ent[agent_id] = dict(entry)
+        return True
+    lst = cfg["agents"].setdefault("list", [])
+    for row in lst:
+        if isinstance(row, dict) and str(row.get("id", "")).lower() == agent_id.lower():
+            row.clear()
+            row.update({"id": agent_id, **entry})
+            return True
+    lst.append({"id": agent_id, **entry})
+    return True
+
+
 def _del_entry(cfg, agent_id):
     ent = _entries(cfg)
     for key in list(ent or ()):
@@ -4601,7 +4619,7 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
 
     def back(cfg):
         if entry:
-            _put_entry(cfg, agent_id, entry)
+            _put_entry_exact(cfg, agent_id, entry)
         bindings = cfg.get("bindings") or []
         for record in moved_b:
             if record["index"] < len(bindings):
@@ -5318,7 +5336,7 @@ def do_rollback(box, remove_heads=False, only=None):
 
         def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
                 moved=moved):
-            _put_entry(cfg, agent_id, entry)
+            _put_entry_exact(cfg, agent_id, entry)
             bindings = cfg.get("bindings") or []
             for m in moved:
                 if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
@@ -5363,7 +5381,7 @@ def do_rollback(box, remove_heads=False, only=None):
                         if str(aid) in _added or (_only and str(aid) != _only):
                             continue
                         if isinstance(bent, dict):
-                            _put_entry(cfg, str(aid), bent)
+                            _put_entry_exact(cfg, str(aid), bent)
                     return True
                 _config_write(box, _restore_existing)
 
