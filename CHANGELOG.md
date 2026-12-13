@@ -1,6 +1,6 @@
-## [v28.0.3]  -  2026-12-13  -  Batch release of #4512 (retired memory carry-home, dot-dir drain, dangling link fix)
+## [v28.0.3]  -  2026-12-13  -  Batch release #4424-#4516 (retired-agent lifecycle R1/R2 + P1-P6 carry-home roll; Fable F1-F8 + Round C converter/proof fixes; blocker B1-B8 and hotfix H1-H12 ports; K1/K3-K10 box-root containment and retired carry; N1O/N3/N5 updater and proof fixes; Command Center pins v8.0.28 -> v8.0.31)
 
-- Annotated tag `v28.0.3` cut on batch merge commit `bdeb7565a` (Merge pull request #4516). The `Unreleased` entries between this header and the `v28.0.2` header below shipped between `v28.0.2` and this tag. Header added by PR #4521 (G1) to close the pre-existing G2 gap on main. Risk: LOW.
+- Version markers moved v28.0.2 -> v28.0.3 (`version` and the markers `scripts/bump-version.sh --check` verifies), rolled by the P5 carry-home fix (`ed5f0c61f`: `version`, `install.sh`, `update-skills.sh`, `README.md`, `cc-compat.json`, `release-cohort.json`, `DIRECT-TO-AGENT-UPDATE-MESSAGE.md`, role-library `_index.json`, browser-reaper/guard scripts) plus paired-releases docs (`c5a88b46e`) and the SOP-CHANGES.d ledger (`12106f922`). Annotated tag `v28.0.3` cut on the batch merge commit `bdeb7565a` (Merge pull request #4516). The `Unreleased` entries between this header and the `v28.0.2` header below shipped between `v28.0.2` and this tag. Risk: LOW.
 
 ## [v28.0.2]  -  2026-12-11  -  Batch release of #4415, #4418, #4420 and #4421 (custom department files never written; converter waits for gateway readiness; box-identity compare reads own snapshot; skills 36/85 verify)
 
