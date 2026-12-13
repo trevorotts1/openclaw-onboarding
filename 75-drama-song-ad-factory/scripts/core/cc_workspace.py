@@ -99,6 +99,33 @@ def cc_db(cc):
     return None
 
 
+def active_company(con):
+    """The box's own company id, or "" when the box does not name exactly one.
+
+    Z08 (B1/B2): a database can carry two companies (and archived workspaces).
+    Skill 75's workspace must resolve INSIDE this box's company, never by slug
+    alone — two companies can both carry a `video` team, and the archived one
+    is not a target.
+
+    The configured identity wins (MC_COMPANY_ID, then OPENCLAW_COMPANY_ID —
+    the same variables Command Center reads). Absent both, the box resolves
+    only when ONE company owns live workspaces; two or more is a HOLD ("")
+    rather than a guess, because a wrong-team card is not repairable.
+    """
+    for value in ((os.environ.get("MC_COMPANY_ID") or "").strip(),
+                  (os.environ.get("OPENCLAW_COMPANY_ID") or "").strip()):
+        if value:
+            return value
+    try:
+        rows = con.execute(
+            "SELECT DISTINCT COALESCE(company_id,'') FROM workspaces "
+            "WHERE archived_at IS NULL").fetchall()
+    except sqlite3.Error:
+        return ""
+    companies = [str(r[0] or "") for r in rows if (r[0] or "")]
+    return companies[0] if len(companies) == 1 else ""
+
+
 def workspace(root=None):
     """The box's Skill 75 workspace id/slug, or "" (no board, unreadable, absent)."""
     try:
@@ -110,18 +137,24 @@ def workspace(root=None):
             return ""
         con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
         try:
-            row = con.execute(
-                "SELECT id FROM workspaces WHERE lower(slug)=? "
-                "ORDER BY (lower(id)=?) DESC LIMIT 1", (DEPARTMENT, DEPARTMENT)
-            ).fetchone()
-            if row is None:
-                row = con.execute(
-                    "SELECT id FROM workspaces WHERE lower(id)=? LIMIT 1",
-                    (DEPARTMENT,)).fetchone()
-            if row is None:
-                row = con.execute(
-                    "SELECT id FROM workspaces WHERE lower(name)=? LIMIT 1",
-                    (DEPARTMENT,)).fetchone()
+            company = active_company(con)
+            cols = {r[1] for r in con.execute("PRAGMA table_info(workspaces)").fetchall()}
+            if "company_id" in cols and "archived_at" in cols:
+                if not company:
+                    return ""  # nothing provable -> hold, never a foreign team's row
+                # Company-scoped and archived-excluded, matching Command Center's
+                # own workspace rule. Several live matches is ambiguous -> "".
+                rows = con.execute(
+                    "SELECT id FROM workspaces WHERE company_id=? AND archived_at IS NULL "
+                    "AND (lower(slug)=? OR lower(id)=? OR lower(name)=?)",
+                    (company, DEPARTMENT, DEPARTMENT, DEPARTMENT)).fetchall()
+            else:
+                # Pre-company schema (a box older than migration 012): keep the
+                # exact pre-Z08 lookup, since there is no second company to confuse.
+                rows = con.execute(
+                    "SELECT id FROM workspaces WHERE lower(slug)=? OR lower(id)=? OR lower(name)=?",
+                    (DEPARTMENT, DEPARTMENT, DEPARTMENT)).fetchall()
+            row = rows[0] if len(rows) == 1 else None
         finally:
             con.close()
         return str(row[0] or "") if row else ""
