@@ -631,6 +631,52 @@ class Converter(unittest.TestCase):
         self.assertTrue(any("scheduled job not moved" in str(v)
                             for v in (receipt.get("pending") or {}).values()))
 
+    # ── z11 ─────────────────────────────────────────────────────────────────
+    def test_z11_fold_retargets_dead_target_and_keeps_client_settings(self):
+        """Z11 B1-B4 across one real convert and a second merge of the config."""
+        root = self.copy_tree("z11")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        main["model"] = "client-ceo-model"
+        cfg["tools"] = {"sessions": {"visibility": "tree"},
+                        "agentToAgent": {"enabled": False,
+                                         "allow": ["dept-video", "dept-video"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        main_after = after["agents"]["entries"]["main"]
+        # B1/B2: the model and the disabled flag stand; the retired id reads
+        # back as its approved head, order kept, duplicate dropped, no wildcard.
+        self.assertEqual(main_after["model"], "client-ceo-model")
+        self.assertEqual(main_after["subagents"]["model"], "client-choice")
+        self.assertEqual(after["tools"]["agentToAgent"],
+                         {"enabled": False, "allow": ["dept-creative-media"]})
+        self.assertEqual(after["tools"]["sessions"]["visibility"], "tree")
+        # B2: listed specialties read back as their head, order kept, no dupes.
+        self.assertEqual(main_after["subagents"]["allowAgents"],
+                         ["dept-creative-media", "dept-marketing-growth"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        # B3: the reachability report is on the receipt with the conflict named.
+        report = receipt["delegation_reachability"]
+        self.assertEqual(report["ceo"]["agentToAgent"], "disabled")
+        self.assertTrue(any(c["state"] == "disabled" for c in report["conflicts"]))
+        self.assertEqual(receipt["delegation_before"]["main"]["allowAgents"],
+                         ["dept-video", "dept-marketing"])
+        # B4: a second merge of the same config writes nothing: no duplicate
+        # entries, no renamed CEO identity, no new wildcard.
+        once = cfg_path.read_bytes()
+        proc2 = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+        self.assertEqual(cfg_path.read_bytes(), once, "second convert rewrote the config")
+        again = json.loads(cfg_path.read_text())["agents"]["entries"]["main"]
+        self.assertEqual(again["name"], main_after["name"], "CEO identity renamed")
+        self.assertEqual(again["subagents"], main_after["subagents"], "duplicate entries")
+
     # ── c13 ─────────────────────────────────────────────────────────────────
     def test_c13_rerun_keeps_head_settings_and_never_doubles_added(self):
         """A second convert must not rebuild a live head's entry.
