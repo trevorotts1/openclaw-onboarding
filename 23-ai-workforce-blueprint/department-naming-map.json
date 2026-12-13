@@ -223,10 +223,10 @@
       "loss_warning": "no function holds your other departments' work to the standard (is it real, is it specific enough to follow) before it ships"
     },
     "master-orchestrator": {
-      "display_name": "Master Orchestrator",
+      "display_name": "CEO / Master Orchestrator",
       "emoji": "\ud83d\udc54",
       "one_liner": "The CEO office \u2014 the top-of-company agent every other department reports through, surfaced as the first Command Center board column",
-      "director_title": "Master Orchestrator",
+      "director_title": "CEO / Master Orchestrator",
       "suggested_roles_file": "master-orchestrator-suggested-roles.md",
       "v2_8_0_note": "Registered as mandatory in v2.8.0 (2026-08-03, operator ruling) so department-floor.py's on-disk verification counts what build-workforce.py has always unconditionally prepended (dept-ceo / departments/master-orchestrator). NOT part of the standard-unless-declined interview build: it carries no decline path and is filtered back out of the build-time canonical set by build-workforce.py's load_canonical_floor() and qc-assert-repo-consistency.py's floor_dept_ids(). See this file's top-level description for the full reasoning.",
       "loss_warning": "not applicable \u2014 the Master Orchestrator has no decline path; it is provisioned for every client at box setup, never offered as an interview yes/no/later decision"
