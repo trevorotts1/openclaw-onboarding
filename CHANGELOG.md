@@ -1,3 +1,7 @@
+## [v28.0.3]  -  2026-12-13  -  Batch release of #4512 (retired memory carry-home, dot-dir drain, dangling link fix)
+
+- Annotated tag `v28.0.3` cut on batch merge commit `bdeb7565a` (Merge pull request #4516). The `Unreleased` entries between this header and the `v28.0.2` header below shipped between `v28.0.2` and this tag. Header added by PR #4521 (G1) to close the pre-existing G2 gap on main. Risk: LOW.
+
 ## [v28.0.2]  -  2026-12-11  -  Batch release of #4415, #4418, #4420 and #4421 (custom department files never written; converter waits for gateway readiness; box-identity compare reads own snapshot; skills 36/85 verify)
 
 - Version markers moved v28.0.1 -> v28.0.2 by the batch merger (`version` and the markers `scripts/bump-version.sh --check` verifies). Annotated tag `v28.0.2` cut on the batch merge commit `0d39786d7` (Merge pull request #4436). The `Unreleased` entries between this header and the `v28.0.1` header below shipped between `v28.0.1` and this tag. Risk: LOW.
