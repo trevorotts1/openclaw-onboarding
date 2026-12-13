@@ -107,8 +107,8 @@
       ]
     },
     "Top_39_Suggested_Image_Prompts-Amara_Vale.md": {
-      "sha256": "daeb403a43a5faa4d03212e710a8515dbd9524291aab53148a00258d015a8e33",
-      "words": 2357,
+      "sha256": "e02f3ead3ebf169f1aa4b01bf3e653b1fa8ec82279dc4d7675fcde866b995d9b",
+      "words": 3286,
       "constituents": [
         "36-image-prompts-39"
       ]
@@ -128,8 +128,8 @@
       ]
     },
     "Landing_Page_Image_Prompts-Amara_Vale.md": {
-      "sha256": "2f43be20222ec8e54d7e0f21aa25bf08f825920404eb21faa7b998d43be00b15",
-      "words": 1362,
+      "sha256": "33d995e89bc630c75746ad5259e8d83b95c4dbc8e52a83ec984f439aaf64ae53",
+      "words": 2588,
       "constituents": [
         "40-landing-image-prompts"
       ]

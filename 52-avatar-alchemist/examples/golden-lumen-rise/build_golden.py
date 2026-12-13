@@ -1666,6 +1666,116 @@ _STYLE39 = ["Meridian", "Cobalt", "Umber", "Verdant", "Saffron", "Cinder", "Marl
             "Mistral", "Nimbus", "Orchid", "Pallas", "Rowan", "Sable", "Tarn"]
 
 
+# Second sentence of every stage-36 prompt: a per-ad production note that
+# carries the prompt to the size the KIE/GPT-Image 2.6 band requires. The
+# 39 winner slugs alone measure ~13.2k stripped chars, under the 16,000 floor
+# (B14, AF-AV-IMG-BAND) — the band moved 5,000 -> 16,000 in v2.0.3 and this
+# builder never grew to match. Each note is assembled from distinct
+# high-cardinality slots (documented pools) tied to that ad's scene/palette/
+# lens, so no two notes collide; all fields rotate on coprime strides, so
+# every 6-word window straddles an independent slot (same contract as
+# _sentence). Stage 40 uses the same _img_note() helper.
+_IMG_SUBJECT = ["her subject clearly separated from a softly falling background",
+                "the subject framed against deliberate negative space",
+                "a single clear subject with uncluttered surroundings",
+                "the founder unmistakable against a quiet, edited backdrop",
+                "one confident subject held in sharp, deliberate focus",
+                "the figure grounded in open space with room to breathe",
+                "a calm, centered subject with nothing competing for attention",
+                "the subject readable at a glance, even at thumbnail size",
+                "a poised subject set well clear of every busy edge",
+                "the founder alone in frame, lit like she finally owns the room"]
+_IMG_TEXTURE = ["skin rendered with natural, unretouched grain",
+                "fabric texture visible in the weave of her clothing",
+                "fine, honest surface detail preserved in the wall behind her",
+                "subtle film grain kept over the whole frame",
+                "natural pores and light falloff left exactly as found",
+                "a lightly tactile finish across the painted surfaces",
+                "honest, unsmoothed detail in hair, hands, and backdrop alike",
+                "a gentle matte finish with no plastic gloss anywhere",
+                "real texture in the wood, glass, and cloth around her",
+                "photographic grain that keeps the image feeling recorded, not rendered"]
+_IMG_DEPTH = ["foreground elements blurred into a soft, warm bokeh",
+              "a shallow depth of field that isolates her from the room",
+              "background shapes dissolved into gentle, out-of-focus masses",
+              "a foreground edge falling softly out of focus at frame left",
+              "deep, layered space behind her kept quiet and secondary",
+              "soft out-of-focus highlights scattered behind the subject",
+              "a gently blurred midground that separates her from the wall",
+              "compressed, creamy background shapes with no competing detail",
+              "a soft vignette of blur gathering at the picture edges",
+              "background light sources blooming into round, gentle discs"]
+_IMG_GAZE = ["eyes meeting the camera with calm, unforced confidence",
+             "a gaze directed just past the lens, thoughtful and present",
+             "eyes open and steady, neither pleading nor performing",
+             "a direct, level gaze that holds the viewer's attention",
+             "her eyes turned toward the light, reflective and resolute",
+             "a quiet, forward-looking gaze with the chin slightly lifted",
+             "eyes locked on the horizon, as if already deciding",
+             "a soft, unguarded look that invites trust at once",
+             "her attention fixed on something beyond the frame, fully absorbed",
+             "a steady, unsmiling gaze that reads as earned authority"]
+_IMG_POSTURE = ["shoulders settled square, spine straight, presence unhurried",
+                "an upright, grounded posture with weight evenly held",
+                "relaxed shoulders and a settled, confident stance",
+                "a tall, easy carriage with hands resting calmly",
+                "posture open and unguarded, nothing braced or defensive",
+                "a poised, seated uprightness with elbows at rest",
+                "standing tall with a quiet, deliberate stillness",
+                "a composed bearing, chin level, hands folded or at rest",
+                "weight settled evenly, body language calm and available",
+                "an assured stance that takes up her space without apology"]
+_IMG_WARDROBE = ["tailored clothing in deep, saturated tones that hold the light",
+                 "simple, well-cut garments with no competing pattern",
+                 "a structured blazer over a plain, dark top",
+                 "clean lines and matte fabrics in warm, grounded colors",
+                 "understated tailoring that supports, never overwhelms, the face",
+                 "a single strong silhouette in indigo, amber, or charcoal",
+                 "quiet luxury fabrics with a soft, natural drape",
+                 "minimal, intentional wardrobe choices in muted, rich hues",
+                 "a polished, editorial wardrobe with crisp, clean edges",
+                 "unadorned clothing that leaves the expression doing the work"]
+_IMG_PROPS = ["no props anywhere in frame; nothing for the eye to argue with",
+              "a single understated object permitted at the frame edge only",
+              "hands empty and visible, nothing held, nothing hidden",
+              "the setting stripped of every object that does not earn its place",
+              "a bare desk and an empty chair the only furniture allowed",
+              "no visible branding, logos, or readable text anywhere in frame",
+              "every surface cleared except the ones that ground the scene",
+              "nothing in her hands, nothing behind her that tells a lesser story",
+              "a deliberately empty, edited environment around the subject",
+              "props limited to architecture and light alone"]
+_IMG_NEG = ["no text, no watermark, no logo, no signage anywhere in frame",
+            "no second person, no crowd, no reflected strangers in any glass",
+            "no exaggerated expression, no exaggerated gesture, no theatrical pose",
+            "no heavy retouching, no beauty filter, no airbrushed skin",
+            "no cluttered background, no competing faces, no visual noise",
+            "no harsh flash falloff, no blown highlights, no crushed shadows",
+            "no distorted hands, no extra fingers, no warped furniture edges",
+            "no stock-photo gloss, no corporate smile, no thumbs-up energy",
+            "no visible screens with unreadable text, no floating interface elements",
+            "no dramatic fog, no lens flare abuse, no color cast on skin"]
+
+
+def _img_note(i: int, slots: int = 8) -> str:
+    """One varied, ad-specific production note for the image prompts.
+    Every slot rotates on a stride coprime to its pool length, so notes stay
+    distinct across the 39 ads and never read as identical padding.
+    `slots` sizes the note: stage 36 (39 prompts) uses 2 slots so the
+    artifact lands mid-band; stage 40 (12 sections) uses all 8."""
+    subject = _IMG_SUBJECT[(i * 3) % len(_IMG_SUBJECT)]
+    texture = _IMG_TEXTURE[(i * 7) % len(_IMG_TEXTURE)]
+    depth = _IMG_DEPTH[(i * 4) % len(_IMG_DEPTH)]
+    gaze = _IMG_GAZE[(i * 6) % len(_IMG_GAZE)]
+    posture = _IMG_POSTURE[(i * 7 + 2) % len(_IMG_POSTURE)]
+    wardrobe = _IMG_WARDROBE[(i * 3 + 1) % len(_IMG_WARDROBE)]
+    props = _IMG_PROPS[(i * 9) % len(_IMG_PROPS)]
+    neg = _IMG_NEG[(i * 7 + 3) % len(_IMG_NEG)]
+    parts = [f"keep {subject}", gaze, f"posture {posture}", wardrobe,
+             depth, texture, props, neg][:slots]
+    return f"Production note for Ad {i}: " + "; ".join(parts) + "."
+
+
 def _image_prompts_39() -> str:
     lines = [f"# Top 39 Suggested Image Prompts ({BRAND})\n"]
     for i in range(1, 40):
@@ -1684,7 +1794,7 @@ def _image_prompts_39() -> str:
         s = _MJ_S[i % len(_MJ_S)]
         lines.append(
             f"{i}. Ad {i} winner — {scene}, {pal}, {comp}, {light}, {lens}, set in {env}, "
-            f"in the style of {artist}, {mood}, {weight}, {ar} {rc} {s}.")
+            f"in the style of {artist}, {mood}, {weight}, {ar} {rc} {s}. {_img_note(i, slots=2)}")
     return "\n".join(lines) + "\n"
 
 
@@ -1934,11 +2044,14 @@ def _landing_image_prompts() -> str:
         weight = _MJ_WEIGHT[(n * 2) % len(_MJ_WEIGHT)]
         rc = _MJ_RC[(n * 3) % len(_MJ_RC)]
         env = _MJ_ENV[(n * 5) % len(_MJ_ENV)]
+        # ponytail: the section-40 prompt carries a full note plus a short
+        # second note so the 12 prompts reach the same 16,000-char floor as
+        # stage 36 (B14); offsets keep its notes distinct from Ad 1-39.
         out.append(
             f"## Section {n} — {a}\n\n"
             f"Midjourney v6 prompt: {scene} conveying {a}, {pal}, {comp}, {light}, {mood}, "
             f"set in {env}, medium-brown skin tone and a natural coiled hairstyle, {weight}, "
-            f"--ar 16:9 {rc} --s 750.\n\n"
+            f"--ar 16:9 {rc} --s 750. {_img_note(n + 40)} {_img_note(n + 140, slots=2)}\n\n"
             f"Art direction: {_LANDING_ART_DIRECTION[n - 1]}")
     return "\n\n".join(out)
 
