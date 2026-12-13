@@ -143,7 +143,31 @@ def resolves(slug, dept_now, trees=()):
     for n in names:
         if folder_key(n) in targets: return n
     return None
+def _cc_paths():
+    """Z22: the ONE deployment resolver (shared-utils/cc_paths.py), or None on an
+    old box that has not rolled it yet -- then the local rule below still runs."""
+    for su in (Path(__file__).resolve().parent.parent / "shared-utils",
+               Path(__file__).resolve().parent / "shared-utils",
+               Path(os.path.expanduser("~/.openclaw")) / "skills" / "shared-utils",
+               Path("/data/.openclaw/skills/shared-utils")):
+        if (su / "cc_paths.py").is_file():
+            if str(su) not in sys.path: sys.path.insert(0, str(su))
+            try: import cc_paths
+            except ImportError: continue
+            return cc_paths
+    return None
+CC_PATHS = _cc_paths()
+def deployment(root):
+    """Z22: the one deployment status every consumer publishes (None: resolver absent)."""
+    if CC_PATHS is None: return None
+    try: return CC_PATHS.deployment(root)
+    except (OSError, sqlite3.Error, ValueError): return None
 def cc_db(root):
+    # Z22: the resolver's database is the one the service opens; the state file's
+    # dir= is authoritative, a candidate hit is not, and mode=ro never creates a file.
+    dep = deployment(root)
+    if dep is not None:
+        return Path(dep["database"]) if dep.get("database") else None
     dirs = []
     try:
         for ln in (root / "skills" / ".command-center-state").read_text(errors="replace").splitlines():
@@ -363,14 +387,18 @@ def snapshot(root, roll_id):
     live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
     kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
     live_state, append_only = live_append_records(root, trees)
+    dep = deployment(root)
     db = cc_db(root); ids, dbp = [], None
     if db:
         dbp = str(db)
         try: ids = sop_ids(db)
         except sqlite3.Error as e: warns.append("CC sops unread (%s)" % type(e).__name__)
+    elif dep is not None and dep.get("status") in ("not-installed", "interview-pending"):
+        pass  # Z22: intentionally absent or not yet built -- not a warning
     else: warns.append("no Command Center database found")
     return {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
+            "deployment": dep,
             "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
             "kept_by_name": sorted(k for k, r in kept.items() if r in KEPT_REASONS), "receipt_kept": kept,
             "trees": [str(t) for t in trees], "archived_digests": archived_digests(root),
@@ -614,6 +642,16 @@ def verify(a):
     # 6 provider-health (G5): warning only; never flips READY either way.
     for _f in provider_health_of(root):
         print(provider_health_line(_f))
+    # Z22: one deployment status, the same words the converter and Skill 75 use.
+    # A missing service, stale copy or wrong company blocks; an intentionally
+    # absent dashboard and an unfinished interview do not (they are not failures).
+    try: _dep = deployment(root)
+    except (OSError, sqlite3.Error, ValueError) as e:
+        _dep = None; warns.append("unread: CC deployment unread (%s)" % type(e).__name__)
+    if _dep is not None:
+        print("DEPLOYMENT: %s%s" % (_dep["status"], (" — " + _dep["reason"]) if _dep.get("reason") else ""))
+        if _dep["status"] in ("service-missing", "stale-db", "wrong-company", "ambiguous"):
+            fails.append("2 box-healthy: CC deployment %s (%s)" % (_dep["status"], _dep.get("reason") or "no reason"))
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
     if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1

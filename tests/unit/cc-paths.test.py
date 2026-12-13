@@ -139,5 +139,94 @@ class CcPaths(unittest.TestCase):
         self.assertIn(str(old), out["stale_candidates"])
 
 
+class Deployment(unittest.TestCase):
+    """Z22: one deployment status every consumer publishes, and no empty DB is ever created."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"; self.home.mkdir()
+        self.root = self.base / "openclaw"
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ("DATABASE_PATH", "OPENCLAW_ROOT")}
+        self.env["HOME"] = str(self.home)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_dep(self):
+        cmd = [sys.executable, "-I", str(SCRIPT), "--deployment", "--json", "--root", str(self.root)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=self.env, timeout=60)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def build_state(self, **kw):
+        ws = self.root / "workspace"; ws.mkdir(parents=True, exist_ok=True)
+        (ws / ".workforce-build-state.json").write_text(json.dumps(kw), encoding="utf-8")
+
+    def test_d1_no_state_file_and_no_checkout_is_not_installed_never_a_failure(self):
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "not-installed", out)
+        self.assertEqual(rc, 0, "an intentionally absent dashboard exits 0")
+
+    def test_d2_state_file_naming_a_gone_checkout_is_service_missing_and_blocks(self):
+        write_state(self.root, self.base / "gone")
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "service-missing", out)
+        self.assertNotEqual(rc, 0, "an expected service that is missing blocks")
+
+    def test_d3_incomplete_interview_is_its_own_status(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        make_db(cc / "mission-control.db", ["001"])
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=False)
+        _, out = self.run_dep()
+        self.assertEqual(out["status"], "interview-pending", out)
+
+    def test_d4_stale_db_beside_the_live_instance_is_refused_not_selected(self):
+        cc = make_checkout(self.base / "cc", ["001", "187"])
+        make_db(cc / "mission-control.db", ["001", "131"])   # the live DB lags its checkout
+        newer = make_db(self.base / "elsewhere" / "mission-control.db", ["001", "190"])
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True)
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "stale-db", out)
+        self.assertIsNone(out["database"], "a stale database is never returned as the active one")
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(newer.is_file(), "the newer sibling is reported, never adopted")
+
+    def test_d5_database_serving_another_company_is_wrong_company(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        db = make_db(cc / "mission-control.db", ["001"])
+        con = sqlite3.connect(db); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','other-co')"); con.commit(); con.close()
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "wrong-company", out)
+        self.assertEqual(out["client"], "acme")
+        self.assertNotEqual(rc, 0)
+
+    def test_d6_read_only_discovery_never_creates_an_empty_database(self):
+        cc = make_checkout(self.base / "cc", ["001"])
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True)
+        before = sorted(p for p in self.base.rglob("*.db"))
+        self.run_dep()
+        self.assertEqual(sorted(p for p in self.base.rglob("*.db")), before,
+                         "the resolve must never create a database file")
+
+    def test_d7_healthy_box_is_current(self):
+        cc = make_checkout(self.base / "cc", ["001", "187"])
+        db = make_db(cc / "mission-control.db", ["001", "187"])
+        con = sqlite3.connect(db); con.execute("CREATE TABLE companies (id TEXT, slug TEXT)")
+        con.execute("INSERT INTO companies VALUES ('c1','acme')"); con.commit(); con.close()
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=True, companySlug="acme")
+        rc, out = self.run_dep()
+        self.assertEqual(out["status"], "current", out)
+        self.assertEqual(rc, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
