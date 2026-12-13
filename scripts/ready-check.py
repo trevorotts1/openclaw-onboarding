@@ -7,10 +7,12 @@ verify --before <f> [--updater-rc N] [--downtime-seconds N]
 
 FAIL = 1 data-safe (SOP/memory digests present after -- head-visible, or
 preserved in agents-retired/ archive scope counted separately as
-SAFE-ARCHIVED, never as visible; absent from BOTH = FAIL/loss; links
-followed, shared-core AGENTS/TOOLS/USER/ROSTER + .bak-unify excluded;
-CC SOP row ids in the ONE recorded DB path; custom folders same set,
-count not lower),
+SAFE-ARCHIVED, never as visible; absent from BOTH = FAIL/loss; live
+runtime state rewritten each tick excluded as EXCLUDED-LIVE-STATE, never
+silent; append-only PLAYBOOK.md growth SAFE-APPEND only when old bytes
+are a byte-prefix of new; links followed, shared-core
+AGENTS/TOOLS/USER/ROSTER + .bak-unify excluded; CC SOP row ids in the
+ONE recorded DB path; custom folders same set, count not lower),
 2 box-healthy (updater rc0, gateway/CC health 200 when supplied, channels
 connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
 agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
@@ -168,6 +170,62 @@ def excluded(rel):
             or any(p in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan") for p in parts)
             or parts[-1] in ("dispatcher-ready.json", ".lease.json", ".engine-intake.json")
             or ("runs" in parts and ("working" in parts or "workingset" in parts or "checkpoints" in parts)))
+def is_live_state(rel):
+    # Live runtime state rewritten each tick (verdict 2026-12-13): supervisor
+    # state/checkpoint + repair-desk state, only under those trees. Narrow by
+    # design: a MEMORY.md loss anywhere else still fails (control test).
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    if not parts: return False
+    if parts[-1] == "SUPERVISOR_CHECKPOINT.md" and "recovery-supervisor" in parts: return True
+    if parts[-1] == "supervisor-state.json" and "recovery-supervisor" in parts and "state" in parts: return True
+    if "repair-desk" in parts and "state" in parts and parts[-1] == "state.json": return True
+    return False
+def is_append_only(rel):
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    return bool(parts) and parts[-1] == "PLAYBOOK.md" and "repair-desk" in parts
+def append_record(p):
+    data = Path(p).read_bytes()
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+def append_safe(rec, p):
+    # Full-prefix proof: new bytes[:old_size] hash == old full sha256.
+    # rec.sha256 already holds full old-file hash (append_record).
+    old_size = rec.get("size", 0)
+    try:
+        if Path(p).stat().st_size < old_size: return False
+    except OSError: return False
+    h = hashlib.sha256(); left = old_size
+    try:
+        with open(p, "rb") as fh:
+            while left > 0:
+                c = fh.read(min(1 << 20, left))
+                if not c: return False
+                h.update(c); left -= len(c)
+    except OSError: return False
+    return h.hexdigest() == rec.get("sha256")
+def live_append_records(root, trees):
+    # Path-keyed {tree:rel -> record} for live-state + append-only packs.
+    # Key is the tree-relative rel (str(p.relative_to(t))) so verify can
+    # re-locate the file after the roll. Agents scope excluded: verdict
+    # files live under department trees only.
+    live, app = {}, {}
+    for t in trees:
+        lm, am = {}, {}
+        for r, files in walk(t, skip_dot=False):
+            for n in files:
+                if not n.endswith((".md", ".json")): continue
+                p = Path(r) / n
+                try: rel = str(p.relative_to(t))
+                except ValueError: continue
+                if excluded(rel) or gen_index(p): continue
+                too = is_live_state(rel); apo = is_append_only(rel)
+                if not (too or apo): continue
+                try: rec = append_record(p)
+                except OSError: continue
+                if too: lm[rel] = rec
+                if apo: am[rel] = rec
+        if lm: live[str(t)] = lm
+        if am: app[str(t)] = am
+    return live, app
 def gen_index(p):
     if Path(p).name != "MEMORY.md": return False
     try: t = Path(p).read_text(errors="ignore")
@@ -215,7 +273,7 @@ def digests(root, trees):
                 except ValueError:
                     try: rel = str(p.resolve().relative_to(t.resolve()))
                     except (OSError, ValueError): continue
-                if not excluded(rel) and not gen_index(p): add(p)
+                if not excluded(rel) and not is_live_state(rel) and not gen_index(p): add(p)
     for b in list(trees) + [root / "agents"]:
         if not Path(b).is_dir(): continue
         for r, files in walk(b):
@@ -262,6 +320,7 @@ def hash_set(root, trees):
 def snapshot(root, roll_id):
     live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
     kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
+    live_state, append_only = live_append_records(root, trees)
     db = cc_db(root); ids, dbp = [], None
     if db:
         dbp = str(db)
@@ -273,6 +332,7 @@ def snapshot(root, roll_id):
             "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
             "kept_by_name": sorted(k for k, r in kept.items() if r in KEPT_REASONS), "receipt_kept": kept,
             "trees": [str(t) for t in trees], "archived_digests": archived_digests(root),
+            "live_state": live_state, "append_only": append_only,
             "hash_set": hash_set(root, trees), "warnings": warns}
 def http_ok(url):
     try:
@@ -286,6 +346,21 @@ def verify(a):
         print("WARN unread: snapshot unread (%s)" % type(e).__name__); print("READY-CHECK: NOT READY (1 failures)"); return 1
     if not isinstance(before, dict) or before.get("tool") != TOOL:
         print("WARN unread: not a ready-check snapshot"); print("READY-CHECK: NOT READY (1 failures)"); return 1
+    # P6 fallback for old snapshots (no live_state/append_only keys): derive
+    # excluded path sets from hash_set.departments via path patterns.
+    # ponytail: old snapshots cannot prefix-prove append-only growth, so those
+    # paths are counted separately as OLD-SNAPSHOT-APPEND-UNVERIFIABLE and
+    # never counted as lost; new snapshots carry exact records.
+    _hs = before.get("hash_set") or {}
+    _live_old, _app_old = {}, {}
+    for _t, _m in ((_hs.get("departments") or {}).items() if isinstance(_hs, dict) else []):
+        if not isinstance(_m, dict): continue
+        for _rel in _m:
+            if is_live_state(_rel): _live_old.setdefault(str(_t), {})[_rel] = True
+            if is_append_only(_rel): _app_old.setdefault(str(_t), {})[_rel] = True
+    if "live_state" not in before or "append_only" not in before:
+        before = dict(before); before.setdefault("live_state", _live_old); before.setdefault("append_only", _app_old)
+        before["_p6_old_snapshot"] = True
     root = root_of(a); warns += ["snapshot: %s" % w for w in before.get("warnings") or []]
     table = table_of(root)
     if table is None: warns.append("unread: department-groups.json unread")
@@ -308,10 +383,38 @@ def verify(a):
         arc = min(archived_now.get(d, 0), rem); archived_now[d] = archived_now.get(d, 0) - arc
         archived_only += arc
         if rem - arc: short[d] = rem - arc
+    # P6: live tick-rewritten state + append-only growth are not loss.
+    # Drop their snapshot digests from short; append-only only when the old
+    # bytes are still a byte-prefix of the new file (teeth: truncation or
+    # rewrite keeps the digest in short -> FAIL below).
+    def _drop(digest):
+        if digest and short.get(digest, 0):
+            short[digest] -= 1
+            if short[digest] == 0: del short[digest]
+    _hsd = (before.get("hash_set") or {}).get("departments") or {} if isinstance(before.get("hash_set"), dict) else {}
+    live_excluded = 0
+    for tkey, m in (before.get("live_state") or {}).items():
+        for rel, rec in (m or {}).items():
+            live_excluded += 1
+            _drop(rec.get("sha256") if isinstance(rec, dict) else (_hsd.get(tkey) or {}).get(rel))
+    if live_excluded:
+        print("EXCLUDED-LIVE-STATE: %d live runtime-state digests excluded (rewritten each tick; changed/missing not counted as loss)" % live_excluded)
+    safe_append = 0; unverifiable = 0
+    for tkey, m in (before.get("append_only") or {}).items():
+        for rel, rec in (m or {}).items():
+            if rec is True:  # old snapshot: no prefix record, never silent
+                unverifiable += 1; _drop((_hsd.get(tkey) or {}).get(rel)); continue
+            p = Path(tkey) / rel
+            if p.is_file() and append_safe(rec, p) and p.stat().st_size > rec.get("size", 0):
+                safe_append += 1; _drop(rec.get("sha256"))
+    if safe_append:
+        print("SAFE-APPEND: %d append-only digests grew with prefix intact" % safe_append)
+    if unverifiable:
+        print("OLD-SNAPSHOT-APPEND-UNVERIFIABLE: %d append-only digests in old snapshot without prefix record (not counted as loss; re-snapshot to verify)" % unverifiable)
     if archived_only:
         print("SAFE-ARCHIVED: %d SOP/memory digests preserved in agents-retired/ only (not head-visible)" % archived_only)
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
-    else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only))
+    else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only - live_excluded - safe_append - unverifiable))
     if before.get("cc_db_path"):
         cand = Path(str(before["cc_db_path"]))
         if cand.is_file():
@@ -392,6 +495,13 @@ def verify(a):
     if a.pass1 and a.pass2:
         try:
             h1, h2 = (load(a.pass1).get("hash_set") or {}), (load(a.pass2).get("hash_set") or {})
+            # Live tick-state churn between passes is expected; strip those
+            # paths before comparing, or every live box fails idempotent.
+            for _h in (h1, h2):
+                for _t in list((_h.get("departments") or {}).keys()):
+                    _m = _h["departments"][_t]
+                    for _rel in list(_m or {}):
+                        if is_live_state(_rel): del _m[_rel]
             diffs = [k for k in ("agents", "departments", "personas") if h1.get(k) != h2.get(k)]
             if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
         except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
