@@ -291,7 +291,7 @@ def verify(a):
     if archived_only:
         print("SAFE-ARCHIVED: %d SOP/memory digests preserved in agents-retired/ only (not head-visible)" % archived_only)
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
-    else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % sum((before.get("digests") or {}).values()))
+    else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only))
     if before.get("cc_db_path"):
         cand = Path(str(before["cc_db_path"]))
         if cand.is_file():

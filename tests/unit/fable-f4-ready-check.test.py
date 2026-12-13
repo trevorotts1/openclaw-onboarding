@@ -130,8 +130,10 @@ class ReadyCheck(unittest.TestCase):
         shutil.move(str(src), str(dst / "MEMORY.md"))
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out)
-        self.assertIn("SAFE-ARCHIVED", out)
+        self.assertIn("SAFE-ARCHIVED: 1", out)
         self.assertIn("SAFE-VISIBLE", out)
+        total = sum(before_digests.values())
+        self.assertIn("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (total - 1), out)
         # Control: delete another memory file outright (no archive copy).
         (self.root / "workspace/departments/sales-partnerships/memory/MEMORY.md").unlink()
         rc, out = self.verify(before)
