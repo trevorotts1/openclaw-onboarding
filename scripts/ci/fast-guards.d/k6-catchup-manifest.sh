@@ -108,6 +108,7 @@ out = []
 for name in ["_oc_bound_pin", "_registry_parity_ocjson", "_oc_root_dir",
              "_oc_already_converted", "_oc_retired_sweep_due",
              "_oc_retired_catchup_due", "_oc_cc_field",
+             "_oc_catchup_pending_with_retired_marker", "_oc_run_retired_catchup",
              "oc_convert_core_company", "_u001_presentations_manifest_placement"]:
     hits = [i for i, l in enumerate(src) if re.match(r'^\s*%s\(\) \{' % re.escape(name), l)]
     if not hits:
