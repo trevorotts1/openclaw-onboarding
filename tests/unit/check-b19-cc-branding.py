@@ -118,7 +118,9 @@ else:
             + m.group(0) + "\n"
             "cc_apply_company_branding\n"
         )
-        hr = subprocess.run(["bash", str(harness)], capture_output=True, text=True)
+        import os as _os
+        _env = dict(_os.environ, OPENCLAW_PLATFORM="mac")
+        hr = subprocess.run(["bash", str(harness)], capture_output=True, text=True, env=_env)
         print("harness rc=", hr.returncode, (hr.stdout + hr.stderr).strip()[:500])
         if hr.returncode != 0:
             fails.append(f"BLOCK A harness function exited {hr.returncode}")
