@@ -2935,6 +2935,8 @@
     ],
     "paths": [
      "scripts/heal-config-shapes.py",
+    "scripts/ensure-reasoning-levels.py",
+    "tests/unit/test_g1_reasoning_guard.py",
      "scripts/configure-operator-telegram.sh",
      "scripts/update-skills.sh",
      "scripts/fix-active-memory-bug.sh",
@@ -2959,6 +2961,8 @@
     ],
     "paths": [
      "scripts/heal-config-shapes.py",
+    "scripts/ensure-reasoning-levels.py",
+    "tests/unit/test_g1_reasoning_guard.py",
      "scripts/configure-operator-telegram.sh",
      "scripts/update-skills.sh",
      "scripts/fix-active-memory-bug.sh",
