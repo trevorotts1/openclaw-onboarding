@@ -634,9 +634,20 @@ class PersonaService:
                     f"root {marker} — package must be self-contained")
         checks["no_operator_root"] = {
             "ok": all(not str(self.resource_root).startswith(m) for m in live_markers)}
-        # Policy coverage: every manifest phase has an execution specialist.
-        from .policy import EXECUTION_SPECIALIST_FOR
-        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR)}
+        # Policy coverage: every active manifest phase has a policy and a
+        # pinned execution specialist. A missing row is drift and fails the
+        # doctor (never a silent count that reports green while a phase has
+        # no owner).
+        from .policy import (EXECUTION_SPECIALIST_FOR,
+                             missing_policy_phases, policy_source)
+        missing = missing_policy_phases()
+        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR),
+                                   "missing": missing,
+                                   "source": policy_source()}
+        if missing:
+            problems.append(
+                f"{len(missing)} active phase(s) have no persona policy: "
+                + ", ".join(missing[:5]))
         return {"ok": not problems, "problems": problems, "checks": checks}
 
     # -- consumption verify ---------------------------------------------------
