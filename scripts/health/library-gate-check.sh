@@ -248,7 +248,7 @@ def department_folders(root):
     link_targets = {_real(e) for e in top if e.is_symlink()}
 
     def specialty_child(container, child):
-        if child.name.lower() in ("r1-carry", "r1-carry-orphan"):
+        if child.name.lower() in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
             return False  # legacy carry store, never a specialty department
         if child.name.lower() == "memory":
             return False  # runtime memory store under creative-media, never a specialty department
@@ -366,7 +366,7 @@ for label, dept, specialty_kids in depts:
         if f.is_file() and not f.is_symlink() and f.name != "how-to.md" and SIG.search(head_text(f)):
             residue.append(f)
     for root, dirs, fs in os.walk(str(dept)):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ("memory", "r1-carry", "r1-carry-orphan")
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ("memory", "r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
                    and not (root == str(dept) and d in specialty_kids)]
         if any(part.lower() in SOPDIRS for part in Path(root).relative_to(dept).parts):
             for n in fs:
