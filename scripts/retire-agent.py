@@ -10,8 +10,8 @@ custom; the converter's own retire phase stays the converter's).
 
 What a retire does, in one step so the gateway never sees a half-retired
 agent (the Dec 10-11 lesson: an id listed anywhere the gateway reads --
-openclaw.json, .bak, .last-good, the deletion journal's 'retiring' rows --
-makes the gateway refuse to start):
+openclaw.json, .bak, .last-good, deletion-journal rows (phase /
+cleanup_completed) -- makes the gateway refuse to start):
 
 1. refuse (rc3, nothing changed) when the agent has a channel binding or an
    enabled cron job, unless --force;
@@ -49,12 +49,23 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 RECEIPT_NAME = "retire-receipt.json"
 EXPORT_NAME = "cron-jobs-export.json"
 DB_CANDIDATES = ("state/openclaw.sqlite", "state.sqlite", "data/openclaw.sqlite",
                  "data/state.sqlite", "openclaw.sqlite")
+# Live state-DB shape (read-only from a real box, 2026-12-13): the journal
+# has NO status column -- in-flight means cleanup_completed=0 / phase set.
+# Column lists are intersected with PRAGMA table_info at runtime, so a box
+# without `phase` (or an older journal) still reads and restores whole rows.
+JOURNAL_COLS = ("agent_id", "operation_id", "agent_dir", "workspace_dir",
+                "sessions_dir", "database_paths_json", "cleanup_paths_json",
+                "created_at", "cleanup_completed", "delete_files", "phase")
+CRON_READ_COLS = ("store_key", "job_id", "job_json", "agent_id", "sort_order")
+CRON_INSERT_COLS = ("store_key", "job_id", "name", "enabled", "agent_id",
+                    "payload_kind", "job_json", "sort_order", "updated_at")
 
 
 def resolve_root(explicit):
@@ -176,8 +187,22 @@ def db_path(root):
     return None
 
 
+def _table_cols(con, table):
+    return [r[1] for r in con.execute("PRAGMA table_info(%s)" % table)]
+
+
+def _present(cols, needed):
+    return [c for c in needed if c in cols]
+
+
 def read_db(root):
-    """(db, cron_rows, journal_rows) or (None, [], []) when no store exists."""
+    """(db, cron_rows, journal_rows) or (None, [], []) when no store exists.
+
+    Rows are dicts keyed by the REAL columns present (cron: store_key,
+    job_id, job_json, agent_id, sort_order; journal: the live journal
+    columns). The old code selected a `status` column the live table never
+    had and crashed before writing anything.
+    """
     db = db_path(root)
     if db is None:
         return None, [], []
@@ -187,35 +212,123 @@ def read_db(root):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         cron, journal = [], []
         if "cron_jobs" in tables:
-            cron = con.execute(
-                "SELECT job_id, job_json, agent_id, sort_order FROM cron_jobs"
-                " ORDER BY sort_order").fetchall()
+            cols = _present(_table_cols(con, "cron_jobs"), CRON_READ_COLS)
+            if "job_id" in cols and "job_json" in cols:
+                sql = "SELECT %s FROM cron_jobs" % ", ".join(cols)
+                if "sort_order" in cols:
+                    sql += " ORDER BY sort_order"
+                cron = [dict(zip(cols, r)) for r in con.execute(sql).fetchall()]
         if "agent_deletion_journal" in tables:
-            journal = con.execute(
-                "SELECT agent_id, status FROM agent_deletion_journal").fetchall()
+            cols = _present(_table_cols(con, "agent_deletion_journal"), JOURNAL_COLS)
+            if "agent_id" in cols:
+                sql = "SELECT %s FROM agent_deletion_journal" % ", ".join(cols)
+                journal = [dict(zip(cols, r)) for r in con.execute(sql).fetchall()]
     finally:
         con.close()
     return db, cron, journal
 
 
+def _cron_insert_sql(cols):
+    return "INSERT INTO cron_jobs (%s) VALUES (%s)" % (
+        ", ".join(cols), ", ".join("?" * len(cols)))
+
+
+def _cron_row_values(con, row, fallback=None):
+    """(cols, values) for one full cron row dict, real-cols intersected."""
+    present = _table_cols(con, "cron_jobs")
+    cols = [c for c in CRON_INSERT_COLS if c in present]
+    if "job_id" not in cols or "job_json" not in cols:
+        raise ValueError("cron_jobs lacks job_id/job_json; refusing to guess")
+    vals = []
+    for col in cols:
+        val = row.get(col) if isinstance(row, dict) else None
+        if val is None and fallback is not None:
+            val = fallback.get(col)
+        if val is None:
+            if col == "store_key":
+                val = "main"
+            elif col == "name":
+                val = str(row.get("job_id") or "job")
+            elif col == "enabled":
+                val = 1
+            elif col == "payload_kind":
+                val = "command"
+            elif col == "updated_at":
+                val = int(time.time() * 1000)
+            elif col == "sort_order":
+                val = 0
+            else:
+                val = ""
+        vals.append(val)
+    return cols, tuple(vals)
+
+
+def _journal_insert_values(con, row):
+    """(cols, values) for one whole journal row dict (undo restore)."""
+    present = _table_cols(con, "agent_deletion_journal")
+    cols = [c for c in JOURNAL_COLS if c in present and c in row]
+    if "agent_id" not in cols:
+        raise ValueError("journal row without agent_id: %r" % (row,))
+    if "created_at" in present and "created_at" not in cols:
+        cols.append("created_at")
+    vals = []
+    for col in cols:
+        val = row.get(col)
+        if val is None and col == "created_at":
+            val = int(time.time() * 1000)
+        vals.append(val)
+    return cols, tuple(vals)
+
+
 def db_apply(root, cron_delete=(), cron_insert=(), journal_delete=(), journal_insert=()):
-    """One transaction: delete/insert cron + journal rows. Raises on failure."""
+    """One transaction: delete/insert cron + journal rows. Raises on failure.
+
+    cron_delete / cron_insert rows are full row dicts (or bare job ids,
+    deleted via the store_key from the matching stored row). journal
+    mirrors the converter's _journal_clear: delete WHERE
+    lower(agent_id)=?; inserts carry whole real-schema rows.
+    """
     db = db_path(root)
     if db is None:
         raise ValueError("state DB missing")
     con = sqlite3.connect(str(db))
     try:
         con.execute("BEGIN IMMEDIATE")
-        for jid in cron_delete:
-            con.execute("DELETE FROM cron_jobs WHERE job_id=?", (jid,))
-        for row in cron_insert:
-            con.execute("INSERT INTO cron_jobs (job_id, job_json, agent_id, sort_order)"
-                        " VALUES (?,?,?,?)", row)
-        for agent_id in journal_delete:
-            con.execute("DELETE FROM agent_deletion_journal WHERE lower(agent_id)=lower(?)",
-                        (agent_id,))
-        for row in journal_insert:
-            con.execute("INSERT INTO agent_deletion_journal VALUES (?,?)", row)
+        tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "cron_jobs" in tables:
+            for item in cron_delete:
+                if isinstance(item, dict) and item.get("store_key") is not None:
+                    con.execute("DELETE FROM cron_jobs WHERE store_key=? AND job_id=?",
+                                (item["store_key"], item.get("job_id")))
+                elif isinstance(item, dict):
+                    con.execute("DELETE FROM cron_jobs WHERE job_id=?", (item.get("job_id"),))
+                else:
+                    con.execute("DELETE FROM cron_jobs WHERE job_id=?", (item,))
+            for row in cron_insert:
+                if isinstance(row, dict):
+                    cols, vals = _cron_row_values(con, row)
+                    con.execute(_cron_insert_sql(cols), vals)
+                else:  # legacy 4-tuple (job_id, job_json, agent_id, sort_order)
+                    cols, vals = _cron_row_values(con, {
+                        "job_id": row[0], "job_json": row[1],
+                        "agent_id": row[2], "sort_order": row[3]})
+                    con.execute(_cron_insert_sql(cols), vals)
+        if "agent_deletion_journal" in tables:
+            for agent_id in journal_delete:
+                con.execute("DELETE FROM agent_deletion_journal WHERE lower(agent_id)=lower(?)",
+                            (agent_id,))
+            for row in journal_insert:
+                if isinstance(row, dict):
+                    cols, vals = _journal_insert_values(con, row)
+                else:  # legacy (agent_id, second) receipt rows: agent_id only
+                    cols, vals = ["agent_id"], (row[0],)
+                    if "agent_dir" in _table_cols(con, "agent_deletion_journal"):
+                        aid = str(row[0])
+                        cols += ["agent_dir", "workspace_dir", "sessions_dir", "created_at"]
+                        vals += ("", "", "", int(time.time() * 1000))
+                con.execute("INSERT INTO agent_deletion_journal (%s) VALUES (%s)"
+                            % (", ".join(cols), ", ".join("?" * len(cols))), vals)
         con.commit()
     except Exception:
         try:
@@ -343,7 +456,7 @@ def collect(root, agent_id):
     if db is not None and cron_rows:
         for row in cron_rows:
             try:
-                job = json.loads(row[1])
+                job = json.loads(row.get("job_json") or "")
             except ValueError:
                 continue
             if isinstance(job, dict) and job_agent(job).lower() == agent_id.lower():
@@ -353,7 +466,8 @@ def collect(root, agent_id):
         for job in cfg_cron_jobs(cfg):
             if isinstance(job, dict) and job_agent(job).lower() == agent_id.lower():
                 cfg_jobs.append(job)
-    journal_mine = [r for r in journal_rows if str(r[0]).lower() == agent_id.lower()]
+    journal_mine = [r for r in journal_rows
+                    if str(r.get("agent_id") or "").lower() == agent_id.lower()]
     entry_index = next((i for i, k in enumerate(entries_of(cfg))
                         if k.lower() == agent_id.lower()), None)
     binding_rows = [b for b in (cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else [])]
@@ -407,7 +521,8 @@ def retire(root, agent_id, force):
     db_done = False
     try:
         exported = []
-        order_by_key = {job_key(j["job"]): j["row"][3] for j in snap["db_jobs"]}
+        order_by_key = {job_key(j["job"]): (j["row"].get("sort_order") if isinstance(j["row"], dict) else None)
+                        for j in snap["db_jobs"]}
         for job in owned:
             kept = json.loads(json.dumps(job))
             exported.append({"job": kept, "enabledAsFound": job_enabled(job),
@@ -418,7 +533,7 @@ def retire(root, agent_id, force):
             src = Path(snap["db"])
             db_backup = staging / ("state-db-backup" + src.suffix)
             shutil.copy2(src, db_backup)
-            db_apply(root, cron_delete=[j["row"][0] for j in snap["db_jobs"]],
+            db_apply(root, cron_delete=[j["row"] for j in snap["db_jobs"]],
                      journal_delete=[agent_id])
             db_done = True
         else:
@@ -464,7 +579,8 @@ def retire(root, agent_id, force):
             "cronExportFile": EXPORT_NAME,
             "cronStore": ("state-db:%s" % snap["db"]) if snap["db"] is not None else "config:cron.jobs",
             "cronDbBackup": db_backup.name if db_backup else None,
-            "journalRowsRemoved": [list(r) for r in snap["journal"]],
+            "journalRowsRemoved": [dict(r) if isinstance(r, dict) else list(r)
+                                   for r in snap["journal"]],
             "configFiles": file_results,
             "folderFrom": moved_from,
             "folderTo": str(archived) if moved_from else None,
@@ -494,10 +610,11 @@ def _reverse_partial(root, agent_id, db_done, db_backup, staging):
         export_path = staging / EXPORT_NAME
         if db_done and export_path.is_file():
             exported = load_json(export_path).get("jobs") or []
-            db, _, _ = read_db(root)
+            db, cron_rows, _ = read_db(root)
             if db is not None:
                 jobs = [e["job"] for e in exported if isinstance(e, dict) and "job" in e]
-                rows = [(job_key(j), json.dumps(j), agent_id, 0) for j in jobs]
+                rows = [{"job_id": job_key(j), "job_json": json.dumps(j),
+                         "agent_id": agent_id, "sort_order": 0} for j in jobs]
                 db_apply(root, cron_insert=rows)
             else:
                 cfg = load_json(Path(root) / "openclaw.json")
@@ -540,19 +657,25 @@ def undo(root, agent_id):
     try:
         db, cron_rows, _ = read_db(root)
         if db is not None:
-            have = {r[0] for r in cron_rows}
+            have = {r.get("job_id") for r in cron_rows}
             rows = []
-            top = max([r[3] for r in cron_rows], default=-1)
+            top = max([r.get("sort_order") or 0 for r in cron_rows], default=-1)
             for e in exported:
                 job = e.get("job") if isinstance(e, dict) else None
                 if isinstance(job, dict) and job_key(job) and job_key(job) not in have:
                     saved = e.get("sortOrder") if isinstance(e, dict) else None
-                    if isinstance(saved, int):
-                        rows.append((job_key(job), json.dumps(job), agent_id, saved))
-                    else:
+                    row = {"store_key": "main", "job_id": job_key(job),
+                           "job_json": json.dumps(job), "agent_id": agent_id,
+                           "name": str(job.get("name") or job_key(job)),
+                           "enabled": 1 if job_enabled(job) else 0,
+                           "payload_kind": "command",
+                           "sort_order": saved if isinstance(saved, int) else None,
+                           "updated_at": int(time.time() * 1000)}
+                    if row["sort_order"] is None:
                         top += 1
-                        rows.append((job_key(job), json.dumps(job), agent_id, top))
-            journal_back = [tuple(r) for r in receipt.get("journalRowsRemoved") or []]
+                        row["sort_order"] = top
+                    rows.append(row)
+            journal_back = [r for r in receipt.get("journalRowsRemoved") or []]
             db_apply(root, cron_insert=rows, journal_insert=journal_back)
         else:
             cfg = load_json(root / "openclaw.json")

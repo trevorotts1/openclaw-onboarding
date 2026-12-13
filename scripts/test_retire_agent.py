@@ -63,14 +63,49 @@ def db_dump(root):
     con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
     try:
         cron = con.execute(
-            "SELECT job_id, job_json, agent_id, sort_order FROM cron_jobs ORDER BY sort_order"
+            "SELECT store_key, job_id, job_json, agent_id, sort_order FROM cron_jobs ORDER BY sort_order"
         ).fetchall()
         journal = con.execute(
-            "SELECT agent_id, status FROM agent_deletion_journal ORDER BY agent_id"
+            "SELECT agent_id, cleanup_completed, phase FROM agent_deletion_journal ORDER BY agent_id"
         ).fetchall()
     finally:
         con.close()
     return cron, journal
+
+
+# Real live DDL (read-only from ~/.openclaw/state/openclaw.sqlite, 2026-12-13).
+# The retired fake schema (status column) is what let retire-agent crash live.
+REAL_JOURNAL_DDL = """CREATE TABLE agent_deletion_journal (
+  agent_id TEXT PRIMARY KEY,
+  operation_id TEXT NOT NULL DEFAULT '',
+  agent_dir TEXT NOT NULL,
+  workspace_dir TEXT NOT NULL,
+  sessions_dir TEXT NOT NULL,
+  database_paths_json TEXT NOT NULL DEFAULT '[]',
+  cleanup_paths_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  cleanup_completed INTEGER NOT NULL DEFAULT 0,
+  delete_files INTEGER NOT NULL DEFAULT 1
+, phase TEXT) STRICT"""
+REAL_CRON_DDL = """CREATE TABLE "cron_jobs" (
+  store_key TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  declaration_key TEXT,
+  owner_agent_id TEXT,
+  name TEXT NOT NULL,
+  description TEXT,
+  enabled INTEGER NOT NULL,
+  agent_id TEXT,
+  payload_kind TEXT NOT NULL,
+  job_json TEXT NOT NULL,
+  state_json TEXT NOT NULL DEFAULT '{}',
+  runtime_updated_at_ms INTEGER,
+  schedule_identity TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL, grant_definition_revision TEXT, grant_definition_generation INTEGER, grant_definition_updated_at INTEGER,
+  PRIMARY KEY (store_key, job_id)
+) STRICT"""
+NOW_MS = 1794000000000
 
 
 def make_db(root):
@@ -78,17 +113,28 @@ def make_db(root):
     db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db))
     try:
-        con.execute("CREATE TABLE cron_jobs (job_id TEXT PRIMARY KEY, job_json TEXT, agent_id TEXT, sort_order INTEGER)")
-        con.execute("CREATE TABLE agent_deletion_journal (agent_id TEXT, status TEXT)")
+        con.execute(REAL_CRON_DDL)
+        con.execute(REAL_JOURNAL_DDL)
         jobs = [
             ("j-main", {"id": "j-main", "name": "main-daily", "agent": "main", "enabled": True}, "main", 0),
             ("j-target-on", {"id": "j-target-on", "name": "target-on", "agent": TARGET, "enabled": True}, TARGET, 1),
             ("j-target-off", {"id": "j-target-off", "name": "target-off", "agentId": CLEAN, "enabled": False}, CLEAN, 2),
         ]
         for jid, job, agent, order in jobs:
-            con.execute("INSERT INTO cron_jobs VALUES (?,?,?,?)", (jid, json.dumps(job), agent, order))
-        con.execute("INSERT INTO agent_deletion_journal VALUES (?,?)", (TARGET, "retiring"))
-        con.execute("INSERT INTO agent_deletion_journal VALUES (?,?)", ("main", "retiring"))
+            con.execute(
+                "INSERT INTO cron_jobs (store_key, job_id, name, enabled, agent_id,"
+                " payload_kind, job_json, sort_order, updated_at)"
+                " VALUES ('main',?,?,?,?, 'command',?,?,?)",
+                (jid, job["name"], 1 if job.get("enabled") else 0, agent,
+                 json.dumps(job), order, NOW_MS))
+        for aid, phase, done in ((TARGET, "retiring", 0), ("main", "retiring", 1)):
+            con.execute(
+                "INSERT INTO agent_deletion_journal (agent_id, operation_id, agent_dir,"
+                " workspace_dir, sessions_dir, database_paths_json, cleanup_paths_json,"
+                " created_at, cleanup_completed, delete_files, phase)"
+                " VALUES (?,?, ?,?,?,?,?, ?,?,?,?)",
+                (aid, "op-" + aid, "/agents/" + aid, "/ws/" + aid, "/sessions/" + aid,
+                 "[]", "[]", NOW_MS, done, 1, phase))
         con.commit()
     finally:
         con.close()
