@@ -503,7 +503,7 @@ def is_valid_dept_dir(p: Path) -> bool:
     name = p.name
     if name.startswith(".") or name.startswith("_"):
         return False
-    if name in SKIP_SLUGS:
+    if name in SKIP_SLUGS or name in ("r1-carry", "r1-carry-orphan"):
         return False
     return True
 
@@ -1588,7 +1588,7 @@ with open(healer_template) as f:
 
 for dept_slug in sorted(os.listdir(role_lib)):
     dept_dir = os.path.join(role_lib, dept_slug)
-    if not os.path.isdir(dept_dir) or dept_slug.startswith("_") or dept_slug == "healer":
+    if not os.path.isdir(dept_dir) or dept_slug.startswith("_") or dept_slug.startswith(".") or dept_slug in ("r1-carry", "r1-carry-orphan") or dept_slug == "healer":
         continue
     target = os.path.join(dept_dir, f"healer-{dept_slug}.md")
     if os.path.isfile(target):

@@ -929,6 +929,8 @@ def _specialty_memory_paths(row):
                 continue
             if not child.is_dir():
                 continue
+            if child.name.startswith(".") or child.name in LEGACY_CARRY_DIR_NAMES:
+                continue  # carry store, never a specialty memory path
             if child.name == "memory":
                 out.append(str(child))
                 continue
@@ -2356,13 +2358,134 @@ def _register_extra_path(box, head_id, dest):
     _config_write(box, _merge)
 
 
+CARRY_DIR_NAME = ".r1-carry"
+LEGACY_CARRY_DIR_NAMES = ("r1-carry", "r1-carry-orphan")
+# ponytail: dot-dir carry is invisible to every department enumerator
+# (all skip dot names); upgrade = rename only if a scanner learns to
+# follow dot dirs into department detection.
+
+
+def _carry_migration_pending(box):
+    """Read-only: True when a legacy visible carry dir still sits under a
+    live head workspace (r1-carry / r1-carry-orphan). Gates the updater
+    skip and consolidated_now so migration runs instead of skipping."""
+    cfg = box.maybe_cfg()
+    for hid in _live_ids(cfg):
+        ws = _head_workspace(box, hid)
+        if ws is None:
+            continue
+        for name in LEGACY_CARRY_DIR_NAMES:
+            if (ws / name).is_dir() and not (ws / name).is_symlink():
+                return True
+    return False
+
+
+def _migrate_legacy_carry(box):
+    """Move legacy <head-ws>/r1-carry/** into <head-ws>/.r1-carry/**.
+
+    Per file: copy, sha256-verify dest==src, register extraPath, then
+    unlink src. Dirs rmdir only when empty after moves. Symlinks and
+    unhashable files stay and keep the legacy dir. Idempotent: a run
+    with no legacy dir returns []. Returns records {src,dst,sha256,head}.
+    Raises Refused on any hash mismatch/copy failure remaining files.
+    Orphan legacy (head unknown) registers nothing. """
+    records = []
+    cfg = box.maybe_cfg()
+    for hid in _live_ids(cfg):
+        ws = _head_workspace(box, hid)
+        if ws is None:
+            continue
+        for legacy_name in LEGACY_CARRY_DIR_NAMES:
+            src_root = ws / legacy_name
+            if src_root.is_symlink() or not src_root.is_dir():
+                continue
+            new_name = ".r1-carry-orphan" if legacy_name == "r1-carry-orphan" else CARRY_DIR_NAME
+            dst_root = ws / new_name
+            files = sorted(p for p in src_root.rglob("*") if p.is_file() and not p.is_symlink())
+            for src in files:
+                rel = src.relative_to(src_root)
+                dst = dst_root / rel
+                if not _inside_root(box, dst):
+                    raise Refused("carry migration destination outside root %s -> %s" % (src, dst))
+                try:
+                    digest = _sha(src)
+                except OSError as exc:
+                    raise Refused("carry migration hash unreadable %s: %s" % (src, exc))
+                try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if not dst.exists():
+                        shutil.copyfile(str(src), str(dst))
+                    now = _sha(dst)
+                except OSError as exc:
+                    raise Refused("carry migration copy failed %s -> %s: %s" % (src, dst, exc))
+                if now.lower() != digest.lower():
+                    raise Refused("carry migration hash mismatch %s -> %s; refusing" % (src, dst))
+                if legacy_name == "r1-carry":
+                    _register_extra_path(box, hid, dst)
+                try:
+                    src.unlink()
+                except OSError as exc:
+                    raise Refused("carry migration unlink failed %s: %s" % (src, exc))
+                records.append({"src": str(src), "dst": str(dst), "sha256": digest, "head": hid})
+                print("%s migrated legacy carry %s -> %s" % (P, src, dst))
+            # rmdir empty-after-move only; anything left (symlink etc.) stays.
+            for d in sorted((p for p in src_root.rglob("*") if p.is_dir() and not p.is_symlink()),
+                            key=lambda p: len(str(p)), reverse=True):
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+            try:
+                src_root.rmdir()
+            except OSError:
+                pass
+    # Orphan workspace-root legacy when no head claimed it: still migrate
+    # bytes out of the visible name so gates pass; nothing to register.
+    ws0 = Path(box.root) / "workspace"
+    for legacy_name in LEGACY_CARRY_DIR_NAMES:
+        src_root = ws0 / legacy_name
+        if src_root.is_symlink() or not src_root.is_dir():
+            continue
+        new_name = ".r1-carry-orphan" if legacy_name == "r1-carry-orphan" else CARRY_DIR_NAME
+        dst_root = ws0 / new_name
+        for src in sorted(p for p in src_root.rglob("*") if p.is_file() and not p.is_symlink()):
+            rel = src.relative_to(src_root)
+            dst = dst_root / rel
+            if not _inside_root(box, dst):
+                raise Refused("carry migration destination outside root %s -> %s" % (src, dst))
+            try:
+                digest = _sha(src)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.exists():
+                    shutil.copyfile(str(src), str(dst))
+                if _sha(dst).lower() != digest.lower():
+                    raise Refused("carry migration hash mismatch %s -> %s" % (src, dst))
+                src.unlink()
+            except OSError as exc:
+                raise Refused("carry migration failed %s: %s" % (src, exc))
+            records.append({"src": str(src), "dst": str(dst), "sha256": digest, "head": ""})
+            print("%s migrated legacy carry %s -> %s" % (P, src, dst))
+        for d in sorted((p for p in src_root.rglob("*") if p.is_dir() and not p.is_symlink()),
+                        key=lambda p: len(str(p)), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+        try:
+            src_root.rmdir()
+        except OSError:
+            pass
+    return records
+
+
 def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     """Zero-loss carry: copy every MEMORY.md / memory/** file in retired
     folder whose sha256 is NOT already head-visible into head workspace
-    under r1-carry/<agent_id>/<rel>, hash-verify, register extraPath.
-    Returns list of records {src,dst,sha256}. Raises Refused on any
-    mismatch/unwritable/no-head/no-workspace when uncarried files exist.
-    Empty list = nothing uncarried (or no such files)."""
+    under .r1-carry/<agent_id>/<rel>, hash-verify, register extraPath.
+    Dot-dir: library/layout/qc enumerators skip dot names, so the carry
+    never reads as a department. Returns list of records {src,dst,sha256}.
+    Raises Refused on any mismatch/unwritable/no-head/no-workspace when
+    uncarried files exist. Empty list = nothing uncarried."""
     src_root = Path(box.agents) / agent_id
     if not src_root.is_dir() or src_root.is_symlink():
         return []
@@ -2387,8 +2510,8 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     if not uncarried:
         return []
     # No head (stub duplicates e.g. dept-no-custom-teams): bytes stay safe in
-    # archived folder; carry copy goes to workspace r1-carry-orphan/<id>/ with
-    # NO extraPath registration (no head to register on). Still hash-verified.
+    # archived folder; carry copy goes to workspace .r1-carry-orphan/<id>/
+    # with NO extraPath registration (no head). Still hash-verified.
     orphan = not head_id
     ws = _head_workspace(box, head_id) if head_id else (Path(box.root) / "workspace")
     if ws is None:
@@ -2398,7 +2521,7 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     carried = []
     for path, digest in uncarried:
         rel = path.relative_to(src_root)
-        dst = (ws / "r1-carry-orphan" / agent_id / rel) if orphan else (ws / "r1-carry" / agent_id / rel)
+        dst = (ws / (".r1-carry-orphan" if orphan else CARRY_DIR_NAME) / agent_id / rel)
         # Hard containment invariant: never write outside the given root,
         # even if a future _head_workspace change regresses. ws is already
         # contained today; this assert-shape check is the belt.
@@ -2769,6 +2892,8 @@ def _sweep_retired_folders(box, receipt=None, now=None):
             "moved_this_run": prev.get("moved_this_run") or [],
             "removed_dangling_symlinks": prev.get("removed_dangling_symlinks") or [],
             "removed_dangling_symlinks_this_run": prev.get("removed_dangling_symlinks_this_run") or [],
+            "migrated_carry": prev.get("migrated_carry") or [],
+            "migrated_carry_this_run": prev.get("migrated_carry_this_run") or [],
             "left_unshaped": prev.get("left_unshaped") or [],
             "sweep": sweep_rec,
             "sweep_failed": prev.get("sweep_failed") or [],
@@ -2800,6 +2925,7 @@ def _catchup_retired_folders(box, receipt=None):
     same-id re-archive can never collide with a swept leftover with a
     suffix). Returns moved records."""
     _sweep_retired_folders(box, receipt)
+    migrated_carry = _migrate_legacy_carry(box)
     pending = _pending_retired_folders(box, receipt)
     moved, left, removed_links, skipped = [], [], [], []
     protected = _protected_folder_ids(box)
@@ -2872,6 +2998,8 @@ def _catchup_retired_folders(box, receipt=None):
         "sweep_failed": _prev.get("sweep_failed") or [],
         "removed_dangling_symlinks": (list(_prev_links) + removed_links),
         "removed_dangling_symlinks_this_run": removed_links,
+        "migrated_carry": (list(_prev.get("migrated_carry") or []) + migrated_carry),
+        "migrated_carry_this_run": migrated_carry,
         "left_unshaped": left,
         "left_shaped_not_retired": skipped,
         "undo": "python3 core-company-convert.py --root %s "
@@ -2881,9 +3009,9 @@ def _catchup_retired_folders(box, receipt=None):
                 "(use --rollback for entries/bindings/jobs). Dangling "
                 "symlink removal is link-only and not undone by "
                 "--unarchive-retired-folders."}
-    if not moved and not _prev.get("moved") and not _sweep_prev.get("deleted") \
+    if not moved and not migrated_carry and not _prev.get("moved") and not _sweep_prev.get("deleted") \
             and not _prev.get("removed_dangling_symlinks") and not removed_links \
-            and not left and not _prev.get("sweep_failed"):
+            and not left and not _prev.get("sweep_failed") and not _prev.get("migrated_carry"):
         # Stamp-on-change only: a no-op run on a box with no R1 state yet
         # must not mint an empty certificate (keeps no-op reruns clean).
         return moved
@@ -3376,6 +3504,8 @@ def consolidated_now(box, plan=None):
     # R1: leftover retired folders are pending work too, so the roll's
     # --apply runs the catch-up instead of skipping a "consolidated" box.
     if _pending_retired_folders(box):
+        return False
+    if _carry_migration_pending(box):
         return False
     # R1 retention: a due sweep (>48h stamps) is pending work for the same
     # reason -- the updater only applies when the check says work, and the
@@ -5121,8 +5251,9 @@ def do_catchup_retired(box):
             flush_receipt(box, receipt)
     except Refused as exc:
         return _emit(box, "failed", reason="retired-folder catch-up refused: %s" % exc)
-    return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) else "work",
-                 reason="retired folders archived: %d" % len(moved))
+    _mig = (_json(Path(box.retired_receipt)).get("migrated_carry_this_run") or [])
+    return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box) else "work",
+                 reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
 
 def main(argv=None):

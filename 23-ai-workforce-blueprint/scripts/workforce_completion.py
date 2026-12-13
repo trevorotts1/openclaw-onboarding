@@ -145,6 +145,7 @@ def artifact_digest(root,version=DIGEST_VERSION):
         return None
     entries=[]; _containers={}
     for path in Path(root).rglob('*'):
+        if any(part in ('r1-carry','r1-carry-orphan','.r1-carry','.r1-carry-orphan') for part in path.relative_to(root).parts[:-1]):continue
         if path.is_file() and not path.is_symlink() and path.suffix in ('.md','.json'):
             rel=path.relative_to(root)
             # CORE-07: a head file directly inside a department CONTAINER is that

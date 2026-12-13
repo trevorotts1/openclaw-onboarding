@@ -5278,6 +5278,11 @@ try:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     pending = mod._pending_retired_folders(mod.Box(root))
+    if not pending:
+        try:
+            pending = ["carry"] if mod._carry_migration_pending(mod.Box(root)) else []
+        except Exception:
+            pending = []
 except Exception:
     print("no")
     raise SystemExit(0)
