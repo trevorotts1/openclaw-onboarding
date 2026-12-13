@@ -21,6 +21,14 @@ archived evidence (R2-RETIRED accepted)), 4 idempotent (pass1/pass2
 hash sets equal). Everything else WARN. Unreadable = WARN naming it.
 Last line: READY-CHECK: READY (exit 0) | NOT READY (<k> failures) (exit 1).
 Snapshot holds digests/ids/counts only -- no credentials, env, keys, DB rows.
+
+Provider-health (G5): verify also scans the gateway log for provider
+billing/auth/quota failures. A primary model failure that repeats
+while successes stay at zero (or below failures) means the box is silently
+running on a fallback model; verify prints PROVIDER-HEALTH lines for it.
+Warning only, never a READY failure, never a model/config change.
+`provider-health` subcommand prints those lines standalone (exit 1 when
+any fire, 0 otherwise).
 """
 from __future__ import annotations
 import argparse, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.error, urllib.request
@@ -537,17 +545,159 @@ def verify(a):
             if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
         except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
     else: warns.append("4 idempotent: pass1/pass2 not supplied (skipped)")
+    # 5 provider-health (G5): warning only; never flips READY either way.
+    for _f in provider_health_of(root):
+        print(provider_health_line(_f))
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
     if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1
     print("READY-CHECK: READY"); return 0
+# ---------------------------------------------------------- provider health ---
+# ponytail: line-shape detector over gateway.log model-fetch responses only;
+# upgrade = structured provider-health probe when gateway exposes one.
+_PH_FETCH = re.compile(r"\[model-fetch\].*?provider=(\S+).*?model=(\S+).*?status=(\d{3})")
+_PH_TS = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+_PH_WINDOW = 7 * 86400
+_PH_MIN = 3
+_QUOTA_WORDS = ("insufficient_quota", "quota exceeded", "quota_exceeded", "exceeded your current quota", "billing")
+def _ph_class(status, line):
+    low = line.lower()
+    if status == 402 or "insufficient_balance" in low or "insufficient balance" in low or "payment required" in low:
+        return "billing"
+    if status == 401 or "invalid_api_key" in low or "unauthorized" in low or "authentication" in low:
+        return "auth"
+    if status == 429 and any(w in low for w in _QUOTA_WORDS):
+        return "quota"
+    return None
+def _ph_epoch(s):
+    try:
+        import calendar as _cal
+        return _cal.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+def scan_provider_health(text, now=None):
+    """Pure. Returns firing findings sorted by failures desc. A finding is
+    {provider, model, class, failures, successes, since}. Rule: >=3 failures
+    same provider+model+class inside 7d AND (successes==0 OR failures>successes)."""
+    now = time.time() if now is None else now
+    agg = {}
+    for ln in (text or "").splitlines():
+        m = _PH_FETCH.search(ln)
+        if not m: continue
+        provider, model, status = m.group(1), m.group(2), int(m.group(3))
+        tsm = _PH_TS.match(ln)
+        ts = _ph_epoch(tsm.group(1)) if tsm else None
+        if ts is not None and not (now - _PH_WINDOW <= ts <= now + 3600): continue
+        key = (provider, model)
+        row = agg.setdefault(key, {"provider": provider, "model": model, "successes": 0, "classes": {}})
+        if status == 200:
+            row["successes"] += 1; continue
+        cls = _ph_class(status, ln)
+        if cls is None: continue
+        c = row["classes"].setdefault(cls, {"failures": 0, "first": ts})
+        c["failures"] += 1
+        if ts is not None and (c["first"] is None or ts < c["first"]): c["first"] = ts
+    out = []
+    for row in agg.values():
+        for cls, c in row["classes"].items():
+            if c["failures"] >= _PH_MIN and (row["successes"] == 0 or c["failures"] > row["successes"]):
+                out.append({"provider": row["provider"], "model": row["model"], "class": cls,
+                            "failures": c["failures"], "successes": row["successes"], "since": c["first"]})
+    out.sort(key=lambda r: (-r["failures"], r["provider"], r["model"], r["class"]))
+    return out
+def provider_health_line(f):
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(f["since"])) if f.get("since") else "unknown"
+    return ("PROVIDER-HEALTH: %s %s %s x%d successes=%d since=%s - box on fallback"
+            % (f["provider"], f["model"], f["class"], f["failures"], f["successes"], since))
+def gateway_log_paths(root):
+    home = Path.home()
+    seen, out = set(), []
+    for p in (root / "logs" / "gateway.log", root / "logs" / "gateway.log.1",
+              home / ".openclaw" / "logs" / "gateway.log",
+              home / "Library" / "Logs" / "openclaw" / "gateway.log"):
+        try: rp = str(p.resolve())
+        except OSError: rp = str(p)
+        if rp in seen: continue
+        seen.add(rp)
+        if p.is_file(): out.append(p)
+    return out
+def provider_health_of(root, now=None):
+    now = int(os.environ["READY_CHECK_PROVIDER_HEALTH_NOW"]) if os.environ.get("READY_CHECK_PROVIDER_HEALTH_NOW") else (time.time() if now is None else now)
+    chunks = []
+    for p in gateway_log_paths(root):
+        try:
+            with open(p, "rb") as fh:
+                fh.seek(0, os.SEEK_END); size = fh.tell()
+                fh.seek(max(0, size - (8 << 20)))  # tail bound: 8 MiB covers 7d bursts; never whole-log scan
+                chunks.append(fh.read().decode("utf-8", "replace"))
+        except OSError:
+            continue
+    if not chunks: return []
+    return scan_provider_health("\n".join(chunks), now)
+def _ph_send_rescue(msg, root):
+    """Existing escalation surface (disk-usage-alert.sh shape): Rescue Rangers
+    webhook, only with a resolvable box slug. Never invents a sender."""
+    url = os.environ.get("RESCUE_RANGERS_WEBHOOK_URL") or ""
+    slug = os.environ.get("FLEET_STANDING_BOX_SLUG") or ""
+    if not url or not slug: return False
+    import json as _json, urllib.request as _ur
+    body = _json.dumps({"action": "escalate", "boxName": slug,
+                        "clientName": os.environ.get("FLEET_STANDING_CLIENT_LABEL") or slug,
+                        "agent": "provider-health", "message": msg}).encode()
+    req = _ur.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    if os.environ.get("RESCUE_RANGERS_WEBHOOK_SECRET"):
+        req.add_header("X-Rescue-Secret", os.environ["RESCUE_RANGERS_WEBHOOK_SECRET"])
+    try:
+        with _ur.urlopen(req, timeout=15) as r: return 200 <= r.status < 300
+    except (OSError, ValueError):
+        return False
+def dispatch_provider_health_alerts(findings, state_dir, now=None, sender=None):
+    """Dedupe: same provider+model+class alert once per 24h per box. State file
+    <state_dir>/provider-health-alerts.json maps key -> last-sent epoch.
+    Returns rows with alert=sent|suppressed-dedupe|skipped-no-surface."""
+    now = time.time() if now is None else now
+    state_dir = Path(state_dir); state_dir.mkdir(parents=True, exist_ok=True)
+    sf = state_dir / "provider-health-alerts.json"
+    try: state = json.loads(sf.read_text(encoding="utf-8"))
+    except (OSError, ValueError): state = {}
+    if not isinstance(state, dict): state = {}
+    send = sender or (lambda msg: _ph_send_rescue(msg, None))
+    out = []
+    for f in findings or []:
+        key = "%s|%s|%s" % (f["provider"], f["model"], f["class"])
+        row = dict(f); row["key"] = key
+        last = state.get(key)
+        try: last = float(last)
+        except (TypeError, ValueError): last = None
+        if last is not None and now - last < 86400:
+            row["alert"] = "suppressed-dedupe"; out.append(row); continue
+        msg = provider_health_line(f)
+        try: ok = bool(send(msg))
+        except Exception: ok = False
+        if ok:
+            state[key] = now; row["alert"] = "sent"
+            try: sf.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+            except OSError: pass
+        else:
+            row["alert"] = "skipped-no-surface"
+        out.append(row)
+    return out
 def main(argv=None):
     p = argparse.ArgumentParser(description="Fable section 2 four-check READY test"); sub = p.add_subparsers(dest="mode")
     s = sub.add_parser("snapshot"); s.add_argument("--out", required=True); s.add_argument("--roll-id", default=""); s.add_argument("--root")
     v = sub.add_parser("verify"); v.add_argument("--before", required=True); v.add_argument("--root")
     v.add_argument("--updater-rc", type=int, default=None); v.add_argument("--downtime-seconds", type=float, default=None)
     v.add_argument("--health-url"); v.add_argument("--cc-health-url"); v.add_argument("--pass1"); v.add_argument("--pass2")
+    ph = sub.add_parser("provider-health"); ph.add_argument("--root"); ph.add_argument("--alert", action="store_true", help="also dispatch deduped Rescue Rangers alert")
     a = p.parse_args(argv)
+    if a.mode == "provider-health":
+        root = root_of(a); findings = provider_health_of(root)
+        for f in findings: print(provider_health_line(f))
+        if a.alert and findings:
+            for r in dispatch_provider_health_alerts(findings, root / "state"):
+                print("PROVIDER-HEALTH-ALERT %s alert=%s" % (r["key"], r["alert"]))
+        if not findings: print("PROVIDER-HEALTH: ok")
+        return 1 if findings else 0
     if a.mode == "snapshot":
         out = Path(a.out)
         if out.exists(): print("%s: snapshot refused, exists (never reused): %s" % (TOOL, out)); return 2
