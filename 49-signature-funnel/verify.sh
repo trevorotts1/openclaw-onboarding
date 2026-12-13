@@ -31,6 +31,27 @@ SCRIPTS="$SKILL_DIR/scripts"
 ORCH="$SKILL_DIR/run_signature_funnel.py"
 GOLDEN="$SKILL_DIR/examples/golden-daybreak"
 PY="${PYTHON:-python3}"
+# B17: on a fresh Mac the PEP 668 packages (jsonschema, Pillow, pytest) land in
+# <root>/pydeps/py<X.Y>/, which is not on the interpreter path. Every python
+# this verify spawns (provers, orchestrator, the entry self-test and its
+# children) inherits PYTHONPATH, so prepend the folder the same way the
+# installer publishes it. A caller-supplied PYTHONPATH keeps its entries.
+_pydeps_dir=""
+_oc_pydeps_root="${OPENCLAW_ROOT:-}"
+[ -n "$_oc_pydeps_root" ] || { [ -d /data/.openclaw ] && _oc_pydeps_root=/data/.openclaw; }
+[ -n "$_oc_pydeps_root" ] || _oc_pydeps_root="$HOME/.openclaw"
+_oc_pydeps_tag="$("$PY" -c 'import sys; print("py%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+[ -n "$_oc_pydeps_tag" ] && _pydeps_dir="$_oc_pydeps_root/pydeps/$_oc_pydeps_tag"
+if [ -n "${OC_PYDEPS_DIR:-}" ] && [ -d "${OC_PYDEPS_DIR}" ]; then
+  _pydeps_dir="$OC_PYDEPS_DIR"
+fi
+if [ -n "$_pydeps_dir" ] && [ -d "$_pydeps_dir" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_pydeps_dir:"*) ;;
+    *) export PYTHONPATH="$_pydeps_dir${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _oc_pydeps_root _oc_pydeps_tag _pydeps_dir
 # The orchestrator and entry self-tests call detect_platform(), which dies on a fresh HOME with no
 # OpenClaw install (CI, env -i). Name a platform the way the sibling tests and qc-static.yml do; an
 # explicit OPENCLAW_PLATFORM from the caller still wins. Test harness only, product detection is unchanged.

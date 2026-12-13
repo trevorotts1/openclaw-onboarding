@@ -11,6 +11,6 @@
 - **Client-copy verbatim OK:** True
 - **Creative (frame proven, picture free):** mode=None theme_source=None persona=config em_dash=ban-all series_len=7 arc=tv-season
 - **Models used:** meta-llama/llama-3.1-70b-instruct, s2-pro, gpt-image-2-5-sunburst-text-to-image
-- **Certificate SHA:** `e97606e334f1a3ed6efae39406b31137cc8372b35860a7eecd354d3aca99b9a2`
+- **Certificate SHA:** `e8f355b17c3dd5cf18b8e99748ea330e50949b8acb573a6810a3ff86cadb6b95`
 
 Issued by `build_manifest.py`. The publisher (P7) refuses to run without this certificate. Client runtime uses the client's OWN provider chain. `done` is claimed only from this certificate plus a live GHL post-listing verify.
