@@ -4439,6 +4439,8 @@ def plan_roster(state, cfg, jobs=None, live=None):
             "kept": rows.get("kept", []),
             "expected_agents": rows.get("expected_agents", []),
             "fold": rows.get("fold", []),
+            "held": rows.get("held", []),
+            "client_owned": rows.get("client_owned", []),
             "move_bindings": rows.get("move_bindings", []),
             "move_jobs": rows.get("move_jobs", [])}
 
@@ -4457,7 +4459,15 @@ def _retire_candidates(box, state, plan=None):
     # head first and then the agent folds. The only reasons a shipped agent is
     # kept are the two fixed ones (check A3).
     allow, kept = [], []
+    owned = {str(a).lower() for a in (rows.get("client_owned") or [])}
     for agent_id in rows.get("retire_allow_list", []):
+        # Z05 B3: the planner's disposition is the one that counts. An id it
+        # proved to be the client's is never folded here, whatever this list
+        # says — a stale or tampered allow-list cannot reclassify it.
+        if str(agent_id).lower() in owned:
+            kept.append({"id": agent_id, "kind": "agent",
+                         "reason": "client-owned"})
+            continue
         if agent_id in FORBIDDEN:
             kept.append({"id": agent_id, "kind": "agent", "reason": (
                 DESK_REASON if agent_id == DESK_AGENT else "kept by name")})
