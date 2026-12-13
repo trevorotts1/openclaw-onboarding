@@ -21,6 +21,8 @@ def build(root: Path):
     agents = {"main": {"name": "CEO"}, "remote-rescue": {"name": "Remote"}}
     for h in HEADS: agents[h] = {"name": "Head Of X"}
     agents["dept-daily-briefings"] = {"name": "Head Of Daily"}
+    agents["custom-retired-one"] = {"name": "Retired One"}
+    agents["custom-retired-two"] = {"name": "Retired Two"}
     for k in KEPT3: agents[k] = {"name": k}
     agents[DESK] = {"name": "Rescue Desk"}
     for aid, e in agents.items():
@@ -225,6 +227,44 @@ class ReadyCheck(unittest.TestCase):
         pb.write_bytes(pb.read_bytes() + b"genuine append\n")
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out); self.assertIn("SAFE-APPEND: 1", out); self.assertNotIn("FAIL 1 data-safe", out)
+    def retire_live(self, aid, mode):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["entries"].pop(aid, None)
+        cfg["agents"]["list"] = [r for r in cfg["agents"].get("list") or [] if r.get("id") != aid]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        dest = self.root / "agents-retired" / aid; dest.mkdir(parents=True)
+        if mode == "r2": (dest / "retire-receipt.json").write_text(json.dumps({"agentId": aid}))
+        elif mode == "r1":
+            receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+            moved = [{"id": aid, "to": str(dest)}]
+            if receipt.is_file():
+                old = json.loads(receipt.read_text())
+                moved = [r for r in old.get("moved") or [] if r.get("id") != aid] + moved
+            receipt.write_text(json.dumps({"moved": moved}))
+
+    def test_r2_retired_accepted_and_unreceipted_loss_fails(self):
+        # P4: R2-retired (retire-receipt) and R1-archived (moved[] + dest)
+        # customs leave live scope without counting as gone; same loss
+        # with no receipt/dest still fails counts (control teeth).
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-one", "r2")
+        self.retire_live("custom-retired-two", "r1")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+        self.assertIn("R2-RETIRED accepted: 2", out)
+        self.assertNotIn("non-shipped agents gone", out)
+        shutil.rmtree(self.root / "agents-retired/custom-retired-two")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+        self.assertIn("custom-retired-two", out)
+        self.assertIn("R2-RETIRED accepted: 1", out)
+
+    def test_unreceipted_custom_loss_still_fails(self):
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-one", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+        self.assertIn("custom-retired-one", out); self.assertNotIn("R2-RETIRED accepted", out)
 
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")

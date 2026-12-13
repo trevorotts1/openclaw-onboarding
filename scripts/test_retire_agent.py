@@ -19,9 +19,16 @@ Cases:
   missing   unknown agent rc2; undo of a not-retired agent rc2
   cfgcron   config-store cron jobs: refuse rc3, forced retire, undo restores
   guard     no auto path: update-skills.sh / converter never name retire-agent
+  move      retire is a rename: source absent, dest hashes equal the folder
+  dedupe-a  duplicate pair, newer SOURCE file wins at dest, source gone
+  dedupe-b  duplicate pair, newer DEST file kept, source gone
+  dedupe-c  identical duplicate pair: source removed, receipt lists it
+  dedupe-d  retire on a duplicate pair dedupes instead of refusing rc2
+  dedupe-e  --dedupe-agents-retired sweep merges without --agent
 """
 import hashlib
 import json
+import time
 import os
 import shutil
 import sqlite3
@@ -289,6 +296,81 @@ class RetireAgent(unittest.TestCase):
         after = {k: v for k, v in sha_tree(root).items() if not k.startswith("agents-retired/")}
         self.assertEqual(after, before)
         self.assertTrue((root / "agents-retired" / CFGCRON / "retire-receipt.json").is_file())
+
+    def _duplicate(self, root, agent_id, newer):
+        """Copy-era duplicate: agents/<id> survives beside agents-retired/<id>.
+
+        MEMORY.md diverges (set mtime by `newer`); sessions/s1.json identical;
+        extra.txt source-only; destonly.txt dest-only. Returns both folders.
+        """
+        src = root / "agents" / agent_id
+        dest = root / "agents-retired" / agent_id
+        shutil.copytree(src, dest)
+        (src / "extra.txt").write_text("source only\n", encoding="utf-8")
+        (dest / "destonly.txt").write_text("dest only\n", encoding="utf-8")
+        old = time.time() - 1000
+        new = time.time()
+        if newer == "source":
+            (dest / "MEMORY.md").write_text("OLD DEST\n", encoding="utf-8")
+            (src / "MEMORY.md").write_text("NEW SOURCE\n", encoding="utf-8")
+            os.utime(dest / "MEMORY.md", (old, old))
+            os.utime(src / "MEMORY.md", (new, new))
+        elif newer == "dest":
+            (src / "MEMORY.md").write_text("OLD SOURCE\n", encoding="utf-8")
+            (dest / "MEMORY.md").write_text("NEW DEST\n", encoding="utf-8")
+            os.utime(src / "MEMORY.md", (old, old))
+            os.utime(dest / "MEMORY.md", (new, new))
+        return src, dest
+
+    def test_move_is_rename_source_absent(self):
+        root = self.fresh("move")
+        before = sha_tree(root / "agents" / CLEAN)
+        proc = self.run_cmd(root, "--agent", CLEAN)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((root / "agents" / CLEAN).exists())
+        self.assertEqual({k: sha_tree(root / "agents-retired" / CLEAN)[k] for k in before}, before)
+
+    def test_dedupe_newer_source_wins(self):
+        root = self.fresh("dup-src")
+        src, dest = self._duplicate(root, CLEAN, "source")
+        proc = self.run_cmd(root, "--agent", CLEAN, "--dedupe-agents-retired")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(src.exists())
+        self.assertEqual((dest / "MEMORY.md").read_text(), "NEW SOURCE\n")
+        self.assertEqual((dest / "extra.txt").read_text(), "source only\n")
+        self.assertEqual((dest / "destonly.txt").read_text(), "dest only\n")
+        receipt = json.loads((dest / "retire-receipt.json").read_text())
+        self.assertIn("MEMORY.md", receipt["dedupe"]["keptNewerFromSource"])
+        self.assertIn("extra.txt", receipt["dedupe"]["movedIn"])
+        self.assertIn("sessions/s1.json", receipt["dedupe"]["identical"])
+
+    def test_dedupe_newer_dest_kept(self):
+        root = self.fresh("dup-dest")
+        src, dest = self._duplicate(root, CLEAN, "dest")
+        proc = self.run_cmd(root, "--agent", CLEAN, "--dedupe-agents-retired")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(src.exists())
+        self.assertEqual((dest / "MEMORY.md").read_text(), "NEW DEST\n")
+        receipt = json.loads((dest / "retire-receipt.json").read_text())
+        self.assertIn("MEMORY.md", receipt["dedupe"]["keptNewerFromDest"])
+
+    def test_dedupe_identical_and_via_retire(self):
+        root = self.fresh("dup-same")
+        src, dest = self._duplicate(root, CLEAN, "same")
+        proc = self.run_cmd(root, "--agent", CLEAN)  # retire invocation dedupes
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(src.exists(), proc.stdout)
+        receipt = json.loads((dest / "retire-receipt.json").read_text())
+        self.assertIn("MEMORY.md", receipt["dedupe"]["identical"])
+        self.assertTrue(receipt["dedupe"]["sourceRemoved"])
+
+    def test_dedupe_sweep_no_agent(self):
+        root = self.fresh("dup-sweep")
+        src, dest = self._duplicate(root, CLEAN, "source")
+        proc = self.run_cmd(root, "--dedupe-agents-retired")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(src.exists())
+        self.assertEqual((dest / "MEMORY.md").read_text(), "NEW SOURCE\n")
 
     def test_no_auto_path_guard(self):
         updater = (REPO / "update-skills.sh").read_text(errors="replace")

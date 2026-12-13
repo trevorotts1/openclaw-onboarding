@@ -68,6 +68,18 @@ if [[ -f "$SRC_APPCHECK" ]]; then
   echo "Installed: $DEST_APPCHECK (Mac app check after every gateway restart)"
 fi
 
+# ---- 1d) Install the Mac app reconnect (P1, canary 6) ------------------------
+# After update-skills.sh restarts the gateway, this quit+reopens an app that was
+# running before the restart but holds no connection to it. update-skills.sh
+# falls back to the in-repo copy, so a missing staged copy degrades, never fails.
+SRC_RECONNECT="$HERE/mac-app-reconnect.sh"
+DEST_RECONNECT="$SVC_DIR/mac-app-reconnect.sh"
+if [[ -f "$SRC_RECONNECT" ]]; then
+  cp "$SRC_RECONNECT" "$DEST_RECONNECT"
+  chmod 700 "$DEST_RECONNECT"
+  echo "Installed: $DEST_RECONNECT (Mac app reconnect after the updater's gateway restart)"
+fi
+
 # ---- 2) Stop existing agent if running (idempotent) -------------------------
 if launchctl print "gui/${UID_VAL}/${LABEL}" >/dev/null 2>&1; then
   echo "Stopping existing $LABEL agent"

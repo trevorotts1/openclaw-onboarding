@@ -16,7 +16,8 @@ ONE recorded DB path; custom folders same set, count not lower),
 2 box-healthy (updater rc0, gateway/CC health 200 when supplied, channels
 connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
 agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
-live; non-shipped before agents still exist), 4 idempotent (pass1/pass2
+live; non-shipped before agents still exist unless R2/R1-retired with
+archived evidence (R2-RETIRED accepted)), 4 idempotent (pass1/pass2
 hash sets equal). Everything else WARN. Unreadable = WARN naming it.
 Last line: READY-CHECK: READY (exit 0) | NOT READY (<k> failures) (exit 1).
 Snapshot holds digests/ids/counts only -- no credentials, env, keys, DB rows.
@@ -94,6 +95,24 @@ def kept_of(root):
     try: d = load(root / "workspace" / ".core-company-convert.receipt.json")
     except (OSError, ValueError): return {}, "converter receipt unread"
     return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id")} if isinstance(d, dict) else {}), None
+def r2_retired_of(root):
+    # R2 retire-agent.py evidence: agents-retired/<id>/retire-receipt.json.
+    # R1 folder-move evidence: workspace/.agents-retired-folders.receipt.json
+    # moved[] rows whose archived destination folder is present.
+    out = set()
+    base = root / "agents-retired"
+    try: names = [e.name for e in os.scandir(base) if e.is_dir(follow_symlinks=False)]
+    except OSError: names = []
+    for n in names:
+        if (base / n / "retire-receipt.json").is_file(): out.add(n.lower())
+    try: d = load(root / "workspace" / ".agents-retired-folders.receipt.json")
+    except (OSError, ValueError): d = {}
+    for r in (d.get("moved") or []) if isinstance(d, dict) else []:
+        if not isinstance(r, dict) or not r.get("id"): continue
+        dests = [Path(str(r["to"]))] if r.get("to") else []
+        dests.append(base / str(r["id"]))
+        if any(p.is_dir() for p in dests): out.add(str(r["id"]).lower())
+    return out
 def folder_key(name):
     # Mirror core-company-convert.py _folder_key (line 639): strip dept decor.
     return re.sub(r"-{2,}", "-", re.sub(r"^dept[-_]|[-_]dept$", "", str(name or "").strip().lower()).replace("_", "-")).strip("-")
@@ -462,12 +481,15 @@ def verify(a):
     if miss_heads and table is not None: fails.append("3 counts: department heads missing: %s" % ", ".join(miss_heads[:6]))
     bad = [o for l, o in live_low.items() if l in specs and l not in heads and l not in kept and l != "dept-general-task"]
     if table is not None and bad: fails.append("3 counts: shipped specialty agents still live: %s" % ", ".join(sorted(bad)[:6]))
-    gone = []
+    retired = r2_retired_of(root)
+    gone, accepted = [], 0
     for aid in before.get("live_agents") or []:
         l = str(aid).lower()
         if l in ("main",) or l in dept_heads or l in kept or l in specs: continue
         if l.startswith("dept-") and norm(l[5:]) in spec_names: continue
+        if l in retired and l not in live_low: accepted += 1; continue
         if l not in live_low: gone.append(str(aid))
+    if accepted: print("R2-RETIRED accepted: %d" % accepted)
     if gone: fails.append("3 counts: non-shipped agents gone: %s" % ", ".join(sorted(gone)[:6]))
     # 4 idempotent
     if a.pass1 and a.pass2:
