@@ -2974,14 +2974,32 @@ def _pending_retention_sweep(box):
 
 
 def _sweep_failed(box, action, detail):
+    # W3: merge into the existing receipt, never replace it. The old 4-key
+    # rewrite dropped moved_this_run/sweep/migrated_carry/...; the sweep
+    # re-read then rebuilt cumulative moved from the wiped file and lost
+    # the certificate. Update-in-place by identity (action+detail+second).
     prev = _json(Path(box.retired_receipt))
     rows = list(prev.get("sweep_failed") or []) if isinstance(prev.get("sweep_failed"), list) else []
-    rows.append({"stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                 "action": action, "detail": str(detail)[:500]})
-    _write_json(Path(box.retired_receipt), {
-        "version": 1, "stamp": prev.get("stamp"),
-        "moved": prev.get("moved") or [],
-        "sweep_failed": rows[-50:]}, sort_keys=True)
+    row = {"stamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "action": action, "detail": str(detail)[:500]}
+    if row not in rows:
+        rows.append(row)
+    prev["version"] = 1
+    prev["sweep_failed"] = rows[-50:]
+    _write_json(Path(box.retired_receipt), prev, sort_keys=True)
+
+
+def _dedupe_rows(rows, key):
+    """First-wins dedupe by identity key; non-dict/blank-key rows kept once."""
+    seen, out = set(), []
+    for r in rows or []:
+        k = key(r) if isinstance(r, dict) else None
+        if k:
+            if k in seen:
+                continue
+            seen.add(k)
+        out.append(r)
+    return out
 
 
 def _sweep_retired_folders(box, receipt=None, now=None):
@@ -3067,9 +3085,11 @@ def _sweep_retired_folders(box, receipt=None, now=None):
     if entries or deleted:
         prev = _json(Path(box.retired_receipt))
         gone = {d["id"] for d in deleted}
-        cum_moved = [r for r in (prev.get("moved") or [])
-                     if isinstance(r, dict) and r.get("id") and str(r.get("id")) not in gone
-                     and Path(str(r.get("to") or "")).is_dir()]
+        cum_moved = _dedupe_rows(
+            [r for r in (prev.get("moved") or [])
+             if isinstance(r, dict) and r.get("id") and str(r.get("id")) not in gone
+             and Path(str(r.get("to") or "")).is_dir()],
+            lambda r: str(r.get("id")))
         prev_sweep = prev.get("sweep") if isinstance(prev.get("sweep"), dict) else {}
         cum_deleted = [d for d in (prev_sweep.get("deleted") or []) if isinstance(d, dict)]
         have = {str(d.get("id")) for d in cum_deleted}
@@ -3172,9 +3192,11 @@ def _catchup_retired_folders(box, receipt=None):
     _prev = _json(Path(box.retired_receipt))
     # Re-read AFTER the sweep above: swept folders are gone and must drop
     # out of the cumulative moved list (do not resurrect via undo).
-    _cumulative = [r for r in (_prev.get("moved") or [])
-                   if isinstance(r, dict) and r.get("id")
-                   and Path(str(r.get("to") or "")).is_dir()]
+    _cumulative = _dedupe_rows(
+        [r for r in (_prev.get("moved") or [])
+         if isinstance(r, dict) and r.get("id")
+         and Path(str(r.get("to") or "")).is_dir()],
+        lambda r: str(r.get("id")))
     _sweep_prev = _prev.get("sweep") if isinstance(_prev.get("sweep"), dict) else {}
     _known = {str(r.get("id")) for r in _cumulative}
     _cumulative += [r for r in moved if str(r["id"]) not in _known]
@@ -3189,9 +3211,14 @@ def _catchup_retired_folders(box, receipt=None):
                                   "kept_this_run": [], "warnings_this_run": [],
                                   "retention_seconds": RETIRED_RETENTION_SECONDS},
         "sweep_failed": _prev.get("sweep_failed") or [],
-        "removed_dangling_symlinks": (list(_prev_links) + removed_links),
+        "removed_dangling_symlinks": _dedupe_rows(
+            list(_prev_links) + removed_links,
+            lambda r: (str(r.get("link") or ""), str(r.get("target") or ""))),
         "removed_dangling_symlinks_this_run": removed_links,
-        "migrated_carry": (list(_prev.get("migrated_carry") or []) + migrated_carry),
+        "migrated_carry": _dedupe_rows(
+            list(_prev.get("migrated_carry") or []) + migrated_carry,
+            lambda r: (str(r.get("src") or ""), str(r.get("dst") or ""),
+                       str(r.get("sha256") or ""))),
         "migrated_carry_this_run": migrated_carry,
         "left_unshaped": left,
         "left_shaped_not_retired": skipped,

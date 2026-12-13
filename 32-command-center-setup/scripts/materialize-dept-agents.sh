@@ -445,7 +445,7 @@ SHIPPED_TITLES = {
     "OpenClaw Maintenance Lead", "General Counsel",
     "Head of Social Media", "Head of Paid Advertising",
     "Head of Software Development / Engineering",
-    "Master Orchestrator (CEO Agent)",
+    "CEO / Master Orchestrator", "Master Orchestrator (CEO Agent)",
 }
 
 # Slugs main shipped with a PRETTY_NAMES table title. For these slugs main
@@ -471,6 +471,13 @@ def pretty_name(slug: str) -> str:
     # FIX-A6: "Head Of <Department>" for the ten departments, General, and
     # any shipped specialty folder (its head's department). Client-custom
     # folders keep their own words as the label.
+    # Trevor D1 correction: the CEO department has NO "Head Of" prefix --
+    # department and head are both exactly "CEO / Master Orchestrator".
+    # (This is also the D2 duplicate source: master-orchestrator maps home
+    # to leadership-planning, so it used to get "Head Of Leadership &
+    # Planning", the same name as dept-leadership-planning itself.)
+    if slug in ("master-orchestrator", "ceo", "dept-ceo"):
+        return "CEO / Master Orchestrator"
     home = SPECIALTY_HOME.get(slug, slug)
     if home in TEN_LABELS:
         return "Head Of " + TEN_LABELS[home]

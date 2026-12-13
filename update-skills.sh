@@ -3287,13 +3287,13 @@ except Exception:
     printf '%s|%s' "$_m" "$_o"
   }
 
-  # _lsc_write_copy SRC DEST MODE OWNER -> atomically copy SRC's bytes to DEST
+  # _lsc_write_copy SRC DEST MODE OWNER [SRC_SHA256] -> atomically copy SRC's bytes to DEST
   # (same-directory temp file + rename, so a mid-write crash can never leave
   # DEST truncated), apply MODE/OWNER if given, then verify by hash. Prints
   # "OK" on a verified match, "FAIL" otherwise. Every step is guarded so this
   # never raises under `set -euo pipefail`.
   _lsc_write_copy() {
-    local _src="$1" _dest="$2" _mode="$3" _owner="$4"
+    local _src="$1" _dest="$2" _mode="$3" _owner="$4" _srchash="${5:-}"
     local _tmp="$_dest.tmp-unify-$$"
     if ! cp -f "$_src" "$_tmp" 2>/dev/null; then
       echo "FAIL"; return 0
@@ -3306,7 +3306,10 @@ except Exception:
       rm -f "$_tmp" 2>/dev/null
       echo "FAIL"; return 0
     fi
-    local _srchash="$(_lsc_sha256 "$_src")"
+    # W4: callers pass the already-precomputed canonical digest (CANON_HASH_*)
+    # as $5; hash SRC only when none was supplied. A stale/mismatched digest
+    # still fails the verify below, exactly as a fresh hash mismatch did.
+    [ -n "$_srchash" ] || _srchash="$(_lsc_sha256 "$_src")"
     if [ -n "$_tmphash" ] && [ "$_tmphash" = "$_srchash" ]; then
       echo "OK"
     else
@@ -3815,7 +3818,7 @@ PYEOF
         MODE_OWNER="$(_lsc_mode_owner "$TARGET")"   # no real prior file to inherit mode from -- mirror canonical's own
         local M_MODE="${MODE_OWNER%%|*}" M_OWNER="${MODE_OWNER#*|}"
         rm -f "$LINKPATH" 2>/dev/null
-        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER")" = "OK" ]; then
+        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER" "$TARGET_HASH")" = "OK" ]; then
           echo "  [link-shared] MIGRATE (symlink -> copy) $LINKPATH (was -> $CUR)"
           MIGRATED=$((MIGRATED + 1))
         else
@@ -3860,7 +3863,7 @@ PYEOF
         local MODE_OWNER
         MODE_OWNER="$(_lsc_mode_owner "$LINKPATH")"
         local M_MODE="${MODE_OWNER%%|*}" M_OWNER="${MODE_OWNER#*|}"
-        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER")" = "OK" ]; then
+        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER" "$TARGET_HASH")" = "OK" ]; then
           echo "  [link-shared] COPY $LINKPATH <- $TARGET (canonical)"
           COPIED=$((COPIED + 1))
         else
@@ -3877,7 +3880,7 @@ PYEOF
           local CMO CM_MODE CM_OWNER
           CMO="$(_lsc_mode_owner "$TARGET")"
           CM_MODE="${CMO%%|*}"; CM_OWNER="${CMO#*|}"
-          if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$CM_MODE" "$CM_OWNER")" = "OK" ]; then
+          if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$CM_MODE" "$CM_OWNER" "$TARGET_HASH")" = "OK" ]; then
             echo "  [link-shared] CREATE $LINKPATH <- $TARGET (registered agent had none)"
             CREATED=$((CREATED + 1))
           else
@@ -8336,7 +8339,24 @@ _oc_proof_snapshot_before_convert() {
   _rc=0
   OC_CONFIG="$_root" python3 -I "$_py" snapshot --out "$_out" >>"${LOG_FILE:-/dev/null}" 2>&1 || _rc=$?
   [ "$_rc" -eq 0 ] || return 1
-  _oc_proof_valid "$_out"
+  _oc_proof_valid "$_out" || return 1
+  # W3: bound updater-before-* accumulation. Untagged runs stamp a new file
+  # every run and nothing pruned them (tagged runs reuse one file). Keep
+  # newest 3 updater snapshots BY NAME (lexical = chronological for the
+  # timestamp form; a roll tag sorts by tag, never deleted mid-roll because
+  # this file is the newest write). Roll-owned consolidation-before-* and
+  # consolidation-proof-* are never touched. Best-effort, never fails.
+  if [ -d "$_dir" ]; then
+    _snap_keep=0
+    while IFS= read -r -d '' _snap; do
+      _snap_keep=$((_snap_keep + 1))
+      [ "$_snap_keep" -le 3 ] && continue
+      [ "$_snap" = "$_out" ] && continue
+      rm -f -- "$_snap" 2>/dev/null || true
+      echo "  [proof-snapshot] pruned stale updater snapshot $_snap (keep newest 3)"
+    done < <(find "$_dir" -mindepth 1 -maxdepth 1 -type f -name 'updater-before-*.json' -print0 2>/dev/null | LC_ALL=C sort -rz)
+  fi
+  return 0
 }
 oc_convert_core_company() {
   local step="${1:-convert}" mode py cand out rc=0 word phase
@@ -15371,6 +15391,41 @@ PYEOF
     }
     #=== END WEEKLY-CRON-MESSAGE-REFRESH-V1 ===
 
+    # W3: collapse pre-existing duplicate weekly-onboarding-update jobs.
+    # Command path (oc_box_update_cron_ensure) already removes leftovers; this
+    # agent-prompt fallback kept every copy forever and each fired (Monique:
+    # x2). Keep first id (the refresh target below), rm extras BY ID (`cron
+    # delete --name` does not exist on current CLIs). Best-effort: failures
+    # warn and retry next run; the kept job is never touched. $1 = cron list
+    # --json text (may be empty/unparseable -> no-op, never guesses).
+    _wou_collapse_duplicate_weekly_crons() {
+      local _raw="${1:-}" _dup_ids="" _dup_id=""
+      [ -n "$_raw" ] || return 0
+      command -v python3 >/dev/null 2>&1 || return 0
+      command -v openclaw >/dev/null 2>&1 || return 0
+      _dup_ids=$(OC_CRON_JSON="$_raw" python3 - <<'PYEOF' 2>/dev/null || true
+import json, os
+raw = os.environ.get('OC_CRON_JSON', '')
+try:
+    data = json.loads(raw)
+except Exception:
+    raise SystemExit(0)
+jobs = data if isinstance(data, list) else data.get('jobs', [])
+ids = [str(j.get('id')) for j in jobs if isinstance(j, dict) and j.get('name') == 'weekly-onboarding-update' and j.get('id')]
+print(" ".join(ids[1:]))
+PYEOF
+)
+      for _dup_id in ${_dup_ids:-}; do
+        [ -n "$_dup_id" ] || continue
+        if openclaw cron rm "$_dup_id" >/dev/null 2>&1; then
+          echo "  [weekly-cron] removed duplicate weekly-onboarding-update job $_dup_id (kept first)"
+        else
+          echo "  [weekly-cron] WARN could not remove duplicate weekly-onboarding-update job $_dup_id — will retry next run"
+        fi
+      done
+      return 0
+    }
+
     # CRON REWRITE MIGRATION (fix/existing-box-cron-rewrite v14.19.1):
     # Boxes provisioned BEFORE the silent-cron fix (v14.10.2) carry the OLD
     # weekly-onboarding-update cron wired with --announce --channel telegram
@@ -15410,6 +15465,7 @@ PYEOF
         # Fall through to creation block below (cron is now absent)
       else
         echo "  ✓ Sunday weekly update-check cron already installed (SILENT — no client auto-announce)"
+        _wou_collapse_duplicate_weekly_crons "${_OC_RAW_JSON:-}"
         # Refresh the stored message from the CURRENT cron-prompt.txt so a RULE
         # change in the repo actually reaches a box whose cron already exists --
         # see refresh_weekly_cron_message above; this branch used to be a
