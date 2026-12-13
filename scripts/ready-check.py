@@ -556,7 +556,7 @@ def verify(a):
 # ponytail: line-shape detector over gateway.log model-fetch responses only;
 # upgrade = structured provider-health probe when gateway exposes one.
 _PH_FETCH = re.compile(r"\[model-fetch\].*?provider=(\S+).*?model=(\S+).*?status=(\d{3})")
-_PH_TS = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+_PH_TS = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)")
 _PH_WINDOW = 7 * 86400
 _PH_MIN = 3
 _QUOTA_WORDS = ("insufficient_quota", "quota exceeded", "quota_exceeded", "exceeded your current quota", "billing")
@@ -572,7 +572,14 @@ def _ph_class(status, line):
 def _ph_epoch(s):
     try:
         import calendar as _cal
-        return _cal.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%S"))
+        m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$", s or "")
+        if not m: return None
+        t = _cal.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S"))
+        off = m.group(2)
+        if off and off != "Z":
+            sign = 1 if off[0] == "+" else -1
+            t -= sign * (int(off[1:3]) * 3600 + int(off[4:6]) * 60)
+        return t
     except (ValueError, OverflowError):
         return None
 def scan_provider_health(text, now=None):

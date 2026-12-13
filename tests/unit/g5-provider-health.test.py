@@ -21,7 +21,8 @@ NOW = 1765500000  # fixed "now" for window math (2025-12-11T00:00Z-ish)
 DAY = 86400
 
 def line(provider, model, status, fetch_ts, extra=""):
-    iso = __import__("time").strftime("%Y-%m-%dT%H:%M:%S+00:00", __import__("time").gmtime(fetch_ts))
+    # real logs carry local offset + millis: 2026-12-11T00:05:42.636-05:00
+    iso = __import__("time").strftime("%Y-%m-%dT%H:%M:%S.636-05:00", __import__("time").gmtime(fetch_ts - 5 * 3600))
     return ("%s [provider-transport-fetch] [model-fetch] response provider=%s api=openai-completions "
             "model=%s status=%s elapsedMs=100 dispatcher=new %s\n" % (iso, provider, model, status, extra))
 
