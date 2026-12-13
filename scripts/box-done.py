@@ -78,10 +78,17 @@ STATUS_RE = re.compile(
     r"core-convert: STATUS=(?P<word>[a-z-]+) live=(?P<live>\d+) expected=(?P<expected>\d+)"
     r" added=(?P<added>\d+) retired=(?P<retired>\d+) kept=(?P<kept>\d+) reason=(?P<reason>.*)")
 TIMEOUT = 600
+VERSION = 2  # Z07: versioned result; missing evidence fails closed
 
 
-def emit(verdict, slug, reasons, word=None, live=None, expected=None, as_json=False):
-    word_text = word or "unknown"
+def emit(verdict, slug, reasons, word=None, live=None, expected=None, as_json=False,
+         result=None):
+    """Print the verdict line (unchanged contract) and, with --json, ONE
+    versioned result. Z07/B1: chart, receipt and ledger read this object
+    instead of re-deriving the verdict from the line. `result` carries the
+    extra contract keys (client, attempt, pins, scope, evidence, checks,
+    pending_work) built by decide(); its verdict/reasons always come from here
+    so the line and the JSON can never disagree."""
     if verdict == "DONE":
         line = "BOX-DONE %s: DONE" % slug
     elif verdict == "UNREAD":
@@ -89,9 +96,16 @@ def emit(verdict, slug, reasons, word=None, live=None, expected=None, as_json=Fa
     else:
         line = "BOX-DONE %s: NOT DONE (%s)" % (slug, "; ".join(reasons))
     if as_json:
-        print(json.dumps({"slug": slug, "verdict": verdict, "word": word,
-                          "live": live, "expected": expected,
-                          "reasons": reasons, "line": line}, indent=2, sort_keys=True))
+        doc = {"tool": "box-done", "version": VERSION, "mode": "decide",
+               "slug": slug, "verdict": verdict, "word": word,
+               "live": live, "expected": expected,
+               "reasons": reasons, "line": line,
+               "checks": [{"id": i + 1, "reason": r} for i, r in enumerate(reasons)],
+               "pending_work": [] if verdict == "DONE" else list(reasons),
+               "client": "", "attempt": "", "pins": {}, "scope": {}, "evidence": {}}
+        if isinstance(result, dict):
+            doc.update(result)
+        print(json.dumps(doc, indent=2, sort_keys=True))
     print(line)
     return {"DONE": 0, "NOT DONE": 1, "UNREAD": 2}[verdict]
 
@@ -111,19 +125,27 @@ def read_state(root):
 
 
 def run_converter(root):
-    """(stdout_text, None) or (None, unread_reason)."""
+    """(stdout_text, unread_reason, rc). Unread only when no word can be read."""
     if not CONVERT.is_file():
-        return None, "the converter is not in this checkout (%s)" % CONVERT
+        return None, "the converter is not in this checkout (%s)" % CONVERT, None
     try:
         proc = subprocess.run([sys.executable, "-I", str(CONVERT), "--root", str(root),
                                "--status", "--json"],
                               capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        return None, "the converter did not answer within %d seconds" % TIMEOUT
+        return None, "the converter did not answer within %d seconds" % TIMEOUT, None
     out = proc.stdout or ""
+    # Z07/B2: blank output at rc 0 is not evidence, and neither is a nonzero
+    # child. A nonzero exit WITH a readable STATUS= line keeps its own word
+    # (that is an existing specific diagnostic - e.g. STATUS=divergent when
+    # the roster proves nothing); decide() then refuses DONE on the rc. A
+    # nonzero exit with no line at all is UNREAD, never a word.
+    if not out.strip():
+        return None, "the converter printed nothing (rc=%s, blank output)" % proc.returncode, proc.returncode
     if not STATUS_RE.search(out):
-        return None, "the converter printed no core-convert STATUS= line"
-    return out, None
+        return None, ("the converter printed no core-convert STATUS= line (rc=%s)"
+                      % proc.returncode), proc.returncode
+    return out, None, proc.returncode
 
 
 def _in_roll_window(path, roll_id):
@@ -293,7 +315,7 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
     if not roll_id:
         roll_id = ROLL_ID_ENV or ""
     state, state_problem = read_state(root)
-    out, unread = run_converter(root)
+    out, unread, conv_rc = run_converter(root)
     if unread:
         return emit("UNREAD", slug, [unread], as_json=as_json)
 
@@ -304,6 +326,19 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
     live = int(match.group("live"))
     expected = int(match.group("expected"))
     reason = (match.group("reason") or "-").strip()
+    result = {"client": os.environ.get("FCR_BD_CLIENT") or "",
+              "attempt": roll_id,
+              "pins": {"onboarding_sha": os.environ.get("FCR_BD_ONBOARDING_SHA") or ""},
+              "scope": {"root": str(root), "slug": slug,
+                        "proof_output": str(proof_output or PROOF_OUTPUT_ENV or ""),
+                        "updater_receipt": str(updater_receipt or UPDATER_RECEIPT_ENV or "")},
+              "evidence": {"converter_rc": conv_rc, "word": word,
+                           "live": live, "expected": expected}}
+    # Z07/B2: a nonzero child can never produce DONE, whatever word it printed.
+    if conv_rc not in (0, None) and word == "consolidated":
+        return emit("NOT DONE", slug,
+                    ["converter exited rc=%s on a consolidated word (nonzero child cannot be DONE)" % conv_rc],
+                    word=word, live=live, expected=expected, as_json=as_json, result=result)
 
     if word == "consolidated":
         problems = []
@@ -369,11 +404,28 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
             return emit("NOT DONE", slug,
                         ["the interview is complete but the converter says not applicable (%s)"
                          % (reason or "no reason")], word=word, as_json=as_json)
+        # Z07/B3: not-applicable is an OPTIONAL absence of the whole
+        # consolidation, so it needs a recorded reason. The old code accepted
+        # any non-True value, including an absent key, so a build-state file
+        # without the field read DONE with nothing recorded anywhere.
+        if state.get("interviewComplete") is not False and not reason_or_none(reason):
+            return emit("NOT DONE", slug,
+                        ["not applicable with no recorded reason and interviewComplete "
+                         "not explicitly false (optional absence unproven)"],
+                        word=word, as_json=as_json)
+        if reason_or_none(reason):
+            print("OPTIONAL-ABSENT consolidation: %s" % reason.strip())
         return emit("DONE", slug, [], word=word, live=live, expected=expected,
-                    as_json=as_json)
+                    as_json=as_json, result=result)
 
     return emit("NOT DONE", slug, ["converter status %s (%s)" % (word, reason or "no reason")],
-                word=word, live=live, expected=expected, as_json=as_json)
+                word=word, live=live, expected=expected, as_json=as_json, result=result)
+
+
+def reason_or_none(reason):
+    """A converter reason word, or None when it records nothing."""
+    r = str(reason or "").strip()
+    return r if r and r not in ("-", "?", "none") else None
 
 
 def main(argv=None):
