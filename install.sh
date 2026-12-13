@@ -1663,9 +1663,11 @@ looks_like_real_key() {
                 # sk-<hex32> (DeepSeek mirrors OpenAI's older format)
                 if printf '%s' "$val" | grep -qE '^sk-[a-f0-9]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
-            OLLAMA_API_KEY)
-                # Ollama Cloud tokens are typically long alphanumeric, no fixed prefix
-                if printf '%s' "$val" | grep -qE '^[A-Za-z0-9]{32,}$'; then
+            OLLAMA_API_KEY|OLLAMA_CLOUD_API_KEY)
+                # Ollama Cloud tokens are long alphanumeric/-/_ strings, no fixed prefix.
+                # Keep byte-identical to the embedded-python PROVIDER_REGEX and
+                # shared-utils/secret_helper.py _PROVIDER_SHAPE (parity test).
+                if printf '%s' "$val" | grep -qE '^[A-Za-z0-9_-]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
             KIE_API_KEY)
                 # KIE.ai tokens — verify shape varies; accept 24+ alphanumeric
@@ -8558,9 +8560,22 @@ oc_ghl_mcp_scan() {
             # (the delivery gate forbids a caller, not a recognition).
             _lf_name="${_lf##*/}"
             case "$_lf_name" in
-                *autostart*|*pin-digest*)
+                *autostart*)
                     grep -qE 'START_REFUSED_RETIRED|RETIRED_VERIFIED_OFF' "$_lf" 2>/dev/null && continue
-                    case "$_lf_name" in *pin-digest*) continue ;; esac
+                    ;;
+                *pin-digest*)
+                    # Judge by content, not name: exempt only when the file
+                    # carries the delivered digest-primitive markers AND has
+                    # no start path. The delivered ghl-mcp-pin-digest.sh has
+                    # zero launchctl/pm2/systemd/openclaw/curl/exec lines and
+                    # never names the retired service; a renamed starter
+                    # (launchctl start / pm2 start ...) must still flag.
+                    if grep -q 'ghl-mcp-pin-v2' "$_lf" 2>/dev/null \
+                        && grep -q 'canonical SELF-INVALIDATING VETTING DIGEST primitive' "$_lf" 2>/dev/null \
+                        && ! grep -qE 'launchctl[[:space:]]+(start|bootstrap|load|kickstart)|pm2[[:space:]]+(start|restart|resurrect)|systemctl[[:space:]]+(start|restart|enable)|openclaw[[:space:]]+(cron[[:space:]]+add|mcp[[:space:]]+(set|add))|ghl-community-mcp' "$_lf" 2>/dev/null \
+                        && ! grep -qE '^[[:space:]]*(exec|eval)[[:space:]]+[^#]*ghl' "$_lf" 2>/dev/null; then
+                        continue
+                    fi
                     ;;
             esac
             OC_GHL_MCP_V_LAUNCHER=present
