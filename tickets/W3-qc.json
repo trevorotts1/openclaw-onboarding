@@ -1,0 +1,77 @@
+{
+  "schema": "canary-fixes-unit-qc-v1",
+  "workflow_id": "W3",
+  "role": "independent-qc",
+  "verifier_model": "deepseek-chain[1m]",
+  "builder_model": "deepseek-chain[1m]",
+  "verdict": "PASS",
+  "repo": "trevorotts1/openclaw-onboarding",
+  "pr": 4518,
+  "branch": "canary-fixes/lanes/w3-dedupe",
+  "base_sha": "bdeb7565a33c92092c54bd7c06645b9cce3724cf",
+  "commit_checked": "c58f504894115ee6f15c47dc9b001686f0e28a20",
+  "worktree": "/Volumes/mac mini m4/Downloads/git trees and automations/claude-nine/git-trees/w3-scratch/w3-dedupe",
+  "verified_at": "2026-12-13",
+  "builder_claim_audit": {
+    "remote_branch_head_matches_builder_commit": true,
+    "head_oid_confirmed": "c58f5048 via gh pr view + local git log; baseRefOid bdeb7565 confirmed",
+    "diff_claim": "git diff --stat origin/main...HEAD = 8 files, +302 -18; matches diffstat and gh pr files exactly (8 paths, same counts); confirmed independently",
+    "claim_marker": "claims/canary-fixes/w3-dedupe present as empty add (0 bytes); matches lane claim convention",
+    "no_dec8_paths": "git diff origin/main...HEAD | grep -c dec8 = 0; nothing from dec8-fixes lane touched",
+    "no_secret_printed": "no secret file read or printed during this QC"
+  },
+  "audit_table_spot_checks": [
+    {"claim": "cron command path deduped oc_box_update_cron_ensure", "result": "CONFIRMED", "evidence": "shared-utils/cron-lib.sh:334-395 oc_box_update_cron_ensure keeps first good id and _oc_box_update_rm_ids removes leftovers; cron name OC_BOX_UPDATE_CRON_NAME=weekly-onboarding-update at cron-lib.sh:275"},
+    {"claim": "agent-prompt fallback not deduped before this fix", "result": "CONFIRMED", "evidence": "base update-skills.sh only refreshed first job via _WOU_JOB_ID; new _wou_collapse_duplicate_weekly_crons call at head update-skills.sh:15465 removes ids[1:] by id; base extraction returns 'function not found' (base test FAIL)"},
+    {"claim": "snapshots updater-before unbounded, roll files untouched", "result": "CONFIRMED", "evidence": "update-skills.sh:8339-8356 prune of updater-before-*.json to newest 3, find -print0 | LC_ALL=C sort -rz; consolidation-before-* / consolidation-proof-* never matched; base W3a left=6 FAIL, head left=3 PASS"},
+    {"claim": "_sweep_failed 4-key rewrite wiped moved_this_run/sweep/carry/undo/note", "result": "CONFIRMED", "evidence": "base core-company-convert.py wrote exactly {version,stamp,moved,sweep_failed}; base python test FAIL with moved_this_run None; head merges into prev dict and reruns identical (dedupe by identical row)"},
+    {"claim": "migrated/links blind append", "result": "CONFIRMED", "evidence": "head _dedupe_rows by (link,target) and (src,dst,sha256) at core-company-convert.py:3178-3186; base test seeded [x]*2 rows duplicated"},
+    {"claim": "snapshot prune space-safe", "result": "CONFIRMED", "evidence": "find -print0 + read -r -d '' + rm -f -- ; no word-splitting on paths"},
+    {"claim": "cron rm by id not by name (CLI has no delete --name)", "result": "CONFIRMED", "evidence": "openclaw cron rm --help 2026.12.8 shows rm|remove <id> only; openclaw cron delete resolves to same rm command; code uses cron rm <id>"},
+    {"claim": "parity marker / .bak left alone (not in this lane)", "result": "CONFIRMED", "evidence": "git diff origin/main...HEAD grep -ci parity = 0; grep -c '.bak' = 0"},
+    {"claim": "retention-scoped deletion only", "result": "CONFIRMED", "evidence": "only deletions: updater-before-*.json beyond newest 3 (updater-owned proof snapshots, not user data), duplicate cron rows (ids[1:], first kept), receipt duplicate rows (in-place merge). Tests' rm -rf only $T mktemp dirs, pre-existing pattern at base lines 19/124/164"}
+  ],
+  "test_results": {
+    "summary": "all 3 new/updated suites PASS at head, FAIL at base where the builder claimed; 9 fixture-dependent neighbor suites re-run PASS (no regression)",
+    "suites": [
+      {"file": "tests/unit/w3-stale-duplicate-cleanup.test.sh", "head": "PASS (3/3: W3a/W3b/W3c)", "base": "FAIL rc=1 'extraction: _wou_collapse_duplicate_weekly_crons not found in update-skills.sh' (US_OVERRIDE=/tmp base copy)"},
+      {"file": "tests/unit/final-bc1-proof-snapshot.test.sh", "head": "PASS (all, incl. W3a 3 left / W3b 3 left; roll files untouched)", "base": "FAIL W3a updater-left=6, W3b left=7"},
+      {"file": "23-ai-workforce-blueprint/scripts/test_r1_retired_folders.py", "head": "OK 14 tests (single W3 test re-run 3x, stable ~2.5s)", "base": "FAIL 1, moved_this_run None != [{'id':'dept-video'}] plus duplicated sweep_failed rows"}
+    ],
+    "rerun_twice_single": "W3b rerun converges (1 cron, 3 snapshots); python rerun-3 moves_this_run [] and moved ids unique",
+    "neighbor_suites_repass": [
+      "closeout-resume-exhausted-silent-d25.test.sh rc=0 14/0",
+      "cron-announce-fail-closed.test.sh rc=0 12/0",
+      "real-estate-industry-gate.test.sh rc=0",
+      "closeout-resume-cron-routing.test.sh rc=0",
+      "skill6-maintenance-installers-all-run.test.sh rc=0 53/0",
+      "weekly-cron-message-refresh.test.sh rc=0 31/0",
+      "closeout-watchdog-stuck-classes.test.sh rc=0",
+      "standard-first-cron-awareness.test.sh rc=0",
+      "memory-guard.test.sh rc=0 44/0"
+    ]
+  },
+  "data_loss_review": {
+    "verdict": "no new data-loss paths",
+    "notes": [
+      "_sweep_failed now writes prev dict (preserves all keys); atomic _write_json unchanged; no field dropped",
+      "_dedupe_rows keeps first occurrence and only collapses rows with a non-blank identity key; non-dicts kept",
+      "_oc_proof_snapshot_before_convert prunes only updater-before-*.json, never the just-written _out (explicit equality skip), never consolidation-* roll names",
+      "_wou_collapse_duplicate_weekly_crons keeps first job (the refresh target), removes extras by id, empty/garbage input no-op, never touches other job names (W3c proves)"
+    ]
+  },
+  "pr_state": {
+    "mergeable": "MERGEABLE",
+    "merge_state": "BLOCKED",
+    "blocking_checks": [
+      "G2 — every v11+ annotated tag must have a CHANGELOG entry: FAIL v28.0.3 — NOT caused by this PR: base origin/main (bdeb7565) also has version=v28.0.3 with no v28.0.3 CHANGELOG header; the same Version consistency run on main (49117440500, 2026-12-13) fails G2 and G1",
+      "G2-EXT: FAIL v28.0.3 — same pre-existing main condition; G2-EXT also lists pre-v11 backlog (v0.1.19-21 etc.)"
+    ],
+    "pr_specific_checks": "guards (updater-installer, box-safety, agent-runtime, skills, command-center-workforce), QC static invariants, G3, bump-version --check, G1b all PASS"
+  },
+  "not_verified": [
+    "Live fleet effect (real Monique duplicate cron removal, real box snapshot pruning) — unit fixtures only, by design",
+    "G2/G2-EXT will remain red until the merge train cuts the v28.0.3 CHANGELOG entry (main-side release step, outside this lane's scope)"
+  ],
+  "verdict_basis": "All builder audit claims spot-checked true against code; 3 targeted tests PASS head / FAIL base as claimed; rerun-twice converges; 9 neighbor suites repass; no data-loss path introduced; no secret printed; no dec8-fixes files. Only red checks are the pre-existing main-side v28.0.3 CHANGELOG gap, identical on base."
+}
