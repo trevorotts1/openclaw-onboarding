@@ -61,7 +61,8 @@ def build(root: Path):
 
 class _OK(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        # D01: only the single-suffix /healthz answers 200; a doubled suffix 404s.
+        self.send_response(200 if self.path == "/healthz" else 404); self.end_headers(); self.wfile.write(b"ok")
     def log_message(self, *a): pass
 
 class ReadyCheck(unittest.TestCase):
@@ -171,6 +172,7 @@ class ReadyCheck(unittest.TestCase):
         dst = self.root / "agents-retired/dept-video/memory"
         dst.mkdir(parents=True)
         shutil.move(str(src), str(dst / "MEMORY.md"))
+        (self.root / "agents-retired/dept-video/retire-receipt.json").write_text(json.dumps({"agentId": "dept-video"}))
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out)
         self.assertIn("SAFE-ARCHIVED: 1", out)
@@ -433,6 +435,7 @@ class ReadyCheck(unittest.TestCase):
         src = self.root / "workspace/departments/marketing-growth/memory/MEMORY.md"
         dst = self.root / "agents-retired/dept-archive/memory"; dst.mkdir(parents=True)
         shutil.move(str(src), str(dst / "MEMORY.md"))
+        (self.root / "agents-retired/dept-archive/retire-receipt.json").write_text(json.dumps({"agentId": "dept-archive"}))
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out); self.assertIn("SAFE-ARCHIVED: 1", out)
         (dst / "MEMORY.md").unlink()
@@ -521,5 +524,84 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(res["verdict"], "NOT READY")
         self.assertTrue(any("data-safe" in x for x in res["reasons"]))
         self.assertEqual(res["reasons"], res["pending_work"])
+
+
+    # --- correction closures D01-D12 ---
+    def test_d01_gateway_single_healthz_suffix(self):
+        # URL already ending /healthz must not be probed as /healthz/healthz.
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("gateway health 404", out)
+
+    def test_d03_snapshot_without_roll_id_rejects_other_roll_passes(self):
+        p0 = self.tmp / "noroll-snap.json"
+        rc, out = self.run_tool("snapshot", "--out", str(p0), "--root", str(self.root))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(p0.read_text()).get("roll_id"), "", "precondition: empty roll_id")
+        po1 = self.tmp / "other1.json"; po2 = self.tmp / "other2.json"
+        for pp in (po1, po2):
+            rc, out = self.run_tool("snapshot", "--out", str(pp), "--root", str(self.root), "--roll-id", "roll-OTHER")
+            self.assertEqual(rc, 0, out)
+        rc, out = self.verify(p0, "--pass1", str(po1), "--pass2", str(po2))
+        self.assertEqual(rc, 1, out); self.assertIn("wrong schema or attempt", out)
+
+    def test_d04_unreadable_receipt_at_snapshot_fails_retained(self):
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")
+        before = self.snap("before.json")
+        self.assertFalse(json.loads(before.read_text()).get("receipt_readable"))
+        self.retire_live("dept-presentations", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("converter receipt unreadable at snapshot", out)
+
+    def test_d05_lost_job_and_binding_fails(self):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["cron"] = {"jobs": [{"name": "job-a", "agentId": "main"}, {"name": "job-b", "agentId": "dept-sales-partnerships"}]}
+        cfg["bindings"] = [{"agentId": "main", "channel": "telegram", "peer": {"id": "1"}}]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        before = self.snap("before.json")
+        cfg2 = json.loads((self.root / "openclaw.json").read_text())
+        cfg2["cron"]["jobs"] = [j for j in cfg2["cron"]["jobs"] if j["name"] != "job-b"]
+        cfg2["bindings"] = []
+        (self.root / "openclaw.json").write_text(json.dumps(cfg2))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("job(s) gone", out); self.assertIn("job-b", out)
+        self.assertIn("bindings changed or lost", out)
+
+    def test_d08_external_shared_map_overwrite_fails(self):
+        ag = self.root / "workspace/departments/creative-media/AGENTS.md"
+        ext = {"creative-media/AGENTS.md|AGENTS.md": hashlib.sha256(ag.read_bytes()).hexdigest()}
+        before = self.tmp / "ext2.json"
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "snapshot", "--out", str(before), "--root", str(self.root), "--roll-id", "roll-f4"], capture_output=True, text=True, env=dict(self.env, READY_CHECK_SHARED_DIGESTS=json.dumps(ext)), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ag.write_text("overwritten client bytes\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("overwritten shared-core client bytes", out)
+
+    def test_d09_archive_only_without_receipt_fails(self):
+        before = self.snap("before.json")
+        src = self.root / "workspace/departments/marketing-growth/memory/MEMORY.md"
+        dst = self.root / "agents-retired/dept-archive/memory"; dst.mkdir(parents=True)
+        shutil.move(str(src), str(dst / "MEMORY.md"))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("archive-only without retirement receipt", out)
+
+    def test_d11_result_carries_optional_absent(self):
+        before = self.snap("before.json")
+        s = json.loads(before.read_text())
+        s["optional_absent"] = {"cc_health": "retired pre-migration 2026-11-20"}
+        before.write_text(json.dumps(s))
+        out_json = self.tmp / "opt-result.json"
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0", "--downtime-seconds", "0", "--health-url", self.url, "--pass1", str(self.snap("oa-p1.json")), "--pass2", str(self.snap("oa-p2.json"))], capture_output=True, text=True, timeout=60, env=dict(self.env, READY_CHECK_RESULT_OUT=str(out_json)))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(out_json.read_text())
+        self.assertEqual(res.get("optional_absent"), {"cc_health": "retired pre-migration 2026-11-20"})
+
+    def test_d12_core05_tail_truncation_fails(self):
+        p = self.root / "workspace/departments/finance-legal/memory/MEMORY.md"
+        p.write_text("learned head\nCORE-05:BEGIN MEMORY\ngenerated index\nCORE-05:END MEMORY\nlearned tail line\n")
+        before = self.snap("before.json")
+        p.write_text("learned head\nCORE-05:BEGIN MEMORY\ngenerated index\nCORE-05:END MEMORY\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
 
 if __name__ == "__main__": unittest.main(verbosity=2)

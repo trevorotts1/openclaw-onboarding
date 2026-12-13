@@ -101,5 +101,54 @@ class BoxDoneEvidence(unittest.TestCase):
         self.assertIn("BOX-DONE fixture: DONE", r.stdout)
 
 
+
+    def _consolidated(self, live_ids=None, exp_ids=None):
+        body = {"marker": "core-v1", "phase": "retired", "live": 1, "expected": 1}
+        if live_ids is not None: body["live_agents"] = live_ids
+        if exp_ids is not None: body["expected_agents"] = exp_ids
+        return "core-convert: STATUS=consolidated live=1 expected=1 added=0 retired=0 kept=0 reason=ok\n" + json.dumps(body) + "\n"
+
+    def _roll_files(self):
+        d = self.tmp / "roll"
+        d.mkdir(exist_ok=True)
+        (d / "proof.txt").write_text("READY-CHECK: READY\nroll=%s\n" % ROLL)
+        (d / "status.txt").write_text("finished=x\nupdater_rc=0\nrc=0\nroll=%s\n" % ROLL)
+        return d
+
+    def _run_consolidated(self, out, extra=None):
+        d = self._roll_files()
+        return subprocess.run([sys.executable, "-I", str(BOX_DONE), "--root", str(self.root), "--slug", "fixture", "--roll-id", ROLL, "--proof-output", str(d / "proof.txt"), "--updater-receipt", str(d / "status.txt")] + (extra or []), capture_output=True, text=True, timeout=120, env=dict(self.base_env, Z07_STUB_OUT=out, Z07_STUB_RC="0"))
+
+    def test_d06_d07_consolidated_done_carries_result(self):
+        self.state(interviewComplete=True)
+        r = self._run_consolidated(self._consolidated(["main"], ["main"]), ["--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        doc = json.loads(r.stdout.strip().rsplit("\n", 1)[0])
+        self.assertEqual(doc["verdict"], "DONE")
+        self.assertEqual(doc["attempt"], ROLL)
+        self.assertEqual(doc["evidence"].get("expected_ids"), ["main"])
+
+    def test_d06_consolidated_not_done_carries_result(self):
+        self.state(interviewComplete=True)
+        r = subprocess.run([sys.executable, "-I", str(BOX_DONE), "--root", str(self.root), "--slug", "fixture", "--roll-id", ROLL, "--json"], capture_output=True, text=True, timeout=120, env=dict(self.base_env, Z07_STUB_OUT=self._consolidated(), Z07_STUB_RC="0"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        doc = json.loads(r.stdout.strip().rsplit("\n", 1)[0])
+        self.assertEqual(doc["verdict"], "NOT DONE")
+        self.assertEqual(doc["attempt"], ROLL)
+
+    def test_d07_counts_match_but_plan_id_swap_is_not_done(self):
+        self.state(interviewComplete=True)
+        r = self._run_consolidated(self._consolidated(["main"], ["dept-other"]))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("live agent ids != planned ids", r.stdout)
+
+    def test_d10_not_applicable_nonzero_rc_is_not_done(self):
+        self.state(interviewComplete=False)
+        out = "core-convert: STATUS=not-applicable live=0 expected=0 added=0 retired=0 kept=0 reason=ok\n"
+        r = self.run_box(out=out, rc=2)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("BOX-DONE fixture: NOT DONE", r.stdout)
+        self.assertIn("rc=2", r.stdout)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

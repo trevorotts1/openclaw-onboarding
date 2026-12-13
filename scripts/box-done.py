@@ -308,6 +308,15 @@ def _updater_rc_problem(text, shown):
     return None
 
 
+def body_ids(body, *keys):
+    """Planned/live agent-id list from a converter status object, or []."""
+    for k in keys:
+        v = (body or {}).get(k) if isinstance(body, dict) else None
+        if isinstance(v, list):
+            return [str(x) for x in v if x]
+        if isinstance(v, int):
+            return []
+    return []
 def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
            roll_id=None, roll_dir=None):
     if not roll_id and roll_dir:
@@ -326,6 +335,17 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
     live = int(match.group("live"))
     expected = int(match.group("expected"))
     reason = (match.group("reason") or "-").strip()
+    _bstart = out.find("{")
+    _body = {}
+    if _bstart >= 0:
+        try:
+            _body = json.loads(out[_bstart:out.rindex("}") + 1])
+        except ValueError:
+            _body = {}
+    if not isinstance(_body, dict):
+        _body = {}
+    _pl_ids = body_ids(_body, "live_agents")
+    _ex_ids = body_ids(_body, "expected_agents") or body_ids(_body, "expected")
     result = {"client": os.environ.get("FCR_BD_CLIENT") or "",
               "attempt": roll_id,
               "pins": {"onboarding_sha": os.environ.get("FCR_BD_ONBOARDING_SHA") or ""},
@@ -333,11 +353,12 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
                         "proof_output": str(proof_output or PROOF_OUTPUT_ENV or ""),
                         "updater_receipt": str(updater_receipt or UPDATER_RECEIPT_ENV or "")},
               "evidence": {"converter_rc": conv_rc, "word": word,
-                           "live": live, "expected": expected}}
+                           "live": live, "expected": expected,
+                           "live_ids": _pl_ids, "expected_ids": _ex_ids}}
     # Z07/B2: a nonzero child can never produce DONE, whatever word it printed.
-    if conv_rc not in (0, None) and word == "consolidated":
+    if conv_rc not in (0, None):
         return emit("NOT DONE", slug,
-                    ["converter exited rc=%s on a consolidated word (nonzero child cannot be DONE)" % conv_rc],
+                    ["converter exited rc=%s (nonzero child cannot be DONE)" % conv_rc],
                     word=word, live=live, expected=expected, as_json=as_json, result=result)
 
     if word == "consolidated":
@@ -345,15 +366,7 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
         # The word alone is not enough: a converter that says consolidated
         # without a marker, without the final phase, or with counts that do not
         # match is exactly the false green this gate exists to stop.
-        body = {}
-        start = out.find("{")
-        if start >= 0:
-            try:
-                body = json.loads(out[start:out.rindex("}") + 1])
-            except ValueError:
-                body = {}
-        if not isinstance(body, dict):
-            body = {}
+        body = _body
         # The status object is the same data the STATUS line summarizes; when it
         # parses, its counts are the authoritative ones (a line and an object
         # that disagree is itself a fault the body check below will name).
@@ -369,11 +382,23 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
             problems.append("the planner named no expected roster")
         elif live != expected:
             problems.append("live roster %d is not the expected %d" % (live, expected))
+        _live_ids = body_ids(body, "live_agents")
+        _exp_ids = body_ids(body, "expected_agents") or body_ids(body, "expected")
+        if _live_ids or _exp_ids:
+            if not _live_ids:
+                problems.append("the converter named no live agent ids (plan IDs unproven)")
+            elif not _exp_ids:
+                problems.append("the converter named no planned agent ids (plan IDs unproven)")
+            elif set(_live_ids) != set(_exp_ids):
+                _miss = sorted(set(_exp_ids) - set(_live_ids))[:4]
+                _extra = sorted(set(_live_ids) - set(_exp_ids))[:4]
+                problems.append("live agent ids != planned ids (missing %s; extra %s)"
+                                  % (", ".join(_miss) or "-", ", ".join(_extra) or "-"))
         if not body:
             problems.append("the converter printed no status object to check")
         if problems:
             return emit("NOT DONE", slug, problems, word=word, live=live,
-                        expected=expected, as_json=as_json)
+                        expected=expected, as_json=as_json, result=result)
         # B5: converter words alone were the false green. DONE also needs the
         # proof verdict CONSOLIDATED and updater rc 0 - fail closed naming
         # each missing or failing input. X2 latch semantics: completed=false
@@ -385,17 +410,17 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
                          "FCR_BD_ROLL_ID; proof and updater receipts must "
                          "belong to the current roll)"],
                         word=word, live=live, expected=expected,
-                        as_json=as_json)
+                        as_json=as_json, result=result)
         gate = proof_problem(root, proof_output, roll_id)
         if gate:
             return emit("NOT DONE", slug, [gate], word=word, live=live,
-                        expected=expected, as_json=as_json)
+                        expected=expected, as_json=as_json, result=result)
         gate = updater_problem(root, updater_receipt, roll_id)
         if gate:
             return emit("NOT DONE", slug, [gate], word=word, live=live,
-                        expected=expected, as_json=as_json)
+                        expected=expected, as_json=as_json, result=result)
         return emit("DONE", slug, [], word=word, live=live, expected=expected,
-                    as_json=as_json)
+                    as_json=as_json, result=result)
 
     if word == "not-applicable":
         if state_problem:
