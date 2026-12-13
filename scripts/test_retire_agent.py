@@ -18,6 +18,10 @@ Cases:
   second    a second retire refuses rc2 already-retired, nothing changes
   missing   unknown agent rc2; undo of a not-retired agent rc2
   cfgcron   config-store cron jobs: refuse rc3, forced retire, undo restores
+  telegram  telegram account bound to the agent: refuse rc3 without --force;
+            forced retire removes only that account from every config copy,
+            receipt/stdout carry REDACTED never the token, undo restores the
+            shape (token re-entered by operator), live account intact
   guard     no auto path: update-skills.sh / converter never name retire-agent
 """
 import hashlib
@@ -38,6 +42,9 @@ SCRIPT = HERE / "retire-agent.py"
 TARGET = "dept-video"
 CLEAN = "clean-agent"
 CFGCRON = "cfgcron-agent"
+TG_AGENT = "claudecode-gr"
+TG_TOKEN = "FAKE-TOKEN-must-never-appear"
+LIVE_TOKEN = "FAKE-LIVE-TOKEN-keep-intact"
 
 
 def write_json(path, value):
@@ -159,16 +166,39 @@ def base_cfg(cron_jobs=None):
     }
 
 
-def build_box(root, with_db=True, cfg_cron=False):
+def telegram_cfg():
+    # Live shape (read-only, 2026-12-13): accounts.<id>.{botToken,...}; the
+    # agent<->account link is the binding match.accountId. No agentId on row.
+    cfg = base_cfg()
+    cfg["channels"]["telegram"] = {
+        "enabled": True,
+        "defaultAccount": "default",
+        "accounts": {
+            "default": {"botToken": LIVE_TOKEN, "dmPolicy": "pairing",
+                        "allowFrom": ["42"]},
+            TG_AGENT: {"botToken": TG_TOKEN, "name": "Dispatch Fake",
+                       "enabled": True, "dmPolicy": "allowlist",
+                       "allowFrom": ["42"], "groupPolicy": "allowlist"},
+        },
+    }
+    cfg["agents"]["entries"][TG_AGENT] = {"name": "Dispatch Fake"}
+    cfg["bindings"].append(
+        {"agentId": TG_AGENT, "type": "route",
+         "match": {"channel": "telegram", "accountId": TG_AGENT}})
+    return cfg
+
+
+def build_box(root, with_db=True, cfg_cron=False, telegram=False):
     root = Path(root)
-    cfg = base_cfg(cron_jobs=[{"id": "c1", "name": "cfg-on", "agent": CFGCRON, "enabled": True}] if cfg_cron else [])
+    cfg = telegram_cfg() if telegram else base_cfg(
+        cron_jobs=[{"id": "c1", "name": "cfg-on", "agent": CFGCRON, "enabled": True}] if cfg_cron else [])
     write_json(root / "openclaw.json", cfg)
     # Restorable twins carry the same entry+bindings (the Dec 10-11 lesson).
     write_json(str(root / "openclaw.json") + ".bak", cfg)
     write_json(str(root / "openclaw.json") + ".last-good", cfg)
     if with_db:
         make_db(root)
-    for agent_id in ("main", TARGET, CLEAN, CFGCRON):
+    for agent_id in ("main", TARGET, CLEAN, CFGCRON, TG_AGENT):
         folder = root / "agents" / agent_id
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "MEMORY.md").write_text("# %s memory\n" % agent_id, encoding="utf-8")
@@ -289,6 +319,62 @@ class RetireAgent(unittest.TestCase):
         after = {k: v for k, v in sha_tree(root).items() if not k.startswith("agents-retired/")}
         self.assertEqual(after, before)
         self.assertTrue((root / "agents-retired" / CFGCRON / "retire-receipt.json").is_file())
+
+    def test_telegram_account_refuses_without_force(self):
+        root = self.fresh("tgrefuse", telegram=True)
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", TG_AGENT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("telegram account", proc.stdout + proc.stderr)
+        self.assertNotIn(TG_TOKEN, proc.stdout + proc.stderr)
+        self.assertEqual(sha_tree(root), before)
+        self.assertFalse((root / "agents-retired").exists())
+
+    def test_telegram_account_forced_then_undo_shape(self):
+        root = self.fresh("tgforced", telegram=True)
+        live_before = None
+        for suffix in ("", ".bak", ".last-good"):
+            cfg0 = json.loads(pathlib.Path(str(root / "openclaw.json") + suffix).read_text())
+            row = cfg0["channels"]["telegram"]["accounts"]["default"]
+            live_before = row if live_before is None else live_before
+            self.assertEqual(row, live_before, suffix)
+        proc = self.run_cmd(root, "--agent", TG_AGENT, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(TG_TOKEN, proc.stdout + proc.stderr)
+        self.assertNotIn(LIVE_TOKEN, proc.stdout + proc.stderr)
+        self.assertIn("gateway", (proc.stdout + proc.stderr).lower())
+        # Only retiring account gone from every copy; live account + default intact.
+        for suffix in ("", ".bak", ".last-good"):
+            cfg = json.loads(pathlib.Path(str(root / "openclaw.json") + suffix).read_text())
+            tg = cfg["channels"]["telegram"]
+            self.assertNotIn(TG_AGENT, tg["accounts"], suffix)
+            self.assertEqual(tg["accounts"]["default"], live_before, suffix)
+            self.assertEqual(tg["defaultAccount"], "default", suffix)
+            self.assertNotIn(TG_AGENT, cfg["agents"]["entries"], suffix)
+            self.assertFalse([b for b in cfg["bindings"] if b.get("agentId") == TG_AGENT], suffix)
+        archived = root / "agents-retired" / TG_AGENT
+        receipt_text = (archived / "retire-receipt.json").read_text()
+        self.assertNotIn(TG_TOKEN, receipt_text)
+        self.assertNotIn(LIVE_TOKEN, receipt_text)
+        receipt = json.loads(receipt_text)
+        removed = receipt["telegramAccountsRemoved"]
+        self.assertEqual([r["account"] for r in removed], [TG_AGENT])
+        self.assertEqual(removed[0]["entry"]["botToken"], "REDACTED")
+        self.assertEqual(removed[0]["entry"]["name"], "Dispatch Fake")
+        self.assertIn("re-enter", receipt_text.lower())
+        # Undo restores entry shape + bindings + entry; token placeholder stays
+        # (operator must re-enter the real token) -- never the original value.
+        undone = self.run_cmd(root, "--agent", TG_AGENT, "--undo")
+        self.assertEqual(undone.returncode, 0, undone.stdout + undone.stderr)
+        self.assertNotIn(TG_TOKEN, undone.stdout + undone.stderr)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        tg = cfg["channels"]["telegram"]
+        self.assertIn(TG_AGENT, tg["accounts"])
+        self.assertEqual(tg["accounts"][TG_AGENT]["botToken"], "REDACTED")
+        self.assertEqual(tg["accounts"][TG_AGENT]["name"], "Dispatch Fake")
+        self.assertEqual(tg["accounts"]["default"], live_before)
+        self.assertIn(TG_AGENT, cfg["agents"]["entries"])
+        self.assertTrue([b for b in cfg["bindings"] if b.get("agentId") == TG_AGENT])
 
     def test_no_auto_path_guard(self):
         updater = (REPO / "update-skills.sh").read_text(errors="replace")

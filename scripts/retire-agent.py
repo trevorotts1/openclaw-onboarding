@@ -13,17 +13,37 @@ agent (the Dec 10-11 lesson: an id listed anywhere the gateway reads --
 openclaw.json, .bak, .last-good, deletion-journal rows (phase /
 cleanup_completed) -- makes the gateway refuse to start):
 
-1. refuse (rc3, nothing changed) when the agent has a channel binding or an
-   enabled cron job, unless --force;
+1. refuse (rc3, nothing changed) when the agent has a channel binding, a
+   Telegram account bound to it, or an enabled cron job, unless --force;
 2. with --force (or when clean): export its cron jobs (plus the
    enabled flag as found) into the archive, remove them from the cron store,
    remove its bindings and its agents.entries row from openclaw.json and
-   both restorable twins, clear its deletion-journal row, then rename
+   both restorable twins, remove its Telegram account entry the same way,
+   clear its deletion-journal row, then rename
    agents/<id>/ to agents-retired/<id>/. Nothing is deleted anywhere.
 3. write agents-retired/<id>/retire-receipt.json saying what was removed or
    moved where, and print the one undo line.
 
---undo is the exact reverse: folder back, entry + bindings back, cron jobs
+Telegram account mapping (live shape, read-only 2026-12-13): accounts dict
+key = accountId; a binding pins {agentId, match:{channel, accountId}};
+account rows carry no agentId ({botToken, dmPolicy, allowFrom, ...}).
+An account belongs to the retiring agent when ANY holds: (a) a binding of
+the agent pins match.accountId == account key (never wildcard "*"),
+(b) the account row's agentId/agent equals the agent id, or (c) the
+account key itself equals the agent id (case-insensitive). Rule (c) alone
+covers a box where the binding was already removed -- the canary7 miss.
+An account named as channels.telegram.defaultAccount is never removed:
+that retire refuses rc3 even with --force, so no dangling default pointer.
+
+Token handling -- DECIDED, honest undo: receipt stores the removed entry
+with botToken replaced by "REDACTED" (shape only). Token values are never
+printed and never written to the receipt. Undo restores the entry shape;
+operator must re-enter the real bot token. A gateway restart (existing
+restart/updater flow) is required for the removal to stop the account
+polling -- the retire command itself never restarts the gateway.
+
+--undo is the exact reverse: folder back, entry + bindings back, Telegram
+account entry shape back (token REDACTED, re-enter required), cron jobs
 back with their exported enabled state, journal row back when it existed.
 
 Root resolution (K1/K3 pin chain, same as update-skills.sh): --root, else
@@ -36,7 +56,9 @@ no DB store exists, and is edited in the same step. When both exist the DB
 wins and the config list is left alone (the gateway's own store is the DB).
 
 Exit codes: 0 done, 2 refused (unknown / already-retired / not-retired /
-unreadable), 3 blocked by a binding or an enabled cron job, 4 failed
+unreadable), 3 blocked by a binding, a Telegram account, or an enabled
+cron job (also the defaultAccount guard: an account that is the channel
+default is refused rc3 even with --force), 4 failed
 mid-retire (receipt + journal left consistent; rerun --undo to reverse what
 landed). A partial DB edit is reversed before rc4 is returned.
 """
@@ -340,20 +362,64 @@ def db_apply(root, cron_delete=(), cron_insert=(), journal_delete=(), journal_in
         con.close()
 
 
+TOKEN_PLACEHOLDER = "REDACTED"
+
+
+def telegram_accounts(cfg):
+    channels = cfg.get("channels") if isinstance(cfg.get("channels"), dict) else {}
+    tg = channels.get("telegram") if isinstance(channels.get("telegram"), dict) else {}
+    accounts = tg.get("accounts") if isinstance(tg.get("accounts"), dict) else {}
+    return tg, accounts
+
+
+def telegram_account_names(cfg, agent_id):
+    """Account keys bound to agent_id. Never '*' wildcard; never a guess."""
+    _, accounts = telegram_accounts(cfg)
+    if not accounts:
+        return []
+    own = set()
+    for binding in cfg.get("bindings") or []:
+        if not (isinstance(binding, dict)
+                and str(binding.get("agentId") or "").lower() == agent_id.lower()):
+            continue
+        match = binding.get("match") if isinstance(binding.get("match"), dict) else {}
+        account_id = str(match.get("accountId") or "")
+        if account_id and account_id != "*":
+            own.add(account_id.lower())
+    names = []
+    for name, row in accounts.items():
+        lowered = str(name).lower()
+        row_agent = ""
+        if isinstance(row, dict):
+            row_agent = str(row.get("agentId") or row.get("agent") or "").lower()
+        if lowered in own or lowered == agent_id.lower() or row_agent == agent_id.lower():
+            names.append(name)
+    return names
+
+
+def redact_telegram_entry(row):
+    kept = json.loads(json.dumps(row)) if isinstance(row, dict) else {}
+    if isinstance(kept, dict) and "botToken" in kept:
+        kept["botToken"] = TOKEN_PLACEHOLDER
+    return kept
+
+
 def config_files(root):
     base = Path(root) / "openclaw.json"
     return [base, Path(str(base) + ".bak"), Path(str(base) + ".last-good")]
 
 
 def scrub_configs(root, agent_id):
-    """Drop the entry + bindings from every restorable config copy.
+    """Drop entry + bindings + Telegram account(s) from every config copy.
 
-    Returns (file_results, entry, bindings, was_list) for the LIVE config;
-    twins are scrubbed the same way and their own removed rows recorded.
-    Copies that do not parse are left alone and reported, never guessed.
-    All writes are tmp+rename; a failure raises and the caller reverses.
+    Returns (file_results, entry, bindings, was_list, live_accounts) for the
+    LIVE config; twins are scrubbed the same way and their own removed rows
+    recorded. live_accounts is receipt-shaped: botToken REDACTED, never the
+    real value. Copies that do not parse are left alone and reported, never
+    guessed. All writes are tmp+rename; a failure raises, caller reverses.
     """
     results, live_entry, live_bindings, was_list = [], None, [], False
+    live_accounts = []
     for path in config_files(root):
         if not path.is_file():
             results.append({"file": path.name, "status": "absent"})
@@ -368,18 +434,34 @@ def scrub_configs(root, agent_id):
         mine = [json.loads(json.dumps(b)) for b in bindings
                 if isinstance(b, dict) and str(b.get("agentId") or "").lower() == agent_id.lower()]
         is_list_entry = key is not None and key not in entries_of(cfg)
+        # Resolve accounts BEFORE any mutation: rule (a) reads bindings.
+        _, accounts_before = telegram_accounts(cfg)
+        acct_names = telegram_account_names(cfg, agent_id)
         removed = drop_entry(cfg, agent_id)
         if mine:
             cfg["bindings"] = [b for b in bindings if not (
                 isinstance(b, dict) and str(b.get("agentId") or "").lower() == agent_id.lower())]
-        if removed or mine:
+        acct_rows = [{"account": n, "entry": redact_telegram_entry(accounts_before.get(n)),
+                      "index": list(accounts_before).index(n)}
+                     for n in acct_names if n in accounts_before]
+        acct_removed = 0
+        if acct_names:
+            _, accounts_now = telegram_accounts(cfg)
+            for name in acct_names:
+                if name in accounts_now:
+                    del accounts_now[name]
+                    acct_removed += 1
+        if removed or mine or acct_removed:
             write_json(path, cfg)
-        results.append({"file": path.name, "status": "scrubbed" if (removed or mine) else "clean",
-                        "entryRemoved": bool(removed), "bindingsRemoved": len(mine)})
+        results.append({"file": path.name,
+                        "status": "scrubbed" if (removed or mine or acct_removed) else "clean",
+                        "entryRemoved": bool(removed), "bindingsRemoved": len(mine),
+                        "telegramAccountsRemoved": acct_removed})
         if path.name == "openclaw.json":
             live_entry, live_bindings = entry, mine
+            live_accounts = acct_rows
             was_list = bool(is_list_entry and entry is not None)
-    return results, live_entry, live_bindings, was_list
+    return results, live_entry, live_bindings, was_list, live_accounts
 
 
 def _insert_at(mapping, index, key, value):
@@ -392,7 +474,8 @@ def _insert_at(mapping, index, key, value):
     mapping.update(items)
 
 
-def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
+def restore_configs(root, agent_id, entry, bindings, was_list, positions=None,
+                    telegram_accounts_removed=None):
     for path in config_files(root):
         if not path.is_file():
             continue
@@ -431,6 +514,25 @@ def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
                     current.insert(idx, bumped)
             cfg["bindings"] = current
             changed = True
+        for rec in telegram_accounts_removed or []:
+            if not isinstance(rec, dict):
+                continue
+            name, row = rec.get("account"), rec.get("entry")
+            if not name or not isinstance(row, dict):
+                continue
+            channels = cfg.setdefault("channels", {})
+            if not isinstance(channels, dict):
+                continue
+            tg = channels.get("telegram")
+            if not isinstance(tg, dict):
+                tg = channels["telegram"] = {}
+            accounts = tg.get("accounts")
+            if not isinstance(accounts, dict):
+                accounts = tg["accounts"] = {}
+            if name not in accounts:
+                _insert_at(accounts, rec.get("index"), name,
+                           json.loads(json.dumps(row)))
+                changed = True
         if changed:
             write_json(path, cfg)
 
@@ -475,9 +577,17 @@ def collect(root, agent_id):
                          if isinstance(b, dict)
                          and str(b.get("agentId") or "").lower() == agent_id.lower()]
     positions = {"entryIndex": entry_index, "bindings": binding_positions}
+    tg, accounts = telegram_accounts(cfg)
+    acct_names = telegram_account_names(cfg, agent_id)
+    telegram_accounts_found = [
+        {"account": n, "entry": redact_telegram_entry(accounts.get(n)),
+         "index": list(accounts).index(n)}
+        for n in acct_names if n in accounts]
     return {"cfg": cfg, "entry": entry, "was_list": was_list, "positions": positions, "bindings": bindings,
             "db": db, "db_jobs": db_jobs, "cfg_jobs": cfg_jobs,
-            "journal": journal_mine}
+            "journal": journal_mine,
+            "telegramAccounts": telegram_accounts_found,
+            "telegramDefaultAccount": tg.get("defaultAccount")}
 
 
 def retire(root, agent_id, force):
@@ -501,9 +611,22 @@ def retire(root, agent_id, force):
         print("retire-agent: refused: agent %s is not in agents.entries" % agent_id)
         return 2
     owned = [j["job"] for j in snap["db_jobs"]] + list(snap["cfg_jobs"])
+    tg_found = snap.get("telegramAccounts") or []
+    default_acct = snap.get("telegramDefaultAccount")
+    default_hit = [r["account"] for r in tg_found
+                   if default_acct and str(r["account"]).lower() == str(default_acct).lower()]
+    if default_hit:
+        print("retire-agent: refused (rc3): telegram account(s) %s is the channel"
+              " defaultAccount; refusing even with --force (would leave a dangling"
+              " default). Nothing changed. Point defaultAccount elsewhere first."
+              % ", ".join(default_hit))
+        return 3
     blockers = []
     if snap["bindings"]:
         blockers.append("%d channel binding(s)" % len(snap["bindings"]))
+    if tg_found:
+        blockers.append("%d telegram account(s): %s"
+                        % (len(tg_found), ", ".join(r["account"] for r in tg_found)))
     enabled = [j for j in owned if job_enabled(j)]
     if enabled:
         blockers.append("%d enabled cron job(s): %s"
@@ -550,7 +673,7 @@ def retire(root, agent_id, force):
                 cfg["cron"] = before
             write_json(root / "openclaw.json", cfg)
             db_done = True
-        file_results, live_entry, _, was_list = scrub_configs(root, agent_id)
+        file_results, live_entry, _, was_list, tg_removed = scrub_configs(root, agent_id)
         if not isinstance(live_entry, dict):
             raise ValueError("live entry vanished mid-retire: %s" % agent_id)
         moved_from = None
@@ -573,6 +696,11 @@ def retire(root, agent_id, force):
             "entry": live_entry,
             "entryWasList": was_list,
             "bindingsRemoved": [json.loads(json.dumps(b)) for b in snap["bindings"]],
+            "telegramAccountsRemoved": tg_removed,
+            "telegramTokenNote": ("Removed Telegram account entries keep botToken"
+                                  " REDACTED in this receipt (shape only). Undo restores"
+                                  " the shape; operator must re-enter the real bot token."
+                                  if tg_removed else None),
             "positions": snap.get("positions"),
             "cronJobsExported": [{"id": e["id"], "name": e["name"],
                                   "enabledAsFound": e["enabledAsFound"]} for e in exported],
@@ -593,8 +721,16 @@ def retire(root, agent_id, force):
             shutil.rmtree(staging, ignore_errors=True)
         print("retire-agent: failed (rc4): %s; partial work reversed where safe" % exc)
         return 4
-    print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d)"
-          % (agent_id, receipt["folderTo"] or "none", len(exported), len(snap["bindings"])))
+    print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d;"
+          " telegram accounts removed: %d)"
+          % (agent_id, receipt["folderTo"] or "none", len(exported),
+             len(snap["bindings"]), len(tg_removed)))
+    if tg_removed:
+        print("note: telegram account removal takes effect on gateway restart;"
+              " the existing restart/updater flow must restart the gateway --"
+              " this command does not restart it, and the account keeps polling"
+              " until then. Receipt stores botToken REDACTED; undo restores the"
+              " entry shape, operator must re-enter the real bot token.")
     print("python3 retire-agent.py --agent %s --root %s --undo" % (agent_id, root))
     return 0
 
@@ -695,7 +831,8 @@ def undo(root, agent_id):
         restore_configs(root, agent_id, receipt.get("entry"),
                         receipt.get("bindingsRemoved") or [],
                         bool(receipt.get("entryWasList")),
-                        receipt.get("positions"))
+                        receipt.get("positions"),
+                        receipt.get("telegramAccountsRemoved") or [])
     except (OSError, ValueError, sqlite3.Error) as exc:
         print("retire-agent: failed (rc4): undo stopped: %s" % exc)
         return 4
@@ -711,8 +848,14 @@ def undo(root, agent_id):
     except OSError as exc:
         print("retire-agent: failed (rc4): folder restore stopped: %s" % exc)
         return 4
-    print("restored: %s (folder: %s; cron restored: %d; bindings restored: %d)"
-          % (agent_id, folder, len(exported), len(receipt.get("bindingsRemoved") or [])))
+    print("restored: %s (folder: %s; cron restored: %d; bindings restored: %d;"
+          " telegram accounts restored: %d)"
+          % (agent_id, folder, len(exported), len(receipt.get("bindingsRemoved") or []),
+             len(receipt.get("telegramAccountsRemoved") or [])))
+    if receipt.get("telegramAccountsRemoved"):
+        print("note: telegram account shape restored with botToken REDACTED;"
+              " operator must re-enter the real bot token. Removal/restore takes"
+              " effect on gateway restart via the existing restart flow.")
     return 0
 
 
@@ -721,7 +864,8 @@ def main(argv=None):
     parser.add_argument("--agent", required=True, help="agent id exactly as in agents.entries")
     parser.add_argument("--root", default=None, help="box root (default: K1/K3 pin chain)")
     parser.add_argument("--force", action="store_true",
-                        help="retire despite a channel binding / enabled cron job")
+                        help="retire despite a channel binding, telegram account,"
+                             " or enabled cron job")
     parser.add_argument("--undo", action="store_true", help="reverse a previous retire")
     args = parser.parse_args(argv)
     agent_id = (args.agent or "").strip()
