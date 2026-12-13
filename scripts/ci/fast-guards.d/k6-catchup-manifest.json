@@ -1,0 +1,25 @@
+{
+ "name": "k6-catchup-manifest-guard",
+ "was": "(new, K6 catchup-yield + manifest no-flip 2026-12-12)",
+ "script": "scripts/ci/fast-guards.d/k6-catchup-manifest.sh",
+ "python311": false,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "scripts/ci/fast-guards.d/k6-catchup-manifest.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py",
+    "scripts/ci/fast-guards.d/k6-catchup-manifest.sh"
+   ]
+  }
+ }
+}
