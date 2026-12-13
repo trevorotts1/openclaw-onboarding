@@ -100,7 +100,7 @@
     "state": "OPEN",
     "mergeable": "MERGEABLE",
     "mergeStateStatus": "CLEAN",
-    "headRefOid": "bfc7009e447ef913b4ad2c975d7e8bdc6ca045db",
+    "headRefOid": "df97522e4ac5cceb4163ff3f2588821130bf2caf",
     "checks_settled_at_head": true,
     "check_rollup_bound_to_head_sha": "gh api commits/<sha>/check-runs = 14 success + 4 skipped, 0 failed; commit status = success",
     "checks": [
@@ -171,12 +171,12 @@
     ],
     "previously_red_now_green": "G2-EXT was RED_AT_HANDIN at 749013feb (base-inherited v28.0.3 gap); after MAINRED #4524 merged into branch it is SUCCESS at b3349d698. Confirmed by check run bound to head SHA.",
     "checks_settled_at_ticket_head": true,
-    "ticket_head_rollup": "14 success + 4 skipped, 0 failed, 0 pending; all 15 gate names (incl G2, G2-EXT, guards x5, QC static invariants) pass at bfc7009e4"
+    "ticket_head_rollup": "15 pass + 4 skipped, 0 failed, 0 pending at df97522e4"
   },
   "not_verified": [
     "Live fleet effect (real box with pin set, real pinned copy run, real migrated r1-carry box) \u2014 unit fixtures only, by design",
     "Post-merge behaviour on main after PR 4523 lands"
   ],
   "verdict_basis": "Exact new head b3349d698 verified three ways (rev-parse, ls-remote, gh). Merge-only: parents 749013feb + d153b7cdc, base = origin/main tip, no force/rebase, 5-file K11 diff intact, no dec8. K11 suite 8/8 PASS at head, 6/8 FAIL at base (real sentinel). Neighbours (fable-f4 18/18, registry-parity 13/0), changelog full-history rc=0, syntax OK. GitHub checks settled CLEAN: 15 SUCCESS, 0 FAIL at head SHA, including G2 and G2-EXT which were the prior refusal reason.",
-  "head_after_ticket_commit": "bfc7009e447ef913b4ad2c975d7e8bdc6ca045db"
+  "head_after_ticket_commit": "df97522e4ac5cceb4163ff3f2588821130bf2caf"
 }
