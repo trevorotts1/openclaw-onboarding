@@ -47,7 +47,7 @@ PY
 need "B2 numeric version compare (12.10>9.5, 10.5>9.5, older false)" "grep -q B2_OK /tmp/b2out.txt"
 
 # B3: Ollama shape accepts sk-ollama- prefixed and bare hex/alnum synthetic formats, rejects placeholders
-for src in install.sh shared-utils/secret_helper.py; do
+for src in install.sh shared-utils/secret_helper.py 47-movie-producer/kie-adapters/tools/graphics/kie_image.py 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/helpers/secret_helper.py; do
   if grep -q 'sk-ollama' "$src"; then ok "B3 $src knows sk-ollama- prefix"; else bad "B3 $src missing sk-ollama- prefix"; fi
 done
 python3 - <<'PY' > /tmp/b3out.txt 2>&1
@@ -73,6 +73,7 @@ assert m.looks_like_real_key(fx,"OLLAMA_API_KEY"), "bare rejected"
 print("B3PY_OK")
 PY
 need "B3 secret_helper accepts synthetic formats" "grep -q B3PY_OK /tmp/b3py.txt"
+need "B3 old OLLAMA rule gone from shipped copies" "! grep -q 'OLLAMA.*A-Za-z0-9]{32,}' 47-movie-producer/kie-adapters/tools/graphics/kie_image.py"
 
 # B6: FIX71 check names failing module
 need "B6 install.sh names failing import module" "grep -q 'import check FAILED' install.sh && grep -qE 'failed module|_failed_mod|for _mod in' install.sh"
@@ -94,12 +95,16 @@ need "B7 resolver checks ONBOARDING_DIR + lib-relative inside resolver" "grep -q
 need "B1 bootstrap marks deferred gate (no silent skip on provision)" "grep -qE '_PR_DEFERRED|deferred.*power|OPENCLAW_POWER.*DEFERRED' platform/mac/bootstrap.sh"
 need "B1 install.sh re-runs power gate after extraction" "grep -q 'pr_preflight_gate' install.sh"
 
-# B8: no production writer claim removed / gate no longer on install path OR writer ships
-need "B8 installer no longer prints can-never-allow dead gate" "! grep -q 'can never allow' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh || grep -q 'write.*s75-x11\\|production writer' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh"
+# B8 (round 3): gate REMOVED from install path; vacuous writer-claim grep replaced.
+need "B8 install.sh never calls x11 gate" "! sed -n '/Step 5: Installing Skills/,/Step 5b/p' install.sh | grep -q 'x11_install_gate.sh'"
+need "B8 gate script has no can-never-allow claim" "! grep -q 'can never allow' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh && ! grep -q 'cannot allow' 75-drama-song-ad-factory/scripts/core/x11_install_gate.sh"
+need "B8 update-skills.sh still consults gate" "grep -q 'x11_install_gate.sh' update-skills.sh"
 
 
-# B9: installer wraps post-copy verify in timeout
-need "B9 Step5 verify under timeout" "grep -qE 'timeout.*bash.*verify.sh' install.sh"
+# B9 (round 3): bounded helper + coreutils; allowance table kept below.
+need "B9 bounded verify helper present" "grep -q '_oc_run_verify_bounded' install.sh && grep -q 'run-with-deadline.py' install.sh"
+need "B9 coreutils installed for gtimeout" "grep -q 'brew install coreutils' install.sh"
+need "B10 stdout token check passes" "python3 -I tests/unit/test_b10_redact_stdout.py >/dev/null 2>&1"
 # B10: redaction helper present, dumps use it
 need "B10 apply-fleet redacts secrets" "grep -q '_redact' scripts/apply-fleet-standards.sh && grep -q 'botToken' scripts/apply-fleet-standards.sh"
 # B11: bash4 install before Step15c
@@ -117,6 +122,10 @@ need "B17 pydeps PYTHONPATH persisted" "grep -q 'oc_pydeps_dir' install.sh && gr
 need "B17 reportlab<5 pin for old venvs" "grep -q 'reportlab<5' install.sh && grep -q 'reportlab<5' update-skills.sh"
 need "B18 invite never sends without flag" "grep -q 'def invite(path, root, send=False)' 32-command-center-setup/scripts/interview-launch.py && grep -q 'CC_SEND_INTERVIEW_LINK' 32-command-center-setup/scripts/run-full-install.sh"
 need "B19 branding placeholder replaced at bind" "grep -q 'Your Company' 32-command-center-setup/scripts/interview-launch.py"
+need "B18 cc_launch_stage forwards all args" "python3 -I -c 'import pathlib; t=pathlib.Path(\"32-command-center-setup/scripts/run-full-install.sh\").read_text(); assert chr(34)+chr(36)+chr(64)+chr(34) in t.split(\"cc_launch_stage() {\")[1].split(\"}\" )[0]'"
+need "B18 no unconditional DELIVERED claim" "! grep -q 'interview link DELIVERED this run (CC_SEND_INTERVIEW_LINK=1, see invitation receipt)' 32-command-center-setup/scripts/run-full-install.sh"
+need "B14 AVATAR-MANIFEST band matches pipeline floors" "grep -q '36-image-prompts-39' 52-avatar-alchemist/AVATAR-MANIFEST.json && grep -q '10000,19000' 52-avatar-alchemist/AVATAR-MANIFEST.json"
+need "B14 aa_build_check no stale fallback" "! grep -q '16000, 20000' 52-avatar-alchemist/scripts/aa_build_check.py"
 
 printf '\n%s check(s) failed\n' "$fails"
 [ "$fails" -eq 0 ]

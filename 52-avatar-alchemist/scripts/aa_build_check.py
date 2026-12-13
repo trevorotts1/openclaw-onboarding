@@ -18,7 +18,7 @@ Gates (all offline Python; a single violation is fail-closed sys.exit(2)):
                 within the stripped-char cap.                     -> AF-AV-BOTMSG-CAP
   G-COUNT       exactly 39 image prompts / top-39 (3x13); headline doc 12+12+12;
                 each ad set >=10 ads.        -> AF-AV-COUNT-39 / -COUNT-HEADLINE / -ADCOUNT
-  G-IMG-BAND    image-prompt artifacts inside the STRIPPED-char band [16000,20000]
+  G-IMG-BAND    image-prompt artifacts inside the STRIPPED-char band per AA-PIPELINE-MANIFEST floors.char_band (36-image-prompts-39 [10000,19000], 40-landing-image-prompts [6000,12000])
                 (KIE prompt rule 12 at the GPT Image 2.6 owner cap);
                 no repeated artist token.       -> AF-AV-IMG-BAND / AF-AV-UNIQUE-ARTIST
   G-ADSET-CAT   each of 13 ad sets carries its restored R4 category signature (no
@@ -565,6 +565,14 @@ def _lorem(n: int) -> str:
     return " ".join(base[i % len(base)] for i in range(n))
 
 
+def _char_band(f):
+    # B14: a malformed char_band must fail loudly, never fall back to a stale band.
+    band = f.get("char_band")
+    if not (isinstance(band, (list, tuple)) and len(band) == 2):
+        raise ValueError("malformed floors.char_band %r for stage %r; expected [lo, hi] in AA-PIPELINE-MANIFEST.json" % (band, f.get("stage_id")))
+    return int(band[0]), int(band[1])
+
+
 def _fit_band(unit: str, lo: int, hi: int) -> str:
     """Deterministic filler text whose stripped char/word count self-corrects
     into [lo, hi] (used only by the offline self-test fixture; the real golden
@@ -662,7 +670,7 @@ def _synth(manifest: Dict[str, Any], apply_repairs: bool = True) -> Dict[str, An
         if f.get("count_39"):
             for i in range(1, 40):
                 if f.get("char_band"):
-                    lo, hi = (int(f["char_band"][0]), int(f["char_band"][1])) if isinstance(f.get("char_band"), (list, tuple)) else (16000, 20000)
+                    lo, hi = _char_band(f)
                     per_lo, per_hi = max(0, (lo - 39 * 160) // 39), max(1, (hi - 39 * 160) // 39)
                     parts.append(f"{i}. Ad words here then a Midjourney prompt in the style of Artist{i}: "
                                  f"a disruptive scene, cinematic lighting, rule of thirds, --ar 1:1 --r 10 --c 25 --s 750. "
@@ -671,7 +679,7 @@ def _synth(manifest: Dict[str, Any], apply_repairs: bool = True) -> Dict[str, An
                     parts.append(f"{i}. Ad Set {((i-1)//3)+1} selection {i} with suggested image information.\n")
         elif f.get("char_band"):
             parts.append("\n## Landing Page Image Prompts\n")
-            lo, hi = (int(f["char_band"][0]), int(f["char_band"][1])) if isinstance(f.get("char_band"), (list, tuple)) else (16000, 20000)
+            lo, hi = _char_band(f)
             for i in range(1, 13):
                 parts.append(f"{i}. Section {i} prompt in the style of Muralist{i}: African American subject, "
                              f"disruptive composition, ::4 facial expression, ::3 clothing, rule of thirds placement, "

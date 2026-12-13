@@ -4469,9 +4469,55 @@ send_telegram_progress "📦 Extracted onboarding package. ${SKILL_COUNT} skills
 # ----------------------------------------------------------
 # Step 5: Install Skills
 # ----------------------------------------------------------
+# B9 (QC4529 round 3): bounded verify runner. Order: repo deadline helper
+# (scripts/run-with-deadline.py, ships in the package, kills the process
+# group, rc 124 on timeout) -> GNU timeout/gtimeout -> perl alarm (ships with
+# macOS; exec form, SIGALRM kills the child, shell sees 142). NEVER bare:
+# a verify with no deadline is what stalled Angela's install for 17+ min.
+# Sets _VT_RC. Usage: _oc_run_verify_bounded <secs> <logfile|-> <cmd...>
+_oc_run_verify_bounded() {
+    _bv_secs="$1"; _bv_log="$2"; shift 2
+    _VT_RC=0
+    _bv_helper=""
+    for _bv_d in "${ONBOARDING_DIR:-}" "${_SCRIPT_DIR:-}"; do
+        [ -n "$_bv_d" ] || continue
+        [ -f "$_bv_d/scripts/run-with-deadline.py" ] && _bv_helper="$_bv_d/scripts/run-with-deadline.py" && break
+    done
+    if [ -n "$_bv_helper" ] && command -v python3 >/dev/null 2>&1; then
+        _bv_diag="${TMPDIR:-/tmp}/oc-verify-deadline"
+        if [ "$_bv_log" = "-" ]; then _bv_log=/dev/null; fi
+        python3 "$_bv_helper" --seconds "$_bv_secs" --diagnostics "$_bv_diag" --label qc-script --stdout -- "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?
+    elif command -v timeout >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then timeout "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else timeout "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+    elif command -v gtimeout >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then gtimeout "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else gtimeout "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+    elif command -v perl >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then perl -e 'alarm shift; exec @ARGV' "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else perl -e 'alarm shift; exec @ARGV' "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+        [ "$_VT_RC" = "142" ] && _VT_RC=124
+    else
+        warn "B9: no deadline tool available (run-with-deadline.py/timeout/gtimeout/perl) — verify runs UNBOUNDED; install coreutils"
+        "$@" || _VT_RC=$?
+    fi
+    unset _bv_secs _bv_log _bv_helper _bv_d _bv_diag
+}
+
 step "Step 5: Installing Skills"
 
 mkdir -p "$SKILLS_DIR"
+
+# B9 (QC4529 round 3): a fresh Mac has no GNU timeout. Install coreutils when
+# Homebrew is present and gtimeout is missing, so verify bounds are real even
+# where the repo deadline helper cannot run. Failure only warns (the helper
+# in _oc_run_verify_bounded still bounds via that helper or perl).
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1 \
+   && command -v brew >/dev/null 2>&1; then
+    note "Installing Homebrew coreutils (gtimeout for bounded skill verifies)..."
+    brew install coreutils >>"$LOG_FILE" 2>&1 \
+        || warn "brew install coreutils failed — bounded verify falls back to the repo deadline helper/perl"
+fi
 
 # Retired NN-name-ARCHIVED skill folders are never installed (the repo no longer ships
 # them). A re-install over an older box also moves any copy an earlier roll left behind to
@@ -4492,41 +4538,14 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     esac
     
 
-    # >>> X11-GATE-BEGIN (S75-X11 release gate; tests/test_x11_install_gate.py)
-    # B8 (2026-12-13): warn-and-preserve restored. The gate has no
-    # production writer of the six s75-x11 records, so on a real box it
-    # returns warn (rc=10) — install proceeds, manifest-targeted files are
-    # kept. It can no longer block a documented first run: refuse mode is
-    # reachable only via S75_X11_GATE_MODE=refuse or a valid record set.
-    # Skill 75 only. Default is warn-and-preserve: a missing
-    # s75.x11.backup-authorization/v1 record just logs, and every file the
-    # reviewed manifest targets (the gate's `preserve-list`) is set aside here
-    # and put back below wherever this release does not ship it -- the same
-    # contract update-skills.sh meets, so the gate's "kept, never deleted"
-    # sentence is true at both call sites. Only refuse mode (record present or
-    # S75_X11_GATE_MODE=refuse) can skip the skill.
+    # B8 (2026-12-13, QC4529 round 3): the S75-X11 release gate is REMOVED from
+    # the install path. It has no production writer of the six s75-x11 records,
+    # so on a real box it could only warn or refuse — never allow — and refuse
+    # mode would block a documented first run. The gate script and its tests
+    # stay in skill 75 for an operator-run release check (update-skills.sh still
+    # consults it on rolls); install.sh no longer calls it. _x11_keep stays
+    # empty here so the preserve-restore block below is a harmless no-op.
     _x11_keep=""
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
-        _x11_rc=0
-        _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
-        echo "$_x11_out" | tee -a "$LOG_FILE" || true
-        if [ "$_x11_rc" = "20" ]; then
-            warn "X11 gate REFUSED skill 75 install (refuse mode); $SKILLS_DIR/$SKILL_NAME left untouched"
-            continue
-        fi
-        if [ "$_x11_rc" != "0" ]; then
-            _x11_keep="$(mktemp -d "${TMPDIR:-$HOME}/oc-x11-install-keep.XXXXXX" 2>/dev/null || true)"
-            while IFS= read -r _x11_rel; do
-                [ -n "$_x11_rel" ] && [ -n "$_x11_keep" ] && [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-                  && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-                  || warn "X11 gate could not set aside $_x11_rel"
-            done <<X11EOF
-$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)
-X11EOF
-        fi
-    fi
-    # <<< X11-GATE-END
 
     mkdir -p "$SKILLS_DIR/$SKILL_NAME"
 
@@ -4591,15 +4610,9 @@ X11EOF
             ''|*[!0-9]*) ;;
             *) _vt_secs="$_vt_env_val" ;;
         esac
-        _vt_rc=0
-        if command -v timeout >/dev/null 2>&1; then
-            timeout "$_vt_secs" bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
-        elif command -v gtimeout >/dev/null 2>&1; then
-            gtimeout "$_vt_secs" bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
-        else
-            bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 || _vt_rc=$?
-        fi
-        if [ "$_vt_rc" = "124" ]; then
+        _oc_run_verify_bounded "$_vt_secs" - bash "$SKILLS_DIR/$SKILL_NAME/verify.sh"
+        _vt_rc="$_VT_RC"
+        if [ "$_vt_rc" = "124" ] || [ "$_vt_rc" = "142" ]; then
             warn "Skill $SKILL_NAME verify.sh TIMED OUT after ${_vt_secs}s (killed) — recorded as TIMEOUT, re-verified in Step 5c"
             _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
         elif [ "$_vt_rc" -ne 0 ]; then
@@ -5597,15 +5610,9 @@ if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
                 ''|*[!0-9]*) ;;
                 *) _vt2_secs="$_vt2_env_val" ;;
             esac
-            _vt2_rc=0
-            if command -v timeout >/dev/null 2>&1; then
-                timeout "$_vt2_secs" bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
-            elif command -v gtimeout >/dev/null 2>&1; then
-                gtimeout "$_vt2_secs" bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
-            else
-                bash "$SKILLS_DIR/$_vs/verify.sh" >>"$LOG_FILE" 2>&1 || _vt2_rc=$?
-            fi
-            if [ "$_vt2_rc" = "124" ]; then
+            _oc_run_verify_bounded "$_vt2_secs" "$LOG_FILE" bash "$SKILLS_DIR/$_vs/verify.sh"
+            _vt2_rc="$_VT_RC"
+            if [ "$_vt2_rc" = "124" ] || [ "$_vt2_rc" = "142" ]; then
                 _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
                 warn "Skill $_vs verify.sh TIMED OUT after ${_vt2_secs}s on re-verify (killed) — see $LOG_FILE"
             elif [ "$_vt2_rc" -eq 0 ]; then

@@ -238,8 +238,8 @@ _PROVIDER_SHAPE = {
     "BRAVE_API_KEY": re.compile(r"^BSA[A-Za-z][A-Za-z0-9_-]{20,}$"),
     "TAVILY_API_KEY": re.compile(r"^tvly-[A-Za-z0-9_-]{20,}$"),
     "DEEPSEEK_API_KEY": re.compile(r"^sk-[a-f0-9]{32,}$"),
-    "OLLAMA_API_KEY": re.compile(r"^[A-Za-z0-9]{32,}$"),
-    "OLLAMA_CLOUD_API_KEY": re.compile(r"^[A-Za-z0-9]{32,}$"),
+    "OLLAMA_API_KEY": re.compile(r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$"),
+    "OLLAMA_CLOUD_API_KEY": re.compile(r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$"),
     "KIE_API_KEY": re.compile(r"^[A-Za-z0-9_-]{24,}$"),
     "TELEGRAM_BOT_TOKEN": re.compile(r"^[0-9]{8,12}:[A-Za-z0-9_-]{30,40}$"),
     "SUPABASE_SERVICE_ROLE_KEY": re.compile(

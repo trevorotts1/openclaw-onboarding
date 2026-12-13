@@ -194,11 +194,9 @@ To check either leg by hand:
 python3 shared-bridge/studio_bridge.py capability    # prints the enrolment state; exit 0 = ready
 ```
 
-## Step 2d: X11 install gate (skill 75) - warn by default, and it cannot allow
+## Step 2d: X11 release gate (skill 75) - operator check only, not on the install path (B8)
 
-`scripts/core/x11_install_gate.sh` runs before `install.sh` or
-`update-skills.sh` touch an installed skill 75. Read this before expecting it to
-pass. The six records it reads (`target.json`, `backup-authorization.json`,
+`scripts/core/x11_install_gate.sh` is consulted by `update-skills.sh` on rolls. B8 (2026-12-13) removed it from `install.sh`: with no production writer (below) it could only warn or refuse on a real box, never allow, so it must not gate a first install. Read this before expecting the operator check to pass. The six records it reads (`target.json`, `backup-authorization.json`,
 `preservation.json`, `reviewed-manifest.json`, `applied-verification.json`,
 `operator-decision.json`) have **no production writer** in this tree: the only
 code that writes all six at once is `tests/test_x11_release_gate_wiring.py`
@@ -213,9 +211,7 @@ What that means on a real box:
 - Refuse mode (`backup-authorization.json` present, or `S75_X11_GATE_MODE=refuse`):
   exit 20. Skill 75 is left untouched.
 
-So on a box that has not been handed the records by hand, this gate can never
-allow. It states that in its own output in both modes. Supplying the records is
-an owner decision; nothing in this tree produces them.
+So on a box that has not been handed the records by hand, this operator check cannot allow — which is exactly why it no longer sits on the install path. Supplying the records is an owner decision; nothing in this tree produces them.
 
 ## Step 3: Credentials (canonical paths, canonical names)
 

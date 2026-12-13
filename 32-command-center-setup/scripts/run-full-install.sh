@@ -2276,8 +2276,12 @@ PYDB
   mkdir -p "$(dirname "$DATABASE_PATH")" || fail_install "Client database directory could not be prepared"
 }
 
+# B18 (QC4529 round 2): forward EVERY argument ("$@"), not just $1. The invite
+# --send flag (built by the caller only under CC_SEND_INTERVIEW_LINK=1) was
+# silently dropped here, so an explicit send request logged DELIVERED while
+# nothing was sent. No-flag calls stay no-send.
 cc_launch_stage() {
-  python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
+  python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
     --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
 }
 
@@ -3192,7 +3196,7 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
     # (only with CC_SEND_INTERVIEW_LINK=1); this startability smoke itself
     # mints and discards a ticket and sends nothing.
     if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
-      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; interview link DELIVERED this run (CC_SEND_INTERVIEW_LINK=1, see invitation receipt); startability smoke ticket minted and discarded (smoke itself sent nothing)"
+      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; interview link send REQUESTED this run (CC_SEND_INTERVIEW_LINK=1, --send forwarded to invite stage; acceptance is recorded in the invitation receipt/state — this line alone is NOT a delivery claim); startability smoke ticket minted and discarded (smoke itself sent nothing)"
     else
       log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; NO interview link delivered this run (send not requested); startability smoke ticket minted and discarded (nothing sent)"
     fi
