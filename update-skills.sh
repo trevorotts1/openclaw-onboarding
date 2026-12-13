@@ -15583,6 +15583,16 @@ print(([x.get("id") for x in a if isinstance(x,dict) and (x.get("default") or x.
   if [ -f "$OC_JSON" ]; then
     _OC_CONFIG_HASH_BEFORE=$(python3 -c "import hashlib; print(hashlib.md5(open('$OC_JSON','rb').read()).hexdigest())" 2>/dev/null || true)
   fi
+  # P1 (canary 6, 2026-12-13): record whether the Mac app was running BEFORE this run
+  # can restart the gateway. After a restart the app can stay running with no connection
+  # to the gateway; mac-app-reconnect.sh (after the restart below) quits+reopens ONLY an
+  # app recorded running here, and never launches an app the person had closed.
+  _MAC_APP_PRE_RUNNING=""
+  if [ "${OPENCLAW_PLATFORM:-}" = "mac" ] && ! pgrep -x OpenClaw >/dev/null 2>&1; then
+    _MAC_APP_PRE_RUNNING=0
+  elif [ "${OPENCLAW_PLATFORM:-}" = "mac" ]; then
+    _MAC_APP_PRE_RUNNING=1
+  fi
   echo ""
   echo "  Applying fleet standards (sub-agents fully permitted, Telegram media 50MB)..."
   # BUG-FIX v13.0.1: prefer the persistent copy — $ONBOARDING_DIR (the clone) was
@@ -17189,6 +17199,7 @@ except Exception:
       fi
       if [ "$_GW_RESTART_OK" = "1" ]; then
         _gw_clear_restart_marker
+        _GW_RESTART_DONE=1
         echo "  ✓ Gateway restarted (routing config now live)"
       else
         echo "  ✗ [gateway-twice-failed] gateway failed to start TWICE after this run wrote openclaw.json -- STOPPING this run. Config will NOT be rewritten again this run. Report: gateway logs + openclaw.json hash ${_OC_CONFIG_HASH_AFTER:-unknown}; a human must fix the config before any re-run." >&2
@@ -17207,6 +17218,7 @@ except Exception:
       [ -z "$GW_LABEL" ] && GW_LABEL="ai.openclaw.gateway"
       if launchctl kickstart -k "gui/$(id -u)/$GW_LABEL" >/dev/null 2>&1; then
         _gw_clear_restart_marker
+        _GW_RESTART_DONE=1
         echo "  ✓ Gateway restarted via launchctl (routing config now live)"
       else
         echo "  ⚠ launchctl restart failed — restart manually: openclaw gateway restart"
@@ -17214,6 +17226,33 @@ except Exception:
     fi
   else
     echo "  ℹ Routing config unchanged — no gateway restart needed"
+  fi
+
+  # ----------------------------------------------------------
+  # P1 (canary 6, 2026-12-13): RECONNECT THE MAC APP AFTER THIS RUN'S RESTART.
+  # The gateway restart above can leave the app running with no established
+  # connection to it, and the roll's READY check then fails the box ("OpenClaw app
+  # not reconnected"). The updater owns the restart, so it owns putting the app
+  # back: mac-app-reconnect.sh quits+reopens ONLY an app recorded running before
+  # the restart (_MAC_APP_PRE_RUNNING), only where the app is installed, and
+  # re-checks the connection (its FAIL line names pid/connection state). It runs
+  # ONLY when this run actually restarted the gateway on a Mac (never on a
+  # deferred/container restart, never on a no-change run). Never touches
+  # credentials. The existing [MAC-APP] log check below stays as the second eye.
+  # ----------------------------------------------------------
+  if [ "${_GW_RESTART_DONE:-0}" = "1" ] && [ "${OPENCLAW_PLATFORM:-}" = "mac" ] && [ ! -d /data/.openclaw ]; then
+    _MAC_APP_RECONNECT=""
+    for _macf in "${OC_CONFIG:-$HOME/.openclaw}/scripts/service-selfheal/mac-app-reconnect.sh" \
+                 "$HOME/.openclaw/service-env/mac-app-reconnect.sh" \
+                 "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/platform/mac/service-selfheal/mac-app-reconnect.sh"; do
+      if [ -f "$_macf" ]; then _MAC_APP_RECONNECT="$_macf"; break; fi
+    done
+    if [ -n "$_MAC_APP_RECONNECT" ]; then
+      echo "  [MAC-APP] reconnecting the OpenClaw app after the gateway restart..."
+      MAC_APP_PRE_RUNNING="${_MAC_APP_PRE_RUNNING:-}" sh "$_MAC_APP_RECONNECT" || echo "  [MAC-APP] ✗ OpenClaw app not reconnected (see the FAIL line above) — the roll's app check will fail this box until the app is reopened and connected"
+    else
+      echo "  [MAC-APP] state=unread — the app reconnect helper is not on this box (staged copy missing); look at the app window yourself"
+    fi
   fi
 
   # ----------------------------------------------------------
