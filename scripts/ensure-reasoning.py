@@ -9,10 +9,20 @@ sibling entries first, then an optional --metadata catalog. A window that
 cannot be sourced is reported UNRESOLVED and the entry is left alone;
 the --check gate then FAILs naming it. 128000 is never written.
 
-Surfaces checked (MERGE only, never replace):
-  * <root>/openclaw.json  models.providers.<p>.models[]
-  * <root>/agents/<id>/models.json  providers.<p>.models[]  (shape
-    {"providers": {...}}; also the bare providers map if present)
+Surfaces checked:
+  * <root>/openclaw.json  models.providers.<p>.models[]  (MERGE only:
+    existing entries preserved, missing fields added)
+  * per-agent catalog providers.<p>.models[]  (shape {"providers": {...}};
+    also the bare providers map if present). Catalog path resolves per
+    entry: <entry agentDir>/models.json when agents.entries[].agentDir
+    is set for that agent (agent/ subdir fallback), else
+    <root>/agents/<id>/models.json (then <root>/agents/<id>/agent/models.json).
+    openclaw.json entries stay merge-preserved; per-agent catalogs are
+    REGENERATED from the surviving global providers in run() step 2
+    below (this module's run() merges catalogs only as the fallback when
+    the regenerator is not deployed beside it) -- either way the
+    global provider/id set is exact, and merge-preserve applies only
+    within surviving entries.
 Catalog completeness: each per-agent file gains every provider its agent
 chain (primary + fallbacks, else agents.defaults chain) names, copied
 from the config provider block. models.mode=replace mitigates the
@@ -151,6 +161,64 @@ def merge_entry(entry, providers, metadata, provider):
     return fixed
 
 
+def _entries_of(cfg):
+    """{agent_id: entry} from agents.entries (map or list) + agents.list."""
+    agents = cfg.get("agents") if isinstance(cfg, dict) else None
+    agents = agents if isinstance(agents, dict) else {}
+    out = {}
+    ent = agents.get("entries")
+    if isinstance(ent, dict):
+        for k, v in ent.items():
+            out[str(k)] = v if isinstance(v, dict) else {}
+    elif isinstance(ent, list):
+        for v in ent:
+            if isinstance(v, dict) and v.get("id"):
+                out[str(v["id"])] = v
+    lst = agents.get("list")
+    if isinstance(lst, list):
+        for v in lst:
+            if isinstance(v, dict) and v.get("id"):
+                out.setdefault(str(v["id"]), v)
+    return out
+
+
+def catalog_path_for(root, cfg, agent_id):
+    """Runtime catalog for one agent: <agentDir>/models.json when the
+    entry sets agentDir (agent/ subdir fallback; relative resolves under
+    root), else agents/<id>/models.json, then agents/<id>/agent/models.json.
+    None when no catalog file exists."""
+    root = Path(root)
+    entry = _entries_of(cfg).get(str(agent_id)) or {}
+    ad = entry.get("agentDir") if isinstance(entry, dict) else None
+    if ad:
+        base = Path(os.path.expanduser(str(ad)))
+        if not base.is_absolute():
+            base = root / base
+        for cand in (base / "models.json", base / "agent" / "models.json"):
+            if cand.is_file():
+                return cand
+        return None
+    for cand in (root / "agents" / str(agent_id) / "models.json",
+                 root / "agents" / str(agent_id) / "agent" / "models.json"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _catalog_agents(root, cfg):
+    """[(agent_id, None|Path)] for every directory under agents/ plus every
+    configured entry, so an agentDir catalog is never missed because its
+    folder name differs from the agent id (or lives outside agents/)."""
+    root = Path(root)
+    ids = dict.fromkeys(_entries_of(cfg))
+    adir = root / "agents"
+    if adir.is_dir():
+        for p in sorted(adir.iterdir()):
+            if p.is_dir():
+                ids.setdefault(p.name, None)
+    return [(aid, catalog_path_for(root, cfg, aid)) for aid in sorted(ids)]
+
+
 def _provider_block(cfg_or_doc):
     if isinstance(cfg_or_doc, dict):
         models = cfg_or_doc.get("models") if isinstance(cfg_or_doc.get("models"), dict) else None
@@ -195,7 +263,10 @@ def _chain_providers(cfg, agent_id):
 
 def ensure_doc(providers, metadata, skip=SKIP_PROVIDERS):
     """Run merge_entry over providers.<p>.models[]. Returns (fixes, gaps).
-    fixes: ["provider/id: fields...", ...]; gaps: unresolved model ids."""
+    fixes: ["provider/id: fields...", ...]; gaps: unresolved model ids.
+    Missing fields are computed BEFORE the merge mutates the entry, so a
+    --check over raw files names every stripped field (levels included);
+    a field restored by the merge with a sourced window is not a gap."""
     fixes, gaps = [], []
     for pn, pv in (providers or {}).items():
         if pn in skip or not isinstance(pv, dict):
@@ -209,7 +280,24 @@ def ensure_doc(providers, metadata, skip=SKIP_PROVIDERS):
             miss = missing_of(m, pn)
             if miss:
                 gaps.append("%s/%s missing %s" % (pn, m["id"], ",".join(miss)))
+            # else: restored in this pass (or already complete); raw-file
+            # --check gaps come from raw_gaps_of(), not from here.
     return fixes, gaps
+
+
+def raw_gaps_of(providers, metadata, skip=SKIP_PROVIDERS):
+    """Gaps on the entries as-is, without merging: what --check reports."""
+    gaps = []
+    for pn, pv in (providers or {}).items():
+        if pn in skip or not isinstance(pv, dict):
+            continue
+        for m in pv.get("models") or []:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            miss = missing_of(m, pn)
+            if miss:
+                gaps.append("%s/%s missing %s" % (pn, m["id"], ",".join(miss)))
+    return gaps
 
 
 def _load(path):
@@ -258,22 +346,86 @@ def run(root, metadata_path=None, check=False, dry_run=False):
     for pn, rows in metadata.items():
         merged_meta.setdefault(pn, {}).update(rows)
     all_fixes, all_gaps = [], []
+    # -- Step 1 (MERGE, openclaw.json only): entries preserved verbatim,
+    # missing reasoning/levels/window added in place. Written here, before
+    # regen reads the config, so regenerated catalogs inherit the restored
+    # fields (and a window sourced from --metadata lands everywhere).
     work = copy.deepcopy(cfg)
     fixes, gaps = ensure_doc(_provider_block(work), merged_meta)
     all_fixes += ["openclaw.json %s" % f for f in fixes]
     all_gaps += ["openclaw.json %s" % g for g in gaps]
-    # Per-agent catalogs: merge + chain-provider completeness.
-    agents_dir = root / "agents"
-    if agents_dir.is_dir():
-        cfg_providers = _provider_block(cfg)
-        for sub in sorted(p for p in agents_dir.iterdir() if p.is_dir()):
-            cat = sub / "models.json"
-            if not cat.is_file():
+    if check:
+        # --check never writes; gaps from the merged copy above would hide
+        # missing fields. Recompute openclaw gaps on the raw file, and
+        # catalog gaps raw in step 2 --check below.
+        raw_cfg_gaps = raw_gaps_of(providers, merged_meta)
+        raw_gaps = ["openclaw.json %s" % g for g in raw_cfg_gaps]
+    if not check and not dry_run and _dump(work) != _dump(cfg):
+        _write_if_changed(config, work)
+        cfg = work
+        providers = _provider_block(cfg)
+    # -- Step 2 (REGEN, per-agent catalogs): exact global provider/id set.
+    # Sibling ensure-reasoning-levels.py when deployed beside this file;
+    # in-process merge + chain-completeness fallback otherwise (older
+    # bundles) -- still agentDir-resolved, never merge-only on the
+    # shipping path. --check delegates with --check (no writes).
+    regen = Path(__file__).resolve().parent / "ensure-reasoning-levels.py"
+    catalog_agents = _catalog_agents(root, cfg)
+    if regen.is_file():
+        import subprocess as _sp
+        if dry_run:
+            _args = [sys.executable, "-I", str(regen), "--config", str(config),
+                     "--agents-root", str(root / "agents"), "--check"]
+        else:
+            _args = [sys.executable, "-I", str(regen), "--config", str(config),
+                     "--agents-root", str(root / "agents")]
+            if check:
+                _args.append("--check")
+        _r = _sp.run(_args, capture_output=True, text=True)
+        _stale_paths = []
+        for _ln in (_r.stdout + _r.stderr).splitlines():
+            if _ln.startswith("STALE  ") or _ln.startswith("fixed  "):
+                stuck = _ln.split(None, 1)[1] if len(_ln.split(None, 1)) > 1 else _ln
+                _stale_paths.append(stuck)
+                all_fixes.append("catalog regenerated: %s" % stuck)
+        if _r.returncode == 2:
+            return 2, all_fixes, all_gaps
+        if check and _r.returncode != 0:
+            # Raw catalog gaps through the same agentDir resolution. A
+            # stale catalog is itself a gap even when its surviving
+            # entries are field-complete (exact-set regen differs).
+            cfg_providers = _provider_block(cfg)
+            for aid, cat in catalog_agents:
+                if cat is None:
+                    continue
+                where = "%s (%s)" % (aid, cat)
+                try:
+                    d = _load(cat)
+                except (OSError, ValueError):
+                    raw_gaps.append("%s unread" % where)
+                    continue
+                gg = raw_gaps_of(_provider_block(d), merged_meta)
+                raw_gaps += ["%s %s" % (where, g) for g in gg]
+                present = set(_provider_block(d).keys())
+                for pn in _chain_providers(cfg, aid):
+                    if pn not in SKIP_PROVIDERS and pn not in present and isinstance((cfg_providers.get(pn) or {}), dict):
+                        raw_gaps.append("%s catalog missing provider %s" % (where, pn))
+            for _spth in _stale_paths:
+                raw_gaps.append("catalog stale (exact-set regeneration differs): %s" % _spth)
+            all_gaps = raw_gaps
+        elif check:
+            all_gaps = raw_gaps
+    else:
+        # Fallback: merge + chain-provider completeness per catalog.
+        cfg_providers = _provider_block(work if (check or dry_run) else cfg)
+        for aid, cat in catalog_agents:
+            if cat is None:
                 continue
+            where = "%s" % cat
             try:
                 doc = _load(cat)
             except (OSError, ValueError):
-                all_gaps.append("%s unread" % cat)
+                all_gaps.append("%s unread" % where)
                 continue
             if not isinstance(doc, dict):
                 continue
@@ -284,9 +436,16 @@ def run(root, metadata_path=None, check=False, dry_run=False):
             if not wrapped:
                 workdoc = {"providers": wprovs}
             f2, g2 = ensure_doc(wprovs, merged_meta)
-            all_fixes += ["agents/%s/models.json %s" % (sub.name, f) for f in f2]
-            all_gaps += ["agents/%s/models.json %s" % (sub.name, g) for g in g2]
-            for pn in _chain_providers(work, sub.name):
+            all_fixes += ["%s %s" % (where, f) for f in f2]
+            if check:
+                raw_gaps += ["%s %s" % (where, g) for g in raw_gaps_of(_provider_block(doc), merged_meta)]
+                present = set(wprovs.keys())
+                for pn in _chain_providers(cfg, aid):
+                    if pn not in SKIP_PROVIDERS and pn not in present and isinstance((providers.get(pn) or {}), dict):
+                        raw_gaps.append("%s catalog missing provider %s" % (where, pn))
+            else:
+                all_gaps += ["%s %s" % (where, g) for g in g2]
+            for pn in _chain_providers(work, aid):
                 if pn in SKIP_PROVIDERS or pn in wprovs:
                     continue
                 src = cfg_providers.get(pn)
@@ -302,37 +461,17 @@ def run(root, metadata_path=None, check=False, dry_run=False):
                         kept.append(m)
                     block["models"] = kept
                 wprovs[pn] = block
-                all_fixes.append("agents/%s/models.json catalog provider %s added" % (sub.name, pn))
+                all_fixes.append("%s catalog provider %s added" % (where, pn))
             if check or dry_run:
                 continue
             if _dump(workdoc) != _dump(doc):
                 _write_if_changed(cat, workdoc)
-    if check:
-        # --check never writes; gaps computed on the merged copy above
-        # would hide missing fields. Recompute gaps on the raw files.
-        raw_gaps = []
-        _, g0 = ensure_doc(copy.deepcopy(providers), merged_meta)
-        raw_gaps += ["openclaw.json %s" % g for g in g0]
-        if agents_dir.is_dir():
-            for sub in sorted(p for p in agents_dir.iterdir() if p.is_dir()):
-                cat = sub / "models.json"
-                if not cat.is_file():
-                    continue
-                try:
-                    d = _load(cat)
-                except (OSError, ValueError):
-                    raw_gaps.append("agents/%s/models.json unread" % sub.name)
-                    continue
-                _, gg = ensure_doc(copy.deepcopy(_provider_block(d)), merged_meta)
-                raw_gaps += ["agents/%s/models.json %s" % (sub.name, g) for g in gg]
-                present = set(_provider_block(d).keys())
-                for pn in _chain_providers(cfg, sub.name):
-                    if pn not in SKIP_PROVIDERS and pn not in present and isinstance((providers.get(pn) or {}), dict):
-                        raw_gaps.append("agents/%s/models.json catalog missing provider %s" % (sub.name, pn))
-        all_gaps = raw_gaps
-    elif not dry_run:
-        if _dump(work) != _dump(cfg):
-            _write_if_changed(config, work)
+        if check:
+            all_gaps = raw_gaps
+    # dry-run reports step-1 fixes only; step 2 --check above names the
+    # stale catalogs as would-regenerate (no writes, gaps not enforced).
+    if dry_run:
+        return 0, all_fixes, []
     return (1 if all_gaps else 0), all_fixes, all_gaps
 
 

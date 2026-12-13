@@ -18172,22 +18172,44 @@ BACKUP_BLOCK
   # into the normal return-code decision tree.
   # CAN006: re-judge a failed pre-install front-door verdict now that the new
   # tree and stamp are in place; folded into the final return code below.
-  # G1/G2 reasoning guard (END of updater): restore reasoning/levels/window
-  # on openclaw.json + every per-agent models.json the gateway reads.
+  # G1/G2 reasoning guard (END of updater). Split, stated plainly:
+  #   openclaw.json entries are MERGE-preserved (ensure-reasoning.py step 1:
+  #   missing reasoning/levels/window added, existing entries verbatim);
+  #   per-agent catalogs are REGENERATED to the exact surviving global
+  #   provider/id set (ensure-reasoning-levels.py step 2, run by step 1's
+  #   helper and re-asserted here so a stale helper copy cannot silently
+  #   degrade this to merge-only: stale providers/ids such as
+  #   alibaba-token-plan / agnes-2.5 are dropped, chain providers added).
+  # Catalog paths resolve per entry agentDir (see both helpers).
   _REASONING_GUARD_RC=0
   _ERG="${OC_PERSISTENT_SCRIPTS_DIR:-}/ensure-reasoning.py"
   [ -f "$_ERG" ] || _ERG="$ONBOARDING_DIR/scripts/ensure-reasoning.py"
   [ -f "$_ERG" ] || _ERG="$HOME/.openclaw/scripts/ensure-reasoning.py"
+  _ERG_ROOT="${OPENCLAW_ROOT:-}"
+  [ -n "$_ERG_ROOT" ] || _ERG_ROOT="${OC_ROOT:-}"
+  [ -n "$_ERG_ROOT" ] || _ERG_ROOT="$HOME/.openclaw"
+  [ -d "/data/.openclaw" ] && [ -z "${OPENCLAW_ROOT:-}" ] && _ERG_ROOT="/data/.openclaw"
   if [ -f "$_ERG" ]; then
-    _ERG_ROOT="${OPENCLAW_ROOT:-}"
-    [ -n "$_ERG_ROOT" ] || _ERG_ROOT="${OC_ROOT:-}"
-    [ -n "$_ERG_ROOT" ] || _ERG_ROOT="$HOME/.openclaw"
-    [ -d "/data/.openclaw" ] && [ -z "${OPENCLAW_ROOT:-}" ] && _ERG_ROOT="/data/.openclaw"
     python3 -I "$_ERG" --root "$_ERG_ROOT" >> "$LOG_FILE" 2>&1 || _REASONING_GUARD_RC=$?
+  fi
+  # Regeneration re-asserted on every update path (runs after the merge
+  # above, which wrote any restored windows into openclaw.json first).
+  _ERL_DIR="$(dirname "$_ERG")"
+  _ERL="$_ERL_DIR/ensure-reasoning-levels.py"
+  [ -f "$_ERL" ] || _ERL="$ONBOARDING_DIR/scripts/ensure-reasoning-levels.py"
+  [ -f "$_ERL" ] || _ERL="$HOME/.openclaw/scripts/ensure-reasoning-levels.py"
+  if [ -f "$_ERL" ]; then
+    _ERL_RC=0
+    python3 -I "$_ERL" --config "$_ERG_ROOT/openclaw.json" --agents-root "$_ERG_ROOT/agents" >> "$LOG_FILE" 2>&1 || _ERL_RC=$?
+    [ "$_ERL_RC" -ne 0 ] && [ "$_REASONING_GUARD_RC" -eq 0 ] && _REASONING_GUARD_RC=$_ERL_RC
+  else
+    echo "  reasoning guard: ensure-reasoning-levels.py not found -- per-agent catalog regeneration skipped (older bundle?)" >&2
+  fi
+  if [ -f "$_ERG" ] || [ -f "$_ERL" ]; then
     if [ "$_REASONING_GUARD_RC" -eq 1 ]; then
       echo "  reasoning guard: gaps remain (see LOG_FILE ENSURE-REASONING lines); box is NOT reasoning-ready" >&2
     elif [ "$_REASONING_GUARD_RC" -eq 0 ]; then
-      echo "  reasoning guard: every model has reasoning, five levels, real context window"
+      echo "  reasoning guard: every model has reasoning, five levels, real context window (catalogs regenerated)"
     fi
   fi
 

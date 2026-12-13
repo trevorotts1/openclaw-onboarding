@@ -25,10 +25,10 @@ def ok(cond, msg):
 
 
 def box(tmp, cfg, catalogs=None, metadata=None):
-    root = Path(tmp); (root / "openclaw.json").write_text(json.dumps(cfg, indent=2))
+    root = Path(tmp); (root / "openclaw.json").write_text(json.dumps(cfg, indent=2) + chr(10))
     for aid, doc in (catalogs or {}).items():
         d = root / "agents" / aid; d.mkdir(parents=True, exist_ok=True)
-        (d / "models.json").write_text(json.dumps(doc, indent=2))
+        (d / "models.json").write_text(json.dumps(doc, indent=2) + chr(10))
     mp = None
     if metadata is not None:
         mp = root / "metadata.json"; mp.write_text(json.dumps(metadata))
@@ -69,7 +69,10 @@ with tempfile.TemporaryDirectory() as td:
 with tempfile.TemporaryDirectory() as td:
     cfg = {"models": {"providers": {"deepseek": {"models": [full("deepseek-flash", custom="keep")]}}},
            "agents": {"defaults": {"model": "deepseek/deepseek-flash"}, "entries": {}}}
-    cat = {"providers": {"deepseek": {"models": [full("deepseek-flash")]}}}
+    # Catalog running the shipping path (merge step 1 + regen step 2):
+    # regen copies the config entry verbatim (global wins), so the clean
+    # catalog here carries the same custom field as the config row.
+    cat = {"providers": {"deepseek": {"models": [full("deepseek-flash", custom="keep")]}}}
     root, _ = box(td, cfg, {"main": cat})
     b1 = (root / "openclaw.json").read_bytes(); b2 = (root / "agents" / "main" / "models.json").read_bytes()
     rc, out = run(root)

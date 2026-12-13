@@ -159,6 +159,12 @@ echo "== 7. G1 reasoning guard: catalog regeneration + ollama 4-level exception 
 if python3 -I "$REPO_ROOT/tests/unit/test_g1_reasoning_guard.py" >/dev/null 2>&1; then
   ok "G1 reasoning guard tests pass (regen, ollama exception, idempotency)"
 else nope "G1 reasoning guard tests pass"; fi
+if python3 -I "$REPO_ROOT/tests/unit/test_g1_agentdir_shipping.py" >/dev/null 2>&1; then
+  ok "G1 shipping-path tests pass (updater END-step regen, agentDir resolution, merge/regen split)"
+else nope "G1 shipping-path tests pass"; fi
+if python3 -I "$REPO_ROOT/tests/unit/g1-reasoning-guard.test.py" >/dev/null 2>&1; then
+  ok "G1 ensure helper tests pass"
+else nope "G1 ensure helper tests pass"; fi
 
 echo ""
 echo "================ config-injection-shapes guard: $PASS passed, $FAIL failed ================"

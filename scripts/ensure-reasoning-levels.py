@@ -32,6 +32,9 @@ Usage:
   --check exits 1 if any catalog differs from the regenerated expectation.
 Default config ~/.openclaw/openclaw.json; default agents root ~/.openclaw/agents
 (/data/.openclaw/agents when /data/.openclaw exists).
+Catalog path per agent: <entry agentDir>/models.json when openclaw.json
+sets agents entries[].agentDir for that agent, else the
+agents-root scan (agents/<id>/agent/models.json, then agents/<id>/models.json).
 Stdlib only. Exit: 0 ok, 1 check failures, 2 usage/IO/parse error.
 """
 import json, os, sys
@@ -93,16 +96,70 @@ def serialize(obj):
     return (json.dumps(obj, indent=2) + "\n").encode()
 
 
-def find_catalogs(agents_root):
-    out = []
-    if not os.path.isdir(agents_root):
-        return out
-    for name in sorted(os.listdir(agents_root)):
-        for rel in (os.path.join("agent", "models.json"), "models.json"):
-            p = os.path.join(agents_root, name, rel)
-            if os.path.isfile(p):
-                out.append(p)
-                break
+def _entries_of(cfg):
+    """{agent_id: entry} from agents.entries (map or list) + agents.list."""
+    agents = cfg.get("agents") if isinstance(cfg, dict) else None
+    agents = agents if isinstance(agents, dict) else {}
+    out = {}
+    ent = agents.get("entries")
+    if isinstance(ent, dict):
+        for k, v in ent.items():
+            out[str(k)] = v if isinstance(v, dict) else {}
+    elif isinstance(ent, list):
+        for v in ent:
+            if isinstance(v, dict) and v.get("id"):
+                out[str(v["id"])] = v
+    lst = agents.get("list")
+    if isinstance(lst, list):
+        for v in lst:
+            if isinstance(v, dict) and v.get("id"):
+                out.setdefault(str(v["id"]), v)
+    return out
+
+
+def _entry_catalog(entry, config_dir):
+    """Runtime catalog for one entry: <agentDir>/models.json when the entry
+    sets agentDir (agent/ subdir fallback), else None (scan covers the
+    default agents/<id>/ layout). Relative agentDir resolves under the
+    config directory."""
+    ad = entry.get("agentDir") if isinstance(entry, dict) else None
+    if not ad:
+        return None
+    base = os.path.expanduser(str(ad))
+    if not os.path.isabs(base):
+        base = os.path.join(config_dir or ".", base)
+    for cand in (os.path.join(base, "models.json"),
+                 os.path.join(base, "agent", "models.json")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def find_catalogs(agents_root, cfg=None, config_dir=None):
+    """Catalog files the gateway reads. Entry agentDir wins when set (a
+    clean agents/<id>/models.json decoy is then NOT regenerated); ids
+    without agentDir, and catalogs with no entry at all, fall back to the
+    agents/<id>/ scan (agent/models.json preferred, legacy models.json)."""
+    out, seen, covered = [], set(), set()
+
+    def add(p):
+        if p and p not in seen:
+            seen.add(p)
+            out.append(p)
+
+    for aid, entry in sorted(_entries_of(cfg or {}).items()):
+        if isinstance(entry, dict) and entry.get("agentDir"):
+            covered.add(aid)
+        add(_entry_catalog(entry, config_dir))
+    if os.path.isdir(agents_root):
+        for name in sorted(os.listdir(agents_root)):
+            if name in covered:
+                continue
+            for rel in (os.path.join("agent", "models.json"), "models.json"):
+                p = os.path.join(agents_root, name, rel)
+                if os.path.isfile(p):
+                    add(p)
+                    break
     return out
 
 
@@ -142,7 +199,7 @@ def main(argv):
 
     results, failures = [], 0
     ollama_logged = False
-    for path in find_catalogs(root):
+    for path in find_catalogs(root, cfg, os.path.dirname(os.path.abspath(config))):
         try:
             with open(path, "rb") as f:
                 raw = f.read()
