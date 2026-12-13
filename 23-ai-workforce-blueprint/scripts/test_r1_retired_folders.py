@@ -560,6 +560,50 @@ class RetiredFolders(unittest.TestCase):
         self.assertEqual(catch2.get("migrated_carry_this_run"), [])
         self.assertEqual(len(catch2.get("migrated_carry") or []), len(mig))
 
+    def test_p5_migrates_dot_orphan_carry_to_orphan_store(self):
+        # QC FAIL (1): .r1-carry-orphan was missing from LEGACY_CARRY_DIR_NAMES,
+        # so head-ws and ws-root dot-orphan files never drained and gated
+        # nothing pending. Both shapes must migrate hash-equal into
+        # workspace/memory/r1-carry/orphan/<rel> (K10 orphan convention),
+        # legacy dirs gone when empty, second run no-op.
+        root = self.fresh("p5-dot-orphan")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        tech = root / "workspace" / "departments" / "technology-automation"
+        headed = {"dept-video/MEMORY.md": "headed-dot-orphan\n",
+                  "dept-video/memory/daily.md": "daily-dot-orphan\n"}
+        wsroot = {"dept-graphics/MEMORY.md": "wsroot-dot-orphan\n"}
+        hashes = {}
+        for rel, text in headed.items():
+            fp = tech / ".r1-carry-orphan" / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(text, encoding="utf-8")
+            hashes[("headed", rel)] = hashlib.sha256(text.encode()).hexdigest()
+        ws0 = root / "workspace"
+        for rel, text in wsroot.items():
+            fp = ws0 / ".r1-carry-orphan" / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(text, encoding="utf-8")
+            hashes[("wsroot", rel)] = hashlib.sha256(text.encode()).hexdigest()
+        self.assert_consolidated(self.run_conv(root))
+        self.assertFalse((tech / ".r1-carry-orphan").exists())
+        self.assertFalse((ws0 / ".r1-carry-orphan").exists())
+        orphan_home = root / "workspace" / "memory" / "r1-carry" / "orphan"
+        for (_scope, rel), digest in hashes.items():
+            dst = orphan_home / rel
+            self.assertTrue(dst.is_file(), dst)
+            self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), digest, rel)
+        catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        mig = catch.get("migrated_carry") or []
+        self.assertEqual(len([m for m in mig if m.get("sha256")]), 3, mig)
+        self.assertTrue(all(str(m.get("dst") or "").find("/memory/r1-carry/orphan/") >= 0
+                            for m in mig if m.get("sha256")), mig)
+        self.assert_consolidated(self.run_conv(root))
+        catch2 = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        self.assertEqual(catch2.get("migrated_carry_this_run"), [])
+        self.assertEqual(len(catch2.get("migrated_carry") or []), len(mig))
+
     def test_p5_dangling_symlink_logged_live_kept(self):
         root = self.fresh("p5-links")
         self.assert_consolidated(self.run_conv(root))

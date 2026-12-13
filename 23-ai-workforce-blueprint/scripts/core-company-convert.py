@@ -2462,7 +2462,7 @@ def _register_extra_path(box, head_id, dest):
 
 
 CARRY_DIR_NAME = ".r1-carry"
-LEGACY_CARRY_DIR_NAMES = ("r1-carry", "r1-carry-orphan", ".r1-carry")
+LEGACY_CARRY_DIR_NAMES = ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
 CARRY_HOME_NAME = "r1-carry"
 # ponytail: P5 home is <root>/workspace/memory/r1-carry/<head>/<id>/ --
 # outside the departments tree, so no department enumerator ever sees it
@@ -2488,7 +2488,7 @@ def _carry_dst(box, head_id, agent_id, rel, orphan=False):
 
 def _carry_migration_pending(box):
     """Read-only: True when a legacy carry dir still sits under a live
-    head workspace (r1-carry / r1-carry-orphan / .r1-carry) or at the
+    head workspace (r1-carry / r1-carry-orphan / .r1-carry / .r1-carry-orphan) or at the
     workspace root (orphan store). P5: the dot-dir drains into the new
     home like every other legacy name. Gates the updater skip and
     consolidated_now so migration runs instead of skipping."""
@@ -2519,7 +2519,7 @@ def _migrate_legacy_carry(box):
     """Move every legacy carry file into the P5 home
     <root>/workspace/memory/r1-carry/<head>/<rel> (orphan store when the
     head is unknown). Sources, in order: each live head workspace's
-    r1-carry/**, r1-carry-orphan/** and .r1-carry/**, then the
+    r1-carry/**, r1-carry-orphan/**, .r1-carry/** and .r1-carry-orphan/**, then the
     workspace-root leftovers under the same names. Per file: copy,
     sha256-verify dest==src, register extraPath (headed sources only),
     then unlink src. Dirs rmdir only when empty after moves; symlinks
@@ -2548,7 +2548,7 @@ def _migrate_legacy_carry(box):
         records.append(rec)
         print("%s removed dangling carry symlink %s -> %s" % (P, link, target))
         return rec
-    def drain_tree(src_root, hid, register):
+    def drain_tree(src_root, hid, register, orphan=False):
         done = []
         if src_root.is_symlink() or not src_root.is_dir():
             return done
@@ -2556,8 +2556,11 @@ def _migrate_legacy_carry(box):
                        if p.is_file() and not p.is_symlink())
         for src in files:
             rel = src.relative_to(src_root)
-            # headed: home/<head>/<rel>; orphan: home/orphan/<rel>
-            if hid:
+            # headed: home/<head>/<rel>; orphan names / no head: home/orphan/<rel>
+            # K10 orphan convention: r1-carry-orphan/.r1-carry-orphan files were
+            # carry for a head that no longer exists, so headed drain must not
+            # re-home them under a live head; they land in the orphan store.
+            if hid and not orphan:
                 dst = _carry_home(box, hid) / rel
             else:
                 dst = _carry_home(box, "") / rel
@@ -2611,8 +2614,8 @@ def _migrate_legacy_carry(box):
         if ws is None:
             continue
         for legacy_name in LEGACY_CARRY_DIR_NAMES:
-            register = legacy_name != "r1-carry-orphan"
-            records += drain_tree(ws / legacy_name, hid, register)
+            is_orphan_name = legacy_name in ("r1-carry-orphan", ".r1-carry-orphan")
+            records += drain_tree(ws / legacy_name, hid, not is_orphan_name, orphan=is_orphan_name)
         # departments/r1-carry alias link under this workspace when the
         # head workspace IS the departments tree root's child shape:
         # <workspace>/departments/r1-carry (live Mac: workspace/departments/
@@ -2624,7 +2627,7 @@ def _migrate_legacy_carry(box):
             handled_root_links = True
     ws0 = Path(box.root) / "workspace"
     for legacy_name in LEGACY_CARRY_DIR_NAMES:
-        records += drain_tree(ws0 / legacy_name, "", False)
+        records += drain_tree(ws0 / legacy_name, "", False, orphan=legacy_name in ("r1-carry-orphan", ".r1-carry-orphan"))
     depts = Path(box.root) / "workspace" / "departments"
     link = depts / "r1-carry"
     if link.is_symlink() and not link.exists() and not handled_root_links:
