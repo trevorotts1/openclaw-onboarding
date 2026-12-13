@@ -220,7 +220,10 @@ class MarkerLifecycle(unittest.TestCase):
         # the same sweep before exiting, or a stale marker survives.
         fn = bash_fn(self.upd, "_content_current_exit")
         self.assertIn("_m5_marker_sweep", fn)
-        self.assertLess(fn.index("_m5_marker_sweep"), fn.index("wire_ghl_mcp"))
+        # k7: the catch-up comment above the sweep names wire_ghl_mcp
+        # first -- index the CALL sites, not the first mention.
+        self.assertLess(fn.index("_m5_marker_sweep || true"),
+                        fn.index('wire_ghl_mcp "36-ghl-mcp-setup"'))
         # both call sites target the one sweep fn, defined before its uses
         self.assertEqual(self.upd.count("_m5_marker_sweep"), 4,
                          "def + content-current call + full-pass comment + call")
