@@ -2005,7 +2005,7 @@ def augment_all_existing_role_folders(dept_path, workspace_root, dry_run=False):
     # mistaken for roles. The named-set `sops/` SOP-library container is the load-bearing
     # addition — without it the walker stub-augmented the library and the closeout wiring
     # gate then failed it as an unmaterialized role (see _is_sops_library_dir).
-    SKIP_NAMES = {"memory", "devils-advocate", "_archive", "_index",
+    SKIP_NAMES = {"memory", "r1-carry", "r1-carry-orphan", "devils-advocate", "_archive", "_index",
                   "_compliance_audit", "_pending_rewrite", "_stage1_drafts",
                   "sops", "sop", "scripts", "roles", "_drafts", "artifacts",
                   "templates", "assets", "intake", "runs", "fish-audio",

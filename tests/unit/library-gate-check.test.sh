@@ -174,6 +174,24 @@ for mode in map none; do
 done
 unset WORKFORCE_DEPARTMENT_GROUPS
 
+# 14i. K10: legacy visible carry r1-carry inside a container (live Mac shape:
+#      ROSTER.md + dept-product-development/{how-to.md,IDENTITY.md,...}) must
+#      NOT count as a department; dot carry .r1-carry likewise.
+for carry_name in r1-carry .r1-carry; do
+  gt_stub 0; export WORKFORCE_DEPARTMENT_GROUPS="$MAP"
+  B="$T/carry-$carry_name"; build_ten_box "$B"
+  mkdir -p "$B/departments/customer-success/$carry_name/dept-product-development"
+  body > "$B/departments/customer-success/$carry_name/dept-product-development/how-to.md"
+  echo "id" > "$B/departments/customer-success/$carry_name/dept-product-development/IDENTITY.md"
+  echo "roster" > "$B/departments/customer-success/$carry_name/ROSTER.md"
+  ln -s "customer-success/$carry_name" "$B/departments/$carry_name"
+  run "$B"
+  expect "[$carry_name] carry inside container is not a department" 0 'RESULT: PASS'
+  expect "[$carry_name] still four departments" 0 'departments tree: .* \(4 departments\)'
+  printf '%s' "$OUT" | grep -E 'customer-success/\.?r1-carry' && bad "[$carry_name] carry counted as a department"
+done
+unset WORKFORCE_DEPARTMENT_GROUPS
+
 # 15. general-task item: pass line present on a good box
 gt_stub 0; B="$T/gt-pass"; build_box "$B"; run "$B"
 expect "general-task check exit 0 passes the item" 0 'general-task: PASS'

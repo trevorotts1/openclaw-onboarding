@@ -146,6 +146,7 @@ def walk(base, skip_dot=True):
 def excluded(rel):
     parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
     return (not parts or parts[-1] in SHARED or ".bak-unify" in "/".join(parts)
+            or any(p in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan") for p in parts)
             or parts[-1] in ("dispatcher-ready.json", ".lease.json", ".engine-intake.json")
             or ("runs" in parts and ("working" in parts or "workingset" in parts or "checkpoints" in parts)))
 def gen_index(p):

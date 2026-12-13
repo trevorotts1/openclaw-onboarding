@@ -646,7 +646,7 @@ except Exception:
     _layout_rows = None
 if _layout_rows is not None:
     for _name, d in sorted(_layout_rows):
-        if _name.startswith("_") or _name.startswith("."):
+        if _name.startswith("_") or _name.startswith(".") or _name in ("r1-carry", "r1-carry-orphan"):
             continue
         if _BAK_DIR_RE.search(_name):
             emit(f"[qc] skipping backup/snapshot dir (not a department): {_name}")
