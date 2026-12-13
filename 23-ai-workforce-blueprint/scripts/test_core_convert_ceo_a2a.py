@@ -271,6 +271,105 @@ class CeoAgentToAgent(unittest.TestCase):
         self.assertEqual(cfg["agents"]["entries"]["main"]["subagents"]["allowAgents"],
                          ["dept-old"])
 
+    # ── Z11-D2: the legacy agents.list[] shape gets the same treatment ──
+    def _cfg_list_shape(self):
+        return {
+            "agents": {"list": [
+                {"id": "main", "name": "CEO", "model": "client-choice",
+                 "subagents": {"allowAgents": ["dept-old", "dept-a"],
+                               "model": "sub-choice"},
+                 "tools": {"allow": ["read"]}},
+                {"id": "dept-old", "name": "dept-old"},
+                {"id": "dept-b", "name": "dept-b"},
+                {"id": "dept-a", "name": "dept-a",
+                 "subagents": {"allowAgents": ["dept-old"]}}]},
+            "tools": {"agentToAgent": {"enabled": True,
+                                       "allow": ["dept-old", "dept-a"]}},
+        }
+
+    def test_z11d2_list_shape_capture_report_retarget_match_entries(self):
+        succ = {"dept-old": "dept-head"}
+        list_cfg = self._cfg_list_shape()
+        ent_cfg = copy.deepcopy(list_cfg)
+        ent_cfg["agents"] = {"entries": {
+            row["id"]: {k: v for k, v in row.items() if k != "id"}
+            for row in list_cfg["agents"]["list"]}}
+        self.assertEqual(self.module._delegation_capture(list_cfg),
+                         self.module._delegation_capture(ent_cfg))
+        self.assertTrue(self.module._delegation_capture(list_cfg))
+        self.assertEqual(self.module._reachability_report(list_cfg, succ),
+                         self.module._reachability_report(ent_cfg, succ))
+        self.assertTrue(self.module._reachability_report(list_cfg, succ)["conflicts"])
+        self.module._retarget_delegation(list_cfg, succ, record=True)
+        self.module._retarget_delegation(ent_cfg, succ, record=True)
+        self.assertEqual(list_cfg["tools"]["agentToAgent"]["allow"],
+                         ent_cfg["tools"]["agentToAgent"]["allow"])
+        self.assertIn("dept-head", list_cfg["tools"]["agentToAgent"]["allow"])
+        self.assertNotIn("dept-old", list_cfg["tools"]["agentToAgent"]["allow"])
+        rows = {r["id"]: r for r in list_cfg["agents"]["list"]}
+        self.assertEqual(rows["dept-a"]["subagents"]["allowAgents"], ["dept-head"])
+        self.assertEqual(rows["main"]["subagents"]["allowAgents"],
+                         ["dept-head", "dept-a"])
+
+    # ── Z11-D1: a retarget on a not-done row is restored by --rollback ──
+    def test_z11d1_rollback_restores_ids_from_a_not_done_row(self):
+        import json
+        import tempfile
+        from pathlib import Path as _P
+        row = {"id": "dept-old", "done": False, "head": "dept-head",
+               "delegation_retargeted": [
+                   {"agent": "main", "path": "tools.agentToAgent.allow",
+                    "before": ["dept-old"], "after": ["dept-head"]},
+                   {"agent": "main", "path": "subagents.allowAgents",
+                    "before": ["dept-old"], "after": ["dept-head"]}]}
+        cfg = cfg_with(root_a2a={"enabled": True, "allow": ["dept-head"]})
+        self._ceo_entry(cfg, subagents={"allowAgents": ["dept-head"]})
+        cfg["agents"]["entries"]["dept-old"] = {"name": "dept-old"}
+        stub = self.module
+        orig_rc, orig_write = stub.Box.rc, stub._config_write
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = _P(td) / ".openclaw"
+                root.mkdir()
+                receipt_path = root / "workspace" / ".core-company-convert.receipt.json"
+                receipt_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path = root / "openclaw.json"
+                cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                receipt_path.write_text(json.dumps(
+                    {"retired": [row], "added": []}, indent=2), encoding="utf-8")
+
+                class _Box:
+                    def __init__(self, _root):
+                        self.root = _root
+                        self.config = cfg_path
+                        self.receipt = receipt_path
+                    def rc(self):
+                        return json.loads(receipt_path.read_text())
+                    def cfg(self):
+                        return json.loads(cfg_path.read_text())
+                    def maybe_cfg(self):
+                        return json.loads(cfg_path.read_text())
+                saved = (stub._prove_rollback, stub._plan_for,
+                         stub.consolidated_now, stub._state_update)
+                try:
+                    stub._prove_rollback = lambda box, receipt, only=None: (True, "ok")
+                    stub._plan_for = lambda box: {}
+                    stub.consolidated_now = lambda box, plan: False
+                    stub._state_update = lambda box, fn: True
+                    stub.do_rollback(_Box(root))
+                finally:
+                    (stub._prove_rollback, stub._plan_for,
+                     stub.consolidated_now, stub._state_update) = saved
+                after = json.loads(cfg_path.read_text())
+                self.assertEqual(after["tools"]["agentToAgent"]["allow"], ["dept-old"])
+                self.assertEqual(
+                    after["agents"]["entries"]["main"]["subagents"]["allowAgents"],
+                    ["dept-old"])
+                self.assertIn("dept-old", after["agents"]["entries"],
+                              "live agent untouched")
+        finally:
+            pass
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

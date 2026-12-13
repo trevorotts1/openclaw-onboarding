@@ -65,6 +65,7 @@ ROOT = os.environ["STUB_BOX"]
 CFG = os.path.join(ROOT, "openclaw.json")
 JOBS = os.environ.get("STUB_JOBS") or ""
 FAIL_EDIT = set(filter(None, (os.environ.get("STUB_FAIL_EDIT") or "").split(",")))
+FAIL_DELETE = set(filter(None, (os.environ.get("STUB_FAIL_DELETE") or "").split(",")))
 
 def load(path):
     with open(path) as h:
@@ -106,6 +107,9 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
         agent = params.get("agentId")
         if not agent:
             print("invalid params: agentId required")
+            raise SystemExit(1)
+        if agent in FAIL_DELETE:
+            print("delete refused")
             raise SystemExit(1)
         if agent not in entries:
             print("not found")
@@ -337,7 +341,8 @@ class Converter(unittest.TestCase):
         shutil.copytree(self.base, dst)
         return dst
 
-    def run_conv(self, root, *args, sessions=None, fail_edit=None, no_stub=False):
+    def run_conv(self, root, *args, sessions=None, fail_edit=None, no_stub=False,
+                 fail_delete=None):
         env = dict(os.environ)
         env["HOME"] = str(Path(root).parent)
         if not no_stub:
@@ -350,6 +355,10 @@ class Converter(unittest.TestCase):
             env["STUB_SESSIONS"] = json.dumps(sessions)
         if fail_edit:
             env["STUB_FAIL_EDIT"] = ",".join(fail_edit)
+        if fail_delete:
+            env["STUB_FAIL_DELETE"] = ",".join(fail_delete)
+            # Keep the gateway-delete poll from burning the full budget.
+            env["OC_CONVERT_DELETE_POLL_SECONDS"] = "1"
         argv = [sys.executable, "-I", str(CONVERTER), "--root", str(root), *args]
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=180, env=env)
         return proc
@@ -676,6 +685,47 @@ class Converter(unittest.TestCase):
         again = json.loads(cfg_path.read_text())["agents"]["entries"]["main"]
         self.assertEqual(again["name"], main_after["name"], "CEO identity renamed")
         self.assertEqual(again["subagents"], main_after["subagents"], "duplicate entries")
+
+    # ── z11-d1 ──────────────────────────────────────────────────────────────
+    def test_z11d1_failed_delete_keeps_live_ids_until_fold_is_done(self):
+        """Z11-D1: a deferred fold must not retarget lists off its live agent.
+
+        Force the gateway delete of dept-video to fail: the agent stays on
+        the roster, so every allow list must still name it, and the receipt
+        reachability must name the surviving target (no dead-target, no
+        premature successor). A following --rollback leaves the same ids.
+        """
+        root = self.copy_tree("z11d1")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        cfg["tools"] = {"agentToAgent": {"enabled": True,
+                                         "allow": ["dept-video", "dept-marketing"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        proc = self.run_conv(root, "--apply", "--phase", "convert",
+                             fail_delete=["dept-video"])
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", after["agents"]["entries"],
+                      "the un-deleted agent stays registered")
+        self.assertIn("dept-video", after["tools"]["agentToAgent"]["allow"],
+                      "live agent target was replaced before its fold finished")
+        self.assertIn("dept-video",
+                      after["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        report = receipt.get("delegation_reachability") or {}
+        dead = [c for c in report.get("conflicts") or []
+                if c.get("to") == "dept-video" and c.get("state") == "dead-target"]
+        self.assertEqual(dead, [], report)
+        proc = self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertIn(proc.returncode, (0, 1, 3, 4), proc.stdout + proc.stderr)
+        restored = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", restored["tools"]["agentToAgent"]["allow"])
+        self.assertIn("dept-video",
+                      restored["agents"]["entries"]["main"]["subagents"]["allowAgents"])
 
     # ── c13 ─────────────────────────────────────────────────────────────────
     def test_c13_rerun_keeps_head_settings_and_never_doubles_added(self):

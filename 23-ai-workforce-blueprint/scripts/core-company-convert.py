@@ -858,6 +858,34 @@ def _live_ids(cfg):
     return rows
 
 
+def _live_rows(cfg):
+    """(id, live entry-dict) pairs for BOTH roster shapes.
+
+    Z11-D2: ``agents.list[]`` is still supported (read below, _entry,
+    _put_entry, _live_ids all handle it); helpers reading only
+    ``agents.entries`` returned {} on a list-shaped box. Read via
+    core_roster.read_live_roster when present (same union lookup), else the
+    local _entries/_entry fallback. Entries are the live cfg dicts, so a
+    caller mutating one mutates cfg exactly as the entries-dict path did.
+    ponytail: entries win on a case-insensitive duplicate id, mirroring
+    read_live_roster.
+    """
+    seen, rows = set(), []
+    for aid, entry in roster.read_live_roster(cfg) if roster is not None else (
+            (str(k), v) for k, v in (_entries(cfg) or {}).items()):
+        key = str(aid).lower()
+        if key not in seen:
+            seen.add(key)
+            rows.append((str(aid), entry))
+    if roster is None:
+        for row in (cfg.get("agents", {}).get("list") or []):
+            if isinstance(row, dict) and row.get("id") \
+                    and str(row["id"]).lower() not in seen:
+                seen.add(str(row["id"]).lower())
+                rows.append((str(row["id"]), row))
+    return rows
+
+
 def preconditions(box, state):
     if is_root():
         return "running as root"
@@ -1138,7 +1166,7 @@ def _retarget_delegation(cfg, successors, record=False):
                 rec["after"] = new
             a2a["allow"] = new
             changes.append(rec)
-    for aid, entry in (_entries(cfg) or {}).items():
+    for aid, entry in _live_rows(cfg):
         sub = entry.get("subagents") if isinstance(entry, dict) else None
         if not isinstance(sub, dict) or not isinstance(sub.get("allowAgents"), list):
             continue
@@ -1192,7 +1220,7 @@ def _delegation_capture(cfg):
     recorded so a rerun can be proved to have kept them.
     """
     rows = {}
-    for aid, entry in (_entries(cfg) or {}).items():
+    for aid, entry in _live_rows(cfg):
         if not isinstance(entry, dict):
             continue
         real = str(aid)
@@ -1218,7 +1246,7 @@ def _reachability_report(cfg, successors=None):
     receipt is where the conflict stays visible (B2/B3/B4).
     """
     successors = successors or {}
-    entries = _entries(cfg) or {}
+    entries = dict(_live_rows(cfg))
     live = {str(k).lower() for k in entries}
     tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
     a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
@@ -4792,15 +4820,9 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not ok:
         row["done"] = False
         return "retire-pending", detail
-    # Z11 B2: a delegation list that still names this agent must name its
-    # approved successor instead (same scope, order kept, deduped). Only the
-    # two lists the migration owns; nothing widens, nothing turns on.
-    moved_ref = []
-    _config_write(box, lambda c: bool(moved_ref.extend(
-        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
-    if moved_ref:
-        row["delegation_retargeted"] = moved_ref
-        flush_receipt(box, receipt)
+    # Z11-D1: NO delegation write here. The retarget lands only after the
+    # delete and _bindings_prove succeed (below, beside row["done"]=True), so
+    # a deferral at any return before that keeps naming this still-live agent.
     # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
     # not provably moved. _move_jobs proved the move; re-list now and refuse
     # the delete if any job still names this agent (a cascade delete would
@@ -4856,6 +4878,17 @@ def _fold_one(box, receipt, agent_id, head_id):
             row["archived_carried"] = _arc["carried"]
         print("%s archived retired folder %s -> %s (%d carried)"
               % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
+    # Z11-D1: the agent is deleted and proved gone (_bindings_prove passed;
+    # the F1/G4/R1 steps above are the same atomic fold step). Only NOW may
+    # a delegation list drop this id for its approved successor — together
+    # with row["done"]=True, so --rollback can always put the original ids
+    # back. A Refused archive above returned before this write, and its
+    # row["done"]=False leaves the live ids untouched.
+    moved_ref = []
+    _config_write(box, lambda c: bool(moved_ref.extend(
+        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
+    if moved_ref:
+        row["delegation_retargeted"] = moved_ref
     row["done"] = True
     flush_receipt(box, receipt)
     return "ok", ""
@@ -5586,6 +5619,23 @@ def do_retire(box, only=None):
 def do_rollback(box, remove_heads=False, only=None):
     receipt = box.rc()
     restored = removed = 0
+    # Z11-D1: a retarget recorded on a row that never finished (pre-D1 boxes:
+    # the write preceded a deferral) must still put the original ids back.
+    # The agent is live on those rows (never deleted), so restoring the pair
+    # of lists is the whole undo; entry/bindings/jobs stay untouched.
+    _pending_ids = [
+        (str(r.get("id") or ""), r) for r in (receipt.get("retired") or [])
+        if isinstance(r, dict) and not r.get("done")
+        and r.get("delegation_retargeted")]
+    if _pending_ids and (
+            not only or any(aid == only for aid, _ in _pending_ids)):
+        def _put_pending(cfg, _rows=_pending_ids, _only=only):
+            for aid, r in _rows:
+                if _only and aid != _only:
+                    continue
+                _restore_delegation_refs(cfg, r)
+            return True
+        _config_write(box, _put_pending)
     for row in reversed(receipt.get("retired") or []):
         if not row.get("done"):
             continue
