@@ -115,6 +115,29 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
         self.assertIn(DESK, out)
 
+    def test_agents_retired_preserved_scope_and_deletion_without_archive_fails(self):
+        # k8 (a): duplicate leaving live scope for agents-retired/ counts
+        # SAFE-ARCHIVED, not loss. Digest absent from BOTH live walk and
+        # archive (deleted without archive) still FAILs data-safe (control).
+        before = self.snap("before.json")
+        before_digests = json.loads(before.read_text())["digests"]
+        # Move one live memory file into agents-retired/ (preserved move).
+        src = self.root / "workspace/departments/marketing-growth/memory/MEMORY.md"
+        moved_digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        self.assertEqual(before_digests.get(moved_digest), 1)
+        dst = self.root / "agents-retired/dept-video/memory"
+        dst.mkdir(parents=True)
+        shutil.move(str(src), str(dst / "MEMORY.md"))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SAFE-ARCHIVED", out)
+        self.assertIn("SAFE-VISIBLE", out)
+        # Control: delete another memory file outright (no archive copy).
+        (self.root / "workspace/departments/sales-partnerships/memory/MEMORY.md").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 1 data-safe", out)
+
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")
         (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")

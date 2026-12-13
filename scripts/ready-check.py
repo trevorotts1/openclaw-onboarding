@@ -5,9 +5,12 @@ snapshot --out <f> [--roll-id ID]   BEFORE box job, one per roll, never reused.
 verify --before <f> [--updater-rc N] [--downtime-seconds N]
        [--health-url URL] [--cc-health-url URL] [--pass1 <f> --pass2 <f>]
 
-FAIL = 1 data-safe (SOP/memory digests present after, links followed,
-shared-core AGENTS/TOOLS/USER/ROSTER + .bak-unify excluded; CC SOP row ids
-in the ONE recorded DB path; custom folders same set, count not lower),
+FAIL = 1 data-safe (SOP/memory digests present after -- head-visible, or
+preserved in agents-retired/ archive scope counted separately as
+SAFE-ARCHIVED, never as visible; absent from BOTH = FAIL/loss; links
+followed, shared-core AGENTS/TOOLS/USER/ROSTER + .bak-unify excluded;
+CC SOP row ids in the ONE recorded DB path; custom folders same set,
+count not lower),
 2 box-healthy (updater rc0, gateway/CC health 200 when supplied, channels
 connected, downtime <=300s when supplied), 3 counts (ten+General+customs;
 agents = CEO + 11 heads + custom heads + kept-by-name; no shipped specialty
@@ -152,6 +155,27 @@ def gen_index(p):
     return "CORE-05:BEGIN MEMORY" in t and "CORE-05:END MEMORY" in t
 def trees_of(root):
     return [p for p in (root / "workspace" / "departments", root / "departments") if p.is_dir()]
+def archived_digests(root):
+    # Preserved scope: <root>/agents-retired/ only. Same walk/exclusions as
+    # live digests(), but tallied apart so archive presence never masquerades
+    # as head-visible. ponytail: MEMORY.md/memory/** + md/json SOP scope only,
+    # matching digests(); upgrade = full archive walk if SOPs ever live there.
+    counts, seen = {}, set()
+    base = root / "agents-retired"
+    if not base.is_dir(): return counts
+    def add(p):
+        try: real = str(Path(p).resolve())
+        except OSError: return
+        if real in seen: return
+        seen.add(real)
+        try: d = sha_file(p)
+        except OSError: return
+        counts[d] = counts.get(d, 0) + 1
+    for r, files in walk(base):
+        for n in files:
+            p = Path(r) / n
+            if (n == "MEMORY.md" or "memory" in p.parts) and not excluded(str(p)) and not gen_index(p): add(p)
+    return counts
 def digests(root, trees):
     counts, seen = {}, set()
     def add(p):
@@ -228,7 +252,8 @@ def snapshot(root, roll_id):
             "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
             "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
             "kept_by_name": sorted(k for k, r in kept.items() if r in KEPT_REASONS), "receipt_kept": kept,
-            "trees": [str(t) for t in trees], "hash_set": hash_set(root, trees), "warnings": warns}
+            "trees": [str(t) for t in trees], "archived_digests": archived_digests(root),
+            "hash_set": hash_set(root, trees), "warnings": warns}
 def http_ok(url):
     try:
         with urllib.request.urlopen(url, timeout=10) as r: return r.status
@@ -247,12 +272,26 @@ def verify(a):
     live, w = live_of(root)
     if w: warns.append("unread: %s" % w)
     trees = [Path(p) for p in before.get("trees") or []] or trees_of(root)
-    # 1 data safe
-    have = digests(root, trees); short = {}
+    # 1 data safe: achievable covers = head-visible digests + preserved
+    # archive digests, tallied apart. A duplicate leaving live scope for
+    # agents-retired/ (agents -> agents-retired move) reads SAFE-ARCHIVED,
+    # not loss; a digest absent from BOTH scopes is data loss = FAIL.
+    # Never let archive presence mask a file that was never head-visible
+    # AND never archived: such a file matches neither counter -> FAIL.
+    # (Post-move every archived file IS in the archive, so deletion without
+    # archive still fails.)
+    have = digests(root, trees); archived_now = archived_digests(root)
+    short = {}; archived_only = 0
     for d, n in (before.get("digests") or {}).items():
-        u = min(have.get(d, 0), n); have[d] = have.get(d, 0) - u
-        if n - u: short[d] = n - u
+        vis = min(have.get(d, 0), n); have[d] = have.get(d, 0) - vis
+        rem = n - vis
+        arc = min(archived_now.get(d, 0), rem); archived_now[d] = archived_now.get(d, 0) - arc
+        archived_only += arc
+        if rem - arc: short[d] = rem - arc
+    if archived_only:
+        print("SAFE-ARCHIVED: %d SOP/memory digests preserved in agents-retired/ only (not head-visible)" % archived_only)
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
+    else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % sum((before.get("digests") or {}).values()))
     if before.get("cc_db_path"):
         cand = Path(str(before["cc_db_path"]))
         if cand.is_file():

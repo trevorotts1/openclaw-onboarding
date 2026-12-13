@@ -320,6 +320,55 @@ class RetiredFolders(unittest.TestCase):
         # original still in archived folder too (move, not delete)
         self.assertEqual((root / "agents-retired" / "dept-video" / "workshop-skills" / "alpha" / "MEMORY.md").read_text(), secret_mem)
 
+    def test_carry_covers_receipt_only_hash_and_skips_head_visible(self):
+        # k8: receipt hash != head-visible. File whose digest appears ONLY
+        # in receipt memory_hashes_before (head-invisible) must still carry;
+        # file already head-visible must not duplicate-carry.
+        root = self.fresh("carry-receipt")
+        self.assert_consolidated(self.run_conv(root))
+        live = set(self.entries(root))
+        for aid in live:
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        receipt_only = "receipt-only-memory-k8\n"
+        ro_digest = hashlib.sha256(receipt_only.encode()).hexdigest()
+        (folder / "MEMORY.md").write_text(receipt_only, encoding="utf-8")
+        (folder / "memory").mkdir(parents=True, exist_ok=True)
+        (folder / "memory" / "daily.md").write_text(receipt_only, encoding="utf-8")
+        # Duplicate already head-visible: same bytes in dept-creative-media tree.
+        head_cfg0 = self.entries(root).get("dept-creative-media") or {}
+        head_ws0 = Path(str(head_cfg0.get("workspace") or ""))
+        self.assertTrue(head_ws0.is_dir(), head_cfg0)
+        visible = "already-visible-memory-k8\n"
+        vis_digest = hashlib.sha256(visible.encode()).hexdigest()
+        (head_ws0 / "shared-memory.md").write_text(visible, encoding="utf-8")
+        (folder / "memory" / "visible.md").write_text(visible, encoding="utf-8")
+        # Poison receipt: both digests recorded as if covered. Old
+        # _head_covered_hashes unioned these and carried nothing.
+        rc = self.receipt(root)
+        rc["memory_hashes_before"] = {"MEMORY.md": ro_digest,
+                                      "memory/visible.md": vis_digest}
+        rc["moved_hashes"] = {"MEMORY.md": ro_digest}
+        write_json(root / "workspace" / ".core-company-convert.receipt.json", rc)
+        self.assert_consolidated(self.run_conv(root))
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        head_cfg = self.entries(root).get("dept-creative-media") or {}
+        extras = (((head_cfg.get("memory") or {}).get("search") or {}).get("extraPaths") or [])
+        carried_digests = {hashlib.sha256(Path(e).read_bytes()).hexdigest()
+                           for e in extras if "r1-carry" in str(e) and "dept-video" in str(e)}
+        self.assertIn(ro_digest, carried_digests, extras)
+        self.assertNotIn(vis_digest, carried_digests, extras)
+        dst = head_ws0 / "r1-carry" / "dept-video" / "MEMORY.md"
+        self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), ro_digest)
+        dst2 = head_ws0 / "r1-carry" / "dept-video" / "memory" / "daily.md"
+        self.assertEqual(hashlib.sha256(dst2.read_bytes()).hexdigest(), ro_digest)
+        self.assertFalse((head_ws0 / "r1-carry" / "dept-video" / "memory" / "visible.md").exists())
+        catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        rec = [m for m in catch.get("moved") or [] if m.get("id") == "dept-video"][0]
+        carried_hashes = {c.get("sha256") for c in rec.get("carried") or []}
+        self.assertIn(ro_digest, carried_hashes, rec)
+        self.assertNotIn(vis_digest, carried_hashes, rec)
+
     def test_carry_unwritable_refuses_move(self):
         root = self.fresh("carryrefuse")
         self.assert_consolidated(self.run_conv(root))
