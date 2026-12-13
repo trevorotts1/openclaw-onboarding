@@ -439,10 +439,40 @@ def _live_name(live_by_id, agent_id):
 
 
 def _effective_name(computed, live_name, agent_id):
-    """The client's own name wins; a shipped default is replaced."""
-    if is_shipped_default_name(live_name, agent_id):
-        return computed
-    return live_name
+    """The client's own name wins; a shipped default is replaced.
+
+    Z30: a shipped default that the owner personalised ("Head Of Sales &
+    Partnerships - Ana") is still shipped-shaped, so the title moves forward
+    and the owner's suffix is carried, exactly as the repair script's
+    name_is_ours guard does. Only that suffix is the owner's; anything else
+    is not a shipped default at all.
+    """
+    if not is_shipped_default_name(live_name, agent_id):
+        return live_name
+    given = owner_given_name(live_name, agent_id)
+    if given and computed and not computed.endswith(" - " + given):
+        return "%s - %s" % (computed, given)
+    return computed
+
+
+def owner_given_name(live_name, agent_id=""):
+    """The owner's given name after a shipped default's " - ", else "".
+
+    "Head Of <style> - Ana" and "CEO / Master Orchestrator - Ava" (the two
+    forms head_display_name/ceo_display_name emit) carry a given name; the
+    bare default carries none. The style is the same literal
+    is_shipped_default_name already admits, so this adds no new accepted shape.
+    """
+    value = str(live_name or "").strip()
+    if not value or not is_shipped_default_name(value, agent_id):
+        return ""
+    styles = ("Head Of ", CEO_DISPLAY_NAME + " - ")
+    for style in styles:
+        if value.startswith(style) and " - " in value[len(style):]:
+            return value.rsplit(" - ", 1)[1].strip()
+    if value.startswith(CEO_DISPLAY_NAME + " - "):
+        return value[len(CEO_DISPLAY_NAME) + 3:].strip()
+    return ""
 
 
 def reviewed_departments(state, table=None, departments_dir=None):
