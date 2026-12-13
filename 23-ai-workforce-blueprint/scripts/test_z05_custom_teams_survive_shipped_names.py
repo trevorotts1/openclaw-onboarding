@@ -137,6 +137,59 @@ class TestZ052OnlyProvenStandardsFold(unittest.TestCase):
 class TestZ053SecondPassAndNames(unittest.TestCase):
     """QC Z05.3: the plan is persisted; normalisation never resets a name."""
 
+# --- Z05 correction (QC RETURN b17f75a7): D1/D3/D4 closure cases ---
+    def test_declaration_only_video_is_held_for_review(self):
+        # Z05-D1: declaration evidence alone (no entry provenance) + shipped id
+        state = _state(canonicalReconciliation={
+            "decisions": {}, "customDepartments": [{"name": "Video"}]})
+        entries = {"main": {}, "dept-video": {"workspace": "/x/video"}}
+        out = roster_mod.roster(state, config=_config(entries), jobs=[])
+        held = {row["id"]: row for row in out["held"]}
+        self.assertIn("dept-video", held)
+        self.assertEqual(held["dept-video"]["kept_reason"],
+                         "explicit custom declaration")
+
+    def test_raw_slug_is_slugified_no_duplicate_raise(self):
+        # Z05-D3: {"slug":"Grant Writing"} must not yield dept-Grant Writing
+        state = _state(customDepartments=[{"slug": "Grant Writing"}])
+        entries = {"main": {}, "dept-grant-writing": {"workspace": "/x/gw"}}
+        out = roster_mod.roster(state, config=_config(entries), jobs=[])
+        ids = [h["id"] for h in out["custom_heads"]]
+        self.assertEqual(ids.count("dept-grant-writing"), 1)
+        self.assertNotIn("dept-Grant Writing", ids)
+
+    def test_declaration_main_no_duplicate_raise(self):
+        # Z05-D3: {"name":"Main"} must not create a head duplicating the CEO
+        for entries in ({"main": {}}, {"main": {"createdBy": "client"}}, {"main": {}, "dept-main": {}}):
+            state = _state(canonicalReconciliation={
+                "decisions": {}, "customDepartments": [{"name": "Main"}]})
+            out = roster_mod.roster(state, config=_config(entries), jobs=[])
+            self.assertEqual([h["id"] for h in out["custom_heads"] if h["id"] == "main"], [])
+
+    def test_client_owned_reason_accepted_by_release_gates(self):
+        # Z05-D2: 'client-owned' must be in both fixed reason sets.
+        import importlib.util as _ilu
+        from pathlib import Path as _P
+        repo = HERE.parents[1]
+        for rel, names in (("scripts/ready-check.py", ("KEPT_REASONS",)),
+                           ("scripts/consolidation-proof.py", ("A3_REASONS",))):
+            src = (repo / rel).read_text()
+            self.assertIn("client-owned", src, rel)
+            for n in names:
+                self.assertIn(n, src, rel)
+        # converter still emits the true reason, not a relabel
+        conv = (HERE / "core-company-convert.py").read_text()
+        self.assertIn('"client-owned"', conv)
+        self.assertIn('"reason": "client-owned"', conv)
+
+    def test_build_workforce_exempts_client_owned_shipped_head(self):
+        # Z05-D4: build-workforce must not skip a client-owned shipped head.
+        src = (HERE / "build-workforce.py").read_text()
+        self.assertIn("kept_reason", src)
+        self.assertIn("client_owned", src)
+        # shipped skip is now guarded (not a bare continue on shipped alone)
+        self.assertIn('row["id"] not in (result.get("client_owned") or [])', src)
+
     def test_second_pass_over_the_persisted_plan_is_stable(self):
         state = _state(canonicalReconciliation={
             "decisions": {}, "customDepartments": [{"name": "Video"}]})

@@ -9105,7 +9105,9 @@ def core_roster_entries(build_state=None):
         # owner invented is not shipped, so it still gets its own head.
         try:
             _shipped = _core_shipped_agent_ids() if _core_shipped_agent_ids else set()
-            if ("dept-%s" % row["department"]) in _shipped:
+            if ("dept-%s" % row["department"]) in _shipped \
+                    and not row.get("kept_reason") \
+                    and row["id"] not in (result.get("client_owned") or []):
                 continue
         except Exception:  # noqa: BLE001 — a broken table must not drop a head
             pass

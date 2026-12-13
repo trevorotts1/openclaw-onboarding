@@ -3869,6 +3869,7 @@ def do_check(box, as_json=False):
     result = {"mode": "check", "changes": len(adds) + len(allow),
               "would_add": [a["id"] for a in adds],
               "would_retire": allow, "marker": state.get(MARKER_KEY),
+              "held": plan.get("held") or [],
               "expected": plan.get("expected_agents") or [],
               "live": _live_ids(box.cfg())}
     if as_json:
@@ -5514,6 +5515,7 @@ def do_status(box, as_json=False):
         "expected_agents": expected,
         "would_add": [row["id"] for row in (adds or [])],
         "would_fold": (plan or {}).get("retire_allow_list") or [],
+        "held": (plan or {}).get("held") or [],
         "receipt_phase": receipt.get("phase"),
         "receipt_completed": receipt.get("completed"),
         "added": [row.get("id") for row in receipt.get("added") or []],

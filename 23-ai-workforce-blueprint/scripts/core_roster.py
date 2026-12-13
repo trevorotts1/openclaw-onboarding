@@ -451,7 +451,7 @@ def _declared_slug(item):
     if isinstance(item, dict):
         raw = item.get("slug") or item.get("id")
         if raw:
-            return str(raw).strip()
+            return _slugify(raw)
         raw = item.get("name") or item.get("label")
     else:
         raw = item
@@ -664,6 +664,8 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     for agent_id in sorted(client_owned):
         if agent_id in {h["id"] for h in heads + custom_heads}:
             continue
+        if agent_id.lower() in (CEO_ID.lower(), GENERAL_ID.lower()) or is_operator_desk(agent_id):
+            continue
         slug = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
         if slug in removed or is_placeholder_department(slug):
             continue
@@ -708,8 +710,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         # is decided before the head/kept skips so the conflict is recorded for
         # an id that is also a head.
         if real_id in client_owned:
-            made_by_client, _shipped = _entry_provenance(entry)
-            if made_by_client and real_id in shipped:
+            if real_id in shipped:
                 held.append({"id": real_id, "reason": "shipped and client evidence",
                              "kept_reason": client_owned[real_id]})
             continue
