@@ -16,59 +16,46 @@ openclaw.json, .bak, .last-good, deletion-journal rows (phase /
 cleanup_completed) -- makes the gateway refuse to start):
 
 1. refuse (rc3, nothing changed) when the agent has a channel binding or an
-   enabled cron job, unless --force;
+   enabled cron job, unless --force; refuse (rc3, even with --force) when a
+   channel account serving this agent also serves a live agent, or when a
+   removable account is its channel's defaultAccount (removal would leave a
+   dangling default);
 2. with --force (or when clean): export its cron jobs (plus the
    enabled flag as found) into the archive, remove them from the cron store,
-   remove its bindings and its agents.entries row from openclaw.json and
-   both restorable twins, clear its deletion-journal row, then rename
-   agents/<id>/ to agents-retired/<id>/. Nothing is deleted anywhere.
+   remove channel accounts serving only this agent (every channels.*
+   accounts entry), remove its bindings and its agents.entries row from
+   openclaw.json and both restorable twins, clear its deletion-journal row,
+   then rename agents/<id>/ to agents-retired/<id>/. Nothing is deleted
+   anywhere. Account removal lands before the entry drop.
 3. write agents-retired/<id>/retire-receipt.json saying what was removed or
-   moved where, and print the one undo line.
+   moved where (channel-account rows token-redacted; full rows only in the
+   archived channel-accounts export), and print the one undo line.
 
 Gateway drop (P2C, MAC-RETIRE-CHECK-20261213 sec 3): the running gateway
-still knowns a retired id recreates an empty stub store in agents/<id>/.
+still knows a retired id recreates an empty stub store in agents/<id>/.
 So a retire first asks the gateway itself to forget the agent --
 ``openclaw gateway call agents.delete`` with ``{"agentId": id,
-"deleteFiles": false}`` (the converter's ``gateway_delete`` pattern in
-core-company-convert.py; the ``openclaw agents delete`` subcommand is
-never used because it sends deleteFiles:true) -- and poll-confirms the
-id is gone from ``agents list``. Order here is refuse-checks, then the
-gateway drop, then the config scrub, then the folder move, then the stub
-sweep. The converter folds the other way (bindings/jobs move, gateway
-delete, journal finish, backup scrub, folder archive) because it must
-move live work to a head before the id may vanish; this operator retire
-moves no work, so dropping first is what stops the stub recreation, and
-the config scrub after the drop matches the converter's own proof that
-the entry is gone from the roster (``_fold_one``). Failures between the
-drop and the folder move leave the gateway-forgotten agent restorable by
-config + folder (undo re-adds both; the gateway re-registers from
-config on its next reload/restart -- printed on every undo).
-
-If the gateway is unreachable the retire refuses rc2 with nothing
-changed. ``--force`` overrides that one check loudly: it proceeds,
-prints a restart instruction, and records ``gatewayDrop: "skipped-force"``
-in the receipt -- under ``--force`` the operator, not the tool, owns the
-restart that proves no stub comes back.
+"deleteFiles": false}`` -- and poll-confirms the id is gone from
+``agents list``. Order here is refuse-checks (incl. shared/defaultAccount
+channel-account guards), then the gateway drop, then the config scrub
+(entry + bindings + channel accounts), then the folder move, then the
+stub sweep. If the gateway is unreachable the retire refuses rc2 with
+nothing changed; ``--force`` overrides that one check loudly: it
+proceeds, prints a restart instruction, and records
+``gatewayDrop: "skipped-force"`` in the receipt.
 
 Stub sweep: after a confirmed drop (or under ``--force``), an
 ``agents/<id>/`` folder that is still present is removed ONLY when its
-agent store proves empty: ``memory_chunks`` and ``sources`` row counts
-are both 0 (the facts probe the verdict used; a missing ``sources``
-table reads as 0, a missing ``memory_chunks`` table refuses unless the
-folder holds no database at all). A non-empty store refuses rc2 and the
-folder stays. ``--cleanup-stubs`` runs the same drop+sweep for an
-already-retired id (receipt-driven): no config entry, no folder move --
-the originals in agents-retired/ are never touched.
+agent store proves empty. ``--cleanup-stubs`` runs the same drop+sweep
+for an already-retired id (receipt-driven): no config entry, no folder
+move -- the originals in agents-retired/ are never touched.
 
---undo is the exact reverse: folder back, entry + bindings back, cron jobs
-back with their exported enabled state, journal row back when it existed,
-then a printed note that the gateway must re-register the agent (config
+--undo is the exact reverse: folder back, entry + bindings + channel
+accounts back (at their original positions), cron jobs back with their
+exported enabled state, journal row back when it existed, then a printed
+note that the gateway must re-register the agent (config
 reload/restart, or ``openclaw agents add``); it never calls the gateway.
-
---cleanup-stubs is receipt-driven and one-way by design: it drops the id
-from the gateway (same unreachable/--force rules) and removes only a
-proven-empty stub. It refuses rc2 when there is no retire receipt or the
-stub store is non-empty.
+--cleanup-stubs is receipt-driven and one-way by design.
 
 Copy-era duplicates (agents/<id>/ left beside agents-retired/<id>/ by the
 old copy-instead-of-move bug) merge per file by mtime: the newest content
@@ -90,14 +77,15 @@ wins and the config list is left alone (the gateway's own store is the DB).
 
 Exit codes: 0 done, 2 refused (unknown / already-retired / not-retired /
 unreadable / gateway unreachable without --force / non-empty stub),
-3 blocked by a binding or an enabled cron job, 4 failed
-mid-retire (receipt + journal left consistent; rerun --undo to reverse what
-landed). A partial DB edit is reversed before rc4 is returned. The gateway
-drop is the one step with no local reverse (the gateway forgets the id at
-our request); undo restores config + folder and prints the re-register note.
-landed; a failed dedupe leaves the source tree intact). A partial DB edit
-is reversed before rc4 is returned. A dedupe sweep returns 4 when any
-pair failed to merge.
+3 blocked by a binding, an enabled cron job, a removable channel account
+(needs --force), or a shared channel account or a defaultAccount
+candidate (blocks even --force), 4 failed mid-retire (receipt + journal
+left consistent; rerun --undo to reverse what landed; a failed dedupe
+leaves the source tree intact). A partial DB edit is reversed before rc4
+is returned. A dedupe sweep returns 4 when any pair failed to merge. The
+gateway drop is the one step with no local reverse (the gateway forgets
+the id at our request); undo restores config + folder and prints the
+re-register note.
 """
 from __future__ import annotations
 
@@ -115,6 +103,11 @@ from pathlib import Path
 
 RECEIPT_NAME = "retire-receipt.json"
 EXPORT_NAME = "cron-jobs-export.json"
+ACCOUNTS_EXPORT_NAME = "channel-accounts-export.json"
+# ponytail: secret-ish field names redacted by substring, lowercased. Add a
+# name here when a new channel secret field appears; shapes stay visible.
+SECRET_KEY_HINTS = ("token", "secret", "password", "passwd", "privatekey",
+                    "private_key", "apikey", "api_key", "auth")
 DB_CANDIDATES = ("state/openclaw.sqlite", "state.sqlite", "data/openclaw.sqlite",
                  "data/state.sqlite", "openclaw.sqlite")
 # Live state-DB shape (read-only from a real box, 2026-12-13): the journal
@@ -237,6 +230,150 @@ def put_entry(cfg, agent_id, entry, was_list):
     if not isinstance(ent, dict):
         ent = agents["entries"] = {}
     ent[agent_id] = dict(entry)
+
+
+def _is_secret_key(key):
+    low = str(key).lower().replace("-", "_")
+    return any(hint in low for hint in SECRET_KEY_HINTS)
+
+
+def redacted_copy(value, key=None):
+    """Deep copy with secret-looking fields replaced by 'REDACTED'.
+
+    List values named allowFrom/allow_from keep their shape (chat ids are
+    not tokens); any other secret-named field is redacted whatever its type.
+    """
+    if key is not None and _is_secret_key(key) \
+            and str(key).lower() not in ("allowfrom", "allow_from"):
+        return "REDACTED"
+    if isinstance(value, dict):
+        return {k: redacted_copy(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redacted_copy(v) for v in value]
+    return value
+
+
+def channel_accounts(cfg):
+    """Every channels.<channel>.accounts entry as (channel, key, row, is_list, index).
+
+    Dict shape (live): accounts is a mapping id -> row. List shape: rows
+    carry their own id/accountId (no-id rows key by list index). Non-dict
+    channels/accounts yield nothing.
+    """
+    out = []
+    channels = cfg.get("channels") if isinstance(cfg.get("channels"), dict) else {}
+    for channel, ch in channels.items():
+        if not isinstance(ch, dict):
+            continue
+        accounts = ch.get("accounts")
+        if isinstance(accounts, dict):
+            for idx, (key, row) in enumerate(accounts.items()):
+                out.append((channel, str(key), row, False, idx))
+        elif isinstance(accounts, list):
+            for i, row in enumerate(accounts):
+                if isinstance(row, dict):
+                    key = str(row.get("accountId") or row.get("id") or i)
+                    out.append((channel, key, row, True, i))
+    return out
+
+
+def _account_agents(cfg, channel, key, row):
+    """Live agent ids an account serves, via every known reference shape.
+
+    Sources: bindings (match.channel + explicit match.accountId),
+    account-row agentId/agent_id. All comparisons case-insensitive.
+    Wildcard ('*') and channel-only bindings are fallbacks, not account
+    ownership (live: main telegram '*' sits beside specific accounts), so
+    they never make an account shared and never discover one.
+    """
+    found = []
+    if isinstance(row, dict):
+        for f in ("agentId", "agent_id", "agent"):
+            if row.get(f):
+                found.append(str(row[f]))
+    bindings = cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else []
+    for binding in bindings:
+        if not isinstance(binding, dict):
+            continue
+        match = binding.get("match") if isinstance(binding.get("match"), dict) else {}
+        if str(match.get("channel") or "").lower() != str(channel).lower():
+            continue
+        acct = match.get("accountId") or match.get("account")
+        if acct is None or str(acct) == "*" or str(acct).lower() != str(key).lower():
+            continue
+        if binding.get("agentId"):
+            found.append(str(binding["agentId"]))
+    return found
+
+
+def account_disposition(cfg, agent_id):
+    """Classify accounts touching agent_id: (candidates, shared).
+
+    Candidate: serves agent_id and no other live agent. Shared: serves
+    agent_id plus at least one other live agent (an agent is live when it
+    has an agents.entries row or a non-bindings reference already counted;
+    agents with no entry are ignored as owners). An account-key equal to
+    agent_id (telegram claudecode-gr, buzz buzz-codebuddy live shapes) is
+    a strong signal but never overrides explicit live co-owners via '*'
+    or named bindings.
+    """
+    live = {k.lower() for k in entries_of(cfg)}
+    candidates, shared = [], []
+    for channel, key, row, is_list, index in channel_accounts(cfg):
+        owners = _account_agents(cfg, channel, key, row)
+        owner_low = {o.lower() for o in owners}
+        key_match = key.lower() == agent_id.lower()
+        row_agent = isinstance(row, dict) and any(
+            str(row.get(f) or "").lower() == agent_id.lower()
+            for f in ("agentId", "agent_id", "agent"))
+        if agent_id.lower() not in owner_low and not key_match and not row_agent:
+            continue
+        others = sorted({o for o in owners
+                         if o.lower() != agent_id.lower() and o.lower() in live})
+        item = {"channel": channel, "accountId": key, "isList": is_list,
+                "index": index, "row": row, "otherAgents": others}
+        (shared if others else candidates).append(item)
+    return candidates, shared
+
+
+def drop_channel_accounts(cfg, items):
+    """Remove classified account rows from one parsed config. Returns count."""
+    removed = 0
+    channels = cfg.get("channels") if isinstance(cfg.get("channels"), dict) else {}
+    for item in items:
+        ch = channels.get(item["channel"])
+        if not isinstance(ch, dict):
+            ch = next((v for k, v in channels.items()
+                       if k.lower() == str(item["channel"]).lower()
+                       and isinstance(v, dict)), None)
+        if ch is None:
+            continue
+        accounts = ch.get("accounts")
+        if item["isList"] and isinstance(accounts, list):
+            # Match by original index first (no-id rows key by index in
+            # channel_accounts); fall back to accountId/id so a row whose
+            # position shifted in a twin copy still drops. Index is stable
+            # across the 3 config copies of one retire.
+            idx = item.get("index")
+            keep = []
+            for i, row in enumerate(accounts):
+                has_id = isinstance(row, dict) and bool(
+                    row.get("accountId") or row.get("id"))
+                rk = str(row.get("accountId") or row.get("id") or "") \
+                    if isinstance(row, dict) else ""
+                hit = (i == idx and not has_id) or \
+                    (has_id and rk.lower() == str(item["accountId"]).lower())
+                if hit:
+                    removed += 1
+                else:
+                    keep.append(row)
+            ch["accounts"] = keep
+        elif isinstance(accounts, dict):
+            for key in list(accounts):
+                if key.lower() == item["accountId"].lower():
+                    del accounts[key]
+                    removed += 1
+    return removed
 
 
 def job_agent(job):
@@ -421,7 +558,7 @@ def config_files(root):
     return [base, Path(str(base) + ".bak"), Path(str(base) + ".last-good")]
 
 
-def scrub_configs(root, agent_id):
+def scrub_configs(root, agent_id, account_items=()):
     """Drop the entry + bindings from every restorable config copy.
 
     Returns (file_results, entry, bindings, was_list) for the LIVE config;
@@ -444,14 +581,18 @@ def scrub_configs(root, agent_id):
         mine = [json.loads(json.dumps(b)) for b in bindings
                 if isinstance(b, dict) and str(b.get("agentId") or "").lower() == agent_id.lower()]
         is_list_entry = key is not None and key not in entries_of(cfg)
+        # Gateway drop order (P2c): channel accounts leave before the agent.
+        acct_removed = drop_channel_accounts(cfg, account_items) if account_items else 0
         removed = drop_entry(cfg, agent_id)
         if mine:
             cfg["bindings"] = [b for b in bindings if not (
                 isinstance(b, dict) and str(b.get("agentId") or "").lower() == agent_id.lower())]
-        if removed or mine:
+        if removed or mine or acct_removed:
             write_json(path, cfg)
-        results.append({"file": path.name, "status": "scrubbed" if (removed or mine) else "clean",
-                        "entryRemoved": bool(removed), "bindingsRemoved": len(mine)})
+        results.append({"file": path.name,
+                        "status": "scrubbed" if (removed or mine or acct_removed) else "clean",
+                        "entryRemoved": bool(removed), "bindingsRemoved": len(mine),
+                        "accountsRemoved": acct_removed})
         if path.name == "openclaw.json":
             live_entry, live_bindings = entry, mine
             was_list = bool(is_list_entry and entry is not None)
@@ -466,6 +607,62 @@ def _insert_at(mapping, index, key, value):
     items.insert(index, (key, value))
     mapping.clear()
     mapping.update(items)
+
+
+def restore_channel_accounts(root, items):
+    """Put exported account rows back into every config copy that lacks them."""
+    if not items:
+        return 0
+    restored = 0
+    for path in config_files(root):
+        if not path.is_file():
+            continue
+        try:
+            cfg = load_json(path)
+        except (OSError, ValueError):
+            continue
+        channels = cfg.get("channels") if isinstance(cfg.get("channels"), dict) else {}
+        changed = False
+        for item in items:
+            ch = channels.get(item.get("channel"))
+            if ch is None:
+                ch = next((v for k, v in channels.items()
+                           if k.lower() == str(item.get("channel") or "").lower()
+                           and isinstance(v, dict)), None)
+            if not isinstance(ch, dict):
+                continue
+            row = item.get("row")
+            if item.get("isList"):
+                accounts = ch.get("accounts")
+                if not isinstance(accounts, list):
+                    accounts = ch["accounts"] = []
+                have = {str(r.get("accountId") or r.get("id") or "").lower()
+                        for r in accounts if isinstance(r, dict) and (r.get("accountId") or r.get("id"))}
+                idx = item.get("index")
+                has_id = isinstance(row, dict) and bool(row.get("accountId") or row.get("id"))
+                already = has_id and str(item.get("accountId") or "").lower() in have
+                if not already:
+                    restored_row = json.loads(json.dumps(row)) if row is not None else {}
+                    if isinstance(idx, int) and 0 <= idx <= len(accounts):
+                        accounts.insert(idx, restored_row)
+                    else:
+                        accounts.append(restored_row)
+                    changed = True
+                    restored += 1
+            else:
+                accounts = ch.get("accounts")
+                if not isinstance(accounts, dict):
+                    accounts = ch["accounts"] = {}
+                if not any(k.lower() == str(item.get("accountId") or "").lower()
+                           for k in accounts):
+                    _insert_at(accounts, item.get("index"),
+                               item.get("accountId"),
+                               json.loads(json.dumps(row)) if row is not None else {})
+                    changed = True
+                    restored += 1
+        if changed:
+            write_json(path, cfg)
+    return restored
 
 
 def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
@@ -705,9 +902,11 @@ def collect(root, agent_id):
                          if isinstance(b, dict)
                          and str(b.get("agentId") or "").lower() == agent_id.lower()]
     positions = {"entryIndex": entry_index, "bindings": binding_positions}
+    acct_candidates, acct_shared = account_disposition(cfg, agent_id)
     return {"cfg": cfg, "entry": entry, "was_list": was_list, "positions": positions, "bindings": bindings,
             "db": db, "db_jobs": db_jobs, "cfg_jobs": cfg_jobs,
-            "journal": journal_mine}
+            "journal": journal_mine,
+            "account_candidates": acct_candidates, "account_shared": acct_shared}
 
 
 def cleanup_stubs(root, agent_id, force):
@@ -783,7 +982,7 @@ def dedupe_pair(root, agent_id):
     dest = Path(root) / "agents-retired" / agent_id
     if not src.is_dir() or not dest.is_dir():
         raise ValueError("dedupe needs both %s and %s as folders" % (src, dest))
-    keep_names = {RECEIPT_NAME, EXPORT_NAME}
+    keep_names = {RECEIPT_NAME, EXPORT_NAME, ACCOUNTS_EXPORT_NAME}
     try:
         receipt_names = {RECEIPT_NAME, EXPORT_NAME, (load_json(dest / RECEIPT_NAME).get("cronDbBackup") or "")}
     except (OSError, ValueError):
@@ -926,6 +1125,35 @@ def retire(root, agent_id, force):
         print("retire-agent: refused: agent %s is not in agents.entries" % agent_id)
         return 2
     owned = [j["job"] for j in snap["db_jobs"]] + list(snap["cfg_jobs"])
+    # DECISION (P3w): a shared account blocks even --force. Removing it would
+    # cut a live agent's channel mid-retire with no undo path for that agent;
+    # the operator must unbind/reassign the account first, then rerun.
+    # Generalized #4507 guard (any channel, not telegram only): a candidate
+    # that is its channel's defaultAccount blocks even --force; removing it
+    # would leave a dangling default pointer. Matches by accountId/key.
+    cfg0 = snap.get("cfg") or {}
+    default_hits = ["%s/%s" % (c["channel"], c["accountId"])
+                    for c in (snap.get("account_candidates") or [])
+                    if str((cfg0.get("channels") or {}).get(c["channel"], {}).get("defaultAccount") or "").lower()
+                    == str(c["accountId"]).lower()
+                    and str(c["accountId"])]
+    if default_hits:
+        print("retire-agent: refused (rc3): channel account %s is its channel"
+              " defaultAccount; refusing even with --force (would leave a"
+              " dangling default). Nothing changed. Point defaultAccount"
+              " elsewhere first." % ", ".join(default_hits))
+        return 3
+    shared = snap.get("account_shared") or []
+    if shared:
+        detail = "; ".join(
+            "%s account %s also serves %s" % (s["channel"], s["accountId"],
+                                              ", ".join(s["otherAgents"]) or "?")
+            for s in shared)
+        print("retire-agent: refused (rc3): %s; nothing changed. Unbind or "
+              "reassign the shared account first (--force does not override "
+              "a shared account)." % detail)
+        return 3
+    candidates = snap.get("account_candidates") or []
     blockers = []
     if snap["bindings"]:
         blockers.append("%d channel binding(s)" % len(snap["bindings"]))
@@ -933,6 +1161,10 @@ def retire(root, agent_id, force):
     if enabled:
         blockers.append("%d enabled cron job(s): %s"
                         % (len(enabled), ", ".join(job_key(j) or "?" for j in enabled)))
+    if candidates:
+        blockers.append("%d channel account(s) serving only %s: %s" % (
+            len(candidates), agent_id,
+            ", ".join("%s/%s" % (c["channel"], c["accountId"]) for c in candidates)))
     if blockers and not force:
         print("retire-agent: refused (rc3): %s has %s; nothing changed."
               " Rerun with --force to retire anyway." % (agent_id, "; ".join(blockers)))
@@ -973,6 +1205,14 @@ def retire(root, agent_id, force):
                              "sortOrder": order_by_key.get(job_key(job)),
                              "id": job_key(job), "name": str(job.get("name") or job_key(job))})
         write_json(staging / EXPORT_NAME, {"agentId": agent_id, "jobs": exported})
+        # Full account rows live ONLY in this archived export (undo source).
+        # The receipt and stdout carry redacted shapes, never token values.
+        acct_export = [{"channel": c["channel"], "accountId": c["accountId"],
+                        "isList": bool(c["isList"]), "index": c.get("index"),
+                        "row": json.loads(json.dumps(c["row"])) if c["row"] is not None else None}
+                       for c in candidates]
+        write_json(staging / ACCOUNTS_EXPORT_NAME,
+                   {"agentId": agent_id, "accounts": acct_export})
         if snap["db"] is not None:
             src = Path(snap["db"])
             db_backup = staging / ("state-db-backup" + src.suffix)
@@ -994,7 +1234,7 @@ def retire(root, agent_id, force):
                 cfg["cron"] = before
             write_json(root / "openclaw.json", cfg)
             db_done = True
-        file_results, live_entry, _, was_list = scrub_configs(root, agent_id)
+        file_results, live_entry, _, was_list = scrub_configs(root, agent_id, candidates)
         if not isinstance(live_entry, dict):
             raise ValueError("live entry vanished mid-retire: %s" % agent_id)
         moved_from = None
@@ -1004,7 +1244,7 @@ def retire(root, agent_id, force):
             # ponytail: failure here reversed by _reverse_partial (rc4).
             dedupe_section = dedupe_pair(root, agent_id)
             moved_from = str(folder)
-            for name in (EXPORT_NAME, db_backup.name if db_backup else None):
+            for name in (EXPORT_NAME, ACCOUNTS_EXPORT_NAME, db_backup.name if db_backup else None):
                 if name:
                     shutil.move(str(staging / name), str(archived / name))
         elif folder.is_dir():
@@ -1012,12 +1252,12 @@ def retire(root, agent_id, force):
             if folder.exists() or not archived.is_dir():
                 raise OSError("folder move failed: %s -> %s still present" % (folder, archived))
             moved_from = str(folder)
-            for name in (EXPORT_NAME, db_backup.name if db_backup else None):
+            for name in (EXPORT_NAME, ACCOUNTS_EXPORT_NAME, db_backup.name if db_backup else None):
                 if name:
                     shutil.move(str(staging / name), str(archived / name))
         else:
             archived.mkdir(parents=True)
-            for name in (EXPORT_NAME, db_backup.name if db_backup else None):
+            for name in (EXPORT_NAME, ACCOUNTS_EXPORT_NAME, db_backup.name if db_backup else None):
                 if name:
                     shutil.move(str(staging / name), str(archived / name))
         if staging.exists():
@@ -1041,6 +1281,12 @@ def retire(root, agent_id, force):
             "folderTo": str(archived) if moved_from else None,
             "dedupe": dedupe_section,
             "forced": bool(force),
+            "channelAccountsRemoved": [
+                {"channel": c["channel"], "accountId": c["accountId"],
+                 "isList": bool(c["isList"]), "index": c.get("index"),
+                 "row": redacted_copy(c["row"])}
+                for c in candidates],
+            "channelAccountsExportFile": ACCOUNTS_EXPORT_NAME if candidates else None,
             "gatewayDrop": gateway_drop_record,
         }
         # Stub sweep (P2C): a gateway that raced the move may have recreated
@@ -1058,10 +1304,14 @@ def retire(root, agent_id, force):
         print("retire-agent: failed (rc4): %s; partial work reversed where safe" % exc)
         return 4
     print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d;"
-          " gateway drop: %s; stub: %s)"
+          " channel accounts removed: %d; gateway drop: %s; stub: %s)"
           % (agent_id, receipt["folderTo"] or "none", len(exported),
-             len(snap["bindings"]), gateway_drop_record["status"],
-             receipt["stubSweep"]["status"]))
+             len(snap["bindings"]), len(candidates),
+             gateway_drop_record["status"], receipt["stubSweep"]["status"]))
+    for c in candidates:
+        print("  channel account removed: %s/%s (token REDACTED in receipt;"
+              " full row in %s; re-enter the token on undo if the export"
+              " was discarded)" % (c["channel"], c["accountId"], ACCOUNTS_EXPORT_NAME))
     if gateway_drop_record["status"] == "skipped-force":
         print("next: restart the gateway, then prove no stub returns:"
               " python3 retire-agent.py --agent %s --root %s --cleanup-stubs --force"
@@ -1121,6 +1371,16 @@ def undo(root, agent_id):
     try:
         receipt = load_json(receipt_path)
         exported = load_json(archived / EXPORT_NAME).get("jobs") or []
+        acct_items = []
+        acct_path = archived / ACCOUNTS_EXPORT_NAME
+        if acct_path.is_file():
+            acct_items = load_json(acct_path).get("accounts") or []
+        elif receipt.get("channelAccountsRemoved"):
+            # Pre-P3w receipt: rows were token-redacted, never restored whole.
+            print("retire-agent: warning: %s missing; channel accounts restored"
+                  " from the redacted receipt shape (re-enter tokens)"
+                  % ACCOUNTS_EXPORT_NAME)
+            acct_items = receipt.get("channelAccountsRemoved") or []
     except (OSError, ValueError) as exc:
         print("retire-agent: refused: unreadable receipt/export: %s" % exc)
         return 2
@@ -1163,6 +1423,7 @@ def undo(root, agent_id):
                 else:
                     cfg["cron"] = jobs
                 write_json(root / "openclaw.json", cfg)
+        restore_channel_accounts(root, acct_items)
         restore_configs(root, agent_id, receipt.get("entry"),
                         receipt.get("bindingsRemoved") or [],
                         bool(receipt.get("entryWasList")),
@@ -1174,7 +1435,8 @@ def undo(root, agent_id):
     # archived under agents-retired/<id>/ as artifacts, never in agents/<id>/.
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        keep = {RECEIPT_NAME, EXPORT_NAME, receipt.get("cronDbBackup") or ""}
+        keep = {RECEIPT_NAME, EXPORT_NAME, ACCOUNTS_EXPORT_NAME,
+                receipt.get("cronDbBackup") or ""}
         for child in sorted(archived.iterdir()):
             if child.name in keep:
                 continue
@@ -1182,8 +1444,10 @@ def undo(root, agent_id):
     except OSError as exc:
         print("retire-agent: failed (rc4): folder restore stopped: %s" % exc)
         return 4
-    print("restored: %s (folder: %s; cron restored: %d; bindings restored: %d)"
-          % (agent_id, folder, len(exported), len(receipt.get("bindingsRemoved") or [])))
+    print("restored: %s (folder: %s; cron restored: %d; bindings restored: %d;"
+          " channel accounts restored: %d)"
+          % (agent_id, folder, len(exported), len(receipt.get("bindingsRemoved") or []),
+             len(acct_items)))
     if isinstance(receipt.get("gatewayDrop"), dict):
         print("note: the gateway was asked to forget %s at retire time; config +"
               " folder are back, but the gateway re-registers from config on"
