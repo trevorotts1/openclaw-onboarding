@@ -10,7 +10,7 @@
   "branch": "fix/g5-provider-health",
   "base_sha": "f2f8332e441b58f35b5f231c6ec73e674e7063d8",
   "commit_checked": "aa1c4078cb904ef2faab3327b8d701a4802234ae",
-  "worktree": "/Volumes/mac mini m4/Downloads/git trees and automations/canary-fixes/lanes/G5PH-onb/repo",
+  "worktree": "canary-fixes/lanes/G5PH-onb/repo",
   "verified_at": "2026-12-13",
   "builder_claim_audit": {
     "remote_branch_head_matches": true,
@@ -39,9 +39,9 @@
     "mergeable": "MERGEABLE",
     "checks": "all settled PASS at aa1c4078: QC static invariants, bump-version --check, guards x5, ghl-mcp-pin-gate, GHL MCP guard, G1b, G2, G2-EXT, G3, Vercel; G1 skipping (push-only)"
   },
-  "deepseek_qc_attempt": "mcp__codewhale__deepseek attempted twice (deepseek-v4-pro, deepseek-chat); both failed client-side: model uses ChatCompletions but client bound to Responses. No QC verdict fabricated; finisher suites + GitHub checks are the merge-only evidence here. Retry deepseek-chain QC when route fixed before batch merge if drive requires it.",
+  "deepseek_qc_attempt": "codewhale deepseek QC attempted twice; both failed client-side route binding (ChatCompletions vs Responses). No QC verdict fabricated; finisher suites + GitHub checks are merge-only evidence. Retry independent QC when route fixed before batch merge if drive requires it.",
   "not_verified": [
-    "deepseek-chain independent QC verdict \u2014 tool route failure above, not a code failure",
+    "independent deepseek-chain QC verdict \u2014 tool route failure above, not a code failure",
     "Live fleet effect \u2014 unit fixtures only, by design"
   ],
   "verdict_basis": "Normal merge of origin/main f2f8332 into fix/g5-provider-health; diff vs main exactly the 2 G5 files; both required suites PASS at new head; all GitHub checks PASS including G2-EXT which was sole-cause RED at original hand-in."
