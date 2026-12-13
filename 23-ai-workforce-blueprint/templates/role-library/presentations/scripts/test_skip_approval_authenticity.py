@@ -49,6 +49,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -66,10 +67,34 @@ import run_signature_deck as rsd  # noqa: E402
 # ---------------------------------------------------------------------------
 class _OwnerIdsHandler(http.server.BaseHTTPRequestHandler):
     real_ids = frozenset()
+    # Z13: the route also answers a single-message envelope
+    # (?message_id=<id>) carrying the owner's actual wording. The stub models
+    # the REAL route shape so the text-aware authenticity path is exercised;
+    # ids in `real_ids` answer with text naming the phase-gate the tests use.
+    msg_text = "yes, skip P-CONVERTER for this deck"
 
     def do_GET(self):
-        if self.path.endswith("/messages/owner-ids"):
-            body = json.dumps(sorted(_OwnerIdsHandler.real_ids)).encode("utf-8")
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.endswith("/messages/owner-ids"):
+            qs = urllib.parse.parse_qs(parsed.query)
+            mid = (qs.get("message_id") or [""])[0].strip()
+            if mid:
+                if mid not in _OwnerIdsHandler.real_ids:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body = json.dumps({
+                    "id": mid,
+                    "task_id": parsed.path.split("/")[3],
+                    "company_id": "test-company",
+                    "thread": {"channel": "telegram", "chat_id": "111"},
+                    "phase": None,
+                    "revision": None,
+                    "created_at": "2026-08-06T11:00:00Z",
+                    "text": _OwnerIdsHandler.msg_text,
+                }).encode("utf-8")
+            else:
+                body = json.dumps(sorted(_OwnerIdsHandler.real_ids)).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

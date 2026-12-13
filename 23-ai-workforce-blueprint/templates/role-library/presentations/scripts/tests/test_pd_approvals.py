@@ -265,7 +265,7 @@ class TestAnApprovalNamesItsGateOnce:
         forever, so a ledger that cannot be written refuses it."""
         self._stub(monkeypatch, "approve AF-STYLE-UNPICKED")
         monkeypatch.setattr(approvals, "_record_approval_used",
-                            lambda run_dir, mid, gate: False)
+                            lambda run_dir, mid, gate, revision="": False)
         with pytest.raises(approvals.ApprovalError) as exc:
             approvals.verify_with_gate_text(self._approval(), tmp_path)
         assert "could not be recorded" in str(exc.value)
@@ -363,3 +363,72 @@ class TestGatewayOracle:
         monkeypatch.delenv("OPENCLAW_GATEWAY_URL", raising=False)
         monkeypatch.delenv("GATEWAY_URL", raising=False)
         assert approvals._gateway_owner_oracle("msg-a") is None
+
+
+class TestZ13PendingAndRevision:
+    """Z13 item 3/4 — pending verification across a board outage, and the
+    message+gate+revision idempotency binding."""
+
+    def _stub_board(self, monkeypatch, text):
+        monkeypatch.setattr(approvals, "_cc_board_oracle",
+                            lambda run_dir: frozenset({"msg-a"}))
+        monkeypatch.setattr(approvals, "_board_row",
+                            lambda msg_id, run_dir, resolved=None: {
+                                "msg_id": msg_id, "chat_id": "111",
+                                "text": text, "received_at": "t"})
+        monkeypatch.setattr(approvals, "_file_row", lambda msg_id, run_dir: None)
+
+    def _approval(self, gate="AF-STYLE-UNPICKED", revision=None):
+        rec = {
+            "gate": gate,
+            "approved_by": "Trevor",
+            "owner_msg_id": "msg-a",
+            "reason": "client said approve on the phone",
+            "granted_at": "2026-11-12T10:04:05-05:00",
+        }
+        if revision is not None:
+            rec["revision"] = revision
+        return rec
+
+    def test_board_outage_preserves_pending_evidence_and_a_retry_consumes_once(self, tmp_path, monkeypatch):
+        self._stub_board(monkeypatch, "approve AF-STYLE-UNPICKED")
+        # First pass: the board cannot supply text -> DENIED, evidence kept.
+        monkeypatch.setattr(approvals, "_board_row",
+                            lambda msg_id, run_dir, resolved=None: None)
+        with pytest.raises(approvals.ApprovalError):
+            approvals.verify_with_gate_text(self._approval(), tmp_path)
+        pending = tmp_path / "working" / "checkpoints" / "approvals_pending.json"
+        assert pending.is_file(), "an outage must keep the approval's evidence"
+        data = json.loads(pending.read_text())
+        assert data["pending"]["msg-a|AF-STYLE-UNPICKED|"]["gate"] == "AF-STYLE-UNPICKED"
+        # The owner's wording is never copied into the pending ledger.
+        assert "approve AF-STYLE-UNPICKED" not in pending.read_text()
+
+        # Second pass on the SAME message: the board answers, so it verifies,
+        # is consumed exactly once, and the pending record is cleared.
+        self._stub_board(monkeypatch, "approve AF-STYLE-UNPICKED")
+        assert approvals.verify_with_gate_text(self._approval(), tmp_path)["gate"] \
+            == "AF-STYLE-UNPICKED"
+        ledger = tmp_path / "working" / "checkpoints" / "approvals_used.json"
+        assert json.loads(ledger.read_text())["uses"] == {"msg-a": "AF-STYLE-UNPICKED"}
+        assert json.loads(pending.read_text())["pending"] == {}
+
+        # A replay of the SAME (gate, revision) is idempotent, never a second action.
+        assert approvals.verify_with_gate_text(self._approval(), tmp_path)["gate"] \
+            == "AF-STYLE-UNPICKED"
+
+    def test_a_stale_revision_does_not_approve_a_later_one(self, tmp_path, monkeypatch):
+        self._stub_board(monkeypatch, "approve AF-STYLE-UNPICKED")
+        approvals.verify_with_gate_text(self._approval(revision="r1"), tmp_path)
+        with pytest.raises(approvals.ApprovalError) as exc:
+            approvals.verify_with_gate_text(self._approval(revision="r2"), tmp_path)
+        assert str(exc.value).startswith(approvals.AF_FORGED_APPROVAL)
+        assert "revision" in str(exc.value)
+
+    def test_the_owner_wording_never_reaches_the_refusal(self, tmp_path, monkeypatch):
+        """Z13 item 4 — the message's text is private; the refusal names the
+        gate and the id only."""
+        self._stub_board(monkeypatch, "my private plans are unrelated")
+        with pytest.raises(approvals.ApprovalError) as exc:
+            approvals.verify_with_gate_text(self._approval(), tmp_path)
+        assert "my private plans are unrelated" not in str(exc.value)

@@ -1658,6 +1658,51 @@ def owner_message_ids_match(run_dir, task_id: str, env: Optional[dict] = None) -
             return list_owner_message_ids(str(tid), env=env)
     return None
 
+def get_owner_message(task_id: str, owner_msg_id: str,
+                      env: Optional[dict] = None) -> Optional[dict]:
+    """Z13: ONE owner message's authoritative envelope from Command Center
+    (``GET /api/tasks/{id}/messages/owner-ids?message_id=<id>``).
+
+    Returns the record CC attests for that single message — ``id``, ``task_id``,
+    ``company_id``, ``thread`` ({channel, chat_id}), ``phase``, ``revision``,
+    ``created_at``, ``text`` — or None when the board is disabled, the endpoint
+    errors, the id is not an owner message on THIS task, or the answer cannot
+    be proven. The caller fails CLOSED on None exactly as it does for the bulk
+    oracle.
+
+    Narrow on purpose: the lookup is one message on one task, so it can never be
+    used to enumerate a task's messages, and the route answers a foreign or
+    unknown id identically.
+    """
+    tid = str(task_id or "").strip()
+    mid = str(owner_msg_id or "").strip()
+    if not tid or not mid:
+        return None
+    cfg = board_config(env)
+    if cfg is None:
+        return None
+    url = (f"{cfg['base_url']}/api/tasks/{urllib.parse.quote(tid, safe='')}"
+           f"/messages/owner-ids?message_id={urllib.parse.quote(mid, safe='')}")
+    try:
+        status, parsed = _request("GET", url, {}, cfg)
+    except Exception:  # noqa: BLE001 — fail-closed: a transport error proves nothing
+        _log(f"owner-message lookup {url} raised; owner message treated as UNRESOLVED.")
+        return None
+    if status != 200 or not isinstance(parsed, dict):
+        _log(f"owner-message lookup {url} returned HTTP {status} — owner message "
+             "treated as UNRESOLVED (undetermined never opens the gate).")
+        return None
+    # Belt and braces: the envelope must name THIS task and THIS message, or a
+    # confused board could attach another message's authority to this approval.
+    if str(parsed.get("id") or "").strip() != mid:
+        return None
+    if str(parsed.get("task_id") or "").strip() != tid:
+        return None
+    text = parsed.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return parsed
+
 
 # ---------------------------------------------------------------------------
 # RECONCILE — replay the last failed board advance (FIX-PRES-08b).
