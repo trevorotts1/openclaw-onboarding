@@ -8,17 +8,15 @@ ok(){ printf 'PASS %s\n' "$1"; }
 bad(){ printf 'FAIL %s\n' "$1"; fails=$((fails+1)); }
 need(){ if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-# B2: version parser extracts bare YYYY.M.D and compares numerically
-eval "$(python3 - <<'PY'
-import re,pathlib
-t=pathlib.Path("install.sh").read_text(errors="ignore")
-m=re.search(r"_OC_RUNTIME_VERSION=.*",t)
-print(m.group(0) if m else 'echo "NO_VERSION_LINE"')
-PY
-)"
-# _OC_RUNTIME_VERSION here is the extraction snippet result variable (may be unset pre-fix)
-v="${_OC_RUNTIME_VERSION:-}"
-need "B2 extraction yields bare version (not OpenClaw2026.12.10(0f68edc))" "[ \"\$v\" = \"2026.12.10\" ] || [ -n \"\$v\" ] && ! printf '%s' \"\$v\" | grep -q 'OpenClaw'"
+# B2: version parser extracts bare YYYY.M.D and compares numerically.
+# Assert on the SHIPPED SOURCE SHAPE, not on eval'ing the installer's runtime
+# extraction line: that line depends on a live `openclaw --version` binary,
+# which CI runners do not have (empty there — QC4529 round-2 CI fail). The
+# contract: (a) the extraction pipeline keeps the grep -oE bare-version stage
+# (never the old tr -d whitespace strip that glued OpenClaw2026.12.10(0f68edc)
+# together); (b) the numeric compare body below extracts the shipped
+# _ver_ge_9_5 and checks 12.10/10.5 > 9.5.
+need "B2 extraction pipeline keeps bare-version grep (no tr-strip glue)" "grep -qE '_OC_RUNTIME_VERSION=.*grep -oE' install.sh && ! grep -qE '_OC_RUNTIME_VERSION=.*tr -d.*space' install.sh"
 # Direct python replicate of the shipped comparison logic extracted from install.sh:
 python3 - <<'PY' > /tmp/b2out.txt 2>&1
 import re,pathlib
