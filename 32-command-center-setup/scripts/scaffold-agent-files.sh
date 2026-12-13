@@ -271,7 +271,7 @@ IDENTITY_CONTENT="# IDENTITY.md — ${AGENT_NAME}
 - **Role:** ${AGENT_NAME}
 - **Department:** ${DEPARTMENT}
 - **Company:** ${COMPANY_NAME_DISPLAY}
-- **Reports to:** Master Orchestrator (CEO Agent)
+- **Reports to:** CEO / Master Orchestrator
 
 ## What This Role Owns
 

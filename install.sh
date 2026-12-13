@@ -2709,13 +2709,13 @@ except Exception:
     printf '%s|%s' "$_m" "$_o"
   }
 
-  # _lsc_write_copy SRC DEST MODE OWNER -> atomically copy SRC's bytes to DEST
+  # _lsc_write_copy SRC DEST MODE OWNER [SRC_SHA256] -> atomically copy SRC's bytes to DEST
   # (same-directory temp file + rename, so a mid-write crash can never leave
   # DEST truncated), apply MODE/OWNER if given, then verify by hash. Prints
   # "OK" on a verified match, "FAIL" otherwise. Every step is guarded so this
   # never raises under `set -euo pipefail`.
   _lsc_write_copy() {
-    local _src="$1" _dest="$2" _mode="$3" _owner="$4"
+    local _src="$1" _dest="$2" _mode="$3" _owner="$4" _srchash="${5:-}"
     local _tmp="$_dest.tmp-unify-$$"
     if ! cp -f "$_src" "$_tmp" 2>/dev/null; then
       echo "FAIL"; return 0
@@ -2728,7 +2728,10 @@ except Exception:
       rm -f "$_tmp" 2>/dev/null
       echo "FAIL"; return 0
     fi
-    local _srchash="$(_lsc_sha256 "$_src")"
+    # W4: callers pass the already-precomputed canonical digest (CANON_HASH_*)
+    # as $5; hash SRC only when none was supplied. A stale/mismatched digest
+    # still fails the verify below, exactly as a fresh hash mismatch did.
+    [ -n "$_srchash" ] || _srchash="$(_lsc_sha256 "$_src")"
     if [ -n "$_tmphash" ] && [ "$_tmphash" = "$_srchash" ]; then
       echo "OK"
     else
@@ -3201,7 +3204,7 @@ PYEOF
         MODE_OWNER="$(_lsc_mode_owner "$TARGET")"   # no real prior file to inherit mode from -- mirror canonical's own
         local M_MODE="${MODE_OWNER%%|*}" M_OWNER="${MODE_OWNER#*|}"
         rm -f "$LINKPATH" 2>/dev/null
-        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER")" = "OK" ]; then
+        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER" "$TARGET_HASH")" = "OK" ]; then
           note "[link-shared] MIGRATE (symlink -> copy) $LINKPATH (was -> $CUR)"
           MIGRATED=$((MIGRATED + 1))
         else
@@ -3246,7 +3249,7 @@ PYEOF
         local MODE_OWNER
         MODE_OWNER="$(_lsc_mode_owner "$LINKPATH")"
         local M_MODE="${MODE_OWNER%%|*}" M_OWNER="${MODE_OWNER#*|}"
-        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER")" = "OK" ]; then
+        if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$M_MODE" "$M_OWNER" "$TARGET_HASH")" = "OK" ]; then
           note "[link-shared] COPY $LINKPATH <- $TARGET (canonical)"
           COPIED=$((COPIED + 1))
         else
@@ -3263,7 +3266,7 @@ PYEOF
           local CMO CM_MODE CM_OWNER
           CMO="$(_lsc_mode_owner "$TARGET")"
           CM_MODE="${CMO%%|*}"; CM_OWNER="${CMO#*|}"
-          if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$CM_MODE" "$CM_OWNER")" = "OK" ]; then
+          if [ "$(_lsc_write_copy "$TARGET" "$LINKPATH" "$CM_MODE" "$CM_OWNER" "$TARGET_HASH")" = "OK" ]; then
             note "[link-shared] CREATE $LINKPATH <- $TARGET (registered agent had none)"
             CREATED=$((CREATED + 1))
           else
