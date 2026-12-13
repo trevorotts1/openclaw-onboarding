@@ -19,6 +19,9 @@ Cases:
   missing   unknown agent rc2; undo of a not-retired agent rc2
   cfgcron   config-store cron jobs: refuse rc3, forced retire, undo restores
   guard     no auto path: update-skills.sh / converter never name retire-agent
+  accts     channel accounts (P3w): telegram-only / buzz-only / both removed
+            under --force from all config copies, shared account refuses rc3
+            even --force; token sentinel never in stdout or the receipt
 """
 import hashlib
 import json
@@ -38,6 +41,11 @@ SCRIPT = HERE / "retire-agent.py"
 TARGET = "dept-video"
 CLEAN = "clean-agent"
 CFGCRON = "cfgcron-agent"
+TGONLY = "tg-only-agent"
+BUZZONLY = "buzz-only-agent"
+BOTH = "both-agent"
+SHARED = "shared-agent"
+TOKEN_SENTINEL = "SENTINEL-TOKEN-DO-NOT-PRINT-12345"
 
 
 def write_json(path, value):
@@ -289,6 +297,167 @@ class RetireAgent(unittest.TestCase):
         after = {k: v for k, v in sha_tree(root).items() if not k.startswith("agents-retired/")}
         self.assertEqual(after, before)
         self.assertTrue((root / "agents-retired" / CFGCRON / "retire-receipt.json").is_file())
+
+    def _acct_box(self, name, channels, bindings, agents):
+        root = self.tmp / name / ".openclaw"
+        cfg = {"channels": channels, "agents": {"entries": agents},
+               "bindings": bindings, "cron": {"jobs": []}}
+        write_json(root / "openclaw.json", cfg)
+        write_json(str(root / "openclaw.json") + ".bak", cfg)
+        write_json(str(root / "openclaw.json") + ".last-good", cfg)
+        for agent_id in agents:
+            folder = root / "agents" / agent_id
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "MEMORY.md").write_text("# %s\n" % agent_id, encoding="utf-8")
+        return root
+
+    def _check_acct_retire(self, root, agent_id, channel, account_key,
+                           expect_gone=True):
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", agent_id)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(sha_tree(root), before)
+        self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+        proc = self.run_cmd(root, "--agent", agent_id, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+        archived = root / "agents-retired" / agent_id
+        receipt_text = (archived / "retire-receipt.json").read_text()
+        self.assertNotIn(TOKEN_SENTINEL, receipt_text)
+        receipt = json.loads(receipt_text)
+        removed = {(r["channel"], r["accountId"])
+                   for r in receipt.get("channelAccountsRemoved") or []}
+        self.assertIn((channel, account_key), removed)
+        for suffix in ("", ".bak", ".last-good"):
+            cfg = json.loads(pathlib.Path(str(root / "openclaw.json") + suffix).read_text())
+            accounts = (cfg.get("channels") or {}).get(channel, {}).get("accounts") or {}
+            if expect_gone:
+                self.assertNotIn(account_key, accounts, suffix)
+                self.assertNotIn(TOKEN_SENTINEL,
+                                 pathlib.Path(str(root / "openclaw.json") + suffix).read_text())
+            else:
+                self.assertIn(account_key, accounts, suffix)
+        # Full row (token included) lives only in the archived export.
+        export = json.loads((archived / "channel-accounts-export.json").read_text())
+        self.assertTrue(any(a["accountId"] == account_key for a in export["accounts"]))
+        proc = self.run_cmd(root, "--agent", agent_id, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        accounts = (cfg.get("channels") or {}).get(channel, {}).get("accounts") or {}
+        self.assertIn(account_key, accounts)
+        self.assertEqual(accounts[account_key].get("botToken"), TOKEN_SENTINEL)
+        after = {k: v for k, v in sha_tree(root).items()
+                 if not k.startswith("agents-retired/")}
+        self.assertEqual(after, before)
+
+    def test_channel_accounts_telegram_only(self):
+        # Live shape: account key == agent id, binding names it explicitly.
+        root = self._acct_box(
+            "acct-tg",
+            {"telegram": {"enabled": True, "defaultAccount": "default",
+                          "accounts": {
+                              "default": {"botToken": "111:other"},
+                              TGONLY: {"name": "TG only", "botToken": TOKEN_SENTINEL,
+                                       "enabled": True}}}},
+            [{"agentId": TGONLY,
+              "match": {"channel": "telegram", "accountId": TGONLY}}],
+            {"main": {"name": "CEO"}, TGONLY: {"name": "TG"}})
+        self._check_acct_retire(root, TGONLY, "telegram", TGONLY)
+
+    def test_channel_accounts_buzz_only(self):
+        # Live buzz shape: privateKey/authTag secrets, key == agent id.
+        root = self._acct_box(
+            "acct-buzz",
+            {"buzz": {"defaultAccount": "main-buzz",
+                      "accounts": {
+                          "main-buzz": {"name": "Main buzz", "privateKey": "other-key"},
+                          BUZZONLY: {"name": "Buzz", "enabled": True,
+                                     "privateKey": TOKEN_SENTINEL,
+                                     "authTag": "tag-1"}}}},
+            [{"agentId": BUZZONLY,
+              "match": {"channel": "buzz", "accountId": BUZZONLY}}],
+            {"main": {"name": "CEO"}, BUZZONLY: {"name": "Buzz"}})
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", BUZZONLY, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+        archived = root / "agents-retired" / BUZZONLY
+        receipt_text = (archived / "retire-receipt.json").read_text()
+        self.assertNotIn(TOKEN_SENTINEL, receipt_text)
+        self.assertIn('"REDACTED"', receipt_text)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        self.assertNotIn(BUZZONLY, cfg["channels"]["buzz"]["accounts"])
+        self.assertIn("main-buzz", cfg["channels"]["buzz"]["accounts"])
+        proc = self.run_cmd(root, "--agent", BUZZONLY, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = {k: v for k, v in sha_tree(root).items()
+                 if not k.startswith("agents-retired/")}
+        self.assertEqual(after, before)
+
+    def test_channel_accounts_both_channels(self):
+        root = self._acct_box(
+            "acct-both",
+            {"telegram": {"accounts": {BOTH: {"botToken": TOKEN_SENTINEL}}},
+             "buzz": {"accounts": {BOTH: {"privateKey": TOKEN_SENTINEL}}}} ,
+            [{"agentId": BOTH, "match": {"channel": "telegram", "accountId": BOTH}}],
+            {"main": {"name": "CEO"}, BOTH: {"name": "Both"}})
+        proc = self.run_cmd(root, "--agent", BOTH, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+        archived = root / "agents-retired" / BOTH
+        receipt = json.loads((archived / "retire-receipt.json").read_text())
+        got = {(r["channel"], r["accountId"])
+               for r in receipt.get("channelAccountsRemoved") or []}
+        self.assertEqual(got, {("telegram", BOTH), ("buzz", BOTH)})
+        cfg = json.loads((root / "openclaw.json").read_text())
+        self.assertEqual(cfg["channels"]["telegram"]["accounts"], {})
+        self.assertEqual(cfg["channels"]["buzz"]["accounts"], {})
+        proc = self.run_cmd(root, "--agent", BOTH, "--undo")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        self.assertIn(BOTH, cfg["channels"]["telegram"]["accounts"])
+        self.assertIn(BOTH, cfg["channels"]["buzz"]["accounts"])
+
+    def test_channel_accounts_shared_refused_even_forced(self):
+        # DECISION: shared account blocks even --force (see retire()).
+        root = self._acct_box(
+            "acct-shared",
+            {"telegram": {"accounts": {
+                "shared-acct": {"botToken": TOKEN_SENTINEL, "enabled": True}}}},
+            [{"agentId": "main",
+              "match": {"channel": "telegram", "accountId": "shared-acct"}},
+             {"agentId": SHARED,
+              "match": {"channel": "telegram", "accountId": "shared-acct"}}],
+            {"main": {"name": "CEO"}, SHARED: {"name": "Shared"}})
+        before = sha_tree(root)
+        for args in ((), ("--force",)):
+            proc = self.run_cmd(root, "--agent", SHARED, *args)
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertIn("main", proc.stdout)
+            self.assertNotIn(TOKEN_SENTINEL, proc.stdout + proc.stderr)
+            self.assertEqual(sha_tree(root), before)
+        self.assertFalse((root / "agents-retired").exists())
+
+    def test_channel_accounts_wildcard_does_not_block(self):
+        # Live shape: main holds telegram '*' fallback beside specific
+        # accounts; a key-matched account stays a removal candidate.
+        agent_id = "claudecode-gr"
+        root = self._acct_box(
+            "acct-wild",
+            {"telegram": {"accounts": {
+                "default": {"botToken": "111:other"},
+                agent_id: {"botToken": TOKEN_SENTINEL, "enabled": True}}}},
+            [{"agentId": "main",
+              "match": {"channel": "telegram", "accountId": "*"}},
+             {"agentId": "main",
+              "match": {"channel": "telegram"}}],
+            {"main": {"name": "CEO"}, agent_id: {"name": "GR"}})
+        proc = self.run_cmd(root, "--agent", agent_id, "--force")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cfg = json.loads((root / "openclaw.json").read_text())
+        self.assertNotIn(agent_id, cfg["channels"]["telegram"]["accounts"])
+        self.assertIn("default", cfg["channels"]["telegram"]["accounts"])
+        self.assertIn("main", cfg["agents"]["entries"])
 
     def test_no_auto_path_guard(self):
         updater = (REPO / "update-skills.sh").read_text(errors="replace")
