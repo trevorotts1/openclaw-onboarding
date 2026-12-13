@@ -71,6 +71,13 @@ class Z24(unittest.TestCase):
         self.assertTrue(d["restore_source"]["cc_db_path"] is None or d["restore_source"]["cc_db_path"])
         # Same box, later snapshot under another name: the FIRST baseline is
         # recorded, never replaced, and the id is stable for unchanged content.
+        # Z24-D02: a retry renames the roll (roll-a1); first_baseline still names the first file.
+        b2p = self.tmp / "roll-a1-before-retry.json"
+        rc, out = self.run_tool("snapshot", "--out", str(b2p), "--root", str(self.root), "--roll-id", "roll-z24-a1", env=env)
+        self.assertEqual(rc, 0, out)
+        d2r = json.loads(b2p.read_text())
+        self.assertEqual(d2r["first_baseline"]["file"], str(b))
+        self.assertEqual(d2r["first_baseline"]["snapshot_id"], d["snapshot_id"])
         b2 = self.snap("roll-before-retry.json", env=env)
         d2 = json.loads(b2.read_text())
         self.assertEqual(d2["first_baseline"]["file"], str(b))
@@ -100,8 +107,14 @@ class Z24(unittest.TestCase):
         rc, out = self.run_tool("verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0",
                                 "--cc-health-url", url, "--cc-identity", "wantedcompany")
         self.assertEqual(rc, 1, out); self.assertIn("is not this box", out)
+        # Z24-D08: cc-url without a journal is missing evidence, not a warn-only pass.
         rc, out = self.run_tool("verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0",
                                 "--cc-health-url", url, "--cc-identity", "someoneelse")
+        self.assertEqual(rc, 1, out); self.assertIn("health journal not supplied", out)
+        _j0 = self.tmp / "health-ok.journal"
+        _j0.write_text("2026-12-13T10:00:00Z|%s|200|someoneelse\n" % url)
+        rc, out = self.run_tool("verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0",
+                                "--cc-health-url", url, "--cc-identity", "someoneelse", "--health-journal", str(_j0))
         self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
         # Journal: a 301-second gap with 200s either side cannot be success.
         j = self.tmp / "health.journal"

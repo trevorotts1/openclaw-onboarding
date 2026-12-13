@@ -1850,25 +1850,40 @@ oc_skill_box_state_overrides_shipped() {
 # instead of restoring over it.
 # One line per phase: phase|state|attempt|skill|live|stash|utc.
 # `state` is started|done|refused. Nothing here writes the live tree.
+# Z24-D03: key the journal by attempt. The roll job exports BFR_ROLL_TAG; an
+# operator re-run without it falls back to the updater's own start stamp
+# (OC_BOXSTATE_ATTEMPT may be preset by a caller). Without this every run
+# wrote attempt 0 to one shared journal and the stale-undo guard never fired.
+oc_skill_box_state_attempt() {
+  if [ -n "${OC_BOXSTATE_ATTEMPT:-}" ]; then printf '%s' "$OC_BOXSTATE_ATTEMPT"; return 0; fi
+  OC_BOXSTATE_ATTEMPT="${BFR_ROLL_TAG:-${BFR_ROLL_ID:-updater-$$}}"
+  printf '%s' "$OC_BOXSTATE_ATTEMPT"
+}
+oc_skill_box_state_journal_path() {
+  if [ -n "${OC_BOXSTATE_JOURNAL:-}" ]; then printf '%s' "$OC_BOXSTATE_JOURNAL"; return 0; fi
+  OC_BOXSTATE_JOURNAL="${TMPDIR:-/tmp}/oc-skill-phase.$(oc_skill_box_state_attempt).journal"
+  printf '%s' "$OC_BOXSTATE_JOURNAL"
+}
 oc_skill_box_state_journal() {  # $1 phase  $2 state  $3 skill  $4 live
-  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}"
+  local _j; _j="$(oc_skill_box_state_journal_path)"
   [ -n "${1:-}" ] || return 0
-  printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "${OC_BOXSTATE_ATTEMPT:-0}" "${3:-}" "${4:-}" \
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$(oc_skill_box_state_attempt)" "${3:-}" "${4:-}" \
     "${_OC_BOXSTATE_STASH:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$_j" 2>/dev/null || true
   return 0
 }
 # Reconciliation for an interrupted update: the last completed move for this
 # attempt and skill, and whether the stash is still the only copy. Pure read.
 oc_skill_box_state_reconcile() {  # $1 skill  $2 live
-  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}" _rel _stash=""
+  local _j _rel="" _stash="" _att
+  _j="$(oc_skill_box_state_journal_path)"; _att="$(oc_skill_box_state_attempt)"
   [ -f "$_j" ] || return 0
   while IFS='|' read -r _ph _st _at _sk _lv _sh _ut; do
     [ "$_sk" = "${1:-}" ] || continue
-    [ "$_at" = "${OC_BOXSTATE_ATTEMPT:-0}" ] || continue
+    [ "$_at" = "$_att" ] || continue
     [ "$_st" = "done" ] || continue
     case "$_ph" in save) _rel="saved"; _stash="$_sh";; restore) _rel="restored"; _stash="";; esac
   done < "$_j"
-  [ -n "$_rel" ] && echo "  [box-state] attempt $(( ${OC_BOXSTATE_ATTEMPT:-0} )) last completed move for ${1:-}: $_rel${_stash:+ (saved copy still at $_stash)}"
+  [ -n "${_rel:-}" ] && echo "  [box-state] attempt $_att last completed move for ${1:-}: $_rel${_stash:+ (saved copy still at $_stash)}"
   # A saved copy whose live files are NEWER than the journal is the client's own
   # later edit: restoring over it would undo the client. Say so, never restore.
   if [ -n "$_stash" ] && [ -d "$_stash" ] && [ -d "${2:-}" ]; then
@@ -1890,12 +1905,13 @@ EOF
 # live file is newer than the saved copy. A same-attempt restore is never
 # refused here -- the shipped-template exception stays exactly as it was.
 oc_skill_box_state_stale_undo() {  # $1 skill  $2 live  $3 rel
-  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}" _at="" _ph _st _a _sk _lv _sh _ut
+  local _j _at="" _ph _st _a _sk _lv _sh _ut _att
+  _j="$(oc_skill_box_state_journal_path)"; _att="$(oc_skill_box_state_attempt)"
   [ -f "$_j" ] || return 1
   while IFS='|' read -r _ph _st _a _sk _lv _sh _ut; do
     [ "$_sk" = "${1:-}" ] && [ "$_st" = "done" ] && [ "$_ph" = "save" ] && _at="$_a"
   done < "$_j"
-  [ -n "$_at" ] && [ "$_at" != "${OC_BOXSTATE_ATTEMPT:-0}" ] || return 1
+  [ -n "$_at" ] && [ "$_at" != "$_att" ] || return 1
   [ -f "${2:-}/${3:-}" ] && [ "${2:-}/${3:-}" -nt "${_OC_BOXSTATE_STASH:-}/$3" ] || return 1
   return 0
 }

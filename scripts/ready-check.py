@@ -377,19 +377,34 @@ def snapshot_id(snap):
     # second pass names a different one.
     body = {k: v for k, v in snap.items() if k not in ("created_at", "snapshot_id", "first_baseline")}
     return sha_text(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str))
+def _roll_base(roll_id):
+    # Z24-D02: a retry bumps the attempt suffix (-a1, -a2); the first baseline
+    # belongs to the un-suffixed roll, so both sides strip a trailing -aN.
+    return re.sub(r"-a\d+$", "", str(roll_id or ""))
 def first_baseline_of(out, roll_id):
     # Z24 B1: the FIRST baseline of a roll is preserved across retry. A later
     # snapshot under a new name records the original file+id and never rewrites
     # it; an unreadable sibling is named, never silently skipped.
     out, keep = Path(out), None
+    prior = None
     for p in sorted(out.parent.glob("*before*.json")):
         if p.resolve() == out.resolve(): continue
         try: d = load(p)
         except (OSError, ValueError): continue
-        if not isinstance(d, dict) or d.get("tool") != TOOL or str(d.get("roll_id") or "") != str(roll_id or ""): continue
-        keep = {"file": str(p), "snapshot_id": d.get("snapshot_id") or snapshot_id(d), "created_at": d.get("created_at") or ""}
-        break
-    return keep
+        if not isinstance(d, dict) or d.get("tool") != TOOL: continue
+        if _roll_base(d.get("roll_id")) != _roll_base(roll_id): continue
+        rec = {"file": str(p), "snapshot_id": d.get("snapshot_id") or snapshot_id(d), "created_at": d.get("created_at") or ""}
+        # A sibling that itself recorded a first baseline points at the true
+        # first; follow it so a second retry still names the first file.
+        fb = d.get("first_baseline")
+        if isinstance(fb, dict) and fb.get("file"):
+            rec = {"file": str(fb.get("file")), "snapshot_id": fb.get("snapshot_id") or rec["snapshot_id"],
+                   "created_at": fb.get("created_at") or rec["created_at"]}
+        if prior is None: prior = rec
+        # earliest created_at wins
+        if not keep or (rec["created_at"] and (not keep["created_at"] or rec["created_at"] < keep["created_at"])):
+            keep = rec
+    return keep or prior
 def snapshot(root, roll_id, out=None):
     live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
     kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
@@ -436,20 +451,9 @@ def body_identity(body):
     for k in ("companyId", "company_id"):
         if body.get(k): vals.append(str(body[k]))
     return vals or None
-def health_sample(journal, urls, identity=None):
-    # Append ONE continuous-health sample. ts|url|status|identity. Samples are
-    # the only outage evidence verify accepts: duration of an active job is not
-    # an outage, and a later single 200 cannot erase a gap.
-    p = Path(journal); p.parent.mkdir(parents=True, exist_ok=True)
-    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    rows = []
-    for url in urls or []:
-        st, body = http_probe(url)
-        ident = body_identity(body)
-        rows.append("%s|%s|%s|%s" % (ts, url, st, ",".join(ident) if ident else "-"))
-    with open(p, "a", encoding="utf-8") as fh:
-        for r in rows: fh.write(r + "\n")
-    return rows
+# Z24-D06: ONE sample producer only -- bfr-roll.py PROBE appends to
+# health-<roll>.journal. The former health-sample mode here had no caller and
+# is deleted; verify consumes PROBE samples via read_journal below.
 def read_journal(journal):
     rows = []
     try: lines = Path(journal).read_text(encoding="utf-8", errors="replace").splitlines()
@@ -612,6 +616,7 @@ def verify(a):
                 if prev is not None: gap = max(gap, r["ts"] - prev)
                 prev = r["ts"]
             if gap > 300: fails.append("2 box-healthy: CC health gap %ds (>300) inside the journal" % int(gap))
+    elif cc_url: fails.append("2 box-healthy: health journal not supplied (continuous CC health unproven; a bare 200 cannot prove this box)")
     else: warns.append("health journal not supplied (continuous CC health unproven)")
     # 3 counts
     specs, heads, spec_names = shipped(table); customs = set(before.get("custom_departments") or [])
@@ -924,8 +929,6 @@ def main(argv=None):
     v.add_argument("--updater-rc", type=int, default=None); v.add_argument("--downtime-seconds", type=float, default=None)
     v.add_argument("--health-url"); v.add_argument("--cc-health-url"); v.add_argument("--pass1"); v.add_argument("--pass2")
     v.add_argument("--cc-identity"); v.add_argument("--cc-port"); v.add_argument("--health-journal")
-    hj = sub.add_parser("health-sample"); hj.add_argument("--journal", required=True); hj.add_argument("--cc-health-url", required=True)
-    hj.add_argument("--gateway-url"); hj.add_argument("--cc-port")
     ph = sub.add_parser("provider-health"); ph.add_argument("--root"); ph.add_argument("--alert", action="store_true", help="also dispatch deduped Rescue Rangers alert")
     a = p.parse_args(argv)
     if a.mode == "provider-health":
@@ -936,10 +939,6 @@ def main(argv=None):
                 print("PROVIDER-HEALTH-ALERT %s alert=%s" % (r["key"], r["alert"]))
         if not findings: print("PROVIDER-HEALTH: ok")
         return 1 if findings else 0
-    if a.mode == "health-sample":
-        urls = [a.cc_health_url] + ([a.gateway_url] if a.gateway_url else [])
-        for r in health_sample(a.journal, urls): print("HEALTH-SAMPLE=%s" % r)
-        return 0
     if a.mode == "snapshot":
         out = Path(a.out)
         if out.exists(): print("%s: snapshot refused, exists (never reused): %s" % (TOOL, out)); return 2
