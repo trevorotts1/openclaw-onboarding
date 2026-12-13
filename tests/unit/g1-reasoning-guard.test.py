@@ -115,6 +115,14 @@ conv._put_entry(cfg2, "dept-x", {"name": "New", "workspace": "/tmp/ws"})
 e = cfg2["agents"]["entries"]["dept-x"]
 ok(e["model"]["primary"] == "deepseek/deepseek-flash" and e["thinkingDefault"] == "max" and e["customField"] == 7 and e["name"] == "New", e)
 
+# 5b. rollback exact put: conversion-added fields drop, snapshot wins wholesale
+cfg3 = {"agents": {"entries": {"main": {"id": "main", "name": "CEO", "subagents": {"allowAgents": ["*"]}, "customField": 99}}}}
+conv._put_entry_exact(cfg3, "main", {"name": "Old CEO"})
+ok(cfg3["agents"]["entries"]["main"] == {"name": "Old CEO"}, cfg3["agents"]["entries"]["main"])
+cfg4 = {"agents": {"list": [{"id": "main", "name": "CEO", "subagents": {"allowAgents": ["*"]}}]}}
+conv._put_entry_exact(cfg4, "main", {"name": "Old CEO"})
+ok(cfg4["agents"]["list"][0] == {"id": "main", "name": "Old CEO"}, cfg4["agents"]["list"][0])
+
 # 6. ready-check gate names stripped models (unit-level via helper reuse shape)
 # covered end-to-end by ready-check snapshot test suite; here assert module import clean.
 ok(hasattr(er, "missing_of") and er.missing_of({"id": "x"}) == ["reasoning", "levels", "contextWindow"], "missing_of shape")
