@@ -140,6 +140,35 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL 1 data-safe", out)
 
+    def test_p5_carry_home_visible_and_legacy_excluded(self):
+        # P5: pre-migration snapshot (legacy carry excluded) verifies
+        # SAFE-VISIBLE after migration into workspace/memory/r1-carry/
+        # (home counted). Control: deleting the home copy FAILs data-safe.
+        before = self.snap("before.json")
+        tech = self.root / "workspace/departments/technology-automation"
+        legacy = tech / ".r1-carry/dept-product-development"
+        legacy.mkdir(parents=True, exist_ok=True)
+        (legacy / "MEMORY.md").write_text("p5-carry-memory\n")
+        (legacy / "how-to.md").write_text("p5-carry-howto\n")
+        # Home is counted even when snapshot predates it: home copy alone
+        # must not break verify (extra digests are ignored).
+        home = self.root / "workspace/memory/r1-carry/dept-technology-automation/dept-product-development"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "MEMORY.md").write_text("p5-carry-memory\n")
+        (home / "how-to.md").write_text("p5-carry-howto\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out)
+        # Post-migration snapshot counts home digests as visible scope:
+        before2 = self.snap("before2.json")
+        d2 = json.loads(before2.read_text())["digests"]
+        mem_digest = hashlib.sha256(b"p5-carry-memory\n").hexdigest()
+        self.assertEqual(d2.get(mem_digest), 1, d2)
+        # Control: remove home copy -> its digest now missing vs before2.
+        (home / "MEMORY.md").unlink()
+        rc, out = self.verify(before2)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 1 data-safe", out)
+
     def test_unread_receipt_is_warning_not_failure(self):
         before = self.snap("before.json")
         (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")

@@ -23,7 +23,7 @@ Gateway proof honesty: the fixture has no real gateway binary, so the
 stub ``gateway call health`` + disk-scan view (agents/ folders after move).
 Real-binary restart proof (agent_databases rows drop) belongs to Mac test copy.
 Zero-loss: uncarried MEMORY.md/memory/** in retired folder copied to head
-workspace .r1-carry/<id>/, sha256-verified, registered in head extraPaths,
+workspace/memory/r1-carry/<head>/<id>/ (P5 home), sha256-verified, registered in head extraPaths,
 BEFORE move; unwritable carry target refuses move (folder stays, no done).
 Preconditions: live lease row / active session refuses move loudly.
 Dangling symlink agents/agents removed by catch-up (link only, recorded).
@@ -367,11 +367,11 @@ class RetiredFolders(unittest.TestCase):
                            for e in extras if "r1-carry" in str(e) and "dept-video" in str(e)}
         self.assertIn(ro_digest, carried_digests, extras)
         self.assertNotIn(vis_digest, carried_digests, extras)
-        dst = head_ws0 / ".r1-carry" / "dept-video" / "MEMORY.md"
+        dst = root / "workspace" / "memory" / "r1-carry" / "dept-creative-media" / "dept-video" / "MEMORY.md"
         self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), ro_digest)
-        dst2 = head_ws0 / ".r1-carry" / "dept-video" / "memory" / "daily.md"
+        dst2 = root / "workspace" / "memory" / "r1-carry" / "dept-creative-media" / "dept-video" / "memory" / "daily.md"
         self.assertEqual(hashlib.sha256(dst2.read_bytes()).hexdigest(), ro_digest)
-        self.assertFalse((head_ws0 / ".r1-carry" / "dept-video" / "memory" / "visible.md").exists())
+        self.assertFalse((root / "workspace" / "memory" / "r1-carry" / "dept-creative-media" / "dept-video" / "memory" / "visible.md").exists())
         catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
         rec = [m for m in catch.get("moved") or [] if m.get("id") == "dept-video"][0]
         carried_hashes = {c.get("sha256") for c in rec.get("carried") or []}
@@ -385,11 +385,12 @@ class RetiredFolders(unittest.TestCase):
             make_agent_folder(root, aid)
         folder = make_agent_folder(root, "dept-video")
         (folder / "MEMORY.md").write_text("only-in-retired\n", encoding="utf-8")
-        # make head workspace .r1-carry path a FILE so copy/mkdir fails
+        # make the P5 carry-home path a FILE so copy/mkdir fails
         head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"]) if "dept-creative-media" in self.entries(root) else None
         if head_ws is None:
             self.skipTest("head not registered in fixture")
-        (head_ws / ".r1-carry").write_text("blocker\n", encoding="utf-8")
+        (root / "workspace" / "memory" / "r1-carry").parent.mkdir(parents=True, exist_ok=True)
+        (root / "workspace" / "memory" / "r1-carry").write_text("blocker\n", encoding="utf-8")
         proc = self.run_conv(root)
         self.assertNotIn("STATUS=consolidated", proc.stdout)
         # folder NOT moved: refusal before move (zero loss order)
@@ -401,7 +402,7 @@ class RetiredFolders(unittest.TestCase):
         # Carry must write under the GIVEN root (suffix remap), never into
         # the outside tree (E), and E's decoy digest must NOT count as
         # head-covered (cover from the given root tree only). FAIL base:
-        # carry wrote E/.r1-carry and covered-walk read E. PASS head:
+        # carry wrote E home and covered-walk read E. PASS head:
         # E manifest byte-identical, carry lands under A, decoy uncovered
         # so the receipt-only file is carried.
         root = self.fresh("carry-contain")
@@ -457,13 +458,14 @@ class RetiredFolders(unittest.TestCase):
         # 1. Sentinel E manifest byte-identical: zero writes outside A.
         self.assertEqual(manifest(sentinel), e_before)
         self.assertFalse((e_ws / ".r1-carry").exists())
+        self.assertFalse((e_ws / "r1-carry").exists())
         # 2. Carry landed UNDER the given root. The head workspace after
         # apply is whatever the converter registered; resolve it and
         # require the receipt-only file (decoy digest did NOT cover it).
         head_cfg = self.entries(root).get(head_id) or {}
         final_ws = Path(str(head_cfg.get("workspace") or ""))
         self.assertTrue(_contained(final_ws, root), head_cfg)
-        dst = final_ws / ".r1-carry" / "dept-video" / "MEMORY.md"
+        dst = root / "workspace" / "memory" / "r1-carry" / head_id / "dept-video" / "MEMORY.md"
         self.assertTrue(dst.is_file(), dst)
         self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), ro_digest)
         # extraPaths registered for the carry must also be inside A.
@@ -477,38 +479,42 @@ class RetiredFolders(unittest.TestCase):
         for c in rec.get("carried") or []:
             self.assertTrue(_contained(Path(str(c.get("dst") or "")), root), c)
 
-    def test_k10_carry_lands_in_dot_dir_not_visible_name(self):
-        # K10: new carry must land in .r1-carry, never visible r1-carry.
-        root = self.fresh("k10-dotcarry")
+    def test_p5_carry_lands_in_memory_home_not_visible_name(self):
+        # P5: new carry must land in workspace/memory/r1-carry/<head>/<id>/,
+        # never in head-workspace r1-carry or .r1-carry.
+        root = self.fresh("p5-home")
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
         folder = make_agent_folder(root, "dept-video")
-        (folder / "MEMORY.md").write_text("k10-dotcarry-memory\n", encoding="utf-8")
+        (folder / "MEMORY.md").write_text("p5-home-memory\n", encoding="utf-8")
         self.assert_consolidated(self.run_conv(root))
         self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
         head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"])
-        self.assertTrue((head_ws / ".r1-carry" / "dept-video" / "MEMORY.md").is_file())
+        dst = root / "workspace" / "memory" / "r1-carry" / "dept-creative-media" / "dept-video" / "MEMORY.md"
+        self.assertTrue(dst.is_file(), dst)
+        self.assertFalse((head_ws / ".r1-carry").exists())
         self.assertFalse((head_ws / "r1-carry").exists())
 
-    def test_k10_migrates_legacy_carry_zero_loss(self):
-        # K10 item2 live shape: technology-automation/r1-carry with
-        # ROSTER.md + dept-product-development/{how-to.md,IDENTITY.md,...}
-        # (8 files). Migration moves every file hash-verified into
-        # .r1-carry, registers extraPath, removes legacy dir only when
-        # empty; second run no-op. Live-symlink kept, dangling logged.
-        root = self.fresh("k10-migrate")
+    def test_p5_migrates_dot_and_visible_carry_zero_loss(self):
+        # P5 live shape: technology-automation/.r1-carry with ROSTER.md +
+        # dept-product-development/{how-to.md,IDENTITY.md,...} (8 files),
+        # plus a visible legacy r1-carry duplicate of one file. Migration
+        # moves every file hash-verified into the memory home, registers
+        # extraPath, removes legacy dirs only when empty, dedupes the
+        # duplicate digest, clears the dangling departments/r1-carry
+        # link (logged in migrated_carry), keeps a live-target link;
+        # second run no-op.
+        root = self.fresh("p5-migrate")
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
         tech = root / "workspace" / "departments" / "technology-automation"
-        legacy = tech / "r1-carry" / "dept-product-development"
-        legacy.mkdir(parents=True, exist_ok=True)
         files = {
-            "ROSTER.md": "roster-k10\n",
-            "dept-product-development/how-to.md": "howto-k10\n",
-            "dept-product-development/IDENTITY.md": "# identity k10\n",
-            "dept-product-development/MEMORY.md": "mem-k10\n",
+            "ROSTER.md": "roster-p5\n",
+            "dept-product-development/how-to.md": "howto-p5\n",
+            "dept-product-development/IDENTITY.md": "# identity p5\n",
+            "dept-product-development/MEMORY.md": "mem-p5\n",
             "dept-product-development/HEARTBEAT.md": "hb\n",
             "dept-product-development/SOUL.md": "soul\n",
             "dept-product-development/TOOLS.md": "tools\n",
@@ -516,32 +522,46 @@ class RetiredFolders(unittest.TestCase):
         }
         hashes = {}
         for rel, text in files.items():
-            fp = tech / "r1-carry" / rel
+            fp = tech / ".r1-carry" / rel
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(text, encoding="utf-8")
             hashes[rel] = hashlib.sha256(text.encode()).hexdigest()
-        # extraPath poison: legacy dest already registered; migration
-        # must still land + keep registration on the new dest.
+        # Visible legacy duplicate of MEMORY.md (same bytes): must dedupe.
+        dup = tech / "r1-carry" / "dept-product-development" / "MEMORY.md"
+        dup.parent.mkdir(parents=True, exist_ok=True)
+        dup.write_text(files["dept-product-development/MEMORY.md"], encoding="utf-8")
+        # Dangling departments alias link (live Mac shape) + live control.
+        (root / "workspace" / "departments" / "r1-carry").symlink_to(
+            "technology-automation/r1-carry")
+        (root / "workspace" / "departments" / "live-link").symlink_to(
+            tech / "dept-product-development" if (tech / "dept-product-development").is_dir() else tech)
         self.assert_consolidated(self.run_conv(root))
+        self.assertFalse((tech / ".r1-carry").exists())
         self.assertFalse((tech / "r1-carry").exists())
+        home = root / "workspace" / "memory" / "r1-carry" / "dept-technology-automation"
         for rel, digest in hashes.items():
-            dst = tech / ".r1-carry" / rel
+            dst = home / rel
             self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), digest, rel)
         head_cfg = self.entries(root).get("dept-technology-automation") or {}
-        extras = (((head_cfg.get("memory") or {}).get("search") or {}).get("extraPaths") or [])
-        self.assertTrue(any(".r1-carry" in str(e) and "how-to" in str(e) for e in extras), extras)
+        extras = ((((head_cfg.get("memory") or {}).get("search") or {}).get("extraPaths") or []))
+        self.assertTrue(any("workspace/memory/r1-carry" in str(e) and "MEMORY" in str(e) for e in extras), extras)
         catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
         mig = catch.get("migrated_carry") or []
-        self.assertEqual(len(mig), 8, mig)
-        self.assertTrue(all(m.get("sha256") == hashes[str(Path(m["src"]).relative_to(tech / "r1-carry"))] for m in mig), mig)
+        file_recs = [m for m in mig if m.get("sha256")]
+        self.assertEqual(len(file_recs), 9, mig)  # 8 moved + 1 deduped
+        self.assertTrue(any(m.get("deduped") for m in file_recs), mig)
+        links = [m for m in mig if m.get("removed_dangling_symlink") is not None]
+        self.assertTrue(links, mig)
+        self.assertFalse((root / "workspace" / "departments" / "r1-carry").is_symlink())
+        self.assertTrue((root / "workspace" / "departments" / "live-link").is_symlink())
         # Idempotent second run: no new migration records this run.
         self.assert_consolidated(self.run_conv(root))
         catch2 = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
         self.assertEqual(catch2.get("migrated_carry_this_run"), [])
-        self.assertEqual(len(catch2.get("migrated_carry") or []), 8)
+        self.assertEqual(len(catch2.get("migrated_carry") or []), len(mig))
 
-    def test_k10_dangling_symlink_logged_live_kept(self):
-        root = self.fresh("k10-links")
+    def test_p5_dangling_symlink_logged_live_kept(self):
+        root = self.fresh("p5-links")
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)

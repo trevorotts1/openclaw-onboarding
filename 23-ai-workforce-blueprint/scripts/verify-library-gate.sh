@@ -282,7 +282,7 @@ for dept_path in sorted(library_dir.iterdir()):
     if not dept_path.is_dir():
         continue
     dept = dept_path.name
-    if dept.startswith("_") or dept.startswith(".") or dept in ("r1-carry", "r1-carry-orphan") or dept in SKIP:
+    if dept.startswith("_") or dept.startswith(".") or dept in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan") or dept in SKIP:
         continue
     # GATE-SCOPE: skip the trio requirement for depts whose canonical roster does
     # not register the full trio (minimal ops depts). Fail-closed: if the roster
