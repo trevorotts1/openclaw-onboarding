@@ -65,7 +65,10 @@ if os.path.isdir(_frag_dir):
         with open(os.path.join(_frag_dir, _name), encoding="utf-8", newline="") as _fh:
             for _r in csv.DictReader(_fh):
                 if (_r.get("new_sha256") or "").strip() == "DELETED" and (_r.get("ledger_row") or "").strip():
-                    deleted_rows.setdefault((_r.get("path") or "").strip(), set()).add((_r.get("old_sha256") or "").strip())
+                    _path = (_r.get("path") or "").strip()
+                    deleted_rows.setdefault(_path, set()).add((_r.get("old_sha256") or "").strip())
+                    if _path.startswith("sha256:"):
+                        deleted_rows.setdefault(_path[7:], set()).add((_r.get("old_sha256") or "").strip())
 
 _deleted_count = sum(1 for r in rows
                      if r.get("sha256", "") in deleted_rows.get(r.get("path_before", ""), ())
@@ -92,6 +95,8 @@ if move_maps != 10:
 def _is_listed_deletion(r):
     for p in (r.get("path_before", ""), r.get("path_after", "")):
         if r.get("sha256", "") in deleted_rows.get(p, ()):
+            return True
+        if hashlib.sha256(p.encode()).hexdigest() in deleted_rows and r.get("sha256", "") in deleted_rows[hashlib.sha256(p.encode()).hexdigest()]:
             return True
     return False
 

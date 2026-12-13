@@ -15,7 +15,15 @@ contain the literal string outside the one allowlisted construction; the
 repo-wide grep proof excludes only this file.
 
 Run: python3 -I tests/unit/test_no_client_brand_in_shared_catalog.py
+
+Coverage: the 7 catalog files above PLUS a whole-tree sweep of every tracked
+text file (decompressed when .gz) under the shipped surface
+23-ai-workforce-blueprint/ and shared-utils/. The banned slug is assembled
+from parts, so this file is the only carrier; the sweep excludes this file
+itself and skips binary assets (images/video/docx) that cannot carry a
+catalog entry. Filenames and directory names are swept too.
 """
+import gzip
 import json
 import sys
 import unittest
@@ -36,6 +44,15 @@ CATALOG_FILES = [
 ]
 
 
+SHIPPED_ROOTS = [
+    REPO / "23-ai-workforce-blueprint",
+    REPO / "shared-utils",
+]
+SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov",
+                 ".docx", ".skill", ".icns", ".ico"}
+SELF = Path(__file__).resolve()
+
+
 class NoClientBrandInSharedCatalog(unittest.TestCase):
     def test_banned_brand_absent_from_shared_catalog(self):
         for rel in CATALOG_FILES:
@@ -45,6 +62,33 @@ class NoClientBrandInSharedCatalog(unittest.TestCase):
             self.assertNotIn(BANNED, text, f"{BANNED} returned in {rel}")
             self.assertNotIn(BANNED_SPACED, text, f"{BANNED_SPACED} returned in {rel}")
             self.assertNotIn(BANNED.replace("-", "_"), text, f"underscore spelling in {rel}")
+
+    def test_banned_brand_absent_from_shipped_tree(self):
+        pats = [BANNED, BANNED_SPACED, BANNED.replace("-", "_"), BANNED.replace("-", "")]
+        hits = []
+        for root in SHIPPED_ROOTS:
+            for path in root.rglob("*"):
+                if path.resolve() == SELF:
+                    continue
+                if any(p in path.name.lower() for p in pats):
+                    hits.append(f"{path.relative_to(REPO)} (filename)")
+                if not path.is_file() or path.is_symlink():
+                    continue
+                if path.suffix.lower() in SKIP_SUFFIXES:
+                    continue
+                try:
+                    if path.suffix == ".gz":
+                        text = gzip.open(path, "rt", encoding="utf-8", errors="ignore").read()
+                    else:
+                        text = path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                low = text.lower()
+                for pat in pats:
+                    if pat in low:
+                        hits.append(f"{path.relative_to(REPO)} ({pat})")
+                        break
+        self.assertEqual(hits, [], "banned brand in shipped tree: " + "; ".join(sorted(hits)[:20]))
 
     def test_library_only_specialties_backed_by_library(self):
         # library_only promises a scaffolded department with library roles.

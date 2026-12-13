@@ -357,6 +357,11 @@ def main(argv):
     for row in change_rows:
         path = (row.get("path") or row.get("key") or "").strip()
         changes_by_path.setdefault(path, []).append(row)
+        # ponytail: hash-keyed deletion rows (path = "sha256:<sha256 of path>")
+        # for a removed client-branded file whose literal path must not ship.
+        # Ceiling: keyed by old_sha256 + path hash; upgrade: restore literal row.
+        if path.startswith("sha256:"):
+            changes_by_path.setdefault(path[7:], []).append(row)
 
     after = after_records(mod, repo, args.repo_root)
     after_by_path = {r["path"]: r for r in after}
@@ -386,12 +391,14 @@ def main(argv):
             # (e.g. a client-branded file that must never ship). The hash
             # match means only the recorded bytes may vanish; anything else
             # still fails as MISSING below.
-            listed_deletion = [c for c in changes_by_path.get(path_after, [])
+            _ph_after = hashlib.sha256(path_after.encode("utf-8")).hexdigest()
+            _ph = hashlib.sha256(path.encode("utf-8")).hexdigest()
+            listed_deletion = [c for c in changes_by_path.get(path_after, []) + changes_by_path.get(_ph_after, [])
                                if (c.get("old_sha256") or "").strip() == rec["sha256"]
                                and (c.get("new_sha256") or "").strip() == "DELETED"
                                and (c.get("ledger_row") or "").strip()]
             if not listed_deletion:
-                listed_deletion = [c for c in changes_by_path.get(path, [])
+                listed_deletion = [c for c in changes_by_path.get(path, []) + changes_by_path.get(_ph, [])
                                    if (c.get("old_sha256") or "").strip() == rec["sha256"]
                                    and (c.get("new_sha256") or "").strip() == "DELETED"
                                    and (c.get("ledger_row") or "").strip()]
