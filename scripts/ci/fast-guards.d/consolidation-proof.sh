@@ -21,5 +21,8 @@ echo "consolidation-proof cli: PASS"
 
 python3 -I tests/unit/fable-f4-ready-check.test.py
 echo "fable-f4 ready-check suite: PASS"
+# Z24: interruption/rollback and the second-pass evidence.
+python3 -I tests/unit/z24-interruption-and-double-pass.test.py
+echo "z24 interruption + double-pass suite: PASS"
 python3 -I -m py_compile scripts/ready-check.py
 echo "py_compile ready-check.py: PASS"

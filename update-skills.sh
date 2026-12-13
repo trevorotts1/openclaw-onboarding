@@ -1843,8 +1843,65 @@ oc_skill_box_state_overrides_shipped() {
 # _OC_BOXSTATE_STASH to the stash dir, or empty when there was nothing to keep,
 # and remembers $1/$2 so oc_skill_box_state_on_exit can finish the job if the
 # run dies before oc_skill_box_state_restore is reached.
+# Z24 B2: journal the phase boundary BEFORE a mutation and reconcile after an
+# interruption. The journal is keyed by attempt + original identity, so a
+# resumed run can tell which move completed and where the tree actually went,
+# and a stale undo (journal older than the client's own newer edit) is refused
+# instead of restoring over it.
+# One line per phase: phase|state|attempt|skill|live|stash|utc.
+# `state` is started|done|refused. Nothing here writes the live tree.
+oc_skill_box_state_journal() {  # $1 phase  $2 state  $3 skill  $4 live
+  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}"
+  [ -n "${1:-}" ] || return 0
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "${OC_BOXSTATE_ATTEMPT:-0}" "${3:-}" "${4:-}" \
+    "${_OC_BOXSTATE_STASH:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$_j" 2>/dev/null || true
+  return 0
+}
+# Reconciliation for an interrupted update: the last completed move for this
+# attempt and skill, and whether the stash is still the only copy. Pure read.
+oc_skill_box_state_reconcile() {  # $1 skill  $2 live
+  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}" _rel _stash=""
+  [ -f "$_j" ] || return 0
+  while IFS='|' read -r _ph _st _at _sk _lv _sh _ut; do
+    [ "$_sk" = "${1:-}" ] || continue
+    [ "$_at" = "${OC_BOXSTATE_ATTEMPT:-0}" ] || continue
+    [ "$_st" = "done" ] || continue
+    case "$_ph" in save) _rel="saved"; _stash="$_sh";; restore) _rel="restored"; _stash="";; esac
+  done < "$_j"
+  [ -n "$_rel" ] && echo "  [box-state] attempt $(( ${OC_BOXSTATE_ATTEMPT:-0} )) last completed move for ${1:-}: $_rel${_stash:+ (saved copy still at $_stash)}"
+  # A saved copy whose live files are NEWER than the journal is the client's own
+  # later edit: restoring over it would undo the client. Say so, never restore.
+  if [ -n "$_stash" ] && [ -d "$_stash" ] && [ -d "${2:-}" ]; then
+    while IFS= read -r _rel; do
+      [ -n "$_rel" ] || continue
+      [ -f "$_stash/$_rel" ] || continue
+      if [ -f "${2:-}/$_rel" ] && [ "${2:-}/$_rel" -nt "$_stash/$_rel" ]; then
+        echo "  [box-state] REFUSED stale undo of $_rel: the live file is newer than the saved copy (client edit kept)"
+      fi
+    done <<EOF
+$(oc_skill_box_state_paths "${1:-}")
+EOF
+  fi
+  return 0
+}
+# Z24 B2: a stash carried over from an EARLIER attempt (a resumed run) must not
+# be copied over a live file the client has since edited. Returns 0 (refuse)
+# only when the journal proves the save came from a different attempt AND the
+# live file is newer than the saved copy. A same-attempt restore is never
+# refused here -- the shipped-template exception stays exactly as it was.
+oc_skill_box_state_stale_undo() {  # $1 skill  $2 live  $3 rel
+  local _j="${OC_BOXSTATE_JOURNAL:-${TMPDIR:-/tmp}/oc-skill-phase.journal}" _at="" _ph _st _a _sk _lv _sh _ut
+  [ -f "$_j" ] || return 1
+  while IFS='|' read -r _ph _st _a _sk _lv _sh _ut; do
+    [ "$_sk" = "${1:-}" ] && [ "$_st" = "done" ] && [ "$_ph" = "save" ] && _at="$_a"
+  done < "$_j"
+  [ -n "$_at" ] && [ "$_at" != "${OC_BOXSTATE_ATTEMPT:-0}" ] || return 1
+  [ -f "${2:-}/${3:-}" ] && [ "${2:-}/${3:-}" -nt "${_OC_BOXSTATE_STASH:-}/$3" ] || return 1
+  return 0
+}
 oc_skill_box_state_save() {
   local _name="${1:-}" _live="${2:-}" _rel
+  oc_skill_box_state_journal save started "$_name" "$_live"
   _OC_BOXSTATE_STASH=""
   _OC_BOXSTATE_NAME="$_name"
   _OC_BOXSTATE_LIVE="$_live"
@@ -1864,6 +1921,7 @@ oc_skill_box_state_save() {
   done <<EOF
 $(oc_skill_box_state_paths "$_name")
 EOF
+  oc_skill_box_state_journal save done "$_name" "$_live"
   return 0
 }
 
@@ -1882,6 +1940,10 @@ oc_skill_box_state_restore() {
     [ -f "$_OC_BOXSTATE_STASH/$_rel" ] || continue
     if [ -e "$_live/$_rel" ]; then
       if oc_skill_box_state_overrides_shipped "$_name" | grep -qxF "$_rel"; then
+        if oc_skill_box_state_stale_undo "$_name" "$_live" "$_rel"; then
+          echo "  [box-state] REFUSED stale undo of $_name/$_rel: the live file is newer than the saved copy from an earlier attempt (client edit kept)"
+          continue
+        fi
         if cp -p "$_OC_BOXSTATE_STASH/$_rel" "$_live/$_rel" 2>/dev/null; then
           echo "    box state preserved over the shipped template: $_name/$_rel"
         else
@@ -1907,6 +1969,7 @@ EOF
     rm -rf "$_OC_BOXSTATE_STASH" 2>/dev/null \
       || echo "    ! box state stash cleanup failed, left at $_OC_BOXSTATE_STASH" >&2
   fi
+  oc_skill_box_state_journal restore "$([ "$_keep" = 1 ] && echo kept || echo done)" "$_name" "$_live"
   _OC_BOXSTATE_STASH=""
   return 0
 }
@@ -1918,6 +1981,9 @@ EOF
 # the owner's pins nor a temp dir is left behind. A no-op on a normal run.
 oc_skill_box_state_on_exit() {
   [ -n "${_OC_BOXSTATE_STASH:-}" ] || return 0
+  # Z24 B2: an interrupted run reconciles FIRST (which move completed, where the
+  # tree actually is), then refuses a stale undo over a newer client edit.
+  oc_skill_box_state_reconcile "${_OC_BOXSTATE_NAME:-}" "${_OC_BOXSTATE_LIVE:-}" >&2 || true
   oc_skill_box_state_restore "${_OC_BOXSTATE_NAME:-}" "${_OC_BOXSTATE_LIVE:-}" >&2 || true
   return 0
 }
