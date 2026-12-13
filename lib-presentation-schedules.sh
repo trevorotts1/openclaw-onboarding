@@ -1289,7 +1289,7 @@ _fix61_selected_workspace() {
 # stdout, so its calls here are redirected to stderr: this function's stdout IS
 # the resolved path and must carry nothing else.
 _fix61_resolve_scripts_src() {
-    local _c _ws=""
+    local _c _ws="" _lib=""
     # A caller-supplied value is honoured but VALIDATED — never trusted blind.
     if [ -n "${PRESENTATIONS_SCRIPTS_SRC:-}" ]; then
         if [ -f "$PRESENTATIONS_SCRIPTS_SRC/presentation-intake-poll.sh" ]; then
@@ -1298,6 +1298,24 @@ _fix61_resolve_scripts_src() {
         fi
         warn "FIX 61: PRESENTATIONS_SCRIPTS_SRC was preset to '$PRESENTATIONS_SCRIPTS_SRC', which holds no presentation-intake-poll.sh — refusing to replace the explicit pin." >&2
         return 1
+    fi
+    # Z15: the ONE scripts-dir decision owns tiers and conflict detection. This
+    # function only adapts its answer to the schedule lib's contract. The
+    # repo-checkout candidate the old shape probed first is tier 3/4 today, and
+    # the materialized department is tier 2/4 — same order, one implementation.
+    for _c in "$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
+              "$_SCRIPT_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts"; do
+        [ -f "$_c/presentation-resolve-scripts.sh" ] && { _lib="$_c/presentation-resolve-scripts.sh"; break; }
+    done
+    if [ -n "$_lib" ]; then
+        # shellcheck disable=SC1090
+        . "$_lib"
+        _c="$(presentation_resolve_scripts_dir 2>/dev/null)" || _c=""
+        if [ -n "$_c" ] && [ -f "$_c/presentation-intake-poll.sh" ]; then
+            printf '%s\n' "$_c"
+            return 0
+        fi
+        [ -n "$_c" ] || true   # fall through to the legacy probe below
     fi
     _c="$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
     if [ -f "$_c/presentation-intake-poll.sh" ]; then
