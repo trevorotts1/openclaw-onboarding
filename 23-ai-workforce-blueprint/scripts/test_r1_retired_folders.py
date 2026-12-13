@@ -727,5 +727,64 @@ class RetiredFolders(unittest.TestCase):
         self.assertTrue((root / "agents-retired" / "dept-fresh1h").is_dir())
 
 
+    def test_w3_receipt_dedupe_and_sweep_failed_preserves_fields(self):
+        # W3: (1) _sweep_failed merges in place -- old 4-key rewrite dropped
+        # moved_this_run/sweep/migrated_carry/... and the sweep re-read then
+        # lost cumulative moved. (2) cumulative moved/migrated/links dedupe
+        # by identity across reruns -- pre-existing duplicate rows collapse.
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("conv_w3", str(CONVERTER))
+        _conv = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_conv)
+        root = self.fresh("w3-dedupe")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        certp = root / "workspace" / ".agents-retired-folders.receipt.json"
+        cert = json.loads(certp.read_text())
+        self.assertTrue(cert.get("moved"), cert)
+        # Seed duplicate cumulative rows + junk fields _sweep_failed must keep.
+        dup = dict(cert["moved"][0])
+        cert["moved"] = cert["moved"] + [dup, dup]
+        cert["migrated_carry"] = [{"src": "s1", "dst": "d1", "sha256": "h1"}] * 2
+        cert["removed_dangling_symlinks"] = [{"link": "L1", "target": "T1"}] * 2
+        cert["moved_this_run"] = [{"id": "dept-video"}]
+        cert["sweep"] = {"deleted": [{"id": "dept-old"}], "deleted_this_run": []}
+        cert["undo"] = "undo-cmd"; cert["note"] = "keep-note"
+        certp.write_text(json.dumps(cert, indent=2, sort_keys=True))
+
+        class _Box: pass
+        _box = _Box(); _box.retired_receipt = certp; _box.root = root
+        _conv._sweep_failed(_box, "delete-failed", "boom")
+        _conv._sweep_failed(_box, "delete-failed", "boom")  # rerun: no dup row
+        after = json.loads(certp.read_text())
+        self.assertEqual(after.get("moved_this_run"), [{"id": "dept-video"}], after)
+        self.assertEqual(after.get("sweep"), {"deleted": [{"id": "dept-old"}], "deleted_this_run": []}, after)
+        self.assertEqual(after.get("undo"), "undo-cmd", after)
+        self.assertEqual(after.get("note"), "keep-note", after)
+        fails = [r for r in (after.get("sweep_failed") or []) if r.get("detail") == "boom: " or r.get("action") == "delete-failed"]
+        self.assertEqual(len([r for r in (after.get("sweep_failed") or []) if r.get("action") == "delete-failed"]), 1, after.get("sweep_failed"))
+
+        # Catch-up rerun collapses duplicate cumulative rows (moved by id,
+        # migrated by src+dst+sha, links by link+target).
+        self.assert_consolidated(self.run_conv(root))
+        cert2 = json.loads(certp.read_text())
+        ids = [str(r.get("id")) for r in (cert2.get("moved") or []) if isinstance(r, dict)]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        mig = [(str(r.get("src")), str(r.get("dst")), str(r.get("sha256")))
+               for r in (cert2.get("migrated_carry") or []) if isinstance(r, dict)]
+        self.assertEqual(len(mig), len(set(mig)), mig)
+        links = [(str(r.get("link")), str(r.get("target")))
+                 for r in (cert2.get("removed_dangling_symlinks") or []) if isinstance(r, dict)]
+        self.assertEqual(len(links), len(set(links)), links)
+        # Rerun-twice still converged.
+        self.assert_consolidated(self.run_conv(root))
+        cert3 = json.loads(certp.read_text())
+        ids3 = [str(r.get("id")) for r in (cert3.get("moved") or []) if isinstance(r, dict)]
+        self.assertEqual(len(ids3), len(set(ids3)), ids3)
+        self.assertEqual(cert3.get("moved_this_run"), [], cert3.get("moved_this_run"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
