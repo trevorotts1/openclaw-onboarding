@@ -556,7 +556,8 @@ def verify(a):
                 compat = m.get("compat") if isinstance(m.get("compat"), dict) else {}
                 raw = compat.get("supportedReasoningEfforts")
                 have = set(str(x) for x in raw) if isinstance(raw, list) else set(str(x) for x in raw.keys()) if isinstance(raw, dict) else set()
-                miss = [k for k, ok in (("reasoning", m.get("reasoning") is True), ("levels", _LV5 <= have), ("contextWindow", bool(m.get("contextWindow")))) if not ok]
+                _want = {"low", "medium", "high", "max"} if pn == "ollama" else _LV5
+                miss = [k for k, ok in (("reasoning", m.get("reasoning") is True), ("levels", _want <= have), ("contextWindow", bool(m.get("contextWindow")))) if not ok]
                 if miss: out.append("%s %s/%s missing %s" % (where, pn, m["id"], ",".join(miss)))
         return out
     try:

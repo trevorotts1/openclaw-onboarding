@@ -38,7 +38,15 @@ import argparse, copy, json, os, sys
 from pathlib import Path
 
 LEVELS = ["low", "medium", "high", "xhigh", "max"]
+OLLAMA_LEVELS = ["low", "medium", "high", "max"]
 SKIP_PROVIDERS = {"google", "openai"}
+
+
+def _want_levels(provider):
+    # Ollama plugin hard-codes low/medium/high/max (no xhigh); config
+    # cannot change it, so ollama entries require only those four and
+    # ensure never writes xhigh there. All other providers: all five.
+    return OLLAMA_LEVELS if str(provider) == "ollama" else LEVELS
 
 
 def _levels_of(entry):
@@ -52,13 +60,13 @@ def _levels_of(entry):
     return []
 
 
-def missing_of(entry):
+def missing_of(entry, provider=None):
     if not isinstance(entry, dict):
         return ["entry"]
     miss = []
     if entry.get("reasoning") is not True:
         miss.append("reasoning")
-    if not set(LEVELS) <= set(_levels_of(entry)):
+    if not set(_want_levels(provider)) <= set(_levels_of(entry)):
         miss.append("levels")
     if not entry.get("contextWindow"):
         miss.append("contextWindow")
@@ -118,12 +126,13 @@ def merge_entry(entry, providers, metadata, provider):
         entry["reasoning"] = True
         fixed.append("reasoning")
     have = _levels_of(entry)
-    if not set(LEVELS) <= set(have):
+    want = _want_levels(provider)
+    if not set(want) <= set(have):
         compat = entry.get("compat")
         if not isinstance(compat, dict):
             compat = entry["compat"] = {}
         merged = list(have)
-        for lv in LEVELS:
+        for lv in want:
             if lv not in merged:
                 merged.append(lv)
         compat["supportedReasoningEfforts"] = merged
@@ -197,7 +206,7 @@ def ensure_doc(providers, metadata, skip=SKIP_PROVIDERS):
             fixed = merge_entry(m, providers, metadata, pn)
             if fixed:
                 fixes.append("%s/%s: +%s" % (pn, m["id"], ",".join(fixed)))
-            miss = missing_of(m)
+            miss = missing_of(m, pn)
             if miss:
                 gaps.append("%s/%s missing %s" % (pn, m["id"], ",".join(miss)))
     return fixes, gaps

@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as td:
     ok(rc == 0, out); ok(ds["reasoning"] is True, ds); ok(ds["customKeep"] == "yes", ds)
     ok(ds["contextWindow"] == 1048576, ds); ok(set(LV) <= set(ds["compat"]["supportedReasoningEfforts"]), ds)
     ol = got["models"]["providers"]["ollama"]["models"][0]
-    ok(ol["reasoning"] is True and set(LV) <= set(ol["compat"]["supportedReasoningEfforts"]), ol)
+    ok(ol["reasoning"] is True and {"low", "medium", "high", "max"} <= set(ol["compat"]["supportedReasoningEfforts"]) and "xhigh" not in ol["compat"]["supportedReasoningEfforts"], ol)
     ok(ol["contextWindow"] == 128000, "existing window never overwritten: %s" % ol)
     ok(got["models"]["providers"]["google"]["models"][0] == {"id": "gemini-embedding-2", "contextWindow": 2048}, "skip provider untouched")
     # idempotent: second run 0 fixes, byte-identical
