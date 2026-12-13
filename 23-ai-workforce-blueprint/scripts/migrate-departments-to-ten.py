@@ -568,8 +568,8 @@ def list_departments(departments_root, as_json=False):
                 by_department.setdefault("custom", []).append(entry.name)
                 continue
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
-                if child.name.startswith("."):
-                    continue  # H5: dot folders are never specialties
+                if child.name.startswith(".") or child.name in ("r1-carry", "r1-carry-orphan"):
+                    continue  # H5: dot folders are never specialties; carry store neither
                 if child.is_dir() and not department_layout.is_role_folder(child, child.name):
                     by_department.setdefault(entry.name, []).append(child.name)
             by_department.setdefault(entry.name, [])
