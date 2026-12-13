@@ -93,7 +93,13 @@ CC_PM2_NAME="blackceo-command-center"
 LOG_FILE="$WORK/install.log"
 : > "$LOG_FILE"
 
-log() { printf '%s: %s\n' "$1" "$2" >> "$LOG_FILE"; }
+# Real log() in run-full-install.sh:227-230 writes to $LOG_FILE *and* stdout.
+# The stub MUST mirror both legs: a file-only stub hid the captured-stdout
+# contamination bug (WARN line became part of $bash4 -> rc 127). Do not revert.
+log() {
+  printf '%s [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >> "$LOG_FILE"
+  printf '%s [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2"
+}
 cc_reconcile_pm2_names() { return 0; }   # pm2 fixture churn is not this test's subject
 
 printf '%s\n' "$EXTRACTED" > "$WORK/fn.sh"
@@ -168,6 +174,19 @@ grep -q "RAN" "$STUB_ARGS_FILE" 2>/dev/null \
   || fail "atomic-deploy.sh never ran on the fresh-Mac path"
 [ -s "$WORK/npm.calls" ] && fail "fresh path fell back to a bare npm build" \
   || pass "fresh path never falls back to npm run build"
+
+# ── D1b. _cc_ensure_bash4 captured stdout is EXACTLY one executable path ────
+# Regression lock for QC FAIL on 9466bbb: real log() prints to stdout, so a
+# WARN emitted inside _cc_brew_install_bash polluted $(_cc_ensure_bash4).
+reset_logs
+got="$( ( export _CC_BASH4_CANDIDATES="$FRESH_CANDIDATES" _CC_BREW="$WORK/bin/brew"; unset CC_BASH_SKIP_BREW; _cc_ensure_bash4 ) 2>/dev/null )"
+[ -x "$got" ] \
+  && pass "_cc_ensure_bash4 stdout is a single executable path (no log contamination)" \
+  || fail "_cc_ensure_bash4 stdout not one executable path: [$got]"
+case "$got" in
+  *$'\n'*) fail "_cc_ensure_bash4 stdout contains a newline (log line leaked): [$got]" ;;
+  *) pass "_cc_ensure_bash4 stdout is single-line" ;;
+esac
 
 # ── D2. Fresh Mac + no brew: loud failure naming the remedy, no legacy build ─
 reset_logs

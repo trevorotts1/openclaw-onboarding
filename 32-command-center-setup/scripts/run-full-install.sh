@@ -1633,7 +1633,9 @@ _cc_brew_install_bash() {
   local _brew="${_CC_BREW:-brew}"
   [[ "${CC_BASH_SKIP_BREW:-0}" != "1" ]] || return 1
   command -v "$_brew" >/dev/null 2>&1 || return 1
-  log "WARN" "phase=6: no bash 4+ found — installing bash via Homebrew ('$_brew install bash'); atomic-deploy.sh requires bash 4+ (macOS ships only bash 3.2)"
+  # Real log() writes to stdout too — stdout here is captured as $bash4 by
+  # callers, so this notice MUST go to stderr (+ log file), never stdout.
+  log "WARN" "phase=6: no bash 4+ found — installing bash via Homebrew ('$_brew install bash'); atomic-deploy.sh requires bash 4+ (macOS ships only bash 3.2)" >&2
   "$_brew" install bash >>"$LOG_FILE" 2>&1 || return 1
   local _now=""; _now="$(_cc_resolve_bash4)" || return 1
   [[ -n "$_now" ]]
