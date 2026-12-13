@@ -17587,6 +17587,16 @@ PY
   # ffmpeg/ffprobe) missing lands in _pres_video_missing ONLY -- it can never be
   # hidden inside _pres_missing, and it can never fake a required failure either.
   # A canon row that omits the classification defaults to required (fail closed).
+  # _pres_verified_add <name>: append a canon row this pass ACTUALLY verified present,
+  # once. Same dynamic-scoping contract as _pres_missing_add -- _pres_verified_names is a
+  # local of converge_presentation_deps, this function's caller. Lets the success
+  # sentence name the verified set instead of a hard-coded list.
+  _pres_verified_add() {
+    case " ${_pres_verified_names:-} " in
+      *" $1 "*) return 0 ;;
+    esac
+    _pres_verified_names="${_pres_verified_names:-} $1"
+  }
   pres_deps_verify_rows() {
     local _n _k _s _pkgs _req _feats _py
     local _canon=""
@@ -17603,12 +17613,12 @@ PY
       case "$_k" in
         __canon__)     _pres_missing_add "__CANON_UNPARSABLE__" ;;
         binary)
-          if command -v "$_s" >/dev/null 2>&1; then :; else
+          if command -v "$_s" >/dev/null 2>&1; then _pres_verified_add "$_s"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "$_s"; else _pres_missing_add "$_s"; fi
           fi ;;
         python_import)
           [ -z "$_s" ] && continue
-          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then :; else
+          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then _pres_verified_add "python(${_s})"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "python(${_s})"; else _pres_missing_add "python(${_s})"; fi
           fi ;;
         *)             _pres_missing_add "${_n}(unknown-kind:${_k})" ;;
@@ -17776,6 +17786,7 @@ PY
     # persisted so CC can surface degraded readiness, never claim ready from
     # content-copy success alone.
     local _pres_missing=""
+    local _pres_verified_names=""
     local _pres_video_missing=""
     local _pres_versions=""
     local _pres_python_ver=""
@@ -17787,17 +17798,22 @@ PY
       _pres_missing="${_pres_missing} venv(missing at $_PRES_VENV)"
     fi
     command -v tesseract >/dev/null 2>&1 || _pres_missing="${_pres_missing} tesseract"
-    # PD-917: ffmpeg/ffprobe are NOT classified by hand here. presentation-deps.json
-    # is the one canon (both required=false) and pres_deps_verify_rows reads that
-    # classification: a missing optional dep lands in _pres_video_missing only, so a
-    # deck-only run is never blocked. Change the canon, not this block, to change
-    # the verdict.
+    # PD-917/PD-928: ffmpeg/ffprobe are NOT classified by hand here.
+    # presentation-deps.json is the one canon (PD-928 now marks BOTH required=true)
+    # and pres_deps_verify_rows reads that classification, so a missing row lands in
+    # _pres_missing or _pres_video_missing according to the canon, never by name.
+    # Change the canon, not this block, to change the verdict.
     pres_deps_verify_rows
     if [ -n "$_pres_missing" ]; then
       echo "  ⚠⚠ PRESENTATION_DEPS_MISSING after converge:${_pres_missing}. The Skill 23 presentation pipeline will refuse every deck build at GATE 1 until these resolve. Department venv (FIX 71): bash ${SKILLS_DIR:-${OC_CONFIG:-$HOME/.openclaw}/skills}/shared-utils/oc-python.sh venv ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations && ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations/bin/python -m pip install reportlab python-pptx pypdf pytesseract. Mac system deps: brew install poppler; brew install --cask libreoffice; brew install ffmpeg; brew install tesseract. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
       echo "  [pres-readiness] aggregated updater result PRESERVED: unrelated department updates already performed are NOT rolled back; the final exit code latches this readiness verdict."
     else
-      echo "  ✓ presentation deps converged: soffice + pdftoppm + venv(reportlab + python-pptx + pypdf + pytesseract) + ffmpeg/ffprobe + tesseract all present (canon-checked)"
+      # The success sentence names ONLY the canon rows that just verified, read back
+      # from the canon. The old fixed string hard-coded "ffmpeg/ffprobe" regardless of
+      # what pres_deps_verify_rows actually checked, so it could claim a dependency was
+      # present on the strength of a canon that classified it optional. Naming the
+      # verified set makes the sentence true by construction.
+      echo "  ✓ presentation deps converged (canon-checked): ${_pres_verified_names:-none recorded}"
     fi
     if [ -n "$_pres_video_missing" ]; then
       echo "  ℹ PRESENTATION_VIDEO_DEPS_MISSING (optional branch):${_pres_video_missing}. Deck, presenter guide, workbook and QC can still run; the P9.6-WEBINAR-VIDEO branch is disabled until these resolve. Mac: brew install ffmpeg. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
