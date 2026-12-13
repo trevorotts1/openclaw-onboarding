@@ -16097,7 +16097,12 @@ print(1 if (not p.exists() or os.stat(p).st_uid == 0) else 0)' "$SKILLS_DIR/60-z
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -16195,7 +16200,12 @@ PY
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -17180,7 +17190,21 @@ except Exception:
     # while the registry-parity refusal marker is present -- recreating
     # into a known-bad registry resurrects stale .bak entries and crashes
     # the gateway on boot. Defer with the named reason instead.
-    if _oc_parity_refused_marker "$OC_JSON"; then
+    # K11: a GIVEN pin whose root is not the live home root is a copy run:
+    # hash gates above ran on the COPY config, so restarting here would
+    # command the LIVE gateway from a copy's change. Skip loud + defer.
+    # Unpinned (no given pin captured at load): unchanged live behaviour.
+    _k11_pin="${_OC_GIVEN_BOX_PIN:-${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}}"
+    _k11_skip=0
+    if [ -n "$_k11_pin" ]; then
+      _k11_pin_canon="$(oc_canonical_path "$_k11_pin" 2>/dev/null || printf '%s' "$_k11_pin")"
+      _k11_live_canon="$(oc_canonical_path "$HOME/.openclaw" 2>/dev/null || printf '%s' "$HOME/.openclaw")"
+      [ "$_k11_pin_canon" != "$_k11_live_canon" ] && _k11_skip=1
+    fi
+    if [ "$_k11_skip" = "1" ]; then
+      echo "  ⏸ [K11 pin] pinned root $_k11_pin != live root $HOME/.openclaw — SKIPPING live gateway restart (copy runs never restart the live gateway)"
+      _gw_defer_restart "K11 pinned copy != live home root — live gateway restart skipped"
+    elif _oc_parity_refused_marker "$OC_JSON"; then
       echo "  ⏸ [registry-parity] Docker recreate/restart proof SKIPPED: registry-parity refusal marker present ($(dirname "$OC_JSON")/.openclaw-registry-parity-refused) — refusing to restart into a known-bad registry (G4 rerun3 items 4+7)"
       _gw_defer_restart "registry-parity refusal marker present — Docker recreate/restart proof skipped (G4)"
     elif [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then

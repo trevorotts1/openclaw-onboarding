@@ -318,7 +318,7 @@ def custom_folders(trees):
         try: entries = sorted(os.scandir(t), key=lambda e: e.name)
         except OSError: continue
         for e in entries:
-            if e.name.startswith(".") or e.name in ELEVEN or (e.is_symlink() and not e.is_dir()): continue
+            if e.name.startswith(".") or e.name in ELEVEN or e.name in CARRY_COMPONENTS or (e.is_symlink() and not e.is_dir()): continue
             cnt = sum(1 for _r, fs in walk(Path(e.path), skip_dot=False) for f in fs if f.endswith((".md", ".json")))
             out[e.name] = out.get(e.name, 0) + cnt
     return out
