@@ -1,69 +1,17 @@
-## Z09 — Validate SOP content, access and identity after consolidation
+Batch release v26.4.8 (one onboarding bump from v26.4.7, one skill 75 bump v2.8.0 to v2.8.1, one combined CHANGELOG entry, README updated).
 
-A SOP row could stay counted while its instructions, department, access
-permissions or search result were wrong. `ready-check.py` compared only the
-`id` set of `sops` and the digest multiset of the department trees.
+Units included (merged in PR-number order, no force):
+- #1654 LPC001 lip-sync close-up in every reference set
+- #1655 BND001 sung share judged only by the 5/10 point band, no 55 percent floor
+- #1656 W-G-003 (G3) calibrated sung detector
+- #1657 W3-B-U1 Social Media Planner v3.7.0
+- #1658 INF002 installers install with a note instead of failing (skills 05/29/32/36/47/48/59/70/74)
+- #1659 SPK001 spoken share cut to 20-25 percent, singing judged against voice time
 
-### B1 — a per-company map, not an id set
+Excluded: #1639 (conflicting; cc-compat pin is not yet v7.6.112), #1637 (superseded by #1655), #1623 (old v26.4.6 mint PR), drafts, #1653 (no batch-train label).
 
-`snapshot` now writes `sop_company_map`: per row the stable SOP id, specialty,
-source home, authorized readers, path, body digest, on-disk body digest,
-attachment references, indexed flag and the expected target derived from the
-move plan (`.sop-files-move.receipt.json`, the receipt `sop_files_home.py`
-already writes). Field states keep **absent** (no column), **empty** (null/""),
-**unreadable** (DB or table gone) and **custom** filing apart. The active DB is
-the existing `cc_db()` resolver — the same one Z22 owns; this change does not
-fork it.
+Conflict notes: skill 75 CHANGELOG sections kept side by side; skill 35 kept v3.7.0 from #1657 (older 3.6.16 from #1658 dropped); README top banners collapsed to one v26.4.8 banner.
 
-### B2 — client content outside known machine blocks
-
-`client_files` hashes the client bytes **outside** balanced `CORE-05`,
-`CORE-FILES`, `dept-head-identity` and `CEO_ORCHESTRATOR_RULE_V*` blocks for
-AGENTS/USER/TOOLS/MEMORY. Meaningful whitespace and trailing material are kept.
-Any unterminated, unmatched, overlapping or unknown-family marker makes
-`machine_spans()` return `None` and the **whole file** is hashed — an unexpected
-generated marker can never swallow client text. Link destinations are recorded
-and resolved: `cycle`, `outside` and `missing` are printed as `SOP-LINK:` lines
-and never counted as visible. The repo's own preservation contracts are honoured
-— old bytes in a `.bak-unify` sibling, or a tree under `agents-retired/`, read
-`SAFE-PRESERVED-CLIENT`, tallied apart and never as head-visible; regenerated
-department AGENTS/TOOLS copies are never client content.
-
-### B3 — identity and intended successor
-
-Verify compares by id **and** path. Identical bytes sitting in another team
-never stand in for a lost path (`path_identity_verify`). A body change (content
-columns or on-disk bytes) or a home/specialty change fails unless an explicit
-`state/sop-transformations.json` row supplies the old hash, the new hash and
-`authority`; an authorized old digest is dropped from the legacy digest check
-too, so the same approved edit is not counted twice. A destination must be
-unique (no two rows on one path), accessible (readable on disk) and indexed or
-text-searchable by the new head.
-
-### B4 — future retrieval and edit proof stays pending
-
-Verify prints `SOP-PROOF: PENDING future retrieval and edit proof` and never
-treats a missing proof as a pass. `verify --rollout` requires
-`state/sop-retrieval-edit-proof.json` with retrieval, edit authorization, edit
-before/after and an index-or-search hit. This check is read-only: it never
-writes a SOP, a file or an embedding, so a parent move can never trigger
-re-embedding. Database migration ownership stays with Z26; a missing
-`home_department` column reads `PENDING filing`, not FAIL.
-
-### Tests
-
-New `tests/unit/z09-sop-identity.test.py` (12 tests) proves every distinct
-rejection point from QC Z09.1–Z09.3: blank body, swapped homes, removed DB,
-duplicate-in-another-team, unauthorized reader, deleted learned tail, one valid
-path-only move (digest preserved, no body-change fail), rollout proof pending vs
-satisfied, unexpected marker retaining the whole file, link cycle and
-inaccessible target reported but never visible.
-
-```
-python3 -I tests/unit/z09-sop-identity.test.py        # 12 OK
-python3 -I tests/unit/fable-f4-ready-check.test.py    # 18 OK
-python3 -I tests/unit/k11-pin-blind-writers.test.py   #  8 OK
-bash tests/unit/final-bc1-proof-snapshot.test.sh      # 12 PASS
-```
+Local checks (empty HOME): skill 75 scripts/core 66 test files all pass; operator-path-leak clean; qc-assert-repo-consistency PASS; bump-version --check 10 markers agree; qc-skill35-installed-layout 6 passed; tests/social-planner 527 passed, 7 failed (5 test_f38_video_evidence fail identically on origin/main, 2 test_n8n_compat need node_modules, same as #1657 note).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

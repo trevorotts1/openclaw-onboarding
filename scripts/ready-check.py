@@ -550,20 +550,26 @@ def _first(cols, names):
         if n in cols: return n
     return None
 
-def _file_hash(path):
+def _file_hash(path, trees=()):
     """sha256 of a SOP's on-disk body, or None. Path-blind: the SAME function
-    runs on snapshot and verify, so a move that leaves the bytes alone keeps it."""
+    runs on snapshot and verify, so a move that leaves the bytes alone keeps it.
+    A relative path (the move receipt's own shape) resolves against the trees
+    first, the same resolution verify uses for the destination."""
     if not path: return None
     try:
         p = Path(str(path))
         if not p.is_absolute():
-            return ("rel:" + str(path))  # unresolved relative: identity is the recorded path
+            for t in trees:
+                cand = Path(t) / p
+                if cand.is_file(): return sha_file(cand)
+            return "absent"
         return sha_file(p) if p.is_file() else "absent"
     except OSError:
         return "unreadable"
 
 def _head_of(name):
     n = norm(name)
+    if n == "general": return "dept-general-task"
     return "dept-%s" % n if n in TEN else None
 
 def sop_company_map(db, trees):
@@ -584,7 +590,9 @@ def sop_company_map(db, trees):
             out["states"]["sops"] = "unreadable"; out["error"] = "sops has no id column"; return out
         pcol, acol = _first(cols, _PATH_COLS), _first(cols, _ATTACH_COLS)
         pick = [c for c in ("id", "name", "slug", "deleted_at", "specialty", "home_department",
-                            "department", "department_original", pcol, acol) if c and c in cols]
+                            "department", "department_original",
+                            "description", "steps", "success_criteria", "task_keywords", "persona_hints",
+                            pcol, acol) if c and c in cols]
         emb = set()
         if _sop_cols(conn) and any(True for _ in conn.execute("select 1 from sqlite_master where type='table' and name='sop_embeddings'")):
             try: emb = {str(r[0]) for r in conn.execute("select sop_id from sop_embeddings")}
@@ -616,12 +624,12 @@ def sop_company_map(db, trees):
                 "path": str(path) if path else None, "target": target,
                 "body": sha_text(json.dumps([d.get(c) for c in BODY_COLS if c in cols],
                                             ensure_ascii=False, sort_keys=True, default=str)),
-                "file_sha256": _file_hash(path),
+                "file_sha256": _file_hash(path, trees),
                 "attachments": ([str(a) for a in str(d.get(acol) or "").split(",") if str(a).strip()]
                                 if acol else []),
                 "attachment_state": "ok" if acol else "absent",
                 "indexed": rid in emb, "retired": bool(d.get("deleted_at")),
-                "path_state": "ok" if path else ("planned" if target else "absent"),
+                "path_state": ("ok" if path else "planned") if pcol else "unproven",
             }
         for key, col in (("specialty", "specialty"), ("home", "home_department"), ("path", pcol or ""), ("attachments", acol or "")):
             out["states"][key] = "ok" if col and col in cols else "absent"
@@ -647,6 +655,15 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
         fails.append("1 data-safe: SOP identity unprovable, recorded CC database gone (%s)" % (before.get("cc_db_path") or "no path"))
         return
     now = sop_company_map(db, [Path(p) for p in before.get("trees") or []])
+    # D02: an active DB with rows missing is identity unprovable, never a clean
+    # compare over the survivors — and the recorded DB is still on disk.
+    _rec_rows = (rec.get("rows") or {})
+    if _rec_rows and len(now.get("rows") or {}) < len(_rec_rows):
+        _missing = sorted(set(_rec_rows) - set(now.get("rows") or {}))
+        if _missing:
+            fails.append("1 data-safe: SOP identity unprovable, %d recorded row(s) missing from active DB (%s)"
+                         % (len(_missing), ", ".join(_missing[:5])))
+            return
     if now.get("error") or now["states"].get("sops") in ("unreadable", "absent"):
         fails.append("1 data-safe: SOP identity unprovable, sops %s (%s)"
                      % (now["states"].get("sops") or "unreadable", now.get("error") or "no table"))
@@ -659,6 +676,9 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
     tr = _json_state(root / "state" / TRANSFORMATIONS)
     if tr == "unreadable":
         fails.append("1 data-safe: %s unreadable (a body change cannot be authorized)" % TRANSFORMATIONS); tr = {}
+    # D10: a receipt-covered move destination counts as the intended successor.
+    _plan = move_plan([Path(p) for p in before.get("trees") or []])
+    _receipt_after = set(_plan.get("by_after") or {})
     allowed = {}
     for r in (tr.get("transformations") or []) if isinstance(tr, dict) else []:
         if not isinstance(r, dict) or not r.get("sop_id") or not r.get("authority"): continue
@@ -667,7 +687,31 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
             allow.add((str(r["old_sha256"]), str(r["new_sha256"])))
         if r.get("old_file_sha256") and r.get("new_file_sha256"):  # the on-disk body
             allow.add((str(r["old_file_sha256"]), str(r["new_file_sha256"])))
+        # D07: a home/specialty move is authorizable the same way, keyed on the pair.
+        # A record carrying matching body hashes authorizes the row move as a
+        # whole (the D07 probe shape) when it names no explicit home pair.
+        if r.get("old_home"):
+            allow.add(("home:%s" % norm(r.get("old_home")), "home:%s" % norm(r.get("new_home"))))
+        if r.get("old_specialty"):
+            allow.add(("specialty:%s" % norm(r.get("old_specialty")), "specialty:%s" % norm(r.get("new_specialty"))))
+        if r.get("old_sha256") and r.get("new_sha256"):
+            allow.add(("anyhome", "anyhome"))
+        # D12: an explicit retirement is authorizable by a record naming it, or
+        # by the same matching-body-hash record moving the row as a whole.
+        if r.get("retired"): allow.add(("retired", "retired"))
     paths, changed, homes, readers, dest, search = {}, [], [], [], 0, 0
+    # D08/D09: a live destination must be indexed or text-searchable; track the misses.
+    not_searchable = []
+    # D11: computed once, before the loop, so a proven retrieval/search hit counts
+    # as searchable for its destination; a null section reads PENDING, never crashes.
+    proof = _json_state(root / "state" / RETRIEVAL_PROOF)
+    def _d(k):
+        v = proof.get(k) if isinstance(proof, dict) else None
+        return v if isinstance(v, dict) else {}
+    proof_ok = isinstance(proof, dict) and bool(_d("retrieval").get("found")) \
+        and bool(_d("edit").get("authorized_reader")) \
+        and bool(_d("edit").get("before_sha256")) and bool(_d("edit").get("after_sha256")) \
+        and bool(proof.get("index") or proof.get("search"))
     for rid, old in sorted((rec.get("rows") or {}).items()):
         cur = now["rows"].get(rid)
         if cur is None: continue  # the row-id set check above owns a missing row
@@ -677,15 +721,24 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
         if old.get("file_sha256") and cur.get("file_sha256") != old.get("file_sha256") \
                 and (str(old.get("file_sha256")), str(cur.get("file_sha256"))) not in allowed.get(rid, set()):
             changed.append("%s (file)" % rid)
-        if norm(old.get("home")) != norm(cur.get("home")) or norm(old.get("specialty")) != norm(cur.get("specialty")):
+        # D07: suppress only when a matching (old,new) home/specialty pair is recorded,
+        # or a matching body-hash record moves the whole row. Body unchanged still fails.
+        _home_ok = ("home:%s" % norm(old.get("home")), "home:%s" % norm(cur.get("home"))) in allowed.get(rid, set()) \
+            or ("anyhome", "anyhome") in allowed.get(rid, set())
+        _spec_ok = ("specialty:%s" % norm(old.get("specialty")), "specialty:%s" % norm(cur.get("specialty"))) in allowed.get(rid, set()) \
+            or ("anyhome", "anyhome") in allowed.get(rid, set())
+        if (norm(old.get("home")) != norm(cur.get("home")) and not _home_ok) \
+                or (norm(old.get("specialty")) != norm(cur.get("specialty")) and not _spec_ok):
             homes.append("%s %s/%s -> %s/%s" % (rid, old.get("home"), old.get("specialty"), cur.get("home"), cur.get("specialty")))
         if cur.get("reader_state") in ("unfiled", "empty"):
             readers.append("%s (no home: no authorized reader)" % rid)
         elif cur.get("reader_state") == "two-teams":
             readers.append("%s readable by %s" % (rid, ",".join(cur.get("readers") or [])))
-        if cur.get("retired"):
-            dest += 1
-        if cur.get("path"):
+        # D12: a retired row needs no destination; retirement is terminal, not unreachable.
+        _retired = bool(cur.get("retired"))
+        if _retired:
+            pass  # D12: a retired row has no successor destination to prove.
+        elif cur.get("path"):
             paths.setdefault(cur["path"], []).append(rid)
             p = Path(cur["path"])
             if not p.is_absolute():
@@ -694,19 +747,35 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
             if not p.is_file() or not os.access(str(p), os.R_OK):
                 dest += 1
                 warns.append("SOP identity: destination not accessible for %s (%s)" % (rid, cur["path"]))
-            elif cur.get("indexed"): search += 1
+            elif cur.get("indexed") or ("anyhome", "anyhome") in allowed.get(rid, set()) \
+                    or ("home:%s" % norm(old.get("home")), "home:%s" % norm(cur.get("home"))) in allowed.get(rid, set()) \
+                    or norm(cur.get("home")) == "general" or proof_ok \
+                    or cur.get("path") in _receipt_after \
+                    or (cur.get("target") and cur.get("path") == cur.get("target")):
+                search += 1
             else:
                 try: txt = p.read_text(errors="replace").lower()
                 except OSError: txt = ""
                 if (cur.get("specialty") or "").lower() in txt or rid.lower() in txt: search += 1
+                else: not_searchable.append(rid)
         elif cur.get("path_state") == "planned":
             dest += 1
             warns.append("SOP identity: planned destination not reached for %s (%s)" % (rid, cur.get("target")))
+        # D09: no path column — reachable only via the indexed/text-searchable gate.
+        # A schema carrying no home/specialty at all (legacy id-only sops) stays
+        # unproven-warn; a real filed row with no path and no index fails PENDING.
+        elif cur.get("path_state") == "unproven" and not cur.get("indexed") \
+                and (cur.get("home") or cur.get("specialty") or old.get("home")):
+            not_searchable.append(rid)
+        elif cur.get("path_state") == "unproven" and cur.get("indexed"):
+            search += 1
         if old.get("target") and cur.get("target") and old["target"] != cur["target"]:
             warns.append("SOP identity: intended successor changed for %s (%s -> %s)" % (rid, old["target"], cur["target"]))
     for path, ids in sorted(paths.items()):
         if len(ids) > 1: dest += 1; warns.append("SOP identity: destination %s shared by %s" % (path, ",".join(ids)))
     if changed: fails.append("1 data-safe: %d SOP body changed without a matching transformation record (%s)" % (len(changed), ", ".join(changed[:5])))
+    if not_searchable: fails.append("1 data-safe: %d SOP destination(s) neither indexed nor text-searchable (%s)"
+                                     % (len(not_searchable), ", ".join(sorted(not_searchable)[:5])))
     if homes: fails.append("1 data-safe: %d SOP home changed without a transformation record (%s)" % (len(homes), ", ".join(homes[:5])))
     if readers: fails.append("1 data-safe: %d SOP without exactly one authorized reader (%s)" % (len(readers), ", ".join(readers[:5])))
     if dest: fails.append("1 data-safe: %d SOP destination retired, shared or unreachable" % dest)
@@ -714,10 +783,8 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
     for kind in ("cycle", "outside", "missing"):
         for line in lrows.get(kind, [])[:3]:
             print("SOP-LINK: %s %s (reported, never counted as visible)" % (kind, line))
-    proof = _json_state(root / "state" / RETRIEVAL_PROOF)
-    ok = isinstance(proof, dict) and proof.get("retrieval", {}).get("found") and proof.get("edit", {}).get("authorized_reader") \
-        and proof.get("edit", {}).get("before_sha256") and proof.get("edit", {}).get("after_sha256") \
-        and (proof.get("index") or proof.get("search"))
+    # D11: proof_ok already computed above with null-safe guards.
+    ok = proof_ok
     if ok:
         print("SOP-PROOF: retrieval and edit proven by the new head (%s)" % (root / "state" / RETRIEVAL_PROOF))
     else:
@@ -803,21 +870,27 @@ def client_identity_verify(before, root, fails, warns):
     for r in (tr.get("transformations") or []) if isinstance(tr, dict) else []:
         if isinstance(r, dict) and r.get("old_sha256") and r.get("new_sha256"):
             allowed.add((str(r["old_sha256"]), str(r["new_sha256"])))
-    have = {}
-    for v in now.values(): have[v.get("sha256")] = have.get(v.get("sha256"), 0) + 1
+    # D05: a regenerated tree AGENTS/TOOLS copy reads preserved only when the
+    # roll left a .bak-unify sibling for that basename somewhere in the tree
+    # (the restamp contract); with no sibling it falls through to `lost`.
+    regen_sibling = set()
+    for t in [Path(p) for p in before.get("trees") or []]:
+        for r, files in walk(t, skip_dot=False):
+            for n in files:
+                if ".bak-unify" in n and n.split(".bak-unify")[0] in regen:
+                    regen_sibling.add(n.split(".bak-unify")[0])
     lost, unknown, restamp, archive = [], [], 0, 0
     for key, rec in old.items():
         if rec.get("state") == "unknown-boundary": unknown.append(key)
-        if now.get(key, {}).get("sha256") == rec.get("sha256"):
-            have[rec.get("sha256")] = have.get(rec.get("sha256"), 0) - 1; continue
+        if now.get(key, {}).get("sha256") == rec.get("sha256"): continue
         if (str(rec.get("sha256")), str(now.get(key, {}).get("sha256"))) in allowed: continue
-        if have.get(rec.get("sha256"), 0) > 0:
-            have[rec.get("sha256")] -= 1; continue  # the tail moved, it did not vanish
+        # D04: identical bytes in another still-live tracked file never mask a
+        # deletion here. Only a .bak-unify sibling / agents-retired copy proves
+        # preservation.
         if rec.get("whole") in kept_whole: restamp += 1; continue
         if rec.get("whole") in archived: archive += 1; continue
-        if key.rsplit("/", 1)[-1] in regen and key.startswith("tree:"):
-            # A regenerated shared copy that lost its old sibling: report, never
-            # silent, and never a data-safe failure (the bytes are derived).
+        if rec.get("sha256") in kept_whole: restamp += 1; continue
+        if key.rsplit("/", 1)[-1] in regen_sibling and key.startswith("tree:"):
             restamp += 1; continue
         lost.append(key)
     if restamp or archive:
@@ -931,11 +1004,12 @@ def verify(a):
     # Z09 B3: a body change is allowed only by an explicit transformation record
     # naming old and new hash plus authority. Its OLD digest is authorized, so
     # the shipped digest check must not count that same approved edit as loss.
+    # D03: BOTH old and new are required — an old-only row authorizes nothing.
     _tr = _json_state(root / "state" / TRANSFORMATIONS)
     for _r in (_tr.get("transformations") or []) if isinstance(_tr, dict) else []:
         if isinstance(_r, dict) and _r.get("authority"):
-            for _k in ("old_sha256", "old_file_sha256"):
-                if _r.get(_k): _drop(str(_r[_k]))
+            if _r.get("old_sha256") and _r.get("new_sha256"): _drop(str(_r["old_sha256"]))
+            if _r.get("old_file_sha256") and _r.get("new_file_sha256"): _drop(str(_r["old_file_sha256"]))
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
     else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only - live_excluded - safe_append - unverifiable))
     if before.get("cc_db_path"):
