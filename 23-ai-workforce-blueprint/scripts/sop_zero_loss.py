@@ -380,6 +380,23 @@ def main(argv):
         path_after = (row.get("path_after") or "").strip() or path
         nxt = after_by_path.get(path_after)
         if nxt is None:
+            # A listed deletion is not a loss: a SOP-CHANGES row naming this
+            # exact path_after with the BEFORE content hash as old_sha256,
+            # new_sha256=DELETED and a ledger id records an ordered removal
+            # (e.g. a client-branded file that must never ship). The hash
+            # match means only the recorded bytes may vanish; anything else
+            # still fails as MISSING below.
+            listed_deletion = [c for c in changes_by_path.get(path_after, [])
+                               if (c.get("old_sha256") or "").strip() == rec["sha256"]
+                               and (c.get("new_sha256") or "").strip() == "DELETED"
+                               and (c.get("ledger_row") or "").strip()]
+            if not listed_deletion:
+                listed_deletion = [c for c in changes_by_path.get(path, [])
+                                   if (c.get("old_sha256") or "").strip() == rec["sha256"]
+                                   and (c.get("new_sha256") or "").strip() == "DELETED"
+                                   and (c.get("ledger_row") or "").strip()]
+            if listed_deletion:
+                continue
             losses.append("MISSING %s: BEFORE file %s is gone AFTER (looked at %s)"
                           % (repo, path, path_after))
             continue
